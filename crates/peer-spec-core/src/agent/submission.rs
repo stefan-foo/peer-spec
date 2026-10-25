@@ -140,7 +140,43 @@ pub struct SuggestedReplyReceipt {
 impl SubmitRequest {
     pub(super) fn validate(&self) -> Result<(), WorkbenchError> {
         crate::conversations::valid_id(&self.draft_id)?;
-        crate::conversations::valid_id(&self.submission_id)?;
+        self.action().validate()
+    }
+
+    /// Whether your own agent acts on the message: only your agent runs on this device.
+    pub(super) fn runs_agent(&self) -> bool {
+        self.to == ComposerRecipient::OwnAgent
+    }
+
+    fn action(&self) -> SubmissionAction<'_> {
+        SubmissionAction {
+            submission_id: &self.submission_id,
+            content_digest: &self.content_digest,
+            to: &self.to,
+            answer_only: self.answer_only,
+            choice: self.choice.as_ref(),
+            refinement_id: self.refinement_id.as_deref(),
+        }
+    }
+}
+
+/// The identity of a submission and what it asks of its recipient, without its draft: the part
+/// of [`SubmitRequest`] that a submission building its draft inside the transaction
+/// ([`Workbench::submit_built`]) shares with it.
+#[derive(Clone, Copy)]
+pub(crate) struct SubmissionAction<'a> {
+    pub submission_id: &'a str,
+    pub content_digest: &'a str,
+    pub to: &'a ComposerRecipient,
+    pub answer_only: bool,
+    pub choice: Option<&'a AgentChoice>,
+    pub refinement_id: Option<&'a str>,
+}
+
+impl SubmissionAction<'_> {
+    /// The identity and action rules every submission follows (module documentation).
+    pub(crate) fn validate(&self) -> Result<(), WorkbenchError> {
+        crate::conversations::valid_id(self.submission_id)?;
         if self.content_digest.is_empty()
             || self.content_digest.len() > 128
             || !self
@@ -152,26 +188,43 @@ impl SubmitRequest {
                 "A submission needs a content digest of 1–128 printable ASCII characters.".into(),
             ));
         }
-        if let Some(refinement) = &self.refinement_id {
+        let runs_agent = *self.to == ComposerRecipient::OwnAgent;
+        if let Some(refinement) = self.refinement_id {
             crate::conversations::valid_id(refinement)?;
-            if !self.runs_agent() || self.answer_only {
+            if !runs_agent || self.answer_only {
                 return Err(WorkbenchError::InvalidInput(
                     "Only an editing request can refine a proposal.".into(),
                 ));
             }
         }
-        if !self.runs_agent() && self.choice.is_some() {
+        if !runs_agent && self.choice.is_some() {
             return Err(WorkbenchError::InvalidInput(
                 "A post without an agent action takes no provider choice.".into(),
             ));
         }
         Ok(())
     }
+}
 
-    /// Whether your own agent acts on the message: only your agent runs on this device.
-    pub(super) fn runs_agent(&self) -> bool {
-        self.to == ComposerRecipient::OwnAgent
-    }
+/// The draft of a submission that is made inside the submission's writer transaction rather than
+/// saved beforehand (a design request takes or materialises its inline draft, design §8), and
+/// what it records with the posted message before the recipient acts.
+pub(crate) trait BuiltDraft {
+    /// Makes the draft revision to post, inside the open transaction of the writer section
+    /// `state`, after the identity was found unused; returns the draft and its revision.
+    fn build(
+        &mut self,
+        state: &WriterSection<'_>,
+        transaction: &Connection,
+    ) -> Result<(String, i64), WorkbenchError>;
+
+    /// Records what belongs to the posted message, inside the same transaction, before the
+    /// recipient acts (an admitted turn freezes its context from these rows).
+    fn posted(
+        &mut self,
+        transaction: &Connection,
+        posted: &crate::conversations::Submission,
+    ) -> Result<(), WorkbenchError>;
 }
 
 /// What must happen after the commit.
@@ -367,17 +420,7 @@ impl Workbench {
         if let Some(receipt) = stored_receipt(&transaction, request)? {
             return Ok(receipt);
         }
-        let reused: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM submissions WHERE id=?1)
-                 OR EXISTS(SELECT 1 FROM discussion_follow_up_receipts WHERE submission_id=?1)",
-            [&request.submission_id],
-            |row| row.get(0),
-        )?;
-        if reused {
-            return Err(WorkbenchError::InvalidInput(
-                "This submission identity was already used by another command.".into(),
-            ));
-        }
+        require_unused_identity(&transaction, &request.submission_id)?;
         let head = match state.transient_drafts.get(&request.draft_id) {
             Some(transient) => transient.draft.revision,
             None => crate::conversations::required_draft(&transaction, &request.draft_id)?.revision,
@@ -387,21 +430,126 @@ impl Workbench {
                 "The draft changed after this text was prepared. Submit its current text.".into(),
             ));
         }
-        let posted = crate::conversations::post_submission(
+        let (receipt, effect) =
+            self.post_draft_and_act(&state, &transaction, request, turn, &mut |_, _| Ok(()))?;
+        transaction.commit()?;
+        crate::conversations::publish_changed(&state, &receipt.conversation_id)?;
+        self.apply_effect(state, effect)?;
+        Ok(receipt)
+    }
+
+    /// Posts a draft that `draft` builds inside the submission's transaction and acts on it as
+    /// [`Self::submit_and_act`] does: the same identity rules, receipts, acting and refusals,
+    /// with `draft`'s own rows written in the same transaction (design §8). The identity's
+    /// receipt is replayed by its digest alone, since the built draft is the core's choice.
+    /// `owner` is where the discussion will belong; the built draft must belong there.
+    pub(crate) fn submit_built(
+        &self,
+        action: SubmissionAction<'_>,
+        owner: &crate::conversations::DiscussionOwner,
+        draft: &mut dyn BuiltDraft,
+    ) -> Result<SubmitReceipt, WorkbenchError> {
+        action.validate()?;
+        let replayed = {
+            let reads = self.core.reads()?;
+            stored_receipt_by_digest(&reads, action.submission_id, action.content_digest)?
+        };
+        if let Some(receipt) = replayed {
+            return Ok(receipt);
+        }
+        let _in_flight = self.agents.begin_submission(action.submission_id);
+        let runs_agent = *action.to == ComposerRecipient::OwnAgent;
+        let turn = runs_agent.then(|| {
+            TurnPreparation::prepare(
+                &self.core,
+                capture::AdmissionContext::prepare_for_owner(&self.core, owner),
+                action.choice.cloned(),
+            )
+        });
+        let mut state = self.writer()?;
+        if runs_agent {
+            persistence::recover_published(&state)?;
+        }
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if let Some(receipt) =
+            stored_receipt_by_digest(&transaction, action.submission_id, action.content_digest)?
+        {
+            return Ok(receipt);
+        }
+        require_unused_identity(&transaction, action.submission_id)?;
+        let (draft_id, draft_revision) = draft.build(&state, &transaction)?;
+        let request = SubmitRequest {
+            draft_id,
+            draft_revision,
+            submission_id: action.submission_id.to_owned(),
+            content_digest: action.content_digest.to_owned(),
+            to: action.to.clone(),
+            answer_only: action.answer_only,
+            choice: action.choice.cloned(),
+            refinement_id: action.refinement_id.map(str::to_owned),
+        };
+        let (receipt, effect) = self.post_draft_and_act(
+            &state,
             &transaction,
+            &request,
+            turn,
+            &mut |transaction, posted| draft.posted(transaction, posted),
+        )?;
+        transaction.commit()?;
+        // The built draft is durable and posted now; a live value of it is stale.
+        state.transient_drafts.remove(&request.draft_id);
+        crate::conversations::publish_changed(&state, &receipt.conversation_id)?;
+        self.apply_effect(state, effect)?;
+        Ok(receipt)
+    }
+
+    /// The stored receipt of a built submission's identity, before its draft is prepared: a
+    /// retry returns it although what built the draft is gone. Refuses the identity with another
+    /// `content_digest`.
+    pub(crate) fn submission_replay(
+        &self,
+        submission_id: &str,
+        content_digest: &str,
+    ) -> Result<Option<SubmitReceipt>, WorkbenchError> {
+        crate::conversations::valid_id(submission_id)?;
+        let reads = self.core.reads()?;
+        stored_receipt_by_digest(&reads, submission_id, content_digest)
+    }
+
+    /// Posts the checked draft revision of `request` and acts for its recipient inside the
+    /// caller's open submission transaction, then records the receipt; `posted` records what
+    /// belongs to the new message before the recipient acts. The caller commits, publishes and
+    /// applies the returned effect.
+    fn post_draft_and_act(
+        &self,
+        state: &WriterSection<'_>,
+        transaction: &Connection,
+        request: &SubmitRequest,
+        turn: Option<TurnPreparation>,
+        posted_hook: &mut dyn FnMut(
+            &Connection,
+            &crate::conversations::Submission,
+        ) -> Result<(), WorkbenchError>,
+    ) -> Result<(SubmitReceipt, Effect), WorkbenchError> {
+        let posted = crate::conversations::post_submission(
+            transaction,
             &request.draft_id,
             request.draft_revision,
             &request.submission_id,
         )?;
+        posted_hook(transaction, &posted)?;
         let conversation =
-            crate::conversations::required_conversation(&transaction, &posted.conversation_id)?;
+            crate::conversations::required_conversation(transaction, &posted.conversation_id)?;
         let message_version = conversation.message_version;
         // Where the discussion offers no edits, a message to an agent asks for an answer; a
         // refinement stays an edit, which the admission then refuses with the reason.
         let answer_only = request.answer_only
             || request.refinement_id.is_none()
                 && crate::conversations::agent_mode_unavailable(
-                    &transaction,
+                    transaction,
                     conversation.specification_id.as_deref(),
                     conversation.visibility,
                 )?
@@ -415,7 +563,7 @@ impl Workbench {
                     AddressedAction::Edit
                 };
                 super::requests::mark_posted_request(
-                    &transaction,
+                    transaction,
                     &posted.conversation_id,
                     &posted.message_id,
                     person_id,
@@ -431,8 +579,8 @@ impl Workbench {
                 };
                 started_or_queued(
                     self.act(
-                        &state,
-                        &transaction,
+                        state,
+                        transaction,
                         &request.submission_id,
                         (&posted.conversation_id, &posted.message_id, message_version),
                         intent,
@@ -460,10 +608,7 @@ impl Workbench {
                 serde_json::to_string(&receipt)?
             ],
         )?;
-        transaction.commit()?;
-        crate::conversations::publish_changed(&state, &posted.conversation_id)?;
-        self.apply_effect(state, effect)?;
-        Ok(receipt)
+        Ok((receipt, effect))
     }
 
     /// Publishes and starts what a committed submission admitted: launches a started turn, wakes
@@ -670,23 +815,62 @@ pub(super) fn stored_receipt(
     connection: &Connection,
     request: &SubmitRequest,
 ) -> Result<Option<SubmitReceipt>, WorkbenchError> {
+    let stored =
+        stored_receipt_by_digest(connection, &request.submission_id, &request.content_digest)?;
+    if stored
+        .as_ref()
+        .is_some_and(|receipt| receipt.draft_id != request.draft_id)
+    {
+        return Err(reused_with_other_content());
+    }
+    Ok(stored)
+}
+
+/// The stored receipt of `submission_id`, refusing a reuse with another `content_digest`.
+fn stored_receipt_by_digest(
+    connection: &Connection,
+    submission_id: &str,
+    content_digest: &str,
+) -> Result<Option<SubmitReceipt>, WorkbenchError> {
     let Some((digest, receipt)) = connection
         .query_row(
             "SELECT content_digest,receipt FROM submission_receipts WHERE submission_id=?1",
-            [&request.submission_id],
+            [submission_id],
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()?
     else {
         return Ok(None);
     };
-    let receipt: SubmitReceipt = serde_json::from_str(&receipt)?;
-    if digest != request.content_digest || receipt.draft_id != request.draft_id {
+    if digest != content_digest {
+        return Err(reused_with_other_content());
+    }
+    Ok(Some(serde_json::from_str(&receipt)?))
+}
+
+fn reused_with_other_content() -> WorkbenchError {
+    WorkbenchError::InvalidInput(
+        "Submission reused with different content. Query its receipt; use a new submission identity for new text.".into(),
+    )
+}
+
+/// Refuses an identity that another command (a submission or a follow-up) already used.
+fn require_unused_identity(
+    transaction: &Connection,
+    submission_id: &str,
+) -> Result<(), WorkbenchError> {
+    let reused: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM submissions WHERE id=?1)
+             OR EXISTS(SELECT 1 FROM discussion_follow_up_receipts WHERE submission_id=?1)",
+        [submission_id],
+        |row| row.get(0),
+    )?;
+    if reused {
         return Err(WorkbenchError::InvalidInput(
-            "Submission reused with different content. Query its receipt; use a new submission identity for new text.".into(),
+            "This submission identity was already used by another command.".into(),
         ));
     }
-    Ok(Some(receipt))
+    Ok(())
 }
 
 #[cfg(test)]

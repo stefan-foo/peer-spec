@@ -1398,7 +1398,10 @@ fn record_resolution(
     Ok(())
 }
 
-fn load_draft(connection: &Connection, id: &str) -> Result<Option<Draft>, WorkbenchError> {
+pub(crate) fn load_draft(
+    connection: &Connection,
+    id: &str,
+) -> Result<Option<Draft>, WorkbenchError> {
     let draft = connection.query_row(
         "SELECT d.id,d.specification_id,d.conversation_id,d.revision,COALESCE(c.title,v.title),v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences),d.project_id,COALESCE(c.visibility,d.visibility)
          FROM drafts d JOIN draft_versions v ON v.draft_id=d.id AND v.revision=d.revision LEFT JOIN conversations c ON c.id=d.conversation_id WHERE d.id=?1", [id],

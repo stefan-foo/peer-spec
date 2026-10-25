@@ -311,6 +311,9 @@ pub struct DiscussionSummary {
     pub attention: Option<DiscussionAttention>,
     /// The same exclusive group used by the cross-specification inbox; absent when resolved.
     pub group: Option<DiscussionGroup>,
+    /// The design request that started the discussion (SPEC-024 REQ-181.6): listed with its
+    /// number of places, or as "Whole design"; `None` for any other discussion.
+    pub design_request: Option<crate::design::requests::DesignRequestListing>,
 }
 
 impl DiscussionSummary {
@@ -552,7 +555,7 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
                 hp.is_self AS preview_person_is_self,hp.pin AS preview_person_pin,
                 sp.id AS starter_person_id,sp.label AS starter_person_label,
                 sp.is_self AS starter_person_is_self,sp.pin AS starter_person_pin,
-                c.visibility AS visibility,{may_delete} AS may_delete
+                c.visibility AS visibility,{may_delete} AS may_delete,{design}
          FROM conversations c LEFT JOIN specifications s ON s.id=c.specification_id
          LEFT JOIN projects p ON p.id=COALESCE(c.project_id,s.project_id)
          LEFT JOIN messages m ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
@@ -565,6 +568,7 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
          WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
         attention = *ATTENTION, group = *GROUP, local_human = super::actor::LOCAL_HUMAN,
         may_delete = *super::deletion::MAY_DELETE,
+        design = crate::design::requests::LISTING_COLUMNS,
     )
 });
 
@@ -603,6 +607,7 @@ pub(super) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Discussio
         row.get(14)?,
         row.get(15)?,
         row.get("has_unread_agent_reply")?,
+        crate::design::requests::listing(row)?,
     ))
 }
 
@@ -687,6 +692,7 @@ mod tests;
 #[path = "bell_tests.rs"]
 mod bell_tests;
 
+#[allow(clippy::too_many_arguments)]
 fn summary(
     conversation: Conversation,
     last_activity_at: Option<String>,
@@ -695,8 +701,10 @@ fn summary(
     attention: Option<DiscussionAttention>,
     group: Option<DiscussionGroup>,
     has_unread_agent_reply: bool,
+    design_request: Option<crate::design::requests::DesignRequestListing>,
 ) -> DiscussionSummary {
     DiscussionSummary {
+        design_request,
         last_activity_at,
         preview,
         starter,

@@ -33,6 +33,7 @@ const row = (
     starter: null,
     attention: null,
     group,
+    design_request: null,
   },
 });
 const inbox = (items: DiscussionInboxRow[]): DiscussionInboxPage => ({

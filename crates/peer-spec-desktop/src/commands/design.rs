@@ -2,9 +2,17 @@
 //! loads, ends it when the frame closes, and hands every envelope the frame posts to
 //! [`check_design_message`] after checking that it came from that frame's window. Views belong to
 //! the calling window; no command takes a window identity from the interface.
+//!
+//! Design drafts and requests (design §8): the tray's durable draft, the selection dialog's
+//! composer, the send and the places a posted request shows. The core owns every rule.
 
+use peer_spec_core::agent::{ComposerState, DesignComposerRequest, SubmitReceipt};
+use peer_spec_core::conversations::Draft;
 use peer_spec_core::design_protocol::DesignMessage;
-use peer_spec_core::{DesignView, DesignViewAccounting, DesignViewRequest, Lane, WorkbenchFailure};
+use peer_spec_core::{
+    DesignDraft, DesignDraftInput, DesignPlaceTarget, DesignSubmitRequest, DesignView,
+    DesignViewAccounting, DesignViewRequest, Lane, ShownDesignRequest, WorkbenchFailure,
+};
 use tauri::State;
 
 use super::{submit, workbench};
@@ -66,4 +74,143 @@ pub fn check_design_message(
     workbench(&launched)?
         .check_design_message(window.label(), &view_id, &message, tool_active)
         .map_err(super::failure)
+}
+
+/// The design draft of `relative_path`, or `null` when it has none. Opening a design writes
+/// nothing (REQ-178.3).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn open_design_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    relative_path: String,
+) -> Result<Option<DesignDraft>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.open_design_draft(&specification_id, &relative_path)
+    })
+    .await
+}
+
+/// Saves the whole design draft of `relative_path` (`expected_revision` `null` creates it) and
+/// returns it with the bumped revision.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_design_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    relative_path: String,
+    expected_revision: Option<i64>,
+    draft: DesignDraftInput,
+) -> Result<DesignDraft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_design_draft(&specification_id, &relative_path, expected_revision, draft)
+    })
+    .await
+}
+
+/// Relocates the draft's places on one screen to that design's saved revision
+/// `new_source_revision`, marking those it cannot find "Not found".
+#[tauri::command(rename_all = "snake_case")]
+pub async fn relocate_design_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+    expected_revision: i64,
+    specification_id: String,
+    screen_path: String,
+    new_source_revision: String,
+) -> Result<DesignDraft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.relocate_design_draft(
+            &draft_id,
+            expected_revision,
+            &specification_id,
+            &screen_path,
+            &new_source_revision,
+        )
+    })
+    .await
+}
+
+/// Discards the design draft with its places (the tray's Clear, after confirmation).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn clear_design_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+    expected_revision: i64,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.clear_design_draft(&draft_id, expected_revision)
+    })
+    .await
+}
+
+/// Opens the selection dialog's composer on one place of the saved design at
+/// `expected_revision`, without durable data until its first nonblank save.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn start_design_discussion_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    draft_id: String,
+    relative_path: String,
+    expected_revision: String,
+    target: DesignPlaceTarget,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.start_design_discussion_draft(
+            &specification_id,
+            &draft_id,
+            &relative_path,
+            &expected_revision,
+            &target,
+        )
+    })
+    .await
+}
+
+/// The selection dialog's composer state; `send_without_text` says an empty field may be sent
+/// (as Polish).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn design_composer_state(
+    launched: State<'_, LaunchedWorkbench>,
+    request: DesignComposerRequest,
+) -> Result<ComposerState, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.design_composer_state(request)
+    })
+    .await
+}
+
+/// Sends a design request from the calling window: one discussion, its first message and the
+/// recipient's action in one transaction. Its `view_ids` name views of this window. Idempotent by
+/// `submission_id` and digest, like `submit_and_act`. Pictures join in a later increment.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn submit_design_request(
+    launched: State<'_, LaunchedWorkbench>,
+    window: tauri::Window,
+    request: DesignSubmitRequest,
+) -> Result<SubmitReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    let window = window.label().to_owned();
+    submit(Lane::Mutation, move |_| {
+        workbench.submit_design_request(&window, request)
+    })
+    .await
+}
+
+/// The places of the design request that started `conversation_id`, located in the current
+/// designs, or `null` for another discussion. Reads only.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn design_request_places(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+) -> Result<Option<ShownDesignRequest>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.design_request_places(&conversation_id)
+    })
+    .await
 }

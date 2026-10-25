@@ -63,6 +63,11 @@ pub use change_feed::{
 pub use collaboration::hosting::{
     GeneralAccess, ShareOptions, SharePerson, ShareRequest, ShareState, ShareStatus,
 };
+pub use design::requests::{
+    DesignAction, DesignDraft, DesignDraftInput, DesignPlace, DesignPlaceBox, DesignPlaceDetails,
+    DesignPlaceInput, DesignPlaceTarget, DesignRequestListing, DesignSubmitRequest, DesignViewport,
+    DraftRevision, ShownDesignPlace, ShownDesignRequest,
+};
 pub use design::views::{
     BlockedKind, BlockedReason, BlockedRequest, DesignBody, DesignRefusal, DesignRefusalStatus,
     DesignServed, DesignView, DesignViewAccounting, DesignViewRequest, DesignViewSource,

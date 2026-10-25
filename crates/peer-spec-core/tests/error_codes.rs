@@ -43,6 +43,10 @@ fn every_error_variant_has_its_stable_code() {
             "shared_discussion_required",
         ),
         (WorkbenchError::ContextRefused(text()), "context_refused"),
+        (
+            WorkbenchError::MixedSpecifications(text()),
+            "mixed_specifications",
+        ),
     ];
     for (error, code) in cases {
         assert_eq!(error.code(), code, "{error:?}");

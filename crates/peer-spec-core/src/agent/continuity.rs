@@ -79,6 +79,12 @@ pub(super) struct Delivered {
     pub review_note: bool,
     /// The web access the context was told; `None` before any.
     pub web: Option<bool>,
+    /// The last design request the context received (SPEC-024 design §9).
+    #[serde(default)]
+    pub design_request_digest: Option<String>,
+    /// The design guide the context received (REQ-187.2).
+    #[serde(default)]
+    pub design_guide_digest: Option<String>,
 }
 
 /// The stable instructions of every context under containment policy version 3 (SPEC-016

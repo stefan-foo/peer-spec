@@ -1,17 +1,56 @@
-//! Design drafts and sent design requests: their storage (SPEC-024 design §8).
+//! Design drafts and sent design requests (SPEC-024 design §8, ADR-003).
 //!
 //! A design draft is the unsent work on one design or canvas (one per specification and path on
-//! this device) and outlives the transient inline discussion drafts. A sent request belongs to
+//! this device): the kept places with their words, the tray note, the recipient, the size and the
+//! look-again switch. It outlives the transient inline discussion drafts, Done, restarts and
+//! document switches (REQ-178.3), and opening a design writes nothing. A sent request belongs to
 //! the posted message: its action and view facts (`design_requests`), its numbered places
 //! (`design_places`, also held by drafts), the screen and role of each picture
 //! (`design_pictures`; the bytes are the message's attachments) and the look-again state of its
 //! runs (`design_checks`).
 //!
+//! Every place holds an element anchor (`anchors::element`) captured by the core from the saved
+//! design at the place's `source_revision`, whose object is retained like discussion evidence;
+//! the interface supplies only the start-tag offset, a stand-in and an area's region. Sending
+//! ([`Workbench::submit_design_request`]) posts one discussion through the shared submission path
+//! (`agent::submission`), anchored on place 1 (or the whole design), in one writer transaction.
+//!
 //! Rows go with their owner explicitly: [`forget_discussion`] inside the discussion's deletion
 //! transaction, and `design_pictures` with each message by trigger, as the attachment links do.
-//! Depends on `storage` only; `conversations` calls it.
-use crate::WorkbenchError;
-use rusqlite::Connection;
+//! Depends on `storage`, `anchors`, `conversations`, `discussions` and the views' accounting;
+//! `agent` calls [`request_context`](super::request_context) for the turn context.
+use super::views::{BlockedReason, DesignViewAccounting};
+use crate::agent::{AgentChoice, SubmitReceipt};
+use crate::anchors::{AnchorKind, ElementPlace, ElementScope, Region, SourceAnchor, StandIn};
+use crate::conversations::{
+    ComposerPreferences, ComposerRecipient, DiscussionOwner, DiscussionScope, DiscussionVisibility,
+    Submission,
+};
+use crate::discussions::{
+    CurrentAnchorSource, DiscussionAnchor, attach_discussion, retained_source,
+};
+use crate::wire::required_option;
+use crate::{Cancellation, Workbench, WorkbenchError, WriterSection, files};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+
+/// Most places one request holds (REQ-179.1).
+pub const MAXIMUM_PLACES: usize = 24;
+/// Most bytes of a place's words.
+pub const MAXIMUM_WORDS_BYTES: usize = 4 * 1024;
+/// Most computed styles a place keeps.
+const MAXIMUM_STYLES: usize = 32;
+/// Most characters of a style name or value, a role, a name or a size name.
+const MAXIMUM_DETAIL_CHARS: usize = 256;
+/// The views' list limits (REQ-173.5, REQ-185.1), kept for the request as a whole.
+const MAXIMUM_BLOCKED: usize = 50;
+const MAXIMUM_LOADED_PATHS: usize = 256;
+/// Most views one request names: one per screen with a place.
+const MAXIMUM_VIEWS: usize = MAXIMUM_PLACES;
+/// The message of a Polish request sent with an empty field (D32).
+pub const POLISH_WORDING: &str =
+    "Polish this: keep the content and behaviour, use the design's own tokens";
 
 /// Schema 40 → 41: the design tables and the trigger that removes a message's picture rows with
 /// it. New tables and a trigger only; no existing row changes. Cut actions and place kinds (D58,
@@ -110,3 +149,1637 @@ pub(crate) fn forget_discussion(
     }
     Ok(())
 }
+
+/// What a design request asks of the agent (REQ-181.1). Describe and Polish are available; the
+/// others arrive with their increments (SPEC-024 T5.7, T5.8, T6.6, T7.2) and are refused until
+/// then. Stored by variant name in `design_requests.action`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum DesignAction {
+    /// Do what each place's words say.
+    Describe,
+    /// Sent with an empty field: polish the selection (D32).
+    Polish,
+    Variations,
+    ComponentEdit,
+    ComponentUse,
+    AddStates,
+    FillContent,
+    CheckSizes,
+    NewScreen,
+}
+
+impl DesignAction {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Describe => "Describe",
+            Self::Polish => "Polish",
+            Self::Variations => "Variations",
+            Self::ComponentEdit => "ComponentEdit",
+            Self::ComponentUse => "ComponentUse",
+            Self::AddStates => "AddStates",
+            Self::FillContent => "FillContent",
+            Self::CheckSizes => "CheckSizes",
+            Self::NewScreen => "NewScreen",
+        }
+    }
+
+    pub(crate) fn from_stored(text: &str) -> Result<Self, WorkbenchError> {
+        serde_json::from_value(serde_json::Value::String(text.to_owned())).map_err(|_| {
+            WorkbenchError::RecoveryRequired(format!("Unknown stored design action {text}."))
+        })
+    }
+}
+
+/// Where a place is on its screen. The core captures the anchor from the saved design: an
+/// element's start tag, or the document's first start tag for the whole screen and an area.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum DesignPlaceTarget {
+    /// The element whose start tag begins at `offset` (its `data-ps-at`) in the place's revision.
+    Element {
+        offset: u64,
+        /// The clicked element when it has no place of its own (REQ-179.4).
+        #[serde(deserialize_with = "required_option")]
+        #[cfg_attr(feature = "specta", specta(type = Option<StandIn>))]
+        stand_in: Option<StandIn>,
+    },
+    /// The screen as a whole (D28).
+    Screen,
+    /// An area drawn on the screen.
+    Area { region: Region },
+}
+
+impl DesignPlaceTarget {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Element { .. } => "Element",
+            Self::Screen => "Screen",
+            Self::Area { .. } => "Area",
+        }
+    }
+
+    fn element_place(&self) -> ElementPlace {
+        match self {
+            Self::Element { offset, stand_in } => ElementPlace::Element {
+                offset: *offset,
+                stand_in: stand_in.clone(),
+            },
+            Self::Screen => ElementPlace::WholeDesign { region: None },
+            Self::Area { region } => ElementPlace::WholeDesign {
+                region: Some(*region),
+            },
+        }
+    }
+
+    /// Whether `anchor` was captured for this target.
+    pub(crate) fn selects(&self, anchor: &SourceAnchor) -> bool {
+        Self::of_anchor(self.kind(), anchor).is_ok_and(|target| target == *self)
+    }
+
+    /// Captures this target's anchor from the verified `snapshot` of its design.
+    pub(crate) fn capture(
+        &self,
+        snapshot: &crate::anchors::SourceSnapshot,
+    ) -> Result<SourceAnchor, crate::anchors::AnchorError> {
+        SourceAnchor::capture_element(snapshot, self.element_place())
+    }
+
+    /// The target an anchor captured for a place of `kind` stands for.
+    fn of_anchor(kind: &str, anchor: &SourceAnchor) -> Result<Self, WorkbenchError> {
+        let landmarks = anchor.element().ok_or_else(|| {
+            WorkbenchError::RecoveryRequired("A stored design place has no element anchor.".into())
+        })?;
+        match (kind, landmarks.scope, landmarks.region) {
+            ("Element", ElementScope::Element, None) => Ok(Self::Element {
+                offset: anchor.range().start(),
+                stand_in: landmarks.stand_in.clone(),
+            }),
+            ("Screen", ElementScope::WholeDesign, None) => Ok(Self::Screen),
+            ("Area", ElementScope::WholeDesign, Some(region)) => Ok(Self::Area { region }),
+            _ => Err(WorkbenchError::RecoveryRequired(
+                "A stored design place does not match its anchor.".into(),
+            )),
+        }
+    }
+}
+
+/// The viewport a design was shown at: its CSS size and the device size's name, if one was
+/// chosen (REQ-174).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DesignViewport {
+    pub width: u32,
+    pub height: u32,
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
+    pub name: Option<String>,
+}
+
+impl DesignViewport {
+    fn validate(&self) -> Result<(), WorkbenchError> {
+        if !(1..=16_384).contains(&self.width) || !(1..=16_384).contains(&self.height) {
+            return Err(WorkbenchError::InvalidInput(
+                "A design viewport is 1 to 16384 CSS pixels in each direction.".into(),
+            ));
+        }
+        if let Some(name) = &self.name {
+            bounded_text("A size name", name)?;
+        }
+        Ok(())
+    }
+}
+
+/// A place's box in CSS pixels of its viewport, as the frame measured it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DesignPlaceBox {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// What the frame reported about a place when it was picked (REQ-179.5): shown and sent to the
+/// agent as reported, never used to decide a write (D50).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DesignPlaceDetails {
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<DesignPlaceBox>))]
+    pub bounds: Option<DesignPlaceBox>,
+    pub viewport: DesignViewport,
+    /// Computed styles by CSS property name (`font-size`, `color`, …), at most 32.
+    pub styles: BTreeMap<String, String>,
+    /// The accessible role computed from markup; empty for none.
+    pub role: String,
+    /// The accessible name computed from markup.
+    pub name: String,
+}
+
+impl DesignPlaceDetails {
+    fn validate(&self) -> Result<(), WorkbenchError> {
+        self.viewport.validate()?;
+        if let Some(bounds) = &self.bounds
+            && ![bounds.x, bounds.y, bounds.width, bounds.height]
+                .iter()
+                .all(|value| value.is_finite())
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "A place's box has a coordinate that is not a number.".into(),
+            ));
+        }
+        if self.styles.len() > MAXIMUM_STYLES {
+            return Err(WorkbenchError::Limit(format!(
+                "A place keeps at most {MAXIMUM_STYLES} styles."
+            )));
+        }
+        for (name, value) in &self.styles {
+            bounded_text("A style name", name)?;
+            bounded_text("A style value", value)?;
+        }
+        bounded_text("An accessible role", &self.role)?;
+        bounded_text("An accessible name", &self.name)
+    }
+}
+
+/// `design_places.details`: the reported details and whether relocation lost the place.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredDetails {
+    bounds: Option<DesignPlaceBox>,
+    viewport: DesignViewport,
+    styles: BTreeMap<String, String>,
+    role: String,
+    name: String,
+    not_found: bool,
+}
+
+impl StoredDetails {
+    fn of(details: &DesignPlaceDetails, not_found: bool) -> Self {
+        Self {
+            bounds: details.bounds,
+            viewport: details.viewport.clone(),
+            styles: details.styles.clone(),
+            role: details.role.clone(),
+            name: details.name.clone(),
+            not_found,
+        }
+    }
+
+    fn split(self) -> (DesignPlaceDetails, bool) {
+        (
+            DesignPlaceDetails {
+                bounds: self.bounds,
+                viewport: self.viewport,
+                styles: self.styles,
+                role: self.role,
+                name: self.name,
+            },
+            self.not_found,
+        )
+    }
+}
+
+/// A place the interface sends: in a draft (with its words) or the selection open in the dialog.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DesignPlaceInput {
+    pub target: DesignPlaceTarget,
+    /// The screen's specification; all places of a request share one (D52).
+    pub specification_id: String,
+    /// The design, relative to its specification's folder.
+    pub screen_path: String,
+    /// The canvas node, when picked on a canvas.
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
+    pub screen_node: Option<String>,
+    /// The revision on screen when the place was picked; the target is checked against it.
+    pub source_revision: String,
+    /// At most 4 KiB. The dialog's open selection carries none: its words are the field's text.
+    pub words: String,
+    pub details: DesignPlaceDetails,
+}
+
+impl DesignPlaceInput {
+    fn validate(&self) -> Result<(), WorkbenchError> {
+        if !matches!(files::kind(&self.screen_path), crate::DocumentKind::Design) {
+            return Err(WorkbenchError::InvalidInput(
+                "A place is on an HTML design.".into(),
+            ));
+        }
+        if let Some(node) = &self.screen_node {
+            bounded_text("A canvas node", node)?;
+        }
+        if self.words.len() > MAXIMUM_WORDS_BYTES {
+            return Err(WorkbenchError::Limit("A place's words allow 4 KiB.".into()));
+        }
+        self.details.validate()
+    }
+}
+
+/// One numbered place of a design draft or request.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DesignPlace {
+    /// 1 to 24, in the order the places were kept.
+    pub number: u8,
+    /// The target in `source_revision`.
+    pub target: DesignPlaceTarget,
+    pub specification_id: String,
+    pub screen_path: String,
+    pub screen_node: Option<String>,
+    /// The revision the place's anchor holds.
+    pub source_revision: String,
+    pub words: String,
+    pub details: DesignPlaceDetails,
+    /// The design changed and the place could not be found in it (REQ-178.4): shown as "Not
+    /// found"; the draft cannot be sent until it is removed or picked again.
+    pub not_found: bool,
+}
+
+/// The whole value of a design draft that [`Workbench::save_design_draft`] stores.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DesignDraftInput {
+    /// The tray's note for the whole request; may be empty.
+    pub body: String,
+    /// The recipient, model and approval the request goes with.
+    pub preferences: ComposerPreferences,
+    /// Who reads the discussion the request starts.
+    pub visibility: DiscussionVisibility,
+    pub viewport: DesignViewport,
+    pub look_again: bool,
+    /// The kept places in order, at most 24; numbered from 1.
+    pub places: Vec<DesignPlaceInput>,
+}
+
+/// The unsent request on one design or canvas (REQ-178.3).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DesignDraft {
+    pub id: String,
+    pub specification_id: String,
+    /// The design or canvas, relative to the specification's folder.
+    pub relative_path: String,
+    /// Bumped by every change; the compare-and-set token of the next change.
+    pub revision: i64,
+    pub body: String,
+    pub preferences: ComposerPreferences,
+    pub visibility: DiscussionVisibility,
+    pub viewport: DesignViewport,
+    pub look_again: bool,
+    pub places: Vec<DesignPlace>,
+}
+
+/// A saved draft revision the interface names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DraftRevision {
+    pub draft_id: String,
+    pub revision: i64,
+}
+
+/// One send of a design request (design §8): the design draft at `draft_revision` with the
+/// selection open in the dialog, as one discussion. Identity, recipient, choice and refinement
+/// follow [`crate::agent::SubmitRequest`]: the same `submission_id` and `content_digest` (the
+/// interface computes it over the design draft revision, the dialog's draft revision and the
+/// action) return the stored receipt.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DesignSubmitRequest {
+    pub draft_id: String,
+    pub draft_revision: i64,
+    /// The selection dialog's inline draft and the revision its field's text was saved as;
+    /// `None` when the dialog has none (an empty field): the core then makes one.
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<DraftRevision>))]
+    pub discussion_draft: Option<DraftRevision>,
+    /// The selection open in the dialog, sent as the last place with the field's text as its
+    /// words (its own `words` must be empty); `None` for the tray's Send.
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<DesignPlaceInput>))]
+    pub current_place: Option<DesignPlaceInput>,
+    pub action: DesignAction,
+    /// The component name of a component action; `None` otherwise.
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
+    pub action_detail: Option<String>,
+    /// The calling window's registered views of the request's screens, whose blocked requests
+    /// and loaded files go with the request.
+    pub view_ids: Vec<String>,
+    pub submission_id: String,
+    pub content_digest: String,
+    pub to: ComposerRecipient,
+    pub answer_only: bool,
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<AgentChoice>))]
+    pub choice: Option<AgentChoice>,
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
+    pub refinement_id: Option<String>,
+}
+
+/// What a discussion list row says of a design request's discussion (REQ-181.6): it is listed at
+/// place 1's element with "‹n› places", or as "Whole design" when place 1 has no element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DesignRequestListing {
+    pub places: u32,
+    pub whole_design: bool,
+}
+
+/// The places of a posted design request, each located in its design's current saved revision
+/// (REQ-181.6: the open discussion's numbers).
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ShownDesignRequest {
+    pub message_id: String,
+    pub action: DesignAction,
+    pub viewport: DesignViewport,
+    pub places: Vec<ShownDesignPlace>,
+}
+
+/// One place of a posted request with its current attachment.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ShownDesignPlace {
+    pub number: u8,
+    pub target: DesignPlaceTarget,
+    pub specification_id: String,
+    pub screen_path: String,
+    pub screen_node: Option<String>,
+    pub words: String,
+    pub details: DesignPlaceDetails,
+    /// The original evidence and where it is in the current saved design.
+    pub anchor: DiscussionAnchor,
+}
+
+/// A place as stored, with its verified-digest anchor.
+#[derive(Clone)]
+struct StoredPlace {
+    number: u8,
+    specification_id: String,
+    screen_path: String,
+    screen_node: Option<String>,
+    target: DesignPlaceTarget,
+    anchor: SourceAnchor,
+    words: String,
+    details: DesignPlaceDetails,
+    not_found: bool,
+}
+
+impl StoredPlace {
+    fn public(&self) -> DesignPlace {
+        DesignPlace {
+            number: self.number,
+            target: self.target.clone(),
+            specification_id: self.specification_id.clone(),
+            screen_path: self.screen_path.clone(),
+            screen_node: self.screen_node.clone(),
+            source_revision: self.anchor.original_revision().to_owned(),
+            words: self.words.clone(),
+            details: self.details.clone(),
+            not_found: self.not_found,
+        }
+    }
+
+    /// Whether `input` names this place: the same screen, revision and target.
+    fn is(&self, input: &DesignPlaceInput) -> bool {
+        self.specification_id == input.specification_id
+            && self.screen_path == input.screen_path
+            && self.anchor.original_revision() == input.source_revision
+            && self.target == input.target
+    }
+
+    fn insert(&self, connection: &Connection, owner: Owner<'_>) -> Result<(), WorkbenchError> {
+        let (owner_kind, owner_id) = owner.columns();
+        connection.execute(
+            "INSERT INTO design_places(owner_kind,owner_id,number,kind,specification_id,screen_path,
+                 screen_node,source_revision,evidence,evidence_digest,words,details)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![
+                owner_kind,
+                owner_id,
+                self.number,
+                self.target.kind(),
+                self.specification_id,
+                self.screen_path,
+                self.screen_node,
+                self.anchor.original_revision(),
+                self.anchor.encode()?,
+                self.anchor.evidence_digest(),
+                self.words,
+                serde_json::to_string(&StoredDetails::of(&self.details, self.not_found))?,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The text a place stands for in a numbered list when it has no words.
+    fn label(&self) -> String {
+        match &self.target {
+            DesignPlaceTarget::Screen => "the whole screen".into(),
+            DesignPlaceTarget::Area { .. } => "the area".into(),
+            DesignPlaceTarget::Element { .. } => match self.anchor.element() {
+                Some(landmarks) if !landmarks.text_excerpt.is_empty() => {
+                    let excerpt: String = landmarks.text_excerpt.chars().take(60).collect();
+                    format!("{} “{excerpt}”", landmarks.tag)
+                }
+                Some(landmarks) => landmarks.tag.clone(),
+                None => "the element".into(),
+            },
+        }
+    }
+}
+
+/// Who holds a set of places.
+#[derive(Clone, Copy)]
+enum Owner<'a> {
+    Draft(&'a str),
+    Message(&'a str),
+}
+
+impl<'a> Owner<'a> {
+    fn columns(self) -> (&'static str, &'a str) {
+        match self {
+            Self::Draft(id) => ("Draft", id),
+            Self::Message(id) => ("Message", id),
+        }
+    }
+}
+
+/// The places of `owner` in number order, each anchor checked against its stored digest.
+fn load_places(
+    connection: &Connection,
+    owner: Owner<'_>,
+) -> Result<Vec<StoredPlace>, WorkbenchError> {
+    let (owner_kind, owner_id) = owner.columns();
+    let mut query = connection.prepare(
+        "SELECT number,kind,specification_id,screen_path,screen_node,source_revision,evidence,
+                evidence_digest,words,details
+         FROM design_places WHERE owner_kind=?1 AND owner_id=?2 ORDER BY number",
+    )?;
+    let rows = query
+        .query_map(params![owner_kind, owner_id], |row| {
+            Ok((
+                row.get::<_, u8>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, String>(6)?,
+                row.get::<_, String>(7)?,
+                row.get::<_, String>(8)?,
+                row.get::<_, String>(9)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.into_iter()
+        .map(
+            |(
+                number,
+                kind,
+                specification_id,
+                screen_path,
+                screen_node,
+                revision,
+                evidence,
+                digest,
+                words,
+                details,
+            )| {
+                let anchor: SourceAnchor = serde_json::from_str(&evidence)?;
+                if anchor.evidence_digest() != digest || anchor.original_revision() != revision {
+                    return Err(WorkbenchError::RecoveryRequired(
+                        "A stored design place failed its digest check.".into(),
+                    ));
+                }
+                let (details, not_found) = serde_json::from_str::<StoredDetails>(&details)?.split();
+                Ok(StoredPlace {
+                    number,
+                    target: DesignPlaceTarget::of_anchor(&kind, &anchor)?,
+                    specification_id,
+                    screen_path,
+                    screen_node,
+                    anchor,
+                    words,
+                    details,
+                    not_found,
+                })
+            },
+        )
+        .collect()
+}
+
+/// A design draft row without its places.
+struct DraftRow {
+    id: String,
+    specification_id: String,
+    relative_path: String,
+    revision: i64,
+    body: String,
+    preferences: ComposerPreferences,
+    visibility: DiscussionVisibility,
+    viewport: DesignViewport,
+    look_again: bool,
+}
+
+const DRAFT_COLUMNS: &str =
+    "id,specification_id,relative_path,revision,body,preferences,visibility,
+    viewport_width,viewport_height,size_name,look_again";
+
+fn draft_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DraftRow> {
+    Ok(DraftRow {
+        id: row.get(0)?,
+        specification_id: row.get(1)?,
+        relative_path: row.get(2)?,
+        revision: row.get(3)?,
+        body: row.get(4)?,
+        preferences: row.get(5)?,
+        visibility: row.get(6)?,
+        viewport: DesignViewport {
+            width: row.get(7)?,
+            height: row.get(8)?,
+            name: row.get(9)?,
+        },
+        look_again: row.get(10)?,
+    })
+}
+
+fn draft_by_path(
+    connection: &Connection,
+    specification_id: &str,
+    relative_path: &str,
+) -> Result<Option<DraftRow>, WorkbenchError> {
+    Ok(connection
+        .query_row(
+            &format!(
+                "SELECT {DRAFT_COLUMNS} FROM design_drafts WHERE specification_id=?1 AND relative_path=?2"
+            ),
+            params![specification_id, relative_path],
+            draft_row,
+        )
+        .optional()?)
+}
+
+fn draft_by_id(connection: &Connection, draft_id: &str) -> Result<DraftRow, WorkbenchError> {
+    connection
+        .query_row(
+            &format!("SELECT {DRAFT_COLUMNS} FROM design_drafts WHERE id=?1"),
+            [draft_id],
+            draft_row,
+        )
+        .optional()?
+        .ok_or_else(|| WorkbenchError::NotFound("The design draft no longer exists.".into()))
+}
+
+/// The draft `row` with its places.
+fn full_draft(connection: &Connection, row: DraftRow) -> Result<DesignDraft, WorkbenchError> {
+    let places = load_places(connection, Owner::Draft(&row.id))?
+        .iter()
+        .map(StoredPlace::public)
+        .collect();
+    Ok(DesignDraft {
+        id: row.id,
+        specification_id: row.specification_id,
+        relative_path: row.relative_path,
+        revision: row.revision,
+        body: row.body,
+        preferences: row.preferences,
+        visibility: row.visibility,
+        viewport: row.viewport,
+        look_again: row.look_again,
+        places,
+    })
+}
+
+fn stale_design_draft() -> WorkbenchError {
+    WorkbenchError::Conflict("The design draft changed. Reload it and try again.".into())
+}
+
+fn bounded_text(what: &str, text: &str) -> Result<(), WorkbenchError> {
+    if text.chars().count() > MAXIMUM_DETAIL_CHARS {
+        return Err(WorkbenchError::Limit(format!(
+            "{what} allows {MAXIMUM_DETAIL_CHARS} characters."
+        )));
+    }
+    Ok(())
+}
+
+/// What the composer of a selection dialog reads of a design's draft
+/// ([`Workbench::design_composer_state`]).
+pub(crate) struct DraftComposerFacts {
+    pub preferences: ComposerPreferences,
+    pub visibility: DiscussionVisibility,
+    pub has_places: bool,
+}
+
+/// The composer facts of the design draft of `relative_path`, if it has one.
+pub(crate) fn draft_composer_facts(
+    connection: &Connection,
+    specification_id: &str,
+    relative_path: &str,
+) -> Result<Option<DraftComposerFacts>, WorkbenchError> {
+    let Some(row) = draft_by_path(connection, specification_id, relative_path)? else {
+        return Ok(None);
+    };
+    let has_places = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM design_places WHERE owner_kind='Draft' AND owner_id=?1)",
+        [&row.id],
+        |r| r.get(0),
+    )?;
+    Ok(Some(DraftComposerFacts {
+        preferences: row.preferences,
+        visibility: row.visibility,
+        has_places,
+    }))
+}
+
+/// The SQL of a discussion list row's [`DesignRequestListing`] columns over its first message
+/// `fm`: `design_places` (NULL without a request) and `design_whole` (place 1 has no element).
+pub(crate) const LISTING_COLUMNS: &str = "
+    (SELECT COUNT(*) FROM design_places dp WHERE dp.owner_kind='Message' AND dp.owner_id=fm.id
+        AND EXISTS(SELECT 1 FROM design_requests dr WHERE dr.message_id=fm.id)) AS design_places,
+    (SELECT dp.kind!='Element' FROM design_places dp
+        WHERE dp.owner_kind='Message' AND dp.owner_id=fm.id AND dp.number=1) AS design_whole";
+
+/// The listing of a row read with [`LISTING_COLUMNS`].
+pub(crate) fn listing(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<DesignRequestListing>> {
+    let places: Option<u32> = row.get("design_places")?;
+    let whole: Option<bool> = row.get("design_whole")?;
+    Ok(match (places, whole) {
+        (Some(places), Some(whole_design)) if places > 0 => Some(DesignRequestListing {
+            places,
+            whole_design,
+        }),
+        _ => None,
+    })
+}
+
+/// A place captured from the saved design before the writer is taken; its source object is
+/// installed.
+struct CapturedPlace {
+    input: DesignPlaceInput,
+    anchor: SourceAnchor,
+}
+
+impl Workbench {
+    /// The design draft of `relative_path`, or `None` when it has none. Opening a design calls
+    /// this and writes nothing (REQ-178.3).
+    pub fn open_design_draft(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+    ) -> Result<Option<DesignDraft>, WorkbenchError> {
+        let reads = self.core.reads()?;
+        crate::storage::spec_identity(&reads, specification_id)?;
+        draft_by_path(&reads, specification_id, relative_path)?
+            .map(|row| full_draft(&reads, row))
+            .transpose()
+    }
+
+    /// Saves the whole design draft of `relative_path`: the first save (`expected_revision`
+    /// `None`) creates it, later saves replace it at `expected_revision` and bump the revision.
+    /// A place kept from the stored draft (same screen, revision and target) keeps its evidence
+    /// and its "Not found" state; a new place is captured from the saved design, which must
+    /// still be at the place's `source_revision`, and its target must be a start tag of it
+    /// (REQ-189.2).
+    ///
+    /// Errors: `Conflict` for a stale revision, an existing draft on a first save, or a design
+    /// that changed since the place was picked; `InvalidInput` for a target that is not a start
+    /// tag or an invalid value; `Limit` for more than 24 places or oversized text.
+    pub fn save_design_draft(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+        expected_revision: Option<i64>,
+        input: DesignDraftInput,
+    ) -> Result<DesignDraft, WorkbenchError> {
+        // Canvases get drafts when they arrive (SPEC-024 T6.1).
+        if !matches!(files::kind(relative_path), crate::DocumentKind::Design) {
+            return Err(WorkbenchError::InvalidInput(
+                "A design draft belongs to an HTML design.".into(),
+            ));
+        }
+        if input.places.len() > MAXIMUM_PLACES {
+            return Err(WorkbenchError::Limit(format!(
+                "A request holds at most {MAXIMUM_PLACES} places."
+            )));
+        }
+        input.preferences.validate()?;
+        input.viewport.validate()?;
+        if input.body.len() > 64 * 1024 {
+            return Err(WorkbenchError::Limit(
+                "A request's note allows 64 KiB.".into(),
+            ));
+        }
+        for place in &input.places {
+            place.validate()?;
+        }
+        let stored = {
+            let reads = self.core.reads()?;
+            crate::storage::spec_identity(&reads, specification_id)?;
+            match draft_by_path(&reads, specification_id, relative_path)? {
+                Some(row) => load_places(&reads, Owner::Draft(&row.id))?,
+                None => Vec::new(),
+            }
+        };
+        let mut snapshots = Snapshots::default();
+        let mut places = Vec::with_capacity(input.places.len());
+        for (index, place) in input.places.iter().enumerate() {
+            let kept = stored.iter().find(|stored| stored.is(place));
+            let (anchor, not_found) = match kept {
+                Some(kept) => (kept.anchor.clone(), kept.not_found),
+                None => (self.capture_place(&mut snapshots, place)?.anchor, false),
+            };
+            places.push(StoredPlace {
+                number: index as u8 + 1,
+                specification_id: place.specification_id.clone(),
+                screen_path: place.screen_path.clone(),
+                screen_node: place.screen_node.clone(),
+                target: place.target.clone(),
+                anchor,
+                words: place.words.clone(),
+                details: place.details.clone(),
+                not_found,
+            });
+        }
+        let state = self.writer()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let current = draft_by_path(&transaction, specification_id, relative_path)?;
+        let (draft_id, revision) = match (current, expected_revision) {
+            (None, None) => (uuid::Uuid::new_v4().to_string(), 1),
+            (Some(current), Some(expected)) if current.revision == expected => (
+                current.id,
+                expected.checked_add(1).ok_or_else(|| {
+                    WorkbenchError::Limit("The local version counter is exhausted.".into())
+                })?,
+            ),
+            _ => return Err(stale_design_draft()),
+        };
+        transaction.execute(
+            "INSERT INTO design_drafts(id,specification_id,relative_path,revision,body,preferences,
+                 visibility,viewport_width,viewport_height,size_name,look_again)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+             ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body=excluded.body,
+                 preferences=excluded.preferences,visibility=excluded.visibility,
+                 viewport_width=excluded.viewport_width,viewport_height=excluded.viewport_height,
+                 size_name=excluded.size_name,look_again=excluded.look_again",
+            params![
+                draft_id,
+                specification_id,
+                relative_path,
+                revision,
+                input.body,
+                input.preferences.encoded()?,
+                input.visibility.as_str(),
+                input.viewport.width,
+                input.viewport.height,
+                input.viewport.name,
+                input.look_again,
+            ],
+        )?;
+        transaction.execute(
+            "DELETE FROM design_places WHERE owner_kind='Draft' AND owner_id=?1",
+            [&draft_id],
+        )?;
+        for place in &places {
+            place.insert(&transaction, Owner::Draft(&draft_id))?;
+        }
+        let saved = full_draft(&transaction, draft_by_id(&transaction, &draft_id)?)?;
+        transaction.commit()?;
+        Ok(saved)
+    }
+
+    /// Relocates the places of the draft `draft_id` on one screen to its saved revision
+    /// `new_source_revision` with the element anchors' relocation (design §7): a found place
+    /// takes the new revision, a place that cannot be found is marked "Not found" and keeps its
+    /// evidence (REQ-178.4). Bumps the revision.
+    ///
+    /// Errors: `Conflict` for a stale revision or a design no longer at `new_source_revision`.
+    pub fn relocate_design_draft(
+        &self,
+        draft_id: &str,
+        expected_revision: i64,
+        specification_id: &str,
+        screen_path: &str,
+        new_source_revision: &str,
+    ) -> Result<DesignDraft, WorkbenchError> {
+        crate::conversations::valid_id(draft_id)?;
+        let stored = {
+            let reads = self.core.reads()?;
+            let row = draft_by_id(&reads, draft_id)?;
+            if row.revision != expected_revision {
+                return Err(stale_design_draft());
+            }
+            load_places(&reads, Owner::Draft(draft_id))?
+        };
+        let snapshot = self.source_snapshot_with_cancellation(
+            specification_id,
+            screen_path,
+            &Cancellation::new(),
+        )?;
+        snapshot
+            .require_revision(new_source_revision)
+            .map_err(crate::anchor_error)?;
+        let mut relocated = stored.clone();
+        for place in relocated.iter_mut().filter(|place| {
+            place.specification_id == specification_id
+                && place.screen_path == screen_path
+                && place.anchor.original_revision() != new_source_revision
+        }) {
+            let source = retained_source(self.core.directory(), place.anchor.original_revision())?;
+            let checked = SourceAnchor::decode(
+                &place.anchor.encode()?,
+                &place.anchor.evidence_digest(),
+                &source,
+            )?;
+            match checked.resolve_current(&snapshot, Some(&source)) {
+                crate::anchors::AnchorResolution::Attached(attachment) => {
+                    let target = match &place.target {
+                        DesignPlaceTarget::Element { stand_in, .. } => DesignPlaceTarget::Element {
+                            offset: attachment.range().start(),
+                            stand_in: stand_in.clone(),
+                        },
+                        other => other.clone(),
+                    };
+                    place.anchor = target.capture(&snapshot).map_err(crate::anchor_error)?;
+                    place.target = target;
+                    place.not_found = false;
+                }
+                crate::anchors::AnchorResolution::Unattached(_) => place.not_found = true,
+            }
+        }
+        if relocated
+            .iter()
+            .any(|place| place.anchor.original_revision() == new_source_revision)
+        {
+            self.core
+                .objects()
+                .install(new_source_revision, snapshot.source())?;
+        }
+        let state = self.writer()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let row = draft_by_id(&transaction, draft_id)?;
+        if row.revision != expected_revision {
+            return Err(stale_design_draft());
+        }
+        transaction.execute(
+            "UPDATE design_drafts SET revision=revision+1 WHERE id=?1",
+            [draft_id],
+        )?;
+        transaction.execute(
+            "DELETE FROM design_places WHERE owner_kind='Draft' AND owner_id=?1",
+            [draft_id],
+        )?;
+        for place in &relocated {
+            place.insert(&transaction, Owner::Draft(draft_id))?;
+        }
+        let saved = full_draft(&transaction, draft_by_id(&transaction, draft_id)?)?;
+        transaction.commit()?;
+        Ok(saved)
+    }
+
+    /// Discards the design draft `draft_id` at `expected_revision` with its places (the tray's
+    /// Clear, after the interface's confirmation). Errors: `Conflict` for a stale revision.
+    pub fn clear_design_draft(
+        &self,
+        draft_id: &str,
+        expected_revision: i64,
+    ) -> Result<(), WorkbenchError> {
+        crate::conversations::valid_id(draft_id)?;
+        let state = self.writer()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if draft_by_id(&transaction, draft_id)?.revision != expected_revision {
+            return Err(stale_design_draft());
+        }
+        delete_draft(&transaction, draft_id)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Sends a design request (design §8, REQ-181): the design draft at `draft_revision` with
+    /// the dialog's open selection becomes one discussion on place 1's specification, anchored
+    /// on place 1's element (or the whole design), whose first message is the request's text
+    /// (REQ-181.3), and the recipient acts as [`Self::submit_and_act`] would. In one writer
+    /// transaction the dialog's inline draft is taken (or one is made for an empty field), the
+    /// message posted, the places moved to it with the blocked requests and loaded files of
+    /// `view_ids` (views of `window`), the design draft deleted and the turn admitted. The same
+    /// identity and digest return the stored receipt, also after the draft is gone.
+    ///
+    /// Errors: `MixedSpecifications` for places of two specifications, `Conflict` for a stale
+    /// design or inline draft, a "Not found" place or a design changed since the open selection
+    /// was picked, `InvalidInput` for an action that does not fit the text (Polish needs an
+    /// empty request, Describe some words), `Unavailable` for an action not built yet, `NotFound`
+    /// for an ended view; and every refusal of [`Self::submit_and_act`]. Nothing is written on
+    /// any refusal.
+    pub fn submit_design_request(
+        &self,
+        window: &str,
+        request: DesignSubmitRequest,
+    ) -> Result<SubmitReceipt, WorkbenchError> {
+        let action = crate::agent::submission::SubmissionAction {
+            submission_id: &request.submission_id,
+            content_digest: &request.content_digest,
+            to: &request.to,
+            answer_only: request.answer_only,
+            choice: request.choice.as_ref(),
+            refinement_id: request.refinement_id.as_deref(),
+        };
+        action.validate()?;
+        crate::conversations::valid_id(&request.draft_id)?;
+        if !matches!(
+            request.action,
+            DesignAction::Describe | DesignAction::Polish
+        ) {
+            return Err(WorkbenchError::Unavailable(format!(
+                "The {} action is not available yet.",
+                request.action.as_str()
+            )));
+        }
+        if request.action_detail.is_some() {
+            return Err(WorkbenchError::InvalidInput(
+                "Only a component action names a component.".into(),
+            ));
+        }
+        if request.view_ids.len() > MAXIMUM_VIEWS {
+            return Err(WorkbenchError::Limit(
+                "A request names at most one view per place.".into(),
+            ));
+        }
+        if let Some(place) = &request.current_place {
+            place.validate()?;
+            if !place.words.is_empty() {
+                return Err(WorkbenchError::InvalidInput(
+                    "The open selection's words are the dialog's text.".into(),
+                ));
+            }
+        }
+        if let Some(receipt) =
+            self.submission_replay(&request.submission_id, &request.content_digest)?
+        {
+            return Ok(receipt);
+        }
+        let (row, kept) = {
+            let reads = self.core.reads()?;
+            let row = draft_by_id(&reads, &request.draft_id)?;
+            let places = load_places(&reads, Owner::Draft(&row.id))?;
+            (row, places)
+        };
+        if row.revision != request.draft_revision {
+            return Err(stale_design_draft());
+        }
+        let current = request
+            .current_place
+            .as_ref()
+            .map(|place| self.capture_place(&mut Snapshots::default(), place))
+            .transpose()?;
+        let mut places = kept;
+        if let Some(current) = &current {
+            places.push(StoredPlace {
+                number: places.len() as u8 + 1,
+                specification_id: current.input.specification_id.clone(),
+                screen_path: current.input.screen_path.clone(),
+                screen_node: current.input.screen_node.clone(),
+                target: current.input.target.clone(),
+                anchor: current.anchor.clone(),
+                words: String::new(),
+                details: current.input.details.clone(),
+                not_found: false,
+            });
+        }
+        let specification_id = request_specification(&places)?;
+        let accounting = request
+            .view_ids
+            .iter()
+            .map(|view_id| self.design_view_accounting(window, view_id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let (blocked, loaded_paths) = merged_accounting(&accounting);
+        let owner = DiscussionOwner::specification(&specification_id);
+        let mut built = DesignRequestDraft {
+            request: &request,
+            row,
+            places,
+            specification_id,
+            blocked,
+            loaded_paths,
+        };
+        self.submit_built(action, &owner, &mut built)
+    }
+
+    /// The places of the design request that started `conversation_id`, each located in its
+    /// design's current saved revision; `None` for a discussion without one. Reads only.
+    pub fn design_request_places(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Option<ShownDesignRequest>, WorkbenchError> {
+        crate::conversations::valid_id(conversation_id)?;
+        let (message_id, action, viewport, places) = {
+            let reads = self.core.reads()?;
+            crate::conversations::required_conversation(&reads, conversation_id)?;
+            let Some((message_id, action, width, height, name)) = reads
+                .query_row(
+                    "SELECT r.message_id,r.action,r.viewport_width,r.viewport_height,r.size_name
+                     FROM design_requests r JOIN messages m ON m.id=r.message_id
+                     WHERE m.conversation_id=?1 ORDER BY m.ordinal LIMIT 1",
+                    [conversation_id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
+                )
+                .optional()?
+            else {
+                return Ok(None);
+            };
+            let places = load_places(&reads, Owner::Message(&message_id))?;
+            (
+                message_id,
+                DesignAction::from_stored(&action)?,
+                DesignViewport {
+                    width,
+                    height,
+                    name,
+                },
+                places,
+            )
+        };
+        let mut current: HashMap<(String, String), CurrentAnchorSource> = HashMap::new();
+        let mut shown = Vec::with_capacity(places.len());
+        for place in places {
+            let key = (place.specification_id.clone(), place.screen_path.clone());
+            if !current.contains_key(&key) {
+                let source = self.current_anchor_source(&key.0, &key.1)?;
+                current.insert(key.clone(), source);
+            }
+            let source = retained_source(self.core.directory(), place.anchor.original_revision())?;
+            let anchor = SourceAnchor::decode(
+                &place.anchor.encode()?,
+                &place.anchor.evidence_digest(),
+                &source,
+            )?;
+            shown.push(ShownDesignPlace {
+                number: place.number,
+                target: place.target,
+                specification_id: place.specification_id,
+                screen_path: place.screen_path,
+                screen_node: place.screen_node,
+                words: place.words,
+                details: place.details,
+                anchor: attach_discussion(anchor.clone(), &anchor, &source, 1, &current[&key]),
+            });
+        }
+        Ok(Some(ShownDesignRequest {
+            message_id,
+            action,
+            viewport,
+            places: shown,
+        }))
+    }
+
+    /// Captures the anchor of `place` from its saved design, which must be at the place's
+    /// revision, and installs the revision's object so the anchor can be stored.
+    fn capture_place(
+        &self,
+        snapshots: &mut Snapshots,
+        place: &DesignPlaceInput,
+    ) -> Result<CapturedPlace, WorkbenchError> {
+        let key = (place.specification_id.clone(), place.screen_path.clone());
+        if !snapshots.0.contains_key(&key) {
+            let snapshot = self.source_snapshot_with_cancellation(
+                &place.specification_id,
+                &place.screen_path,
+                &Cancellation::new(),
+            )?;
+            snapshots.0.insert(key.clone(), (snapshot, false));
+        }
+        let (snapshot, installed) = snapshots.0.get_mut(&key).ok_or_else(|| {
+            WorkbenchError::RecoveryRequired("A captured design was not kept.".into())
+        })?;
+        snapshot
+            .require_revision(&place.source_revision)
+            .map_err(crate::anchor_error)?;
+        let anchor = place
+            .target
+            .capture(snapshot)
+            .map_err(crate::anchor_error)?;
+        if !*installed {
+            self.core
+                .objects()
+                .install(&place.source_revision, snapshot.source())?;
+            *installed = true;
+        }
+        Ok(CapturedPlace {
+            input: place.clone(),
+            anchor,
+        })
+    }
+}
+
+/// The saved designs read while places are captured, each with whether its object is installed.
+#[derive(Default)]
+struct Snapshots(HashMap<(String, String), (crate::anchors::SourceSnapshot, bool)>);
+
+/// The one specification all `places` are on (D52). Errors: `InvalidInput` without places or
+/// with more than 24, `MixedSpecifications` for two specifications, `Conflict` for a place
+/// that was not found (REQ-178.4).
+fn request_specification(places: &[StoredPlace]) -> Result<String, WorkbenchError> {
+    let first = places
+        .first()
+        .ok_or_else(|| WorkbenchError::InvalidInput("A design request needs a place.".into()))?;
+    if places.len() > MAXIMUM_PLACES {
+        return Err(WorkbenchError::Limit(format!(
+            "A request holds at most {MAXIMUM_PLACES} places."
+        )));
+    }
+    if places
+        .iter()
+        .any(|place| place.specification_id != first.specification_id)
+    {
+        return Err(WorkbenchError::MixedSpecifications(
+            "These places are in different specifications. Send them separately.".into(),
+        ));
+    }
+    if places.iter().any(|place| place.not_found) {
+        return Err(WorkbenchError::Conflict(
+            "A place was not found in the changed design. Remove it or pick it again.".into(),
+        ));
+    }
+    Ok(first.specification_id.clone())
+}
+
+/// One entry of `design_requests.blocked`, flat for the agent context.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StoredBlocked {
+    pub kind: String,
+    pub url: String,
+    pub reason: String,
+}
+
+/// The blocked requests and loaded files of a request's views, each listed once, within the
+/// views' own limits.
+fn merged_accounting(views: &[DesignViewAccounting]) -> (Vec<StoredBlocked>, Vec<String>) {
+    let mut blocked = Vec::new();
+    let mut loaded = Vec::new();
+    for view in views {
+        for entry in &view.blocked {
+            let stored = StoredBlocked {
+                kind: variant_name(&entry.kind),
+                url: entry.url.clone(),
+                reason: match &entry.reason {
+                    BlockedReason::Policy { directive } => directive.clone(),
+                    other => variant_name(other),
+                },
+            };
+            if blocked.len() < MAXIMUM_BLOCKED && !blocked.contains(&stored) {
+                blocked.push(stored);
+            }
+        }
+        for path in &view.loaded_paths {
+            if loaded.len() < MAXIMUM_LOADED_PATHS && !loaded.contains(path) {
+                loaded.push(path.clone());
+            }
+        }
+    }
+    (blocked, loaded)
+}
+
+/// The serde name of a unit variant.
+fn variant_name(value: &impl Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => String::new(),
+    }
+}
+
+/// The message of a request (REQ-181.3, D28, D32): the words of a single place (then the note);
+/// otherwise the numbered places with their words, then the note; D32's wording when nothing is
+/// written. `None` when the request has no text at all.
+fn request_message(places: &[StoredPlace], note: &str) -> Option<String> {
+    let note = note.trim();
+    let written = places.iter().any(|place| !place.words.trim().is_empty());
+    if !written && note.is_empty() {
+        return None;
+    }
+    let mut message = match places {
+        [single] if written => single.words.trim().to_owned(),
+        _ => places
+            .iter()
+            .map(|place| {
+                let words = place.words.trim();
+                if words.is_empty() {
+                    format!("{}. {}", place.number, place.label())
+                } else {
+                    format!("{}. {words}", place.number)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    if !note.is_empty() {
+        message.push_str("\n\n");
+        message.push_str(note);
+    }
+    Some(message)
+}
+
+fn delete_draft(connection: &Connection, draft_id: &str) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "DELETE FROM design_places WHERE owner_kind='Draft' AND owner_id=?1",
+        [draft_id],
+    )?;
+    connection.execute("DELETE FROM design_drafts WHERE id=?1", [draft_id])?;
+    Ok(())
+}
+
+/// The draft a design request posts, built inside the submission's transaction (design §8
+/// steps 1–2) and the rows it records with the message (step 4).
+struct DesignRequestDraft<'a> {
+    request: &'a DesignSubmitRequest,
+    row: DraftRow,
+    /// The kept places and the open selection last, numbered; the open selection's words are
+    /// filled in from the dialog's draft when it is built.
+    places: Vec<StoredPlace>,
+    specification_id: String,
+    blocked: Vec<StoredBlocked>,
+    loaded_paths: Vec<String>,
+}
+
+impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
+    fn build(
+        &mut self,
+        state: &WriterSection<'_>,
+        transaction: &Connection,
+    ) -> Result<(String, i64), WorkbenchError> {
+        if draft_by_id(transaction, &self.row.id)?.revision != self.request.draft_revision {
+            return Err(stale_design_draft());
+        }
+        // The dialog's draft: a saved one is taken, a live (empty) one or none is made durable.
+        let taken = match &self.request.discussion_draft {
+            None => None,
+            Some(named) => {
+                crate::conversations::valid_id(&named.draft_id)?;
+                let live = state.transient_drafts.get(&named.draft_id);
+                let durable = crate::conversations::load_draft(transaction, &named.draft_id)?;
+                let head = match (&durable, live) {
+                    (Some(durable), _) => durable.revision,
+                    (None, Some(live)) => live.draft.revision,
+                    (None, None) => {
+                        return Err(WorkbenchError::NotFound(
+                            "The dialog's draft no longer exists.".into(),
+                        ));
+                    }
+                };
+                if head != named.revision {
+                    return Err(WorkbenchError::Conflict(
+                        "The draft changed after this text was prepared. Submit its current text."
+                            .into(),
+                    ));
+                }
+                let draft = durable
+                    .clone()
+                    .or_else(|| live.map(|live| live.draft.clone()))
+                    .ok_or_else(|| {
+                        WorkbenchError::NotFound("The dialog's draft is gone.".into())
+                    })?;
+                if draft.scope != DiscussionScope::Inline
+                    || draft.conversation_id.is_some()
+                    || draft.specification_id.as_deref() != Some(&self.specification_id)
+                {
+                    return Err(WorkbenchError::InvalidInput(
+                        "The dialog's draft is not an unposted discussion of this specification."
+                            .into(),
+                    ));
+                }
+                Some((draft, durable.is_some()))
+            }
+        };
+        let words = taken
+            .as_ref()
+            .map(|(draft, _)| draft.body.clone())
+            .unwrap_or_default();
+        match (self.request.current_place.is_some(), self.places.last_mut()) {
+            (true, Some(open)) => open.words = words,
+            _ if !words.trim().is_empty() => {
+                return Err(WorkbenchError::InvalidInput(
+                    "The dialog's text needs its open selection.".into(),
+                ));
+            }
+            _ => {}
+        }
+        if self
+            .places
+            .iter()
+            .any(|place| place.words.len() > MAXIMUM_WORDS_BYTES)
+        {
+            return Err(WorkbenchError::Limit("A place's words allow 4 KiB.".into()));
+        }
+        let body = match (
+            request_message(&self.places, &self.row.body),
+            self.request.action,
+        ) {
+            (None, DesignAction::Polish) => POLISH_WORDING.to_owned(),
+            (Some(message), DesignAction::Describe) => message,
+            (None, _) => {
+                return Err(WorkbenchError::InvalidInput(
+                    "Say what to change, or send the empty request as Polish.".into(),
+                ));
+            }
+            (Some(_), _) => {
+                return Err(WorkbenchError::InvalidInput(
+                    "Polish is sent with nothing written.".into(),
+                ));
+            }
+        };
+        let first = self.places.first().ok_or_else(|| {
+            WorkbenchError::InvalidInput("A design request needs a place.".into())
+        })?;
+        let (draft_id, revision) = match taken {
+            // The dialog's words are the whole request: its saved revision is posted as is.
+            Some((draft, true)) if draft.body == body => {
+                transaction.execute(
+                    "DELETE FROM discussion_anchors WHERE draft_id=?1",
+                    [&draft.id],
+                )?;
+                (draft.id, draft.revision)
+            }
+            // The request's text (the numbered list, the note) becomes the draft's next revision.
+            Some((draft, true)) => {
+                let revision = draft.revision.checked_add(1).ok_or_else(|| {
+                    WorkbenchError::Limit("The local version counter is exhausted.".into())
+                })?;
+                transaction.execute(
+                    "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,?3,?4)",
+                    params![draft.id, revision, draft.title, body],
+                )?;
+                crate::attachments::copy(
+                    transaction,
+                    crate::attachments::Holder::Draft {
+                        draft_id: &draft.id,
+                        revision: draft.revision,
+                    },
+                    crate::attachments::Holder::Draft {
+                        draft_id: &draft.id,
+                        revision,
+                    },
+                    None,
+                )?;
+                transaction.execute(
+                    "UPDATE drafts SET revision=?2 WHERE id=?1",
+                    params![draft.id, revision],
+                )?;
+                transaction.execute(
+                    "DELETE FROM discussion_anchors WHERE draft_id=?1",
+                    [&draft.id],
+                )?;
+                (draft.id, revision)
+            }
+            Some((draft, false)) => {
+                materialise(
+                    transaction,
+                    &draft.id,
+                    &draft.composer_preferences,
+                    draft.visibility,
+                    &self.specification_id,
+                    &body,
+                )?;
+                (draft.id, 1)
+            }
+            None => {
+                let draft_id = uuid::Uuid::new_v4().to_string();
+                materialise(
+                    transaction,
+                    &draft_id,
+                    &self.row.preferences,
+                    self.row.visibility,
+                    &self.specification_id,
+                    &body,
+                )?;
+                (draft_id, 1)
+            }
+        };
+        // The discussion's anchor is place 1 (a whole-design anchor for a screen or an area),
+        // with the columns and digest an inline draft's first save writes.
+        if first.anchor.kind() != AnchorKind::Element {
+            return Err(WorkbenchError::RecoveryRequired(
+                "A design place has no element anchor.".into(),
+            ));
+        }
+        transaction.execute(
+            "INSERT INTO discussion_anchors(draft_id,source_revision,original_evidence,evidence_digest,digest_version)
+             VALUES(?1,?2,?3,?4,2)",
+            params![
+                draft_id,
+                first.anchor.original_revision(),
+                first.anchor.encode()?,
+                first.anchor.evidence_digest()
+            ],
+        )?;
+        Ok((draft_id, revision))
+    }
+
+    fn posted(
+        &mut self,
+        transaction: &Connection,
+        posted: &Submission,
+    ) -> Result<(), WorkbenchError> {
+        let first = self.places.first().ok_or_else(|| {
+            WorkbenchError::InvalidInput("A design request needs a place.".into())
+        })?;
+        transaction.execute(
+            "INSERT INTO design_requests(message_id,relative_path,canvas_path,action,action_detail,
+                 viewport_width,viewport_height,size_name,blocked,loaded_paths,look_again)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            params![
+                posted.message_id,
+                first.screen_path,
+                // Drafts are on designs until canvases arrive (SPEC-024 T6.1).
+                Option::<&str>::None,
+                self.request.action.as_str(),
+                self.request.action_detail,
+                self.row.viewport.width,
+                self.row.viewport.height,
+                self.row.viewport.name,
+                serde_json::to_string(&self.blocked)?,
+                serde_json::to_string(&self.loaded_paths)?,
+                self.row.look_again,
+            ],
+        )?;
+        for place in &self.places {
+            place.insert(transaction, Owner::Message(&posted.message_id))?;
+        }
+        delete_draft(transaction, &self.row.id)
+    }
+}
+
+/// Saves a new unposted inline draft `draft_id` of `specification_id` holding `body` as its
+/// first revision, inside the caller's transaction; the caller adds its anchor.
+fn materialise(
+    transaction: &Connection,
+    draft_id: &str,
+    preferences: &ComposerPreferences,
+    visibility: DiscussionVisibility,
+    specification_id: &str,
+    body: &str,
+) -> Result<(), WorkbenchError> {
+    crate::conversations::deletion::require_draft_identity(transaction, draft_id)?;
+    transaction.execute(
+        "INSERT INTO drafts(id,specification_id,project_id,revision,scope,composer_preferences,visibility)
+         VALUES(?1,?2,NULL,1,?3,?4,?5)",
+        params![
+            draft_id,
+            specification_id,
+            DiscussionScope::Inline.as_str(),
+            preferences.encoded()?,
+            visibility.as_str()
+        ],
+    )?;
+    transaction.execute(
+        "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,1,'',?2)",
+        params![draft_id, body],
+    )?;
+    Ok(())
+}
+
+/// The stored facts of the design request `message_id` that the agent context is made from
+/// ([`super::request_context`]); `None` for a message without one.
+pub(crate) struct StoredRequest {
+    pub action: DesignAction,
+    pub canvas_path: Option<String>,
+    pub viewport: DesignViewport,
+    pub blocked: Vec<StoredBlocked>,
+    pub places: Vec<StoredRequestPlace>,
+}
+
+/// One place of a stored request, with its verified anchor.
+pub(crate) struct StoredRequestPlace {
+    pub number: u8,
+    pub target: DesignPlaceTarget,
+    pub screen_path: String,
+    pub screen_node: Option<String>,
+    pub anchor: SourceAnchor,
+    pub words: String,
+    pub details: DesignPlaceDetails,
+}
+
+/// Reads the design request of `message_id` for its turn context; `None` for a message
+/// without one.
+pub(crate) fn stored_request(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<Option<StoredRequest>, WorkbenchError> {
+    let Some((action, canvas_path, width, height, name, blocked)) = connection
+        .query_row(
+            "SELECT action,canvas_path,viewport_width,viewport_height,size_name,blocked
+             FROM design_requests WHERE message_id=?1",
+            [message_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get::<_, String>(5)?,
+                ))
+            },
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let places = load_places(connection, Owner::Message(message_id))?
+        .into_iter()
+        .map(|place| StoredRequestPlace {
+            number: place.number,
+            target: place.target,
+            screen_path: place.screen_path,
+            screen_node: place.screen_node,
+            anchor: place.anchor,
+            words: place.words,
+            details: place.details,
+        })
+        .collect();
+    Ok(Some(StoredRequest {
+        action: DesignAction::from_stored(&action)?,
+        canvas_path,
+        viewport: DesignViewport {
+            width,
+            height,
+            name,
+        },
+        blocked: serde_json::from_str(&blocked)?,
+        places,
+    }))
+}
+
+#[cfg(test)]
+#[path = "requests_tests.rs"]
+mod tests;
