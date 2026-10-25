@@ -7,8 +7,8 @@ Each specification keeps `requirements.md`, `design.md`, `tasks.md`, and where n
 
 The primary application is the Tauri desktop app (`desktop/`, SPEC-008). The Swift macOS app and
 `crates/peer-spec-ffi` are frozen and not updated for core changes. IDs are never reused or renumbered (SPEC-003 to
-SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-229,
-SCN-547.
+SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-241,
+SCN-585.
 
 ## Decide next
 
@@ -22,7 +22,7 @@ What is waiting on you, in a suggested order. Each line names the decision, not 
 | 4a | [SPEC-028](SPEC-028-remote-reach-and-mobile/requirements.md) Remote reach and mobile | Answer Q1–Q14 (who runs the relay, Android or iOS first, may the phone accept changes, dependencies); then design and tasks; then authorize I1. |
 | 4c | [SPEC-029](SPEC-029-git-find-and-check-out/requirements.md) Git, version 1: find and check out | T1 (core read facts) done 2026-10-24. Answer Q1–Q3, then authorize T2. Commit and push and the rest are version 2 (design in `desktop/design/git-final-2026-10-24.md`). |
 | 4d | [SPEC-030](SPEC-030-git-save-share-and-review-changes/requirements.md) Git, version 2: save, send and review changes | Drafted 2026-10-24 (requirements, design, tasks, 2 ADRs). After SPEC-029. Answer Q1–Q6 (hooks environment, identity, remote, single-file specifications, reset past pushed commits, hooks for other commands); approve the hooks rule change (ADR-001); then authorize T1. |
-| 5 | [SPEC-024](SPEC-024-design-canvas/requirements.md) Design canvas | D1–D29 settled; requirements, design and tasks drafted and reviewed 2026-10-22. Review, then authorize increment 1; Q9 waits on the T4.1 capture probe. |
+| 5 | [SPEC-024](SPEC-024-design-canvas/requirements.md) Design canvas | D1–D54 settled; drafted and reviewed 2026-10-22, revised 2026-10-24/25 (selection dialog, places, results in place, canvas, design system, direct edits, local history). Review the revision, then authorize increment 1; Q10 (design-system location) before increment 7, Q11 (canvas key order) open; Q9 waits on the T4.1 capture probe. |
 | 6 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) ACP providers | Decisions settled (D1–D9). Next: design and tasks; after SPEC-022. |
 | 7 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) Guest change cards | Re-specify on SPEC-020's card format, or drop. |
 | 8 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Updater | Hosting decision (also gates the SPEC-022 catalog). |
@@ -46,6 +46,8 @@ full text; answering here is enough, the answers are then recorded there.
 | SPEC-017 Q8 | Navigator wording *Pull requests* (*Merge requests* when only GitLab is installed)? | Yes. |
 | SPEC-017 Q9 | Only signed plugin packages, or any package after showing its checksum? | Answered by SPEC-022 D3: signed catalog plus install from file after a "not verified" confirmation. |
 | [SPEC-024](SPEC-024-design-canvas/requirements.md) Q9 | After the T4.1 probe, only if Chromium does not paint an off-screen or covered window: keep background painting on for the whole app (some battery cost), or let the look-again pass wait until the window is visible? | Decide after the probe. |
+| SPEC-024 Q10 | Where does the project's design system live: a specification chosen as the design system, or a `design-system/` folder outside the specifications (agents would then need to edit a second folder)? | A specification chosen as the design system. |
+| SPEC-024 Q11 | When Peer Spec saves a canvas, keys come out in alphabetical order (files from other tools get reordered once). Accept, or approve a JSON library feature that keeps the original order? | Accept for now. |
 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) | Re-specify guest change cards on SPEC-020's card format, or drop them? | Re-specify after SPEC-020 T6. |
 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Q1 | Hosting for updates (and the SPEC-022 catalog): GitHub Releases, another static host or a private origin? | Decide with the first public release. |
 | SPEC-013 Q2 | Who generates and holds the updater signing key, and where? | You, outside the repository (hardware token or password manager); decide with Q1. |
@@ -69,7 +71,7 @@ full text; answering here is enough, the answers are then recorded there.
 | [SPEC-022](SPEC-022-extensions/requirements.md) | Extensions | One plugin system: program plugins and view plugins, official catalog and install from file, an Extensions page; only edge features are extensions. | Draft; decisions settled 2026-10-18. |
 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) | Agent providers as plugins | Any ACP agent (OpenCode, Goose, Gemini CLI, local models through them) as a provider; "Less protected" where no OS sandbox exists; registry install from the start. | Draft; decisions settled 2026-10-18. |
 | [SPEC-017](SPEC-017-code-review/proposal.md) | Code review via plugins | Pull and merge request review through code-host plugins, GitLab first. | Proposal; first SPEC-022 extension. |
-| [SPEC-024](SPEC-024-design-canvas/requirements.md) | Design canvas | HTML designs in the reader, view only by default; Design mode marks elements, retypes text and tweaks CSS variables; one request to Chat or the agent with a screenshot; the app shows the agent its result once; rendered before and after in review. | Draft 2026-10-22 (requirements, design, tasks, ADRs); not authorized; after SPEC-021. |
+| [SPEC-024](SPEC-024-design-canvas/requirements.md) | Design canvas | HTML designs and `.canvas` app boards (JSON Canvas) in the reader, view only by default; Design mode: click anything and the comment box opens there with design tools at its side; several places per request, direct edits applied at once with undo and a limited local history, pictures, results kept or undone in place, variations, Play through flows, arranging, a project design system; the app shows the agent its result once; rendered review. | Draft 2026-10-22, revised 2026-10-24/25 (requirements, design, tasks, ADR-001–009); not authorized; after SPEC-021. |
 | [SPEC-028](SPEC-028-remote-reach-and-mobile/requirements.md) | Remote reach and mobile | A stateless relay that forwards SPEC-009's end-to-end encrypted session, so a paired phone reaches your own computer from anywhere (no account, no stored content, computer must be on); a minimal mobile app to browse and read specifications, write prompts to your agent and see it work; later, shared specifications over the same relay. | Draft proposal 2026-10-22; Q1–Q14 open; no design or tasks yet. |
 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) | Guest change cards | Guests see the host's change cards read-only. | Draft; predates SPEC-020's card format. |
 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) | Desktop updater | Signed in-app updates from a pinned release origin, with postpone and disable. | Draft; waits on hosting. |
@@ -109,5 +111,6 @@ full text; answering here is enough, the answers are then recorded there.
 | Idea | Source | Notes |
 |---|---|---|
 | C4 and other diagram viewers | User, 2026-10-18 | A view plugin (SPEC-022 kind); API not specified yet. |
+| History for every document | User, 2026-10-25 | SPEC-024 D47/D48: the local history store records every text document; show Version history, Undo and Restore for Markdown and other documents too. |
 | Provider instances and multiple accounts, per-project provider switches, provider environment editor, favourites and recents in the model menu | SPEC-021 research | Deferred from SPEC-021. |
 | "Implement this specification" in a Git worktree | SPEC-016 D9 | Later specification. |

@@ -10,7 +10,7 @@ them before they are relied on.
 |---|---|---|---|---|
 | Codex app-server | Yes | `turn/start` and `turn/steer` `input[]` item `{"type":"localImage","path":"<absolute>"}` (also `{"type":"image","url":"data:…"}`) | The installed Codex's generated schema (`codex app-server generate-json-schema`, `definitions.UserInput.oneOf`) lists `localImage` in Codex 0.160.0. The repo already gates `skill` items on that schema in `agent/providers/codex/prompt_protocol.rs:138-155`. No per-model vision flag was found in the schema. | `codex/thread.rs:135-146` sends one text item plus skill items; steering `codex/session.rs:468,707-710`; refinement `codex/refinement.rs:97-98`. |
 | Claude Code (`-p --input-format stream-json`) | Yes | User line `message.content` with `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"…"}}` blocks | None to query; documented as a streaming-input feature (code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode). A malformed image becomes a text note and the session continues. | `claude/turn.rs:370,1315` send text blocks only. |
-| OpenCode (ACP) | Yes | ACP `session/prompt` block `{"type":"image","data":"<base64>","mimeType":"image/png"}` | OpenCode answers `initialize` with `promptCapabilities:{embeddedContext:true,image:true}` (opencode `packages/cli/src/acp/service.ts`, dev branch; the installed 1.19.3 was not run). | `acp/turn.rs:190,475` send text only; `acp/client.rs:39-43` reads only `protocolVersion` and `loadSession`, not `promptCapabilities`. |
+| OpenCode (ACP) | Yes | ACP `session/prompt` block `{"type":"image","data":"<base64>","mimeType":"image/png"}` | OpenCode answers `initialize` with `promptCapabilities:{embeddedContext:true,image:true}` (opencode `packages/cli/src/acp/service.ts`, dev branch; the installed 1.19.3 was not run). | `acp/turn.rs:190,475` send text only; `acp/client.rs:39-43` reads only `protocolVersion` and `loadSession`, not `promptCapabilities` *(superseded: the client now reads the image capability, see the re-baseline)*. |
 | ACP in general | Optional | Same block; `data` and `mimeType` required | `agentCapabilities.promptCapabilities.image`; clients must not send image blocks without it (agentclientprotocol.com/protocol/content, /prompt-turn). | As above. |
 
 Limits that bound the screenshot: Anthropic vision accepts JPEG, PNG, GIF, WebP, at most 8000 × 8000 px, 10 MB per
@@ -25,7 +25,7 @@ private copy and the capture (`acp/file_authority.rs:7-9`). A path in the data d
 readable by ACP agents.
 
 No image, attachment or paste-image code exists in `crates/` or the composer (`Composer.tsx:104` handles text
-pastes only).
+pastes only). *(Superseded: attachments exist since schema 37; see the re-baseline below.)*
 
 **Unverified:** Codex `localImage` formats and size limit; what Codex does with a non-vision model; Claude Code's
 raw CLI handling of image blocks (documented through the SDK only); OpenCode 1.19.3's capability answer. Task T4.1
@@ -71,8 +71,8 @@ is minimised or covered; macOS snapshot behaviour. Task T4.1 probes them.
 ## 4. Core facts
 
 - `DocumentKind { Markdown, Image, Unsupported, SourceText }` (`domain.rs:60`); `.html` is `Unsupported`
-  (`files.rs:275-297`). The text gate `Markdown | SourceText` is repeated in about ten places (`reader.rs:457`,
-  `lib.rs:643`, `agent/workspace.rs:1127,1183`, `review.rs:527`, `references.rs:423`). For new-specification creation
+  (`files.rs:275-297`). The text gate `Markdown | SourceText` is repeated in about ten places (`reader.rs:459`,
+  `lib.rs:606`, `agent/workspace.rs:1161,1217`, `review.rs:505`, `references.rs:425`; lines as of 2026-10-25). For new-specification creation
   and specification references, `review/creation.rs:285-287`, `agent/new_specification.rs:176` and
   `spec_references.rs:500,522` accept `Markdown | SourceText` (`:500` is an exhaustive `match`), while
   `agent/new_specification.rs:94` and `spec_references.rs:446,536` are Markdown-only (corrected after the second
@@ -86,7 +86,7 @@ is minimised or covered; macOS snapshot behaviour. Task T4.1 probes them.
 - Discussions: one anchor per draft (`start_inline_discussion_draft`, `discussions.rs:56-92`);
   `conversation_anchors(conversation_id, draft_id)`. Inline drafts are transient in memory until their text is
   non-empty and are deleted when it is cleared (`discussions.rs:139-200`, `conversations.rs:805-813`). Messages are
-  text only; no attachments exist. Message actors are `LocalHuman` and `Provider` only (`conversations/actor.rs:20-28`).
+  text only; no attachments exist *(superseded, see the re-baseline)*. Message actors are `LocalHuman` and `Provider` only (`conversations/actor.rs:20-28`).
 - Submissions: the interface chooses `submission_id` and an opaque `content_digest` (`agent/submission.rs:5-14`).
 - Roles: a Commenter keeps asking their own agent; edits are refused (`conversations/visibility.rs:77-100`,
   `collaboration/hosting/authority.rs` matrix).
@@ -135,3 +135,75 @@ is minimised or covered; macOS snapshot behaviour. Task T4.1 probes them.
   Current as source text). Host slots in transcripts via `review/transcriptSlots.ts`.
 - e2e: `scripts/e2e/` drives the real CEF window; scenarios `scenarios/<name>.scenario.mjs`; fake providers
   `fake-codex.exe`, `fake-claude.exe`; two-app sessions in `people-steps.mjs`; fixture `fixtures/reading-project`.
+
+## 6. Round 2: other design tools and JSON Canvas (2026-10-24)
+
+Checked in the cited documents on 2026-10-24; used for D30–D43. Drag and resize in Claude Design and v0 are known only
+from third-party posts and are not relied on.
+
+| Tool | Pointing at a part | Direct changes | Shared components |
+|---|---|---|---|
+| Figma Make | Point and edit: click an element, adjust it in a toolbar, prompt about it if you want | Properties depend on the element (for an image: replace, radius, delete) | Figma components and libraries |
+| Claude Design | Inline comments on a spot instead of describing where | Text edited in place; Tweaks sliders Claude makes per project | A design system set up once from code or brand files, inherited by every project |
+| v0 | Design mode: hover, click, a panel opens | Typography, colours, margin and padding, border, radius; applied back to code | — |
+| Lovable | Visual edits: select a component | Text, colours, fonts; carried out by its agent | — |
+
+Sources: [Figma Make point and edit](https://help.figma.com/hc/en-us/articles/31304485164695);
+[Claude Design, get started](https://support.claude.com/en/articles/14604416-get-started-with-claude-design) and
+[design system setup](https://support.claude.com/en/articles/14604397-set-up-your-design-system-in-claude-design);
+[v0 design mode](https://v0.app/docs/design-mode); [Lovable visual edits](https://docs.lovable.dev/features/design).
+
+**JSON Canvas 1.0** ([spec](https://jsoncanvas.org/spec/1.0/), MIT): a top-level object with optional `nodes` and
+`edges` arrays. Every node has `id`, `type` (`text`, `file`, `link`, `group`), integer `x`, `y`, `width`, `height` and
+optional `color`; `file` nodes have `file` (a path) and optional `subpath` (starting with `#`); `group` nodes have
+optional `label`, `background` and `backgroundStyle`. Nodes are listed in z-order, first at the bottom. Edges have
+`id`, `fromNode`, `toNode`, optional `fromSide`/`toSide` (`top`, `right`, `bottom`, `left`), `fromEnd`/`toEnd`
+(`none`, `arrow`), `color` and `label`. The specification says nothing about unknown keys; whether Obsidian keeps them when it saves is
+**unverified** (T6.1 tests our own round trip only).
+
+**Key order.** `serde_json::Map` is a `BTreeMap` unless the `preserve_order` feature is enabled; the workspace does
+not enable it (checked in `Cargo.toml` and `crates/peer-spec-core/Cargo.toml`, 2026-10-24), so a rewritten canvas has
+sorted keys (Q11).
+
+## 7. How other tools keep history (2026-10-25)
+
+Used for D48 and ADR-009.
+
+| Tool | Where | Limit | Clearing |
+|---|---|---|---|
+| IntelliJ IDEA Local History | Binary files in a `LocalHistory` folder of the IDE's system directory (`%LOCALAPPDATA%\JetBrains\<product><version>` on Windows) | 5 working days by default (days on which the file changed), configurable in Advanced Settings; also a maximum size | Wiped when a new IDE version is installed; not a substitute for version control |
+| VS Code local history (Timeline) | `Code/User/History` in the user data folder (per a third-party guide) | `workbench.localHistory.maxFileEntries`, default 50 per file (1.66 release notes) | Not checked |
+| Eclipse local history | Workspace metadata | Preferences for days to keep, entries per file and maximum file size | Not checked |
+| Miro board history | Server | Saved every hour with changes and at the end of a session; versions kept 90 days | — |
+| Figma version history | Server | Starter plan shows the last 30 days; paid plans the full history | — |
+
+Sources: [IntelliJ Local History](https://www.jetbrains.com/help/idea/local-history.html);
+[VS Code 1.66 release notes](https://code.visualstudio.com/updates/v1_66);
+[VS Code history location](https://bobbyhadz.com/blog/view-vscode-local-history);
+[Eclipse local history preferences](https://help.eclipse.org/latest/topic/org.eclipse.platform.doc.user/tasks/tasks-88.htm);
+[Miro board history](https://help.miro.com/hc/articles/360021668819);
+[Figma forum on the 30-day limit](https://forum.figma.com/ask-the-community-7/does-it-reset-after-30-days-on-free-plan-in-figjam-36969).
+
+## 8. Re-baseline after the second review (2026-10-25)
+
+Facts checked in the source on 2026-10-25 that replace older statements above:
+
+- **Attachments exist** (schema 37, `attachments.rs`): `attachments` records with `draft_attachments`,
+  `message_attachments` and `follow_up_attachments` links, removed by triggers with their holder; magic-byte
+  validation in `inspect`; limits `MAX_IMAGE_BYTES` 3.75 MiB, `MAX_IMAGE_SIDE` 8000, `MAX_ATTACHMENTS` 10 and
+  `MAX_TOTAL_BYTES` 32 MiB per holder; objects kept through `REFERENCED_ATTACHMENTS`. Guests are refused attachments
+  (`attachments.rs:580-605`, `JoinedSharedDiscussion`); collaboration sends attachment notes beside messages
+  (`collaboration/attachment_notes.rs`) behind the `attachments` hello capability.
+- **Delivery to providers** (`agent/capture/attachments.rs`, `image_inputs`): Codex `localImage` where the model's
+  input modalities list `image` (`codex/policy.rs:49`, `Unknown` for an older Codex); Claude Code base64 image blocks
+  (`claude/turn.rs:335`); ACP reads `promptCapabilities.image` (`acp/client.rs:57,221`) and refuses a turn with
+  images unless it is `Supported` (`acp/turn.rs:233`). A base64 codec exists (`base64.rs`, standard and URL-safe).
+- The composer reports the selected model's image input (`agent/composer.rs`, `selected_image_input`).
+- Schema version 40 at the time of writing; `source_operations.proposal_id` is `NOT NULL`
+  (`review/persistence.rs:30-38`) and `source_reservations.operation_id` references it; `creation_operations`
+  (`storage.rs:250`) keeps no object digests.
+- Personal preferences on this device live in `preferences.rs` (for example `agent_edit_preferences`).
+- `accept_review` (`review.rs:1256`) refuses a proposal whose file changed without a reviewed preview;
+  `accept_reviewed_proposal` (`review.rs:162`) accepts through the refreshed preview.
+- `settle_follow_ups` is at `agent/follow_ups.rs:694`; `DocumentReader.tsx:875` uses Ctrl+Z to cancel a held review
+  decision; the Edit menu's predefined Undo is at `menu.rs:247`.
