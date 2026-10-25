@@ -20,7 +20,9 @@ export function relativeDirection(key: string): "parent" | "child" | null {
 
 /** What the frame reported about its places, by the offset of each. */
 function reportsOf(places: readonly PlaceBounds[]): PlaceReports {
-  return new Map(places.map((place) => [place.offset, { bounds: place.bounds, visible: place.visible }]));
+  return new Map(
+    places.map((place) => [place.offset, { bounds: place.bounds, visible: place.visible, styles: place.styles }]),
+  );
 }
 
 /**
@@ -43,6 +45,10 @@ export interface FrameMessageState {
   canComment: boolean;
   /** Sends the tool and the places to a frame that just reported `Ready`. */
   syncFrame: () => void;
+  /** The frame just reported `Ready`, after `syncFrame`: an own change may select its element again. */
+  frameReady: () => void;
+  /** Whether a pick of `offset` answers `frameReady`'s request rather than a click. */
+  restoredPick: (offset: number) => boolean;
   /** An Escape the frame forwarded when nothing is selected; the reader decides what it ends. */
   onEscape: () => void;
   toggleSelect: () => void;
@@ -96,6 +102,7 @@ export function useDesignFrameMessages(
       if ("Ready" in message) {
         now.refreshAccounting();
         now.syncFrame();
+        now.frameReady();
       } else if ("Blocked" in message) {
         now.refreshAccounting();
       } else if ("Link" in message) {
@@ -104,7 +111,7 @@ export function useDesignFrameMessages(
       } else if ("Hover" in message) {
         setHover(now.tool === "select" ? drawnBox(message.Hover.bounds) : null);
       } else if ("Pick" in message) {
-        now.selection.pick(message.Pick.pick);
+        now.selection.pick(message.Pick.pick, now.restoredPick(message.Pick.pick.offset));
       } else if ("Clear" in message) {
         now.selection.clear(message.Clear.shift);
       } else if ("Boxes" in message) {

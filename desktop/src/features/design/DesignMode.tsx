@@ -6,6 +6,7 @@ import { describeFailure } from "../../ipc/host";
 import { useSharing } from "../collaboration/useSharing";
 import { useReaderControls } from "../reader/ReaderControls";
 import { type DesignSize, declaredWidthSize, fitWidth } from "./designSizes";
+import { type UndoStack, emptyUndoStack } from "./undoStack";
 
 /** What the document bar, the shell and the reader share about the shown design (SPEC-024 REQ-174, REQ-175). */
 export interface DesignMode {
@@ -27,15 +28,34 @@ export interface DesignMode {
   size: DesignSize;
   setSize: (size: DesignSize) => void;
   /**
+   * Whether the person makes own changes to the shown design: direct edits, Tweaks, Undo, Redo and
+   * Version history (D60). `unavailable` says why not on a guest's device; both are off while the
+   * sharing is not known yet.
+   */
+  ownChanges: { available: boolean; unavailable: string | null };
+  /**
    * The shown design has a Version history: it is a design in Read and this device is not a guest of
    * its specification (D60); Version history… is in the Design menu only then.
    */
   historyAvailable: boolean;
-  /** The Version history panel is open for the shown design. */
+  /**
+   * The Version history panel is open for the shown design. It shares one place at the stage's right
+   * edge with the properties panel: opening one closes the other.
+   */
   historyOpen: boolean;
   /** Opens the panel, or closes it when it is open (Version history… and Ctrl+Shift+H). */
   toggleHistory: () => void;
   closeHistory: () => void;
+  /** The properties panel is open (design mode only, REQ-180.2). */
+  propertiesOpen: boolean;
+  /** Opens the properties panel, or closes it when it is open (Ctrl+Backslash, Cmd+Backslash). */
+  toggleProperties: () => void;
+  /** Opens the properties panel (Style in the tool strip). */
+  openProperties: () => void;
+  closeProperties: () => void;
+  /** The undo stack of a design, kept while the app runs (design §14). */
+  undoStack: (specificationId: string, path: string) => UndoStack;
+  updateUndoStack: (specificationId: string, path: string, update: (stack: UndoStack) => UndoStack) => void;
   /** Opens the shown design's saved file in the default web browser (the Design menu). */
   openInBrowser: () => void;
   /** Why the last Open in browser failed, or `null`; the design surface shows it. */
@@ -51,12 +71,16 @@ function keyOf(document: { specificationId: string; path: string }): string {
   return `${document.specificationId}\u0000${document.path}`;
 }
 
+/** Which panel holds the stage's right edge: Version history or the properties panel. */
+type SidePanel = "history" | "properties";
+
 /**
- * Owns the design state of the window: which design is in design mode, full screen, and each
- * design's size. Design mode and full screen belong to one design in Read; showing another
- * document, or the design's source, leaves them (as pointer mode does). Registers the full screen
- * command of the keymap (F11, Ctrl+Cmd+F on macOS). Sizes are interface state like the reader's
- * view state: they last while the app runs.
+ * Owns the design state of the window: which design is in design mode, full screen, each design's
+ * size, the panel at the stage's right edge and each design's undo stack. Design mode and full
+ * screen belong to one design in Read; showing another document, or the design's source, leaves
+ * them (as pointer mode does). Registers the full screen, Version history and properties panel
+ * commands of the keymap. Sizes and undo stacks are interface state like the reader's view state:
+ * they last while the app runs.
  */
 export function DesignModeProvider({ children }: { children: ReactNode }) {
   const { document, mode, setMode } = useReaderControls();
@@ -66,14 +90,15 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
   const [lastSizes, setLastSizes] = useState<ReadonlyMap<string, DesignSize>>(new Map());
   const [declaredWidths, setDeclaredWidths] = useState<ReadonlyMap<string, number>>(new Map());
 
-  const [historyFor, setHistoryFor] = useState<string | null>(null);
+  const [sidePanel, setSidePanel] = useState<{ key: string; kind: SidePanel } | null>(null);
+  const [undoStacks, setUndoStacks] = useState<ReadonlyMap<string, UndoStack>>(new Map());
 
   // Another document, or this one's source, ends design mode for good: coming back does not restore it.
   const [shownScope, setShownScope] = useState(shown);
   if (shownScope !== shown) {
     setShownScope(shown);
     setActive(null);
-    setHistoryFor(null);
+    setSidePanel(null);
   }
 
   const designMode = shown !== null && active?.key === shown;
@@ -98,17 +123,56 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
   }, [setFullScreen, fullScreen]);
   useAppCommand("toggle_design_full_screen", toggleFullScreen, designMode);
 
-  // A guest has no Version history, Undo or Restore (D60, REQ-240.6); it is not offered until the sharing is known.
+  // A guest makes no own changes and has no Version history, Undo or Restore (D60, REQ-240.6);
+  // none is offered until the sharing is known.
   const sharing = useSharing(document?.key.specificationId ?? null).sharing;
-  const historyAvailable = shown !== null && sharing !== null && sharing.replica === null;
-  const historyOpen = historyAvailable && historyFor === shown;
+  const sharingKnown = sharing !== null;
+  const guest = sharing !== null && sharing.replica !== null;
+  const ownChanges = useMemo(
+    () => ({ available: sharingKnown && !guest, unavailable: guest ? "Not available for guests" : null }),
+    [sharingKnown, guest],
+  );
+  const historyAvailable = shown !== null && ownChanges.available;
+  const historyOpen = historyAvailable && sidePanel?.key === shown && sidePanel.kind === "history";
+  const propertiesOpen = designMode && sidePanel?.key === shown && sidePanel.kind === "properties";
+  const toggleSidePanel = useCallback(
+    (kind: SidePanel) => {
+      setSidePanel((current) =>
+        shown === null || (current?.key === shown && current.kind === kind) ? null : { key: shown, kind },
+      );
+    },
+    [shown],
+  );
   const toggleHistory = useCallback(() => {
-    setHistoryFor((current) => (current === shown ? null : shown));
+    toggleSidePanel("history");
+  }, [toggleSidePanel]);
+  const toggleProperties = useCallback(() => {
+    toggleSidePanel("properties");
+  }, [toggleSidePanel]);
+  const openProperties = useCallback(() => {
+    if (shown !== null) setSidePanel({ key: shown, kind: "properties" });
   }, [shown]);
   const closeHistory = useCallback(() => {
-    setHistoryFor(null);
+    setSidePanel((current) => (current?.kind === "history" ? null : current));
+  }, []);
+  const closeProperties = useCallback(() => {
+    setSidePanel((current) => (current?.kind === "properties" ? null : current));
   }, []);
   useAppCommand("version_history", toggleHistory, historyAvailable);
+  useAppCommand("design_properties", toggleProperties, designMode);
+
+  const undoStack = useCallback(
+    (specification: string, path: string) =>
+      undoStacks.get(keyOf({ specificationId: specification, path })) ?? emptyUndoStack,
+    [undoStacks],
+  );
+  const updateUndoStack = useCallback(
+    (specification: string, path: string, update: (stack: UndoStack) => UndoStack) => {
+      const key = keyOf({ specificationId: specification, path });
+      setUndoStacks((current) => new Map(current).set(key, update(current.get(key) ?? emptyUndoStack)));
+    },
+    [],
+  );
 
   const [openInBrowserFailure, setOpenInBrowserFailure] = useState<string | null>(null);
   const openInBrowser = useCallback(() => {
@@ -157,10 +221,17 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
       setFullScreen,
       size,
       setSize,
+      ownChanges,
       historyAvailable,
       historyOpen,
       toggleHistory,
       closeHistory,
+      propertiesOpen,
+      toggleProperties,
+      openProperties,
+      closeProperties,
+      undoStack,
+      updateUndoStack,
       openInBrowser,
       openInBrowserFailure,
       dismissOpenInBrowserFailure,
@@ -175,10 +246,17 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
       setFullScreen,
       size,
       setSize,
+      ownChanges,
       historyAvailable,
       historyOpen,
       toggleHistory,
       closeHistory,
+      propertiesOpen,
+      toggleProperties,
+      openProperties,
+      closeProperties,
+      undoStack,
+      updateUndoStack,
       openInBrowser,
       openInBrowserFailure,
       dismissOpenInBrowserFailure,

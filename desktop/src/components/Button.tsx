@@ -69,6 +69,8 @@ export type IconButtonProps = Omit<ButtonOwnProps, "variant"> & {
     icon: ReactNode;
     /** The keyboard shortcut as the platform spells it (`shortcutLabel`), added to the tooltip. */
     shortcut?: string;
+    /** Why the button is disabled: the tooltip says it instead of the label while `disabled`. */
+    unavailable?: string | null;
   };
 
 /**
@@ -80,6 +82,7 @@ export function IconButton({
   label,
   icon,
   shortcut,
+  unavailable,
   variant = "borderless",
   size = "regular",
   ref,
@@ -87,7 +90,11 @@ export function IconButton({
   ...rest
 }: IconButtonProps): ReactElement {
   const ownRef = useRef<HTMLButtonElement | null>(null);
-  const { describedBy, bubble } = useTooltip(ownRef, { label, shortcut });
+  const explained = rest.disabled === true && unavailable !== undefined && unavailable !== null;
+  const { describedBy, bubble } = useTooltip(
+    ownRef,
+    explained ? { label: unavailable, shortcut: undefined } : { label, shortcut },
+  );
   const attachRef = useCallback(
     (node: HTMLButtonElement | null): void => {
       ownRef.current = node;

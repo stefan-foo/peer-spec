@@ -1,29 +1,33 @@
-import { type KeyboardEvent, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useRef } from "react";
 
 import { Button, Icon, nextIndexForKey } from "../../components";
 
-/** One action of the strip: what it is called, whether it can act now and, if not, why. */
-interface StripAction {
+/** One action of the strip: whether it can act now and, if not, why. */
+export interface StripAction {
   disabled: boolean;
   /** Why the action is unavailable, shown as its tooltip while it is disabled. */
   unavailable: string | null;
   onClick: () => void;
 }
 
-/**
- * The tool strip at the side of the selection dialog (SPEC-024 REQ-179.8): a vertical toolbar of
- * the actions the selection has. Today those are the request itself (Describe; the core sends an
- * empty request as Polish, D32) and Another place; the other actions appear
- * with their increments. Arrow keys move between the actions.
- */
-export function ToolStrip({
-  request,
-  anotherPlace,
-}: {
+/** The actions of the strip. */
+export interface ToolStripActions {
   /** Sends the request. */
   request: StripAction;
   anotherPlace: StripAction;
-}) {
+  /** Opens the properties panel (REQ-180.2). */
+  style: StripAction;
+  /** Edits the element's text in place (REQ-180.1). */
+  text: StripAction;
+}
+
+/**
+ * The tool strip at the side of the selection dialog (SPEC-024 REQ-179.8, design §24): a vertical
+ * toolbar of the actions the selection has. Today those are the request itself (Describe; the core
+ * sends an empty request as Polish, D32), Another place, Style and Text; the other actions appear
+ * with their increments. Arrow keys move between the actions.
+ */
+export function ToolStrip({ request, anotherPlace, style, text }: ToolStripActions) {
   const strip = useRef<HTMLDivElement>(null);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const buttons = [...(strip.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
@@ -35,6 +39,18 @@ export function ToolStrip({
     event.preventDefault();
     buttons[next]?.focus();
   };
+  const action = (item: StripAction, icon: ReactNode, label: string) => (
+    <Button
+      variant="borderless"
+      size="small"
+      disabled={item.disabled}
+      title={item.disabled ? (item.unavailable ?? undefined) : undefined}
+      onClick={item.onClick}
+    >
+      {icon}
+      {label}
+    </Button>
+  );
   return (
     <div
       ref={strip}
@@ -44,26 +60,10 @@ export function ToolStrip({
       aria-label="Design tools"
       onKeyDown={onKeyDown}
     >
-      <Button
-        variant="borderless"
-        size="small"
-        disabled={request.disabled}
-        title={request.unavailable ?? undefined}
-        onClick={request.onClick}
-      >
-        <Icon name="agent" size={14} />
-        Describe
-      </Button>
-      <Button
-        variant="borderless"
-        size="small"
-        disabled={anotherPlace.disabled}
-        title={anotherPlace.unavailable ?? undefined}
-        onClick={anotherPlace.onClick}
-      >
-        <Icon name="add" size={14} />
-        Another place
-      </Button>
+      {action(request, <Icon name="agent" size={14} />, "Describe")}
+      {action(anotherPlace, <Icon name="add" size={14} />, "Another place")}
+      {action(style, <Icon name="tweaks" size={14} />, "Style")}
+      {action(text, <Icon name="rename" size={14} />, "Text")}
     </div>
   );
 }

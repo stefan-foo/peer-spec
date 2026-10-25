@@ -20,8 +20,11 @@ export interface PlaceMark {
   onOpen?: () => void;
 }
 
-/** What the frame last reported about a place: where it is and whether it is drawn at this size. */
-export type PlaceReports = ReadonlyMap<number, Pick<PlaceBounds, "bounds" | "visible">>;
+/**
+ * What the frame last reported about a place: where it is, whether it is drawn at this size and its
+ * computed styles (which the properties panel shows).
+ */
+export type PlaceReports = ReadonlyMap<number, Pick<PlaceBounds, "bounds" | "visible" | "styles">>;
 
 function placed(box: DrawnBox, scale: number): { left: number; top: number; width: number; height: number } {
   return { left: box.x * scale, top: box.y * scale, width: box.width * scale, height: box.height * scale };

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-import type { HistorySide, VersionHistory } from "../../generated/bindings";
+import type { HistorySide, OwnChangeReceipt, VersionHistory } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { clearLocalHistory, restoreVersion, versionHistory } from "../../ipc/history";
 
@@ -23,12 +23,15 @@ export function useVersionHistory({
   path,
   revision,
   open,
+  onRestored,
 }: {
   specificationId: string;
   path: string;
   /** The saved revision of the design, which an own change, an accepted change or a restore replaces. */
   revision: string;
   open: boolean;
+  /** A restore was written as an own change (it goes on the design's undo stack). */
+  onRestored: (receipt: OwnChangeReceipt) => void;
 }) {
   const [loaded, setLoaded] = useState<{ key: string; history: VersionHistory } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -73,7 +76,8 @@ export function useVersionHistory({
     setFailure(null);
     setWorking(true);
     restoreVersion(specificationId, path, version.entryId, version.side, revision).then(
-      () => {
+      (receipt) => {
+        onRestored(receipt);
         setViewed(null);
         setWorking(false);
         load();
@@ -83,7 +87,7 @@ export function useVersionHistory({
         setFailure(describeFailure(error));
       },
     );
-  }, [version, specificationId, path, revision, load]);
+  }, [version, specificationId, path, revision, load, onRestored]);
 
   const clear = useCallback(() => {
     setFailure(null);

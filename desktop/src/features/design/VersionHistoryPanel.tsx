@@ -112,7 +112,7 @@ export function VersionHistoryPanel({
   };
 
   return (
-    <aside className="version-panel" aria-label="Version history">
+    <aside className="design-side-panel version-panel" aria-label="Version history">
       <header className="version-header">
         <h2 className="version-title">Version history</h2>
         <MenuButton

@@ -1,11 +1,8 @@
 import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useAppCommand } from "../../app/appCommands";
-import { entityKeys } from "../../app/entityCache";
-import { useWorkbenchData } from "../../app/workbenchData";
 import { Button, InlineNotice } from "../../components";
-import type { DesignLink, ProjectRow, ShownDesignRequest, SpecificationRow } from "../../generated/bindings";
-import { openedProject } from "../../ipc/catalog";
+import type { DesignLink, OwnChangeReceipt, ShownDesignRequest, SpecificationRow } from "../../generated/bindings";
 import { type DesignTool, designRequestPlaces, postToDesignFrame } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
 import { setProjectTrust } from "../../ipc/projects";
@@ -24,14 +21,21 @@ import { drawnBox, elementOffset } from "./designSelection";
 import { type DesignLayout, type Room, layoutIn } from "./designSizes";
 import { placeMarks } from "./placeMarks";
 import { PlaceOverlay } from "./PlaceOverlay";
+import { PropertiesPanel } from "./PropertiesPanel";
 import { SelectionDialog } from "./SelectionDialog";
+import { sidePanelLayout } from "./sidePanel";
+import { TextField } from "./TextField";
 import { Tray } from "./Tray";
+import { TweaksPopover } from "./TweaksPopover";
 import { VersionBar } from "./VersionBar";
 import { VersionHistoryPanel } from "./VersionHistoryPanel";
 import { useDesignDraft } from "./useDesignDraft";
+import { useDesignEditing } from "./useDesignEditing";
 import { relativeDirection, useDesignFrameMessages } from "./useDesignFrameMessages";
 import { useDesignSelection } from "./useDesignSelection";
 import { useDesignView } from "./useDesignView";
+import { useProjectTrust } from "./useProjectTrust";
+import { useStagePlacement } from "./useStagePlacement";
 import { useVersionHistory } from "./useVersionHistory";
 
 import "./design.css";
@@ -51,8 +55,9 @@ type LinkPopover = { kind: "external"; url: string } | { kind: "other"; url: str
  * the frame says: every message goes through the core first (`useDesignFrameMessages`) and only
  * view state is acted on. A navigation the frame made despite the protocol's 204 answers shows as
  * an extra `load` event, which re-registers the view and lists "Navigation blocked" (design §4). In
- * design mode the design bar above the frame holds, at its end, the size control, full screen and
- * the blocked-requests shield (D66).
+ * design mode the design bar above the frame holds Select, Tweaks, Undo and Redo and, at its end,
+ * the size control, full screen and the blocked-requests shield (D66). Direct edits (§25) come from
+ * `useDesignEditing`; the properties panel and Version history share one side panel slot.
  */
 export function DesignSurface({
   specification,
@@ -81,47 +86,25 @@ export function DesignSurface({
     declareViewportWidth,
     historyOpen,
     closeHistory,
+    propertiesOpen,
+    openProperties,
+    closeProperties,
+    ownChanges,
     openInBrowserFailure,
     dismissOpenInBrowserFailure,
   } = useDesignMode();
   const [room, setRoom] = useState<Room | null>(null);
   const [linkPopover, setLinkPopover] = useState<LinkPopover | null>(null);
-  // The specification's project as last read; `row` is null for a specification with no open project.
-  const [read, setRead] = useState<{ projectId: string | null; row: ProjectRow | null } | null>(null);
   const [trustFailure, setTrustFailure] = useState<string | null>(null);
   const [linkFailure, setLinkFailure] = useState<string | null>(null);
   const surface = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const linkAnchor = useRef<HTMLSpanElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
-  const { cache } = useWorkbenchData();
 
-  // The project's trust, read again when the catalog changes (Trust… and the Add project sheet change it).
+  // The design is registered once the project's trust is known, so a trusted project loads once.
   const projectId = specification.project_id;
-  useEffect(() => {
-    if (projectId === null) return;
-    let active = true;
-    const readProject = () => {
-      openedProject(projectId).then(
-        (row) => {
-          if (active) setRead({ projectId, row });
-        },
-        // Unreadable: the design is shown without a Trust… offer; the core still decides scripts.
-        () => {
-          if (active) setRead({ projectId, row: null });
-        },
-      );
-    };
-    readProject();
-    const unsubscribe = cache.subscribe(entityKeys.catalog, readProject);
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [cache, projectId]);
-  // The design is registered once the trust is known, so a trusted project loads once.
-  const projectKnown = projectId === null || read?.projectId === projectId;
-  const trust = projectId === null || read?.projectId !== projectId ? null : (read.row?.trust ?? null);
+  const { known: projectKnown, trust } = useProjectTrust(projectId);
 
   const specificationId = specification.id;
   const onRegistered = useCallback(
@@ -131,10 +114,15 @@ export function DesignSurface({
     },
     [declareViewportWidth, specificationId, path],
   );
+  // A restore goes on the design's undo stack, which the edits below own.
+  const restoredRef = useRef<(receipt: OwnChangeReceipt) => void>(() => undefined);
+  const onRestored = useCallback((receipt: OwnChangeReceipt) => {
+    restoredRef.current(receipt);
+  }, []);
   // The kept versions of this design; a chosen one is shown read only instead of the saved file.
-  const versions = useVersionHistory({ specificationId, path, revision, open: historyOpen });
+  const versions = useVersionHistory({ specificationId, path, revision, open: historyOpen, onRestored });
   const viewing = versions.version !== null;
-  const { view, current, failure, accounting, refreshAccounting, frameLoaded } = useDesignView({
+  const { view, current, failure, accounting, refreshAccounting, frameLoaded, reload } = useDesignView({
     specificationId,
     path,
     revision,
@@ -202,6 +190,11 @@ export function DesignSurface({
   const focusApp = useCallback(() => {
     surface.current?.focus({ preventScroll: true });
   }, []);
+  // A double click on the selected element edits its text, which the edits below own.
+  const startTextRef = useRef<() => void>(() => undefined);
+  const onDoubleClick = useCallback(() => {
+    startTextRef.current();
+  }, []);
   const selection = useDesignSelection({
     specificationId,
     path,
@@ -209,6 +202,7 @@ export function DesignSurface({
     viewport,
     controls: draftControls,
     onPicked: focusApp,
+    onDoubleClick,
   });
   // A reattachment waiting for its element takes the pointer too, in view only as well.
   // A kept version is read only: no selection (REQ-240.2).
@@ -285,12 +279,20 @@ export function DesignSurface({
   }, [tool, cancelSelection]);
 
   // Messages from the frame: only from its window, checked by the core, applied in order.
+  const frameReady = useRef<{ ready: () => void; restoredPick: (offset: number) => boolean }>({
+    ready: () => undefined,
+    restoredPick: () => false,
+  });
   const messages = useDesignFrameMessages(frame, current, {
     tool,
     selection,
     designMode,
     canComment,
     syncFrame,
+    frameReady: () => {
+      frameReady.current.ready();
+    },
+    restoredPick: (offset) => frameReady.current.restoredPick(offset),
     onEscape,
     toggleSelect,
     cancelReattach,
@@ -299,6 +301,28 @@ export function DesignSurface({
     shell: () => surface.current?.closest<HTMLElement>(".shell") ?? null,
   });
   const { hover, reports, moveSelection } = messages;
+  const scriptsOff = view !== null && !view.scripts;
+  const editing = useDesignEditing({
+    specificationId,
+    path,
+    revision,
+    frame,
+    reloadView: reload,
+    designMode,
+    viewing,
+    scriptsOff,
+    ownChanges,
+    selection,
+    keptHere,
+    reports,
+    openProperties,
+  });
+  const { edits } = editing;
+  useLayoutEffect(() => {
+    restoredRef.current = edits.restored;
+    startTextRef.current = editing.startText;
+    frameReady.current = { ready: edits.frameReady, restoredPick: edits.restoredPick };
+  });
   const notShown = keptHere.filter((place) => {
     const offset = elementOffset(place);
     return offset !== null && reports.get(offset)?.visible === false;
@@ -316,18 +340,24 @@ export function DesignSurface({
     keptBefore.current = keptCount;
   }, [keptCount]);
 
-  // Keys pressed with the focus in the application: V chooses Select, Escape ends a selection.
+  // Keys pressed with the focus in the application and not in a field (design §14): Undo, Redo and
+  // Delete act on the design, V chooses Select, Escape ends a selection. A held review decision's
+  // Ctrl+Z was taken by the reader before it reaches here.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) {
-      return;
-    }
     const target = event.target;
     if (
-      target instanceof Element &&
-      target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']")
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      (target instanceof Element &&
+        target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']"))
     ) {
       return;
     }
+    if (editing.onKey(event)) {
+      event.preventDefault();
+      return;
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === "Escape") {
       if (selection.selection !== null) {
         event.preventDefault();
@@ -378,56 +408,42 @@ export function DesignSurface({
         setFullScreen(!fullScreen);
       }}
       accounting={accounting}
+      edits={editing.bar}
+      tweaksAnchor={editing.tweaks.anchor}
     />
   );
-  const scriptsOff = view !== null && !view.scripts;
 
-  // Where the dialog goes: the selected element's box in the stage's own pixels.
+  // Where the dialog and the text field go: the selected element's box in the stage's own pixels.
   const frameBox = useRef<HTMLDivElement>(null);
-  const [placement, setPlacement] = useState<{
-    origin: { left: number; top: number };
-    stage: { width: number; height: number };
-    /** The width at the stage's right edge that the floating Discussions panel covers. */
-    covered: number;
-  } | null>(null);
-  useLayoutEffect(() => {
-    const measure = () => {
-      const box = frameBox.current?.getBoundingClientRect();
-      const area = stage.current?.getBoundingClientRect();
-      if (box === undefined || area === undefined) return;
-      // The Discussions panel floats over the design in design mode: the dialog and the tray stay clear of it.
-      const panel = document.getElementById("shell-panel");
-      const panelBox = panel === null || panel.dataset.state !== "overlay" ? null : panel.getBoundingClientRect();
-      const covered = panelBox === null ? 0 : Math.max(0, Math.min(area.width, area.right - panelBox.left));
-      const next = {
-        origin: { left: box.left - area.left, top: box.top - area.top },
-        stage: { width: area.width, height: area.height },
-        covered,
-      };
-      setPlacement((previous) =>
-        previous !== null &&
-        previous.origin.left === next.origin.left &&
-        previous.origin.top === next.origin.top &&
-        previous.stage.width === next.stage.width &&
-        previous.stage.height === next.stage.height &&
-        previous.covered === next.covered
-          ? previous
-          : next,
-      );
-    };
-    measure();
-    const panel = document.getElementById("shell-panel");
-    if (panel === null) return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(panel);
-    return () => {
-      observer.disconnect();
-    };
-  }, [layout?.width, layout?.height, layout?.scale, room?.width, room?.height, view, designMode, fullScreen]);
+  const placement = useStagePlacement(frameBox, stage, [
+    layout?.width,
+    layout?.height,
+    layout?.scale,
+    room?.width,
+    room?.height,
+    view,
+    designMode,
+    fullScreen,
+  ]);
   const selectedBox =
     selected === null
       ? null
       : (drawnBox(reports.get(selected.place.offset)?.bounds ?? null) ?? drawnBox(selected.place.input.details.bounds));
+  const selectedArea =
+    selectedBox === null || placement === null || layout === null
+      ? null
+      : {
+          left: placement.origin.left + selectedBox.x * layout.scale,
+          top: placement.origin.top + selectedBox.y * layout.scale,
+          width: selectedBox.width * layout.scale,
+          height: selectedBox.height * layout.scale,
+        };
+  // The properties panel and Version history share the side slot, left of the floating Discussions panel.
+  const propertiesShown = propertiesOpen && !viewing;
+  const side =
+    placement !== null && (historyOpen || propertiesShown) ? sidePanelLayout(placement.stage.width, placement.covered) : null;
+  // A panel that overlays the design (too narrow to dock) leaves the design and its dialog their width.
+  const occupied = side?.docked === true ? side.occupied : (placement?.covered ?? 0);
 
   return (
     <div
@@ -492,6 +508,11 @@ export function DesignSurface({
           {draftControls.failure}
         </InlineNotice>
       )}
+      {edits.failure !== null && (
+        <InlineNotice title="Couldn’t change the design" onDismiss={edits.dismissFailure}>
+          {edits.failure}
+        </InlineNotice>
+      )}
       {selection.failure !== null && (
         <InlineNotice title="Couldn’t select the element" onDismiss={selection.dismissFailure}>
           {selection.failure}
@@ -501,8 +522,15 @@ export function DesignSurface({
         ref={stage}
         className="design-stage"
         data-fit={size.kind === "fit" || undefined}
-        data-history={historyOpen || undefined}
-        style={{ "--design-covered": `${String(placement?.covered ?? 0)}px` } as CSSProperties}
+        data-side-panel={side === null ? undefined : side.docked ? "docked" : "overlay"}
+        style={
+          {
+            "--design-covered": `${String(occupied)}px`,
+            ...(side === null
+              ? {}
+              : { "--side-panel-width": `${String(side.width)}px`, "--side-panel-end": `${String(side.end)}px` }),
+          } as CSSProperties
+        }
       >
         <span ref={linkAnchor} className="design-link-anchor" tabIndex={-1} aria-hidden="true" />
         {view !== null && layout !== null && (
@@ -532,7 +560,7 @@ export function DesignSurface({
             <PlaceOverlay marks={marks} reports={reports} hover={tool === "select" ? hover : null} scale={layout.scale} />
           </div>
         )}
-        {selected !== null && view !== null && placement !== null && selectedBox !== null && layout !== null && (
+        {selected !== null && view !== null && placement !== null && selectedArea !== null && (
           <SelectionDialog
             key={selected.draft.id}
             selection={selected}
@@ -543,14 +571,15 @@ export function DesignSurface({
             controls={draftControls}
             placement={{
               anchor: {
-                left: placement.origin.left + selectedBox.x * layout.scale,
-                top: placement.origin.top + selectedBox.y * layout.scale,
-                right: placement.origin.left + (selectedBox.x + selectedBox.width) * layout.scale,
-                bottom: placement.origin.top + (selectedBox.y + selectedBox.height) * layout.scale,
+                left: selectedArea.left,
+                top: selectedArea.top,
+                right: selectedArea.left + selectedArea.width,
+                bottom: selectedArea.top + selectedArea.height,
               },
-              stage: { width: placement.stage.width - placement.covered, height: placement.stage.height },
+              stage: { width: placement.stage.width - occupied, height: placement.stage.height },
               reservedBottom: trayShown ? trayReserve : 0,
             }}
+            edits={editing.stripActions}
             onCancel={() => {
               // The field that had the focus is gone: the keys stay in the application.
               selection.cancel();
@@ -566,6 +595,19 @@ export function DesignSurface({
             onPosted={selection.posted}
           />
         )}
+        {editing.textOpen && selected?.place.text != null && selectedArea !== null && layout !== null && (
+          <TextField
+            key={selected.place.offset}
+            text={selected.place.text}
+            box={selectedArea}
+            fontSize={(parseFloat(selected.place.styles.font_size) || 16) * layout.scale}
+            onApply={editing.applyText}
+            onCancel={() => {
+              editing.closeText();
+              focusApp();
+            }}
+          />
+        )}
         {trayShown && draftControls.draft !== null && view !== null && (
           <Tray
             key={draftControls.draft.id}
@@ -577,6 +619,18 @@ export function DesignSurface({
           />
         )}
         {designMode && fullScreen && bar(true)}
+        {propertiesShown && (
+          <PropertiesPanel
+            targets={editing.targets}
+            tokens={editing.tokens}
+            unavailable={editing.panelUnavailable}
+            busy={edits.busy}
+            actions={editing.panelActions}
+            onDuplicate={editing.duplicate}
+            onRemove={editing.remove}
+            onClose={closeProperties}
+          />
+        )}
         {historyOpen && (
           <VersionHistoryPanel
             documentName={title}
@@ -591,6 +645,17 @@ export function DesignSurface({
           />
         )}
       </div>
+      {editing.tweaks.open && (
+        <TweaksPopover
+          anchor={editing.tweaks.anchor}
+          tokens={editing.tweaks.tokens}
+          disabled={editing.tweaks.disabled}
+          onPreview={editing.tweaks.onPreview}
+          onRevert={editing.tweaks.onRevert}
+          onApply={editing.tweaks.onApply}
+          onClose={editing.tweaks.onClose}
+        />
+      )}
       {linkPopover !== null && (
         <DesignPopover
           label="Link"
