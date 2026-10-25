@@ -1793,9 +1793,11 @@ impl Capture {
             .as_ref()
             .map(|passage| files::digest(passage.as_bytes()));
         let review_note = manifest.review_comments.is_some() && !held.review_note;
+        // Design a screen names no place, so its turn gets the guide only.
         let design_request_digest = manifest
             .design_request
             .as_ref()
+            .filter(|request| request.action != crate::design::requests::DesignAction::NewScreen)
             .map(|request| serde_json::to_vec(request).map(|bytes| files::digest(&bytes)))
             .transpose()?;
         let design_guide_digest = manifest.design_request.as_ref().map(|request| {
@@ -3280,6 +3282,63 @@ Later.
         ));
         assert_eq!(guide(&second), None);
         assert_eq!(second.delivered().unwrap(), &held);
+    }
+
+    /// SPEC-024 T2.7, REQ-187.2: a Design a screen turn receives the guide with the new-screen
+    /// instruction and no `peerspec_design_request` entry; an ordinary turn receives neither.
+    #[test]
+    fn a_design_a_screen_turn_receives_the_guide_and_an_ordinary_turn_does_not() {
+        use crate::design::request_context::DesignRequestContext;
+        use crate::design::requests::{DesignAction, DesignViewport};
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let ordinary = request_edit_input(&fixture, &app);
+        let plain = continued_turn(&fixture, &ordinary, None, true);
+        let context = plain
+            .additional_context(EditingMeans::ConfinedCommands, None)
+            .unwrap();
+        assert!(context.get("peerspec_design_guide").is_none());
+        assert!(matches!(
+            untrusted_entry(&plain.directory, "peerspec_design_request"),
+            Ok(None)
+        ));
+
+        let mut screen = request_edit_input(&fixture, &app);
+        screen.manifest.design_request = Some(DesignRequestContext {
+            action: DesignAction::NewScreen,
+            canvas: None,
+            viewport: DesignViewport {
+                width: 0,
+                height: 0,
+                name: None,
+            },
+            places: Vec::new(),
+            blocked_requests: Vec::new(),
+        });
+        let first = continued_turn(&fixture, &screen, None, true);
+        let context = first
+            .additional_context(EditingMeans::ConfinedCommands, None)
+            .unwrap();
+        let guide = context["peerspec_design_guide"]["value"].as_str().unwrap();
+        assert_eq!(
+            guide,
+            crate::design::guide::design_guide(DesignAction::NewScreen)
+        );
+        assert!(guide.contains("does not exist yet") && guide.contains("new .html file"));
+        assert!(matches!(
+            untrusted_entry(&first.directory, "peerspec_design_request"),
+            Ok(None)
+        ));
+        let held = first.delivered().unwrap().clone();
+        assert!(held.design_request_digest.is_none() && held.design_guide_digest.is_some());
+        let second = continued_turn(&fixture, &screen, Some(held), true);
+        assert!(
+            second
+                .additional_context(EditingMeans::ConfinedCommands, None)
+                .unwrap()
+                .get("peerspec_design_guide")
+                .is_none()
+        );
     }
 
     /// SPEC-026 D8, SCN-426: after the first turn the agent receives every message it may read

@@ -845,3 +845,62 @@ fn actions_of_later_increments_are_not_available_yet() {
     assert!(matches!(error, WorkbenchError::Unavailable(_)), "{error}");
     assert_eq!(fixture.written(), before);
 }
+
+/// SPEC-024 T2.7: Design a screen sends only to your own agent as an editing request, and a
+/// posted screen request is a placeless `NewScreen` request that lists as no design discussion.
+#[test]
+fn a_screen_request_is_recorded_with_its_message_and_names_no_place() {
+    let fixture = Fixture::new();
+    let owner = DiscussionOwner::specification(fixture.specification());
+    let draft = fixture
+        .app
+        .start_chat_draft(&owner, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = fixture
+        .app
+        .save_draft(&draft.id, draft.revision, "", "A settings screen")
+        .unwrap();
+    let request = |to: ComposerRecipient, answer_only: bool| SubmitRequest {
+        draft_id: draft.id.clone(),
+        draft_revision: draft.revision,
+        submission_id: uuid::Uuid::new_v4().to_string(),
+        content_digest: "screen".into(),
+        to,
+        answer_only,
+        choice: None,
+        refinement_id: None,
+    };
+    for refused in [
+        request(ComposerRecipient::Chat, false),
+        request(ComposerRecipient::OwnAgent, true),
+    ] {
+        assert!(matches!(
+            fixture.app.submit_design_screen(refused),
+            Err(WorkbenchError::InvalidInput(_))
+        ));
+    }
+    let posted = fixture
+        .app
+        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let context = {
+        let state = fixture.app.writer().unwrap();
+        record_screen_request(&state.store.connection, &posted).unwrap();
+        crate::design::request_context::request_context(
+            &state.store.connection,
+            &state.store.directory,
+            &posted.message_id,
+        )
+        .unwrap()
+        .unwrap()
+    };
+    assert_eq!(context.action, DesignAction::NewScreen);
+    assert!(context.places.is_empty() && context.blocked_requests.is_empty());
+    assert!(
+        fixture
+            .app
+            .design_request_places(&posted.conversation_id)
+            .unwrap()
+            .is_none()
+    );
+}

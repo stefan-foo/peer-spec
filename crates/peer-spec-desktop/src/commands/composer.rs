@@ -192,6 +192,22 @@ pub async fn submit_and_act(
     submit(Lane::Mutation, move |_| workbench.submit_and_act(request)).await
 }
 
+/// Posts a specification discussion's draft as a Design a screen request to your own agent
+/// (SPEC-024 REQ-187.1): `submit_and_act` for an editing request whose turn receives the design
+/// guide. Idempotent by `submission_id` and digest, like `submit_and_act`; the interface asks
+/// `submission_receipt` after an `outcome_unknown` failure.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn submit_design_screen(
+    launched: State<'_, LaunchedWorkbench>,
+    request: SubmitRequest,
+) -> Result<SubmitReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.submit_design_screen(request)
+    })
+    .await
+}
+
 /// Sends suggested reply `index` of the agent answer `message_id` as the person's next message
 /// and acts on it (SPEC-026 D15). Idempotent by `(message_id, index)`; `Conflict` when the reply
 /// is no longer offered.

@@ -134,6 +134,14 @@ export function submitAndAct(request: SubmitRequest): Promise<SubmitReceipt> {
 }
 
 /**
+ * `submit_design_screen`: posts a specification discussion's first message as a Design a screen
+ * request to your own agent, idempotently by `submission_id` like `submit_and_act`.
+ */
+export function submitDesignScreen(request: SubmitRequest): Promise<SubmitReceipt> {
+  return call("submit_design_screen", { request });
+}
+
+/**
  * `send_suggested_reply`: sends suggested reply `index` of the agent answer `messageId` as the
  * person's next message and acts on it; a `Conflict` failure means the reply is no longer offered.
  */

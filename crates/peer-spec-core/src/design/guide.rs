@@ -46,8 +46,20 @@ pub(crate) fn design_guide(action: DesignAction) -> String {
             "This request: make the screen work at phone, tablet and desktop widths.".to_owned()
         }
         DesignAction::NewScreen => {
-            "This request: write a new screen as a new .html file in the specification.".to_owned()
+            "This request: write the screen the person describes as one new .html file, in a designs/ folder of the specification unless the person names another place. Change no other file.".to_owned()
         }
     };
-    format!("{GUIDE}\n\n{instruction}")
+    format!("{}\n\n{instruction}", guide_for(action))
 }
+
+/// [`GUIDE`], whose opening paragraph describes the places of a request on an existing design;
+/// a new screen has none, so it opens with the frame alone.
+fn guide_for(action: DesignAction) -> String {
+    match (action, GUIDE.split_once("\n\n")) {
+        (DesignAction::NewScreen, Some((_, rules))) => format!("{NEW_SCREEN_OPENING}\n\n{rules}"),
+        _ => GUIDE.to_owned(),
+    }
+}
+
+/// The opening of the guide for a request that names no place (Design a screen, REQ-187.1).
+const NEW_SCREEN_OPENING: &str = "Peer Spec shows HTML designs as rendered pages in a sandboxed frame, at the size the person chose. The person's message describes a screen that does not exist yet.";

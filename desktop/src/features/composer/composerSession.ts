@@ -65,6 +65,8 @@ export type SendKind = "default" | "steer";
 
 /** The commands a composer session uses, so a test can stand in for the host. */
 export interface ComposerApi extends SubmissionApi {
+  /** `submit_design_screen`: the first message of a Design a screen discussion ({@link ComposerSession.requestScreen}). */
+  submitDesignScreen: (request: SubmitRequest) => Promise<SubmitReceipt>;
   /** `queue_follow_up`: keeps the draft for the next turn, or submits it when nothing runs. */
   queueFollowUp: (request: FollowUpRequest) => Promise<FollowUpReceipt>;
   /** `edit_follow_up`: takes a follow-up back into this draft. */
@@ -237,6 +239,12 @@ export interface ComposerSnapshot {
    */
   answerOnly: boolean;
   /**
+   * The unposted discussion asks for a new design screen (Design a screen…): its first message is
+   * sent through `submit_design_screen`, to your own agent. Not saved: it belongs to this window's
+   * composer, as the choice to start the discussion that way did.
+   */
+  designScreen: boolean;
+  /**
    * Why the core moved To from another person's agent to your agent (D10, `to_notice`), shown
    * quietly by the composer until the next action.
    */
@@ -386,6 +394,7 @@ export class ComposerSession {
       projection: { text: draft.body, mentions: [] },
       to: draft.composer_preferences.to,
       answerOnly: false,
+      designScreen: false,
       toNotice: null,
       agents: [],
       model: draft.composer_preferences.model,
@@ -537,6 +546,16 @@ export class ComposerSession {
     this.patch({ to, ...(to.kind === "chat" ? { answerOnly: false } : {}) });
     this.scheduleSave();
     this.requestState();
+  }
+
+  /**
+   * Makes this unposted discussion a Design a screen request (REQ-187.1): its first message is an
+   * editing request to your own agent, whose turn carries the design guide. The composer's
+   * presenter moves To to your agent once the draft is loaded, as the start composer does. Call it
+   * before the first send.
+   */
+  requestScreen(): void {
+    this.patch({ designScreen: true });
   }
 
   /** Turns `/ask` (answer only) on or off for the next message. */
@@ -1039,7 +1058,12 @@ export class ComposerSession {
       };
       const outcome = frozen.followUp
         ? await this.queueOnce(request, frozen.steer)
-        : await submitOnce(this.deps.api, request);
+        : await submitOnce(
+            this.current.designScreen
+              ? { submissionReceipt: this.deps.api.submissionReceipt, submitAndAct: this.deps.api.submitDesignScreen }
+              : this.deps.api,
+            request,
+          );
       if (outcome.kind === "queued") {
         await this.adoptQueued();
         return;

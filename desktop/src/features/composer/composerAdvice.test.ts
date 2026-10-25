@@ -68,6 +68,7 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     projection: { text: "hello", mentions: [] },
     to: ownAgent,
     answerOnly: false,
+    designScreen: false,
     toNotice: null,
     agents: [],
     model: null,

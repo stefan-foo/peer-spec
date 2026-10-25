@@ -29,6 +29,7 @@ function offlineSession(): ComposerSession {
     {
       api: {
         submitAndAct: never,
+        submitDesignScreen: never,
         submissionReceipt: never,
         queueFollowUp: never,
         editFollowUp: never,

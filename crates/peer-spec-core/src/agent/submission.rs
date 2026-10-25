@@ -246,6 +246,42 @@ impl Workbench {
     /// documentation for identities, refusals and receipts. Runs on the mutation lane: provider
     /// work starts on the run's own worker after the commit.
     pub fn submit_and_act(&self, request: SubmitRequest) -> Result<SubmitReceipt, WorkbenchError> {
+        self.submit_posting(request, &mut |_, _| Ok(()))
+    }
+
+    /// Posts a specification discussion's first draft as a **Design a screen** request (SPEC-024
+    /// REQ-187.1): [`Self::submit_and_act`] for your own agent with an editing request, which also
+    /// records, with the message and before the turn is admitted, that the turn is to receive the
+    /// design guide (`peerspec_design_guide`, REQ-187.2). The new `.html` arrives as an added
+    /// file of an ordinary proposal. Idempotent like `submit_and_act`.
+    ///
+    /// Errors: `InvalidInput` unless the message goes to your own agent as an editing request,
+    /// or when the draft does not start a discussion of a specification; those of
+    /// [`Self::submit_and_act`].
+    pub fn submit_design_screen(
+        &self,
+        request: SubmitRequest,
+    ) -> Result<SubmitReceipt, WorkbenchError> {
+        if !request.runs_agent() || request.answer_only || request.refinement_id.is_some() {
+            return Err(WorkbenchError::InvalidInput(
+                "A screen is requested from your own agent with an editing request.".into(),
+            ));
+        }
+        self.submit_posting(request, &mut |transaction, posted| {
+            crate::design::requests::record_screen_request(transaction, posted)
+        })
+    }
+
+    /// The body of [`Self::submit_and_act`]; `posted_hook` records what belongs to the posted
+    /// message inside the submission's transaction.
+    fn submit_posting(
+        &self,
+        request: SubmitRequest,
+        posted_hook: &mut dyn FnMut(
+            &Connection,
+            &crate::conversations::Submission,
+        ) -> Result<(), WorkbenchError>,
+    ) -> Result<SubmitReceipt, WorkbenchError> {
         request.validate()?;
         let replayed = {
             let reads = self.core.reads()?;
@@ -275,7 +311,7 @@ impl Workbench {
                 request.choice.clone(),
             )
         });
-        self.commit_submission(&request, turn)
+        self.commit_submission(&request, turn, posted_hook)
     }
 
     /// Sends suggested reply `index` of the agent answer `message_id` (SPEC-026 D15): in one
@@ -408,6 +444,10 @@ impl Workbench {
         &self,
         request: &SubmitRequest,
         turn: Option<TurnPreparation>,
+        posted_hook: &mut dyn FnMut(
+            &Connection,
+            &crate::conversations::Submission,
+        ) -> Result<(), WorkbenchError>,
     ) -> Result<SubmitReceipt, WorkbenchError> {
         let state = self.writer()?;
         if request.runs_agent() {
@@ -431,7 +471,7 @@ impl Workbench {
             ));
         }
         let (receipt, effect) =
-            self.post_draft_and_act(&state, &transaction, request, turn, &mut |_, _| Ok(()))?;
+            self.post_draft_and_act(&state, &transaction, request, turn, posted_hook)?;
         transaction.commit()?;
         crate::conversations::publish_changed(&state, &receipt.conversation_id)?;
         self.apply_effect(state, effect)?;
