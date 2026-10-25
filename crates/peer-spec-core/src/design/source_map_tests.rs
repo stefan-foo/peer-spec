@@ -177,15 +177,34 @@ fn edge_inputs_give_the_expected_elements() {
             &["div <div> | <div> | unclosed | -"],
         ),
         (
-            "foreign self-closing and an HTML breakout with a script",
+            "foreign self-closing and an HTML breakout that leaves the svg",
             "<svg><circle/><div><script><b></script></div><title><i>t</i></title></svg>",
             &[
-                "svg svg <svg> | <svg><circle/><div><script><b></script></div><title><i>t</i></title></svg> | end </svg> | -",
-                "circle svg <circle/> | <circle/> | self-closing | svg",
-                "div <div> | <div><script><b></script></div> | end </div> | svg",
+                "svg svg <svg> | <svg> | unclosed | -",
+                "circle svg <circle/> | <circle/> | self-closing | -",
+                "div <div> | <div><script><b></script></div> | end </div> | -",
                 "script <script> | <script><b></script> | end </script> | div",
-                "title svg <title> | <title><i>t</i></title> | end </title> | svg",
-                "i <i> | <i>t</i> | end </i> | title",
+                "title <title> | <title><i>t</i></title> | end </title> | -",
+            ],
+        ),
+        (
+            "a breakout pops foreign elements, so a later script is raw text",
+            "<svg><p></p><script>if(a<b>c){}</script></svg>",
+            &[
+                "svg svg <svg> | <svg> | unclosed | -",
+                "p <p> | <p></p> | end </p> | -",
+                "script <script> | <script>if(a<b>c){}</script> | end </script> | -",
+            ],
+        ),
+        (
+            "a breakout stops at an integration point",
+            "<svg><foreignObject><svg><g><p>x</p></foreignObject></svg>",
+            &[
+                "svg svg <svg> | <svg><foreignObject><svg><g><p>x</p></foreignObject></svg> | end </svg> | -",
+                "foreignobject svg <foreignObject> | <foreignObject><svg><g><p>x</p></foreignObject> | end </foreignObject> | svg",
+                "svg svg <svg> | <svg> | unclosed | foreignobject",
+                "g svg <g> | <g> | unclosed | foreignobject",
+                "p <p> | <p>x</p> | end </p> | foreignobject",
             ],
         ),
         (
@@ -488,5 +507,35 @@ fn designs_over_the_text_limit_are_refused() {
             bytes: large.len(),
             limit: TEXT_LIMIT
         })
+    );
+}
+
+#[test]
+fn served_copy_leaves_a_script_after_a_foreign_breakout_untouched() {
+    let source = "<svg><p></p><script>if(a<b>c){}</script></svg>";
+    let map = SourceMap::parse(source).expect("parses");
+    assert!(map.elements().iter().all(|element| element.tag() != "b"));
+    let served = map.served_copy(None);
+    assert!(served.contains("<script data-ps-at=\"12\">if(a<b>c){}</script>"));
+}
+
+#[test]
+fn deeply_nested_unclosed_elements_and_stray_end_tags_parse_in_linear_time() {
+    let limit = TEXT_LIMIT as usize;
+    let nested = "<b>".repeat(limit / 3);
+    let started = std::time::Instant::now();
+    let map = SourceMap::parse(&nested).expect("parses");
+    assert_eq!(map.roots().len(), limit / 3);
+    assert!(map.elements().iter().all(|element| element.parent().is_none()));
+
+    let paragraphs = 350_000;
+    let mixed = format!("{}{}", "<p>".repeat(paragraphs), "</x>".repeat(250_000));
+    let map = SourceMap::parse(&mixed).expect("parses");
+    assert_eq!(map.roots().len(), paragraphs);
+    // Debug builds are slow; quadratic work would take minutes, not seconds.
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "took {:?}",
+        started.elapsed()
     );
 }

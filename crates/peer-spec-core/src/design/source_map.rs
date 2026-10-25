@@ -12,13 +12,16 @@
 //! Structure comes from a name stack: an end tag closes the nearest open element of that name;
 //! elements it skips, and elements still open at the end, are *unclosed*. An unclosed element's
 //! full range is its start tag alone (REQ-182.4) and the elements after it belong to its parent,
-//! so every element's range contains its children's.
+//! so every element's range contains its children's. An HTML tag that breaks out of SVG or
+//! MathML content leaves the foreign elements above the nearest HTML element or integration
+//! point unclosed, as the browser's tree builder pops them. Parents are resolved in one pass
+//! after tokenizing, so parsing stays linear however deeply unclosed elements nest.
 //!
 //! The map borrows the revision's text; offsets are UTF-8 byte offsets of that text, including a
 //! byte-order mark. It depends on `files` (the text limit) and `anchors` (line numbers) only.
 
 use crate::{anchors::SourceLines, files::TEXT_LIMIT};
-use std::{fmt, ops::Range};
+use std::{collections::HashMap, fmt, ops::Range};
 
 /// The attribute the served copy adds to every start tag, holding the tag's source offset.
 pub const SERVED_OFFSET_ATTRIBUTE: &str = "data-ps-at";
@@ -430,12 +433,16 @@ struct ScannedTag {
 }
 
 /// One pass over the source, building the elements and their structure.
+///
+/// While tokenizing, each element's `parent` is its *raw* parent, the element open when its start
+/// tag was read; [`Tokenizer::resolve_structure`] turns raw parents into final ones.
 struct Tokenizer<'a> {
     source: &'a str,
     bytes: &'a [u8],
     elements: Vec<SourceElement>,
-    roots: Vec<ElementId>,
     open: Vec<OpenElement>,
+    /// How many elements of each tag name are on `open`, so a stray end tag costs no stack scan.
+    open_counts: HashMap<String, usize>,
     head: Option<ElementId>,
     only_html_so_far: bool,
 }
@@ -446,8 +453,8 @@ impl<'a> Tokenizer<'a> {
             source,
             bytes: source.as_bytes(),
             elements: Vec::new(),
-            roots: Vec::new(),
             open: Vec::new(),
+            open_counts: HashMap::new(),
             head: None,
             only_html_so_far: true,
         }
@@ -458,9 +465,8 @@ impl<'a> Tokenizer<'a> {
         while let Some(less_than) = find_byte(self.bytes, b'<', position) {
             position = self.markup_at(less_than);
         }
-        while let Some(unclosed) = self.open.pop() {
-            self.leave_unclosed(unclosed.id);
-        }
+        // Elements still open stay `Unclosed`.
+        let roots = self.resolve_structure();
         let probe_at = match (self.head, self.elements.first()) {
             (Some(head), _) => self.elements[head.0].start_tag.end,
             (None, Some(first)) => first.offset(),
@@ -469,7 +475,7 @@ impl<'a> Tokenizer<'a> {
         SourceMap {
             source: self.source,
             elements: self.elements,
-            roots: self.roots,
+            roots,
             probe_at,
         }
     }
@@ -536,7 +542,11 @@ impl<'a> Tokenizer<'a> {
     /// Records the element of a scanned start tag and opens it unless it is void or a
     /// self-closing foreign element; returns what its content is tokenized as.
     fn open_element(&mut self, at: usize, name: String, tag: ScannedTag) -> Content {
-        let namespace = element_namespace(self.children_namespace(), &name, &tag.attributes);
+        let context = self.children_namespace();
+        let namespace = element_namespace(context, &name, &tag.attributes);
+        if context != Namespace::Html && namespace == Namespace::Html {
+            self.break_out_of_foreign_content();
+        }
         let end = if namespace == Namespace::Html && is_void(&name) {
             ElementEnd::Void
         } else if namespace != Namespace::Html && tag.self_closing {
@@ -551,10 +561,6 @@ impl<'a> Tokenizer<'a> {
         // Once a head is found, later elements no longer matter for the probe.
         self.only_html_so_far &= name == "html";
         let parent = self.open.last().map(|open| open.id);
-        match parent {
-            Some(parent) => self.elements[parent.0].children.push(id),
-            None => self.roots.push(id),
-        }
         let opens = end == ElementEnd::Unclosed;
         let children_namespace = children_namespace(namespace, &name);
         let content = if opens && namespace == Namespace::Html {
@@ -574,6 +580,10 @@ impl<'a> Tokenizer<'a> {
             attributes: tag.attributes,
         });
         if opens {
+            *self
+                .open_counts
+                .entry(self.elements[id.0].tag.clone())
+                .or_default() += 1;
             self.open.push(OpenElement {
                 id,
                 children_namespace,
@@ -582,38 +592,64 @@ impl<'a> Tokenizer<'a> {
         content
     }
 
-    /// Closes the nearest open element named `name` with the end tag at `end_tag`, leaving the
-    /// elements above it unclosed; a stray end tag changes nothing.
-    fn close(&mut self, name: &str, end_tag: Range<usize>) {
-        let Some(depth) = self
-            .open
-            .iter()
-            .rposition(|open| self.elements[open.id.0].tag == name)
-        else {
-            return;
-        };
-        while self.open.len() > depth + 1 {
-            if let Some(unclosed) = self.open.pop() {
-                self.leave_unclosed(unclosed.id);
-            }
-        }
-        if let Some(closed) = self.open.pop() {
-            self.elements[closed.id.0].end = ElementEnd::EndTag(end_tag);
+    /// Pops the elements above the nearest HTML element or integration point, leaving them
+    /// unclosed, as the tree builder does for an HTML tag inside SVG or MathML content.
+    fn break_out_of_foreign_content(&mut self) {
+        while self.children_namespace() != Namespace::Html {
+            self.pop_open();
         }
     }
 
-    /// An unclosed element covers only its start tag, so its children become the following
-    /// siblings: they are its parent's last children, after it, already in source order.
-    fn leave_unclosed(&mut self, id: ElementId) {
-        let children = std::mem::take(&mut self.elements[id.0].children);
-        let parent = self.elements[id.0].parent;
-        for child in &children {
-            self.elements[child.0].parent = parent;
+    /// Takes the current element off the name stack; it stays `Unclosed` unless the caller
+    /// records its end tag.
+    fn pop_open(&mut self) -> Option<OpenElement> {
+        let popped = self.open.pop()?;
+        if let Some(count) = self.open_counts.get_mut(&self.elements[popped.id.0].tag) {
+            *count -= 1;
         }
-        match parent {
-            Some(parent) => self.elements[parent.0].children.extend(children),
-            None => self.roots.extend(children),
+        Some(popped)
+    }
+
+    /// Closes the nearest open element named `name` with the end tag at `end_tag`, leaving the
+    /// elements above it unclosed; a stray end tag changes nothing.
+    ///
+    /// A stray end tag returns at once, and every element the scan passes is popped, so all the
+    /// scans of one parse together visit each element at most once.
+    fn close(&mut self, name: &str, end_tag: Range<usize>) {
+        if self.open_counts.get(name).is_none_or(|count| *count == 0) {
+            return;
         }
+        while let Some(open) = self.pop_open() {
+            if self.elements[open.id.0].tag == name {
+                self.elements[open.id.0].end = ElementEnd::EndTag(end_tag);
+                return;
+            }
+        }
+    }
+
+    /// Replaces each element's raw parent with its final one, fills `children` and returns the
+    /// roots. An unclosed element covers only its start tag, so its raw children belong to its
+    /// own final parent and follow it as siblings. A raw parent precedes its child in source
+    /// order, so one forward pass resolves every element and keeps children in source order.
+    fn resolve_structure(&mut self) -> Vec<ElementId> {
+        let mut roots = Vec::new();
+        for index in 0..self.elements.len() {
+            let parent = self.elements[index].parent.and_then(|raw| {
+                let raw_parent = &self.elements[raw.0];
+                if raw_parent.end == ElementEnd::Unclosed {
+                    raw_parent.parent
+                } else {
+                    Some(raw)
+                }
+            });
+            self.elements[index].parent = parent;
+            let id = ElementId(index);
+            match parent {
+                Some(parent) => self.elements[parent.0].children.push(id),
+                None => roots.push(id),
+            }
+        }
+        roots
     }
 
     fn children_namespace(&self) -> Namespace {
@@ -727,7 +763,7 @@ fn scan_tag(source: &str, name_start: usize) -> Option<ScannedTag> {
 }
 
 /// The end of a comment whose `<!--` ends at `from`, after its `-->` or `--!>`.
-fn comment_end(bytes: &[u8], from: usize) -> usize {
+pub(crate) fn comment_end(bytes: &[u8], from: usize) -> usize {
     // `<!-->` and `<!--->` are complete (empty) comments.
     if bytes.get(from) == Some(&b'>') {
         return from + 1;
@@ -752,7 +788,7 @@ fn comment_end(bytes: &[u8], from: usize) -> usize {
 }
 
 /// The end of a bogus comment or doctype: after the first `>` from `from`.
-fn bogus_comment_end(bytes: &[u8], from: usize) -> usize {
+pub(crate) fn bogus_comment_end(bytes: &[u8], from: usize) -> usize {
     find_byte(bytes, b'>', from).map_or(bytes.len(), |end| end + 1)
 }
 
