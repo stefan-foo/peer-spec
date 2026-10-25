@@ -13,16 +13,19 @@ import { ToolStrip } from "./ToolStrip";
 import type { DesignDraftControls } from "./useDesignDraft";
 import type { DesignSelection } from "./useDesignSelection";
 
-/** The dialog's width beside its tool strip, and without it (the composer and its strip side by side). */
-const dialogWidth = 600;
-const composerWidth = 460;
+/**
+ * The dialog's width beside its tool strip, and without it (the strip under the composer). Wide
+ * enough that the composer's control row shows "To" by name, which it does from 28rem.
+ */
+const dialogWidth = 700;
+const composerWidth = 500;
 /** Below this stage width the strip goes under the composer. */
-const narrowBelow = 600;
+const narrowBelow = 700;
 
 /**
  * The selection dialog (SPEC-024 REQ-179.6, design §24): the comment box of comment anywhere under
- * the selected element. Its quote line names the element, its field takes the keyboard on every
- * selection the person made (C1), the To chip, attachments and Send are the composer's own, and
+ * the selected element. Its quote line names the element and the design (“Button “Pay” · select.html”),
+ * its field takes the keyboard on every selection the person made (C1), the To chip, attachments and Send are the composer's own, and
  * Enter sends. The tool strip sits at its side (below it in a narrow design); the starters show
  * while the field is empty. The composer is the unposted inline discussion on the element; with
  * `design` its Send posts the design request: the kept places, the note and this selection as
@@ -182,9 +185,9 @@ export function SelectionDialog({
     >
       <div className="design-selection-main">
         <p className="comment-composer-quote">
-          <span className="comment-composer-target">element</span>
+          <span className="comment-composer-target">{place.label}</span>
           <span aria-hidden="true">·</span>
-          <span className="comment-composer-text">{`${screenLabel} › ${place.label}`}</span>
+          <span className="comment-composer-text">{screenLabel}</span>
           {reason !== null && <span className="design-selection-reason">{reason}</span>}
         </p>
         <Composer

@@ -199,7 +199,7 @@ export const trayChips = (window) =>
     title: chip.title,
   }))`);
 
-/** The dialog's quote line text and its starters. */
+/** The dialog's quote line text, the recipient the send pill names (null while it shows only an initial) and its starters. */
 export const dialogState = (window) =>
   window.evaluate(`(() => {
     const dialog = document.querySelector(${JSON.stringify(DIALOG)});
@@ -207,6 +207,10 @@ export const dialogState = (window) =>
     const field = dialog.querySelector("textarea");
     return {
       quote: dialog.querySelector(".comment-composer-quote").textContent,
+      to: (() => {
+        const name = dialog.querySelector(".composer-to-chip .composer-chip-name");
+        return name !== null && getComputedStyle(name).display !== "none" ? name.textContent : null;
+      })(),
       reason: dialog.querySelector(".design-selection-reason")?.textContent ?? null,
       starters: [...dialog.querySelectorAll(".design-starters button")].map((button) => button.textContent),
       value: field?.value ?? null,

@@ -610,7 +610,13 @@ fn hover_clear_and_boxes_are_bounded() {
 #[test]
 fn host_messages_are_documented_and_never_accepted_from_the_frame() {
     let document: Value = serde_json::from_str(&document()).expect("JSON");
-    for name in ["setTool", "setPlaces", "measure", "revertPreviews"] {
+    for name in [
+        "setTool",
+        "setPlaces",
+        "selectRelative",
+        "measure",
+        "revertPreviews",
+    ] {
         assert!(document["hostMessages"][name].is_object(), "{name}");
         assert_eq!(
             reason(parse_frame_message(&envelope(name, json!({})), true)),
@@ -620,6 +626,10 @@ fn host_messages_are_documented_and_never_accepted_from_the_frame() {
     assert_eq!(
         document["hostMessages"]["setTool"]["fields"]["tool"]["values"],
         json!(["none", "select", "play", "inert"])
+    );
+    assert_eq!(
+        document["hostMessages"]["selectRelative"]["fields"]["direction"]["values"],
+        json!(["parent", "child"])
     );
     // Sketch and Hand are cut (D58), so their keys are no tool keys.
     assert_eq!(

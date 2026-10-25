@@ -49,11 +49,14 @@ export type DesignTool = "none" | "select" | "play" | "inert";
 /**
  * What this interface posts into a design frame (`hostMessages` in `renderer/design/protocol.json`).
  * `setPlaces` takes at most 24 offsets, which the frame answers with `Boxes` by their index;
+ * `selectRelative` asks for the parent or first child of the element at `offset`, which the frame
+ * answers with a `Pick` like a click;
  * `measure` asks for `Ready` and `Boxes` now.
  */
 export type DesignFrameCommand =
   | { name: "setTool"; payload: { tool: DesignTool } }
   | { name: "setPlaces"; payload: { offsets: number[] } }
+  | { name: "selectRelative"; payload: { offset: number; direction: "parent" | "child" } }
   | { name: "measure"; payload: Record<string, never> }
   | { name: "revertPreviews"; payload: Record<string, never> };
 
