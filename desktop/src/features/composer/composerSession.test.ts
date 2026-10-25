@@ -52,6 +52,7 @@ const state: ComposerState = {
   attachments_unavailable: null,
   image_input: "Supported",
   compact_command: "CompactsNow",
+  send_without_text: false,
 };
 
 const comment = {

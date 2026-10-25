@@ -305,6 +305,9 @@ pub enum WorkbenchError {
     /// containment policy version this build does not run. The turn did not start; only starting
     /// a new agent context ([`crate::Workbench::reset_agent_context`]) lets the discussion go on.
     ContextRefused(String),
+    /// A design request holds places of more than one specification (SPEC-024 D52): send them
+    /// separately. Nothing was written.
+    MixedSpecifications(String),
 }
 
 /// How a Git command failed. `Other` is the explicit unclassified case, used when Git's
@@ -363,6 +366,7 @@ impl WorkbenchError {
     /// | `provider_setup_required` | [`Self::ProviderSetupRequired`] |
     /// | `shared_discussion_required` | [`Self::SharedDiscussionRequired`] |
     /// | `context_refused` | [`Self::ContextRefused`] |
+    /// | `mixed_specifications` | [`Self::MixedSpecifications`] |
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => "invalid_input",
@@ -386,6 +390,7 @@ impl WorkbenchError {
             Self::ProviderSetupRequired(_) => "provider_setup_required",
             Self::SharedDiscussionRequired(_) => "shared_discussion_required",
             Self::ContextRefused(_) => "context_refused",
+            Self::MixedSpecifications(_) => "mixed_specifications",
         }
     }
 }
@@ -422,6 +427,7 @@ impl WorkbenchError {
             Self::ProviderSetupRequired(s) => Self::ProviderSetupRequired(append(s)),
             Self::SharedDiscussionRequired(s) => Self::SharedDiscussionRequired(append(s)),
             Self::ContextRefused(s) => Self::ContextRefused(append(s)),
+            Self::MixedSpecifications(s) => Self::MixedSpecifications(append(s)),
         }
     }
 }
@@ -461,6 +467,7 @@ impl std::fmt::Display for WorkbenchError {
             Self::ProviderSetupRequired(s) => ("Provider setup required", s),
             Self::SharedDiscussionRequired(s) => ("Shared discussion required", s),
             Self::ContextRefused(s) => ("Agent context cannot continue", s),
+            Self::MixedSpecifications(s) => ("Send these separately", s),
         };
         write!(f, "{kind}: {detail}")
     }

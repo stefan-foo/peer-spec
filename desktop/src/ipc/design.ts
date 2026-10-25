@@ -1,8 +1,17 @@
 import type {
+  ComposerState,
+  DesignComposerRequest,
+  DesignDraft,
+  DesignDraftInput,
   DesignMessage,
+  DesignPlaceTarget,
+  DesignSubmitRequest,
   DesignView,
   DesignViewAccounting,
   DesignViewRequest,
+  Draft,
+  ShownDesignRequest,
+  SubmitReceipt,
 } from "../generated/bindings";
 import { call } from "./host";
 
@@ -79,4 +88,101 @@ export function openDesignInBrowser(specificationId: string, relativePath: strin
     specification_id: specificationId,
     relative_path: relativePath,
   });
+}
+
+/** `open_design_draft`: the design draft of `relativePath`, or `null`; opening writes nothing. */
+export function openDesignDraft(
+  specificationId: string,
+  relativePath: string,
+): Promise<DesignDraft | null> {
+  return call("open_design_draft", {
+    specification_id: specificationId,
+    relative_path: relativePath,
+  });
+}
+
+/**
+ * `save_design_draft`: saves the whole draft (places, words, note, recipient, size) and returns it
+ * with its new revision. `expectedRevision` is `null` for the first save; a stale one is a
+ * `conflict`.
+ */
+export function saveDesignDraft(
+  specificationId: string,
+  relativePath: string,
+  expectedRevision: number | null,
+  draft: DesignDraftInput,
+): Promise<DesignDraft> {
+  return call("save_design_draft", {
+    specification_id: specificationId,
+    relative_path: relativePath,
+    expected_revision: expectedRevision,
+    draft,
+  });
+}
+
+/**
+ * `relocate_design_draft`: after the screen `screenPath` changed on disk, moves the draft's places
+ * on it to its saved revision `newSourceRevision`; places it cannot find come back `not_found`.
+ */
+export function relocateDesignDraft(
+  draftId: string,
+  expectedRevision: number,
+  specificationId: string,
+  screenPath: string,
+  newSourceRevision: string,
+): Promise<DesignDraft> {
+  return call("relocate_design_draft", {
+    draft_id: draftId,
+    expected_revision: expectedRevision,
+    specification_id: specificationId,
+    screen_path: screenPath,
+    new_source_revision: newSourceRevision,
+  });
+}
+
+/** `clear_design_draft`: discards the draft and its places (the tray's Clear, after confirmation). */
+export function clearDesignDraft(draftId: string, expectedRevision: number): Promise<void> {
+  return call("clear_design_draft", { draft_id: draftId, expected_revision: expectedRevision });
+}
+
+/**
+ * `start_design_discussion_draft`: the selection dialog's composer on `target` of the design at
+ * `expectedRevision`. It stays live (not durable) until its first nonblank `save_draft`.
+ */
+export function startDesignDiscussionDraft(
+  specificationId: string,
+  draftId: string,
+  relativePath: string,
+  expectedRevision: string,
+  target: DesignPlaceTarget,
+): Promise<Draft> {
+  return call("start_design_discussion_draft", {
+    specification_id: specificationId,
+    draft_id: draftId,
+    relative_path: relativePath,
+    expected_revision: expectedRevision,
+    target,
+  });
+}
+
+/**
+ * `design_composer_state`: the selection dialog's composer state; `send_without_text` offers Send
+ * with an empty field (sent as Polish).
+ */
+export function designComposerState(request: DesignComposerRequest): Promise<ComposerState> {
+  return call("design_composer_state", { request });
+}
+
+/**
+ * `submit_design_request`: sends the saved design draft (with the dialog's open selection) as one
+ * discussion and acts on it, idempotently by `submission_id` like `submit_and_act`. Save the draft
+ * first; `mixed_specifications` means the places belong to two specifications.
+ */
+export function submitDesignRequest(request: DesignSubmitRequest): Promise<SubmitReceipt> {
+  return call("submit_design_request", { request });
+}
+
+/** `design_request_places`: the places of the request that started a discussion, or `null`. */
+export function designRequestPlaces(conversationId: string): Promise<ShownDesignRequest | null> {
+  return call("design_request_places", { conversation_id: conversationId });
 }

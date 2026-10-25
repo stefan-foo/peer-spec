@@ -38,6 +38,7 @@ const waiting = (id: string, overrides: Partial<DiscussionSummary> = {}): Discus
     starter: null,
     attention: null,
     group: "Unread",
+    design_request: null,
     ...overrides,
   },
   project_id: "p",

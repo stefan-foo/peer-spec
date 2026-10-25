@@ -230,6 +230,12 @@ struct TurnDelivery {
     /// Whether the turn gives the review-comments note in full; otherwise only the turn's
     /// snapshot path.
     review_note: bool,
+    /// Whether the turn sends the triggering message's design request (SPEC-024 design §9).
+    #[serde(default)]
+    design_request: bool,
+    /// Whether the turn sends the design guide (REQ-187.2).
+    #[serde(default)]
+    design_guide: bool,
 }
 
 /// A project discussion's run (SPEC-014 §4.3) has no specification: `specification_id` is `None`,
@@ -245,6 +251,9 @@ pub(super) struct Manifest {
     sources: Vec<Source>,
     messages: Vec<CapturedMessage>,
     inline_evidence: Option<String>,
+    /// The triggering message's design request (SPEC-024 design §9), frozen at admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    design_request: Option<crate::design::request_context::DesignRequestContext>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repository: Option<RepositoryContext>,
     proposal_id: String,
@@ -1047,6 +1056,11 @@ pub(super) fn freeze_prepared(
         trigger_message_version: trigger.version,
     };
     let inline_evidence=state.store.connection.query_row("SELECT a.original_evidence FROM conversation_anchors c JOIN discussion_anchors a ON a.draft_id=c.draft_id WHERE c.conversation_id=?1",[conversation_id],|r|r.get::<_,String>(0)).optional()?;
+    let design_request = crate::design::request_context::request_context(
+        &state.store.connection,
+        &state.store.directory,
+        &action.trigger_message_id,
+    )?;
     let admission = admission?;
     admission.require_current(state, &owner)?;
     let AdmissionContext {
@@ -1145,6 +1159,7 @@ pub(super) fn freeze_prepared(
             sources: Vec::new(),
             messages,
             inline_evidence,
+            design_request,
             repository: Some(repository),
             proposal_id: uuid::Uuid::new_v4().to_string(),
             prior_proposals,
@@ -1556,9 +1571,9 @@ impl Capture {
 
     /// Separates application context from untrusted, unseen discussion and source grounding
     /// (SPEC-020 REQ-132.2): changed stable instructions (`peerspec_instructions`), the per-turn
-    /// context (`peerspec_action`), a project discussion's context, the repository instructions
-    /// and the review-comment lookup as [`Self::write_turn_context`] decided, then the untrusted
-    /// entries. `means` is how the turn's agent can change its workspace; a turn without a
+    /// context (`peerspec_action`), a project discussion's context, the repository instructions,
+    /// the design guide (`peerspec_design_guide`) and the review-comment lookup as
+    /// [`Self::write_turn_context`] decided, then the untrusted entries. `means` is how the turn's agent can change its workspace; a turn without a
     /// workspace never states it. `paths` are the scratch and turn context the provider reaches
     /// when they are not the run's own (a Claude Code context's stable folder, SPEC-026 D10);
     /// `None` states the run's scratch and its capture's turn context.
@@ -1665,6 +1680,17 @@ impl Capture {
                 serde_json::json!({"kind":"application","value":value}),
             );
         }
+        if let Some(request) = manifest
+            .design_request
+            .as_ref()
+            .filter(|_| delivery.design_guide)
+        {
+            context.insert(
+                "peerspec_design_guide".into(),
+                serde_json::json!({"kind":"application",
+                    "value":crate::design::guide::design_guide(request.action)}),
+            );
+        }
         if let Some(lookup) = &manifest.review_comments {
             let value = if delivery.review_note {
                 lookup.instructions(&self.directory)
@@ -1704,9 +1730,9 @@ impl Capture {
     /// On continuation (`continuing`, against what `continuation` records) the turn carries only
     /// what the context does not hold (SPEC-026 D7, D8): every posted version the agent may read
     /// that it has not received, except its own answers; the stable instructions only when they
-    /// changed; the constant paths, the web access, the selected passage and the review-comments
-    /// note only when they changed or were never given. The people line is worded from the whole
-    /// capture. In a workspace the repository's instruction files (read outside `denied_reads`)
+    /// changed; the constant paths, the web access, the selected passage, the review-comments
+    /// note, the design request and the design guide only when they changed or were never
+    /// given. The people line is worded from the whole capture. In a workspace the repository's instruction files (read outside `denied_reads`)
     /// are recorded for the turn: in full on a context's first turn and whenever they differ from
     /// the instructions the context holds; otherwise as a reference (SPEC-020 decision 3). `web`
     /// is whether the turn's agent may use the web (D6). What the context holds afterwards is kept
@@ -1767,6 +1793,14 @@ impl Capture {
             .as_ref()
             .map(|passage| files::digest(passage.as_bytes()));
         let review_note = manifest.review_comments.is_some() && !held.review_note;
+        let design_request_digest = manifest
+            .design_request
+            .as_ref()
+            .map(|request| serde_json::to_vec(request).map(|bytes| files::digest(&bytes)))
+            .transpose()?;
+        let design_guide_digest = manifest.design_request.as_ref().map(|request| {
+            files::digest(crate::design::guide::design_guide(request.action).as_bytes())
+        });
         manifest.delivery = Some(TurnDelivery {
             instructions: if !continuing {
                 super::instructions::AgentInstructionsDelivery::Initial
@@ -1779,6 +1813,10 @@ impl Capture {
             web: (held.web != Some(web)).then_some(web),
             inline_passage: inline_digest.is_some() && held.inline_digest != inline_digest,
             review_note,
+            design_request: design_request_digest.is_some()
+                && held.design_request_digest != design_request_digest,
+            design_guide: design_guide_digest.is_some()
+                && held.design_guide_digest != design_guide_digest,
         });
         let delivered = super::continuity::Delivered {
             instructions_digest: Some(instructions_digest),
@@ -1787,6 +1825,8 @@ impl Capture {
             inline_digest,
             review_note: review_note || held.review_note,
             web: Some(web),
+            design_request_digest: design_request_digest.or(held.design_request_digest),
+            design_guide_digest: design_guide_digest.or(held.design_guide_digest),
         };
         write_captured(
             &self.directory.join("turn-context.json"),
@@ -1876,8 +1916,8 @@ fn turn_delivery(manifest: &Manifest) -> Result<&TurnDelivery, WorkbenchError> {
 }
 
 /// The untrusted context entries of a turn by name with their text, in the order sent: the
-/// discussion's other messages, the references' text and the inline source fragment when the
-/// turn sends it.
+/// discussion's other messages, the references' text, and the inline source fragment and the
+/// design request when the turn sends them.
 fn untrusted_entries(
     manifest: &Manifest,
     attachments: &Path,
@@ -1923,6 +1963,13 @@ fn untrusted_entries(
         .filter(|_| delivery.inline_passage)
     {
         entries.push(("peerspec_inline_source", evidence.clone()));
+    }
+    if let Some(request) = manifest
+        .design_request
+        .as_ref()
+        .filter(|_| delivery.design_request)
+    {
+        entries.push(("peerspec_design_request", serde_json::to_string(request)?));
     }
     Ok(entries)
 }
@@ -3177,6 +3224,62 @@ Later.
             compacted.instructions_delivery().unwrap(),
             crate::agent::instructions::AgentInstructionsDelivery::Updated
         );
+    }
+
+    /// SPEC-024 design §9: a design request's turn receives the request (untrusted) and the
+    /// design guide (application text) once; the next turn of the context repeats neither.
+    #[test]
+    fn a_design_request_and_the_guide_are_sent_once_per_context() {
+        use crate::design::request_context::DesignRequestContext;
+        use crate::design::requests::{DesignAction, DesignViewport};
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut frozen = request_edit_input(&fixture, &app);
+        frozen.manifest.design_request = Some(DesignRequestContext {
+            action: DesignAction::Polish,
+            canvas: None,
+            viewport: DesignViewport {
+                width: 1280,
+                height: 800,
+                name: None,
+            },
+            places: Vec::new(),
+            blocked_requests: Vec::new(),
+        });
+        let guide = |capture: &Capture| {
+            capture
+                .additional_context(EditingMeans::ConfinedCommands, None)
+                .unwrap()
+                .get("peerspec_design_guide")
+                .cloned()
+        };
+
+        let first = continued_turn(&fixture, &frozen, None, true);
+        let request = untrusted_entry(&first.directory, "peerspec_design_request")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&request).unwrap()["action"],
+            "Polish"
+        );
+        let sent = guide(&first).unwrap();
+        assert_eq!(sent["kind"], "application");
+        assert!(
+            sent["value"]
+                .as_str()
+                .unwrap()
+                .contains(&crate::design::guide::design_guide(DesignAction::Polish))
+        );
+        let held = first.delivered().unwrap().clone();
+        assert!(held.design_request_digest.is_some() && held.design_guide_digest.is_some());
+
+        let second = continued_turn(&fixture, &frozen, Some(held.clone()), true);
+        assert!(matches!(
+            untrusted_entry(&second.directory, "peerspec_design_request"),
+            Ok(None)
+        ));
+        assert_eq!(guide(&second), None);
+        assert_eq!(second.delivered().unwrap(), &held);
     }
 
     /// SPEC-026 D8, SCN-426: after the first turn the agent receives every message it may read

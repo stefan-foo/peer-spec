@@ -177,6 +177,28 @@ pub struct ComposerState {
     /// What `/compact` does now ([`Workbench::compact_agent_context`]): it compacts your agent's
     /// context, in One session it sets "Compact before next request", or why it cannot be sent.
     pub compact_command: CompactCommand,
+    /// Send is offered with an empty field: only a design's selection dialog
+    /// ([`Workbench::design_composer_state`]) while a selection is open (Polish, SPEC-024 D32) or
+    /// the design draft has places. Send stays unavailable for `send_unavailable`.
+    pub send_without_text: bool,
+}
+
+/// The composer of a design's selection dialog (SPEC-024 design §8, §24): the design, the
+/// dialog's inline draft once it has one, and whether a selection is open in it.
+///
+/// On the interface wire every field is required and unknown fields are refused.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DesignComposerRequest {
+    pub specification_id: String,
+    /// The design or canvas, relative to the specification.
+    pub relative_path: String,
+    /// The dialog's inline draft; `None` while its field has never held text.
+    #[serde(deserialize_with = "crate::wire::required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
+    pub discussion_draft_id: Option<String>,
+    pub selection_open: bool,
 }
 
 /// What the cached provider facts say about a configured provider.
@@ -326,6 +348,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         ask: facts.ask.clone(),
         turn_answers_only: facts.turn_answers_only,
         compact_command: facts.compact_command,
+        send_without_text: false,
         unsandboxed_commands: agent
             && selection
                 .as_ref()
@@ -639,6 +662,70 @@ impl Workbench {
         draft_id: &str,
     ) -> Result<ComposerState, WorkbenchError> {
         let draft = self.read_draft(draft_id)?;
+        self.unposted_composer_state(draft)
+    }
+
+    /// Reads the composer of a design's selection dialog with the rules of
+    /// [`Self::composer_state_for_draft`]: the dialog's inline draft once it has one, else an
+    /// unposted inline discussion of the design's specification with the design draft's
+    /// recipient and visibility (or a new draft's). Send is offered with an empty field while a
+    /// selection is open or the design draft has places
+    /// ([`ComposerState::send_without_text`]); the interface adds no rule of its own.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::composer_state_for_draft`], and `InvalidInput` for an unknown
+    /// specification.
+    pub fn design_composer_state(
+        &self,
+        request: DesignComposerRequest,
+    ) -> Result<ComposerState, WorkbenchError> {
+        let design = {
+            let reads = self.core.reads()?;
+            crate::storage::spec_identity(&reads, &request.specification_id)?;
+            crate::design::requests::draft_composer_facts(
+                &reads,
+                &request.specification_id,
+                &request.relative_path,
+            )?
+        };
+        let draft = match &request.discussion_draft_id {
+            Some(draft_id) => self.read_draft(draft_id)?,
+            None => {
+                let mut draft = crate::conversations::Draft {
+                    composer_preferences: ComposerPreferences::default(),
+                    scope: crate::conversations::DiscussionScope::Inline,
+                    visibility: design
+                        .as_ref()
+                        .map_or(DiscussionVisibility::Everyone, |design| design.visibility),
+                    id: String::new(),
+                    specification_id: Some(request.specification_id.clone()),
+                    project_id: None,
+                    conversation_id: None,
+                    revision: 0,
+                    title: String::new(),
+                    body: String::new(),
+                    attachments: Vec::new(),
+                };
+                draft.composer_preferences = match &design {
+                    Some(design) => design.preferences.clone(),
+                    None => self.new_draft_preferences(&*self.core.reads()?, &draft)?,
+                };
+                draft
+            }
+        };
+        let empty = draft.body.trim().is_empty();
+        let mut state = self.unposted_composer_state(draft)?;
+        state.send_without_text =
+            empty && (request.selection_open || design.is_some_and(|design| design.has_places));
+        Ok(state)
+    }
+
+    /// The composer of the unposted (or reply) `draft`; see [`Self::composer_state_for_draft`].
+    fn unposted_composer_state(
+        &self,
+        draft: crate::conversations::Draft,
+    ) -> Result<ComposerState, WorkbenchError> {
         let draft_empty = draft.body.trim().is_empty();
         if let Some(conversation_id) = &draft.conversation_id {
             return self.conversation_composer_state(conversation_id, draft_empty);
