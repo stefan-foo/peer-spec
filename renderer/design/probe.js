@@ -256,14 +256,14 @@
     boxesScheduled = false;
     if (places.length === 0) return;
     send("boxes", {
-      places: places.map((offset, place) => {
+      places: places.map(offset => {
         const element = selectAll.call(document, `[${offsetAttribute}="${offset}"]`)[0];
-        if (element === undefined) return { place, offset, bounds: null, visible: false };
+        if (element === undefined) return { offset, bounds: null, visible: false };
         const bounds = boundsOf(element);
         const style = computedStyle(element);
         const visible = bounds.width > 0 && bounds.height > 0 && style.visibility !== "hidden"
           && style.display !== "none";
-        return { place, offset, bounds, visible };
+        return { offset, bounds, visible };
       }),
     });
   }
