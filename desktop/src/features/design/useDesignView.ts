@@ -155,5 +155,11 @@ export function useDesignView({
     refreshAccounting();
   }, [register, refreshAccounting]);
 
-  return { view, current, failure, accounting, refreshAccounting, frameLoaded };
+  /** Registers the view again, as a new view of the same revision: a file the design loads was written. */
+  const reload = useCallback(() => {
+    const shown = current.current;
+    if (shown !== null) register({ view_id: shown.view.view_id, navigation_blocked: false }, () => current.current === shown);
+  }, [register]);
+
+  return { view, current, failure, accounting, refreshAccounting, frameLoaded, reload };
 }

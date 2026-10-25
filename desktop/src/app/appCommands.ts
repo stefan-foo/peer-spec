@@ -37,6 +37,7 @@ export type AppCommand =
   | "toggle_design_full_screen"
   | "toggle_design_tray"
   | "version_history"
+  | "design_properties"
   | "open_settings"
   | "open_palette"
   | "quit";
@@ -74,6 +75,7 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
     currentPlatform === "macos" ? { key: "f", control: true, command: true } : { key: "f11", bare: true },
   toggle_design_tray: { key: "j" },
   version_history: { key: "h", shift: true },
+  design_properties: { key: "\\" },
   open_settings: { key: "," },
   open_palette: { key: "k" },
   quit: { key: "q" },
@@ -108,6 +110,7 @@ export const appCommandLabels: Readonly<Record<AppCommand, string>> = {
   toggle_design_full_screen: "Design full screen",
   toggle_design_tray: "Design tray",
   version_history: "Version history…",
+  design_properties: "Design properties",
   open_settings: "Settings",
   open_palette: "Command palette",
   quit: "Quit Peer Spec",

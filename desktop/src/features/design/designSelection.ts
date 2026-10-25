@@ -33,6 +33,10 @@ export interface PickedPlace {
   label: string;
   /** Why the place is where it is; a stand-in is explained in the quote line. */
   reason: PlaceReason;
+  /** The element's text when it holds only text in the file and the frame (Text edits it), else `null`. */
+  text: string | null;
+  /** The computed styles the frame reported with the pick. */
+  styles: ComputedStyles;
 }
 
 const buttonTags: ReadonlySet<string> = new Set(["button", "summary"]);
@@ -106,6 +110,8 @@ export function pickedPlace(
     kind: selectionKindOf(pick),
     label,
     reason: pick.reason,
+    text: pick.text_only ? pick.content : null,
+    styles: pick.styles,
   };
 }
 

@@ -879,6 +879,28 @@ export function DocumentReader({
       className="document-reader"
       aria-label={document.title}
       tabIndex={0}
+      onKeyDownCapture={(event) => {
+        // Ctrl+Z (Cmd+Z) cancels a held review decision while its notice shows. It comes first, before
+        // the design keys a design's surface handles below this element (SPEC-024 design §14).
+        const target = event.target;
+        if (
+          review.undoable &&
+          (event.ctrlKey || event.metaKey) &&
+          !event.shiftKey &&
+          !event.altKey &&
+          event.key.toLowerCase() === "z" &&
+          !event.nativeEvent.isComposing &&
+          !(
+            target instanceof Element &&
+            target.closest(
+              "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']",
+            )
+          )
+        ) {
+          event.preventDefault();
+          review.undo();
+        }
+      }}
       onKeyDown={(event) => {
         const target = event.target;
         if (
@@ -891,14 +913,6 @@ export function DocumentReader({
             ))
         )
           return;
-        // Ctrl+Z (Cmd+Z) cancels a held review decision while its notice shows.
-        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
-          if (review.undoable) {
-            event.preventDefault();
-            review.undo();
-          }
-          return;
-        }
         if (event.ctrlKey || event.metaKey || event.shiftKey) return;
         // Review keys: [ ] and J K step through changes. A and R decide the focused change and take
         // precedence; without a focused change, C, A or E points at the document to comment, ask or

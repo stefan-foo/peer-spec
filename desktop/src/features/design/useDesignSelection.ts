@@ -20,6 +20,11 @@ export interface DesignSelection {
   place: PickedPlace;
   /** The unposted inline discussion the dialog's field belongs to. */
   draft: Draft;
+  /**
+   * The element was selected again after an own change reloaded the design, not by a click: the
+   * focus stays where the person is working (the properties panel, the text field).
+   */
+  restored: boolean;
 }
 
 /** What the surface gives the selection: the design it is made on and the draft the places are kept in. */
@@ -32,6 +37,8 @@ export interface DesignSelectionContext {
   controls: DesignDraftControls;
   /** The keyboard focus moves into the application after a pick (design §6, D50). */
   onPicked: () => void;
+  /** A double click on the selected element: Text edits it (REQ-180.1). */
+  onDoubleClick: () => void;
 }
 
 /**
@@ -44,7 +51,7 @@ export interface DesignSelectionContext {
  * the same composer. While a discussion waits to be reattached, a pick attaches it (REQ-182.3).
  */
 export function useDesignSelection(context: DesignSelectionContext) {
-  const { specificationId, path, revision, viewport, controls, onPicked } = context;
+  const { specificationId, path, revision, viewport, controls, onPicked, onDoubleClick } = context;
   const registry = useComposerRegistry();
   const { beginInlineDraft, forgetEmptyDraft, openDiscussion, cancelReattach } = useDiscussionActions();
   const { canComment } = useDiscussionScope();
@@ -141,7 +148,7 @@ export function useDesignSelection(context: DesignSelectionContext) {
   );
 
   const open = useCallback(
-    async (place: PickedPlace, words: string, stale: () => boolean) => {
+    async (place: PickedPlace, words: string, stale: () => boolean, restored = false) => {
       const key = keyOf(place.offset);
       const draftId = draftIds.current.get(key) ?? crypto.randomUUID();
       draftIds.current.set(key, draftId);
@@ -151,7 +158,7 @@ export function useDesignSelection(context: DesignSelectionContext) {
       beginInlineDraft(draft, anchor);
       if (words !== "") registry.session(draft).setProjection({ text: words, mentions: [] });
       setFailure(null);
-      setSelection({ place, draft });
+      setSelection({ place, draft, restored });
     },
     [keyOf, specificationId, path, revision, beginInlineDraft, registry, setSelection],
   );
@@ -162,16 +169,19 @@ export function useDesignSelection(context: DesignSelectionContext) {
     });
   }, []);
 
-  /** A click on an element in the design (`shift`: Shift-click). */
+  /**
+   * A click on an element in the design (`shift`: Shift-click), or the frame selecting it again
+   * after an own change (`restored`).
+   */
   const pick = useCallback(
-    (picked: DesignPick) => {
+    (picked: DesignPick, restored = false) => {
       const generation = scopeGeneration.current;
       const stale = () => scopeGeneration.current !== generation;
       settle(async () => {
         if (stale()) return;
         const now = latest.current;
         const place = pickedPlace(picked, specificationId, path, revision, now.viewport);
-        onPicked();
+        if (!restored) onPicked();
         if (now.reattach !== null && now.reattach.specificationId === specificationId) {
           await reattachDiscussionToElement(
             now.reattach.conversationId,
@@ -203,14 +213,17 @@ export function useDesignSelection(context: DesignSelectionContext) {
           await open(place, "", stale);
           return;
         }
-        if (current !== null && current.place.offset === place.offset) return;
+        if (current !== null && current.place.offset === place.offset) {
+          if (picked.double) onDoubleClick();
+          return;
+        }
         leave(current);
         // A kept place comes back into the dialog with its words.
         const taken = kept === null ? null : await now.controls.takePlace(kept);
-        await open(place, taken?.words ?? "", stale);
+        await open(place, taken?.words ?? "", stale, restored);
       });
     },
-    [settle, specificationId, path, revision, onPicked, cancelReattach, reloadAnchors, keptNumber, cancel, keepSelection, open, leave],
+    [settle, specificationId, path, revision, onPicked, onDoubleClick, cancelReattach, reloadAnchors, keptNumber, cancel, keepSelection, open, leave],
   );
 
   /** A click on empty space clears the selection, unless Shift is held (REQ-179.1). */

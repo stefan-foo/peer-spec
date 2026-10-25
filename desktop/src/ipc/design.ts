@@ -1,8 +1,10 @@
 import type {
   ComposerState,
+  CustomProperty,
   DesignComposerRequest,
   DesignDraft,
   DesignDraftInput,
+  DesignEdit,
   DesignMessage,
   DesignPlaceTarget,
   DesignSubmitRequest,
@@ -11,6 +13,7 @@ import type {
   DesignViewRequest,
   DiscussionAnchor,
   Draft,
+  OwnChangeReceipt,
   ShownDesignRequest,
   SubmitReceipt,
 } from "../generated/bindings";
@@ -57,8 +60,23 @@ export type DesignFrameCommand =
   | { name: "setTool"; payload: { tool: DesignTool } }
   | { name: "setPlaces"; payload: { offsets: number[] } }
   | { name: "selectRelative"; payload: { offset: number; direction: "parent" | "child" } }
+  | { name: "select"; payload: { offset: number } }
   | { name: "measure"; payload: Record<string, never> }
+  | { name: "preview"; payload: { previews: StylePreview[] } }
+  | { name: "applyTweaks"; payload: { tweaks: { name: string; value: string }[] } }
   | { name: "revertPreviews"; payload: Record<string, never> };
+
+/**
+ * One previewed value (`preview`): the CSS `property` of the properties panel (`font-family`,
+ * `background-color`, …, as `records.stylePreview` lists them) shown as `value` on the element at
+ * `offset`; at most `limits.maximumPlaces` per message. `select` asks the frame to pick the element
+ * at `offset` again after an own change reloaded it.
+ */
+export interface StylePreview {
+  offset: number;
+  property: string;
+  value: string;
+}
 
 /**
  * Posts `command` into the design frame `frame` (its `contentWindow`). The frame's origin is
@@ -184,6 +202,44 @@ export function designComposerState(request: DesignComposerRequest): Promise<Com
  */
 export function submitDesignRequest(request: DesignSubmitRequest): Promise<SubmitReceipt> {
   return call("submit_design_request", { request });
+}
+
+/**
+ * `apply_design_edit`: writes one direct edit of the design `relativePath` shown at
+ * `expectedRevision` as the person's own change, recorded in local history. Refused with an
+ * `own_change_refused`-family code (`document_changed`, `stand_in`, `holds_more_than_text`,
+ * `token_outside`, `not_for_guests`) and nothing written. The receipt's revision is that of the
+ * written file, which for a token in a stylesheet is the stylesheet.
+ */
+export function applyDesignEdit(
+  specificationId: string,
+  relativePath: string,
+  expectedRevision: string,
+  edit: DesignEdit,
+): Promise<OwnChangeReceipt> {
+  return call("apply_design_edit", {
+    specification_id: specificationId,
+    relative_path: relativePath,
+    expected_revision: expectedRevision,
+    edit,
+  });
+}
+
+/**
+ * `design_custom_properties`: the tokens of the design at `expectedRevision` (at most 64), with
+ * their values, kinds and where each is declared; `Outside` ones are read only. A stale revision is
+ * a `conflict`.
+ */
+export function designCustomProperties(
+  specificationId: string,
+  relativePath: string,
+  expectedRevision: string,
+): Promise<CustomProperty[]> {
+  return call("design_custom_properties", {
+    specification_id: specificationId,
+    relative_path: relativePath,
+    expected_revision: expectedRevision,
+  });
 }
 
 /** `design_request_places`: the places of the request that started a discussion, or `null`. */
