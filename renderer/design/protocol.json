@@ -96,7 +96,6 @@
     "maximumNameBytes": 64,
     "maximumOffset": 2097152,
     "maximumPathSteps": 32,
-    "maximumPlaceIndex": 23,
     "maximumPlaces": 24,
     "maximumRoleBytes": 32,
     "maximumStyleValueBytes": 200,
@@ -123,7 +122,7 @@
           "type": "array"
         }
       },
-      "purpose": "The boxes of the places the host set (setPlaces), by their index in that list, after a resize, scroll or change of the document, or when measured. bounds is null when no element carries the offset; visible is false when it is not drawn (hidden or empty)."
+      "purpose": "The boxes of the places the host set (setPlaces), by their offsets, after a resize, scroll or change of the document, or when measured. bounds is null when no element carries the offset; visible is false when it is not drawn (hidden or empty)."
     },
     "clear": {
       "fields": {
@@ -392,11 +391,6 @@
       },
       "offset": {
         "limit": "maximumOffset",
-        "minimum": 0,
-        "type": "integer"
-      },
-      "place": {
-        "limit": "maximumPlaceIndex",
         "minimum": 0,
         "type": "integer"
       },
