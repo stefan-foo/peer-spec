@@ -1,7 +1,7 @@
 // The composer's answer-only mode on the real window: in a reply to your agent the To chip names
-// only the agent and nothing sits under the field, Shift+Tab in the field switches the chip to
-// "answer only" and back without moving the focus or changing the text, and the To menu's Answer
-// only item switches too. Needs fake-codex.exe.
+// only the agent and nothing sits under the field, Shift+Tab in the field turns Send into a
+// question mark (answer only) and back without moving the focus or changing the text, and the To
+// menu's Answer only item switches too. Needs fake-codex.exe.
 import { StepFailure } from "../window.mjs";
 import { FIELD, fixtureSpecification, openDiscussionRow, transcriptShows } from "./conversation-steps.mjs";
 import { ask, installFakeProvider } from "./fake-provider.mjs";
@@ -19,7 +19,9 @@ const state = (window) =>
   window.evaluate(`(() => {
     const chip = document.querySelector(${JSON.stringify(CHIP)});
     const field = document.querySelector(${JSON.stringify(FIELD)});
+    const send = document.querySelector(${JSON.stringify(`${PANEL_THREAD} button[aria-label="Send"]`)});
     return chip === null ? null : { label: chip.getAttribute("aria-label"), text: chip.textContent.trim(),
+      sendAsks: send?.getAttribute("data-answer-only") === "true",
       focused: document.activeElement === field, underField: document.querySelector(${JSON.stringify(`${PANEL_THREAD} .composer-mode-row, ${PANEL_THREAD} .composer-mode`)}) !== null };
   })()`);
 
@@ -29,7 +31,8 @@ async function expectAnswerOnly(window, answerOnly) {
   );
   const shown = await state(window);
   if (shown.underField) throw new StepFailure("A mode indicator sits under the composer.");
-  if (answerOnly && !shown.text.includes("answer only")) throw new StepFailure(`The chip reads ${JSON.stringify(shown.text)}.`);
+  if (shown.text.includes("answer only")) throw new StepFailure(`The chip reads ${JSON.stringify(shown.text)}.`);
+  if (shown.sendAsks !== answerOnly) throw new StepFailure(`Send ${answerOnly ? "is not" : "is"} the question mark.`);
   return shown;
 }
 

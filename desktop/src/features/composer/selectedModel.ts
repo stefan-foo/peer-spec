@@ -1,5 +1,5 @@
 import type { AgentModel, ModelRef } from "../../generated/bindings";
-import { agentModelKey, modelKey } from "../settings/agentChoice";
+import { advertisedModel } from "../settings/agentChoice";
 import type { AgentModelsState } from "./AgentModels";
 import type { ComposerSnapshot } from "./composerSession";
 
@@ -20,8 +20,6 @@ export function selectedModel(
 ): SelectedModel {
   const chosen =
     snapshot.state?.selection?.model ?? snapshot.model?.model ?? models.configuration?.model ?? null;
-  const key = chosen === null ? null : modelKey(chosen);
-  const advertised =
-    key === null ? undefined : models.pickable?.models.find((model) => agentModelKey(model) === key);
+  const advertised = chosen === null ? undefined : advertisedModel(models.pickable?.models, chosen);
   return { chosen, advertised };
 }

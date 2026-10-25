@@ -60,7 +60,13 @@ import { PeerActivityLines } from "./PeerActivityLines";
 import { type PeerAgentTurn, peerAgentTurns, peopleNames } from "./peerActivityModel";
 import { ThreadComposer } from "./ThreadComposer";
 import { ThreadParticipants } from "./ThreadParticipants";
-import { transcriptMarkup, transcriptWorkUpdates, unsentMessages } from "./transcriptMarkup";
+import {
+  advertisedModelNames,
+  transcriptMarkup,
+  transcriptWorkUpdates,
+  unsentMessages,
+} from "./transcriptMarkup";
+import { useAgentModels } from "../composer/AgentModels";
 import { useReadAcknowledgement } from "./useReadAcknowledgement";
 import { useThreadColumnStyle } from "./useThreadColumnStyle";
 import { useTranscript } from "./useTranscript";
@@ -293,6 +299,11 @@ export function DiscussionThread({
   const peerTurns = usePeerAgentTurns(shared ? specificationId : null, selectedId, sharing);
   const workLines = work?.work;
   const reasoning = work?.reasoning;
+  // Answers store the model's id ("haiku" or the full "claude-haiku-5-5"); the transcript names it as
+  // the picker does ("Haiku 5.5").
+  const { setup, pickable } = useAgentModels();
+  const advertised = setup?.models ?? pickable?.models;
+  const modelNames = useMemo(() => advertisedModelNames(advertised ?? []), [advertised]);
   // A turn that ended with an error is the failed state of its work line, with Retry, Open settings and Dismiss.
   const failure = useTranscriptFailure(
     specificationId,
@@ -311,6 +322,7 @@ export function DiscussionThread({
           ownPin,
           checkouts,
           peerTurns,
+          modelNames,
         });
   // Active steps and progress travel separately, so their updates keep this document and its slots intact.
   const content = useMemo(
@@ -406,6 +418,13 @@ export function DiscussionThread({
     [discussions.owner, onOpenDocument, revealCitedLine],
   );
   const noReveal = useCallback(() => undefined, []);
+  // Sending a message brings the transcript to its end, wherever the reader had scrolled to.
+  const [endRequest, setEndRequest] = useState(0);
+  const reloadTranscript = state.reload;
+  const posted = useCallback(() => {
+    setEndRequest((count) => count + 1);
+    reloadTranscript();
+  }, [reloadTranscript]);
   // Copy on a message copies its text as its author wrote it; the surface writes the clipboard.
   const [instructionsFor, setInstructionsFor] = useState<{ conversationId: string; runId: string } | null>(
     null,
@@ -800,6 +819,7 @@ export function DiscussionThread({
           onEscape={panel?.onBack}
           onFindTarget={setFindTarget}
           startAt="end"
+          endRequest={endRequest}
           suggestions={{
             ...proposals.suggestions,
             slots: [...requests.slots, ...proposals.suggestions.slots],
@@ -863,7 +883,7 @@ export function DiscussionThread({
       <ThreadComposer
         conversationId={selectedId}
         presentation={presentation}
-        onPosted={state.reload}
+        onPosted={posted}
         suggestedPrompt={working === null ? suggestedPromptFor(messages ?? noMessages) : null}
       />
       {editing && editable !== undefined && (

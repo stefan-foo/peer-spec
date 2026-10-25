@@ -1,5 +1,5 @@
 import { formatBytes } from "../../components/formatBytes";
-import type { Attachment, Message, MessageSync, PersonRef } from "../../generated/bindings";
+import type { AgentModel, Attachment, Message, MessageSync, PersonRef } from "../../generated/bindings";
 import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
@@ -256,6 +256,32 @@ export interface TranscriptMarkers {
   checkouts?: ReadonlyMap<string, string> | undefined;
   /** Other people's agents cooking in the discussion (presence), each where its answer will appear. */
   peerTurns?: ReadonlyArray<PeerAgentTurn> | undefined;
+  /**
+   * The names of the provider's models as the picker shows them ("Haiku 5.5"), by `authorModelKey`.
+   * A message stores the model's id ("haiku", or the full "claude-haiku-5-5" the alias resolves to);
+   * a model the provider no longer advertises keeps its stored id.
+   */
+  modelNames?: ReadonlyMap<string, string> | undefined;
+}
+
+/** The key of a model in `TranscriptMarkers.modelNames`: the author's provider and stored model id. */
+export function authorModelKey(provider: string, modelId: string): string {
+  return `${provider}:${modelId}`;
+}
+
+/**
+ * `TranscriptMarkers.modelNames` for the models a provider advertises: each is named under its
+ * identifier and under the full identifier it resolves to, since an answer stores either.
+ */
+export function advertisedModelNames(models: ReadonlyArray<AgentModel>): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  for (const model of models) {
+    names.set(authorModelKey(model.provider, model.id), model.display_name);
+    if (model.resolved_id !== undefined && model.resolved_id !== null) {
+      names.set(authorModelKey(model.provider, model.resolved_id), model.display_name);
+    }
+  }
+  return names;
 }
 
 const noMarkers: TranscriptMarkers = { working: null };
@@ -381,6 +407,7 @@ function messageMarkup(
   effort: string | undefined,
   byId: ReadonlyMap<string, Message>,
   checkouts: ReadonlyMap<string, string> | undefined,
+  modelNames: ReadonlyMap<string, string> | undefined,
 ): string {
   const agent = message.author !== "LocalHuman";
   const own = message.person.is_self;
@@ -388,7 +415,11 @@ function messageMarkup(
   const model =
     message.author === "LocalHuman"
       ? null
-      : modelMeta(message.author.Provider.model, own ? effort : undefined);
+      : modelMeta(
+          modelNames?.get(authorModelKey(message.author.Provider.provider, message.author.Provider.model)) ??
+            message.author.Provider.model,
+          own ? effort : undefined,
+        );
   const authorTitle = model === null ? author : `${author} · ${model}`;
   const instant = messageInstant(message.recorded_at);
   const sync = syncText(message.sync);
@@ -509,6 +540,7 @@ export function transcriptMarkup(
         markers.reasoning?.get(message.id),
         byId,
         markers.checkouts,
+        markers.modelNames,
       ),
     )
     .join("");

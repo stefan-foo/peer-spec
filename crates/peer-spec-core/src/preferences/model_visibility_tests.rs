@@ -30,6 +30,7 @@ fn model(id: &str, efforts: &[&str]) -> AgentModel {
         reasoning_efforts: efforts.iter().map(|s| (*s).into()).collect(),
         default_reasoning_effort: efforts.last().unwrap().to_string(),
         image_input: crate::agent::InputSupport::Unknown,
+        resolved_id: None,
     }
 }
 fn pair(id: &str, effort: &str) -> InlineChatDefaults {

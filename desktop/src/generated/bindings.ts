@@ -216,6 +216,13 @@ export type AgentModel = {
 	 *  stale answer never loses an image silently.
 	 */
 	image_input: InputSupport,
+	/**
+	 *  The full model identifier `id` resolves to when it is an alias: Claude Code lists `sonnet`
+	 *  and resolves it to `claude-sonnet-5-5`. A choice saved under the full identifier (from the
+	 *  curated list, or an earlier discovery) names the same model, so [`AgentModel::is`] accepts
+	 *  both; `None` when `id` is the identifier itself.
+	 */
+	resolved_id?: string | null,
 };
 
 /**  Current templates, reset values and their authoritative configuration location for settings UI. */
