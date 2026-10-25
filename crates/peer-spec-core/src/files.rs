@@ -295,6 +295,14 @@ pub(crate) fn skipped_ignoring_case(name: &str) -> bool {
             .iter()
             .any(|prefix| lowercase.starts_with(prefix))
 }
+/// Whether `path` names a CSS stylesheet: not a document kind, but text a design's token edit
+/// writes (SPEC-024 design §25).
+pub(crate) fn is_stylesheet(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("css"))
+}
 pub(crate) fn kind(path: &str) -> DocumentKind {
     let path = Path::new(path);
     // A leading-dot filename has no extension, but `.config` is supported source text.

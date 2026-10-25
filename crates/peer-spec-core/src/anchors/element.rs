@@ -440,7 +440,7 @@ fn path_of(map: &SourceMap<'_>, element: &SourceElement) -> Vec<String> {
 
 /// The text between the element's start and end tags without markup, comments or the content
 /// of [`HIDDEN_CONTENT`] elements; character references stay as written.
-fn text_excerpt_of(map: &SourceMap<'_>, element: &SourceElement) -> String {
+pub(crate) fn text_excerpt_of(map: &SourceMap<'_>, element: &SourceElement) -> String {
     let ElementEnd::EndTag(end_tag) = element.end() else {
         return String::new();
     };

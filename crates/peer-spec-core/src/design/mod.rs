@@ -8,8 +8,12 @@
 //! - [`source_map`]: byte-exact element places in the source and the served copy (ADR-001).
 //! - [`views`]: registered views and the files the design protocol serves them (ADR-005).
 //! - [`requests`]: design drafts and sent design requests (ADR-003).
+//! - [`custom_properties`] and [`edit`]: a design's tokens and the person's direct edits
+//!   (REQ-180), written as own changes.
 //! - [`request_context`] and [`guide`]: what an agent turn receives about a design request.
 
+pub(crate) mod custom_properties;
+pub(crate) mod edit;
 pub(crate) mod guide;
 pub(crate) mod request_context;
 pub(crate) mod requests;
