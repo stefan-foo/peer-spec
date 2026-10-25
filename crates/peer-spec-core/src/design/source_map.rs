@@ -23,6 +23,13 @@ use std::{fmt, ops::Range};
 /// The attribute the served copy adds to every start tag, holding the tag's source offset.
 pub const SERVED_OFFSET_ATTRIBUTE: &str = "data-ps-at";
 
+/// The style the served copy adds right after the probe (D66): thin scrollbars on a transparent
+/// track, so a design shown in a narrow frame loses little width to classic scrollbars and the
+/// frame matches the app's quiet look. It sits at the start of the head, so a design's own
+/// scrollbar rules win. It is added to the served copy only; the file on disk never carries it.
+pub const FRAME_STYLE: &str =
+    "<style>html{scrollbar-width:thin;scrollbar-color:rgba(128,128,128,.5) transparent}</style>";
+
 /// The longest probe script URL accepted by [`ProbeScript::new`].
 const PROBE_SOURCE_LIMIT: usize = 512;
 
@@ -327,23 +334,22 @@ impl<'a> SourceMap<'a> {
 
     /// The copy the design protocol serves (ADR-001): ` data-ps-at="<offset>"` right after every
     /// start tag's name, so it precedes (and wins over) any attribute of that name in the
-    /// source, and the probe script at [`Self::probe_offset`] when `probe` is given. Removing
-    /// exactly those insertions gives the source back.
+    /// source, and at [`Self::probe_offset`] the probe script when `probe` is given, then
+    /// [`FRAME_STYLE`]. Removing exactly those insertions gives the source back.
     pub fn served_copy(&self, probe: Option<&ProbeScript>) -> String {
+        let insertion = format!("{}{FRAME_STYLE}", probe.map_or("", ProbeScript::markup));
         let per_element = SERVED_OFFSET_ATTRIBUTE.len() + 16;
         let mut served = String::with_capacity(
-            self.source.len()
-                + self.elements.len() * per_element
-                + probe.map_or(0, |script| script.markup.len()),
+            self.source.len() + self.elements.len() * per_element + insertion.len(),
         );
         let mut copied = 0;
-        let mut pending_probe = probe;
+        let mut inserted = false;
         for element in &self.elements {
-            if let Some(script) = pending_probe.filter(|_| self.probe_at <= element.name_end) {
+            if !inserted && self.probe_at <= element.name_end {
                 served.push_str(&self.source[copied..self.probe_at]);
-                served.push_str(&script.markup);
+                served.push_str(&insertion);
                 copied = self.probe_at;
-                pending_probe = None;
+                inserted = true;
             }
             served.push_str(&self.source[copied..element.name_end]);
             served.push(' ');
@@ -353,13 +359,43 @@ impl<'a> SourceMap<'a> {
             served.push('"');
             copied = element.name_end;
         }
-        if let Some(script) = pending_probe {
+        if !inserted {
             served.push_str(&self.source[copied..self.probe_at]);
-            served.push_str(&script.markup);
+            served.push_str(&insertion);
             copied = self.probe_at;
         }
         served.push_str(&self.source[copied..]);
         served
+    }
+
+    /// The width in CSS pixels the design declares with `<meta name="viewport" content="width=…">`
+    /// (D66, REQ-175.2): a plain number of digits. `device-width`, a missing or malformed
+    /// value and a design with no viewport meta give `None`. As in a browser, the last viewport
+    /// meta with a `content` attribute decides, and within it the last `width` entry.
+    pub fn declared_viewport_width(&self) -> Option<u32> {
+        let content = self
+            .elements
+            .iter()
+            .filter(|element| element.namespace == Namespace::Html && element.tag == "meta")
+            .filter(|element| {
+                self.attribute_value(element, "name")
+                    .is_some_and(|name| name.trim().eq_ignore_ascii_case("viewport"))
+            })
+            .filter_map(|element| self.attribute_value(element, "content"))
+            .next_back()?;
+        // `width = 393` and `width=393 initial-scale=1` are read as browsers read them.
+        let normalized = content.split_whitespace().collect::<Vec<_>>().join(" ");
+        let normalized = normalized.replace(" =", "=").replace("= ", "=");
+        normalized
+            .split([',', ';', ' '])
+            .filter_map(|entry| entry.split_once('='))
+            .filter(|(key, _)| key.eq_ignore_ascii_case("width"))
+            .next_back()
+            .and_then(|(_, value)| {
+                (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+                    .then(|| value.parse().ok())
+                    .flatten()
+            })
     }
 }
 

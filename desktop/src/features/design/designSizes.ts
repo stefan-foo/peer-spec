@@ -76,6 +76,17 @@ export function isDevice(size: DesignSize, device: Device): boolean {
   );
 }
 
+/**
+ * The size a design that declares `width` in its viewport meta opens at (REQ-175.2): the device of
+ * that width when the list has one, else the width as a custom size, as tall as a phone for a
+ * narrow width and 16:10 landscape from 900 up. `null` when the width is outside the custom limits.
+ */
+export function declaredWidthSize(width: number): DesignSize | null {
+  const device = deviceGroups.flatMap((group) => group.devices).find((candidate) => candidate.width === width);
+  if (device !== undefined) return deviceSize(device);
+  return customSize(width, width >= 900 ? Math.round(width * 0.625) : width * 2);
+}
+
 /** A custom size, or `null` when a side is not a whole number within the limits. */
 export function customSize(width: number, height: number): DesignSize | null {
   const valid = (side: number) =>

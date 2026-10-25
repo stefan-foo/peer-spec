@@ -23,6 +23,14 @@ describe("width priority", () => {
     }
   });
 
+  it("floats a pinned panel in design mode at any width and leaves an unpinned one alone", () => {
+    const floated = effectiveLayout(1600, navigator, panel, true);
+    expect(floated.panel).toEqual({ pinned: false, width: 360, temporarilyUnpinned: true });
+    expect(floated.navigator).toEqual({ pinned: true, width: 248, temporarilyUnpinned: false });
+    const unpinned = { ...panel, pinned: false };
+    expect(effectiveLayout(1600, navigator, unpinned, true).panel.temporarilyUnpinned).toBe(false);
+  });
+
   it("narrows the panel first, then the navigator", () => {
     const panelNarrowed = effectiveLayout(1140, navigator, panel);
     expect(panelNarrowed.panel.width).toBe(1140 - 248 - documentMinimum);

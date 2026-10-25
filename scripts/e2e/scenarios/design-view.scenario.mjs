@@ -1,21 +1,32 @@
-// SPEC-024 T1.5, the design in the reader (SCN-462 to SCN-467, SCN-488, SCN-579): a design of a
+// SPEC-024 T1.5 and T1.9, the design in the reader (SCN-462 to SCN-467, SCN-488, SCN-579, SCN-587): a design of a
 // trusted project opens rendered with its script run and its files loaded, a navigation by script
 // is undone and listed, a link click opens another design in the reader, blocked requests are
 // listed, the size control (devices, Rotate, Custom, Fit width, the scale), full screen and the
 // Esc order; in an untrusted project the design shows without scripts and the note, and Trust…
 // reloads it with scripts. Opening a design writes nothing to the project. Checks that need the
-// network report "skipped (offline)" in the log instead of failing.
+// network report "skipped (offline)" in the log instead of failing. T1.9 adds the button labels, the
+// panel that floats in design mode, the bar's order, the default sizes, the frame edge and the thin
+// scrollbars of the served copy, and that a specification without designs shows no design control (D67).
 
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
 import { StepFailure } from "../window.mjs";
-import { addFixtureProject, FIXTURE_PROJECT_NAME, pinDiscussionsPanel, showDiscussionsPanel } from "./fixture-project.mjs";
+import {
+  addFixtureProject,
+  FIXTURE_PROJECT_NAME,
+  FIXTURE_SPECIFICATION,
+  panelState,
+  pinDiscussionsPanel,
+  selectedFileTab,
+  showDiscussionsPanel,
+} from "./fixture-project.mjs";
 import {
   blockedControlText,
   blockedList,
   CHECKOUT,
+  PLAIN,
   chooseMenuEntry,
   DESIGN_BAR,
   DESIGN_BUTTON,
@@ -28,6 +39,9 @@ import {
   openDesign,
   waitForDesignScript,
 } from "./design-steps.mjs";
+
+/** A specification with Markdown documents only, as most specifications are (D67). */
+const BACKEND_ONLY = "E2E-002-backend-only";
 
 export const name = "design-view";
 export const description =
@@ -78,9 +92,7 @@ async function pickSize(window, label) {
  * requests and full screen into a "More design controls" menu instead of clipping them.
  */
 async function foldProbe(window) {
-  await window.focusApplicationPage();
-  await window.press("d", { ctrl: true, shift: true });
-  await window.waitUntil("the Discussions panel to hide", () => window.evaluate(`document.querySelector("#shell-panel").dataset.state === "hidden"`));
+  await window.waitUntil("the Discussions panel to be hidden", async () => (await panelState(window)) === "hidden");
   await window.emulateViewport(440, 700);
   await window.waitForSelector('.design-bar button[aria-label="More design controls"]');
   const bar = await window.evaluate(`(() => {
@@ -100,6 +112,31 @@ async function foldProbe(window) {
   await window.press("Escape");
   await window.waitUntil("the blocked list to close", () => window.evaluate(`document.querySelector(".design-blocked-list") === null`));
   await window.emulateViewport(null);
+}
+
+/**
+ * The design bar's end (D66): the size control, then full screen, then the blocked-requests shield
+ * last, with nothing before them (the tools come in later increments).
+ */
+async function assertBarOrder(window, where) {
+  const order = await window.evaluate(`(() => {
+    const bar = document.querySelector(${JSON.stringify(DESIGN_BAR)});
+    return [...bar.querySelectorAll(":scope > *")].filter((element) => element.checkVisibility()).map((element) => ({
+      label: element.getAttribute("aria-label") ?? element.textContent.trim(),
+      text: element.textContent.trim(),
+      left: element.getBoundingClientRect().left,
+      right: element.getBoundingClientRect().right,
+      icon: element.querySelector("svg") !== null,
+    }));
+  })()`);
+  const barRight = await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_BAR)}).getBoundingClientRect().right`);
+  const labels = order.map((entry) => entry.label);
+  check(
+    order.length === 3 && /×|Fit width/.test(order[0].text) && labels[1] === "Full screen" && /requests? blocked$/.test(labels[2]),
+    `${where}: the design bar holds ${JSON.stringify(labels)}; expected size, Full screen, blocked requests.`,
+  );
+  check(order[0].left < order[1].left && order[1].left < order[2].left, `${where}: the bar's controls are out of order.`);
+  check(barRight - order[2].right <= 20 && order[2].icon, `${where}: the shield is not at the end of the bar with its icon.`);
 }
 
 /** The page has no horizontal scroll anywhere that matters. */
@@ -171,9 +208,30 @@ export async function run(app) {
   const { window } = app;
   const online = await networkReachable();
   installDesignFixture(app.projectDirectory);
+  const backendOnly = join(app.projectDirectory, ".specs", BACKEND_ONLY);
+  mkdirSync(backendOnly, { recursive: true });
+  writeFileSync(join(backendOnly, "requirements.md"), "# Backend only\n\nA specification of Markdown documents; no design anywhere.\n");
   const before = gitStatus(app.projectDirectory);
   const designBytes = readFileSync(join(app.projectDirectory, ".specs", "E2E-001-reading-fixture", CHECKOUT), "utf8");
   await addFixtureProject(app);
+
+  // D67: a specification without designs shows no design control; the Markdown documents of one that
+  // has designs show none either. The Discussions panel is pinned from here on (design mode floats it).
+  await window.clickByName(BACKEND_ONLY, { role: "treeitem" });
+  await window.waitUntil("the backend-only specification's documents", async () => (await selectedFileTab(window)) !== null, { timeout: 20_000 });
+  const withoutDesigns = await window.evaluate(`({
+    button: document.querySelector(${JSON.stringify(DESIGN_BUTTON)}) !== null,
+    bar: document.querySelector(${JSON.stringify(DESIGN_BAR)}) !== null,
+    entries: [...document.querySelectorAll("button")].filter((button) => /design/i.test(button.textContent + (button.getAttribute("aria-label") ?? ""))).length,
+  })`);
+  check(!withoutDesigns.button && !withoutDesigns.bar && withoutDesigns.entries === 0, `A specification without designs shows design controls: ${JSON.stringify(withoutDesigns)}.`);
+  await window.screenshot("00-backend-only");
+  await window.clickByName(FIXTURE_SPECIFICATION, { role: "treeitem" });
+  await window.waitUntil("the Requirements tab", async () => (await selectedFileTab(window)) === "Requirements", { timeout: 20_000 });
+  await window.screenshot("00-markdown-document");
+  check(await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_BUTTON)}) === null`), "A Markdown document shows the Design mode button.");
+  await showDiscussionsPanel(window);
+  await pinDiscussionsPanel(window);
 
   // SCN-462: the design opens rendered, its script ran, the Markdown pointer control is absent.
   await openDesign(window);
@@ -181,7 +239,7 @@ export async function run(app) {
   const tokens = await inDesign(window, `getComputedStyle(document.getElementById("title")).color`);
   check(tokens === "rgb(11, 98, 214)", `The project-level stylesheet did not apply (heading colour ${tokens}).`);
   const button = await window.evaluate(`document.querySelector(${JSON.stringify(`${DESIGN_BUTTON} > .ps-button`)})?.textContent ?? null`);
-  check(button === "Design", `The split button's main action reads ${JSON.stringify(button)}; expected Design.`);
+  check(button === "Design mode", `The split button's main action reads ${JSON.stringify(button)}; expected Design mode.`);
   check(
     await window.evaluate(`document.querySelector(".pointer-mode-control") === null`),
     "The Markdown pointer control shows for a design.",
@@ -199,18 +257,18 @@ export async function run(app) {
     "Opening the design changed its bytes.",
   );
 
-  // The design menu: Open in browser and the standalone export wait for their tasks; Show source works.
+  // The design menu lists only what works now: Show source, and Open in browser once it exists (D59, D64).
   await window.click(`${DESIGN_BUTTON} button[aria-label="More design actions"]`);
   await window.waitForSelector('[role="menu"]');
   const menu = await window.evaluate(
     `[...document.querySelectorAll('[role="menu"] .ps-menu-item')].map((item) => ({ label: item.querySelector(".ps-menu-label").textContent, disabled: item.disabled, title: item.title }))`,
   );
+  const labels = menu.map((entry) => entry.label);
   check(
-    JSON.stringify(menu.map((entry) => entry.label)) === JSON.stringify(["Open in browser", "Save as standalone HTML…", "Show source"]),
+    JSON.stringify(labels) === JSON.stringify(["Show source"]) || JSON.stringify(labels) === JSON.stringify(["Open in browser", "Show source"]),
     `The design menu lists ${JSON.stringify(menu)}.`,
   );
-  check(menu[0].disabled && menu[1].disabled && menu[0].title !== "" && menu[1].title !== "", "Open in browser and Save as standalone HTML… should be disabled with a tooltip.");
-  check(!menu[2].disabled, "Show source should be enabled.");
+  check(menu.every((entry) => !entry.disabled), `The design menu holds a disabled item: ${JSON.stringify(menu)}.`);
   await window.screenshot("02-design-menu");
   await chooseMenuEntry(window, "Show source");
   await window.waitUntil("the source view", () => window.evaluate(`document.querySelector(".source-view, .source-text, pre") !== null && document.querySelector(${JSON.stringify(DESIGN_FRAME)}) === null`));
@@ -225,6 +283,20 @@ export async function run(app) {
   check(done === "Done", `In design mode the main action reads ${JSON.stringify(done)}; expected Done.`);
   await window.waitUntil("the blocked requests to be counted", async () => (await blockedControlText(window)) !== null, { timeout: 15_000 });
   await window.screenshot("03-design-mode");
+  // SCN-587: design mode floats the pinned Discussions panel and Done pins it again.
+  check((await panelState(window)) === "overlay", `In design mode the pinned panel is ${JSON.stringify(await panelState(window))}; expected it to float.`);
+  // The floating panel lies over the right of the document bar, so Done is pressed with Escape here.
+  await window.press("Escape");
+  await window.waitUntil("the panel to be pinned again after Done", async () => (await panelState(window)) === "column");
+  await window.waitForSelector(`${DESIGN_BUTTON}:not([data-active])`);
+  await window.screenshot("03-after-done");
+  await window.click(`${DESIGN_BUTTON} > .ps-button`);
+  await window.waitForSelector(DESIGN_BAR);
+  await window.waitUntil("the panel to float again", async () => (await panelState(window)) === "overlay");
+  // The rest of the scenario works under the bar's end, which the open floating panel covers: hide the panel.
+  await window.press("d", { ctrl: true, shift: true });
+  await window.waitUntil("the Discussions panel to hide", async () => (await panelState(window)) === "hidden");
+  await assertBarOrder(window, "Design mode");
   const list = await blockedList(window);
   const has = (kind, fragment) => list.some((entry) => entry.kind === kind && entry.url.includes(fragment));
   check(has("Connection", "api.example.com"), `The blocked fetch is not listed: ${JSON.stringify(list)}.`);
@@ -259,6 +331,7 @@ export async function run(app) {
   console.log(`    script navigation: ${held204 ? "204 held on CEF (no commit, no reload)" : "committed; undone by the load backstop"}`);
   await window.screenshot("04-after-script-navigation");
 
+  let size;
   // A link click opens that design in the reader; a fragment link scrolls; an external link shows a popover.
   const fragment = await designElementPoint(window, "#fragment");
   await window.clickAt(fragment.x, fragment.y);
@@ -270,7 +343,11 @@ export async function run(app) {
     (await inDesign(window, `document.getElementById("receipt")?.textContent`).catch(() => null)) === "Receipt",
   );
   await window.screenshot("05-other-design");
+  // REQ-175.2: a design that declares `width=393` opens at 393 px wide (the iPhone 16), whatever the bar showed before.
+  size = await shownSize(window);
+  check(size.width === 393 && size.height === 852, `The design declaring width=393 opens at ${JSON.stringify(size)}.`);
   await openDesign(window, CHECKOUT);
+  await window.screenshot("05-checkout-again");
   await waitForDesignScript(window);
   await window.click(`${DESIGN_BUTTON} > .ps-button`);
   await window.waitForSelector(DESIGN_BAR);
@@ -285,11 +362,13 @@ export async function run(app) {
   await window.waitUntil("the link popover to close", () => window.evaluate(`document.querySelector(".design-popover") === null`));
   check(await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_BAR)}) !== null`), "Escape that closed a popover also left design mode.");
 
-  // SCN-466: sizes.
+  // SCN-466: sizes. Checkout declares no width and no size was used yet in this specification: Fit width.
+  size = await shownSize(window);
+  check(size.dimensions === null && size.name === "Fit width", `A design without a declared width opens at ${JSON.stringify(size)}; expected Fit width.`);
   await openSizeMenu(window);
   await window.screenshot("06-size-menu");
   await chooseMenuEntry(window, "iPhone 16");
-  let size = await shownSize(window);
+  size = await shownSize(window);
   check(size.width === 393 && size.height === 852 && size.dimensions === "393 × 852" && size.name === "iPhone 16", `iPhone 16 shows ${JSON.stringify(size)}.`);
   await window.screenshot("07-iphone-16");
   await openSizeMenu(window);
@@ -331,14 +410,36 @@ export async function run(app) {
   await pickSize(window, "iPhone 16");
   size = await shownSize(window);
   check(size.name === "iPhone 16", `The size kept per design shows ${JSON.stringify(size)}; expected iPhone 16.`);
-  await showDiscussionsPanel(window);
-  await pinDiscussionsPanel(window);
   await resizeSweep(window, "iphone");
   await openSizeMenu(window);
   await chooseMenuEntry(window, "Fit width");
   await resizeSweep(window, "fit");
   await foldProbe(window);
-  await pickSize(window, "iPhone 16");
+  await pickSize(window, "Pixel 10");
+
+  // REQ-175.2: a design that declares no width opens at the size last used in its specification.
+  await openDesign(window, PLAIN);
+  await window.waitUntil("the plain design", async () => (await inDesign(window, `document.getElementById("plain")?.textContent`).catch(() => null)) === "Plain");
+  size = await shownSize(window);
+  check(size.width === 412 && size.height === 924, `A design without a declared width opens at ${JSON.stringify(size)}; expected the last size used, the Pixel 10.`);
+  await window.screenshot("17-last-size-used");
+  await openDesign(window, CHECKOUT);
+  await waitForDesignScript(window);
+  await window.click(`${DESIGN_BUTTON} > .ps-button`);
+  await window.waitForSelector(DESIGN_BAR);
+  // D66: a 1 px edge in the semantic border colour around the frame, and thin scrollbars that only the served copy carries.
+  const edge = await window.evaluate(`(() => {
+    const style = getComputedStyle(document.querySelector(".design-frame-box"));
+    return { width: style.outlineWidth, style: style.outlineStyle, color: style.outlineColor };
+  })()`);
+  // A CSS pixel is drawn as a whole device pixel: 0.8 CSS px at a display scale of 125 %.
+  check(parseFloat(edge.width) > 0.5 && parseFloat(edge.width) <= 1 && edge.style === "solid" && edge.color !== "rgba(0, 0, 0, 0)", `The frame's edge is ${JSON.stringify(edge)}.`);
+  const scrollbars = await inDesign(window, `getComputedStyle(document.documentElement).scrollbarWidth`);
+  check(scrollbars === "thin", `The design's scrollbars are ${JSON.stringify(scrollbars)}; expected thin.`);
+  check(
+    readFileSync(join(app.projectDirectory, ".specs", "E2E-001-reading-fixture", CHECKOUT), "utf8") === designBytes,
+    "Showing the design in design mode changed its file (the scrollbar style belongs to the served copy only).",
+  );
 
   // SCN-467: full screen hides the navigator, bars and Discussions; Esc leaves it, a second Esc leaves design mode.
   await window.focusApplicationPage();
@@ -358,7 +459,7 @@ export async function run(app) {
   await window.press("Escape");
   await window.waitUntil("design mode to end", () => window.evaluate(`document.querySelector(".design-bar") === null`));
   const idle = await window.evaluate(`document.querySelector(${JSON.stringify(`${DESIGN_BUTTON} > .ps-button`)}).textContent`);
-  check(idle === "Design", `After the second Escape the button reads ${JSON.stringify(idle)}.`);
+  check(idle === "Design mode", `After the second Escape the button reads ${JSON.stringify(idle)}.`);
 
   // Light and dark at 1400 and 900 px, with no horizontal scroll.
   await window.click(`${DESIGN_BUTTON} > .ps-button`);
@@ -368,6 +469,7 @@ export async function run(app) {
     for (const width of [1400, 900]) {
       await window.emulateViewport(width, 800);
       await assertNoHorizontalScroll(window, `${appearance} at ${String(width)} px`);
+      await assertBarOrder(window, `${appearance} at ${String(width)} px`);
       await window.screenshot(`11-${appearance.toLowerCase()}-${String(width)}`);
     }
     await window.emulateViewport(null);
