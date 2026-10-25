@@ -49,6 +49,8 @@ const glyphs = {
   openExternally: "ArrowSquareOut", // arrow.up.forward.square
   reopen: "ArrowUUpLeft", // arrow.uturn.backward
   revert: "ArrowUUpLeft", // arrow.uturn.backward, undo an applied suggestion
+  undo: "ArrowUUpLeft", // arrow.uturn.backward, undo your own change
+  redo: "ArrowUUpLeft", // arrow.uturn.forward: the undo arrow drawn mirrored
   attached: "Link", // link
   unattached: "LinkBreak", // link.badge.plus
   question: "Question", // questionmark.bubble, an agent question waiting for an answer
@@ -83,13 +85,15 @@ const glyphs = {
 
 /**
  * Meanings Phosphor's vendored set has no glyph for, drawn here as one stroked centre line on a
- * 16-unit grid with round caps and joins. `attach` is the composer's paperclip; `select` and `shield` are
- * the design bar's Select tool and blocked-requests mark (SPEC-024).
+ * 16-unit grid with round caps and joins. `attach` is the composer's paperclip; `select`, `shield` and `tweaks` are
+ * the design bar's Select tool, blocked-requests mark and Tweaks (SPEC-024).
  */
 const drawn = {
   attach: "M10.6 4.6 5.4 9.8a1.4 1.4 0 0 0 2 2l5.5-5.5a2.8 2.8 0 0 0-4-4L3.4 7.8a4.2 4.2 0 0 0 6 6l4.4-4.4", // paperclip
   select: "M3.4 2.4 13 6.6 8.8 8.2 7.2 12.4Z", // cursorarrow
   shield: "M8 1.8 13.2 3.6v4c0 3-2.1 5.3-5.2 6.6C4.9 12.9 2.8 10.6 2.8 7.6v-4Z", // shield
+  tweaks:
+    "M2.5 5h1.9m3.2 0h5.9M6 3.4a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2ZM2.5 11h5.9m3.2 0h1.9M10 9.4a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Z", // slider.horizontal.3
 } as const;
 
 /** The weight of the vendored glyphs once stroked: 24 of their 256 units, i.e. 1.5 of these. */
@@ -115,10 +119,10 @@ export interface IconProps {
 const boldStrokeWidth = 8;
 
 /**
- * Meanings drawn mirrored: the Discussions panel toggle is the sidebar glyph for the right pane, and
- * Back is the disclosure chevron pointing left.
+ * Meanings drawn mirrored: the Discussions panel toggle is the sidebar glyph for the right pane,
+ * Back is the disclosure chevron pointing left, and Redo is the Undo arrow turned forward.
  */
-const mirrored: ReadonlySet<IconName> = new Set(["panel", "back"]);
+const mirrored: ReadonlySet<IconName> = new Set(["panel", "back", "redo"]);
 
 /**
  * A decorative icon in the current text color. It is hidden from assistive technology: the

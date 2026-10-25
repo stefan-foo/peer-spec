@@ -10,7 +10,7 @@ import { cancelsOnEscape } from "../composer/escapeCancel";
 import { sendAdvice } from "../composer/composerAdvice";
 import { type DialogPlacement, dialogMargin, dialogPosition, maximumPlaces, standInReason } from "./designSelection";
 import { Starters } from "./Starters";
-import { ToolStrip } from "./ToolStrip";
+import { ToolStrip, type ToolStripActions } from "./ToolStrip";
 import type { DesignDraftControls } from "./useDesignDraft";
 import type { DesignSelection } from "./useDesignSelection";
 
@@ -44,6 +44,7 @@ export function SelectionDialog({
   onAnotherPlace,
   onSelectParent,
   onPosted,
+  edits,
 }: {
   selection: DesignSelection;
   /** The design's name in the quote line. */
@@ -59,6 +60,8 @@ export function SelectionDialog({
   /** The ↑ control and `[`: selects the parent of the selected element (REQ-179.1). */
   onSelectParent: () => void;
   onPosted: (receipt: SubmitReceipt) => void;
+  /** Style and Text of the tool strip (REQ-180.1, REQ-180.2). */
+  edits: Pick<ToolStripActions, "style" | "text">;
 }) {
   const { place, draft } = selection;
   const registry = useComposerRegistry();
@@ -165,6 +168,8 @@ export function SelectionDialog({
         unavailable: places >= maximumPlaces ? `A request holds at most ${String(maximumPlaces)} places` : null,
         onClick: onAnotherPlace,
       }}
+      style={edits.style}
+      text={edits.text}
     />
   );
 
@@ -205,7 +210,7 @@ export function SelectionDialog({
           draft={draft}
           presentation="inline"
           placeholder="Comment, or ask the agent about this element…"
-          focusRequest={snapshot.loaded ? 1 + starterTicks : 0}
+          focusRequest={snapshot.loaded && !selection.restored ? 1 + starterTicks : starterTicks}
           design={design}
           onPosted={onPosted}
         />

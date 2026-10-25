@@ -38,6 +38,20 @@ export function clearLocalHistory(scope: HistoryScope): Promise<number> {
   return call("clear_local_history", { scope });
 }
 
+/**
+ * `undo_own_change`: writes the before side of the person's own change `entryId` as a new own change.
+ * Refused with `changed_since` when the file is no longer as that change left it, and with
+ * `no_longer_in_history` when its entry was dropped or cleared.
+ */
+export function undoOwnChange(entryId: number): Promise<OwnChangeReceipt> {
+  return call("undo_own_change", { entry_id: entryId });
+}
+
+/** `redo_own_change`: writes the after side of the undone own change `entryId` again, refused as Undo is. */
+export function redoOwnChange(entryId: number): Promise<OwnChangeReceipt> {
+  return call("redo_own_change", { entry_id: entryId });
+}
+
 /** `local_history_size`: the bytes of stored copies only local history keeps. */
 export function localHistorySize(): Promise<number> {
   return call("local_history_size");

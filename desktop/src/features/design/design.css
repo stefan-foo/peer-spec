@@ -53,6 +53,12 @@
 }
 
 /* The size, full screen and blocked requests keep to the end of the bar, after the tools. */
+/* A bar control a popover is anchored to (Tweaks). */
+.design-bar-anchor {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
 .design-bar-end {
   display: flex;
   gap: var(--space-2);
@@ -571,31 +577,24 @@ button.design-badge {
   white-space: nowrap;
 }
 
-/* The design keeps clear of the panel and the floating Discussions panel, but never shrinks below 220 px. */
-.design-stage[data-history] {
-  padding-inline-end: max(
-    var(--space-5),
-    min(calc(var(--version-panel-width) + var(--design-covered, 0px) + var(--space-5)), calc(100% - 220px))
-  );
+/*
+ * The side panel slot (design §25, §26): the properties panel or Version history, left of the floating
+ * Discussions panel. The surface computes its width and place (`sidePanel.ts`); docked, the design
+ * keeps clear of it, otherwise (a narrow stage) it lies over the design.
+ */
+.design-stage[data-side-panel="docked"] {
+  padding-inline-end: calc(var(--side-panel-end) + var(--side-panel-width) + var(--space-5));
 }
 
-.design-stage {
-  --version-panel-width: 280px;
-}
-
-.version-panel {
+.design-side-panel {
   position: absolute;
   inset-block: var(--space-3);
-  /* Left of the floating Discussions panel, but inside the stage when the stage is too narrow for both. */
-  inset-inline-end: max(
-    var(--space-3),
-    min(calc(var(--design-covered, 0px) + var(--space-3)), calc(100% - var(--version-panel-width) - var(--space-3)))
-  );
+  inset-inline-end: var(--side-panel-end, var(--space-3));
   z-index: var(--z-floating);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: var(--version-panel-width);
+  width: var(--side-panel-width, 280px);
   font-size: var(--font-size-callout);
   background: var(--color-popover);
   border: 0.5px solid var(--color-field-border);
@@ -603,7 +602,8 @@ button.design-badge {
   box-shadow: var(--elevation-popover);
 }
 
-.version-header {
+.version-header,
+.design-side-panel-header {
   display: flex;
   flex: 0 0 auto;
   gap: var(--space-1);
@@ -612,14 +612,17 @@ button.design-badge {
   border-bottom: 1px solid var(--color-separator);
 }
 
-.version-title {
+.version-title,
+.design-side-panel-title {
   flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
   font-size: var(--font-size-callout);
   font-weight: var(--font-weight-semibold);
 }
 
-.version-body {
+.version-body,
+.design-side-panel-body {
   flex: 1 1 auto;
   min-height: 0;
   padding: var(--space-2);
@@ -629,6 +632,188 @@ button.design-badge {
 .version-empty {
   margin: var(--space-3) var(--space-2);
   color: var(--color-text-tertiary);
+}
+
+/* The properties panel is as tall as its rows; Version history keeps the slot's full height for its list. */
+.properties-panel {
+  inset-block-end: auto;
+  max-height: calc(100% - 2 * var(--space-3));
+}
+
+.design-side-panel-empty {
+  margin: auto;
+  color: var(--color-text-tertiary);
+}
+
+.design-side-panel-footer {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  padding: var(--space-2-5) var(--space-3);
+  border-top: 1px solid var(--color-separator);
+}
+
+.properties-count {
+  margin-inline-start: var(--space-3);
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-secondary);
+}
+
+.properties-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2) var(--space-3);
+}
+
+.properties-section + .properties-section {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-separator);
+}
+
+.properties-section-title {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-tertiary);
+}
+
+.design-property {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.design-property-label {
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.design-property-value,
+.tweaks-value {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+/* The token pop-up comes first, as wide in every row ("No token" fits), and gives way to the free value. */
+.design-property-value > .ps-popup {
+  flex: 0 1 100px;
+  width: 100px;
+}
+
+.design-property-value > .ps-popup:last-child {
+  flex: 1 1 auto;
+  max-width: none;
+}
+
+.design-value-text {
+  box-sizing: border-box;
+  flex: 1 1 0;
+  width: 0;
+  /* Room for a hex colour such as #2f6fed; the token pop-up gives way first. */
+  min-width: 62px;
+  height: var(--size-control-height-small);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow-inset);
+}
+
+.design-value-text::placeholder {
+  color: var(--color-text-tertiary);
+}
+
+.design-value-text:disabled {
+  color: var(--color-text-disabled);
+}
+
+.design-value-text:focus-visible,
+.design-colour-well:focus-visible,
+.design-length-slider:focus-visible,
+.design-text-field:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.design-colour-well {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  width: 24px;
+  height: var(--size-control-height-small);
+  padding: 2px;
+  cursor: default;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.design-colour-well::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.design-colour-well::-webkit-color-swatch {
+  border: 0.5px solid var(--color-separator);
+  border-radius: var(--radius-small);
+}
+
+.design-length-slider {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 64px;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
+.tweaks-list {
+  display: grid;
+  grid-template-columns: max-content minmax(200px, 1fr);
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+}
+
+.tweaks-row {
+  display: contents;
+}
+
+.tweaks-name {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.tweaks-value > .design-value-text {
+  flex: 0 1 88px;
+}
+
+/*
+ * The app's field over a design element (Text): sized like the element and opaque over it. The design
+ * is drawn light whatever the app's appearance, so the field is too.
+ */
+.design-text-field {
+  position: absolute;
+  z-index: var(--z-lifted);
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0 var(--space-1);
+  margin: 0;
+  font-family: inherit;
+  color: CanvasText;
+  color-scheme: light;
+  background: Canvas;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-small);
+  box-shadow: var(--elevation-popover);
 }
 
 .version-day-label {

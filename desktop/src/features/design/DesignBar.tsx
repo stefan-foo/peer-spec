@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 import { commandShortcutLabel } from "../../app/appCommands";
 import { Icon, IconButton, MenuButton } from "../../components";
 import type { DesignViewAccounting } from "../../generated/bindings";
+import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import { BlockedPopover, BlockedRequests, blockedLabel } from "./BlockedRequests";
 import type { DesignSize } from "./designSizes";
 import { SizeControl } from "./SizeControl";
@@ -10,9 +11,25 @@ import { SizeControl } from "./SizeControl";
 /** The design bar folds its controls into a menu below this width, in CSS pixels. */
 const compactBarBelow = 470;
 
+/** A control of the bar that may be unavailable, and why. */
+export interface BarAction {
+  disabled: boolean;
+  /** Why it is disabled, shown as its tooltip. */
+  unavailable: string | null;
+  onClick: () => void;
+}
+
+/** The own-change controls of the bar (REQ-180.5, REQ-239.2): Tweaks, and Undo and Redo unless this device is a guest. */
+export interface BarEdits {
+  tweaks: BarAction & { open: boolean };
+  /** `null` on a guest's device, which has no Undo or Redo (D60). */
+  undo: BarAction | null;
+  redo: BarAction | null;
+}
+
 /**
- * The design bar (SPEC-024 REQ-178.1, D66): the tools at its start (only who may start discussions
- * has them, REQ-178.5) and, at its end, the size control, full screen and the blocked-requests
+ * The design bar (SPEC-024 REQ-178.1, D66): Select at its start (only who may start discussions
+ * has it, REQ-178.5), then Tweaks, Undo and Redo, and, at its end, the size control, full screen and the blocked-requests
  * shield. A bar too narrow for every control folds the blocked requests and full screen into a
  * menu and drops a device's name, so nothing is clipped. In full screen the same controls float
  * over the design (`floating`) and never fold.
@@ -29,6 +46,8 @@ export function DesignBar({
   fullScreen,
   onToggleFullScreen,
   accounting,
+  edits,
+  tweaksAnchor,
 }: {
   floating: boolean;
   canComment: boolean;
@@ -43,6 +62,9 @@ export function DesignBar({
   fullScreen: boolean;
   onToggleFullScreen: () => void;
   accounting: DesignViewAccounting | null;
+  edits: BarEdits;
+  /** Where the Tweaks popover is anchored: around the Tweaks button. */
+  tweaksAnchor: RefObject<HTMLSpanElement | null>;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const moreAnchor = useRef<HTMLSpanElement>(null);
@@ -66,17 +88,56 @@ export function DesignBar({
   const compact = !floating && width !== null && width < compactBarBelow;
   const hasBlocked = accounting !== null && accounting.blocked_count > 0;
   const fullScreenLabel = fullScreen ? "Exit full screen" : "Full screen";
-  const tools = canComment ? (
-    <IconButton
-      size="small"
-      label="Select"
-      shortcut="V"
-      icon={<Icon name="select" size={14} />}
-      aria-pressed={selecting && !toolsDisabled}
-      disabled={toolsDisabled}
-      onClick={onToggleSelect}
-    />
-  ) : null;
+  const { tweaks, undo, redo } = edits;
+  const tools = (
+    <>
+      {canComment && (
+        <IconButton
+          size="small"
+          label="Select"
+          shortcut="V"
+          icon={<Icon name="select" size={14} />}
+          aria-pressed={selecting && !toolsDisabled}
+          disabled={toolsDisabled}
+          onClick={onToggleSelect}
+        />
+      )}
+      <span ref={tweaksAnchor} className="design-bar-anchor">
+        <IconButton
+          size="small"
+          label="Tweaks"
+          icon={<Icon name="tweaks" size={14} />}
+          aria-pressed={tweaks.open}
+          aria-haspopup="dialog"
+          disabled={tweaks.disabled}
+          unavailable={tweaks.unavailable}
+          onClick={tweaks.onClick}
+        />
+      </span>
+      {undo !== null && (
+        <IconButton
+          size="small"
+          label="Undo"
+          shortcut={shortcutLabel({ key: "z" }, currentPlatform)}
+          icon={<Icon name="undo" size={14} />}
+          disabled={undo.disabled}
+          unavailable={undo.unavailable}
+          onClick={undo.onClick}
+        />
+      )}
+      {redo !== null && (
+        <IconButton
+          size="small"
+          label="Redo"
+          shortcut={shortcutLabel({ key: "z", shift: true }, currentPlatform)}
+          icon={<Icon name="redo" size={14} />}
+          disabled={redo.disabled}
+          unavailable={redo.unavailable}
+          onClick={redo.onClick}
+        />
+      )}
+    </>
+  );
   const controls = compact ? (
     <>
       <SizeControl size={size} scale={scale} compact onChange={onSizeChange} />
