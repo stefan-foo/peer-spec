@@ -55,7 +55,7 @@ pub struct SpecificationRow {
 }
 
 /// Supported presentation kinds; unsupported files remain explicit inventory entries.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DocumentKind {
     Markdown,
@@ -65,13 +65,16 @@ pub enum DocumentKind {
 }
 
 /// A regular file in the bounded specification inventory.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DocumentEntry {
     pub relative_path: String,
     pub title: String,
     pub kind: DocumentKind,
     pub size: u64,
+    /// The extension viewer that draws this file when an enabled extension claims its suffix
+    /// (`kind` is then source text); `None` for every other file.
+    pub viewer: Option<crate::plugins::PluginViewer>,
 }
 
 /// The documents of a specification and a warning naming each entry that was skipped.
@@ -94,6 +97,9 @@ pub struct DocumentSnapshot {
     pub revision: String,
     pub outline: Vec<OutlineEntry>,
     pub source_spans: Vec<SourceSpan>,
+    /// The extension viewer that draws this file when an enabled extension claims its suffix
+    /// (the file is then read as source text); `None` for every other file.
+    pub viewer: Option<crate::plugins::PluginViewer>,
 }
 
 /// A renderer location is either text with UTF-16 endpoints or a complete diagram source block.

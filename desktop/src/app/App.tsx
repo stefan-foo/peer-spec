@@ -89,6 +89,7 @@ function WindowContent({ appearance }: { appearance: AppearanceModel }) {
         ? {
             key: { specificationId: shownEntry.specification.id, path: shownEntry.document.relative_path },
             kind: shownEntry.document.kind,
+            viewer: shownEntry.document.viewer,
           }
         : null,
     [shownEntry],

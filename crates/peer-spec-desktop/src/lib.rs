@@ -124,6 +124,7 @@ pub fn run() {
         .invoke_handler(application_commands!(command_handler))
         .register_uri_scheme_protocol(content::RENDERER_SCHEME, content::serve_renderer)
         .register_asynchronous_uri_scheme_protocol(content::ASSET_SCHEME, content::serve_asset)
+        .register_asynchronous_uri_scheme_protocol(content::PLUGIN_SCHEME, content::serve_plugin)
         .on_window_event(|window, event| {
             window_state::on_window_event(window, event);
             app_windows::on_main_window_event(window, event);

@@ -1,0 +1,35 @@
+/* The sample's own layout; colors, type and the card surface come from peer-spec.css (.ps-card, --ps- tokens). */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.card {
+  margin: 0;
+  min-width: 0;
+}
+
+.card h2 {
+  margin: 0 0 6px;
+  font-size: var(--ps-size-small);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ps-text-2);
+}
+
+.card pre {
+  margin: 0;
+}
+
+.error {
+  padding: 10px var(--ps-space-3);
+  border: 1px solid var(--ps-error);
+  border-radius: var(--ps-radius-card);
+  color: var(--ps-error);
+}
+
+.error p {
+  margin: var(--ps-space-1) 0 0;
+  font-family: var(--ps-font-mono);
+}

@@ -27,6 +27,8 @@
 //!   invocation (a leaf lock, never held across provider work).
 //! - the [`ProviderLimitsStore`] keeps each provider's account limits in memory (SPEC-012 D4; a
 //!   leaf lock, never held across provider work or while publishing).
+//! - the [`ClaimsCache`] keeps the installed extensions' claims between registry writes
+//!   (SPEC-022; a leaf lock, never held while reading files).
 //!
 //! Closing (`Workbench::close`, T4.6): [`CoreState::close`] takes the writer state out of its
 //! mutex, closes the read pool, checkpoints the log and drops the store, which releases the
@@ -59,6 +61,7 @@ use crate::change_feed::{ChangeFeed, ChangeKind, SettingsArea};
 use crate::diagnostics_log::Attachment;
 use crate::instrumentation::{Histogram, HistogramSnapshot};
 use crate::operations::OperationRegistry;
+use crate::plugins::ClaimsCache;
 use crate::recovery::RecoveryRegistry;
 use crate::watch::ProjectWatchSet;
 use crate::{CatalogSnapshot, Workbench, WorkbenchError, conversations, creation, storage};
@@ -104,6 +107,8 @@ pub(crate) struct CoreState {
     /// The shared OpenCode 2.x server, ended on close.
     opencode_servers: OpenCodeServers,
     provider_limits: ProviderLimitsStore,
+    /// The active extensions' claims, kept between registry writes (SPEC-022).
+    plugin_claims: ClaimsCache,
     writer_hold: Histogram,
     directory: PathBuf,
     /// Writer sections and read connections handed out, for tests that prove a path reads
@@ -239,6 +244,7 @@ impl CoreState {
             claude_processes: ClaudeProcesses::default(),
             opencode_servers: OpenCodeServers::default(),
             provider_limits: ProviderLimitsStore::default(),
+            plugin_claims: ClaimsCache::default(),
             writer_hold: Histogram::new(),
             directory,
             #[cfg(test)]
@@ -396,6 +402,11 @@ impl CoreState {
 
     pub(crate) fn objects(&self) -> &Arc<storage::ObjectStore> {
         &self.objects
+    }
+
+    /// The kept claims of the installed extensions; [`CoreState::plugin_claims`] reads through it.
+    pub(crate) fn plugin_claims_cache(&self) -> &ClaimsCache {
+        &self.plugin_claims
     }
 
     /// The held data directory.

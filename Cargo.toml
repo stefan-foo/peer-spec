@@ -54,6 +54,9 @@ tauri-plugin-opener = "=3.0.0-alpha.2"
 tauri-plugin-single-instance = "=3.0.0-alpha.2"
 tauri-runtime-cef = "=3.0.0-alpha.5"
 tauri-runtime-wry = { version = "=3.0.0-alpha.4", default-features = false }
+# Extension manifests (`plugin.toml`, SPEC-022 D9): parsing into serde types only; no display or
+# preserve-order features. Already locked through tauri's build tooling.
+toml = { version = "=1.1.6", default-features = false, features = ["parse", "serde", "std"] }
 unicode-casefold = "=0.2.0"
 # Blocking HTTP/1.1 client of the core's OpenCode 2.x driver (its server on 127.0.0.1 only): JSON
 # requests and the event stream. Default features (rustls, gzip) off: no TLS, no compression;
@@ -63,3 +66,7 @@ unicode-normalization = "=0.1.25"
 uuid = { version = "=1.26.1", features = ["v4", "serde"] }
 # Wipes device-key bytes after use (SPEC-009 ADR-002); already locked through rustls-pki-types.
 zeroize = { version = "=1.9.1", default-features = false, features = ["alloc"] }
+# Extension packages (SPEC-022 D9): reading stored and deflated zip entries (and writing them in
+# tests) through flate2's zlib-rs backend, already locked. No AES, bzip2, zstd, lzma, ppmd,
+# deflate64 or time features.
+zip = { version = "=9.0.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }

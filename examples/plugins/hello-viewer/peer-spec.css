@@ -1,0 +1,125 @@
+/*
+ * Peer Spec viewer look. Copy this file into your extension package next to the viewer .html and load it with a
+ * classic <link rel="stylesheet" href="peer-spec.css"> before your own stylesheet (the frame's CSP allows only
+ * stylesheets from the package itself).
+ *
+ * The values mirror the desktop app's design tokens (desktop/src/theme/tokens.css and platform.css) as of this
+ * version; they do not update by themselves. viewer.js sets data-appearance on <html> from the host's load message;
+ * until then, and without viewer.js, the light values apply.
+ */
+
+/* Colors, light (the default): paper is the document surface, chrome the quieter surface, raised the controls */
+:root {
+  color-scheme: light;
+  --ps-paper: #ffffff; /* --surface-paper */
+  --ps-chrome: #f5f6f8; /* --surface-chrome: cards and panels */
+  --ps-raised: #ffffff; /* --surface-raised: buttons */
+  --ps-field: #ffffff; /* --color-field */
+  --ps-text: #1c1e22; /* --text */
+  --ps-text-2: #565b64; /* --text-2: secondary text */
+  --ps-text-3: #656a74; /* --text-3: tertiary text */
+  --ps-line: #e2e4e9; /* --line: separators and card borders */
+  --ps-field-line: rgba(0, 0, 0, 0.14); /* --color-field-border */
+  --ps-accent: #0b62d6; /* --accent: links, focus ring, primary action */
+  --ps-accent-on: #ffffff; /* --accent-on: text on an accent fill */
+  --ps-error: #9e403d; /* --color-error */
+  --ps-warning: #885e29; /* --color-warning */
+}
+
+:root[data-appearance="dark"] {
+  color-scheme: dark;
+  --ps-paper: #1b1c1f;
+  --ps-chrome: #222327;
+  --ps-raised: #2b2d32;
+  --ps-field: rgba(255, 255, 255, 0.06);
+  --ps-text: #e7e8eb;
+  --ps-text-2: #a9adb5;
+  --ps-text-3: #979ca5;
+  --ps-line: #33353b;
+  --ps-field-line: rgba(255, 255, 255, 0.14);
+  --ps-accent: #4a9bff;
+  --ps-accent-on: #08162b;
+  --ps-error: #e0918c;
+  --ps-warning: #d9b06e;
+}
+
+/* Type: 13px UI text (--font-size-body), 12px small text, 20px titles; the app's system font stacks */
+:root {
+  --ps-font: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Cantarell, "Noto Sans", sans-serif;
+  --ps-font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  --ps-size: 13px;
+  --ps-size-small: 12px;
+  --ps-size-title: 20px;
+  --ps-line-height: 1.45; /* --line-height-prose */
+}
+
+/* Spacing (--space-*), radii (--radius-medium 6, --radius-large 8), control height and focus ring width */
+:root {
+  --ps-space-1: 4px;
+  --ps-space-2: 8px;
+  --ps-space-3: 12px;
+  --ps-space-4: 16px;
+  --ps-space-5: 24px;
+  --ps-radius-control: 6px;
+  --ps-radius-card: 8px;
+  --ps-control-height: 24px; /* --size-control-height */
+  --ps-focus-ring: 2px; /* --size-focus-ring */
+}
+
+/* Base: a viewer fills the frame, so the body carries the document surface */
+body {
+  margin: 0;
+  padding: var(--ps-space-4);
+  background: var(--ps-paper);
+  color: var(--ps-text);
+  font: var(--ps-size) / var(--ps-line-height) var(--ps-font);
+}
+
+h1, h2, h3 { margin: 0 0 var(--ps-space-2); font-weight: 600; line-height: 1.25; }
+h1 { font-size: var(--ps-size-title); }
+h2 { font-size: 17px; }
+h3 { font-size: 15px; }
+p { margin: 0 0 var(--ps-space-2); }
+small { font-size: var(--ps-size-small); }
+a { color: var(--ps-accent); }
+hr { border: 0; border-top: 1px solid var(--ps-line); margin: var(--ps-space-3) 0; }
+
+code, pre { font-family: var(--ps-font-mono); font-size: var(--ps-size-small); }
+pre { margin: 0 0 var(--ps-space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+:not(pre) > code { padding: 1px 4px; background: var(--ps-chrome); border-radius: 4px; }
+
+/* Helpers: a bordered surface and secondary text */
+.ps-card {
+  box-sizing: border-box;
+  padding: 10px var(--ps-space-3);
+  background: var(--ps-chrome);
+  border: 1px solid var(--ps-line);
+  border-radius: var(--ps-radius-card);
+}
+.ps-muted { color: var(--ps-text-2); }
+
+/* Compact controls, as in the app: 24px high, 13px, 6px radius, a 1px line */
+button, input, select, textarea {
+  box-sizing: border-box;
+  margin: 0;
+  color: var(--ps-text);
+  font: inherit;
+  border: 1px solid var(--ps-field-line);
+  border-radius: var(--ps-radius-control);
+}
+button, input:not([type="checkbox"], [type="radio"]), select {
+  min-height: var(--ps-control-height);
+  padding: 0 10px;
+}
+button { background: var(--ps-raised); border-color: var(--ps-line); font-weight: 500; cursor: default; }
+button:hover:not(:disabled) { border-color: var(--ps-text-3); }
+button:disabled, input:disabled, select:disabled { opacity: 0.5; }
+input, select, textarea { background: var(--ps-field); }
+textarea { padding: var(--ps-space-1) 10px; }
+
+/* Focus: the accent ring, only for keyboard focus */
+:focus-visible { outline: var(--ps-focus-ring) solid var(--ps-accent); outline-offset: 1px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}

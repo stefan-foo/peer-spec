@@ -454,8 +454,8 @@ enum LinkTarget {
     OutsideFile(String),
 }
 
-fn require_text_document(relative: &str) -> Result<DocumentKind, WorkbenchError> {
-    let kind = files::kind(relative);
+/// Refuses a document whose resolved `kind` is not text.
+fn require_text_document(kind: DocumentKind) -> Result<DocumentKind, WorkbenchError> {
     if !matches!(kind, DocumentKind::Markdown | DocumentKind::SourceText) {
         return Err(WorkbenchError::InvalidInput(
             "This file is not a supported text document. Markdown and supported configuration text files are available."
@@ -467,15 +467,17 @@ fn require_text_document(relative: &str) -> Result<DocumentKind, WorkbenchError>
 
 /// The revision `render_with_cancellation` reports for the same saved bytes: one bounded,
 /// identity-verified read and its digest. Excluded inventory names are refused as the inventory
-/// would; nothing is rendered, no image is read and nothing is stored (REQ-050.7).
+/// would; nothing is rendered, no image is read and nothing is stored (REQ-050.7). `kind` is the
+/// document's kind as the caller resolved it (an extension may claim a file as source text).
 pub(crate) fn revision_with_cancellation(
     root: &File,
     relative: &str,
+    kind: DocumentKind,
     cancellation: &Cancellation,
 ) -> Result<String, WorkbenchError> {
     cancellation.check()?;
     let path = SpecPath::parse(relative)?;
-    require_text_document(relative)?;
+    require_text_document(kind)?;
     if path.names().any(files::skipped) {
         return Err(WorkbenchError::Unavailable(
             "This document is outside the current inventory.".into(),
@@ -487,17 +489,20 @@ pub(crate) fn revision_with_cancellation(
 }
 
 /// Renders saved Markdown or source text. Reads only the document and its inventory images; it
-/// takes no lock and stores nothing, so a read never retains objects (REQ-052.1).
+/// takes no lock and stores nothing, so a read never retains objects (REQ-052.1). `kind` is the
+/// document's kind as the caller resolved it; the snapshot names no viewer, which the caller
+/// attaches.
 pub(crate) fn render_with_cancellation(
     root: &File,
     spec_id: &str,
     relative: &str,
+    kind: DocumentKind,
     cancellation: &Cancellation,
 ) -> Result<DocumentSnapshot, WorkbenchError> {
     cancellation.check()?;
     let path = SpecPath::parse(relative)?;
     let relative = path.as_str();
-    let kind = require_text_document(relative)?;
+    let kind = require_text_document(kind)?;
     // Skipped entries only matter to `list_documents`; links and images resolve against what
     // the walk could read.
     let inventory = files::inventory_with_cancellation(root, cancellation)?.files;
@@ -529,6 +534,7 @@ pub(crate) fn render_with_cancellation(
             revision,
             outline: Vec::new(),
             source_spans: Vec::new(),
+            viewer: None,
         });
     }
     let mut events = Vec::new();
@@ -809,6 +815,7 @@ pub(crate) fn render_with_cancellation(
         revision,
         outline,
         source_spans,
+        viewer: None,
     })
 }
 
@@ -840,6 +847,7 @@ mod tests {
             &directory,
             "spec",
             "docs/guide/README.md",
+            crate::DocumentKind::Markdown,
             &Cancellation::new(),
         )
         .unwrap()

@@ -1,0 +1,11 @@
+schema_version = 1
+id = "hello-viewer"
+name = "Hello viewer"
+version = "1.0.0"
+publisher = "Peer Spec examples"
+description = "Draws .hello.json files as cards."
+kind = "view"
+
+[[contributes.viewers]]
+suffix = ".hello.json"
+entry = "viewer.html"

@@ -180,7 +180,7 @@ export function ProjectSidebar({
   const presentation = catalog.presentation;
   // The documents of the active specification, from the core's inventory (document_inventory),
   // listed again whenever the catalog is stale: a scan after a change on disk (`CatalogChanged`),
-  // missed notices (`Resync`) or a manual refresh. They are not tree rows (REQ-087.3); selecting a
+  // missed notices (`Resync`) or a manual refresh, and when the extensions change. They are not tree rows (REQ-087.3); selecting a
   // specification opens one of them.
   const activeSpecification = activeSpecificationId(selection);
   // A specification that becomes selected, from the tree or from a link, the title bar or the
@@ -213,12 +213,15 @@ export function ProjectSidebar({
       setDocumentReloads((count) => count + 1);
     };
     const unsubscribeCatalog = cache.subscribe(entityKeys.catalog, reload);
+    // Turning an extension on or off changes which files it claims: their kind and viewer.
+    const unsubscribePlugins = cache.subscribe(entityKeys.settings("Plugins"), reload);
     const unsubscribeDocuments =
       activeSpecification === null
         ? null
         : cache.subscribe(entityKeys.documents(activeSpecification), reload);
     return () => {
       unsubscribeCatalog();
+      unsubscribePlugins();
       unsubscribeDocuments?.();
     };
   }, [cache, activeSpecification]);

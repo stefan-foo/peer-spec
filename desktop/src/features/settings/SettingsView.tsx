@@ -13,6 +13,7 @@ import { AboutSettings } from "./AboutSettings";
 import { AgentPage } from "./AgentPage";
 import { useDirtyGuard } from "./DirtyGuard";
 import { DraftRegistryContext, useDraftRegistry } from "./drafts";
+import { ExtensionsSettings, extensionsSearchTerms } from "./ExtensionsSettings";
 import { GeneralSettings } from "./GeneralSettings";
 import { ModelsPage, modelsPageSearchTerms } from "./ModelsPage";
 import { PromptsSettings } from "./PromptsSettings";
@@ -116,9 +117,15 @@ const sections: ReadonlyArray<SectionDefinition> = [
     content: () => <PromptsSettings />,
   },
   {
+    id: "extensions",
+    title: "Extensions",
+    startsGroup: true,
+    names: extensionsSearchTerms,
+    content: () => <ExtensionsSettings />,
+  },
+  {
     id: "storage",
     title: "Storage and diagnostics",
-    startsGroup: true,
     names: ["Local storage", "Diagnostics", "Debug diagnostics", "Diagnostics bundle", "Export"],
     content: ({ host }) => (
       <StorageSettings dataDirectory={host.kind === "ready" ? host.info.data_directory : null} />

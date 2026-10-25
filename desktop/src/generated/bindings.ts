@@ -1707,6 +1707,11 @@ export type DocumentEntry = {
 	title: string,
 	kind: DocumentKind,
 	size: number,
+	/**
+	 *  The extension viewer that draws this file when an enabled extension claims its suffix
+	 *  (`kind` is then source text); `None` for every other file.
+	 */
+	viewer: PluginViewer | null,
 };
 
 /**
@@ -1748,6 +1753,11 @@ export type DocumentSnapshot = {
 	revision: string,
 	outline: OutlineEntry[],
 	source_spans: SourceSpan[],
+	/**
+	 *  The extension viewer that draws this file when an enabled extension claims its suffix
+	 *  (the file is then read as source text); `None` for every other file.
+	 */
+	viewer: PluginViewer | null,
 };
 
 /**  A shared persisted composer identity. The revision is a compare-and-set token. */
@@ -2273,6 +2283,27 @@ export type InstallState =
 ({ Unavailable: {
 	reason: string,
 } }) & { TooOld?: never };
+
+/**
+ *  One installed extension as the Extensions page lists it.
+ * 
+ *  When its folder is missing or invalid, `problem` says so, `name` is the id, `version` and
+ *  `publisher` are empty and `viewers` is empty: nothing of the folder is used.
+ */
+export type InstalledPlugin = {
+	id: string,
+	name: string,
+	version: string,
+	publisher: string,
+	description: string | null,
+	viewers: string[],
+	/**  The checksum of the package it was installed from. */
+	checksum: string,
+	/**  Whether it is turned on. An enabled extension with a `problem` is still not used. */
+	enabled: boolean,
+	/**  Why it is not used, or a suffix conflict that keeps it off; `None` when nothing is wrong. */
+	problem: string | null,
+};
 
 /**
  *  An integration that runs outside the command sandbox (T0.9): MCP servers are child
@@ -2932,6 +2963,32 @@ export type PersonRef = {
 export type PersonTyping = {
 	/**  The discussion's identity in wire form, as in [`PersonActivity::discussion`]. */
 	discussion: string,
+};
+
+/**  What an extension package would install, read from the package without installing it. */
+export type PluginPackagePreview = {
+	id: string,
+	name: string,
+	version: string,
+	publisher: string,
+	description: string | null,
+	/**  The file suffixes its viewers claim, such as `.hello.json`. */
+	viewers: string[],
+	/**
+	 *  The SHA-256 of the package file in lowercase hex; [`Workbench::install_plugin`] requires
+	 *  the same value.
+	 */
+	checksum: string,
+	/**  The version of the same extension that is installed now, if its files are readable. */
+	installed_version: string | null,
+};
+
+/**  The extension viewer that draws a document, carried by [`crate::DocumentSnapshot::viewer`]. */
+export type PluginViewer = {
+	plugin_id: string,
+	plugin_name: string,
+	/**  The viewer page, a path inside the extension's folder. */
+	entry: string,
 };
 
 /**  One present person. */
@@ -4085,7 +4142,9 @@ export type SettingsArea =
 /**  The person's name shown to the people they share with (`collaboration-profile.json`). */
 "Collaboration" | 
 /**  "Let others talk to my agent" and its per-person overrides (SPEC-018 REQ-115.4). */
-"AgentTalk";
+"AgentTalk" | 
+/**  The installed extensions and whether each is on (`plugins.json`, SPEC-022). */
+"Plugins";
 
 /**  The choices of a new Share. */
 export type ShareOptions = {

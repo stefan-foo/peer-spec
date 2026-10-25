@@ -300,6 +300,7 @@ fn document(source: &str, revision: &str, spans: Vec<SourceSpan>) -> DocumentSna
         revision: revision.into(),
         outline: Vec::new(),
         source_spans: spans,
+        viewer: None,
     }
 }
 
