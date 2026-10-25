@@ -852,7 +852,7 @@ export function DocumentReader({
   }
   const showsSurface = document.kind === "Markdown" || document.kind === "Image";
   const showsSource = mode === "source" && result?.kind === "text";
-  const canFind = document.kind === "Markdown" || document.kind === "SourceText";
+  const canFind = document.kind === "Markdown" || document.kind === "SourceText" || document.kind === "Design";
   const findShown = find.open && canFind;
 
   return (

@@ -38,6 +38,32 @@ fn paths(inventory: &Inventory) -> Vec<&str> {
         .collect()
 }
 
+/// `html` and `htm` files are designs, in any letter case; they are listed like other documents.
+#[test]
+fn html_files_are_designs_and_listed() {
+    for (name, expected_design) in [
+        ("a.html", true),
+        ("b.HTM", true),
+        ("c.htm", true),
+        ("d.xhtml", false),
+        ("e.md", false),
+    ] {
+        assert_eq!(
+            matches!(kind(name), DocumentKind::Design),
+            expected_design,
+            "{name}"
+        );
+    }
+    assert!(kind("a.html").is_text() && kind("a.json").is_text() && kind("a.md").is_text());
+    assert!(!kind("a.png").is_text() && !kind("a.xhtml").is_text());
+    let specification = Specification::new();
+    std::fs::write(specification.0.join("notes/page.html"), "<p>x</p>").unwrap();
+    assert_eq!(
+        paths(&specification.inventory()),
+        ["README.md", "notes/Other.md", "notes/page.html"]
+    );
+}
+
 #[test]
 fn an_unreadable_entry_leaves_the_other_documents_readable() {
     let specification = Specification::new();

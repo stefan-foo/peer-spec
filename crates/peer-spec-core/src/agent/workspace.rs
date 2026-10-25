@@ -25,7 +25,7 @@ use crate::files::{self, WalkExclusion};
 use crate::platform::{self, AccessMode, OpenRefusal};
 use crate::spec_path::SpecPath;
 use crate::storage::ObjectStore;
-use crate::{DocumentKind, WorkbenchError};
+use crate::WorkbenchError;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -1156,10 +1156,7 @@ pub(crate) fn derive(
                 }
             }
         }
-        if !matches!(
-            files::kind(path),
-            DocumentKind::Markdown | DocumentKind::SourceText
-        ) {
+        if !files::kind(path).is_text() {
             excluded.push(excluded_file(path, ExcludedReason::NotText));
             continue;
         }
@@ -1212,10 +1209,7 @@ pub(crate) fn derive(
         if present.contains(path) || left_out {
             continue;
         }
-        if !matches!(
-            files::kind(path),
-            DocumentKind::Markdown | DocumentKind::SourceText
-        ) {
+        if !files::kind(path).is_text() {
             excluded.push(excluded_file(path, ExcludedReason::NotText));
         } else if entry.size as u64 > files::TEXT_LIMIT {
             excluded.push(excluded_file(path, ExcludedReason::TooLarge));

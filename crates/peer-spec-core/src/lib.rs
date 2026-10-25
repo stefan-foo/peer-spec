@@ -601,12 +601,9 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<anchors::SourceSnapshot, WorkbenchError> {
         cancellation.check()?;
-        if !matches!(
-            files::kind(relative_path),
-            DocumentKind::Markdown | DocumentKind::SourceText
-        ) {
+        if !files::kind(relative_path).is_text() {
             return Err(WorkbenchError::InvalidInput(
-                "Discussion anchors require a supported Markdown or configuration text source file."
+                "Discussion anchors require a supported Markdown, configuration or design text source file."
                     .into(),
             ));
         }
@@ -624,11 +621,13 @@ impl Workbench {
             files::TEXT_LIMIT,
             cancellation,
         )?;
-        if matches!(files::kind(relative_path), DocumentKind::SourceText)
-            && verified.bytes.contains(&0)
+        if matches!(
+            files::kind(relative_path),
+            DocumentKind::SourceText | DocumentKind::Design
+        ) && verified.bytes.contains(&0)
         {
             return Err(WorkbenchError::InvalidEncoding(
-                "Binary null bytes cannot be used as configuration source text.".into(),
+                "Binary null bytes cannot be used as configuration or design source text.".into(),
             ));
         }
         let revision = files::digest(&verified.bytes);

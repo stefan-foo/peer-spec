@@ -62,6 +62,16 @@ pub enum DocumentKind {
     Image,
     Unsupported,
     SourceText,
+    /// An HTML design (`.html`, `.htm`): UTF-8 text edited by agents and shown as a design.
+    Design,
+}
+
+impl DocumentKind {
+    /// Whether the file is UTF-8 text that is read, anchored, derived into proposals and edited
+    /// as bytes: Markdown, source text and designs. Images and unsupported files are not.
+    pub fn is_text(self) -> bool {
+        matches!(self, Self::Markdown | Self::SourceText | Self::Design)
+    }
 }
 
 /// A regular file in the bounded specification inventory.

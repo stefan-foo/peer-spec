@@ -456,9 +456,9 @@ enum LinkTarget {
 
 fn require_text_document(relative: &str) -> Result<DocumentKind, WorkbenchError> {
     let kind = files::kind(relative);
-    if !matches!(kind, DocumentKind::Markdown | DocumentKind::SourceText) {
+    if !kind.is_text() {
         return Err(WorkbenchError::InvalidInput(
-            "This file is not a supported text document. Markdown and supported configuration text files are available."
+            "This file is not a supported text document. Markdown, supported configuration text and design files are available."
                 .into(),
         ));
     }
@@ -515,7 +515,7 @@ pub(crate) fn render_with_cancellation(
         )
     })?;
     cancellation.check()?;
-    if matches!(kind, DocumentKind::SourceText) {
+    if matches!(kind, DocumentKind::SourceText | DocumentKind::Design) {
         if source.contains('\0') {
             return Err(WorkbenchError::InvalidEncoding(
                 "The file contains binary null bytes and cannot be opened as source text.".into(),
@@ -859,6 +859,42 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("data-ps-asset=\"images/a.png\""), "{html}");
+        drop(directory);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A design reads as exact source text with a revision; null bytes, invalid UTF-8 and more
+    /// than the text limit are refused, as for configuration text.
+    #[test]
+    fn a_design_reads_as_source_text_within_the_text_limits() {
+        let root =
+            std::env::temp_dir().join(format!("peer-reader-design-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let page = "<!doctype html>\r\n<p>Café</p>\r\n";
+        std::fs::write(root.join("page.html"), page).unwrap();
+        std::fs::write(root.join("nul.htm"), b"<p>\0</p>").unwrap();
+        std::fs::write(root.join("latin.html"), [b'<', 0xff, b'>']).unwrap();
+        std::fs::write(
+            root.join("large.html"),
+            vec![b'a'; files::TEXT_LIMIT as usize + 1],
+        )
+        .unwrap();
+        let directory = files::open_root(&root, None).unwrap();
+        let read =
+            |name: &str| render_with_cancellation(&directory, "spec", name, &Cancellation::new());
+        let snapshot = read("page.html").unwrap();
+        assert_eq!(snapshot.source, page);
+        assert_eq!(snapshot.revision, files::digest(page.as_bytes()));
+        assert!(snapshot.html.contains("&lt;p&gt;Café"), "{}", snapshot.html);
+        assert!(matches!(
+            read("nul.htm"),
+            Err(crate::WorkbenchError::InvalidEncoding(_))
+        ));
+        assert!(matches!(
+            read("latin.html"),
+            Err(crate::WorkbenchError::InvalidEncoding(_))
+        ));
+        assert!(read("large.html").is_err());
         drop(directory);
         std::fs::remove_dir_all(root).unwrap();
     }
