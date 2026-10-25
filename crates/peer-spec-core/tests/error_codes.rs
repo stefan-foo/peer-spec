@@ -1,5 +1,5 @@
 //! Interfaces select error presentation by code (REQ-047.4); codes must never change.
-use peer_spec_core::{GitFailureKind, StoreRefusal, WorkbenchError};
+use peer_spec_core::{GitFailureKind, OwnChangeRefusal, StoreRefusal, WorkbenchError};
 
 #[test]
 fn every_error_variant_has_its_stable_code() {
@@ -58,6 +58,26 @@ fn every_error_variant_has_its_stable_code() {
         (GitFailureKind::Interrupted, "git_interrupted"),
         (GitFailureKind::Other, "git_failed"),
     ];
+    let own_changes = [
+        (OwnChangeRefusal::DocumentChanged, "document_changed"),
+        (OwnChangeRefusal::ResultShown, "result_shown"),
+        (
+            OwnChangeRefusal::OutsideSpecification,
+            "outside_specification",
+        ),
+        (OwnChangeRefusal::ChangedSince, "changed_since"),
+        (OwnChangeRefusal::NoLongerInHistory, "no_longer_in_history"),
+        (OwnChangeRefusal::VersionMissing, "version_missing"),
+        (OwnChangeRefusal::NotForGuests, "not_for_guests"),
+    ];
+    for (refusal, code) in own_changes {
+        let error = WorkbenchError::OwnChangeRefused {
+            refusal,
+            detail: text(),
+        };
+        assert_eq!(error.code(), code);
+        assert_eq!(refusal.code(), code);
+    }
     for (kind, code) in git {
         let error = WorkbenchError::GitFailed {
             kind,

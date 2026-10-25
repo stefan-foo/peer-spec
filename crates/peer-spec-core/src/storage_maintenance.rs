@@ -116,7 +116,8 @@ impl TemporaryFilesLease {
 /// The objects retained records reference, computed from committed rows at one moment.
 ///
 /// Sources (each a text column scanned for 64-hex-digit digests): discussion anchors and
-/// reattachments, proposals, proposal conflicts and source-operation journals; agent admissions
+/// reattachments, proposals, proposal conflicts, source-operation and own-change journals and
+/// local history entries (SPEC-024 §26); agent admissions
 /// and captures of runs that are active, queued or reserved; inputs of editing jobs that are
 /// not finally settled; the source manifests of shared-specification event logs; and the
 /// attachments of messages, follow-ups and draft head revisions. Captured-asset rows are not references: no record refers to them.
@@ -168,7 +169,7 @@ fn operation_active(connection: &Connection) -> Result<bool, WorkbenchError> {
 }
 
 /// Every text column that can name an object, as described on [`ObjectSweep`].
-const REFERENCE_QUERIES: [&str; 11] = [
+const REFERENCE_QUERIES: [&str; 12] = [
     "SELECT source_revision || ' ' || original_evidence FROM discussion_anchors",
     "SELECT source_revision || ' ' || evidence FROM discussion_reattachments",
     "SELECT evidence FROM proposals",
@@ -185,7 +186,14 @@ const REFERENCE_QUERIES: [&str; 11] = [
     // The design revision and element anchor of each design place, drafted or sent (SPEC-024 §8);
     // its pictures are attachments (`REFERENCED_ATTACHMENTS`).
     "SELECT source_revision || ' ' || evidence FROM design_places",
+    // The before and after objects of an own change that is being written or waits for recovery
+    // (SPEC-024 §22); a settled own change keeps them only through local history.
+    "SELECT journal FROM own_change_operations",
 ];
+/// The before and after objects of each local history entry (SPEC-024 §26), apart from the other
+/// references so local history can tell which objects only it keeps.
+const LOCAL_HISTORY_QUERY: &str =
+    "SELECT COALESCE(before_digest,'') || ' ' || COALESCE(after_digest,'') FROM local_history";
 /// Admissions and captures of runs whose provider work is active, queued or still reserved.
 const RUN_REFERENCE_QUERY: &str = "
     SELECT COALESCE(m.input,'') || ' ' || COALESCE(c.manifest,'')
@@ -197,6 +205,16 @@ const RUN_REFERENCE_QUERY: &str = "
        OR EXISTS(SELECT 1 FROM agent_reservations r WHERE r.run_id=a.id)";
 
 fn referenced_objects(connection: &Connection) -> Result<HashSet<String>, WorkbenchError> {
+    let mut referenced = referenced_outside_local_history(connection)?;
+    collect_query(connection, LOCAL_HISTORY_QUERY, &mut referenced)?;
+    Ok(referenced)
+}
+
+/// Every object a retained record other than local history references: what clearing or
+/// limiting local history cannot free.
+pub(crate) fn referenced_outside_local_history(
+    connection: &Connection,
+) -> Result<HashSet<String>, WorkbenchError> {
     let mut referenced = HashSet::new();
     // Attachments of messages, follow-ups and draft heads (`attachments`); superseded draft
     // revisions protect nothing.
@@ -204,15 +222,25 @@ fn referenced_objects(connection: &Connection) -> Result<HashSet<String>, Workbe
         &RUN_REFERENCE_QUERY,
         &crate::attachments::REFERENCED_ATTACHMENTS,
     ]) {
-        let mut query = connection.prepare(sql)?;
-        let mut rows = query.query([])?;
-        while let Some(row) = rows.next()? {
-            if let Some(text) = row.get::<_, Option<String>>(0)? {
-                collect_digests(&text, &mut referenced);
-            }
-        }
+        collect_query(connection, sql, &mut referenced)?;
     }
     Ok(referenced)
+}
+
+/// Adds the digests named by the first column of every row of `sql`.
+fn collect_query(
+    connection: &Connection,
+    sql: &str,
+    into: &mut HashSet<String>,
+) -> Result<(), WorkbenchError> {
+    let mut query = connection.prepare(sql)?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        if let Some(text) = row.get::<_, Option<String>>(0)? {
+            collect_digests(&text, into);
+        }
+    }
+    Ok(())
 }
 
 /// Adds every maximal run of exactly 64 hexadecimal digits. Over-matching only retains more.

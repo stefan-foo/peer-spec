@@ -780,6 +780,9 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "sqlite_autoindex_design_pictures_1",
             "design_pictures_deleted",
             "sqlite_autoindex_design_checks_1",
+            "sqlite_autoindex_own_change_operations_1",
+            "sqlite_autoindex_source_reservations_3",
+            "local_history_document",
         ]
         .map(str::to_owned),
     );
@@ -3089,4 +3092,92 @@ fn schema_41_upgrade_keeps_rows_and_adds_empty_design_tables() {
     );
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 40).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 42 adds the own change operations and local history tables and rebuilds
+/// `source_reservations` so a reservation names a proposal application or an own change: every
+/// reservation of a schema 41 store is kept with its rowid, a reservation names exactly one
+/// operation, and a schema 41 build refuses the upgraded store.
+#[test]
+fn schema_42_upgrade_keeps_reservations_and_adds_own_changes_and_local_history() {
+    let scratch = Scratch::new("own-changes-upgrade");
+    populated_schema_31(&scratch);
+    {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..41 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        db.execute_batch(
+            "INSERT INTO source_operations(id,proposal_id,specification_id,journal)
+                 VALUES('op1','p1','s1','{}');
+             INSERT INTO source_reservations(rowid,specification_id,operation_id)
+                 VALUES(7,'s1','op1');
+             PRAGMA user_version=41; COMMIT; PRAGMA foreign_keys=ON;",
+        )
+        .unwrap();
+    }
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let reservations = db
+        .prepare("SELECT rowid,specification_id,operation_id,own_change_operation_id FROM source_reservations")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(reservations, [(7, "s1".into(), Some("op1".into()), None)]);
+    for table in ["own_change_operations", "local_history"] {
+        assert_eq!(
+            db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0,
+            "{table}"
+        );
+    }
+    db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+    assert!(
+        db.execute(
+            "INSERT INTO source_reservations(specification_id) VALUES('s2')",
+            []
+        )
+        .is_err(),
+        "a reservation names an operation"
+    );
+    assert!(
+        db.execute(
+            "INSERT INTO source_reservations(specification_id,operation_id,own_change_operation_id)
+             VALUES('s2','op2','own2')",
+            [],
+        )
+        .is_err(),
+        "a reservation names one operation"
+    );
+    db.execute(
+        "INSERT INTO source_reservations(specification_id,own_change_operation_id) VALUES('s2','own2')",
+        [],
+    )
+    .unwrap();
+    assert!(
+        db.execute(
+            "INSERT INTO local_history(specification_id,relative_path,recorded_at,local_day,kind,summary)
+             VALUES('s1','a.md','t','d','Sketch','x')",
+            [],
+        )
+        .is_err(),
+        "an unknown kind is refused"
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 41).unwrap(), StoreGeneration::Newer);
 }

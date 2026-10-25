@@ -211,6 +211,14 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::design::requests::upgrade_to_41,
         rebuilds_tables: false,
     },
+    // Own changes and local history (SPEC-024 §22, §26): the own change operations and local
+    // history tables, and `source_reservations` rebuilt so a reservation names a proposal
+    // application or an own change; every reservation is copied unchanged. A schema 41 build
+    // refuses the upgraded store.
+    Upgrade {
+        apply: crate::own_changes::upgrade_to_42,
+        rebuilds_tables: true,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
