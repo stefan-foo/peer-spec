@@ -20,6 +20,9 @@ pub const ELEMENT_CLASS_LIMIT: usize = 16;
 pub const ELEMENT_PATH_LIMIT: usize = 32;
 /// Most characters of a text excerpt, after whitespace is collapsed.
 pub const ELEMENT_TEXT_EXCERPT_CHARS: usize = 200;
+/// Longest `tag#id.class` step of a stand-in's path, in bytes: the design protocol's longest tag
+/// (64), `#`, id (256), `.` and class list (512) of a reported path step.
+pub const STAND_IN_STEP_BYTES: usize = 64 + 1 + 256 + 1 + 512;
 
 /// Landmark relocation gives up on larger designs rather than compare unboundedly.
 const MAX_ELEMENTS: usize = 4096;
@@ -71,7 +74,8 @@ pub struct ElementLandmarks {
 #[serde(deny_unknown_fields)]
 pub struct StandIn {
     pub reason: StandInReason,
-    /// `tag#id.class` steps as the frame reported them, at most [`ELEMENT_PATH_LIMIT`].
+    /// `tag#id.class` steps as the frame reported them, at most [`ELEMENT_PATH_LIMIT`] of at most
+    /// [`STAND_IN_STEP_BYTES`] each.
     pub path: Vec<String>,
     /// At most [`ELEMENT_TEXT_EXCERPT_CHARS`] characters.
     pub text_excerpt: String,
@@ -124,6 +128,10 @@ impl Region {
 impl StandIn {
     fn validate(&self) -> Result<(), AnchorError> {
         if self.path.len() <= ELEMENT_PATH_LIMIT
+            && self
+                .path
+                .iter()
+                .all(|step| step.len() <= STAND_IN_STEP_BYTES)
             && self.text_excerpt.chars().count() <= ELEMENT_TEXT_EXCERPT_CHARS
         {
             Ok(())

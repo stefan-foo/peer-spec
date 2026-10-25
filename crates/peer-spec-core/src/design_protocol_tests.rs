@@ -330,7 +330,11 @@ fn primary_shortcuts_pass_only_as_the_probe_forwards_them() {
         );
     }
     // Tool keys pass only without modifiers.
-    for (pressed, shift, alt) in [("v", true, false), ("Enter", true, false), ("r", false, true)] {
+    for (pressed, shift, alt) in [
+        ("v", true, false),
+        ("Enter", true, false),
+        ("r", false, true),
+    ] {
         assert!(
             matches!(
                 parse_frame_message(&key(pressed, shift, alt, false, false), true),
@@ -604,8 +608,7 @@ fn hover_clear_and_boxes_are_bounded() {
         parse_frame_message(&envelope("clear", json!({ "shift": true })), false),
         FrameMessage::Clear { shift: true }
     );
-    let place =
-        |offset: u64| json!({ "offset": offset, "bounds": bounds(), "visible": true });
+    let place = |offset: u64| json!({ "offset": offset, "bounds": bounds(), "visible": true });
     assert_eq!(
         parse_frame_message(
             &envelope(

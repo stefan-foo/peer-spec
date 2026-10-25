@@ -133,6 +133,21 @@ fn refuses_places_that_are_not_start_tags_and_invalid_interface_values() {
         ),
         Err(AnchorError::StandInTooLarge)
     );
+    let long_step = StandIn {
+        reason: StandInReason::ScriptMade,
+        path: vec!["d".repeat(STAND_IN_STEP_BYTES + 1)],
+        text_excerpt: String::new(),
+    };
+    assert_eq!(
+        SourceAnchor::capture_element(
+            &snapshot(source),
+            ElementPlace::Element {
+                offset: 0,
+                stand_in: Some(long_step)
+            }
+        ),
+        Err(AnchorError::StandInTooLarge)
+    );
 }
 
 #[test]

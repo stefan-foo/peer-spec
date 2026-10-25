@@ -56,8 +56,9 @@ pub(crate) const MAXIMUM_KEY_BYTES: u64 = 32;
 pub(crate) const MAXIMUM_GEOMETRY_MAGNITUDE: u64 = 1_000_000;
 /// Longest message name, in UTF-8 bytes.
 const MAXIMUM_NAME_BYTES: u64 = 64;
-/// Most places one request, `setPlaces` and `boxes` carry (design §16).
-pub(crate) const MAXIMUM_PLACES: u64 = 24;
+/// Most places one request, `setPlaces` and `boxes` carry (design §16): the request limit, so
+/// the interface reads it from the generated document (`limits.maximumPlaces`).
+pub(crate) const MAXIMUM_PLACES: u64 = crate::design::requests::MAXIMUM_PLACES as u64;
 /// Most steps of a picked element's own path, from the root (design §6).
 const MAXIMUM_PATH_STEPS: u64 = 32;
 /// Longest tag name of a path step, in UTF-8 bytes.

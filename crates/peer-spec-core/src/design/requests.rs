@@ -29,6 +29,7 @@ use crate::conversations::{
 use crate::discussions::{
     CurrentAnchorSource, DiscussionAnchor, attach_discussion, retained_source,
 };
+use crate::spec_path::SpecPath;
 use crate::wire::required_option;
 use crate::{Cancellation, Workbench, WorkbenchError, WriterSection, files};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -156,9 +157,10 @@ pub(crate) fn forget_discussion(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DesignAction {
-    /// Do what each place's words say.
+    /// Do what each place's words say. A request with nothing written is sent as Polish (D32),
+    /// so the interface sends Describe unless the person chose Polish.
     Describe,
-    /// Sent with an empty field: polish the selection (D32).
+    /// Polish the selection (D32); only a request with nothing written.
     Polish,
     Variations,
     ComponentEdit,
@@ -879,16 +881,46 @@ struct CapturedPlace {
 impl Workbench {
     /// The design draft of `relative_path`, or `None` when it has none. Opening a design calls
     /// this and writes nothing (REQ-178.3).
+    ///
+    /// Errors: those of [`Self::design_draft_path`].
     pub fn open_design_draft(
         &self,
         specification_id: &str,
         relative_path: &str,
     ) -> Result<Option<DesignDraft>, WorkbenchError> {
+        let path = self.design_draft_path(specification_id, relative_path)?;
         let reads = self.core.reads()?;
         crate::storage::spec_identity(&reads, specification_id)?;
-        draft_by_path(&reads, specification_id, relative_path)?
+        draft_by_path(&reads, specification_id, path.as_str())?
             .map(|row| full_draft(&reads, row))
             .transpose()
+    }
+
+    /// The canonical path design drafts of `relative_path` are keyed on: a design of the
+    /// specification's inventory, as a view of it is registered (`register_design_view`), so one
+    /// design has one draft however its path is spelled.
+    ///
+    /// Errors: `InvalidInput` for a path that is not a plain specification-relative path of an
+    /// HTML design (canvases get drafts when they arrive, SPEC-024 T6.1), `Unavailable` for a
+    /// design outside the inventory, and the specification's errors.
+    fn design_draft_path(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+    ) -> Result<SpecPath, WorkbenchError> {
+        let path = SpecPath::parse(relative_path)?;
+        if !matches!(files::kind(path.as_str()), crate::DocumentKind::Design) {
+            return Err(WorkbenchError::InvalidInput(
+                "A design draft belongs to an HTML design.".into(),
+            ));
+        }
+        let root = self.core.specification_root(specification_id)?;
+        if files::inventory_entry(&root, &path, &Cancellation::new())?.is_none() {
+            return Err(WorkbenchError::Unavailable(
+                "The design is outside this specification inventory.".into(),
+            ));
+        }
+        Ok(path)
     }
 
     /// Saves the whole design draft of `relative_path`: the first save (`expected_revision`
@@ -900,7 +932,8 @@ impl Workbench {
     ///
     /// Errors: `Conflict` for a stale revision, an existing draft on a first save, or a design
     /// that changed since the place was picked; `InvalidInput` for a target that is not a start
-    /// tag or an invalid value; `Limit` for more than 24 places or oversized text.
+    /// tag or an invalid value; `Limit` for more than 24 places or oversized text; those of
+    /// [`Self::design_draft_path`].
     pub fn save_design_draft(
         &self,
         specification_id: &str,
@@ -908,12 +941,8 @@ impl Workbench {
         expected_revision: Option<i64>,
         input: DesignDraftInput,
     ) -> Result<DesignDraft, WorkbenchError> {
-        // Canvases get drafts when they arrive (SPEC-024 T6.1).
-        if !matches!(files::kind(relative_path), crate::DocumentKind::Design) {
-            return Err(WorkbenchError::InvalidInput(
-                "A design draft belongs to an HTML design.".into(),
-            ));
-        }
+        let path = self.design_draft_path(specification_id, relative_path)?;
+        let relative_path = path.as_str();
         if input.places.len() > MAXIMUM_PLACES {
             return Err(WorkbenchError::Limit(format!(
                 "A request holds at most {MAXIMUM_PLACES} places."
@@ -1123,7 +1152,8 @@ impl Workbench {
     /// Sends a design request (design §8, REQ-181): the design draft at `draft_revision` with
     /// the dialog's open selection becomes one discussion on place 1's specification, anchored
     /// on place 1's element (or the whole design), whose first message is the request's text
-    /// (REQ-181.3), and the recipient acts as [`Self::submit_and_act`] would. In one writer
+    /// (REQ-181.3), and the recipient acts as [`Self::submit_and_act`] would. A Describe request
+    /// with nothing written is sent as Polish (D32). In one writer
     /// transaction the dialog's inline draft is taken (or one is made for an empty field), the
     /// message posted, the places moved to it with the blocked requests and loaded files of
     /// `view_ids` (views of `window`), the design draft deleted and the turn admitted. The same
@@ -1131,10 +1161,11 @@ impl Workbench {
     ///
     /// Errors: `MixedSpecifications` for places of two specifications, `Conflict` for a stale
     /// design or inline draft, a "Not found" place or a design changed since the open selection
-    /// was picked, `InvalidInput` for an action that does not fit the text (Polish needs an
-    /// empty request, Describe some words), `Unavailable` for an action not built yet, `NotFound`
-    /// for an ended view; and every refusal of [`Self::submit_and_act`]. Nothing is written on
-    /// any refusal.
+    /// was picked, `InvalidInput` for Polish with words written or for a view whose design is
+    /// none of the places' screens, `Unavailable` for an action not built yet, `NotFound` for an
+    /// ended view; and every refusal of [`Self::submit_and_act`]. No row changes on any refusal;
+    /// the open selection's design revision may already be installed in the object store, which
+    /// is content-addressed and swept of objects nothing references.
     pub fn submit_design_request(
         &self,
         window: &str,
@@ -1214,12 +1245,27 @@ impl Workbench {
         let accounting = request
             .view_ids
             .iter()
-            .map(|view_id| self.design_view_accounting(window, view_id))
+            .map(|view_id| {
+                let (view_specification, screen, accounting) =
+                    self.design_view_screen(window, view_id)?;
+                let shows_a_place = places.iter().any(|place| {
+                    place.specification_id == view_specification
+                        && SpecPath::parse(&place.screen_path).is_ok_and(|path| path == screen)
+                });
+                if shows_a_place {
+                    Ok(accounting)
+                } else {
+                    Err(WorkbenchError::InvalidInput(
+                        "A request's views show the designs of its places.".into(),
+                    ))
+                }
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let (blocked, loaded_paths) = merged_accounting(&accounting);
         let owner = DiscussionOwner::specification(&specification_id);
         let mut built = DesignRequestDraft {
             request: &request,
+            action: request.action,
             row,
             places,
             specification_id,
@@ -1463,6 +1509,9 @@ fn delete_draft(connection: &Connection, draft_id: &str) -> Result<(), Workbench
 /// steps 1–2) and the rows it records with the message (step 4).
 struct DesignRequestDraft<'a> {
     request: &'a DesignSubmitRequest,
+    /// The action recorded with the message: the request's, or Polish for a Describe request
+    /// with nothing written (D32); settled when the draft is built.
+    action: DesignAction,
     row: DraftRow,
     /// The kept places and the open selection last, numbered; the open selection's words are
     /// filled in from the dialog's draft when it is built.
@@ -1541,12 +1590,15 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
         {
             return Err(WorkbenchError::Limit("A place's words allow 4 KiB.".into()));
         }
-        let body = match (
+        // The core owns D32: nothing written is a Polish request, whatever the interface sent.
+        let (body, action) = match (
             request_message(&self.places, &self.row.body),
             self.request.action,
         ) {
-            (None, DesignAction::Polish) => POLISH_WORDING.to_owned(),
-            (Some(message), DesignAction::Describe) => message,
+            (None, DesignAction::Polish | DesignAction::Describe) => {
+                (POLISH_WORDING.to_owned(), DesignAction::Polish)
+            }
+            (Some(message), DesignAction::Describe) => (message, DesignAction::Describe),
             (None, _) => {
                 return Err(WorkbenchError::InvalidInput(
                     "Say what to change, or send the empty request as Polish.".into(),
@@ -1558,6 +1610,7 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
                 ));
             }
         };
+        self.action = action;
         let first = self.places.first().ok_or_else(|| {
             WorkbenchError::InvalidInput("A design request needs a place.".into())
         })?;
@@ -1662,7 +1715,7 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
                 first.screen_path,
                 // Drafts are on designs until canvases arrive (SPEC-024 T6.1).
                 Option::<&str>::None,
-                self.request.action.as_str(),
+                self.action.as_str(),
                 self.request.action_detail,
                 self.row.viewport.width,
                 self.row.viewport.height,
@@ -1684,19 +1737,27 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
 /// transaction, so the admitted turn receives the design guide (REQ-187.2). The request has no
 /// `relative_path` (no design exists yet) and shows as no design discussion in listings.
 ///
-/// Errors: `InvalidInput` unless the message starts a discussion of a specification.
+/// Errors: `InvalidInput` unless the message starts a discussion of a specification (it is the
+/// discussion's only message).
 pub(crate) fn record_screen_request(
     transaction: &Connection,
     posted: &Submission,
 ) -> Result<(), WorkbenchError> {
-    let specification: Option<String> = transaction.query_row(
-        "SELECT specification_id FROM conversations WHERE id=?1",
-        [&posted.conversation_id],
-        |row| row.get(0),
+    let (specification, earlier): (Option<String>, i64) = transaction.query_row(
+        "SELECT c.specification_id,
+                (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id AND m.id<>?2)
+         FROM conversations c WHERE c.id=?1",
+        params![posted.conversation_id, posted.message_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     if specification.is_none() {
         return Err(WorkbenchError::InvalidInput(
             "A screen is designed in a specification, not a project discussion.".into(),
+        ));
+    }
+    if earlier > 0 {
+        return Err(WorkbenchError::InvalidInput(
+            "A screen is requested with the first message of a new discussion.".into(),
         ));
     }
     transaction.execute(
