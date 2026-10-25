@@ -1197,6 +1197,12 @@ export type ComposerState = {
 	 *  context, in One session it sets "Compact before next request", or why it cannot be sent.
 	 */
 	compact_command: CompactCommand,
+	/**
+	 *  Send is offered with an empty field: only a design's selection dialog
+	 *  ([`Workbench::design_composer_state`]) while a selection is open (Polish, SPEC-024 D32) or
+	 *  the design draft has places. Send stays unavailable for `send_unavailable`.
+	 */
+	send_without_text: boolean,
 };
 
 /**  The clicked element's computed styles (D15 with D45's properties), as the frame computed them. */
@@ -1509,12 +1515,68 @@ export type DefaultModels = {
 	diagram_repair: ModelDefault,
 };
 
+/**
+ *  What a design request asks of the agent (REQ-181.1). Describe and Polish are available; the
+ *  others arrive with their increments (SPEC-024 T5.7, T5.8, T6.6, T7.2) and are refused until
+ *  then. Stored by variant name in `design_requests.action`.
+ */
+export type DesignAction = 
+/**  Do what each place's words say. */
+"Describe" | 
+/**  Sent with an empty field: polish the selection (D32). */
+"Polish" | "Variations" | "ComponentEdit" | "ComponentUse" | "AddStates" | "FillContent" | "CheckSizes" | "NewScreen";
+
 /**  A box in the frame's viewport, in CSS pixels; the interface scales it by the frame's zoom. */
 export type DesignBounds = {
 	x: number | null,
 	y: number | null,
 	width: number | null,
 	height: number | null,
+};
+
+/**
+ *  The composer of a design's selection dialog (SPEC-024 design §8, §24): the design, the
+ *  dialog's inline draft once it has one, and whether a selection is open in it.
+ * 
+ *  On the interface wire every field is required and unknown fields are refused.
+ */
+export type DesignComposerRequest = {
+	specification_id: string,
+	/**  The design or canvas, relative to the specification. */
+	relative_path: string,
+	/**  The dialog's inline draft; `None` while its field has never held text. */
+	discussion_draft_id: string | null,
+	selection_open: boolean,
+};
+
+/**  The unsent request on one design or canvas (REQ-178.3). */
+export type DesignDraft = {
+	id: string,
+	specification_id: string,
+	/**  The design or canvas, relative to the specification's folder. */
+	relative_path: string,
+	/**  Bumped by every change; the compare-and-set token of the next change. */
+	revision: number,
+	body: string,
+	preferences: ComposerPreferences,
+	visibility: DiscussionVisibility,
+	viewport: DesignViewport,
+	look_again: boolean,
+	places: DesignPlace[],
+};
+
+/**  The whole value of a design draft that [`Workbench::save_design_draft`] stores. */
+export type DesignDraftInput = {
+	/**  The tray's note for the whole request; may be empty. */
+	body: string,
+	/**  The recipient, model and approval the request goes with. */
+	preferences: ComposerPreferences,
+	/**  Who reads the discussion the request starts. */
+	visibility: DiscussionVisibility,
+	viewport: DesignViewport,
+	look_again: boolean,
+	/**  The kept places in order, at most 24; numbered from 1. */
+	places: DesignPlaceInput[],
 };
 
 /**  Where a clicked link in a design points (REQ-173.6). */
@@ -1644,6 +1706,128 @@ export type DesignPick = {
 	shift: boolean,
 };
 
+/**  One numbered place of a design draft or request. */
+export type DesignPlace = {
+	/**  1 to 24, in the order the places were kept. */
+	number: number,
+	/**  The target in `source_revision`. */
+	target: DesignPlaceTarget,
+	specification_id: string,
+	screen_path: string,
+	screen_node: string | null,
+	/**  The revision the place's anchor holds. */
+	source_revision: string,
+	words: string,
+	details: DesignPlaceDetails,
+	/**
+	 *  The design changed and the place could not be found in it (REQ-178.4): shown as "Not
+	 *  found"; the draft cannot be sent until it is removed or picked again.
+	 */
+	not_found: boolean,
+};
+
+/**  A place's box in CSS pixels of its viewport, as the frame measured it. */
+export type DesignPlaceBox = {
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
+};
+
+/**
+ *  What the frame reported about a place when it was picked (REQ-179.5): shown and sent to the
+ *  agent as reported, never used to decide a write (D50).
+ */
+export type DesignPlaceDetails = {
+	bounds: DesignPlaceBox | null,
+	viewport: DesignViewport,
+	/**  Computed styles by CSS property name (`font-size`, `color`, …), at most 32. */
+	styles: { [key in string]: string },
+	/**  The accessible role computed from markup; empty for none. */
+	role: string,
+	/**  The accessible name computed from markup. */
+	name: string,
+};
+
+/**  A place the interface sends: in a draft (with its words) or the selection open in the dialog. */
+export type DesignPlaceInput = {
+	target: DesignPlaceTarget,
+	/**  The screen's specification; all places of a request share one (D52). */
+	specification_id: string,
+	/**  The design, relative to its specification's folder. */
+	screen_path: string,
+	/**  The canvas node, when picked on a canvas. */
+	screen_node: string | null,
+	/**  The revision on screen when the place was picked; the target is checked against it. */
+	source_revision: string,
+	/**  At most 4 KiB. The dialog's open selection carries none: its words are the field's text. */
+	words: string,
+	details: DesignPlaceDetails,
+};
+
+/**
+ *  Where a place is on its screen. The core captures the anchor from the saved design: an
+ *  element's start tag, or the document's first start tag for the whole screen and an area.
+ */
+export type DesignPlaceTarget = 
+/**  The element whose start tag begins at `offset` (its `data-ps-at`) in the place's revision. */
+({ Element: {
+	offset: number,
+	/**  The clicked element when it has no place of its own (REQ-179.4). */
+	stand_in: StandIn | null,
+} }) & { Area?: never } | 
+/**  The screen as a whole (D28). */
+"Screen" | 
+/**  An area drawn on the screen. */
+({ Area: {
+	region: Region,
+} }) & { Element?: never };
+
+/**
+ *  What a discussion list row says of a design request's discussion (REQ-181.6): it is listed at
+ *  place 1's element with "‹n› places", or as "Whole design" when place 1 has no element.
+ */
+export type DesignRequestListing = {
+	places: number,
+	whole_design: boolean,
+};
+
+/**
+ *  One send of a design request (design §8): the design draft at `draft_revision` with the
+ *  selection open in the dialog, as one discussion. Identity, recipient, choice and refinement
+ *  follow [`crate::agent::SubmitRequest`]: the same `submission_id` and `content_digest` (the
+ *  interface computes it over the design draft revision, the dialog's draft revision and the
+ *  action) return the stored receipt.
+ */
+export type DesignSubmitRequest = {
+	draft_id: string,
+	draft_revision: number,
+	/**
+	 *  The selection dialog's inline draft and the revision its field's text was saved as;
+	 *  `None` when the dialog has none (an empty field): the core then makes one.
+	 */
+	discussion_draft: DraftRevision | null,
+	/**
+	 *  The selection open in the dialog, sent as the last place with the field's text as its
+	 *  words (its own `words` must be empty); `None` for the tray's Send.
+	 */
+	current_place: DesignPlaceInput | null,
+	action: DesignAction,
+	/**  The component name of a component action; `None` otherwise. */
+	action_detail: string | null,
+	/**
+	 *  The calling window's registered views of the request's screens, whose blocked requests
+	 *  and loaded files go with the request.
+	 */
+	view_ids: string[],
+	submission_id: string,
+	content_digest: string,
+	to: ComposerRecipient,
+	answer_only: boolean,
+	choice: AgentChoice | null,
+	refinement_id: string | null,
+};
+
 /**  A registered view: the frame loads `url`. */
 export type DesignView = {
 	view_id: string,
@@ -1714,6 +1898,16 @@ export type DesignViewSource =
 	entry_id: number,
 	side: HistorySide,
 } }) & { AgentCopy?: never; Live?: never; ProposalAfter?: never; ProposalBefore?: never };
+
+/**
+ *  The viewport a design was shown at: its CSS size and the device size's name, if one was
+ *  chosen (REQ-174).
+ */
+export type DesignViewport = {
+	width: number,
+	height: number,
+	name: string | null,
+};
 
 /**  A bundle that was written. */
 export type DiagnosticsExport = {
@@ -1960,6 +2154,11 @@ export type DiscussionSummary = {
 	attention: DiscussionAttention | null,
 	/**  The same exclusive group used by the cross-specification inbox; absent when resolved. */
 	group: DiscussionGroup | null,
+	/**
+	 *  The design request that started the discussion (SPEC-024 REQ-181.6): listed with its
+	 *  number of places, or as "Whole design"; `None` for any other discussion.
+	 */
+	design_request: DesignRequestListing | null,
 };
 
 /**  Who can read a discussion. */
@@ -2036,6 +2235,12 @@ export type Draft = {
 	body: string,
 	/**  The files this revision carries, in order; a submission posts them with its text. */
 	attachments: Attachment[],
+};
+
+/**  A saved draft revision the interface names. */
+export type DraftRevision = {
+	draft_id: string,
+	revision: number,
 };
 
 /**
@@ -4539,6 +4744,30 @@ export type SharedCopy = {
 	specification_id: string,
 	/**  The host as the joined specification names them. */
 	host_label: string,
+};
+
+/**  One place of a posted request with its current attachment. */
+export type ShownDesignPlace = {
+	number: number,
+	target: DesignPlaceTarget,
+	specification_id: string,
+	screen_path: string,
+	screen_node: string | null,
+	words: string,
+	details: DesignPlaceDetails,
+	/**  The original evidence and where it is in the current saved design. */
+	anchor: DiscussionAnchor,
+};
+
+/**
+ *  The places of a posted design request, each located in its design's current saved revision
+ *  (REQ-181.6: the open discussion's numbers).
+ */
+export type ShownDesignRequest = {
+	message_id: string,
+	action: DesignAction,
+	viewport: DesignViewport,
+	places: ShownDesignPlace[],
 };
 
 /**

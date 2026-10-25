@@ -1,0 +1,53 @@
+//! The built-in design guide (SPEC-024 REQ-187.2): how an agent writes and changes designs that
+//! Peer Spec shows. It is application context (`peerspec_design_guide`), sent with the turns that
+//! act on a design request (and later look-again turns, Design a screen and Add), and is not a
+//! prompt template a person edits. Each action adds its own instruction.
+use super::requests::{DesignAction, POLISH_WORDING};
+
+/// What every design turn is told: the shape of a design file and the limits of the frame that
+/// shows it (REQ-173.2, D4).
+const GUIDE: &str = "Peer Spec shows HTML designs as rendered pages in a sandboxed frame, at the size the person chose. The request below names places on a design: each place is an element (its start tag's byte range and lines in the file), the whole screen or an area, with the person's words and what the page showed there (box in CSS pixels, computed styles, accessible role and name). Read the file at the revision named before you change it; the pictures, when given, show the screen with the places numbered.
+
+How to write and change designs:
+- Keep each screen one self-contained .html file: its own <style> block, or the design system's tokens stylesheet when the specification has one. Link other files by relative paths inside the project.
+- Put colours, spacing, radii and type sizes in custom properties on :root (--color-primary, --space-2, ...) and use them through var(); reuse the design's existing properties before adding new ones.
+- Show states (empty, loading, error, signed in, ...) from the address's fragment (#empty), read with location.hash and the hashchange event, so each state can be opened directly.
+- Make no API calls and open no connections: the frame blocks fetch, XHR, WebSocket, EventSource and beacons. Use fixture data written in the page.
+- Load remote files only from https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net and https://unpkg.com (scripts, styles, fonts), and fonts from https://fonts.googleapis.com and https://fonts.gstatic.com. Anything else is blocked; the request lists what this design tried.
+- No frames, workers, forms that submit, <base> or navigation away from the page.
+- To offer alternatives of an element, write them in its place inside one wrapper carrying data-ps-variants, each alternative in an element carrying data-ps-variant=\"1\", \"2\" and \"3\".
+- Change only what the request asks for and keep everything else byte for byte; the person reviews the change rendered.";
+
+/// The guide with `action`'s instruction.
+pub(crate) fn design_guide(action: DesignAction) -> String {
+    let instruction = match action {
+        DesignAction::Describe => {
+            "This request: do what the person's words say at each numbered place.".to_owned()
+        }
+        DesignAction::Polish => format!(
+            "This request: \"{POLISH_WORDING}\". Tidy the selected places' spacing, alignment, type and colour with the design's own custom properties; change no content or behaviour."
+        ),
+        DesignAction::Variations => {
+            "This request: write three alternatives of the selection in its place, with the variation markup above.".to_owned()
+        }
+        DesignAction::ComponentEdit => {
+            "This request: edit the shared component in the design system, not the screen.".to_owned()
+        }
+        DesignAction::ComponentUse => {
+            "This request: use the named component of the design system at the place.".to_owned()
+        }
+        DesignAction::AddStates => {
+            "This request: add the missing states of the screen, each opened from its fragment.".to_owned()
+        }
+        DesignAction::FillContent => {
+            "This request: replace placeholder content with realistic fixture content.".to_owned()
+        }
+        DesignAction::CheckSizes => {
+            "This request: make the screen work at phone, tablet and desktop widths.".to_owned()
+        }
+        DesignAction::NewScreen => {
+            "This request: write a new screen as a new .html file in the specification.".to_owned()
+        }
+    };
+    format!("{GUIDE}\n\n{instruction}")
+}

@@ -48,6 +48,7 @@ const readyState: ComposerState = {
   attachments_unavailable: null,
   image_input: "Supported",
   compact_command: "CompactsNow",
+  send_without_text: false,
 };
 
 /** The core's answer while the discussion's own turn `r1` runs. */

@@ -2,12 +2,16 @@
 //!
 //! This module owns the core's knowledge of a design's markup and of the frames that show it. It
 //! reads design bytes that other modules verified (`files`, `reader`) and depends on them, on
-//! `anchors` for line numbers and on `design_protocol` for frame messages; element anchors and
-//! direct edits build on it, never the other way round.
+//! `anchors` for line numbers and element anchors and on `design_protocol` for frame messages;
+//! `agent` reads its request context and guide, never the other way round.
 //!
 //! - [`source_map`]: byte-exact element places in the source and the served copy (ADR-001).
 //! - [`views`]: registered views and the files the design protocol serves them (ADR-005).
+//! - [`requests`]: design drafts and sent design requests (ADR-003).
+//! - [`request_context`] and [`guide`]: what an agent turn receives about a design request.
 
+pub(crate) mod guide;
+pub(crate) mod request_context;
 pub(crate) mod requests;
 // The views use the tokenizer and the served copy; the element accessors serve element anchors,
 // direct edits and the rendered review (SPEC-024 T2.1, T3.2, T5.1).

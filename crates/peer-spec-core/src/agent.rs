@@ -41,7 +41,7 @@ mod sign_in;
 pub mod skills;
 pub(crate) mod steering;
 mod stop;
-mod submission;
+pub(crate) mod submission;
 mod types;
 mod usage;
 mod work_steps;
@@ -56,7 +56,9 @@ pub(crate) use choice::offered_effort;
 pub use choice::{AgentChoice, AgentIntegrations};
 pub(crate) use compaction::DIRECTORY as COMPACTIONS_DIRECTORY;
 pub use compaction::{CompactCommand, CompactUnavailableReason, CompactionOutcome};
-pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
+pub use composer::{
+    ComposerSelection, ComposerState, DesignComposerRequest, EditingAction, SendUnavailableReason,
+};
 pub use cost::{ContextCost, CostTotal, ProviderCost};
 pub use follow_ups::{
     FollowUp, FollowUpAsked, FollowUpDelivery, FollowUpHoldReason, FollowUpList, FollowUpMode,
