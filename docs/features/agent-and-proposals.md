@@ -323,6 +323,14 @@ Earlier images are never sent again. A fresh context (another provider or model,
 
 Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- capture::attachments providers::base64 providers::acp::tests providers::claude::tests::images_are composer::tests::the_composer_reports submission_tests::a_message_of_only codex::thread::input_tests`.
 
+## Design requests reach the agent
+
+A request from the selection dialog or the tray goes to your agent as an ordinary message plus two context entries (SPEC-024). **The design request** (untrusted, `peerspec_design_request`) holds the action (Polish for an empty field, else Describe), the viewport the design was shown at and each place: its number, the element's start tag as a source range with lines in the file, what the page showed there (box in CSS pixels, computed styles, accessible role and name) and the words you wrote for it, and the requests the design's frame blocked. The agent reads the file at the revision named, changes it in its workspace and the change arrives as an ordinary proposal. **The design guide** (application context, `peerspec_design_guide`) tells it how designs are built here: one self-contained `.html` file, colours and spacing as custom properties, states from the address's fragment, no API calls, only the allowed hosts. Both are sent on a context's first design turn and again only when they change; an ordinary turn receives neither.
+
+**Design a screen…** sends no request, because nothing is selected: the turn carries the guide with the instruction to write the described screen as one new `.html` file in a `designs/` folder, and your message. The new file arrives as an added file of the proposal.
+
+Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests agent::capture`; `node scripts/e2e/run.mjs design-request design-create`.
+
 ## Structured context
 
 The user input contains the rendered template and selected comment once. Required action rules, unseen discussion background and inline source evidence use Codex's separate `additionalContext` field; proposal captures remain the exact reviewed base. The installed provider must advertise this context contract before a turn starts. Permissions and runtime paths remain structured settings; only a reconciliation turn sends an output schema. This uses an experimental Codex protocol field; unsupported providers fail visibly instead of silently dropping grounding.
