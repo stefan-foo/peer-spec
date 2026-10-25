@@ -47,3 +47,7 @@ Focused check: `node scripts/e2e/run.mjs design-view`.
 The app shows a transformed copy of the design: each start tag gains a `data-ps-at` attribute with its byte offset in your file, a small script that reports clicks to the app is added to `<head>`, and thin overlay scrollbars are drawn in the frame. A design script that serialises the page's DOM sees these attributes, and a design built entirely by script has no offsets for the elements it creates. The file on disk is never changed.
 
 Focused check: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::`.
+
+## Storage
+
+Design requests are stored in schema 41; a build older than that cannot open the upgraded store.
