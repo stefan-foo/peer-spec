@@ -139,8 +139,22 @@ async function openHistoryFromMenu(window) {
   await window.waitForSelector(PANEL);
 }
 
-/** The panel, the bar and the frame lie inside the window and the frame stays clear of the panel. */
+/**
+ * The panel, the bar and the frame lie inside the window and the frame stays clear of the panel, once
+ * the layout settles after a change of the window's size.
+ */
 async function assertLayout(window, where) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await checkLayout(window, where);
+    } catch (error) {
+      if (!(error instanceof StepFailure) || attempt === 10) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
+}
+
+async function checkLayout(window, where) {
   const found = await window.evaluate(`(() => {
     const rect = (selector) => { const r = document.querySelector(selector)?.getBoundingClientRect(); return r === undefined ? null : { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
     const root = document.documentElement;
@@ -152,6 +166,7 @@ async function assertLayout(window, where) {
       view: { width: root.clientWidth, height: root.clientHeight },
       horizontal: root.scrollWidth - root.clientWidth,
       bodyOverflow: body === null ? 0 : body.scrollWidth - body.clientWidth,
+      docked: document.querySelector(".design-stage")?.dataset.sidePanel === "docked",
     };
   })()`);
   check(found.panel !== null && found.stage !== null && found.box !== null, `${where}: the panel, the stage or the frame is missing.`);
@@ -161,9 +176,10 @@ async function assertLayout(window, where) {
     `${where}: the panel leaves the stage ${JSON.stringify(found)}.`,
   );
   check(found.box.right - found.box.left >= 150, `${where}: the design is squeezed out ${JSON.stringify(found)}.`);
-  // In a stage too narrow for the design, the panel and the floating Discussions panel, the design keeps 220 px and the panel lies over it.
-  if (found.box.right - found.box.left > 230) {
-    check(found.box.right <= found.panel.left + 1, `${where}: the design lies under the panel ${JSON.stringify(found)}.`);
+  // Docked, the design keeps clear of the panel; in a stage too narrow for the design, the panel and the floating
+  // Discussions panel, the panel lies over the design instead of squeezing it (T3.3's shared side panel slot).
+  if (found.docked) {
+    check(found.box.right <= found.panel.left + 1, `${where}: the design lies under the docked panel ${JSON.stringify(found)}.`);
   }
 }
 

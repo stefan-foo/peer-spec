@@ -115,13 +115,14 @@ async function foldProbe(window) {
 }
 
 /**
- * The design bar's end (D66): the size control, then full screen, then the blocked-requests shield
- * last, with nothing before them (the tools come in later increments).
+ * The design bar (D66): the tools Select, Tweaks, Undo and Redo (T3.3) at its start; at its end the
+ * size control, then full screen, then the blocked-requests shield last.
  */
 async function assertBarOrder(window, where) {
   const order = await window.evaluate(`(() => {
     const bar = document.querySelector(${JSON.stringify(DESIGN_BAR)});
-    return [...bar.querySelectorAll(":scope > *:not(.design-bar-end), :scope > .design-bar-end > *")].filter((element) => element.checkVisibility()).map((element) => ({
+    const controls = [...bar.querySelectorAll(":scope > *:not(.design-bar-end), :scope > .design-bar-end > *")].map((element) => (element.matches(".design-bar-anchor") ? element.firstElementChild : element));
+    return controls.filter((element) => element.checkVisibility()).map((element) => ({
       label: element.getAttribute("aria-label") ?? element.textContent.trim(),
       text: element.textContent.trim(),
       left: element.getBoundingClientRect().left,
@@ -132,11 +133,15 @@ async function assertBarOrder(window, where) {
   const barRight = await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_BAR)}).getBoundingClientRect().right`);
   const labels = order.map((entry) => entry.label);
   check(
-    order.length === 4 && labels[0] === "Select" && /×|Fit width/.test(order[1].text) && labels[2] === "Full screen" && /requests? blocked$/.test(labels[3]),
-    `${where}: the design bar holds ${JSON.stringify(labels)}; expected Select, size, Full screen, blocked requests.`,
+    order.length === 7 &&
+      JSON.stringify(labels.slice(0, 4)) === JSON.stringify(["Select", "Tweaks", "Undo", "Redo"]) &&
+      /×|Fit width/.test(order[4].text) &&
+      labels[5] === "Full screen" &&
+      /requests? blocked$/.test(labels[6]),
+    `${where}: the design bar holds ${JSON.stringify(labels)}; expected Select, Tweaks, Undo, Redo, size, Full screen, blocked requests.`,
   );
-  check(order[0].left < order[1].left && order[1].left < order[2].left && order[2].left < order[3].left, `${where}: the bar's controls are out of order.`);
-  check(barRight - order[3].right <= 20 && order[3].icon, `${where}: the shield is not at the end of the bar with its icon.`);
+  check(order.every((entry, index) => index === 0 || order[index - 1].left < entry.left), `${where}: the bar's controls are out of order.`);
+  check(barRight - order[6].right <= 20 && order[6].icon, `${where}: the shield is not at the end of the bar with its icon.`);
 }
 
 /** The page has no horizontal scroll anywhere that matters. */
