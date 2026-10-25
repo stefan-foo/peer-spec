@@ -1774,6 +1774,34 @@ export type DesignPick = {
 	double: boolean,
 };
 
+/**
+ *  One screen of a request as the interface shows it when the person sends: the design frame's
+ *  rectangle in the main window, in CSS pixels, with the places' overlay above it, and the scale
+ *  the frame is drawn at (a fixed size scaled down to the room it has). The rectangle is the part
+ *  of the frame that is visible.
+ */
+export type DesignPictureClip = {
+	/**  The screen, as the request's places name it (relative to their specification's folder). */
+	screen_path: string,
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
+	/**  The frame's drawn size divided by the design's CSS size; 1 when it is not scaled. */
+	frame_scale: number | null,
+};
+
+/**  Whether a design picture was taken. */
+export type DesignPictureContent = 
+/**  The message attachment (its `id`) that holds the picture. */
+({ Attached: {
+	attachment_id: string,
+} }) & { Missing?: never } | 
+/**  The capture failed; `reason` says why (REQ-183.4). */
+({ Missing: {
+	reason: string,
+} }) & { Attached?: never };
+
 /**  One numbered place of a design draft or request. */
 export type DesignPlace = {
 	/**  1 to 24, in the order the places were kept. */
@@ -3248,6 +3276,11 @@ export type Message = {
 	suggested_replies: string[],
 	/**  The files posted with the message, in order; every version of the message has them. */
 	attachments: Attachment[],
+	/**
+	 *  For a design request's message, the screen of each picture and the attachment that holds
+	 *  it, or why it is missing (SPEC-024 REQ-183); empty for every other message.
+	 */
+	design_pictures: MessageDesignPicture[],
 };
 
 /**  The agent a message was sent to: its owner and what it was asked to do. */
@@ -3268,6 +3301,20 @@ export type MessageAgentRequest = {
 	 *  own line) or a request the owner wrote to their own agent.
 	 */
 	card: AgentRequestCard | null,
+};
+
+/**
+ *  One picture of a design message as its transcript shows it (design §8 "Reading", REQ-183.3,
+ *  REQ-183.4): the screen it is of and either the message attachment that holds it or why it is
+ *  missing. Read from `design_pictures` with the message, in picture order.
+ */
+export type MessageDesignPicture = {
+	/**  The screen, relative to its specification's folder, as the request's places name it. */
+	screen_path: string,
+	/**  The variant shown (1–3) for a Variations request; `None` otherwise. */
+	variant: number | null,
+	role: PictureRole,
+	content: DesignPictureContent,
 };
 
 /**
@@ -3567,6 +3614,16 @@ export type PersonTyping = {
 	/**  The discussion's identity in wire form, as in [`PersonActivity::discussion`]. */
 	discussion: string,
 };
+
+/**
+ *  Why a design message carries a picture (`design_pictures.role`); also what the transcript
+ *  reads with each picture (`requests::MessageDesignPicture`).
+ */
+export type PictureRole = 
+/**  Taken when the person sent the request: the screen as they saw it. */
+"Request" | 
+/**  Taken by the look-again pass of the agent's copy after its change (REQ-185). */
+"LookAgain";
 
 /**  The box of one place the host set (`setPlaces`), by its offset. */
 export type PlaceBounds = {

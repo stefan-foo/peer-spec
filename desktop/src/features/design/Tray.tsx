@@ -4,6 +4,7 @@ import { Button, Icon, IconButton, InlineNotice, MenuButton, ModalDialog } from 
 import type { ComposerRecipient, DesignDraft, DesignPlace, SubmitReceipt } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { KeptPlacesSend } from "./KeptPlacesSend";
+import type { PictureSending } from "./designPictures";
 import type { DesignDraftControls } from "./useDesignDraft";
 
 /** How long after the last keystroke the note is saved, in milliseconds. */
@@ -52,6 +53,7 @@ export function Tray({
   viewId,
   notShown,
   onPosted,
+  pictures,
 }: {
   draft: DesignDraft;
   controls: DesignDraftControls;
@@ -60,6 +62,8 @@ export function Tray({
   /** Places the design does not draw at the size shown (REQ-179.3). */
   notShown: number;
   onPosted: (receipt: SubmitReceipt) => void;
+  /** Takes the request's pictures as it is sent (REQ-183). */
+  pictures: PictureSending;
 }) {
   const [note, setNote] = useState(draft.body);
   const [sending, setSending] = useState(false);
@@ -101,7 +105,7 @@ export function Tray({
     try {
       await controls.setNote(note);
       const head = await controls.ensure({ preferences: draft.preferences, visibility: draft.visibility });
-      const outcome = await sender.send(head, viewId);
+      const outcome = await sender.send(head, viewId, pictures);
       if (outcome.kind === "committed") {
         onPosted(outcome.receipt);
       } else if (outcome.kind === "refused") {

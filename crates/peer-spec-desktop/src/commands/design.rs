@@ -4,7 +4,8 @@
 //! the calling window; no command takes a window identity from the interface.
 //!
 //! Design drafts and requests (design §8): the tray's durable draft, the selection dialog's
-//! composer, the send and the places a posted request shows. The core owns every rule.
+//! composer, the send with its pictures (`design_capture`, §11) and the places a posted request
+//! shows. The core owns every rule.
 //!
 //! Direct edits (design §25): a design's tokens, and one edit written as the person's own change.
 
@@ -15,12 +16,13 @@ use peer_spec_core::discussions::{DiscussionAnchor, ElementReattachmentRequest};
 use peer_spec_core::{
     CustomProperty, DesignDraft, DesignDraftInput, DesignEdit, DesignPlaceTarget,
     DesignSubmitRequest, DesignView, DesignViewAccounting, DesignViewRequest, Lane,
-    OwnChangeReceipt, ShownDesignRequest, WorkbenchFailure,
+    MAXIMUM_PICTURES, OwnChangeReceipt, ShownDesignRequest, WorkbenchError, WorkbenchFailure,
 };
 use tauri::State;
 
 use super::{submit, workbench};
 use crate::content::DESIGN_SCHEME;
+use crate::design_capture::{DesignCapture, DesignPictureClip};
 use crate::state::LaunchedWorkbench;
 
 /// Registers a view of a design for the calling window's frames and returns the URL to load.
@@ -188,19 +190,47 @@ pub async fn design_composer_state(
     .await
 }
 
-/// Sends a design request from the calling window: one discussion, its first message and the
-/// recipient's action in one transaction. Its `view_ids` name views of this window. Idempotent by
-/// `submission_id` and digest, like `submit_and_act`. Pictures join in a later increment.
+/// Sends a design request from the calling window: captures each screen of `clips` from the
+/// window (design §11, REQ-183), then posts one discussion, its first message with the pictures
+/// and the recipient's action in one transaction. Its `view_ids` name views of this window. A
+/// screen that cannot be captured is sent without its picture and with the reason (REQ-183.4).
+/// Idempotent by `submission_id` and digest, like `submit_and_act`; a replay drops its pictures.
+/// Errors: `limit` for more clips than a request has pictures, and every refusal of the core's
+/// `submit_design_request`.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn submit_design_request(
+pub async fn send_design_request(
     launched: State<'_, LaunchedWorkbench>,
+    capture: State<'_, DesignCapture>,
     window: tauri::Window,
+    webview: tauri::Webview,
     request: DesignSubmitRequest,
+    clips: Vec<DesignPictureClip>,
 ) -> Result<SubmitReceipt, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
+    if clips.len() > MAXIMUM_PICTURES {
+        return Err(super::failure(WorkbenchError::Limit(format!(
+            "A request has pictures of at most {MAXIMUM_PICTURES} screens."
+        ))));
+    }
+    let device_scale = window.scale_factor().map_err(|error| {
+        super::failure(WorkbenchError::Unavailable(format!(
+            "The window's scale could not be read: {error}"
+        )))
+    })?;
+    let capture = capture.inner().clone();
+    // The engine answers on the main thread, so the capture waits on a blocking thread.
+    let pictures = tauri::async_runtime::spawn_blocking(move || {
+        capture.capture_design_request(&webview, device_scale, clips)
+    })
+    .await
+    .map_err(|error| {
+        super::failure(WorkbenchError::Unavailable(format!(
+            "The pictures could not be taken: {error}"
+        )))
+    })?;
     let window = window.label().to_owned();
     submit(Lane::Mutation, move |_| {
-        workbench.submit_design_request(&window, request, Vec::new())
+        workbench.submit_design_request(&window, request, pictures)
     })
     .await
 }

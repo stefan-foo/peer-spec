@@ -327,21 +327,24 @@ export function singleImageSize(width: number, height: number): { width: number;
 
 /**
  * One image tile, which the renderer makes a button naming the picture's digest to the host when the person opens
- * it. `rest` is the number the overlay shows on the last tile of a message with more images than tiles.
+ * it. `rest` is the number the overlay shows on the last tile of a message with more images than tiles. A design
+ * picture is named by its screen (`screen`, REQ-183.3) instead of its file name.
  */
 function imageMarkup(
   attachment: Attachment,
   single: { width: number; height: number } | null,
   rest: number | null,
+  screen: string | undefined,
 ): string {
-  const name = escapeText(attachment.name);
+  const name = escapeText(screen === undefined ? attachment.name : `picture of ${screen}`);
+  const title = screen === undefined ? name : escapeText(`Picture of ${screen}`);
   const size =
     single === null ? "" : ` data-ps-attachment-size="${String(single.width)}x${String(single.height)}"`;
   const label = rest === null ? `Preview ${name}` : `Preview ${String(rest)} images, starting with ${name}`;
   const overlay =
     rest === null ? "" : `<span class="attachment-overflow" aria-hidden="true">+${String(rest)}</span>`;
   return (
-    `<span class="attachment-image" aria-label="${label}" title="${name}">` +
+    `<span class="attachment-image" aria-label="${label}" title="${title}">` +
     `<img data-ps-attachment="${attachment.digest}"${size} alt="">${overlay}</span>`
   );
 }
@@ -361,8 +364,12 @@ function fileChipMarkup(attachment: Attachment, extra: boolean): string {
  * as one picture or a grid of at most {@link shownImageTiles} tiles, whose last tile carries "+N" when there are more;
  * then the other files as chips, more than {@link shownFileChips} of them behind a "+N files" disclosure that opens
  * in place. An image without a recorded size is a tile whatever the count. Empty when there are no attachments.
+ * `screens` names the screen of each design picture by attachment id.
  */
-export function attachmentsMarkup(attachments: ReadonlyArray<Attachment>): string {
+export function attachmentsMarkup(
+  attachments: ReadonlyArray<Attachment>,
+  screens: ReadonlyMap<string, string> = new Map(),
+): string {
   if (attachments.length === 0) return "";
   const images = attachments.filter(isImageAttachment);
   const files = attachments.filter((attachment) => !isImageAttachment(attachment));
@@ -375,7 +382,7 @@ export function attachmentsMarkup(attachments: ReadonlyArray<Attachment>): strin
       images.length > shownImageTiles && index === shownImageTiles - 1
         ? images.length - shownImageTiles + 1
         : null;
-    return imageMarkup(attachment, loneSize, rest);
+    return imageMarkup(attachment, loneSize, rest, screens.get(attachment.id));
   });
   const imageBlock =
     tiles.length === 0
@@ -392,6 +399,29 @@ export function attachmentsMarkup(attachments: ReadonlyArray<Attachment>): strin
           : "") +
         `${chips.slice(shownFileChips).join("")}</div>`;
   return `<div class="discussion-attachments">${imageBlock}${fileBlock}</div>`;
+}
+
+/** The screen each design picture of `message` shows, by the id of the attachment that holds it (REQ-183.3). */
+function pictureScreens(message: Message): Map<string, string> {
+  const screens = new Map<string, string>();
+  for (const picture of message.design_pictures) {
+    if ("Attached" in picture.content)
+      screens.set(picture.content.Attached.attachment_id, picture.screen_path);
+  }
+  return screens;
+}
+
+/** "No picture of ‹screen›: ‹reason›" for each picture of a design message that could not be taken (REQ-183.4). */
+function missingPicturesMarkup(message: Message): string {
+  return message.design_pictures
+    .map((picture) =>
+      "Missing" in picture.content
+        ? `<p class="discussion-addressed discussion-picture-missing">${escapeText(
+            `No picture of ${picture.screen_path}: ${picture.content.Missing.reason}`,
+          )}</p>`
+        : "",
+    )
+    .join("");
 }
 
 /** The work of an answer whose run is not known: nothing to show. */
@@ -474,7 +504,7 @@ function messageMarkup(
   const body = `<div class="discussion-message-body">${agent ? staticWorkMarkup(message.id, agentWork) : ""}${message.html}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed under their name; people's messages are bubbles with the avatar beside.
-  return `${open}${avatar}${attachmentsMarkup(message.attachments)}<div class="discussion-bubble">${header}${body}${status}</div>${actions}</article>`;
+  return `${open}${avatar}${attachmentsMarkup(message.attachments, pictureScreens(message))}<div class="discussion-bubble">${header}${body}${missingPicturesMarkup(message)}${status}</div>${actions}</article>`;
 }
 
 /**

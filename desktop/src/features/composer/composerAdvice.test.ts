@@ -117,6 +117,7 @@ const comment: Message = {
   suggested_replies: [],
   recorded_at: "2026-10-06T10:00:00Z",
   attachments: [],
+  design_pictures: [],
 };
 
 const anna = { kind: "person_agent", person_id: "anna" } as const;

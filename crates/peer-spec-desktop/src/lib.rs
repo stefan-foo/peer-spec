@@ -25,6 +25,7 @@ mod bindings;
 #[macro_use]
 mod commands;
 mod content;
+mod design_capture;
 mod exit_deadline;
 mod external_launch;
 mod instance;
@@ -121,6 +122,7 @@ pub fn run() {
         .manage(launched)
         .manage(exit_deadline::ExitDeadline::default())
         .manage(commands::changes::ChangeFeeds::default())
+        .manage(design_capture::DesignCapture::default())
         .invoke_handler(commands::with_end_to_end_command_log(
             application_commands!(command_handler),
         ))
