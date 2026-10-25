@@ -1,11 +1,12 @@
 import type { DesignDraft } from "../../generated/bindings";
 import { submissionReceipt } from "../../ipc/composer";
-import { submitDesignRequest } from "../../ipc/design";
+import { sendDesignRequest } from "../../ipc/design";
 import { submissionDigest } from "../composer/submissionDigest";
 import { type SubmissionOutcome, submitOnce } from "../composer/submitFlow";
+import type { PictureSending } from "./designPictures";
 
 /**
- * The send of a design draft's kept places from the tray (design §14): one `submit_design_request`
+ * The send of a design draft's kept places from the tray (design §14): one `send_design_request`
  * per draft revision, under an identity that is kept while the outcome is unknown so a second click
  * replays the first send instead of posting twice. The core sends an empty Describe as Polish (D32).
  * The identity is retired once the core recorded the request or refused it.
@@ -13,8 +14,11 @@ import { type SubmissionOutcome, submitOnce } from "../composer/submitFlow";
 export class KeptPlacesSend {
   private identity: { id: string; revision: number; digest: string } | null = null;
 
-  /** Sends `head` with the registered view `viewId`, whose blocked requests and loaded files go with it. */
-  async send(head: DesignDraft, viewId: string): Promise<SubmissionOutcome> {
+  /**
+   * Sends `head` with the registered view `viewId`, whose blocked requests and loaded files go with it, and the
+   * pictures `pictures` takes.
+   */
+  async send(head: DesignDraft, viewId: string, pictures: PictureSending): Promise<SubmissionOutcome> {
     if (this.identity?.revision !== head.revision) {
       this.identity = {
         id: crypto.randomUUID(),
@@ -27,7 +31,9 @@ export class KeptPlacesSend {
       {
         submissionReceipt,
         submitAndAct: (request) =>
-          submitDesignRequest({
+          pictures((clips) =>
+            sendDesignRequest(
+              {
             draft_id: request.draft_id,
             draft_revision: request.draft_revision,
             discussion_draft: null,
@@ -41,7 +47,10 @@ export class KeptPlacesSend {
             answer_only: false,
             choice: null,
             refinement_id: null,
-          }),
+              },
+              clips,
+            ),
+          ),
       },
       {
         draft_id: head.id,

@@ -208,6 +208,17 @@ impl Fixture {
         .unwrap()
     }
 
+    /// The design pictures of the posted message of `receipt` as the transcript reads them.
+    fn message_pictures(&self, receipt: &SubmitReceipt) -> Vec<MessageDesignPicture> {
+        self.app
+            .list_messages(&receipt.conversation_id, 0)
+            .unwrap()
+            .into_iter()
+            .find(|message| message.id == receipt.message_id)
+            .unwrap()
+            .design_pictures
+    }
+
     /// The `design_pictures` rows of `message_id`: ordinal, screen, attachment ordinal, reason.
     fn pictures(&self, message_id: &str) -> Vec<(i64, String, Option<i64>, Option<String>)> {
         let state = self.app.writer().unwrap();
@@ -1122,6 +1133,18 @@ fn a_picture_is_attached_after_the_dialogs_attachments_with_its_screen() {
         fixture.pictures(&receipt.message_id),
         [(1, DESIGN.to_owned(), Some(1), None)]
     );
+    // The transcript reads the picture's screen and attachment with the message (REQ-183.3).
+    assert_eq!(
+        fixture.message_pictures(&receipt),
+        [MessageDesignPicture {
+            screen_path: DESIGN.to_owned(),
+            variant: None,
+            role: crate::design::request_context::PictureRole::Request,
+            content: DesignPictureContent::Attached {
+                attachment_id: shot.id.clone()
+            },
+        }]
+    );
 }
 
 /// SPEC-024 T4.2: a picture is a PNG or JPEG of one of the request's screens; anything else
@@ -1271,6 +1294,17 @@ fn a_failed_capture_is_recorded_with_its_reason() {
             None,
             Some("The window was minimised.".to_owned())
         )]
+    );
+    assert_eq!(
+        fixture.message_pictures(&receipt),
+        [MessageDesignPicture {
+            screen_path: DESIGN.to_owned(),
+            variant: None,
+            role: crate::design::request_context::PictureRole::Request,
+            content: DesignPictureContent::Missing {
+                reason: "The window was minimised.".to_owned()
+            },
+        }]
     );
     let saved = fixture.save(vec![fixture.element("<p", "hero")], "");
     let error = fixture

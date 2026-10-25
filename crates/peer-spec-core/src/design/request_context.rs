@@ -61,9 +61,11 @@ pub(crate) struct PictureContext {
     pub role: PictureRole,
 }
 
-/// Why a design message carries a picture (`design_pictures.role`).
+/// Why a design message carries a picture (`design_pictures.role`); also what the transcript
+/// reads with each picture (`requests::MessageDesignPicture`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum PictureRole {
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum PictureRole {
     /// Taken when the person sent the request: the screen as they saw it.
     Request,
     /// Taken by the look-again pass of the agent's copy after its change (REQ-185).

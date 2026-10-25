@@ -72,6 +72,7 @@ const comment = {
   suggested_replies: [],
   recorded_at: "2026-10-06T10:00:00Z",
   attachments: [],
+  design_pictures: [],
 } satisfies Message;
 
 const admittedRun = { run_id: "ignored", status: "Preparing" } as AgentRun;

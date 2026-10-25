@@ -472,6 +472,9 @@ pub struct Message {
     pub suggested_replies: Vec<String>,
     /// The files posted with the message, in order; every version of the message has them.
     pub attachments: Vec<crate::attachments::Attachment>,
+    /// For a design request's message, the screen of each picture and the attachment that holds
+    /// it, or why it is missing (SPEC-024 REQ-183); empty for every other message.
+    pub design_pictures: Vec<crate::design::requests::MessageDesignPicture>,
 }
 
 impl Message {
@@ -1567,8 +1570,9 @@ fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
 }
 /// The columns [`message_row`] maps, over `messages m`, one of its versions `v`, that version's
 /// person `p` and the owner `a` of the agent the message addressed ([`PERSON_JOIN`]).
-/// The last column is the message's attachments as a JSON array ([`crate::attachments::from_json`]),
-/// NULL for a message without any.
+/// The last two columns are the message's attachments as a JSON array
+/// ([`crate::attachments::from_json`]) and its design pictures as one
+/// ([`crate::design::requests::message_pictures_from_json`]), each NULL for a message without any.
 pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,p.pin,m.sync,m.addressed_action,a.id,a.label,a.is_self,a.pin,o.outcome,op.id,op.label,op.is_self,op.pin,m.replies_to,
      EXISTS(SELECT 1 FROM messages answer WHERE answer.replies_to=m.id),
      CASE WHEN p.is_self AND v.actor<>'local-human'
@@ -1578,6 +1582,13 @@ pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.ver
              'bytes',f.bytes,'width',f.width,'height',f.height,'digest',f.digest))
          FROM (SELECT t.* FROM message_attachments l JOIN attachments t ON t.id=l.attachment_id
                WHERE l.message_id=m.id ORDER BY l.ordinal) f
+         HAVING count(*)>0),
+     (SELECT json_group_array(json_object('screen_path',d.screen_path,'variant',d.variant,'role',d.role,
+             'attachment_id',d.attachment_id,'no_picture_reason',d.no_picture_reason))
+         FROM (SELECT g.screen_path,g.variant,g.role,g.no_picture_reason,l.attachment_id
+               FROM design_pictures g LEFT JOIN message_attachments l
+                 ON l.message_id=g.message_id AND l.ordinal=g.attachment_ordinal
+               WHERE g.message_id=m.id ORDER BY g.ordinal) d
          HAVING count(*)>0)";
 /// Joins the person of message version `v` as `p`, the addressed agent's owner as `a` and the
 /// owner's outcome `o` with its owner `op`.
@@ -1647,6 +1658,18 @@ fn message_row(
                 .map_err(|error| {
                     rusqlite::Error::FromSqlConversionFailure(
                         25,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?
+                .unwrap_or_default(),
+            design_pictures: r
+                .get::<_, Option<String>>(26)?
+                .map(|listed| crate::design::requests::message_pictures_from_json(&listed))
+                .transpose()
+                .map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        26,
                         rusqlite::types::Type::Text,
                         Box::new(error),
                     )

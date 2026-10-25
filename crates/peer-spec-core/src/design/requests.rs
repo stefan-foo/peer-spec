@@ -743,6 +743,68 @@ fn attach_pictures(
     crate::attachments::append(transaction, holder, &attachments)
 }
 
+/// One picture of a design message as its transcript shows it (design §8 "Reading", REQ-183.3,
+/// REQ-183.4): the screen it is of and either the message attachment that holds it or why it is
+/// missing. Read from `design_pictures` with the message, in picture order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct MessageDesignPicture {
+    /// The screen, relative to its specification's folder, as the request's places name it.
+    pub screen_path: String,
+    /// The variant shown (1–3) for a Variations request; `None` otherwise.
+    pub variant: Option<u8>,
+    pub role: super::request_context::PictureRole,
+    pub content: DesignPictureContent,
+}
+
+/// Whether a design picture was taken.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum DesignPictureContent {
+    /// The message attachment (its `id`) that holds the picture.
+    Attached { attachment_id: String },
+    /// The capture failed; `reason` says why (REQ-183.4).
+    Missing { reason: String },
+}
+
+/// One `design_pictures` row as the message read builds it in SQL (`conversations::MESSAGE_COLUMNS`).
+#[derive(Deserialize)]
+struct PictureColumns {
+    screen_path: String,
+    variant: Option<u8>,
+    role: super::request_context::PictureRole,
+    attachment_id: Option<String>,
+    no_picture_reason: Option<String>,
+}
+
+/// Decodes the JSON array of a message's design pictures that message reads build in SQL. A row
+/// with neither an attachment nor a reason cannot be stored (`design_pictures`' check), so it is a
+/// damaged store and refused as invalid data.
+pub(crate) fn message_pictures_from_json(
+    listed: &str,
+) -> Result<Vec<MessageDesignPicture>, serde_json::Error> {
+    serde_json::from_str::<Vec<PictureColumns>>(listed)?
+        .into_iter()
+        .map(|row| {
+            let content = match (row.attachment_id, row.no_picture_reason) {
+                (Some(attachment_id), None) => DesignPictureContent::Attached { attachment_id },
+                (None, Some(reason)) => DesignPictureContent::Missing { reason },
+                _ => {
+                    return Err(serde::de::Error::custom(
+                        "a design picture has both or neither an attachment and a reason",
+                    ));
+                }
+            };
+            Ok(MessageDesignPicture {
+                screen_path: row.screen_path,
+                variant: row.variant,
+                role: row.role,
+                content,
+            })
+        })
+        .collect()
+}
+
 /// What a discussion list row says of a design request's discussion (REQ-181.6): it is listed at
 /// place 1's element with "‹n› places", or as "Whole design" when place 1 has no element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

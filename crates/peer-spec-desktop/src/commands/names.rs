@@ -85,7 +85,7 @@ macro_rules! application_commands {
             design::clear_design_draft,
             design::start_design_discussion_draft,
             design::design_composer_state,
-            design::submit_design_request,
+            design::send_design_request,
             design::design_request_places,
             design::reattach_discussion_to_element,
             design::apply_design_edit,

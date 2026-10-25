@@ -6,6 +6,7 @@ import type {
   DesignDraftInput,
   DesignEdit,
   DesignMessage,
+  DesignPictureClip,
   DesignPlaceTarget,
   DesignSubmitRequest,
   DesignView,
@@ -196,12 +197,18 @@ export function designComposerState(request: DesignComposerRequest): Promise<Com
 }
 
 /**
- * `submit_design_request`: sends the saved design draft (with the dialog's open selection) as one
- * discussion and acts on it, idempotently by `submission_id` like `submit_and_act`. Save the draft
- * first; `mixed_specifications` means the places belong to two specifications.
+ * `send_design_request`: the host captures each screen of `clips` from the window (the pictures go
+ * to the core in process, never through this call), then sends the saved design draft (with the
+ * dialog's open selection) as one discussion and acts on it, idempotently by `submission_id` like
+ * `submit_and_act`. A screen that could not be captured is sent without its picture and with the
+ * reason. Save the draft first; `mixed_specifications` means the places belong to two
+ * specifications.
  */
-export function submitDesignRequest(request: DesignSubmitRequest): Promise<SubmitReceipt> {
-  return call("submit_design_request", { request });
+export function sendDesignRequest(
+  request: DesignSubmitRequest,
+  clips: DesignPictureClip[],
+): Promise<SubmitReceipt> {
+  return call("send_design_request", { request, clips });
 }
 
 /**
