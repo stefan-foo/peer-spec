@@ -23,6 +23,7 @@ pub use element::{
     ElementPlace, ElementScope, Region, StandIn, StandInReason,
 };
 
+pub(crate) use element::text_excerpt_of;
 pub(crate) use relocation::locate_quote;
 
 /// Maximum bytes retained on either side of an anchored selection.
