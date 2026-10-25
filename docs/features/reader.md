@@ -33,9 +33,9 @@ A file with outstanding suggested changes has a small change dot on its tab, on 
 
 Focused checks from `desktop/`: `npx vitest run src/app/TitleBar.test.ts src/app/openDocuments.test.ts src/app/fileStripModel.test.ts src/app/FileStrip.test.ts src/app/SpecificationSwitcher.test.ts src/app/ViewMenu.test.ts src/app/appCommands.test.ts src/features/reader`. On screen (`node scripts/e2e/run.mjs toolbar reader` after `pwsh scripts/run-desktop.ps1 -BuildOnly`): the title bar and the document tabs at 1200 x 800 and maximized without an ellipsis, the specification switcher, the open document switcher with and without a filter, the open View menu, Home's bare title bar; then edit an open file externally, navigate away and back, close a detached discussion window, and switch appearance with a zoomed diagram.
 
-## Designs: Open in browser
+## Designs
 
-**Open in browser** (in the design's menu) opens the saved design file from disk in your default web browser, the program set for `https` links, so relative files load as they do on disk and only accepted content shows. Only when no browser is set does it use the program set for `.html` files. The core opens only a design (`.html`, `.htm`) of the shown specification. **Outside the app the design runs without the design frame's rules: its scripts run and may call APIs and other sites.** The browser starts outside the application's kill-on-close job on Windows, so quitting Peer Spec does not close it. Focused checks: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib --test references -- browser` and `pwsh scripts/test-core.ps1 -p peer-spec-desktop --lib -- external_launch`.
+Designs (`.html` files) open in the reader view only, with a **Design mode** button in the document bar. See [Designs](design.md) for design mode, sizes, **Open in browser** and the network rules.
 
 ## Suggestions in an out-of-date document
 
