@@ -36,7 +36,7 @@
 //! (guest scope), [`super::source_map`] (the served copy) and `design_protocol` (messages); the
 //! host calls it for every byte the design protocol serves.
 
-use super::source_map::{ProbeScript, SourceMap};
+use super::source_map::{ElementEnd, ProbeScript, SourceElement, SourceMap};
 use crate::collaboration::replica::{self, Authority};
 use crate::design_protocol::{
     self, DesignLink, DesignMessage, FrameMessage, MAXIMUM_BLOCKED_ENTRIES, MAXIMUM_URL_BYTES,
@@ -327,10 +327,81 @@ struct RegisteredView {
     specification_folder: Option<SpecPath>,
     design: SpecPath,
     revision: String,
+    /// The start tags of `revision`, which frame messages name places by (REQ-189.2).
+    places: ViewPlaces,
     scripts: bool,
     blocked: Vec<BlockedRequest>,
     blocked_count: u32,
     loaded_paths: Vec<String>,
+}
+
+/// One start tag of a view's revision: what a checked pick reports about its place.
+#[derive(Debug)]
+struct ViewPlace {
+    offset: u32,
+    /// Lowercase, as the source map records it.
+    tag: Box<str>,
+    text_only: bool,
+}
+
+/// The start tags of a view's revision in source order, kept from registration so a message is
+/// checked without reading or parsing the design again.
+#[derive(Debug)]
+struct ViewPlaces(Vec<ViewPlace>);
+
+impl ViewPlaces {
+    fn of(source_map: &SourceMap<'_>) -> Self {
+        Self(
+            source_map
+                .elements()
+                .iter()
+                .map(|element| ViewPlace {
+                    // The source is at most the text limit, so every offset fits.
+                    offset: u32::try_from(element.offset()).unwrap_or(u32::MAX),
+                    tag: element.tag().into(),
+                    text_only: holds_only_text(element),
+                })
+                .collect(),
+        )
+    }
+
+    /// The start tag at exactly `offset`, or `None` for any other offset (REQ-189.2).
+    fn at(&self, offset: u32) -> Option<&ViewPlace> {
+        self.0
+            .binary_search_by_key(&offset, |place| place.offset)
+            .ok()
+            .map(|index| &self.0[index])
+    }
+}
+
+/// Whether `element` holds only text in the source: it has an end tag and no child elements,
+/// and it is not raw text (`script`, `style`, ...) or escapable raw text (`title`, `textarea`),
+/// whose content is not markup (design §5, §25).
+fn holds_only_text(element: &SourceElement) -> bool {
+    const NOT_TEXT: &[&str] = &[
+        "script",
+        "style",
+        "xmp",
+        "iframe",
+        "noembed",
+        "noframes",
+        "noscript",
+        "textarea",
+        "title",
+        "plaintext",
+    ];
+    matches!(element.end(), ElementEnd::EndTag(_))
+        && element.children().is_empty()
+        && !NOT_TEXT.contains(&element.tag())
+}
+
+/// The refusal of a frame message naming `offset`, which is not a start tag of the view's
+/// revision.
+fn not_a_place(name: &str, offset: u32) -> DesignMessage {
+    DesignMessage::Rejected {
+        name: Some(name.into()),
+        reason: format!("{offset} is not a start tag of the design on screen"),
+    }
 }
 
 impl RegisteredView {
@@ -809,9 +880,10 @@ impl Workbench {
                 "The design changed after it was read. Reload it.".into(),
             ));
         }
-        let declared_viewport_width = SourceMap::parse(&text)
-            .map_err(|error| WorkbenchError::InvalidInput(error.to_string()))?
-            .declared_viewport_width();
+        let source_map = SourceMap::parse(&text)
+            .map_err(|error| WorkbenchError::InvalidInput(error.to_string()))?;
+        let declared_viewport_width = source_map.declared_viewport_width();
+        let places = ViewPlaces::of(&source_map);
         let design = match &placement.specification_folder {
             Some(folder) => folder.join_path(&in_specification),
             None => in_specification,
@@ -828,6 +900,7 @@ impl Workbench {
                 specification_folder: placement.specification_folder,
                 design,
                 revision: revision.clone(),
+                places,
                 scripts: placement.scripts,
                 blocked: Vec::new(),
                 blocked_count: 0,
@@ -858,10 +931,12 @@ impl Workbench {
 
     /// Validates an envelope the frame of view `view_id` posted (REQ-189.1) and resolves it
     /// against the view: a `ready` must name this view, `blocked` entries are added to the view's
-    /// list, a `link` is resolved to a design of the specification or an external page, and keys
-    /// that write are dropped (D50). `tool_active` is the interface's own tool state. The
-    /// interface calls this only for messages whose source is that frame's window and acts only
-    /// on the view state returned. An unknown or ended view is refused with
+    /// list, a `link` is resolved to a design of the specification or an external page, every
+    /// offset a `hover`, `pick` or `boxes` names must be a start tag of the view's revision
+    /// (REQ-189.2; a pick also gets the place's tag and whether it holds only text, and its place
+    /// reason must fit), and keys that write are dropped (D50). `tool_active` is the interface's
+    /// own tool state. The interface calls this only for messages whose source is that frame's
+    /// window and acts only on the view state returned. An unknown or ended view is refused with
     /// [`WorkbenchError::NotFound`].
     pub fn check_design_message(
         &self,
@@ -922,6 +997,32 @@ impl Workbench {
                     meta: key.meta,
                 },
                 FrameMessage::Link { url, kind } => view.resolve_link(view_id, &url, &kind),
+                FrameMessage::Hover { offset, bounds } => match offset {
+                    Some(offset) if view.places.at(offset).is_none() => {
+                        not_a_place("hover", offset)
+                    }
+                    _ => DesignMessage::Hover { offset, bounds },
+                },
+                FrameMessage::Pick(pick) => match view.places.at(pick.offset) {
+                    Some(place) => match pick.checked(&place.tag, place.text_only) {
+                        Ok(pick) => DesignMessage::Pick {
+                            pick: Box::new(pick),
+                        },
+                        Err(reason) => DesignMessage::Rejected {
+                            name: Some("pick".into()),
+                            reason,
+                        },
+                    },
+                    None => not_a_place("pick", pick.offset),
+                },
+                FrameMessage::Clear { shift } => DesignMessage::Clear { shift },
+                FrameMessage::Boxes(places) => match places
+                    .iter()
+                    .find(|place| view.places.at(place.offset).is_none())
+                {
+                    Some(place) => not_a_place("boxes", place.offset),
+                    None => DesignMessage::Boxes { places },
+                },
                 FrameMessage::Dropped { name, reason } => DesignMessage::Dropped { name, reason },
                 FrameMessage::Rejected { name, reason } => DesignMessage::Rejected { name, reason },
             }

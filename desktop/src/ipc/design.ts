@@ -30,6 +30,32 @@ export function designViewAccounting(viewId: string): Promise<DesignViewAccounti
 }
 
 /**
+ * The tool a design frame holds (`setTool`): `none` lets the design take every click and key,
+ * `select` reports `Hover`, `Pick` and `Clear`, `play` is for canvases, and `inert` is for while
+ * this interface's overlay takes the pointer above the frame (Area, the text field over an element).
+ */
+export type DesignTool = "none" | "select" | "play" | "inert";
+
+/**
+ * What this interface posts into a design frame (`hostMessages` in `renderer/design/protocol.json`).
+ * `setPlaces` takes at most 24 offsets, which the frame answers with `Boxes` by their index;
+ * `measure` asks for `Ready` and `Boxes` now.
+ */
+export type DesignFrameCommand =
+  | { name: "setTool"; payload: { tool: DesignTool } }
+  | { name: "setPlaces"; payload: { offsets: number[] } }
+  | { name: "measure"; payload: Record<string, never> }
+  | { name: "revertPreviews"; payload: Record<string, never> };
+
+/**
+ * Posts `command` into the design frame `frame` (its `contentWindow`). The frame's origin is
+ * opaque, so the target origin is `*`; the commands carry only view state and offsets.
+ */
+export function postToDesignFrame(frame: Window, command: DesignFrameCommand): void {
+  frame.postMessage({ peerSpecProtocol: 1, kind: "message", ...command }, "*");
+}
+
+/**
  * `check_design_message`: the core's verdict on an envelope the frame of `viewId` posted. Call it
  * only for messages whose `event.source` is that frame's window; `toolActive` is this interface's
  * own tool state. Act only on the view state it returns.

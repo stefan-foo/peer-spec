@@ -19,7 +19,17 @@
 //! Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl+Y) are dropped here whatever the frame claims, so a design
 //! can never make the app write by sending keys.
 //!
-//! Depends on `serde`, `serde_json` and the renderer protocol's external-link grammar only.
+//! Places (REQ-179, REQ-189.2): `hover`, `pick` and `boxes` name elements by the source offset the
+//! served copy put in `data-ps-at`. This module bounds them; the view checks that every offset is
+//! a start tag of the revision it serves and adds what the source says about the element.
+//!
+//! The host's own messages to the frame (`setTool`, `setPlaces`, `measure`, `revertPreviews`)
+//! are listed in the generated document too, so the probe and the interface share one list; the
+//! host builds them from its own state and the core never parses them.
+//!
+//! Depends on `serde`, `serde_json`, the renderer protocol's external-link grammar and the text
+//! limit of `files` only.
+use crate::files::TEXT_LIMIT;
 use crate::renderer_protocol::{FRAME_VERSION_KEY, checked_external_url};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -44,16 +54,43 @@ pub(crate) const MAXIMUM_KEY_BYTES: u64 = 32;
 pub(crate) const MAXIMUM_GEOMETRY_MAGNITUDE: u64 = 1_000_000;
 /// Longest message name, in UTF-8 bytes.
 const MAXIMUM_NAME_BYTES: u64 = 64;
+/// Most places one request, `setPlaces` and `boxes` carry (design §16).
+pub(crate) const MAXIMUM_PLACES: u64 = 24;
+/// Most steps of a picked element's own path, from the root (design §6).
+const MAXIMUM_PATH_STEPS: u64 = 32;
+/// Longest tag name of a path step, in UTF-8 bytes.
+const MAXIMUM_TAG_BYTES: u64 = 64;
+/// Longest `id` of a path step, in UTF-8 bytes.
+const MAXIMUM_IDENTIFIER_BYTES: u64 = 256;
+/// Longest class list of a path step (classes separated by spaces), in UTF-8 bytes.
+const MAXIMUM_CLASSES_BYTES: u64 = 512;
+/// Longest text excerpt or accessible name, in characters.
+const MAXIMUM_EXCERPT_CHARACTERS: u64 = 200;
+/// Longest accessible role, in UTF-8 bytes.
+const MAXIMUM_ROLE_BYTES: u64 = 32;
+/// Longest computed style value, in UTF-8 bytes (as long as a value a direct edit may write).
+const MAXIMUM_STYLE_VALUE_BYTES: u64 = 200;
 
 /// The path, below a view's prefix, the probe is served at.
 pub(crate) const PROBE_PATH: &str = "__peerspec/probe.js";
 
 const LIMITS: &[(&str, u64)] = &[
     ("maximumBlockedEntries", MAXIMUM_BLOCKED_ENTRIES),
+    ("maximumClassesBytes", MAXIMUM_CLASSES_BYTES),
     ("maximumDirectiveBytes", MAXIMUM_DIRECTIVE_BYTES),
+    ("maximumExcerptCharacters", MAXIMUM_EXCERPT_CHARACTERS),
     ("maximumGeometryMagnitude", MAXIMUM_GEOMETRY_MAGNITUDE),
+    ("maximumIdentifierBytes", MAXIMUM_IDENTIFIER_BYTES),
     ("maximumKeyBytes", MAXIMUM_KEY_BYTES),
     ("maximumNameBytes", MAXIMUM_NAME_BYTES),
+    // A design is at most the text limit, so no start tag lies beyond it.
+    ("maximumOffset", TEXT_LIMIT),
+    ("maximumPathSteps", MAXIMUM_PATH_STEPS),
+    ("maximumPlaceIndex", MAXIMUM_PLACES - 1),
+    ("maximumPlaces", MAXIMUM_PLACES),
+    ("maximumRoleBytes", MAXIMUM_ROLE_BYTES),
+    ("maximumStyleValueBytes", MAXIMUM_STYLE_VALUE_BYTES),
+    ("maximumTagBytes", MAXIMUM_TAG_BYTES),
     ("maximumUrlBytes", MAXIMUM_URL_BYTES),
     ("viewIDLength", VIEW_ID_LENGTH as u64),
 ];
@@ -74,8 +111,18 @@ pub(crate) const BLOCKED_KINDS: &[&str] = &[
 /// What a clicked link points at, as the probe sees it: a fragment of this design, a path on the
 /// design origin, or anything else.
 pub(crate) const LINK_KINDS: &[&str] = &["fragment", "design", "other"];
-/// Keys forwarded only while a tool is active (design §6).
-pub(crate) const TOOL_KEYS: &[&str] = &["v", "r", "d", "h", "p", "[", "]", "Enter"];
+/// Keys forwarded only while a tool is active and no text is being edited in the design
+/// (design §6; `d` and `h` went with Sketch and Hand, D58).
+pub(crate) const TOOL_KEYS: &[&str] = &["v", "r", "p", "[", "]", "Enter"];
+/// Why a picked element is placed where it is (REQ-179.4): its own start tag, or the nearest
+/// ancestor with one because script made it (or cloned it) or the browser implied it.
+const PLACE_REASONS: &[&str] = &["own", "scriptMade", "browserAdded"];
+/// The elements a browser adds when the markup leaves them out (`browserAdded`).
+const IMPLIED_TAGS: &[&str] = &["html", "head", "body", "tbody"];
+/// The tools the host sets in the frame (design §6; Sketch and Hand are cut, D58). `inert`: the
+/// host's overlay takes the pointer above the frame (Area, or the app's text field over an
+/// element).
+const TOOLS: &[&str] = &["none", "select", "play", "inert"];
 
 /// The JSON type of one payload field.
 #[derive(Clone, Copy)]
@@ -83,19 +130,28 @@ enum Kind {
     String,
     /// A finite number.
     Number,
+    /// A finite whole number.
+    Integer,
     Boolean,
+    /// An object described by the named record.
+    Record(&'static str),
     /// An array of objects described by the named record.
     Records(&'static str),
+    /// An array of whole numbers (host messages only).
+    Integers,
 }
 
 /// One payload field: its type, the limit that bounds it and, for a string, its allowed values.
 struct Field {
     name: &'static str,
     kind: Kind,
-    /// Name of the entry in [`LIMITS`]: the longest string in bytes (exactly this many for
-    /// `viewIDLength`), the largest absolute number, or the most records.
+    /// Name of the entry in [`LIMITS`]: the longest string in bytes (in characters when
+    /// `characters`; exactly this many for `viewIDLength`), the largest absolute number, or the
+    /// most items.
     limit: Option<&'static str>,
+    characters: bool,
     non_negative: bool,
+    nullable: bool,
     one_of: Option<&'static [&'static str]>,
 }
 
@@ -105,7 +161,9 @@ impl Field {
             name,
             kind,
             limit: None,
+            characters: false,
             non_negative: false,
+            nullable: false,
             one_of: None,
         }
     }
@@ -113,20 +171,40 @@ impl Field {
         self.limit = Some(limit);
         self
     }
+    /// A string limit counted in characters (Unicode scalar values) instead of bytes.
+    const fn characters(mut self, limit: &'static str) -> Self {
+        self.limit = Some(limit);
+        self.characters = true;
+        self
+    }
     const fn non_negative(mut self) -> Self {
         self.non_negative = true;
+        self
+    }
+    /// The field may be `null`; it is still required.
+    const fn nullable(mut self) -> Self {
+        self.nullable = true;
         self
     }
     const fn one_of(mut self, values: &'static [&'static str]) -> Self {
         self.one_of = Some(values);
         self
     }
+    /// A source offset: a whole number from 0 to the text limit.
+    const fn offset(name: &'static str) -> Self {
+        Self::new(name, Kind::Integer)
+            .limited("maximumOffset")
+            .non_negative()
+    }
     fn describe(&self) -> Value {
         let mut description = match self.kind {
             Kind::String => json!({ "type": "string" }),
             Kind::Number => json!({ "type": "number" }),
+            Kind::Integer => json!({ "type": "integer" }),
             Kind::Boolean => json!({ "type": "boolean" }),
+            Kind::Record(record) => json!({ "type": "record", "record": record }),
             Kind::Records(record) => json!({ "type": "array", "items": record }),
+            Kind::Integers => json!({ "type": "array", "items": "integer" }),
         };
         let object = description
             .as_object_mut()
@@ -134,8 +212,14 @@ impl Field {
         if let Some(limit) = self.limit {
             object.insert("limit".into(), json!(limit));
         }
+        if self.characters {
+            object.insert("limitIn".into(), json!("characters"));
+        }
         if self.non_negative {
             object.insert("minimum".into(), json!(0));
+        }
+        if self.nullable {
+            object.insert("nullable".into(), json!(true));
         }
         if let Some(values) = self.one_of {
             object.insert("values".into(), json!(values));
@@ -155,16 +239,75 @@ struct Message {
     fields: &'static [Field],
 }
 
-const RECORDS: &[Record] = &[Record {
-    name: "blockedRequest",
-    fields: &[
-        Field::new("kind", Kind::String)
-            .limited("maximumDirectiveBytes")
-            .one_of(BLOCKED_KINDS),
-        Field::new("url", Kind::String).limited("maximumUrlBytes"),
-        Field::new("directive", Kind::String).limited("maximumDirectiveBytes"),
-    ],
-}];
+/// The computed styles a pick carries (D15's list plus D45's properties, without the width and
+/// height D58 took out of the panel; D15 keeps them), named as `CSSStyleDeclaration` properties.
+const COMPUTED_STYLES: &[Field] = &[
+    Field::new("fontFamily", Kind::String).limited("maximumStyleValueBytes"),
+    Field::new("fontSize", Kind::String).limited("maximumStyleValueBytes"),
+    Field::new("fontWeight", Kind::String).limited("maximumStyleValueBytes"),
+    Field::new("lineHeight", Kind::String).limited("maximumStyleValueBytes"),
+    Field::new("color", Kind::String).limited("maximumStyleValueBytes"),
+    Field::new("backgroundColor", Kind::String).limited("maximumStyleValueBytes"),
+    Field::new("display", Kind::String).limited("maximumStyleValueBytes"),
+    Field::new("width", Kind::String).limited("maximumStyleValueBytes"),
+    Field::new("height", Kind::String).limited("maximumStyleValueBytes"),
+    Field::new("margin", Kind::String).limited("maximumStyleValueBytes"),
+    Field::new("padding", Kind::String).limited("maximumStyleValueBytes"),
+    Field::new("gap", Kind::String).limited("maximumStyleValueBytes"),
+    Field::new("borderRadius", Kind::String).limited("maximumStyleValueBytes"),
+];
+
+/// A box in the frame's viewport, in CSS pixels (`getBoundingClientRect`).
+const BOUNDS: &[Field] = &[
+    Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
+    Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
+    Field::new("width", Kind::Number)
+        .limited("maximumGeometryMagnitude")
+        .non_negative(),
+    Field::new("height", Kind::Number)
+        .limited("maximumGeometryMagnitude")
+        .non_negative(),
+];
+
+const RECORDS: &[Record] = &[
+    Record {
+        name: "blockedRequest",
+        fields: &[
+            Field::new("kind", Kind::String)
+                .limited("maximumDirectiveBytes")
+                .one_of(BLOCKED_KINDS),
+            Field::new("url", Kind::String).limited("maximumUrlBytes"),
+            Field::new("directive", Kind::String).limited("maximumDirectiveBytes"),
+        ],
+    },
+    Record {
+        name: "bounds",
+        fields: BOUNDS,
+    },
+    Record {
+        name: "pathStep",
+        fields: &[
+            Field::new("tag", Kind::String).limited("maximumTagBytes"),
+            Field::new("id", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("classes", Kind::String).limited("maximumClassesBytes"),
+        ],
+    },
+    Record {
+        name: "computedStyles",
+        fields: COMPUTED_STYLES,
+    },
+    Record {
+        name: "placeBounds",
+        fields: &[
+            Field::new("place", Kind::Integer)
+                .limited("maximumPlaceIndex")
+                .non_negative(),
+            Field::offset("offset"),
+            Field::new("bounds", Kind::Record("bounds")).nullable(),
+            Field::new("visible", Kind::Boolean),
+        ],
+    },
+];
 
 const MESSAGES: &[Message] = &[
     Message {
@@ -210,6 +353,68 @@ const MESSAGES: &[Message] = &[
                 .one_of(LINK_KINDS),
         ],
     },
+    Message {
+        name: "hover",
+        purpose: "With Select, the element under the pointer changed or moved: the offset of its place (itself or its nearest ancestor with a place of its own) and that place's box, or both null over nothing (the document's background).",
+        fields: &[
+            Field::offset("offset").nullable(),
+            Field::new("bounds", Kind::Record("bounds")).nullable(),
+        ],
+    },
+    Message {
+        name: "pick",
+        purpose: "With Select, a click on an element: the offset of its place and why it is placed there, the clicked element's own path from the root (the last step is the element) and text excerpt, the place's box, the clicked element's computed styles, accessible role and name (computed from markup), and whether Shift was held.",
+        fields: &[
+            Field::offset("offset"),
+            Field::new("reason", Kind::String)
+                .limited("maximumNameBytes")
+                .one_of(PLACE_REASONS),
+            Field::new("path", Kind::Records("pathStep")).limited("maximumPathSteps"),
+            Field::new("text", Kind::String).characters("maximumExcerptCharacters"),
+            Field::new("bounds", Kind::Record("bounds")),
+            Field::new("styles", Kind::Record("computedStyles")),
+            Field::new("role", Kind::String).limited("maximumRoleBytes"),
+            Field::new("name", Kind::String).characters("maximumExcerptCharacters"),
+            Field::new("shift", Kind::Boolean),
+        ],
+    },
+    Message {
+        name: "clear",
+        purpose: "With Select, a click on empty space (the document's background, or an element with no place): the host clears the selection unless Shift was held.",
+        fields: &[Field::new("shift", Kind::Boolean)],
+    },
+    Message {
+        name: "boxes",
+        purpose: "The boxes of the places the host set (setPlaces), by their index in that list, after a resize, scroll or change of the document, or when measured. bounds is null when no element carries the offset; visible is false when it is not drawn (hidden or empty).",
+        fields: &[Field::new("places", Kind::Records("placeBounds")).limited("maximumPlaces")],
+    },
+];
+
+/// What the host posts into a design frame, in the same envelope. The probe acts only on
+/// messages whose source is its parent window.
+const HOST_MESSAGES: &[Message] = &[
+    Message {
+        name: "setTool",
+        purpose: "The tool the design bar holds. With a tool other than none the design's own handlers do not receive the clicks and keys the tool uses; select reports hover, pick and clear.",
+        fields: &[Field::new("tool", Kind::String)
+            .limited("maximumNameBytes")
+            .one_of(TOOLS)],
+    },
+    Message {
+        name: "setPlaces",
+        purpose: "The offsets whose boxes the probe reports in boxes (numbers and outlines are drawn by the host); an empty list stops the reports.",
+        fields: &[Field::new("offsets", Kind::Integers).limited("maximumPlaces")],
+    },
+    Message {
+        name: "measure",
+        purpose: "Report ready and boxes now.",
+        fields: &[],
+    },
+    Message {
+        name: "revertPreviews",
+        purpose: "Remove every previewed style (previews arrive with direct edits).",
+        fields: &[],
+    },
 ];
 
 fn fields_object(fields: &[Field]) -> Value {
@@ -232,15 +437,19 @@ pub fn document() -> String {
         .iter()
         .map(|record| (record.name.to_owned(), fields_object(record.fields)))
         .collect();
-    let messages: Map<_, _> = MESSAGES
-        .iter()
-        .map(|message| {
-            (
-                message.name.to_owned(),
-                json!({ "purpose": message.purpose, "fields": fields_object(message.fields) }),
-            )
-        })
-        .collect();
+    let describe = |messages: &[Message]| -> Map<_, _> {
+        messages
+            .iter()
+            .map(|message| {
+                (
+                    message.name.to_owned(),
+                    json!({ "purpose": message.purpose, "fields": fields_object(message.fields) }),
+                )
+            })
+            .collect()
+    };
+    let messages = describe(MESSAGES);
+    let host_messages = describe(HOST_MESSAGES);
     let document = json!({
         "protocolVersion": PROTOCOL_VERSION,
         "frame": {
@@ -260,9 +469,11 @@ pub fn document() -> String {
             "offsetAttribute": crate::design::source_map::SERVED_OFFSET_ATTRIBUTE,
         },
         "keys": { "tool": TOOL_KEYS },
+        "impliedTags": IMPLIED_TAGS,
         "limits": limits,
         "records": records,
         "messages": messages,
+        "hostMessages": host_messages,
     });
     let mut text = serde_json::to_string_pretty(&document)
         .expect("a document built from constants always serializes");
@@ -300,6 +511,18 @@ pub enum DesignMessage {
     },
     /// A link click, resolved against the view.
     Link { link: DesignLink },
+    /// With Select, the place under the pointer (a start tag of the revision) and its box, or
+    /// nothing under the pointer.
+    Hover {
+        offset: Option<u32>,
+        bounds: Option<DesignBounds>,
+    },
+    /// With Select, a click on an element (REQ-179.1, .4, .5).
+    Pick { pick: Box<DesignPick> },
+    /// With Select, a click on empty space: clear the selection unless `shift`.
+    Clear { shift: bool },
+    /// The boxes of the places the host set, each offset a start tag of the revision.
+    Boxes { places: Vec<PlaceBounds> },
     /// A well-formed message the host never acts on: a key that writes (D50).
     Dropped { name: String, reason: String },
     /// The envelope breaks the protocol; `name` is the message name when known.
@@ -328,6 +551,161 @@ pub enum DesignLink {
     /// Anything else (another file of the project, another scheme): its target is shown, nothing
     /// opens.
     NotOpenable { url: String },
+}
+
+/// A box in the frame's viewport, in CSS pixels; the interface scales it by the frame's zoom.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DesignBounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Why a picked element's place is where it is (REQ-179.4, D22).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum PlaceReason {
+    /// The clicked element's own start tag.
+    Own,
+    /// The nearest ancestor with a place: the clicked element was created or cloned by script
+    /// (no `data-ps-at`, or one that several elements carry).
+    ScriptMade,
+    /// The nearest ancestor with a place: the browser implied the clicked element (`html`,
+    /// `head`, `body` or `tbody` written nowhere in the file).
+    BrowserAdded,
+}
+
+/// One step of a picked element's own path from the root: its tag, `id` and classes as the
+/// frame reported them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PathStep {
+    pub tag: String,
+    pub id: Option<String>,
+    pub classes: Vec<String>,
+}
+
+/// The clicked element's computed styles (D15 with D45's properties), as the frame computed them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ComputedStyles {
+    pub font_family: String,
+    pub font_size: String,
+    pub font_weight: String,
+    pub line_height: String,
+    pub color: String,
+    pub background_color: String,
+    pub display: String,
+    pub width: String,
+    pub height: String,
+    pub margin: String,
+    pub padding: String,
+    pub gap: String,
+    pub border_radius: String,
+}
+
+/// A checked pick: the place (checked against the revision, with what the source says about it)
+/// and the clicked element as the frame described it. Everything but `offset`, `tag` and
+/// `text_only` comes from the frame and may be wrong in a hostile design (design §6, D50); it is
+/// shown and sent as reported, never used to decide a write.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DesignPick {
+    /// The start tag of the place in the revision on screen.
+    pub offset: u32,
+    /// The place's tag name in the source (lowercase).
+    pub tag: String,
+    pub reason: PlaceReason,
+    /// The place holds only text in the source (no child elements, not raw text such as
+    /// `script`, `style`, `title` or `textarea`), so its text can be edited in place (REQ-180.1).
+    pub text_only: bool,
+    /// From the root; the last step is the clicked element.
+    pub path: Vec<PathStep>,
+    /// The clicked element's text, whitespace collapsed, at most 200 characters.
+    pub text: String,
+    /// The place's box.
+    pub bounds: DesignBounds,
+    pub styles: ComputedStyles,
+    /// The accessible role computed from markup; empty for none.
+    pub role: String,
+    /// The accessible name computed from markup, at most 200 characters.
+    pub name: String,
+    pub shift: bool,
+}
+
+/// The box of one place the host set, by its index in the `setPlaces` list.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PlaceBounds {
+    pub place: u8,
+    pub offset: u32,
+    /// `None` when no element in the document carries the offset.
+    pub bounds: Option<DesignBounds>,
+    /// False when the element is not drawn at this size (hidden or empty), REQ-179.3.
+    pub visible: bool,
+}
+
+/// A pick as the frame reported it, before the view checks its offset.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ReportedPick {
+    pub(crate) offset: u32,
+    pub(crate) reason: PlaceReason,
+    pub(crate) path: Vec<PathStep>,
+    pub(crate) text: String,
+    pub(crate) bounds: DesignBounds,
+    pub(crate) styles: ComputedStyles,
+    pub(crate) role: String,
+    pub(crate) name: String,
+    pub(crate) shift: bool,
+}
+
+impl ReportedPick {
+    /// The checked pick for a place whose source tag is `tag`, refused with a reason when the
+    /// place reason does not fit: an own place must have the clicked element's tag, and a
+    /// browser-added element must be one the browser implies.
+    pub(crate) fn checked(self, tag: &str, text_only: bool) -> Result<DesignPick, String> {
+        let clicked = self
+            .path
+            .last()
+            .map(|step| step.tag.as_str())
+            .unwrap_or_default();
+        match self.reason {
+            PlaceReason::Own if !clicked.eq_ignore_ascii_case(tag) => {
+                return Err(format!(
+                    "it names its own place, but the clicked {clicked} is not the {tag} at that offset"
+                ));
+            }
+            PlaceReason::BrowserAdded
+                if !IMPLIED_TAGS
+                    .iter()
+                    .any(|implied| clicked.eq_ignore_ascii_case(implied)) =>
+            {
+                return Err(format!("a browser does not add {clicked} elements"));
+            }
+            _ => {}
+        }
+        Ok(DesignPick {
+            offset: self.offset,
+            tag: tag.to_owned(),
+            reason: self.reason,
+            text_only,
+            path: self.path,
+            text: self.text,
+            bounds: self.bounds,
+            styles: self.styles,
+            role: self.role,
+            name: self.name,
+            shift: self.shift,
+        })
+    }
 }
 
 /// A key press as the frame reported it.
@@ -366,6 +744,15 @@ pub(crate) enum FrameMessage {
         url: String,
         kind: String,
     },
+    Hover {
+        offset: Option<u32>,
+        bounds: Option<DesignBounds>,
+    },
+    Pick(Box<ReportedPick>),
+    Clear {
+        shift: bool,
+    },
+    Boxes(Vec<PlaceBounds>),
     /// A message the host refuses to act on, with its name and reason.
     Dropped {
         name: String,
@@ -455,10 +842,136 @@ pub(crate) fn parse_frame_message(envelope: &Value, tool_active: bool) -> FrameM
             },
             tool_active,
         ),
-        _ => FrameMessage::Link {
+        "link" => FrameMessage::Link {
             url: text("url"),
             kind: text("kind"),
         },
+        "hover" => {
+            let offset = whole_number(&payload["offset"]).map(offset_of);
+            let bounds = bounds_of(&payload["bounds"]);
+            if offset.is_some() != bounds.is_some() {
+                return rejected(
+                    Some(name),
+                    "offset and bounds are not both given or both null",
+                );
+            }
+            FrameMessage::Hover { offset, bounds }
+        }
+        "pick" => {
+            let role = text("role");
+            if !role
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+            {
+                return rejected(Some(name), "role is not a role name");
+            }
+            let path: Vec<PathStep> = records(payload, "path").map(path_step_of).collect();
+            if path.is_empty() {
+                return rejected(Some(name), "path has no steps");
+            }
+            let reason = match payload["reason"].as_str() {
+                Some("own") => PlaceReason::Own,
+                Some("scriptMade") => PlaceReason::ScriptMade,
+                _ => PlaceReason::BrowserAdded,
+            };
+            FrameMessage::Pick(Box::new(ReportedPick {
+                offset: offset_of(whole_number(&payload["offset"]).unwrap_or_default()),
+                reason,
+                path,
+                text: text("text"),
+                bounds: bounds_of(&payload["bounds"]).unwrap_or(ZERO_BOUNDS),
+                styles: styles_of(&payload["styles"]),
+                role,
+                name: text("name"),
+                shift: flag("shift"),
+            }))
+        }
+        "clear" => FrameMessage::Clear {
+            shift: flag("shift"),
+        },
+        "boxes" => FrameMessage::Boxes(
+            records(payload, "places")
+                .map(|entry| PlaceBounds {
+                    place: u8::try_from(whole_number(&entry["place"]).unwrap_or_default())
+                        .unwrap_or(u8::MAX),
+                    offset: offset_of(whole_number(&entry["offset"]).unwrap_or_default()),
+                    bounds: bounds_of(&entry["bounds"]),
+                    visible: entry["visible"].as_bool().unwrap_or_default(),
+                })
+                .collect(),
+        ),
+        // Every message of `MESSAGES` is parsed above.
+        _ => rejected(Some(name), "it is not defined in the design protocol"),
+    }
+}
+
+// The readers below run after `check_fields` accepted the payload, so every field they read is
+// present with its type and within its limit; their fallbacks are never taken.
+
+const ZERO_BOUNDS: DesignBounds = DesignBounds {
+    x: 0.0,
+    y: 0.0,
+    width: 0.0,
+    height: 0.0,
+};
+
+/// A JSON number that is a non-negative whole number, however it is spelled (`12`, `12.0`).
+fn whole_number(value: &Value) -> Option<u64> {
+    value
+        .as_f64()
+        .filter(|number| number.is_finite() && number.fract() == 0.0 && *number >= 0.0)
+        .map(|number| number as u64)
+}
+
+/// An offset within the text limit, which fits `u32`.
+fn offset_of(offset: u64) -> u32 {
+    u32::try_from(offset).unwrap_or(u32::MAX)
+}
+
+fn bounds_of(value: &Value) -> Option<DesignBounds> {
+    let number = |field: &str| value[field].as_f64().unwrap_or_default();
+    value.is_object().then(|| DesignBounds {
+        x: number("x"),
+        y: number("y"),
+        width: number("width"),
+        height: number("height"),
+    })
+}
+
+fn records<'a>(payload: &'a Map<String, Value>, field: &str) -> impl Iterator<Item = &'a Value> {
+    payload[field].as_array().into_iter().flatten()
+}
+
+fn path_step_of(step: &Value) -> PathStep {
+    let text = |field: &str| step[field].as_str().unwrap_or_default();
+    PathStep {
+        tag: text("tag").to_owned(),
+        id: Some(text("id"))
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
+        classes: text("classes")
+            .split_ascii_whitespace()
+            .map(str::to_owned)
+            .collect(),
+    }
+}
+
+fn styles_of(styles: &Value) -> ComputedStyles {
+    let text = |field: &str| styles[field].as_str().unwrap_or_default().to_owned();
+    ComputedStyles {
+        font_family: text("fontFamily"),
+        font_size: text("fontSize"),
+        font_weight: text("fontWeight"),
+        line_height: text("lineHeight"),
+        color: text("color"),
+        background_color: text("backgroundColor"),
+        display: text("display"),
+        width: text("width"),
+        height: text("height"),
+        margin: text("margin"),
+        padding: text("padding"),
+        gap: text("gap"),
+        border_radius: text("borderRadius"),
     }
 }
 
@@ -538,21 +1051,36 @@ fn check_fields(object: &Map<String, Value>, fields: &[Field]) -> Result<(), Str
     Ok(())
 }
 
+fn record_fields(record: &str) -> &'static [Field] {
+    RECORDS
+        .iter()
+        .find(|candidate| candidate.name == record)
+        .expect("record kinds name declared records (checked by a test)")
+        .fields
+}
+
 fn check_value(field: &Field, value: &Value) -> Result<(), String> {
     let name = field.name;
+    if field.nullable && value.is_null() {
+        return Ok(());
+    }
     let bound = field.limit.map(limit);
     match field.kind {
         Kind::String => {
             let text = value
                 .as_str()
                 .ok_or_else(|| format!("{name} is not a string"))?;
-            let length = text.len() as u64;
+            let (length, unit) = if field.characters {
+                (text.chars().count() as u64, "characters")
+            } else {
+                (text.len() as u64, "bytes")
+            };
             match (field.limit, bound) {
                 (Some("viewIDLength"), Some(exact)) if length != exact => {
                     return Err(format!("{name} is not {exact} bytes long"));
                 }
                 (_, Some(maximum)) if length > maximum => {
-                    return Err(format!("{name} is {length} bytes, more than {maximum}"));
+                    return Err(format!("{name} is {length} {unit}, more than {maximum}"));
                 }
                 _ => {}
             }
@@ -563,11 +1091,14 @@ fn check_value(field: &Field, value: &Value) -> Result<(), String> {
             }
             Ok(())
         }
-        Kind::Number => {
+        Kind::Number | Kind::Integer => {
             let number = value
                 .as_f64()
                 .filter(|number| number.is_finite())
                 .ok_or_else(|| format!("{name} is not a finite number"))?;
+            if matches!(field.kind, Kind::Integer) && number.fract() != 0.0 {
+                return Err(format!("{name} is {number}, not a whole number"));
+            }
             if field.non_negative && number < 0.0 {
                 return Err(format!("{name} is {number}, less than 0"));
             }
@@ -582,23 +1113,16 @@ fn check_value(field: &Field, value: &Value) -> Result<(), String> {
             .is_boolean()
             .then_some(())
             .ok_or_else(|| format!("{name} is not a boolean")),
+        Kind::Record(record) => {
+            let object = value
+                .as_object()
+                .ok_or_else(|| format!("{name} is not an object"))?;
+            check_fields(object, record_fields(record))
+                .map_err(|reason| format!("{name}: {reason}"))
+        }
         Kind::Records(record) => {
-            let items = value
-                .as_array()
-                .ok_or_else(|| format!("{name} is not an array"))?;
-            if let Some(maximum) = bound
-                && items.len() as u64 > maximum
-            {
-                return Err(format!(
-                    "{name} has {} items, more than {maximum}",
-                    items.len()
-                ));
-            }
-            let fields = RECORDS
-                .iter()
-                .find(|candidate| candidate.name == record)
-                .expect("record kinds name declared records (checked by a test)")
-                .fields;
+            let items = bounded_items(name, value, bound)?;
+            let fields = record_fields(record);
             items.iter().try_for_each(|item| {
                 let object = item
                     .as_object()
@@ -606,6 +1130,31 @@ fn check_value(field: &Field, value: &Value) -> Result<(), String> {
                 check_fields(object, fields).map_err(|reason| format!("{name}: {reason}"))
             })
         }
+        Kind::Integers => {
+            let items = bounded_items(name, value, bound)?;
+            items
+                .iter()
+                .all(|item| whole_number(item).is_some())
+                .then_some(())
+                .ok_or_else(|| format!("{name} has an item that is not a whole number"))
+        }
+    }
+}
+
+fn bounded_items<'a>(
+    name: &str,
+    value: &'a Value,
+    bound: Option<u64>,
+) -> Result<&'a Vec<Value>, String> {
+    let items = value
+        .as_array()
+        .ok_or_else(|| format!("{name} is not an array"))?;
+    match bound {
+        Some(maximum) if items.len() as u64 > maximum => Err(format!(
+            "{name} has {} items, more than {maximum}",
+            items.len()
+        )),
+        _ => Ok(items),
     }
 }
 
