@@ -1242,7 +1242,7 @@ impl Workbench {
             let Some((message_id, action, width, height, name)) = reads
                 .query_row(
                     "SELECT r.message_id,r.action,r.viewport_width,r.viewport_height,r.size_name
-                     FROM design_requests r JOIN messages m ON m.id=r.message_id
+                     FROM design_requests r JOIN messages m ON m.id=r.message_id AND r.action<>'NewScreen'
                      WHERE m.conversation_id=?1 ORDER BY m.ordinal LIMIT 1",
                     [conversation_id],
                     |row| {
@@ -1677,6 +1677,35 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
         }
         delete_draft(transaction, &self.row.id)
     }
+}
+
+/// Records that the posted message `posted` asks for a new screen (**Design a screen**, REQ-187.1):
+/// a `NewScreen` request with no places, no design and no view, inside the submission's
+/// transaction, so the admitted turn receives the design guide (REQ-187.2). The request has no
+/// `relative_path` (no design exists yet) and shows as no design discussion in listings.
+///
+/// Errors: `InvalidInput` unless the message starts a discussion of a specification.
+pub(crate) fn record_screen_request(
+    transaction: &Connection,
+    posted: &Submission,
+) -> Result<(), WorkbenchError> {
+    let specification: Option<String> = transaction.query_row(
+        "SELECT specification_id FROM conversations WHERE id=?1",
+        [&posted.conversation_id],
+        |row| row.get(0),
+    )?;
+    if specification.is_none() {
+        return Err(WorkbenchError::InvalidInput(
+            "A screen is designed in a specification, not a project discussion.".into(),
+        ));
+    }
+    transaction.execute(
+        "INSERT INTO design_requests(message_id,relative_path,canvas_path,action,action_detail,
+             viewport_width,viewport_height,size_name,blocked,loaded_paths,look_again)
+         VALUES(?1,'',NULL,?2,NULL,0,0,NULL,'[]','[]',0)",
+        params![posted.message_id, DesignAction::NewScreen.as_str()],
+    )?;
+    Ok(())
 }
 
 /// Saves a new unposted inline draft `draft_id` of `specification_id` holding `body` as its

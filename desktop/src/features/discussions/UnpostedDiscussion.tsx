@@ -1,8 +1,10 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { InlineNotice } from "../../components";
 import type { Draft } from "../../generated/bindings";
 import { Composer } from "../composer/Composer";
+import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSessions";
+import { ownAgent } from "../composer/recipient";
 import { useDiscussionActions, useDraftAnchors } from "./DiscussionsContext";
 import { attachmentOf } from "./discussionModel";
 import { PassageHeader, SourceEvidence } from "./DiscussionThread";
@@ -27,6 +29,13 @@ export function UnpostedDiscussion({ draft, panel }: { draft: Draft; panel: Thre
   const anchor = useDraftAnchors().get(draft.id);
   const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
   const inline = draft.scope === "Inline";
+  // Design a screen… (REQ-187.1) is a request to your own agent, set once the draft is loaded.
+  const session = useComposerSession(draft);
+  const { loaded, designScreen, to } = useComposerSnapshot(session);
+  const toKind = to.kind;
+  useEffect(() => {
+    if (loaded && designScreen && toKind !== "own_agent") session.setTo(ownAgent);
+  }, [loaded, designScreen, toKind, session]);
   const showInDocument =
     inline && attachment?.kind === "attached"
       ? () => {
@@ -37,7 +46,7 @@ export function UnpostedDiscussion({ draft, panel }: { draft: Draft; panel: Thre
 
   return (
     <div className="discussion-thread" data-presentation="pane" style={columnStyle}>
-      <ThreadBar panel={panel} title={<h2 className="discussion-title">New discussion</h2>} />
+      <ThreadBar panel={panel} title={<h2 className="discussion-title">{designScreen ? "Design a screen" : "New discussion"}</h2>} />
       {inline && anchor !== undefined && attachment !== undefined && (
         <PassageHeader
           anchor={anchor}
@@ -59,7 +68,12 @@ export function UnpostedDiscussion({ draft, panel }: { draft: Draft; panel: Thre
         </div>
       )}
       <p className="empty-state discussion-empty discussion-unposted-empty">No messages yet</p>
-      <Composer draft={draft} presentation="pane" focusRequest={1} />
+      <Composer
+        draft={draft}
+        presentation="pane"
+        focusRequest={1}
+        {...(designScreen ? { placeholder: "Describe the screen" } : {})}
+      />
     </div>
   );
 }

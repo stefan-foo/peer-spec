@@ -30,6 +30,7 @@ import {
   revealProject,
   setProjectTrust,
 } from "../../ipc/projects";
+import { useDiscussionActions } from "../discussions/DiscussionsContext";
 import { useStartSelection } from "../home/startSelection";
 import { readingRecords, useReadingRecords } from "../reader/readingRecords";
 import { HomeSidebarRow } from "../home/HomeSidebarRow";
@@ -170,6 +171,7 @@ export function ProjectSidebar({
   // person and is never saved: the saved collapsed set stays what they chose.
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
   const marks = useSpecificationMarks();
+  const discussions = useDiscussionActions();
   const joinRequests = useJoinRequests();
   const [expandedLists, setExpandedLists] = useState<ReadonlySet<string>>(new Set());
   const [busyProjects, setBusyProjects] = useState<ReadonlySet<string>>(new Set());
@@ -539,7 +541,17 @@ export function ProjectSidebar({
         setDialog({ kind: "rename_specification", specification });
       },
     },
-    ...(specification.available ? [] : [{ label: "Locate…", onSelect: () => void locate(specification) }]),
+    ...(specification.available
+      ? [
+          // The one way into design for a specification without designs (REQ-187.1, D67).
+          {
+            label: "Design a screen…",
+            onSelect: () => {
+              discussions.designScreen(specification.id);
+            },
+          },
+        ]
+      : [{ label: "Locate…", onSelect: () => void locate(specification) }]),
   ];
 
   const saveOrder = (save: () => Promise<void>) => {

@@ -97,6 +97,7 @@ function fakeApi() {
   const never = () => Promise.reject(new Error("not used in this test"));
   const api: ComposerApi = {
     submitAndAct: never,
+    submitDesignScreen: never,
     submissionReceipt: () => Promise.resolve(null as SubmitReceipt | null),
     queueFollowUp: never,
     editFollowUp: never,
