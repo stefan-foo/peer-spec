@@ -354,6 +354,7 @@ fn listed_models(answer: Initialize) -> Result<Vec<ListedModel>, WorkbenchError>
                 reasoning_efforts: row.levels().to_vec(),
                 default_reasoning_effort: default_level(&row.resolved_model, row.levels()),
                 image_input: crate::agent::InputSupport::Supported,
+                resolved_id: (row.resolved_model != row.value).then(|| row.resolved_model.clone()),
             },
             resolved: row.resolved_model.clone(),
         });

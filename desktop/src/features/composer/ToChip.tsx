@@ -9,7 +9,8 @@ import { type ComposerRecipient, type RecipientChoice, sameRecipient } from "./r
  * Note), your agent and every other person's agent, an unavailable one disabled with its reason,
  * then "Answer only", the menu form of `/ask`. The chip is tinted by whose agent it is (`tint`, a
  * person colour index) in shared discussions; solo discussions and Chat are neutral.
- * Agents are named in text only.
+ * Agents are named in text only. Answer only is not written on the chip: the composer's Send turns
+ * into a question mark, and the chip's accessible name and the menu's check keep the state.
  */
 export function ToChip({
   to,
@@ -74,7 +75,7 @@ export function ToChip({
   const style =
     tint === null ? undefined : ({ "--to-tint": `var(--person-${String(tint)})` } as CSSProperties);
   return (
-    <span className="composer-to" data-answer-only={answerOnly ? true : undefined}>
+    <span className="composer-to">
       <button
         ref={button}
         type="button"
@@ -96,9 +97,10 @@ export function ToChip({
           }
         }}
       >
-        <span className="composer-chip-name">
-          {name}
-          {answerOnly && " · answer only"}
+        <span className="composer-chip-name">{name}</span>
+        {/* Where the row is tight the name gives way to this initial (see composer.css). */}
+        <span className="composer-to-initial" aria-hidden="true">
+          {name.trim().charAt(0).toUpperCase()}
         </span>
         <Icon name="menu" size={12} />
       </button>

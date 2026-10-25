@@ -51,6 +51,7 @@ pub(in crate::agent) fn models() -> Vec<AgentModel> {
             reasoning_efforts: EFFORTS.iter().map(|effort| (*effort).into()).collect(),
             default_reasoning_effort: (*effort).into(),
             image_input: InputSupport::Supported,
+            resolved_id: None,
         })
         .collect()
 }

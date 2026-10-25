@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentModel } from "../../generated/bindings";
-import { describeChoice, reasoningLabel, updatedText } from "./agentChoice";
+import { advertisedModel, describeChoice, reasoningLabel, updatedText } from "./agentChoice";
 
 function model(id: string, efforts: string[], fallback: string): AgentModel {
   return {
@@ -11,6 +11,7 @@ function model(id: string, efforts: string[], fallback: string): AgentModel {
     description: "",
     reasoning_efforts: efforts,
     default_reasoning_effort: fallback,
+    resolved_id: null,
     image_input: "Supported",
   };
 }
@@ -35,6 +36,23 @@ describe("the pop-ups of a model choice", () => {
     expect(view.modelValue).toBe("");
     expect(view.modelOptions.some((option) => option.value === "codex:old")).toBe(false);
     expect(view.effortValue).toBe("");
+  });
+
+  it("takes a choice saved under the full identifier for the alias that resolves to it", () => {
+    const sonnet: AgentModel = {
+      ...model("sonnet", ["high"], "high"),
+      provider: "claude",
+      resolved_id: "claude-sonnet-5-5",
+    };
+    const full = {
+      model: { provider: "claude" as const, model_id: "claude-sonnet-5-5" },
+      reasoning_effort: "high",
+    };
+    const view = describeChoice(full, [sonnet]);
+    expect(view.unavailable).toBe(false);
+    expect(view.modelValue).toBe("claude:sonnet");
+    expect(advertisedModel([sonnet], full.model)).toBe(sonnet);
+    expect(advertisedModel([sonnet], { provider: "codex", model_id: "claude-sonnet-5-5" })).toBeUndefined();
   });
 
   it("does not call a saved model unavailable before any discovery", () => {

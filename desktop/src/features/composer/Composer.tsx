@@ -625,22 +625,29 @@ export function Composer({
               }}
             />
           )}
-          {!starting && (
-            <ToChip
-              to={snapshot.to}
-              name={toName}
-              choices={choices}
-              tint={audience === "Shared" ? tint : null}
-              answerOnly={snapshot.answerOnly}
-              disabled={modeLocked}
-              onChoose={(to) => {
-                session.setTo(to);
-              }}
-              onAnswerOnly={(answerOnly) => {
-                session.setAnswerOnly(answerOnly);
-              }}
-            />
-          )}
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            tabIndex={-1}
+            aria-hidden="true"
+            data-attach-input="true"
+            onChange={addPicked}
+          />
+          <IconButton
+            size="small"
+            variant="borderless"
+            label={attachmentsBlock ?? "Attach files"}
+            icon={<Icon name="attach" size={14} />}
+            disabled={attachmentsBlock !== null || modeLocked}
+            data-attach="true"
+            onClick={() => {
+              picker.current?.click();
+            }}
+          />
+          {/* The approval mode belongs to the chosen model's provider, whether or not the model is a choice. */}
+          {showsAgentControls && <ComposerApprovals provider={chosen?.provider ?? null} />}
           {/* The controls at the end wrap below the others as one group when the panel is narrow. */}
           <span className="composer-controls-end">
             {refining && (
@@ -682,73 +689,66 @@ export function Composer({
                 fallbackProvider={selectedProvider}
               />
             )}
-            <input
-              ref={picker}
-              type="file"
-              multiple
-              hidden
-              tabIndex={-1}
-              aria-hidden="true"
-              data-attach-input="true"
-              onChange={addPicked}
-            />
-            <IconButton
-              size="small"
-              variant="borderless"
-              label={attachmentsBlock ?? "Attach files"}
-              icon={<Icon name="attach" size={14} />}
-              disabled={attachmentsBlock !== null || modeLocked}
-              data-attach="true"
-              onClick={() => {
-                picker.current?.click();
-              }}
-            />
-            {showsAgentControls && (
-              <span className="composer-agent-choices">
-                {/* The approval mode belongs to the chosen model's provider, whether or not the model is a choice. */}
-                <ComposerApprovals provider={chosen?.provider ?? null} />
-                <ComposerOptions session={session} />
-              </span>
-            )}
-            {stopsTurn ? (
-              // While the turn runs and nothing is written, the send button is Stop; once there is
-              // something to send it is Send again, which queues a follow-up or steers the turn.
-              <IconButton
-                variant="prominent"
-                size="small"
-                label={stopping ? "Stopping…" : "Stop"}
-                {...(stopping ? {} : { shortcut: "Esc" })}
-                icon={<span className="agent-stop-glyph" aria-hidden="true" />}
-                disabled={stopping}
-                onClick={stop}
-              />
-            ) : advice.resume ? (
-              // Play (D4): your agent responds to what was written since its last turn.
-              <IconButton
-                variant="prominent"
-                size="small"
-                label="Continue conversation"
-                title={`${advice.help} (${enterKey})`}
-                icon={<span className="agent-play-glyph" />}
-                disabled={!advice.canSend}
-                onClick={send}
-              />
-            ) : (
-              // An icon-only Send; what it does for To, and queueing behind a turn, is in the tooltip.
-              <IconButton
-                variant="prominent"
-                size="small"
-                label="Send"
-                title={sendTooltip(advice, snapshot, steerable, {
-                  enter: enterKey,
-                  steer: steerShortcut,
-                  lineBreak: lineBreakShortcut,
-                })}
-                icon={<Icon name="send" size={12} />}
-                disabled={!advice.canSend}
-                onClick={send}
-              />
-            )}
+            {showsAgentControls && <ComposerOptions session={session} />}
+            {/* To and Send are one pill: the recipient on the neutral part, Send on the accent part. */}
+            <span className="composer-send-pill" data-joined={starting ? undefined : true}>
+              {!starting && (
+                <ToChip
+                  to={snapshot.to}
+                  name={toName}
+                  choices={choices}
+                  tint={audience === "Shared" ? tint : null}
+                  answerOnly={snapshot.answerOnly}
+                  disabled={modeLocked}
+                  onChoose={(to) => {
+                    session.setTo(to);
+                  }}
+                  onAnswerOnly={(answerOnly) => {
+                    session.setAnswerOnly(answerOnly);
+                  }}
+                />
+              )}
+              {stopsTurn ? (
+                // While the turn runs and nothing is written, the send button is Stop; once there is
+                // something to send it is Send again, which queues a follow-up or steers the turn.
+                <IconButton
+                  variant="prominent"
+                  size="small"
+                  label={stopping ? "Stopping…" : "Stop"}
+                  {...(stopping ? {} : { shortcut: "Esc" })}
+                  icon={<span className="agent-stop-glyph" aria-hidden="true" />}
+                  disabled={stopping}
+                  onClick={stop}
+                />
+              ) : advice.resume ? (
+                // Play (D4): your agent responds to what was written since its last turn.
+                <IconButton
+                  variant="prominent"
+                  size="small"
+                  label="Continue conversation"
+                  title={`${advice.help} (${enterKey})`}
+                  icon={<span className="agent-play-glyph" />}
+                  disabled={!advice.canSend}
+                  onClick={send}
+                />
+              ) : (
+                // An icon-only Send; what it does for To, and queueing behind a turn, is in the tooltip.
+                <IconButton
+                  variant="prominent"
+                  size="small"
+                  label="Send"
+                  title={sendTooltip(advice, snapshot, steerable, {
+                    enter: enterKey,
+                    steer: steerShortcut,
+                    lineBreak: lineBreakShortcut,
+                  })}
+                  icon={<Icon name={snapshot.answerOnly ? "sendForAnswer" : "send"} size={12} />}
+                  data-answer-only={snapshot.answerOnly ? "true" : undefined}
+                  disabled={!advice.canSend}
+                  onClick={send}
+                />
+              )}
+            </span>
           </span>
         </div>
         {drop.over && (

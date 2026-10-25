@@ -15,6 +15,7 @@ fn model(id: &str, efforts: &[&str]) -> AgentModel {
         reasoning_efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
         default_reasoning_effort: efforts[0].into(),
         image_input: InputSupport::Unknown,
+        resolved_id: None,
     }
 }
 
