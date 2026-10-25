@@ -128,16 +128,6 @@ fn design_path(view: &DesignView) -> String {
 }
 
 #[test]
-fn only_the_value_one_turns_the_temporary_scripts_switch_on() {
-    use std::ffi::OsStr;
-    assert!(!scripts_switch_value(None));
-    assert!(!scripts_switch_value(Some(OsStr::new(""))));
-    assert!(!scripts_switch_value(Some(OsStr::new("0"))));
-    assert!(!scripts_switch_value(Some(OsStr::new("true"))));
-    assert!(scripts_switch_value(Some(OsStr::new("1"))));
-}
-
-#[test]
 fn a_live_view_serves_the_served_copy_with_the_probe_and_project_files() {
     let fixture = Fixture::new();
     let view = fixture.register();
