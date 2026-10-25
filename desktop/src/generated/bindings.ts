@@ -468,8 +468,11 @@ export type AnchorAttachment = {
 	basis: AttachmentBasis,
 };
 
-/**  The source selected by a discussion: a passage or one complete diagram block. */
-export type AnchorKind = "Passage" | "WholeDiagram";
+/**
+ *  The source selected by a discussion: a passage, one complete diagram block or a design
+ *  element's start tag (with [`ElementLandmarks`]).
+ */
+export type AnchorKind = "Passage" | "WholeDiagram" | "Element";
 
 /**  A conservative current attachment result that preserves the original anchor either way. */
 export type AnchorResolution = ({ Attached: AnchorAttachment }) & { Unattached?: never } | ({ Unattached: UnattachedReason }) & { Attached?: never };
@@ -2168,6 +2171,48 @@ export type FollowUp = {
 	choice: AgentChoice | null,
 	created_at: string,
 	/**  Advances with every change of this follow-up; commands refuse an older one. */
+/**
+ *  Landmarks that identify an element when its start tag's text moved or changed (D22), kept
+ *  with the anchor as immutable evidence and covered by its digest.
+ */
+export type ElementLandmarks = {
+	scope: ElementScope,
+	/**  ASCII-lowercased tag name. */
+	tag: string,
+	/**  The `id` attribute as written; an empty `id` is none. */
+	id: string | null,
+	/**  At most [`ELEMENT_CLASS_LIMIT`] classes, in source order without duplicates. */
+	classes: string[],
+	/**
+	 *  `tag#id.class` steps from the root to the element's parent, at most the innermost
+	 *  [`ELEMENT_PATH_LIMIT`]. The element's own tag, id and classes are separate landmarks, so
+	 *  the path still matches when they change.
+	 */
+	path: string[],
+	/**
+	 *  The element's shown source text, whitespace collapsed, at most
+	 *  [`ELEMENT_TEXT_EXCERPT_CHARS`] characters; empty for void and unclosed elements.
+	 */
+	text_excerpt: string,
+	/**
+	 *  Set when the selected element has no place of its own; this anchor is its nearest
+	 *  source element.
+	 */
+	stand_in: StandIn | null,
+	/**  The region of an area on this screen; whole-design anchors only. */
+	region: Region | null,
+};
+
+/**  What an element anchor stands for. */
+export type ElementScope = 
+/**  A selected element. */
+"Element" | 
+/**
+ *  The design as a whole: a request without an element (D28) or an area (D58), anchored on
+ *  the document's first start tag.
+ */
+"WholeDesign";
+
 	version: number,
 	state: FollowUpState,
 	/**  The files it posts with its text, in order. */
@@ -4029,6 +4074,16 @@ export type RepositoryBranch = {
 
 /**
  *  Committed specifications on one branch, previewed before worktree creation. The commit binds
+/**  An area's region on one screen, in CSS pixels of the viewport it was drawn at. */
+export type Region = {
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
+	viewport_width: number,
+	viewport_height: number,
+};
+
  *  the selected relative paths so a moving remote/local ref cannot change the requested checkout.
  */
 export type RepositoryBranchPreview = {
@@ -4647,6 +4702,11 @@ export type SpecificationRow = {
 	modified_at: number | null,
 	/**  Latest committed comment, correction, agent reply or resolution event, in UTC. */
 	last_activity_at: string | null,
+	/**
+	 *  Present exactly when `kind` is `Element`. Encoded as `null` otherwise, like every output
+	 *  `Option`; an encoding stored without the field reads as `None`.
+	 */
+	element?: ElementLandmarks | null,
 };
 
 /**  How specifications are ordered inside a project and among standalone specifications. */
@@ -4770,6 +4830,25 @@ export type SubmitAction = "None" | ({ TurnStarted: {
 
 /**  The durable outcome of one submission, returned again for an identical retry. */
 export type SubmitReceipt = {
+/**
+ *  The element the frame showed when it has no source place of its own (design §5): this anchor
+ *  is on its nearest ancestor with a unique place.
+ */
+export type StandIn = {
+	reason: StandInReason,
+	/**  `tag#id.class` steps as the frame reported them, at most [`ELEMENT_PATH_LIMIT`]. */
+	path: string[],
+	/**  At most [`ELEMENT_TEXT_EXCERPT_CHARS`] characters. */
+	text_excerpt: string,
+};
+
+/**  Why a selected element has no place of its own. */
+export type StandInReason = 
+/**  Created or cloned by the design's script. */
+"ScriptMade" | 
+/**  An `html`, `head`, `body` or `tbody` element the browser implied. */
+"BrowserAdded";
+
 	submission_id: string,
 	draft_id: string,
 	draft_revision: number,

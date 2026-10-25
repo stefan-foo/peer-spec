@@ -11,7 +11,8 @@ use std::sync::Arc;
 mod reattachment;
 pub(crate) use reattachment::original_anchor;
 pub use reattachment::{
-    DiscussionReattachment, InlineAnchorRead, ReattachmentRequest, SpecificationDiscussionAnchor,
+    DiscussionReattachment, ElementReattachmentRequest, InlineAnchorRead, ReattachmentRequest,
+    SpecificationDiscussionAnchor,
 };
 
 pub(crate) const SCHEMA: &str = "

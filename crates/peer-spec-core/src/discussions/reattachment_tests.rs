@@ -92,3 +92,117 @@ fn discussion_anchors_lists_every_inline_anchor_and_keeps_a_failed_one() {
     assert!(matches!(anchors[1].anchor, InlineAnchorRead::Failed(_)));
     assert!(app.discussion_anchors(&id()).is_err());
 }
+
+#[test]
+fn a_design_discussion_is_reattached_to_a_clicked_element_append_only() {
+    use crate::anchors::{ElementPlace, UnattachedReason};
+    let fixture = ProposalFixture::new_inline();
+    let app = fixture.app();
+    let specification_id = fixture.specification_id.as_str();
+    let design = fixture.root.join("spec/design.html");
+    let original_source = "<main><button class=\"pay\">Pay</button><p>Total</p></main>";
+    std::fs::write(&design, original_source).unwrap();
+    // Until design requests post element anchors (T2.3), the posted passage's evidence is
+    // replaced by an element anchor captured from the same revision.
+    let conversation_id = post_inline(&app, specification_id, "design.html", "<button");
+    let snapshot = app
+        .source_snapshot_with_cancellation(specification_id, "design.html", &Cancellation::new())
+        .unwrap();
+    let original = SourceAnchor::capture_element(
+        &snapshot,
+        ElementPlace::Element {
+            offset: original_source.find("<button").unwrap() as u64,
+            stand_in: None,
+        },
+    )
+    .unwrap();
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE discussion_anchors SET original_evidence=?1, evidence_digest=?2
+             WHERE draft_id=(SELECT draft_id FROM conversation_anchors WHERE conversation_id=?3)",
+            params![
+                original.encode().unwrap(),
+                original.evidence_digest(),
+                conversation_id
+            ],
+        )
+        .unwrap();
+
+    // The button is gone: the discussion is not attached, and keeps its evidence.
+    let changed = "<main><a class=\"link\">Pay</a><p>Total</p></main>";
+    std::fs::write(&design, changed).unwrap();
+    let anchor = app
+        .read_conversation_anchor(&conversation_id, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(anchor.original, original);
+    assert!(matches!(
+        anchor.current,
+        crate::discussions::DiscussionAttachment::Located(AnchorResolution::Unattached(
+            UnattachedReason::RemovedContent
+        ))
+    ));
+
+    let revision = crate::files::digest(changed.as_bytes());
+    let element = |offset: usize| ElementReattachmentRequest {
+        expected_anchor_version: 1,
+        relative_path: "design.html",
+        expected_revision: &revision,
+        offset: offset as u64,
+        stand_in: None,
+    };
+    // A design discussion takes an element, not a source range.
+    assert!(matches!(
+        app.reattach_discussion(
+            &conversation_id,
+            &id(),
+            ReattachmentRequest {
+                expected_anchor_version: 1,
+                relative_path: "design.html",
+                expected_revision: &revision,
+                selection: Utf16Range::new(0, 6),
+                kind: AnchorKind::Passage,
+            },
+        ),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    // Text is not a place.
+    assert!(matches!(
+        app.reattach_discussion_to_element(&conversation_id, &id(), element(2)),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+
+    let request_id = id();
+    let link = changed.find("<a").unwrap();
+    let reattached = app
+        .reattach_discussion_to_element(&conversation_id, &request_id, element(link))
+        .unwrap();
+    assert_eq!(reattached.original, original);
+    assert_eq!(reattached.attachment_version, 2);
+    assert!(matches!(
+        reattached.current,
+        crate::discussions::DiscussionAttachment::Located(AnchorResolution::Attached(_))
+    ));
+    // Replaying the same request returns it; the same request id with another element conflicts.
+    assert_eq!(
+        app.reattach_discussion_to_element(&conversation_id, &request_id, element(link))
+            .unwrap()
+            .attachment_version,
+        2
+    );
+    assert!(matches!(
+        app.reattach_discussion_to_element(
+            &conversation_id,
+            &request_id,
+            element(changed.find("<p").unwrap())
+        ),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    let events = app.list_reattachments(&conversation_id, 1).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].anchor.selected_source(), "<a class=\"link\">");
+    assert_eq!(events[0].anchor.element().unwrap().tag, "a");
+}

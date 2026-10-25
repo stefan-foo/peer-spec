@@ -9,15 +9,44 @@ const MAX_CANDIDATES: usize = 128;
 const MAX_DIFF_LINES: usize = 100_000;
 const DIFF_BUDGET: Duration = Duration::from_millis(50);
 
+/// Relocates `anchor` in a changed revision. Element anchors use their landmarks when the
+/// quote steps fail (`element`); passages and diagrams whose quote is gone use Markdown block
+/// correspondence (`edited`).
 pub(super) fn locate(
+    anchor: &SourceAnchor,
+    original: Option<&[u8]>,
+    current: &str,
+) -> Result<Utf8Range, UnattachedReason> {
+    if let Some(landmarks) = &anchor.element {
+        return super::element::locate(anchor, landmarks, original, current);
+    }
+    let candidates = occurrences(current, &anchor.selected_source, MAX_CANDIDATES + 1);
+    if candidates.is_empty() {
+        return super::edited::locate(anchor, original, current);
+    }
+    locate_among(anchor, original, current, &candidates)
+}
+
+/// The exact quote with context or the unchanged-region mapping alone; `RemovedContent` when the
+/// quote no longer occurs.
+pub(super) fn locate_exact(
     anchor: &SourceAnchor,
     original: Option<&[u8]>,
     current: &str,
 ) -> Result<Utf8Range, UnattachedReason> {
     let candidates = occurrences(current, &anchor.selected_source, MAX_CANDIDATES + 1);
     if candidates.is_empty() {
-        return super::edited::locate(anchor, original, current);
+        return Err(UnattachedReason::RemovedContent);
     }
+    locate_among(anchor, original, current, &candidates)
+}
+
+fn locate_among(
+    anchor: &SourceAnchor,
+    original: Option<&[u8]>,
+    current: &str,
+    candidates: &[Utf8Range],
+) -> Result<Utf8Range, UnattachedReason> {
     if candidates.len() > MAX_CANDIDATES {
         return Err(UnattachedReason::RelocationLimit);
     }
@@ -56,7 +85,7 @@ pub(super) fn locate(
             original
                 .zip(old_candidates.as_deref())
                 .and_then(|(text, old_ranges)| {
-                    map_unchanged(text, current, anchor.range, old_ranges, &candidates)
+                    map_unchanged(text, current, anchor.range, old_ranges, candidates)
                 })
                 .filter(|range| candidates.contains(range))
         }

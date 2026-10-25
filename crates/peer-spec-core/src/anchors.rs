@@ -4,15 +4,24 @@
 //! never reads the filesystem and never treats a UI/provider buffer as saved
 //! source authority. An anchor keeps its original evidence; a later attachment
 //! is a separate value and can be absent when correspondence is uncertain.
+//!
+//! Anchors address a Markdown passage, a complete Mermaid diagram or, on a design, an element's
+//! start tag with landmarks (`element`, SPEC-024 design §7).
 use crate::spec_path::SpecPath;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::str;
 mod edited;
+mod element;
 mod relocation;
 #[cfg(test)]
 mod relocation_tests;
+
+pub use element::{
+    ELEMENT_CLASS_LIMIT, ELEMENT_PATH_LIMIT, ELEMENT_TEXT_EXCERPT_CHARS, ElementLandmarks,
+    ElementPlace, ElementScope, Region, StandIn, StandInReason,
+};
 
 pub(crate) use relocation::locate_quote;
 
@@ -182,12 +191,14 @@ pub(crate) fn revision_digest(source: &[u8]) -> String {
         .collect()
 }
 
-/// The source selected by a discussion: a passage or one complete diagram block.
+/// The source selected by a discussion: a passage, one complete diagram block or a design
+/// element's start tag (with [`ElementLandmarks`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AnchorKind {
     Passage,
     WholeDiagram,
+    Element,
 }
 
 impl From<crate::domain::SourceSpanKind> for AnchorKind {
@@ -234,6 +245,11 @@ pub struct SourceAnchor {
     selected_source: String,
     context: SourceContext,
     original_file_identity: String,
+    /// Present exactly when `kind` is `Element`. Encoded as `null` otherwise, like every output
+    /// `Option`; an encoding stored without the field reads as `None`.
+    // Boxed so that passages and diagrams stay small.
+    #[serde(default)]
+    element: Option<Box<ElementLandmarks>>,
 }
 impl SourceAnchor {
     pub(crate) fn encode(&self) -> Result<String, crate::WorkbenchError> {
@@ -242,7 +258,9 @@ impl SourceAnchor {
 
     /// `digest-v2` of the anchor's evidence, stored beside its encoding (`evidence_digest`,
     /// `digest_version` = 2): path, original revision, range, kind, selected source, context and
-    /// original file identity. Independent of the serde encoding (REQ-049.5).
+    /// original file identity, then for an element anchor its landmarks (scope, tag, id,
+    /// classes, path, text excerpt, stand-in, region). Independent of the serde encoding
+    /// (REQ-049.5).
     pub(crate) fn evidence_digest(&self) -> String {
         let mut encoder = crate::digest::DigestEncoder::new("source-anchor");
         encoder
@@ -253,11 +271,15 @@ impl SourceAnchor {
             .text(match self.kind {
                 AnchorKind::Passage => "Passage",
                 AnchorKind::WholeDiagram => "WholeDiagram",
+                AnchorKind::Element => "Element",
             })
             .text(&self.selected_source)
             .text(&self.context.before)
             .text(&self.context.after)
             .text(&self.original_file_identity);
+        if let Some(landmarks) = &self.element {
+            landmarks.digest(&mut encoder);
+        }
         encoder.finish()
     }
 
@@ -281,8 +303,11 @@ impl SourceAnchor {
             anchor.original_file_identity.clone(),
         )
         .map_err(crate::anchor_error)?;
-        let checked =
-            Self::capture(&snapshot, anchor.range, anchor.kind).map_err(crate::anchor_error)?;
+        let checked = match &anchor.element {
+            None => Self::capture(&snapshot, anchor.range, anchor.kind),
+            Some(landmarks) => Self::capture_element(&snapshot, landmarks.place(anchor.range)),
+        }
+        .map_err(crate::anchor_error)?;
         if checked != anchor {
             return Err(crate::WorkbenchError::RecoveryRequired(
                 "Stored discussion evidence failed validation.".into(),
@@ -291,8 +316,21 @@ impl SourceAnchor {
         Ok(anchor)
     }
 
-    /// Captures exact selection bytes and bounded context from a verified snapshot.
+    /// Captures exact selection bytes and bounded context from a verified snapshot. Element
+    /// anchors need their place and are captured with [`Self::capture_element`].
     pub(crate) fn capture(
+        snapshot: &SourceSnapshot,
+        range: Utf8Range,
+        kind: AnchorKind,
+    ) -> Result<Self, AnchorError> {
+        if kind == AnchorKind::Element {
+            return Err(AnchorError::ElementPlaceRequired);
+        }
+        Self::capture_source(snapshot, range, kind)
+    }
+
+    /// The source evidence of every kind: the range's exact bytes and bounded context.
+    fn capture_source(
         snapshot: &SourceSnapshot,
         range: Utf8Range,
         kind: AnchorKind,
@@ -322,6 +360,7 @@ impl SourceAnchor {
             selected_source,
             context,
             original_file_identity: file_identity.clone(),
+            element: None,
         })
     }
 
@@ -350,9 +389,13 @@ impl SourceAnchor {
     pub const fn range(&self) -> Utf8Range {
         self.range
     }
-    /// Returns whether this anchor addresses a passage or complete diagram source.
+    /// Returns whether this anchor addresses a passage, complete diagram source or element.
     pub const fn kind(&self) -> AnchorKind {
         self.kind
+    }
+    /// Returns an element anchor's landmarks; `None` for passages and diagrams.
+    pub fn element(&self) -> Option<&ElementLandmarks> {
+        self.element.as_deref()
     }
     /// Returns the exact selected source retained as original evidence.
     pub fn selected_source(&self) -> &str {
@@ -518,17 +561,35 @@ pub enum UnattachedReason {
 pub enum AnchorError {
     InvalidRelativeLocator,
     InvalidUtf8,
-    RevisionDigestMismatch { expected: String, actual: String },
+    RevisionDigestMismatch {
+        expected: String,
+        actual: String,
+    },
     UnverifiedSnapshot,
     RangeReversed,
     RangeOutOfBounds,
     SplitUtf8Boundary,
     EmptySelection,
-    SelectionTooLarge { bytes: usize, limit: usize },
+    SelectionTooLarge {
+        bytes: usize,
+        limit: usize,
+    },
     Utf16RangeReversed,
     Utf16OutOfBounds,
     Utf16SurrogateBoundary,
     IncompleteDiagram,
+    /// An element anchor was requested without its place.
+    ElementPlaceRequired,
+    /// The offset is not exactly the start of an element's start tag.
+    NotAStartTag,
+    /// The design has no element to anchor the whole design on.
+    NoElement,
+    /// The design is larger than its source map accepts.
+    DesignTooLarge,
+    /// An area's region is not finite and positive.
+    InvalidRegion,
+    /// A stand-in's path or text excerpt is over its limit.
+    StandInTooLarge,
 }
 impl fmt::Display for AnchorError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -561,6 +622,14 @@ impl fmt::Display for AnchorError {
             Self::Utf16OutOfBounds => formatter.write_str("UTF-16 range is outside the source"),
             Self::Utf16SurrogateBoundary => {
                 formatter.write_str("UTF-16 range splits a surrogate pair")
+            }
+            Self::ElementPlaceRequired => formatter.write_str("an element anchor needs its place"),
+            Self::NotAStartTag => formatter.write_str("select an element of the design"),
+            Self::NoElement => formatter.write_str("the design has no element"),
+            Self::DesignTooLarge => formatter.write_str("the design is too large to anchor"),
+            Self::InvalidRegion => formatter.write_str("the area's region is invalid"),
+            Self::StandInTooLarge => {
+                formatter.write_str("the selected element's description is too long")
             }
         }
     }
