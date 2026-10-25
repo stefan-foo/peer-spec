@@ -24,13 +24,16 @@
 //! served copy put in `data-ps-at`. This module bounds them; the view checks that every offset is
 //! a start tag of the revision it serves and adds what the source says about the element.
 //!
-//! The host's own messages to the frame (`setTool`, `setPlaces`, `selectRelative`, `measure`,
-//! `revertPreviews`)
-//! are listed in the generated document too, so the probe and the interface share one list; the
-//! host builds them from its own state and the core never parses them.
+//! The host's own messages to the frame (`setTool`, `setPlaces`, `selectRelative`, `select`,
+//! `measure`, `preview`, `applyTweaks`, `revertPreviews`) are listed in the generated document
+//! too, so the probe and the interface share one list; the host builds them from its own state,
+//! the probe validates them against the document, and the core never parses them. Previews only
+//! change what the frame shows; a direct edit is written by the core (design §25).
 //!
-//! Depends on `serde`, `serde_json`, the renderer protocol's external-link grammar and the text
-//! limit of `files` only.
+//! Depends on `serde`, `serde_json`, the renderer protocol's external-link grammar, the text
+//! limit of `files` and the direct edits' property list and token limit (`design::edit`,
+//! `design::custom_properties`) only.
+use crate::design::edit::StyleProperty;
 use crate::files::TEXT_LIMIT;
 use crate::renderer_protocol::{FRAME_VERSION_KEY, checked_external_url};
 use serde::Serialize;
@@ -73,6 +76,26 @@ const MAXIMUM_EXCERPT_CHARACTERS: u64 = 200;
 const MAXIMUM_ROLE_BYTES: u64 = 32;
 /// Longest computed style value, in UTF-8 bytes (as long as a value a direct edit may write).
 const MAXIMUM_STYLE_VALUE_BYTES: u64 = 200;
+/// Longest whole text of a picked element without child elements, in characters: the text field
+/// starts from it (REQ-180.1); a longer text is not sent.
+const MAXIMUM_CONTENT_CHARACTERS: u64 = 10_000;
+/// Longest custom property name a tweak previews, with its `--`, in UTF-8 bytes.
+const MAXIMUM_TOKEN_NAME_BYTES: u64 = 128;
+/// Most tokens one `applyTweaks` previews: as many as Tweaks lists (design §5).
+const MAXIMUM_TWEAKS: u64 = crate::design::custom_properties::MAXIMUM_CUSTOM_PROPERTIES as u64;
+/// The CSS properties a `preview` may set: those of the properties panel (D45, D58).
+const STYLE_PROPERTIES: &[&str] = &[
+    StyleProperty::FontFamily.css_name(),
+    StyleProperty::FontSize.css_name(),
+    StyleProperty::FontWeight.css_name(),
+    StyleProperty::LineHeight.css_name(),
+    StyleProperty::Color.css_name(),
+    StyleProperty::BackgroundColor.css_name(),
+    StyleProperty::Padding.css_name(),
+    StyleProperty::Margin.css_name(),
+    StyleProperty::Gap.css_name(),
+    StyleProperty::BorderRadius.css_name(),
+];
 
 /// The path, below a view's prefix, the probe is served at.
 pub(crate) const PROBE_PATH: &str = "__peerspec/probe.js";
@@ -80,6 +103,7 @@ pub(crate) const PROBE_PATH: &str = "__peerspec/probe.js";
 const LIMITS: &[(&str, u64)] = &[
     ("maximumBlockedEntries", MAXIMUM_BLOCKED_ENTRIES),
     ("maximumClassesBytes", MAXIMUM_CLASSES_BYTES),
+    ("maximumContentCharacters", MAXIMUM_CONTENT_CHARACTERS),
     ("maximumDirectiveBytes", MAXIMUM_DIRECTIVE_BYTES),
     ("maximumExcerptCharacters", MAXIMUM_EXCERPT_CHARACTERS),
     ("maximumGeometryMagnitude", MAXIMUM_GEOMETRY_MAGNITUDE),
@@ -93,6 +117,8 @@ const LIMITS: &[(&str, u64)] = &[
     ("maximumRoleBytes", MAXIMUM_ROLE_BYTES),
     ("maximumStyleValueBytes", MAXIMUM_STYLE_VALUE_BYTES),
     ("maximumTagBytes", MAXIMUM_TAG_BYTES),
+    ("maximumTokenNameBytes", MAXIMUM_TOKEN_NAME_BYTES),
+    ("maximumTweaks", MAXIMUM_TWEAKS),
     ("maximumUrlBytes", MAXIMUM_URL_BYTES),
     ("viewIDLength", VIEW_ID_LENGTH as u64),
 ];
@@ -312,6 +338,23 @@ const RECORDS: &[Record] = &[
             Field::new("visible", Kind::Boolean),
         ],
     },
+    Record {
+        name: "stylePreview",
+        fields: &[
+            Field::offset("offset"),
+            Field::new("property", Kind::String)
+                .limited("maximumNameBytes")
+                .one_of(STYLE_PROPERTIES),
+            Field::new("value", Kind::String).limited("maximumStyleValueBytes"),
+        ],
+    },
+    Record {
+        name: "tweak",
+        fields: &[
+            Field::new("name", Kind::String).limited("maximumTokenNameBytes"),
+            Field::new("value", Kind::String).limited("maximumStyleValueBytes"),
+        ],
+    },
 ];
 
 const MESSAGES: &[Message] = &[
@@ -368,7 +411,7 @@ const MESSAGES: &[Message] = &[
     },
     Message {
         name: "pick",
-        purpose: "With Select, a click on an element: the offset of its place and why it is placed there, the clicked element's own path from the root (the last step is the element) and text excerpt, the place's box, the clicked element's computed styles, accessible role and name (computed from markup), and whether Shift was held.",
+        purpose: "With Select, a click on an element: the offset of its place and why it is placed there, the clicked element's own path from the root (the last step is the element) and text excerpt, its whole text when it has no child elements (null otherwise, or when longer than the limit), the place's box, the clicked element's computed styles, accessible role and name (computed from markup), whether Shift was held, and whether the click is the second of a double-click (which opens the text field).",
         fields: &[
             Field::offset("offset"),
             Field::new("reason", Kind::String)
@@ -376,11 +419,15 @@ const MESSAGES: &[Message] = &[
                 .one_of(PLACE_REASONS),
             Field::new("path", Kind::Records("pathStep")).limited("maximumPathSteps"),
             Field::new("text", Kind::String).characters("maximumExcerptCharacters"),
+            Field::new("content", Kind::String)
+                .characters("maximumContentCharacters")
+                .nullable(),
             Field::new("bounds", Kind::Record("bounds")),
             Field::new("styles", Kind::Record("computedStyles")),
             Field::new("role", Kind::String).limited("maximumRoleBytes"),
             Field::new("name", Kind::String).characters("maximumExcerptCharacters"),
             Field::new("shift", Kind::Boolean),
+            Field::new("double", Kind::Boolean),
         ],
     },
     Message {
@@ -421,13 +468,28 @@ const HOST_MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "select",
+        purpose: "After an own change reloaded the design, the selection is restored on the element at offset: the probe answers with a pick of the one element that carries it (shift and double false), which the host checks like any pick, or with nothing.",
+        fields: &[Field::offset("offset")],
+    },
+    Message {
         name: "measure",
         purpose: "Report ready and boxes now.",
         fields: &[],
     },
     Message {
+        name: "preview",
+        purpose: "While a value of the properties panel is being changed, show it on the elements at the offsets as an inline style, replacing the previous preview; nothing is written.",
+        fields: &[Field::new("previews", Kind::Records("stylePreview")).limited("maximumPlaces")],
+    },
+    Message {
+        name: "applyTweaks",
+        purpose: "While a token of Tweaks is being changed, show the values on the root element, replacing the previous tweak preview; nothing is written.",
+        fields: &[Field::new("tweaks", Kind::Records("tweak")).limited("maximumTweaks")],
+    },
+    Message {
         name: "revertPreviews",
-        purpose: "Remove every previewed style (previews arrive with direct edits).",
+        purpose: "Remove every previewed style and tweak, restoring the inline styles the design had.",
         fields: &[],
     },
 ];
@@ -645,6 +707,9 @@ pub struct DesignPick {
     pub path: Vec<PathStep>,
     /// The clicked element's text, whitespace collapsed, at most 200 characters.
     pub text: String,
+    /// The clicked element's whole text as the frame decoded it, when it has no child elements
+    /// and at most 10 000 characters; the text field over the element starts from it.
+    pub content: Option<String>,
     /// The place's box.
     pub bounds: DesignBounds,
     pub styles: ComputedStyles,
@@ -653,6 +718,8 @@ pub struct DesignPick {
     /// The accessible name computed from markup, at most 200 characters.
     pub name: String,
     pub shift: bool,
+    /// The click is the second of a double-click: the text field opens (REQ-180.1).
+    pub double: bool,
 }
 
 /// The box of one place the host set (`setPlaces`), by its offset.
@@ -674,11 +741,13 @@ pub(crate) struct ReportedPick {
     pub(crate) reason: PlaceReason,
     pub(crate) path: Vec<PathStep>,
     pub(crate) text: String,
+    pub(crate) content: Option<String>,
     pub(crate) bounds: DesignBounds,
     pub(crate) styles: ComputedStyles,
     pub(crate) role: String,
     pub(crate) name: String,
     pub(crate) shift: bool,
+    pub(crate) double: bool,
 }
 
 impl ReportedPick {
@@ -713,11 +782,13 @@ impl ReportedPick {
             text_only,
             path: self.path,
             text: self.text,
+            content: self.content,
             bounds: self.bounds,
             styles: self.styles,
             role: self.role,
             name: self.name,
             shift: self.shift,
+            double: self.double,
         })
     }
 }
@@ -893,11 +964,13 @@ pub(crate) fn parse_frame_message(envelope: &Value, tool_active: bool) -> FrameM
                 reason,
                 path,
                 text: text("text"),
+                content: payload["content"].as_str().map(str::to_owned),
                 bounds: bounds_of(&payload["bounds"]).unwrap_or(ZERO_BOUNDS),
                 styles: styles_of(&payload["styles"]),
                 role,
                 name: text("name"),
                 shift: flag("shift"),
+                double: flag("double"),
             }))
         }
         "clear" => FrameMessage::Clear {

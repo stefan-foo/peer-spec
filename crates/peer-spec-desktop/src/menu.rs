@@ -49,6 +49,7 @@ const ZOOM_ACTUAL: &str = "zoom_actual";
 const TOGGLE_DESIGN_FULL_SCREEN: &str = "toggle_design_full_screen";
 const TOGGLE_DESIGN_TRAY: &str = "toggle_design_tray";
 const VERSION_HISTORY: &str = "version_history";
+const DESIGN_PROPERTIES: &str = "design_properties";
 const OPEN_SETTINGS: &str = "open_settings";
 const QUIT: &str = "quit";
 
@@ -222,6 +223,14 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         Some("CmdOrCtrl+Shift+H"),
     )?;
+    // The properties panel of the selected elements (SPEC-024 REQ-180.2).
+    let design_properties = MenuItem::with_id(
+        app,
+        DESIGN_PROPERTIES,
+        "Design properties",
+        true,
+        Some("CmdOrCtrl+\\"),
+    )?;
     let quit = MenuItem::with_id(app, QUIT, "Quit Peer Spec", true, Some("CmdOrCtrl+Q"))?;
 
     #[cfg(target_os = "macos")]
@@ -310,6 +319,7 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &PredefinedMenuItem::separator(app)?,
             &design_full_screen,
             &design_tray,
+            &design_properties,
             &version_history,
         ],
     )?;

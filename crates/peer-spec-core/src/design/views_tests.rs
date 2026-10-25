@@ -982,8 +982,8 @@ fn places_named_by_the_frame_must_be_start_tags_of_the_revision() {
                 "offset": offset, "reason": reason,
                 "path": [{ "tag": "html", "id": "", "classes": "" }, { "tag": "body", "id": "", "classes": "" },
                          { "tag": clicked, "id": "", "classes": "" }],
-                "text": "Pay", "bounds": bounds, "styles": styles, "role": "paragraph", "name": "",
-                "shift": true,
+                "text": "Pay", "content": "Pay", "bounds": bounds, "styles": styles,
+                "role": "paragraph", "name": "", "shift": true, "double": false,
             }),
         )
     };
@@ -1035,6 +1035,7 @@ fn places_named_by_the_frame_must_be_start_tags_of_the_revision() {
         ),
         (paragraph, "p", PlaceReason::Own, true, true)
     );
+    assert_eq!((own.content.as_deref(), own.double), (Some("Pay"), false));
     assert_eq!(own.path.len(), 3);
     let DesignMessage::Pick { pick: made } = pick(body, "scriptMade", "button") else {
         panic!("an element made by script is placed on its nearest source element");

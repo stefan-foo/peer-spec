@@ -385,7 +385,8 @@ fn pick(change: impl FnOnce(&mut Map<String, Value>)) -> Value {
             { "tag": "button", "id": "pay", "classes": "primary  wide" },
         ],
         "text": "Pay €128.40", "bounds": bounds(), "styles": styles(),
-        "role": "button", "name": "Pay €128.40", "shift": false,
+        "role": "button", "name": "Pay €128.40", "shift": false, "content": "Pay €128.40",
+        "double": false,
     });
     change(payload.as_object_mut().expect("an object"));
     envelope("pick", payload)
@@ -409,6 +410,8 @@ fn a_pick_carries_its_place_path_text_styles_role_and_name() {
     assert_eq!(reported.path[0].id, None);
     assert_eq!(reported.styles.font_family, "\"Inter Tight\", sans-serif");
     assert_eq!(reported.styles.border_radius, "8px");
+    assert_eq!(reported.content.as_deref(), Some("Pay €128.40"));
+    assert!(!reported.double);
     assert_eq!(
         reported.bounds,
         DesignBounds {
@@ -660,7 +663,10 @@ fn host_messages_are_documented_and_never_accepted_from_the_frame() {
         "setTool",
         "setPlaces",
         "selectRelative",
+        "select",
         "measure",
+        "preview",
+        "applyTweaks",
         "revertPreviews",
     ] {
         assert!(document["hostMessages"][name].is_object(), "{name}");
@@ -677,6 +683,23 @@ fn host_messages_are_documented_and_never_accepted_from_the_frame() {
         document["hostMessages"]["selectRelative"]["fields"]["direction"]["values"],
         json!(["parent", "child"])
     );
+    // A preview sets only the properties of the panel (no width or height, D58).
+    assert_eq!(
+        document["records"]["stylePreview"]["property"]["values"],
+        json!([
+            "font-family",
+            "font-size",
+            "font-weight",
+            "line-height",
+            "color",
+            "background-color",
+            "padding",
+            "margin",
+            "gap",
+            "border-radius"
+        ])
+    );
+    assert_eq!(document["limits"]["maximumTweaks"], json!(64));
     // Sketch and Hand are cut (D58), so their keys are no tool keys.
     assert_eq!(
         document["keys"]["tool"],
