@@ -1,6 +1,7 @@
 //! Design views: registration, path rules, scope, trust, navigation answers and accounting.
 use super::*;
 use crate::ProjectTrust;
+use crate::design_protocol::{DesignBounds, PlaceBounds, PlaceReason};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -783,5 +784,151 @@ fn a_view_request_requires_every_field() {
     assert!(
         serde_json::from_value::<DesignViewSource>(json!({ "AgentCopy": { "run_id": "r" } }))
             .is_err()
+    );
+}
+
+/// REQ-189.2: every offset a frame names must be a start tag of the revision the view serves; a
+/// pick gets the place's tag and whether it holds only text from the source, never from the frame.
+#[test]
+fn places_named_by_the_frame_must_be_start_tags_of_the_revision() {
+    let fixture = Fixture::new();
+    let view = fixture.register();
+    let check = |name: &str, payload: serde_json::Value| {
+        fixture
+            .app
+            .check_design_message(
+                WINDOW,
+                &view.view_id,
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": name, "payload": payload }),
+                true,
+            )
+            .unwrap()
+    };
+    let rejected = |message: DesignMessage| match message {
+        DesignMessage::Rejected { reason, .. } => reason,
+        other => panic!("expected a rejection, got {other:?}"),
+    };
+    let paragraph = DESIGN_SOURCE.find("<p>").unwrap() as u32;
+    let body = DESIGN_SOURCE.find("<body>").unwrap() as u32;
+    let bounds = json!({ "x": 0, "y": 0, "width": 100, "height": 20 });
+    let styles = json!({
+        "fontFamily": "serif", "fontSize": "16px", "fontWeight": "400", "lineHeight": "normal",
+        "color": "rgb(0, 0, 0)", "backgroundColor": "rgba(0, 0, 0, 0)", "display": "block",
+        "width": "100px", "height": "20px", "margin": "16px 0px", "padding": "0px", "gap": "normal",
+        "borderRadius": "0px",
+    });
+    let pick = |offset: u32, reason: &str, clicked: &str| {
+        check(
+            "pick",
+            json!({
+                "offset": offset, "reason": reason,
+                "path": [{ "tag": "html", "id": "", "classes": "" }, { "tag": "body", "id": "", "classes": "" },
+                         { "tag": clicked, "id": "", "classes": "" }],
+                "text": "Pay", "bounds": bounds, "styles": styles, "role": "paragraph", "name": "",
+                "shift": true,
+            }),
+        )
+    };
+
+    assert_eq!(
+        check("hover", json!({ "offset": paragraph, "bounds": bounds })),
+        DesignMessage::Hover {
+            offset: Some(paragraph),
+            bounds: Some(DesignBounds {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 20.0,
+            }),
+        }
+    );
+    assert_eq!(
+        check("hover", json!({ "offset": null, "bounds": null })),
+        DesignMessage::Hover {
+            offset: None,
+            bounds: None,
+        }
+    );
+    // Inside a tag, in text and past the end are no places.
+    for offset in [paragraph + 1, paragraph + 3, DESIGN_SOURCE.len() as u32] {
+        assert_eq!(
+            rejected(check(
+                "hover",
+                json!({ "offset": offset, "bounds": bounds })
+            )),
+            format!("{offset} is not a start tag of the design on screen")
+        );
+        assert!(matches!(
+            pick(offset, "own", "p"),
+            DesignMessage::Rejected { .. }
+        ));
+    }
+
+    let DesignMessage::Pick { pick: own } = pick(paragraph, "own", "p") else {
+        panic!("a pick of the paragraph is accepted");
+    };
+    assert_eq!(
+        (
+            own.offset,
+            own.tag.as_str(),
+            own.reason,
+            own.text_only,
+            own.shift
+        ),
+        (paragraph, "p", PlaceReason::Own, true, true)
+    );
+    assert_eq!(own.path.len(), 3);
+    let DesignMessage::Pick { pick: made } = pick(body, "scriptMade", "button") else {
+        panic!("an element made by script is placed on its nearest source element");
+    };
+    assert_eq!(
+        (made.tag.as_str(), made.reason, made.text_only),
+        ("body", PlaceReason::ScriptMade, false)
+    );
+    assert!(matches!(
+        pick(paragraph, "own", "span"),
+        DesignMessage::Rejected { .. }
+    ));
+    assert!(matches!(
+        pick(body, "browserAdded", "div"),
+        DesignMessage::Rejected { .. }
+    ));
+
+    assert_eq!(
+        check("clear", json!({ "shift": false })),
+        DesignMessage::Clear { shift: false }
+    );
+    let place = |index: u32, offset: u32| json!({ "place": index, "offset": offset, "bounds": null, "visible": false });
+    assert_eq!(
+        check(
+            "boxes",
+            json!({ "places": [place(0, paragraph), place(1, body)] })
+        ),
+        DesignMessage::Boxes {
+            places: vec![
+                PlaceBounds {
+                    place: 0,
+                    offset: paragraph,
+                    bounds: None,
+                    visible: false,
+                },
+                PlaceBounds {
+                    place: 1,
+                    offset: body,
+                    bounds: None,
+                    visible: false,
+                },
+            ],
+        }
+    );
+    assert_eq!(
+        rejected(check(
+            "boxes",
+            json!({ "places": [place(0, paragraph), place(1, paragraph + 1)] })
+        )),
+        format!(
+            "{} is not a start tag of the design on screen",
+            paragraph + 1
+        )
     );
 }
