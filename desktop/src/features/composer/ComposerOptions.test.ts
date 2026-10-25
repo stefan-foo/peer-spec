@@ -32,6 +32,7 @@ const astra: AgentModel = {
   description: "",
   reasoning_efforts: ["low", "medium", "high"],
   default_reasoning_effort: "medium",
+  resolved_id: null,
   image_input: "Supported",
 };
 const borealis: AgentModel = { ...astra, id: "borealis", display_name: "Borealis" };
@@ -118,6 +119,7 @@ describe("composer model control", () => {
         display_name: "Plain model",
         reasoning_efforts: ["default"],
         default_reasoning_effort: "default",
+        resolved_id: null,
       },
       borealis,
     ];
@@ -276,12 +278,14 @@ describe("composer model control", () => {
       ...borealis,
       reasoning_efforts: ["low", "medium", "high", "xhigh", "max"],
       default_reasoning_effort: "high",
+      resolved_id: null,
     };
     const lone: AgentModel = {
       ...astra,
       id: "lone",
       reasoning_efforts: ["low"],
       default_reasoning_effort: "low",
+      resolved_id: null,
     };
     state.models.pickable.models = [astra, wide, lone, { ...astra, id: "twin" }];
     const container = render();
