@@ -1,6 +1,6 @@
 # SPEC-024 — Design canvas for HTML documents
 
-Status: **Draft for review (2026-10-22), revised 2026-10-24 (round 2). Not authorized; no code.** Revised again 2026-10-25 after a
+Status: **Draft for review (2026-10-22), revised 2026-10-24 (round 2). Authorized for implementation 2026-10-25.** Revised again 2026-10-25 after a
 second independent review (D50–D54). Decisions D1–D13
 come from the [proposal](proposal.md) (2026-10-18 and 2026-10-21); D14–D29 were recorded with the user on
 2026-10-21/22, D24–D29 after an independent specification review; D30–D43 on 2026-10-24 from the round-2 proposal
@@ -131,6 +131,9 @@ check; D13 after SPEC-021.
 | D52 | **One request, one specification.** All places of a request are in one specification; places from a screen and from the design system (another specification) cannot be combined ("Send these separately"). Edit component opens its request on the design system's specification. |
 | D53 | **Pictures are message attachments.** Request and look-again pictures are stored and delivered with the existing composer attachments (validation, limits, providers, capture copies); the design request adds only which screen and role each picture has. They count toward a message's attachment limit. |
 | D54 | **Keep after the file changed.** When a screen's file changed after the agent's proposal was made (for example by your direct edit), Keep opens the change card's refreshed preview to review and accept, as Accept does today; "different places apply together" waits for SPEC-020 D7. |
+| D55 | (Q9, answered 2026-10-25) If the T4.1 probe shows Chromium does not paint a hidden or covered window, the look-again pass **waits until the main window is visible** (no app-wide background painting). |
+| D56 | (Q10, answered 2026-10-25) The design system is **a specification the person chooses** as the project's design system; other specifications' screens link its files. |
+| D57 | (Q11, answered 2026-10-25) Canvas keys are written **sorted** in the first release; no `preserve_order` feature. |
 
 ## Terms
 
@@ -750,10 +753,4 @@ Next free IDs after this specification: REQ-241, SCN-585.
 
 ## Open questions
 
-| ID | Question | Proposed answer |
-|---|---|---|
-| Q9 | After the T4.1 probe, only if Chromium does not paint an off-screen or covered window in production: keep Chromium painting background windows for the whole app (the two process-wide switches the e2e build uses, some battery cost), or let the look-again pass wait until the main window is visible? | Decide after the probe, with its measurements. |
-| Q10 | Where does the design system (D42) live on disk? Agents edit only their specification's private copy today (SPEC-016), so a folder outside every specification cannot be proposed without widening that copy. | A specification chosen as the project's design system (for example `.specs/design-system/`, named in the project's settings); every other specification's screens link its tokens and components, and requests on it are discussions of that specification. Alternative: a `design-system/` folder outside the specifications, which needs the private copy and proposals to cover a second root. |
-| Q11 | Writing a canvas back with the default JSON map sorts keys alphabetically, which reorders files made by other tools on the first save. (Direct edits of HTML are exact byte edits and reorder nothing.) | Accept key sorting for the first release; keeping the original order needs serde_json's `preserve_order` feature, an approval for a dependency feature. |
-
-Q1–Q8 are answered (D1–D4, D13–D16); C1–C6 of the round-2 proposal are answered (D30–D43).
+None. Q9, Q10 and Q11 were answered on 2026-10-25 (D55–D57).
