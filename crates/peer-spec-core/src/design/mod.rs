@@ -8,6 +8,7 @@
 //! - [`source_map`]: byte-exact element places in the source and the served copy (ADR-001).
 //! - [`views`]: registered views and the files the design protocol serves them (ADR-005).
 
+pub(crate) mod requests;
 // The views use the tokenizer and the served copy; the element accessors serve element anchors,
 // direct edits and the rendered review (SPEC-024 T2.1, T3.2, T5.1).
 #[cfg_attr(

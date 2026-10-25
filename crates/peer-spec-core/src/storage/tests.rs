@@ -773,6 +773,13 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "sqlite_autoindex_agent_asks_1",
             "agent_asks_conversation",
             "agent_ask_reservation",
+            "sqlite_autoindex_design_drafts_1",
+            "sqlite_autoindex_design_drafts_2",
+            "sqlite_autoindex_design_requests_1",
+            "sqlite_autoindex_design_places_1",
+            "sqlite_autoindex_design_pictures_1",
+            "design_pictures_deleted",
+            "sqlite_autoindex_design_checks_1",
         ]
         .map(str::to_owned),
     );
@@ -2991,4 +2998,95 @@ fn schema_40_upgrade_stores_the_composer_recipient_in_place_of_the_mode() {
     assert_eq!(unreadable("drafts"), ["u-invalid", "u-unknown"]);
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 39).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 41 adds the design drafts, sent design requests, their places, pictures and checks, new
+/// and empty tables: every row of a schema 40 store is kept, a message's picture rows go with the
+/// message (and its attachment links with them), the cut actions and place kinds are refused, and
+/// a schema 40 build refuses the upgraded store.
+#[test]
+fn schema_41_upgrade_keeps_rows_and_adds_empty_design_tables() {
+    let scratch = Scratch::new("design-requests-upgrade");
+    populated_schema_31(&scratch);
+    {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..40 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        db.execute_batch("PRAGMA user_version=40; COMMIT; PRAGMA foreign_keys=ON;")
+            .unwrap();
+    }
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let count = |table: &str| -> i64 {
+        db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    for table in [
+        "design_drafts",
+        "design_requests",
+        "design_places",
+        "design_pictures",
+        "design_checks",
+    ] {
+        assert_eq!(count(table), 0, "{table}");
+    }
+    let request = |message: &str, action: &str| {
+        db.execute(
+            "INSERT INTO design_requests(message_id,relative_path,action,viewport_width,
+                viewport_height,blocked,loaded_paths,look_again)
+             VALUES(?1,'home.html',?2,393,852,'[]','[]',1)",
+            [message, action],
+        )
+    };
+    request("m2", "Polish").unwrap();
+    assert!(request("m3", "Match").is_err(), "a cut action is refused");
+    let place = |kind: &str| {
+        db.execute(
+            "INSERT INTO design_places(owner_kind,owner_id,number,kind,specification_id,
+                screen_path,source_revision,evidence,evidence_digest,words,details)
+             VALUES('Message','m2',1,?1,'s1','home.html','r','{}','d','Tighter','{}')",
+            [kind],
+        )
+    };
+    assert!(place("Sketch").is_err(), "a cut place kind is refused");
+    place("Element").unwrap();
+    let digest = "a".repeat(64);
+    db.execute_batch(&format!(
+        "INSERT INTO attachments(id,digest,name,media_type,bytes) VALUES('p1','{digest}','screen-1.png','image/png',1);
+         INSERT INTO message_attachments(message_id,ordinal,attachment_id) VALUES('m2',0,'p1');
+         INSERT INTO design_pictures(message_id,ordinal,role,screen_path,attachment_ordinal)
+             VALUES('m2',1,'Request','home.html',0);
+         INSERT INTO design_pictures(message_id,ordinal,role,screen_path,no_picture_reason)
+             VALUES('m2',2,'Request','other.html','The screen did not load');
+         INSERT INTO design_pictures(message_id,ordinal,role,screen_path,attachment_ordinal)
+             VALUES('m3',1,'LookAgain','home.html',0);"
+    ))
+    .unwrap();
+    assert!(
+        db.execute(
+            "INSERT INTO design_pictures(message_id,ordinal,role,screen_path) VALUES('m2',3,'Request','x.html')",
+            [],
+        )
+        .is_err(),
+        "a picture row has an attachment or the reason it has none"
+    );
+    db.execute_batch(
+        "DELETE FROM message_versions WHERE message_id='m2'; DELETE FROM messages WHERE id='m2';",
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            count("design_pictures"),
+            count("message_attachments"),
+            count("attachments")
+        ),
+        (1, 0, 0)
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 40).unwrap(), StoreGeneration::Newer);
 }

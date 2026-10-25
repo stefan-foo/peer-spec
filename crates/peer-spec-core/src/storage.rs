@@ -203,6 +203,14 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::conversations::upgrade_to_40,
         rebuilds_tables: false,
     },
+    // Design drafts and sent design requests (SPEC-024 design §8): their places, the screen and
+    // role of each picture, the look-again state of their runs and the trigger that removes a
+    // message's picture rows with it; new tables and a trigger only. A schema 40 build refuses
+    // the upgraded store.
+    Upgrade {
+        apply: crate::design::requests::upgrade_to_41,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

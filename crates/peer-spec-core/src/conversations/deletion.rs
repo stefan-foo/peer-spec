@@ -160,6 +160,9 @@ impl Workbench {
         // context row, and its folder after the commit (SPEC-016 REQ-102.11).
         let closed =
             crate::agent::workspace::forget_conversation_context(&transaction, conversation_id)?;
+        // Design request rows name the messages, so they go first; picture rows and attachment
+        // links go with each message by trigger.
+        crate::design::requests::forget_discussion(&transaction, conversation_id)?;
         for sql in [
             "DELETE FROM submissions WHERE draft_id IN (SELECT id FROM drafts WHERE conversation_id=?1)",
             "DELETE FROM message_versions WHERE message_id IN (SELECT id FROM messages WHERE conversation_id=?1)",
