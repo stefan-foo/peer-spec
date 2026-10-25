@@ -1,6 +1,6 @@
 // SPEC-024 T2.5 (SCN-470, 471, 472, 475 with a restart, 548; REQ-178, REQ-179): in design mode a click on a
-// design element selects it and opens the selection dialog under it ("element · Checkout › Button “Pay”",
-// the field focused, three starters that only fill the field), Another place keeps the place in the tray,
+// design element selects it and opens the selection dialog under it ("Button “Pay” · select.html", the To
+// control readable, the field focused, three starters that only fill the field), Another place keeps the place in the tray,
 // Shift-click keeps the open selection and selects the next, removing a place renumbers the rest, an
 // element made by the design's script selects its nearest source element and says so, a place hidden at
 // another size reads "1 not shown at this size", Ctrl+J hides and shows the tray, Esc closes the dialog
@@ -15,6 +15,7 @@ import { addFixtureProject, FIXTURE_SPECIFICATION, selectedFileTab } from "./fix
 import {
   DESIGN_BAR,
   DESIGN_BUTTON,
+  DESIGN_FRAME,
   DIALOG,
   DIALOG_FIELD,
   SELECT,
@@ -74,7 +75,8 @@ export async function run(app) {
   await pickElement(window, "#pay", "the dialog to open", () => dialogOpen(window));
   await window.screenshot("02-dialog");
   let dialog = await dialogState(window);
-  check(dialog.quote === "element·select.html › Button “Pay”", `The quote line reads ${JSON.stringify(dialog.quote)}.`);
+  check(dialog.quote === "Button “Pay”·select.html", `The quote line reads ${JSON.stringify(dialog.quote)}.`);
+  check(dialog.to === "Your agent" || dialog.to === "Chat", `The send pill names ${JSON.stringify(dialog.to)} as the recipient.`);
   await window.waitUntil("the dialog's field to have the focus", async () => (await dialogState(window)).focused, { timeout: 3_000 }).catch(async () => {
     throw new StepFailure(`The dialog's field does not have the focus after the pick: ${await window.evaluate(`[document.activeElement?.outerHTML.slice(0, 60), document.querySelector(".design-selection-dialog textarea")?.outerHTML.slice(0, 260), document.hasFocus()].join(" / ")`)}.`);
   });
@@ -147,6 +149,24 @@ export async function run(app) {
   await window.press("j", { ctrl: true });
   await window.waitUntil("the tray to show", () => trayShown(window));
 
+  // `[` and `]` move a single selection to the parent and the first child (REQ-179.1): with the focus in the
+  // application, then with it inside the design (the frame forwards the key).
+  const quoteIs = (start) => async () => (await dialogState(window))?.quote.startsWith(start) ?? false;
+  await pickElement(window, "#pay", "the dialog on Pay", quoteIs("Button “Pay”"));
+  await window.evaluate(`(() => { document.activeElement?.blur(); document.querySelector(".design-surface").focus(); })()`);
+  await window.press("[");
+  await window.waitUntil("[ to select the parent", quoteIs("Div"));
+  await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_FRAME)}).focus()`);
+  await window.press("]");
+  await window.waitUntil("] to select the first child", quoteIs("Paragraph “Total"));
+
+  // F6 with the focus inside the design moves it to the next region, out of the frame.
+  await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_FRAME)}).focus()`);
+  await window.press("F6");
+  await window.waitUntil("F6 to leave the design frame", () =>
+    window.evaluate(`document.activeElement !== document.body && !(document.activeElement instanceof HTMLIFrameElement) && !document.querySelector(".design-surface").contains(document.activeElement)`),
+  );
+
   // Resize sweep with the dialog and the tray open; light and dark.
   await pickElement(window, "#back", "the dialog on Back", () => dialogOpen(window));
   await typeInDialog(window, "Move this to the left");
@@ -156,6 +176,7 @@ export async function run(app) {
       await window.screenshot(`08-sweep-${String(width)}-failed`);
       throw new StepFailure(`${error.message} ${JSON.stringify(await layoutProblems(window))}`);
     });
+    check((await dialogState(window)).to !== null, `At ${String(width)} px the send pill shows only an initial for To.`);
     await window.screenshot(`08-sweep-${String(width)}`);
   }
   await window.emulateViewport(null);

@@ -60,8 +60,14 @@ const compactBarBelow = 470;
 /** The room the tray takes at the bottom of the stage, which the dialog keeps clear of, in CSS pixels. */
 const trayReserve = 96;
 
-/** The keys of the tools that arrive with later increments (Area, Play, and moving to the parent or child). */
-const futureToolKeys: ReadonlySet<string> = new Set(["r", "p", "[", "]", "Enter"]);
+/** The keys of the tools that arrive with later increments (Area and Play). */
+const futureToolKeys: ReadonlySet<string> = new Set(["r", "p", "Enter"]);
+
+/** `[` selects the parent of the selected element, `]` its first child (REQ-179.1). */
+function relativeDirection(key: string): "parent" | "child" | null {
+  if (key === "[") return "parent";
+  return key === "]" ? "child" : null;
+}
 
 /** Where a discussion's anchor is in the current saved design, or `null` when it is not attached. */
 function attachedAt(anchor: DiscussionAnchor): AnchorAttachment | null {
@@ -458,6 +464,15 @@ export function DesignSurface({
     latest.current = { tool, selection, syncFrame, onEscape, toggleSelect, cancelReattach, designMode, canComment };
   });
 
+  /** `[` or `]`: asks the frame for the parent or first child of the selected element. */
+  const moveSelection = useCallback((key: string) => {
+    const target = frame.current?.contentWindow;
+    const open = latest.current.selection.selection;
+    const direction = relativeDirection(key);
+    if (target === null || target === undefined || open === null || direction === null) return;
+    postToDesignFrame(target, { name: "selectRelative", payload: { offset: open.place.offset, direction } });
+  }, []);
+
   // Messages from the frame: only from its window, and only view state comes out of the core.
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -494,6 +509,8 @@ export function DesignSurface({
               if (shell !== null && shell !== undefined) focusNextRegion(shell, key.shift ? -1 : 1);
             } else if (plain && key.key.toLowerCase() === "v") {
               if (now.designMode && now.canComment) now.toggleSelect();
+            } else if (plain && relativeDirection(key.key) !== null) {
+              moveSelection(key.key);
             } else if (plain && futureToolKeys.has(key.key)) {
               // The tools these keys choose arrive with their increments.
             } else {
@@ -516,7 +533,7 @@ export function DesignSurface({
     return () => {
       window.removeEventListener("message", onMessage);
     };
-  }, [openLink, refreshAccounting]);
+  }, [openLink, refreshAccounting, moveSelection]);
 
   // Keys pressed with the focus in the application: V chooses Select, Escape ends a selection.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -538,6 +555,9 @@ export function DesignSurface({
         event.preventDefault();
         cancelReattach();
       }
+    } else if (relativeDirection(event.key) !== null && !event.shiftKey && selection.selection !== null) {
+      event.preventDefault();
+      moveSelection(event.key);
     } else if (event.key.toLowerCase() === "v" && !event.shiftKey && designMode && canComment) {
       event.preventDefault();
       toggleSelect();

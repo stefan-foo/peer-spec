@@ -25,6 +25,24 @@
       "fields": {},
       "purpose": "Remove every previewed style (previews arrive with direct edits)."
     },
+    "selectRelative": {
+      "fields": {
+        "direction": {
+          "limit": "maximumNameBytes",
+          "type": "string",
+          "values": [
+            "parent",
+            "child"
+          ]
+        },
+        "offset": {
+          "limit": "maximumOffset",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "purpose": "The selection moved to the parent or first child of the element at offset (`[` and `]`): the probe answers with a pick of that element, which the host checks like any pick, or with nothing when there is none."
+    },
     "setPlaces": {
       "fields": {
         "offsets": {

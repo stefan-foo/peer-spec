@@ -11,7 +11,7 @@
   // navigating the frame) and, with Select, `hover`, `pick` and `clear`; `boxes` follow the places
   // the host set. The design's own scripts can post the same messages, so the host validates every
   // one in the core (`check_design_message`) and never acts on anything but view state. It takes
-  // `setTool`, `setPlaces`, `measure` and `revertPreviews` from its parent window only.
+  // `setTool`, `setPlaces`, `selectRelative`, `measure` and `revertPreviews` from its parent window only.
   "use strict";
 
   const host = window.parent;
@@ -27,6 +27,7 @@
   const getAttribute = Element.prototype.getAttribute;
   const rectOf = Element.prototype.getBoundingClientRect;
   const selectAll = Document.prototype.querySelectorAll;
+  const selectWithin = Element.prototype.querySelectorAll;
   const Observer = window.MutationObserver;
   const encoder = new TextEncoder();
 
@@ -38,6 +39,7 @@
   const impliedTags = new Set(protocol.impliedTags);
   const styleProperties = Object.keys(protocol.records.computedStyles);
   const tools = new Set(protocol.hostMessages.setTool.fields.tool.values);
+  const directions = new Set(protocol.hostMessages.selectRelative.fields.direction.values);
   const viewID = window.location.pathname.split("/")[1] || "";
   const here = new URL(window.location.href);
 
@@ -305,6 +307,38 @@
       if (!type.startsWith("touch")) event.preventDefault();
     }, { capture: true, passive: false });
   }
+  function reportPick(target, place, shift) {
+    send("pick", {
+      offset: place.offset,
+      reason: place.reason,
+      path: pathOf(target),
+      text: excerpt(target.textContent || "", limits.maximumExcerptCharacters),
+      bounds: boundsOf(place.element),
+      styles: stylesOf(target),
+      role: roleOf(target),
+      name: nameOf(target),
+      shift,
+    });
+  }
+  // `[` and `]`: the element with its own place nearest above, or first below, the selected one.
+  function relativeOf(element, direction) {
+    const own = candidate => {
+      const place = placeOf(candidate);
+      return place !== null && place.element === candidate ? place : null;
+    };
+    if (direction === "parent") {
+      for (let ancestor = parentOf(element); ancestor !== null; ancestor = parentOf(ancestor)) {
+        const place = own(ancestor);
+        if (place !== null) return place;
+      }
+      return null;
+    }
+    for (const descendant of selectWithin.call(element, `[${offsetAttribute}]`)) {
+      const place = own(descendant);
+      if (place !== null) return place;
+    }
+    return null;
+  }
   listen.call(window, "click", event => {
     if (tool !== "select") return;
     event.stopImmediatePropagation();
@@ -315,17 +349,7 @@
       send("clear", { shift: event.shiftKey });
       return;
     }
-    send("pick", {
-      offset: place.offset,
-      reason: place.reason,
-      path: pathOf(target),
-      text: excerpt(target.textContent || "", limits.maximumExcerptCharacters),
-      bounds: boundsOf(place.element),
-      styles: stylesOf(target),
-      role: roleOf(target),
-      name: nameOf(target),
-      shift: event.shiftKey,
-    });
+    reportPick(target, place, event.shiftKey);
   }, true);
 
   // Keys: Esc, F6 and F11, Ctrl or Cmd shortcuts except the editing keys the frame keeps (select
@@ -418,6 +442,14 @@
         reportBoxes();
         if (places.length === 0) send("boxes", { places: [] });
         break;
+      case "selectRelative": {
+        if (tool !== "select" || !Number.isSafeInteger(payload.offset) || payload.offset < 0
+          || !directions.has(payload.direction)) return;
+        const matches = selectAll.call(document, `[${offsetAttribute}="${payload.offset}"]`);
+        const place = matches.length === 1 ? relativeOf(matches[0], payload.direction) : null;
+        if (place !== null) reportPick(place.element, place, false);
+        break;
+      }
       case "measure":
         reportReady();
         reportBoxes();

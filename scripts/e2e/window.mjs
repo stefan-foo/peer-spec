@@ -80,11 +80,14 @@ const KEYS = {
   ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
   ArrowRight: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
   PageDown: { key: "PageDown", code: "PageDown", keyCode: 34 },
+  F6: { key: "F6", code: "F6", keyCode: 117 },
   F10: { key: "F10", code: "F10", keyCode: 121 },
   F11: { key: "F11", code: "F11", keyCode: 122 },
   ContextMenu: { key: "ContextMenu", code: "ContextMenu", keyCode: 93 },
   ",": { key: ",", code: "Comma", keyCode: 188 },
   "=": { key: "=", code: "Equal", keyCode: 187 },
+  "[": { key: "[", code: "BracketLeft", keyCode: 219 },
+  "]": { key: "]", code: "BracketRight", keyCode: 221 },
 };
 
 function keyDefinition(key) {
