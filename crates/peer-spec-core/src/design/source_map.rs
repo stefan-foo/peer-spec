@@ -1,0 +1,959 @@
+//! Byte-exact element places in a design's HTML source (SPEC-024 design §5, ADR-001).
+//!
+//! [`SourceMap::parse`] tokenizes a design the way a browser's HTML tokenizer does, as far as
+//! element places need: the data state, start and end tags with quoted and unquoted attribute
+//! values, comments (including the abrupt `<!-->` and `--!>` forms), `<!DOCTYPE>` and other bogus
+//! comments, CDATA sections in SVG and MathML, raw text (`script` with its escaped states,
+//! `style`, `xmp`, `iframe`, `noembed`, `noframes`, `noscript`), escapable raw text (`textarea`,
+//! `title`) and `plaintext`. It does **not** build the browser's tree: implied elements,
+//! implied end tags and misnesting are left to the browser, whose tree carries each element's
+//! start-tag offset through the served copy's `data-ps-at` attribute.
+//!
+//! Structure comes from a name stack: an end tag closes the nearest open element of that name;
+//! elements it skips, and elements still open at the end, are *unclosed*. An unclosed element's
+//! full range is its start tag alone (REQ-182.4) and the elements after it belong to its parent,
+//! so every element's range contains its children's.
+//!
+//! The map borrows the revision's text; offsets are UTF-8 byte offsets of that text, including a
+//! byte-order mark. It depends on `files` (the text limit) and `anchors` (line numbers) only.
+
+use crate::{anchors::SourceLines, files::TEXT_LIMIT};
+use std::{fmt, ops::Range};
+
+/// The attribute the served copy adds to every start tag, holding the tag's source offset.
+pub const SERVED_OFFSET_ATTRIBUTE: &str = "data-ps-at";
+
+/// The longest probe script URL accepted by [`ProbeScript::new`].
+const PROBE_SOURCE_LIMIT: usize = 512;
+
+/// Index of an element in its [`SourceMap`], in source order of the start tags.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ElementId(usize);
+
+impl ElementId {
+    /// The element's position among the map's elements.
+    pub const fn index(self) -> usize {
+        self.0
+    }
+}
+
+/// The namespace an element is tokenized in; foreign elements honour `/>` and allow CDATA.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Namespace {
+    Html,
+    Svg,
+    MathMl,
+}
+
+/// How an element's source ends.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ElementEnd {
+    /// An HTML void element (`br`, `img`, …): the start tag is the whole element.
+    Void,
+    /// A foreign (SVG or MathML) element written `<tag … />`.
+    SelfClosing,
+    /// The matching end tag, from its `<` to after its `>`.
+    EndTag(Range<usize>),
+    /// No end tag closes it: an end tag of an ancestor did, or the source ended.
+    Unclosed,
+}
+
+/// How an attribute value is delimited in the source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AttributeQuote {
+    Double,
+    Single,
+    Unquoted,
+}
+
+/// An attribute value's raw source (character references are not decoded).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AttributeValue {
+    range: Range<usize>,
+    quote: AttributeQuote,
+}
+
+impl AttributeValue {
+    /// The value's bytes, without its quotes.
+    pub fn range(&self) -> Range<usize> {
+        self.range.clone()
+    }
+    pub const fn quote(&self) -> AttributeQuote {
+        self.quote
+    }
+}
+
+/// One attribute of a start tag as written, duplicates included.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceAttribute {
+    /// ASCII-lowercased, as the browser stores it.
+    name: String,
+    name_range: Range<usize>,
+    /// `None` for an attribute written without `=`.
+    value: Option<AttributeValue>,
+}
+
+impl SourceAttribute {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn name_range(&self) -> Range<usize> {
+        self.name_range.clone()
+    }
+    pub const fn value(&self) -> Option<&AttributeValue> {
+        self.value.as_ref()
+    }
+}
+
+/// One start tag of the source with its end and its place in the name-stack structure.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceElement {
+    id: ElementId,
+    /// ASCII-lowercased tag name.
+    tag: String,
+    namespace: Namespace,
+    /// From the `<` to after the `>`.
+    start_tag: Range<usize>,
+    /// Where the tag name ends; the served copy inserts its attribute here.
+    name_end: usize,
+    end: ElementEnd,
+    parent: Option<ElementId>,
+    children: Vec<ElementId>,
+    attributes: Vec<SourceAttribute>,
+}
+
+impl SourceElement {
+    pub const fn id(&self) -> ElementId {
+        self.id
+    }
+    pub fn tag(&self) -> &str {
+        &self.tag
+    }
+    pub const fn namespace(&self) -> Namespace {
+        self.namespace
+    }
+    /// The offset of the start tag's `<`: the element's place, as `data-ps-at` carries it.
+    pub const fn offset(&self) -> usize {
+        self.start_tag.start
+    }
+    pub fn start_tag(&self) -> Range<usize> {
+        self.start_tag.clone()
+    }
+    pub const fn end(&self) -> &ElementEnd {
+        &self.end
+    }
+    /// Start tag to matching end tag, or the start tag alone for void, self-closing and
+    /// unclosed elements (REQ-182.4).
+    pub fn full_range(&self) -> Range<usize> {
+        match &self.end {
+            ElementEnd::EndTag(end_tag) => self.start_tag.start..end_tag.end,
+            ElementEnd::Void | ElementEnd::SelfClosing | ElementEnd::Unclosed => {
+                self.start_tag.clone()
+            }
+        }
+    }
+    pub const fn parent(&self) -> Option<ElementId> {
+        self.parent
+    }
+    /// Child elements in source order.
+    pub fn children(&self) -> &[ElementId] {
+        &self.children
+    }
+    /// Attributes in source order, duplicates included.
+    pub fn attributes(&self) -> &[SourceAttribute] {
+        &self.attributes
+    }
+    /// The first attribute named `name` (lowercase), the one the browser keeps.
+    pub fn attribute(&self, name: &str) -> Option<&SourceAttribute> {
+        self.attributes
+            .iter()
+            .find(|attribute| attribute.name == name)
+    }
+}
+
+/// The probe `<script>` the served copy inserts; its URL is checked so the markup stays one
+/// well-formed element whatever the caller passes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProbeScript {
+    markup: String,
+}
+
+impl ProbeScript {
+    /// A probe loaded from `src`, a root-relative URL path of ASCII letters, digits, `/`, `.`,
+    /// `_` and `-` (at most 512 bytes).
+    pub fn new(src: &str) -> Result<Self, SourceMapError> {
+        let valid = src.starts_with('/')
+            && src.len() <= PROBE_SOURCE_LIMIT
+            && src
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte));
+        if !valid {
+            return Err(SourceMapError::InvalidProbeSource);
+        }
+        Ok(Self {
+            markup: format!("<script src=\"{src}\"></script>"),
+        })
+    }
+    pub fn markup(&self) -> &str {
+        &self.markup
+    }
+}
+
+/// Why a source map or served copy could not be made.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SourceMapError {
+    /// The design is larger than the text limit.
+    TooLarge { bytes: usize, limit: u64 },
+    /// The probe URL is not a plain root-relative path.
+    InvalidProbeSource,
+}
+
+impl fmt::Display for SourceMapError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLarge { bytes, limit } => {
+                write!(formatter, "design is {bytes} bytes; limit is {limit}")
+            }
+            Self::InvalidProbeSource => formatter.write_str("probe script URL is not a plain path"),
+        }
+    }
+}
+
+impl std::error::Error for SourceMapError {}
+
+/// The elements of one design revision with their exact source ranges.
+///
+/// Immutable after [`SourceMap::parse`]; it borrows the revision's text, so offsets always refer
+/// to the bytes it was made from.
+#[derive(Clone, Debug)]
+pub struct SourceMap<'a> {
+    source: &'a str,
+    /// In source order of their start tags; `ElementId(i)` is `elements[i]`.
+    elements: Vec<SourceElement>,
+    /// Elements without a parent, in source order.
+    roots: Vec<ElementId>,
+    /// Where the served copy inserts the probe script.
+    probe_at: usize,
+}
+
+impl<'a> SourceMap<'a> {
+    /// Tokenizes `source`, a design of at most the text limit (2 MiB).
+    pub fn parse(source: &'a str) -> Result<Self, SourceMapError> {
+        if source.len() as u64 > TEXT_LIMIT {
+            return Err(SourceMapError::TooLarge {
+                bytes: source.len(),
+                limit: TEXT_LIMIT,
+            });
+        }
+        Ok(Tokenizer::new(source).run())
+    }
+
+    pub const fn source(&self) -> &'a str {
+        self.source
+    }
+
+    /// All elements in source order.
+    pub fn elements(&self) -> &[SourceElement] {
+        &self.elements
+    }
+
+    /// The element `id` names, or `None` for an id of another map.
+    pub fn element(&self, id: ElementId) -> Option<&SourceElement> {
+        self.elements.get(id.0)
+    }
+
+    /// Elements without a parent, in source order.
+    pub fn roots(&self) -> &[ElementId] {
+        &self.roots
+    }
+
+    /// The element whose start tag begins exactly at `offset`; any other offset (inside a tag,
+    /// in text, a comment or raw text) is refused with `None` (REQ-189.2).
+    pub fn element_at(&self, offset: usize) -> Option<&SourceElement> {
+        self.elements
+            .binary_search_by_key(&offset, SourceElement::offset)
+            .ok()
+            .map(|index| &self.elements[index])
+    }
+
+    /// The raw value of `element`'s first attribute named `name` (lowercase); an attribute
+    /// written without a value gives `""`.
+    pub fn attribute_value(&self, element: &SourceElement, name: &str) -> Option<&'a str> {
+        let source = self.source;
+        element.attribute(name).map(|attribute| {
+            attribute
+                .value
+                .as_ref()
+                .map_or("", |value| &source[value.range.clone()])
+        })
+    }
+
+    /// The lines `element`'s full range covers.
+    pub fn lines(&self, element: &SourceElement) -> SourceLines {
+        let range = element.full_range();
+        SourceLines::of(self.source, range.start, range.end)
+    }
+
+    /// The sibling element before `element` (same parent, or both roots).
+    pub fn previous_sibling(&self, element: &SourceElement) -> Option<&SourceElement> {
+        let siblings = self.siblings(element);
+        let position = siblings.binary_search(&element.id).ok()?;
+        position
+            .checked_sub(1)
+            .and_then(|previous| self.element(siblings[previous]))
+    }
+
+    /// The sibling element after `element` (same parent, or both roots).
+    pub fn next_sibling(&self, element: &SourceElement) -> Option<&SourceElement> {
+        let siblings = self.siblings(element);
+        let position = siblings.binary_search(&element.id).ok()?;
+        siblings
+            .get(position + 1)
+            .and_then(|next| self.element(*next))
+    }
+
+    fn siblings(&self, element: &SourceElement) -> &[ElementId] {
+        match element.parent.and_then(|parent| self.element(parent)) {
+            Some(parent) => &parent.children,
+            None => &self.roots,
+        }
+    }
+
+    /// Where the served copy inserts the probe: right after the first `<head>` start tag when
+    /// only `html` precedes it, else before the first element, else at the end.
+    pub const fn probe_offset(&self) -> usize {
+        self.probe_at
+    }
+
+    /// The copy the design protocol serves (ADR-001): ` data-ps-at="<offset>"` right after every
+    /// start tag's name, so it precedes (and wins over) any attribute of that name in the
+    /// source, and the probe script at [`Self::probe_offset`] when `probe` is given. Removing
+    /// exactly those insertions gives the source back.
+    pub fn served_copy(&self, probe: Option<&ProbeScript>) -> String {
+        let per_element = SERVED_OFFSET_ATTRIBUTE.len() + 16;
+        let mut served = String::with_capacity(
+            self.source.len()
+                + self.elements.len() * per_element
+                + probe.map_or(0, |script| script.markup.len()),
+        );
+        let mut copied = 0;
+        let mut pending_probe = probe;
+        for element in &self.elements {
+            if let Some(script) = pending_probe.filter(|_| self.probe_at <= element.name_end) {
+                served.push_str(&self.source[copied..self.probe_at]);
+                served.push_str(&script.markup);
+                copied = self.probe_at;
+                pending_probe = None;
+            }
+            served.push_str(&self.source[copied..element.name_end]);
+            served.push(' ');
+            served.push_str(SERVED_OFFSET_ATTRIBUTE);
+            served.push_str("=\"");
+            served.push_str(&element.offset().to_string());
+            served.push('"');
+            copied = element.name_end;
+        }
+        if let Some(script) = pending_probe {
+            served.push_str(&self.source[copied..self.probe_at]);
+            served.push_str(&script.markup);
+            copied = self.probe_at;
+        }
+        served.push_str(&self.source[copied..]);
+        served
+    }
+}
+
+/// What follows a start tag of an HTML element until its end tag.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Content {
+    Markup,
+    /// `style`, `xmp`, `iframe`, `noembed`, `noframes`, `noscript`; also `textarea` and `title`
+    /// (escapable raw text: character references do not matter for places).
+    RawText,
+    /// `script`, whose end tag is not recognised inside its escaped `<!-- <script> -->` text.
+    ScriptData,
+    /// `plaintext`: the rest of the source is text.
+    PlainText,
+}
+
+/// An element on the name stack.
+#[derive(Clone, Copy, Debug)]
+struct OpenElement {
+    id: ElementId,
+    /// The namespace its child elements start in (HTML in integration points).
+    children_namespace: Namespace,
+}
+
+/// A tag's syntax as scanned, before it is interpreted as an element.
+struct ScannedTag {
+    name: Range<usize>,
+    /// After the `>`.
+    end: usize,
+    self_closing: bool,
+    attributes: Vec<SourceAttribute>,
+}
+
+/// One pass over the source, building the elements and their structure.
+struct Tokenizer<'a> {
+    source: &'a str,
+    bytes: &'a [u8],
+    elements: Vec<SourceElement>,
+    roots: Vec<ElementId>,
+    open: Vec<OpenElement>,
+    head: Option<ElementId>,
+    only_html_so_far: bool,
+}
+
+impl<'a> Tokenizer<'a> {
+    fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            bytes: source.as_bytes(),
+            elements: Vec::new(),
+            roots: Vec::new(),
+            open: Vec::new(),
+            head: None,
+            only_html_so_far: true,
+        }
+    }
+
+    fn run(mut self) -> SourceMap<'a> {
+        let mut position = 0;
+        while let Some(less_than) = find_byte(self.bytes, b'<', position) {
+            position = self.markup_at(less_than);
+        }
+        while let Some(unclosed) = self.open.pop() {
+            self.leave_unclosed(unclosed.id);
+        }
+        let probe_at = match (self.head, self.elements.first()) {
+            (Some(head), _) => self.elements[head.0].start_tag.end,
+            (None, Some(first)) => first.offset(),
+            (None, None) => self.source.len(),
+        };
+        SourceMap {
+            source: self.source,
+            elements: self.elements,
+            roots: self.roots,
+            probe_at,
+        }
+    }
+
+    /// Consumes the markup starting at the `<` at `at`; returns where scanning continues.
+    fn markup_at(&mut self, at: usize) -> usize {
+        match self.bytes.get(at + 1) {
+            Some(b'!') => self.markup_declaration(at),
+            Some(b'?') => bogus_comment_end(self.bytes, at + 1),
+            Some(b'/') => self.end_tag_at(at),
+            Some(byte) if byte.is_ascii_alphabetic() => self.start_tag_at(at),
+            _ => at + 1,
+        }
+    }
+
+    fn markup_declaration(&self, at: usize) -> usize {
+        if starts_with(self.bytes, at, b"<!--") {
+            comment_end(self.bytes, at + 4)
+        } else if self.in_foreign_content() && starts_with(self.bytes, at, b"<![CDATA[") {
+            find_sequence(self.bytes, b"]]>", at + 9).map_or(self.bytes.len(), |end| end + 3)
+        } else {
+            bogus_comment_end(self.bytes, at + 2)
+        }
+    }
+
+    fn end_tag_at(&mut self, at: usize) -> usize {
+        match self.bytes.get(at + 2) {
+            Some(byte) if byte.is_ascii_alphabetic() => self.end_tag(at),
+            // `</>` is dropped; `</` at the very end is text.
+            Some(b'>') => at + 3,
+            None => at + 2,
+            Some(_) => bogus_comment_end(self.bytes, at + 2),
+        }
+    }
+
+    /// Scans the end tag whose `<` is at `at` and closes its element; an end tag cut off by
+    /// the end of the source is dropped, as the browser drops it.
+    fn end_tag(&mut self, at: usize) -> usize {
+        match scan_tag(self.source, at + 2) {
+            Some(tag) => {
+                let name = self.source[tag.name].to_ascii_lowercase();
+                self.close(&name, at..tag.end);
+                tag.end
+            }
+            None => self.bytes.len(),
+        }
+    }
+
+    fn start_tag_at(&mut self, at: usize) -> usize {
+        let Some(tag) = scan_tag(self.source, at + 1) else {
+            return self.bytes.len();
+        };
+        let after = tag.end;
+        let name = self.source[tag.name.clone()].to_ascii_lowercase();
+        let end_tag = match self.open_element(at, name.clone(), tag) {
+            Content::Markup => return after,
+            Content::PlainText => return self.bytes.len(),
+            Content::ScriptData => script_data_end(self.bytes, after),
+            Content::RawText => raw_text_end(self.bytes, after, name.as_bytes()),
+        };
+        end_tag.map_or(self.bytes.len(), |at| self.end_tag(at))
+    }
+
+    /// Records the element of a scanned start tag and opens it unless it is void or a
+    /// self-closing foreign element; returns what its content is tokenized as.
+    fn open_element(&mut self, at: usize, name: String, tag: ScannedTag) -> Content {
+        let namespace = element_namespace(self.children_namespace(), &name, &tag.attributes);
+        let end = if namespace == Namespace::Html && is_void(&name) {
+            ElementEnd::Void
+        } else if namespace != Namespace::Html && tag.self_closing {
+            ElementEnd::SelfClosing
+        } else {
+            ElementEnd::Unclosed
+        };
+        let id = ElementId(self.elements.len());
+        if namespace == Namespace::Html && name == "head" && self.only_html_so_far {
+            self.head = Some(id);
+        }
+        // Once a head is found, later elements no longer matter for the probe.
+        self.only_html_so_far &= name == "html";
+        let parent = self.open.last().map(|open| open.id);
+        match parent {
+            Some(parent) => self.elements[parent.0].children.push(id),
+            None => self.roots.push(id),
+        }
+        let opens = end == ElementEnd::Unclosed;
+        let children_namespace = children_namespace(namespace, &name);
+        let content = if opens && namespace == Namespace::Html {
+            content_model(&name)
+        } else {
+            Content::Markup
+        };
+        self.elements.push(SourceElement {
+            id,
+            tag: name,
+            namespace,
+            start_tag: at..tag.end,
+            name_end: tag.name.end,
+            end,
+            parent,
+            children: Vec::new(),
+            attributes: tag.attributes,
+        });
+        if opens {
+            self.open.push(OpenElement {
+                id,
+                children_namespace,
+            });
+        }
+        content
+    }
+
+    /// Closes the nearest open element named `name` with the end tag at `end_tag`, leaving the
+    /// elements above it unclosed; a stray end tag changes nothing.
+    fn close(&mut self, name: &str, end_tag: Range<usize>) {
+        let Some(depth) = self
+            .open
+            .iter()
+            .rposition(|open| self.elements[open.id.0].tag == name)
+        else {
+            return;
+        };
+        while self.open.len() > depth + 1 {
+            if let Some(unclosed) = self.open.pop() {
+                self.leave_unclosed(unclosed.id);
+            }
+        }
+        if let Some(closed) = self.open.pop() {
+            self.elements[closed.id.0].end = ElementEnd::EndTag(end_tag);
+        }
+    }
+
+    /// An unclosed element covers only its start tag, so its children become the following
+    /// siblings: they are its parent's last children, after it, already in source order.
+    fn leave_unclosed(&mut self, id: ElementId) {
+        let children = std::mem::take(&mut self.elements[id.0].children);
+        let parent = self.elements[id.0].parent;
+        for child in &children {
+            self.elements[child.0].parent = parent;
+        }
+        match parent {
+            Some(parent) => self.elements[parent.0].children.extend(children),
+            None => self.roots.extend(children),
+        }
+    }
+
+    fn children_namespace(&self) -> Namespace {
+        self.open
+            .last()
+            .map_or(Namespace::Html, |open| open.children_namespace)
+    }
+
+    /// CDATA sections exist only while the current element is SVG or MathML.
+    fn in_foreign_content(&self) -> bool {
+        self.open
+            .last()
+            .is_some_and(|open| self.elements[open.id.0].namespace != Namespace::Html)
+    }
+}
+
+/// Scans a tag from its name at `name_start` (after `<` or `</`) to after its `>`; `None` when
+/// the source ends inside the tag.
+fn scan_tag(source: &str, name_start: usize) -> Option<ScannedTag> {
+    let bytes = source.as_bytes();
+    let length = bytes.len();
+    let mut at = name_start;
+    while at < length && !is_tag_whitespace(bytes[at]) && bytes[at] != b'/' && bytes[at] != b'>' {
+        at += 1;
+    }
+    let name = name_start..at;
+    let mut attributes = Vec::new();
+    loop {
+        // Before an attribute name: whitespace and stray `/` are skipped; `/>` self-closes.
+        while at < length && (is_tag_whitespace(bytes[at]) || bytes[at] == b'/') {
+            if bytes[at] == b'/' && bytes.get(at + 1) == Some(&b'>') {
+                return Some(ScannedTag {
+                    name,
+                    end: at + 2,
+                    self_closing: true,
+                    attributes,
+                });
+            }
+            at += 1;
+        }
+        match bytes.get(at) {
+            None => return None,
+            Some(b'>') => {
+                return Some(ScannedTag {
+                    name,
+                    end: at + 1,
+                    self_closing: false,
+                    attributes,
+                });
+            }
+            Some(_) => {}
+        }
+        // The first character of a name may be `=`.
+        let name_range_start = at;
+        at += 1;
+        while at < length
+            && !is_tag_whitespace(bytes[at])
+            && !matches!(bytes[at], b'/' | b'>' | b'=')
+        {
+            at += 1;
+        }
+        let name_range = name_range_start..at;
+        while at < length && is_tag_whitespace(bytes[at]) {
+            at += 1;
+        }
+        let value = if bytes.get(at) == Some(&b'=') {
+            at += 1;
+            while at < length && is_tag_whitespace(bytes[at]) {
+                at += 1;
+            }
+            match bytes.get(at) {
+                None => return None,
+                Some(&quote @ (b'"' | b'\'')) => {
+                    let end = find_byte(bytes, quote, at + 1)?;
+                    let range = at + 1..end;
+                    at = end + 1;
+                    Some(AttributeValue {
+                        range,
+                        quote: if quote == b'"' {
+                            AttributeQuote::Double
+                        } else {
+                            AttributeQuote::Single
+                        },
+                    })
+                }
+                // `name=>` has an empty value.
+                Some(b'>') => Some(AttributeValue {
+                    range: at..at,
+                    quote: AttributeQuote::Unquoted,
+                }),
+                Some(_) => {
+                    let start = at;
+                    while at < length && !is_tag_whitespace(bytes[at]) && bytes[at] != b'>' {
+                        at += 1;
+                    }
+                    Some(AttributeValue {
+                        range: start..at,
+                        quote: AttributeQuote::Unquoted,
+                    })
+                }
+            }
+        } else {
+            None
+        };
+        attributes.push(SourceAttribute {
+            name: source[name_range.clone()].to_ascii_lowercase(),
+            name_range,
+            value,
+        });
+    }
+}
+
+/// The end of a comment whose `<!--` ends at `from`, after its `-->` or `--!>`.
+fn comment_end(bytes: &[u8], from: usize) -> usize {
+    // `<!-->` and `<!--->` are complete (empty) comments.
+    if bytes.get(from) == Some(&b'>') {
+        return from + 1;
+    }
+    if starts_with(bytes, from, b"->") {
+        return from + 2;
+    }
+    let mut at = from;
+    while let Some(dashes) = find_sequence(bytes, b"--", at) {
+        let mut after = dashes + 2;
+        while bytes.get(after) == Some(&b'-') {
+            after += 1;
+        }
+        match bytes.get(after) {
+            Some(b'>') => return after + 1,
+            Some(b'!') if bytes.get(after + 1) == Some(&b'>') => return after + 2,
+            None => return bytes.len(),
+            Some(_) => at = after,
+        }
+    }
+    bytes.len()
+}
+
+/// The end of a bogus comment or doctype: after the first `>` from `from`.
+fn bogus_comment_end(bytes: &[u8], from: usize) -> usize {
+    find_byte(bytes, b'>', from).map_or(bytes.len(), |end| end + 1)
+}
+
+/// The `<` of the first `</name` followed by whitespace, `/` or `>` from `from`.
+fn raw_text_end(bytes: &[u8], from: usize, name: &[u8]) -> Option<usize> {
+    let mut at = from;
+    while let Some(candidate) = find_sequence(bytes, b"</", at) {
+        if is_end_tag_named(bytes, candidate, name) {
+            return Some(candidate);
+        }
+        at = candidate + 1;
+    }
+    None
+}
+
+/// The `<` of the `</script` that ends script data from `from`, following the tokenizer's
+/// escaped (`<!--`) and double-escaped (`<!-- <script>`) states.
+fn script_data_end(bytes: &[u8], from: usize) -> Option<usize> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum State {
+        Normal,
+        Escaped,
+        DoubleEscaped,
+    }
+    let mut state = State::Normal;
+    let mut dashes = 0usize;
+    let mut at = from;
+    while let Some(&byte) = bytes.get(at) {
+        match state {
+            State::Normal => {
+                if byte == b'<' {
+                    if is_end_tag_named(bytes, at, b"script") {
+                        return Some(at);
+                    }
+                    if starts_with(bytes, at, b"<!--") {
+                        state = State::Escaped;
+                        // The `--` of `<!--` counts, so `<!-->` returns at once.
+                        dashes = 2;
+                        at += 4;
+                        continue;
+                    }
+                }
+                at += 1;
+            }
+            State::Escaped | State::DoubleEscaped => {
+                match byte {
+                    b'-' => {
+                        dashes += 1;
+                        at += 1;
+                        continue;
+                    }
+                    b'>' if dashes >= 2 => state = State::Normal,
+                    b'<' if state == State::Escaped => {
+                        if is_end_tag_named(bytes, at, b"script") {
+                            return Some(at);
+                        }
+                        if is_start_tag_named(bytes, at, b"script") {
+                            state = State::DoubleEscaped;
+                            dashes = 0;
+                            at += 1 + b"script".len();
+                            continue;
+                        }
+                    }
+                    b'<' if is_end_tag_named(bytes, at, b"script") => {
+                        state = State::Escaped;
+                        dashes = 0;
+                        at += 2 + b"script".len();
+                        continue;
+                    }
+                    _ => {}
+                }
+                dashes = 0;
+                at += 1;
+            }
+        }
+    }
+    None
+}
+
+/// `</name` (ASCII case-insensitive) at `at`, followed by whitespace, `/` or `>`.
+fn is_end_tag_named(bytes: &[u8], at: usize, name: &[u8]) -> bool {
+    starts_with(bytes, at, b"</") && is_named(bytes, at + 2, name)
+}
+
+/// `<name` (ASCII case-insensitive) at `at`, followed by whitespace, `/` or `>`.
+fn is_start_tag_named(bytes: &[u8], at: usize, name: &[u8]) -> bool {
+    bytes.get(at) == Some(&b'<') && is_named(bytes, at + 1, name)
+}
+
+fn is_named(bytes: &[u8], at: usize, name: &[u8]) -> bool {
+    bytes
+        .get(at..at + name.len())
+        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(name))
+        && bytes
+            .get(at + name.len())
+            .is_some_and(|&next| is_tag_whitespace(next) || next == b'/' || next == b'>')
+}
+
+/// The namespace of an element named `tag` that starts where children are in `context`.
+fn element_namespace(context: Namespace, tag: &str, attributes: &[SourceAttribute]) -> Namespace {
+    match context {
+        Namespace::Html => match tag {
+            "svg" => Namespace::Svg,
+            "math" => Namespace::MathMl,
+            _ => Namespace::Html,
+        },
+        Namespace::Svg | Namespace::MathMl => {
+            // HTML tags that break out of foreign content (the tree builder's list).
+            let font_breaks_out = tag == "font"
+                && attributes
+                    .iter()
+                    .any(|attribute| matches!(attribute.name(), "color" | "face" | "size"));
+            if font_breaks_out || BREAKOUT_TAGS.contains(&tag) {
+                Namespace::Html
+            } else if tag == "svg" {
+                Namespace::Svg
+            } else {
+                context
+            }
+        }
+    }
+}
+
+/// The namespace children of an element start in: HTML inside SVG and MathML integration points.
+fn children_namespace(namespace: Namespace, tag: &str) -> Namespace {
+    match namespace {
+        Namespace::Html => Namespace::Html,
+        Namespace::Svg if matches!(tag, "foreignobject" | "desc" | "title") => Namespace::Html,
+        Namespace::MathMl if matches!(tag, "mi" | "mo" | "mn" | "ms" | "mtext") => Namespace::Html,
+        foreign => foreign,
+    }
+}
+
+fn content_model(tag: &str) -> Content {
+    match tag {
+        "script" => Content::ScriptData,
+        "style" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript" | "textarea" | "title" => {
+            Content::RawText
+        }
+        "plaintext" => Content::PlainText,
+        _ => Content::Markup,
+    }
+}
+
+fn is_void(tag: &str) -> bool {
+    matches!(
+        tag,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "keygen"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    )
+}
+
+const BREAKOUT_TAGS: &[&str] = &[
+    "b",
+    "big",
+    "blockquote",
+    "body",
+    "br",
+    "center",
+    "code",
+    "dd",
+    "div",
+    "dl",
+    "dt",
+    "em",
+    "embed",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "hr",
+    "i",
+    "img",
+    "li",
+    "listing",
+    "menu",
+    "meta",
+    "nobr",
+    "ol",
+    "p",
+    "pre",
+    "ruby",
+    "s",
+    "small",
+    "span",
+    "strong",
+    "strike",
+    "sub",
+    "sup",
+    "table",
+    "tt",
+    "u",
+    "ul",
+    "var",
+];
+
+/// Whitespace inside tags; `\r` counts because the browser turns CRLF into LF first.
+const fn is_tag_whitespace(byte: u8) -> bool {
+    matches!(byte, b'\t' | b'\n' | b'\x0C' | b'\r' | b' ')
+}
+
+fn starts_with(bytes: &[u8], at: usize, prefix: &[u8]) -> bool {
+    bytes.get(at..at + prefix.len()) == Some(prefix)
+}
+
+fn find_byte(bytes: &[u8], needle: u8, from: usize) -> Option<usize> {
+    bytes
+        .get(from..)?
+        .iter()
+        .position(|&byte| byte == needle)
+        .map(|position| from + position)
+}
+
+fn find_sequence(bytes: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    bytes
+        .get(from..)?
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .map(|position| from + position)
+}
+
+#[cfg(test)]
+#[path = "source_map_tests.rs"]
+mod tests;
