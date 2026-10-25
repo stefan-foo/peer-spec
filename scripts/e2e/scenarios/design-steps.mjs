@@ -7,11 +7,6 @@ import { fileURLToPath } from "node:url";
 import { StepFailure } from "../window.mjs";
 import { FIXTURE_SPECIFICATION, selectedFileTab } from "./fixture-project.mjs";
 
-// Design scripts run only in a process with PEER_SPEC_DESIGN_SCRIPTS=1 until the hostile-design proof
-// passes (SPEC-024 M10, D25). The runner imports every scenario before it launches the first app, and
-// an app inherits the runner's environment, so importing these steps turns the switch on for the run.
-process.env.PEER_SPEC_DESIGN_SCRIPTS = "1";
-
 const DESIGN_FIXTURE = join(fileURLToPath(new URL(".", import.meta.url)), "..", "fixtures", "design-project");
 
 /** The design's frame: opaque origin, served by the design protocol. */

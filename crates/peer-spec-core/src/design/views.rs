@@ -16,9 +16,8 @@
 //!   ([`ROOT_PADDING_NAME`]), so a relative reference that climbs above the root still names this
 //!   view and is listed as outside the project (or "not shared" on a guest) instead of being lost.
 //! - **Trust (D24).** In a project not marked trusted the view runs no scripts: its policy has
-//!   `script-src 'none'`, the probe is not inserted and the probe path is refused. Until the
-//!   hostile-design proof passes (T1.4, D25) the same holds for every project unless the process
-//!   has `PEER_SPEC_DESIGN_SCRIPTS=1` (a temporary debug switch).
+//!   `script-src 'none'`, the probe is not inserted and the probe path is refused. A trusted
+//!   project's designs run their scripts (the hostile-design proof, T1.4, D25).
 //! - **Navigation (REQ-173.4).** A request for an HTML file other than the design, or any request
 //!   whose fetch destination is a document or frame, is answered with 204 No Content, which the
 //!   engines do not commit as a navigation, and listed. The interface's iframe `load` backstop
@@ -74,26 +73,6 @@ const NAVIGATION_DESTINATIONS: &[&str] = &[
     "fencedframe",
 ];
 const NOT_AVAILABLE_YET: &str = "Designs can only be shown from the file on disk in this version; this view is not available yet.";
-
-/// The environment variable that turns design scripts on while the hostile-design proof (SPEC-024
-/// T1.4, D25) has not passed.
-const DESIGN_SCRIPTS_VARIABLE: &str = "PEER_SPEC_DESIGN_SCRIPTS";
-
-/// Whether the process has [`DESIGN_SCRIPTS_VARIABLE`]`=1`.
-///
-/// **Temporary debug switch (SPEC-024 M10, D25).** Until the hostile-design proof passes, a design
-/// runs scripts only in a process started with `PEER_SPEC_DESIGN_SCRIPTS=1`; without it every
-/// design is served as in an untrusted project (no scripts, no probe). A later task removes the
-/// switch when scripts become the default for trusted projects. The unit tests of this module
-/// exercise the trusted case without the variable.
-fn design_scripts_switched_on() -> bool {
-    cfg!(test) || scripts_switch_value(std::env::var_os(DESIGN_SCRIPTS_VARIABLE).as_deref())
-}
-
-/// Whether a value of [`DESIGN_SCRIPTS_VARIABLE`] turns the switch on: exactly `1`.
-fn scripts_switch_value(value: Option<&std::ffi::OsStr>) -> bool {
-    value.is_some_and(|value| value == "1")
-}
 
 /// The policy a design protocol response carries (design §4, REQ-173.2), naming `design_origin`,
 /// the engine's design protocol origin, because `'self'` differs between engines for opaque
@@ -796,8 +775,7 @@ impl Workbench {
     /// Only [`DesignViewSource::Live`] is available: the design must be a `.html`/`.htm` file of
     /// the specification's inventory whose saved bytes still have `expected_revision`
     /// ([`WorkbenchError::Conflict`] otherwise). Scripts run unless the project is not trusted
-    /// (D24) or the temporary debug switch is off (`PEER_SPEC_DESIGN_SCRIPTS`, see
-    /// [`design_scripts_switched_on`]). Reads the design once and writes nothing.
+    /// (D24). Reads the design once and writes nothing.
     pub fn register_design_view(
         &self,
         window: &str,
@@ -1109,8 +1087,7 @@ impl Workbench {
                 Err(WorkbenchError::ProjectNotTrusted(_)) => false,
                 Err(error) => return Err(error),
             };
-            let scripts = trusted && design_scripts_switched_on();
-            (shared, scripts)
+            (shared, trusted)
         };
         if shared {
             return Ok(Placement {

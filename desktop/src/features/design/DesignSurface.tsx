@@ -382,11 +382,7 @@ export function DesignSurface({
       )}
       {scriptsOff && (
         <div className="design-note" role="status">
-          <span>
-            {trust === "Untrusted"
-              ? "Scripts are off until you trust this project"
-              : "Scripts are off in this version of Peer Spec"}
-          </span>
+          <span>Scripts are off until you trust this project</span>
           {trust === "Untrusted" && (
             <Button size="small" onClick={trustProject}>
               Trust…
