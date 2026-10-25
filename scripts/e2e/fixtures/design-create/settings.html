@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=393">
+  <title>Settings</title>
+  <style>
+    :root { --color-ink: #1f2937; --color-accent: #0b62d6; --space-2: 8px; --space-4: 16px; }
+    body { margin: 0; padding: var(--space-4); font-family: system-ui, sans-serif; color: var(--color-ink); }
+    h1 { margin: 0 0 var(--space-4); font-size: 22px; }
+    label { display: block; margin-bottom: var(--space-2); }
+    input { display: block; width: 100%; box-sizing: border-box; padding: var(--space-2); }
+    button { margin-top: var(--space-4); padding: var(--space-2) var(--space-4); background: var(--color-accent); color: white; border: 0; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <h1 id="title">Settings</h1>
+  <label>Display name <input value="Alex"></label>
+  <label>Email <input value="alex@example.com"></label>
+  <button type="button">Save changes</button>
+</body>
+</html>

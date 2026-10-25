@@ -144,6 +144,7 @@ macro_rules! application_commands {
             composer::set_draft_visibility,
             composer::composer_state_for_draft,
             composer::submit_and_act,
+            composer::submit_design_screen,
             composer::send_suggested_reply,
             composer::submission_receipt,
             composer::queue_follow_up,

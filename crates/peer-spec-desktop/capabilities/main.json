@@ -145,6 +145,7 @@
     "allow-set-draft-visibility",
     "allow-composer-state-for-draft",
     "allow-submit-and-act",
+    "allow-submit-design-screen",
     "allow-send-suggested-reply",
     "allow-submission-receipt",
     "allow-queue-follow-up",

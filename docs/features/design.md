@@ -48,6 +48,14 @@ The app shows a transformed copy of the design: each start tag gains a `data-ps-
 
 Focused check: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::`.
 
+## Design a screen
+
+A specification with no design shows no design control. The one way in is **Design a screen…**, the last item of the specification's ⋯ menu in the navigator. It selects the specification and opens a new discussion in the Discussions panel, titled "Design a screen", whose field reads "Describe the screen". Send it to your agent like any request: the turn carries the built-in design guide (self-contained screens, colours and spacing as custom properties, states from the address's fragment, no API calls, the allowed hosts), and no design request, because nothing is selected yet.
+
+The new `.html` arrives as an added file of an ordinary proposal in the discussion's change card, and you accept or reject it like any other change. After Accept it opens as a design. From then on the **Documents** pop-up lists the specification's designs in their own **Designs** group; a specification without designs has no such group.
+
+Focused checks: `node scripts/e2e/run.mjs design-create`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests agent::capture`.
+
 ## Storage
 
 Design requests are stored in schema 41; a build older than that cannot open the upgraded store.

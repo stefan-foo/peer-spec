@@ -164,6 +164,7 @@ function typingSession(): ComposerSession {
   const never = () => Promise.reject(new Error("not used in this test"));
   const api: ComposerApi = {
     submitAndAct: never,
+    submitDesignScreen: never,
     submissionReceipt: never,
     queueFollowUp: never,
     editFollowUp: never,
