@@ -192,6 +192,7 @@ fn establish_with(
         policy,
         web,
         approvals,
+        InputSupport::Supported,
         &mut transport,
     );
     provider.assert_thread_requests();
@@ -672,6 +673,7 @@ fn stopped_during_thread_setup(
         &context_policy(app, run),
         true,
         policy::Approvals::Person,
+        InputSupport::Supported,
         &mut transport,
     )
     .unwrap_err();

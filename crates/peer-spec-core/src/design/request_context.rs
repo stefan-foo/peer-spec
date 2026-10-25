@@ -5,8 +5,14 @@
 //! Each place carries its screen and revision, the element's landmarks and its full source range
 //! and lines in that revision (REQ-182.4, from the source map of the retained revision), the box,
 //! styles, role and name the frame reported and the person's words. The request's text (with the
-//! tray note) is the triggering message itself. Pictures and the canvas map join the entry in
-//! later increments (SPEC-024 T4.4, T6.1).
+//! tray note) is the triggering message itself. The canvas map joins the entry in a later
+//! increment (SPEC-024 T6.1).
+//!
+//! Pictures (REQ-184, D53) are the message's own attachments: the context freezes which
+//! attachment shows which screen and the screens whose picture could not be taken. The turn copies
+//! the files into its capture like any attachment; [`DesignRequestContext::entry`] then names each
+//! copy by path with its screen and role, and says whether the turn also gave it to the model as
+//! an image (`given_as_image`), which depends on the model the turn runs with.
 use super::requests::{
     DesignAction, DesignPlaceBox, DesignPlaceTarget, DesignViewport, StoredBlocked,
     StoredRequestPlace, stored_request,
@@ -18,7 +24,7 @@ use crate::discussions::retained_source;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Who computed a place's accessible role and name: the probe, from the element's markup.
 const ACCESSIBILITY_SOURCE: &str = "Peer Spec";
@@ -33,6 +39,139 @@ pub(crate) struct DesignRequestContext {
     pub places: Vec<PlaceContext>,
     /// What the frames of the request's screens blocked (REQ-173.5).
     pub blocked_requests: Vec<StoredBlocked>,
+    /// The message's pictures in their order, each one of its attachments. Captures frozen
+    /// before pictures existed have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<PictureContext>,
+    /// The screens whose picture could not be taken, with the reason (REQ-183, SCN-487).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_pictures: Vec<MissingPicture>,
+}
+
+/// One picture of a design message as the context freezes it: which attachment it is and what
+/// it shows. Its path is known only once a turn copies it ([`DesignRequestContext::entry`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PictureContext {
+    /// The message attachment that holds the picture.
+    pub attachment_id: String,
+    /// The screen's design, relative to the specification.
+    pub screen: String,
+    /// The variation shown, for a Variations request.
+    pub variant: Option<u8>,
+    pub role: PictureRole,
+}
+
+/// Why a design message carries a picture (`design_pictures.role`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum PictureRole {
+    /// Taken when the person sent the request: the screen as they saw it.
+    Request,
+    /// Taken by the look-again pass of the agent's copy after its change (REQ-185).
+    LookAgain,
+}
+
+impl PictureRole {
+    fn from_stored(value: &str) -> Result<Self, WorkbenchError> {
+        match value {
+            "Request" => Ok(Self::Request),
+            "LookAgain" => Ok(Self::LookAgain),
+            _ => Err(WorkbenchError::RecoveryRequired(format!(
+                "A design picture has the unknown role {value}."
+            ))),
+        }
+    }
+
+    /// What a picture of this role shows, as the agent reads it.
+    fn shows(self) -> &'static str {
+        match self {
+            Self::Request => "the screen with numbered places and previews",
+            Self::LookAgain => "the agent's copy of the screen after its change",
+        }
+    }
+}
+
+/// A screen of the request whose picture could not be taken.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct MissingPicture {
+    pub screen: String,
+    pub variant: Option<u8>,
+    pub reason: String,
+}
+
+/// The `peerspec_design_request` entry as the agent reads it: the frozen request with its
+/// pictures named for this turn.
+#[derive(Serialize)]
+struct Entry<'a> {
+    action: DesignAction,
+    canvas: &'a Option<String>,
+    viewport: &'a DesignViewport,
+    places: &'a [PlaceContext],
+    blocked_requests: &'a [StoredBlocked],
+    images: Vec<ImageEntry<'a>>,
+    /// "No picture of ‹screen›: ‹reason›", as the message says (SCN-487).
+    missing_pictures: Vec<String>,
+}
+
+/// One picture as the agent reads it.
+#[derive(Serialize)]
+struct ImageEntry<'a> {
+    /// The picture's copy in the turn's capture; `None` when this device does not hold the file.
+    path: Option<PathBuf>,
+    screen: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    variant: Option<u8>,
+    role: PictureRole,
+    shows: &'static str,
+    /// Whether the turn gave the copy to the model as an image; otherwise only this path names
+    /// it (REQ-184.2).
+    given_as_image: bool,
+}
+
+impl DesignRequestContext {
+    /// Whether `attachment_id` is one of the request's pictures.
+    pub(crate) fn is_picture(&self, attachment_id: &str) -> bool {
+        self.pictures
+            .iter()
+            .any(|picture| picture.attachment_id == attachment_id)
+    }
+
+    /// The text of the `peerspec_design_request` entry. `copy` is the path of a picture's copy
+    /// in the turn's capture (`None` when the turn copied none); `as_images` is whether the turn
+    /// gives the copied pictures to the model as images.
+    pub(crate) fn entry(
+        &self,
+        copy: impl Fn(&PictureContext) -> Option<PathBuf>,
+        as_images: bool,
+    ) -> Result<String, serde_json::Error> {
+        let images = self
+            .pictures
+            .iter()
+            .map(|picture| {
+                let path = copy(picture);
+                ImageEntry {
+                    given_as_image: as_images && path.is_some(),
+                    path,
+                    screen: &picture.screen,
+                    variant: picture.variant,
+                    role: picture.role,
+                    shows: picture.role.shows(),
+                }
+            })
+            .collect();
+        serde_json::to_string(&Entry {
+            action: self.action,
+            canvas: &self.canvas,
+            viewport: &self.viewport,
+            places: &self.places,
+            blocked_requests: &self.blocked_requests,
+            images,
+            missing_pictures: self
+                .missing_pictures
+                .iter()
+                .map(|missing| format!("No picture of {}: {}", missing.screen, missing.reason))
+                .collect(),
+        })
+    }
 }
 
 /// One place as the agent receives it.
@@ -105,13 +244,67 @@ pub(crate) fn request_context(
         .iter()
         .map(|place| place_context(directory, place))
         .collect::<Result<_, _>>()?;
+    let (pictures, missing_pictures) = message_pictures(connection, message_id)?;
     Ok(Some(DesignRequestContext {
         action: request.action,
         canvas: request.canvas_path,
         viewport: request.viewport,
         places,
         blocked_requests: request.blocked,
+        pictures,
+        missing_pictures,
     }))
+}
+
+/// The pictures of `message_id` in their order (`design_pictures`, each resolved to the message
+/// attachment it names) and the screens whose capture failed.
+fn message_pictures(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<(Vec<PictureContext>, Vec<MissingPicture>), WorkbenchError> {
+    let mut query = connection.prepare_cached(
+        "SELECT p.role,p.screen_path,p.variant,p.attachment_ordinal,l.attachment_id,
+                p.no_picture_reason
+         FROM design_pictures p
+         LEFT JOIN message_attachments l
+           ON l.message_id=p.message_id AND l.ordinal=p.attachment_ordinal
+         WHERE p.message_id=?1 ORDER BY p.ordinal",
+    )?;
+    let rows = query
+        .query_map([message_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<u8>>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut pictures = Vec::new();
+    let mut missing = Vec::new();
+    for (role, screen, variant, ordinal, attachment_id, reason) in rows {
+        match (ordinal, attachment_id, reason) {
+            (Some(_), Some(attachment_id), None) => pictures.push(PictureContext {
+                attachment_id,
+                screen,
+                variant,
+                role: PictureRole::from_stored(&role)?,
+            }),
+            (None, None, Some(reason)) => missing.push(MissingPicture {
+                screen,
+                variant,
+                reason,
+            }),
+            _ => {
+                return Err(WorkbenchError::RecoveryRequired(format!(
+                    "The picture of {screen} names no attachment of its message."
+                )));
+            }
+        }
+    }
+    Ok((pictures, missing))
 }
 
 fn place_context(
