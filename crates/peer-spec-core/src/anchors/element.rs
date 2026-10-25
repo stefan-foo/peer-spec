@@ -7,7 +7,9 @@
 //! stand-in (the element the frame showed when it has no place of its own) and an area's region
 //! come from the interface. Depends on `design::source_map`; nothing in `design` depends on this.
 use super::{AnchorError, AnchorKind, SourceAnchor, UnattachedReason, Utf8Range, relocation};
-use crate::design::source_map::{ElementEnd, SourceElement, SourceMap};
+use crate::design::source_map::{
+    ElementEnd, SourceElement, SourceMap, bogus_comment_end, comment_end,
+};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -253,7 +255,8 @@ impl SourceAnchor {
 /// Relocates an element anchor in a changed revision (REQ-182.2). A whole-design anchor follows
 /// the first start tag. An element anchor takes the exact quote with context or the
 /// unchanged-region mapping when that lands exactly on a start tag, else the one element its
-/// landmarks single out; equal candidates are never chosen between.
+/// landmarks single out; equal candidates are never chosen between. `original` is the anchor's
+/// own revision, when retained.
 pub(super) fn locate(
     anchor: &SourceAnchor,
     landmarks: &ElementLandmarks,
@@ -280,57 +283,63 @@ pub(super) fn locate(
         });
     match quoted {
         Some(range) => Ok(range),
-        None => locate_by_landmarks(&map, landmarks, deadline),
+        None => {
+            let original = original
+                .map(std::str::from_utf8)
+                .transpose()
+                .map_err(|_| UnattachedReason::OriginalRangeInvalid)?
+                .map(SourceMap::parse)
+                .transpose()
+                .map_err(|_| UnattachedReason::RelocationLimit)?;
+            locate_by_landmarks(&map, original.as_ref(), landmarks, deadline)
+        }
     }
 }
 
+/// One landmark step: whether an element of `map` with the anchor's tag matches the landmarks.
+type LandmarkStep = fn(&SourceMap<'_>, &SourceElement, &ElementLandmarks) -> bool;
+
+/// The landmark steps in order: the same id; the same class set and text; the same path and text.
+const LANDMARK_STEPS: [LandmarkStep; 3] = [
+    |map, element, landmarks| landmarks.id.is_some() && id_of(map, element) == landmarks.id,
+    |map, element, landmarks| {
+        class_set(classes_of(map, element)) == class_set(landmarks.classes.clone())
+            && text_excerpt_of(map, element) == landmarks.text_excerpt
+    },
+    |map, element, landmarks| {
+        path_of(map, element) == landmarks.path
+            && text_excerpt_of(map, element) == landmarks.text_excerpt
+    },
+];
+
 /// The one element with the same tag and id, else with the same tag, class set and text, else
-/// with the same path and text. A step with several candidates passes to the next; when no
-/// step is unique the anchor is unattached.
+/// with the same path and text. A step counts only when it singles out one element in the
+/// current revision and, when the anchor's own revision is retained, singled out one there too:
+/// a deleted element must not re-attach to a look-alike (two `<img class="avatar">`). A step
+/// with several candidates passes to the next; when no step is unique the anchor is unattached.
 fn locate_by_landmarks(
     map: &SourceMap<'_>,
+    original: Option<&SourceMap<'_>>,
     landmarks: &ElementLandmarks,
     deadline: Instant,
 ) -> Result<Utf8Range, UnattachedReason> {
-    if map.elements().len() > MAX_ELEMENTS {
+    let too_large = |map: &SourceMap<'_>| map.elements().len() > MAX_ELEMENTS;
+    if too_large(map) || original.is_some_and(too_large) {
         return Err(UnattachedReason::RelocationLimit);
     }
-    let same_tag: Vec<&SourceElement> = map
-        .elements()
-        .iter()
-        .filter(|element| element.tag() == landmarks.tag)
-        .collect();
-    let class_set = |classes: &[String]| {
-        let mut set = classes.to_vec();
-        set.sort_unstable();
-        set
-    };
-    let wanted_classes = class_set(&landmarks.classes);
     let mut ambiguous = None;
-    let steps: [&dyn Fn(&SourceElement) -> bool; 3] = [
-        &|element| landmarks.id.is_some() && id_of(map, element) == landmarks.id,
-        &|element| {
-            class_set(&classes_of(map, element)) == wanted_classes
-                && text_excerpt_of(map, element) == landmarks.text_excerpt
-        },
-        &|element| {
-            path_of(map, element) == landmarks.path
-                && text_excerpt_of(map, element) == landmarks.text_excerpt
-        },
-    ];
-    for step in steps {
-        let mut found = Vec::new();
-        for element in &same_tag {
-            if Instant::now() >= deadline {
-                return Err(UnattachedReason::RelocationLimit);
-            }
-            if step(element) {
-                found.push(*element);
-            }
-        }
+    for step in LANDMARK_STEPS {
+        let found = matching(map, landmarks, step, deadline)?;
+        let original_matches = match original {
+            Some(original) => matching(original, landmarks, step, deadline)?.len(),
+            None => 1,
+        };
         match found.as_slice() {
-            [only] => return Ok(range_of(only.start_tag())),
+            [only] if original_matches == 1 => return Ok(range_of(only.start_tag())),
             [] => {}
+            [_] => {
+                ambiguous.get_or_insert(original_matches);
+            }
             several => {
                 ambiguous.get_or_insert(several.len());
             }
@@ -341,6 +350,34 @@ fn locate_by_landmarks(
             UnattachedReason::DuplicateMatch { occurrences }
         }),
     )
+}
+
+/// The elements of `map` with the anchor's tag that `step` accepts, within the deadline.
+fn matching<'m>(
+    map: &'m SourceMap<'_>,
+    landmarks: &ElementLandmarks,
+    step: LandmarkStep,
+    deadline: Instant,
+) -> Result<Vec<&'m SourceElement>, UnattachedReason> {
+    let mut found = Vec::new();
+    for element in map
+        .elements()
+        .iter()
+        .filter(|element| element.tag() == landmarks.tag)
+    {
+        if Instant::now() >= deadline {
+            return Err(UnattachedReason::RelocationLimit);
+        }
+        if step(map, element, landmarks) {
+            found.push(element);
+        }
+    }
+    Ok(found)
+}
+
+fn class_set(mut classes: Vec<String>) -> Vec<String> {
+    classes.sort_unstable();
+    classes
 }
 
 fn range_of(range: Range<usize>) -> Utf8Range {
@@ -440,22 +477,19 @@ impl Excerpt {
         self.chars == ELEMENT_TEXT_EXCERPT_CHARS
     }
 
-    /// Adds source between elements, skipping end tags, comments and other `<!`/`<?` markup.
+    /// Adds source between elements, skipping end tags, comments and other `<!`/`<?` markup the
+    /// way the source map's tokenizer does.
     fn push_markup(&mut self, markup: &str) {
         let mut rest = markup;
         while !rest.is_empty() && !self.is_full() {
-            let skip_to = if rest.starts_with("<!-->") {
-                Some(5)
-            } else if rest.starts_with("<!--->") {
-                Some(6)
-            } else if let Some(comment) = rest.strip_prefix("<!--") {
-                Some(comment.find("-->").map_or(rest.len(), |end| end + 7))
+            let skip_to = if rest.starts_with("<!--") {
+                Some(comment_end(rest.as_bytes(), 4))
             } else if rest.starts_with("<!")
                 || rest.starts_with("<?")
                 || (rest.starts_with("</")
                     && rest[2..].starts_with(|character: char| character.is_ascii_alphabetic()))
             {
-                Some(rest.find('>').map_or(rest.len(), |end| end + 1))
+                Some(bogus_comment_end(rest.as_bytes(), 2))
             } else {
                 None
             };
