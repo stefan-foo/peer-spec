@@ -198,6 +198,7 @@ impl Client {
                 reasoning_efforts,
                 default_reasoning_effort,
                 image_input: self.images,
+                resolved_id: None,
             });
         }
         Ok(models)

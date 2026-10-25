@@ -490,6 +490,12 @@ pub struct AgentModel {
     /// image is pending and this is `Unsupported`; the core refuses such a turn as well, so a
     /// stale answer never loses an image silently.
     pub image_input: InputSupport,
+    /// The full model identifier `id` resolves to when it is an alias: Claude Code lists `sonnet`
+    /// and resolves it to `claude-sonnet-5-5`. A choice saved under the full identifier (from the
+    /// curated list, or an earlier discovery) names the same model, so [`AgentModel::is`] accepts
+    /// both; `None` when `id` is the identifier itself.
+    #[serde(default)]
+    pub resolved_id: Option<String>,
 }
 
 /// Whether a provider or model accepts one kind of input. `Unknown` is a state of its own: the
@@ -503,9 +509,10 @@ pub enum InputSupport {
 }
 
 impl AgentModel {
-    /// Whether this entry describes `model`.
+    /// Whether this entry describes `model`: under its identifier or the full one it resolves to.
     pub fn is(&self, model: &ModelRef) -> bool {
-        self.provider == model.provider && self.id == model.model_id
+        self.provider == model.provider
+            && (self.id == model.model_id || self.resolved_id.as_deref() == Some(&model.model_id))
     }
 }
 /// Explicit setup result; absence or verification failure never starts a turn.

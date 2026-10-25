@@ -164,6 +164,11 @@ interface ContentSurfaceProps {
   onFindTarget: (target: FindTarget | null) => void;
   /** Where a view never read before starts: at its top (documents) or its end (transcripts). */
   startAt?: "top" | "end";
+  /**
+   * Increases to ask a view that starts at its end to scroll there now and keep following what is
+   * added (a transcript after its reader sent a message, wherever they had scrolled to).
+   */
+  endRequest?: number;
   discussions?: ContentDiscussions;
   suggestions?: ContentSuggestions;
   /**
@@ -286,6 +291,7 @@ export function ContentSurface({
   onEscape,
   onFindTarget,
   startAt = "top",
+  endRequest = 0,
   discussions,
   suggestions,
   onEndInView,
@@ -430,6 +436,17 @@ export function ContentSurface({
     if (!followsEnd || !followingEnd.current || scroller === null || atScrollEnd(scroller)) return;
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" });
   }, [followsEnd]);
+  // An end request goes to the end now and follows from there, so the message the reader just sent
+  // is in view once it is added.
+  const answeredEndRequest = useRef(endRequest);
+  useEffect(() => {
+    if (answeredEndRequest.current === endRequest) return;
+    answeredEndRequest.current = endRequest;
+    const scroller = scrollerRef.current;
+    if (!followsEnd || scroller === null) return;
+    followingEnd.current = true;
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" });
+  }, [endRequest, followsEnd]);
 
   // The room after the document while a discussion is open, so its last block can reach the top.
   const trailing = useRef(0);
