@@ -1,7 +1,7 @@
 //! Explicit thread reattachment appends attributed evidence without rewriting its original anchor.
 use super::{CurrentAnchorSource, DiscussionAnchor, attach_discussion, retained_source};
 use crate::{
-    Cancellation, Workbench, WorkbenchError,
+    Cancellation, DesignPlaceTarget, Workbench, WorkbenchError,
     anchors::{AnchorKind, ElementPlace, SourceAnchor, StandIn, Utf16Range},
     conversations::{
         DiscussionCursor, DiscussionFilter, DiscussionScope, DiscussionSort, DiscussionSummary,
@@ -90,10 +90,9 @@ pub struct ElementReattachmentRequest<'a> {
     pub expected_anchor_version: i64,
     pub relative_path: &'a str,
     pub expected_revision: &'a str,
-    /// The clicked element's start-tag offset (`data-ps-at`), or its nearest source element's.
-    pub offset: u64,
-    /// The clicked element when it has no place of its own.
-    pub stand_in: Option<StandIn>,
+    /// The clicked element: its start-tag offset (`data-ps-at`), or its nearest source element's
+    /// with the clicked element as a stand-in. Only an element target is accepted.
+    pub target: DesignPlaceTarget,
 }
 
 /// What a reattachment selects: source in a Markdown document or an element of a design.
@@ -277,12 +276,20 @@ impl Workbench {
     /// Reattaches a design discussion to the clicked element (REQ-182.3), appending evidence as
     /// [`Self::reattach_discussion`] does; a discussion on Markdown source cannot take an
     /// element, nor a design discussion a source range.
+    ///
+    /// Errors: `InvalidInput` for a target that is not an element (a screen or an area), and
+    /// those of [`Self::reattach_discussion`].
     pub fn reattach_discussion_to_element(
         &self,
         conversation_id: &str,
         request_id: &str,
         request: ElementReattachmentRequest<'_>,
     ) -> Result<DiscussionAnchor, WorkbenchError> {
+        let DesignPlaceTarget::Element { offset, stand_in } = request.target else {
+            return Err(WorkbenchError::InvalidInput(
+                "A discussion is reattached to an element.".into(),
+            ));
+        };
         self.reattach(
             conversation_id,
             request_id,
@@ -290,10 +297,7 @@ impl Workbench {
                 expected_anchor_version: request.expected_anchor_version,
                 relative_path: request.relative_path,
                 expected_revision: request.expected_revision,
-                target: ReattachmentTarget::Element {
-                    offset: request.offset,
-                    stand_in: request.stand_in,
-                },
+                target: ReattachmentTarget::Element { offset, stand_in },
             },
         )
     }

@@ -12,12 +12,11 @@ use peer_spec_core::design_protocol::DesignMessage;
 use peer_spec_core::discussions::{DiscussionAnchor, ElementReattachmentRequest};
 use peer_spec_core::{
     DesignDraft, DesignDraftInput, DesignPlaceTarget, DesignSubmitRequest, DesignView,
-    DesignViewAccounting, DesignViewRequest, Lane, ShownDesignRequest, WorkbenchError,
-    WorkbenchFailure,
+    DesignViewAccounting, DesignViewRequest, Lane, ShownDesignRequest, WorkbenchFailure,
 };
 use tauri::State;
 
-use super::{failure, submit, workbench};
+use super::{submit, workbench};
 use crate::content::DESIGN_SCHEME;
 use crate::state::LaunchedWorkbench;
 
@@ -39,9 +38,9 @@ pub async fn register_design_view(
 }
 
 /// Ends the calling window's view `view_id` when its frame closes; ending it again changes
-/// nothing.
+/// nothing. Async like every design command, so Tauri runs it off the main thread.
 #[tauri::command(rename_all = "snake_case")]
-pub fn end_design_view(
+pub async fn end_design_view(
     launched: State<'_, LaunchedWorkbench>,
     window: tauri::Window,
     view_id: String,
@@ -53,7 +52,7 @@ pub fn end_design_view(
 /// What the calling window's view `view_id` blocked and loaded so far, for the design bar's
 /// blocked-requests control (REQ-173.5). Reads the view's in-memory lists only.
 #[tauri::command(rename_all = "snake_case")]
-pub fn design_view_accounting(
+pub async fn design_view_accounting(
     launched: State<'_, LaunchedWorkbench>,
     window: tauri::Window,
     view_id: String,
@@ -66,7 +65,7 @@ pub fn design_view_accounting(
 /// The core's verdict on an envelope the frame of view `view_id` posted. `tool_active` is the
 /// interface's own tool state, never the frame's. Touches no files.
 #[tauri::command(rename_all = "snake_case")]
-pub fn check_design_message(
+pub async fn check_design_message(
     launched: State<'_, LaunchedWorkbench>,
     window: tauri::Window,
     view_id: String,
@@ -220,7 +219,7 @@ pub async fn design_request_places(
 /// Attaches an unattached design discussion to the clicked element `target` of `relative_path` at the
 /// displayed `expected_revision` (REQ-182.3), appending evidence without rewriting the original.
 /// A repeat of the same `request_id` with the same input returns the same attachment; a stale
-/// `expected_anchor_version` conflicts.
+/// `expected_anchor_version` conflicts; the core refuses a target that is not an element.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn reattach_discussion_to_element(
     launched: State<'_, LaunchedWorkbench>,
@@ -232,11 +231,6 @@ pub async fn reattach_discussion_to_element(
     target: DesignPlaceTarget,
 ) -> Result<DiscussionAnchor, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    let DesignPlaceTarget::Element { offset, stand_in } = target else {
-        return Err(failure(WorkbenchError::InvalidInput(
-            "A discussion is reattached to an element.".into(),
-        )));
-    };
     submit(Lane::Mutation, move |_| {
         workbench.reattach_discussion_to_element(
             &conversation_id,
@@ -245,8 +239,7 @@ pub async fn reattach_discussion_to_element(
                 expected_anchor_version,
                 relative_path: &relative_path,
                 expected_revision: &expected_revision,
-                offset,
-                stand_in,
+                target,
             },
         )
     })

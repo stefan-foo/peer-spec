@@ -22,21 +22,35 @@ use windows_sys::Win32::UI::Shell::{
 /// Opens `file` (an absolute path the caller checked) with the command registered for `https`
 /// links. [`WebBrowserLaunch::NoneRegistered`] when there is no such command, for example a
 /// handler registered only through `DelegateExecute`; the caller then uses the `.html`
-/// association. Errors: the path cannot be a file URL, the registered command names no installed
-/// program, or the program could not be started.
+/// association, as it does for an unquoted command whose program is not its first word (a path
+/// with spaces left unquoted cannot be split safely). Errors: the path cannot be a file URL, the
+/// registered command names no installed program, or the program could not be started.
 pub(crate) fn open_in_default_web_browser(file: &Path) -> io::Result<WebBrowserLaunch> {
     let Some(registered) = https_open_command()? else {
         return Ok(WebBrowserLaunch::NoneRegistered);
     };
-    let command_line = substitute_url(&registered, &file_url(file)?);
-    let program = program_of(&command_line).ok_or_else(|| {
-        io::Error::new(
+    match launch_of(&registered, &file_url(file)?)? {
+        Some((program, command_line)) => {
+            start_without_inherited_handles(&program, &command_line)?;
+            Ok(WebBrowserLaunch::Started)
+        }
+        None => Ok(WebBrowserLaunch::NoneRegistered),
+    }
+}
+
+/// The program and command line that open `url` with the `registered` command, or `None` when
+/// the command is unquoted and its first word names no program: Windows reads such a path with
+/// spaces by guessing, which this launcher does not do.
+fn launch_of(registered: &str, url: &str) -> io::Result<Option<(PathBuf, String)>> {
+    let command_line = substitute_url(registered, url);
+    match program_of(&command_line) {
+        Some(program) => Ok(Some((program, command_line))),
+        None if !registered.starts_with('"') => Ok(None),
+        None => Err(io::Error::new(
             io::ErrorKind::NotFound,
             "the default web browser's registered command names no installed program",
-        )
-    })?;
-    start_without_inherited_handles(&program, &command_line)?;
-    Ok(WebBrowserLaunch::Started)
+        )),
+    }
 }
 
 /// The `open` command registered for the `https` protocol, or `None` when none is registered.
@@ -320,6 +334,32 @@ mod tests {
             let line = format!("{} file:///C:/x.html", system.display());
             assert_eq!(program_of(&line), Some(system));
         }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// An unquoted registered path with spaces counts as no registered browser, so the caller
+    /// falls back to the `.html` association; a quoted command naming nothing is an error.
+    #[test]
+    fn an_unquoted_path_with_spaces_falls_back_to_the_html_association() {
+        let folder =
+            std::env::temp_dir().join(format!("peer browser fallback {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("browser.exe");
+        std::fs::write(&program, b"").unwrap();
+        let url = "file:///C:/x.html";
+        let unquoted = format!("{} %1", program.display());
+        assert!(launch_of(&unquoted, url).unwrap().is_none());
+        let quoted = format!(r#""{}" %1"#, program.display());
+        assert_eq!(
+            launch_of(&quoted, url).unwrap(),
+            Some((program.clone(), format!(r#""{}" {url}"#, program.display())))
+        );
+        assert_eq!(
+            launch_of(r#""C:\missing\browser.exe" %1"#, url)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

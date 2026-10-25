@@ -477,27 +477,88 @@ fn the_dialogs_draft_is_taken_and_its_words_are_the_message() {
 }
 
 #[test]
-fn an_empty_field_makes_a_draft_and_an_empty_polish_posts_d32s_wording() {
+fn an_empty_field_makes_a_draft_and_an_empty_request_is_sent_as_polish() {
     let fixture = Fixture::new();
     let saved = fixture.save(Vec::new(), "");
     let current = fixture.element("<button", "");
-    let error = fixture
-        .send(fixture.request(&saved, None, Some(current.clone()), DesignAction::Describe))
-        .unwrap_err();
-    assert!(
-        matches!(error, WorkbenchError::InvalidInput(_)),
-        "Describe needs words: {error}"
-    );
+    // The core owns D32: an empty Describe request is a Polish request.
     let receipt = fixture
-        .send(fixture.request(&saved, None, Some(current), DesignAction::Polish))
+        .send(fixture.request(&saved, None, Some(current), DesignAction::Describe))
         .unwrap();
     assert_eq!(fixture.body(&receipt.message_id), POLISH_WORDING);
+    assert_eq!(
+        fixture.count(
+            "SELECT COUNT(*) FROM design_requests WHERE action='Polish' AND message_id=?1",
+            &receipt.message_id,
+        ),
+        1
+    );
     let made = fixture.app.read_draft(&receipt.draft_id).unwrap();
     assert_eq!(made.scope, DiscussionScope::Inline);
     assert_eq!(
         made.conversation_id.as_deref(),
         Some(receipt.conversation_id.as_str())
     );
+
+    let saved = fixture.save(vec![fixture.element("<p", "bigger")], "");
+    let before = fixture.written();
+    let error = fixture
+        .send(fixture.request(&saved, None, None, DesignAction::Polish))
+        .unwrap_err();
+    assert!(
+        matches!(error, WorkbenchError::InvalidInput(_)),
+        "Polish has nothing written: {error}"
+    );
+    assert_eq!(fixture.written(), before);
+}
+
+#[test]
+fn drafts_are_keyed_on_the_canonical_path_of_a_design_in_the_inventory() {
+    let fixture = Fixture::new();
+    let saved = fixture
+        .app
+        .save_design_draft(
+            fixture.specification(),
+            "./designs//checkout.html",
+            None,
+            fixture.draft(vec![fixture.element("<p", "hero")], ""),
+        )
+        .unwrap();
+    assert_eq!(saved.relative_path, DESIGN);
+    assert_eq!(fixture.stored(), Some(saved.clone()));
+    assert_eq!(
+        fixture
+            .app
+            .open_design_draft(fixture.specification(), "designs/./checkout.html/")
+            .unwrap(),
+        Some(saved)
+    );
+    for (path, unavailable) in [
+        ("designs/missing.html", true),
+        ("README.md", false),
+        ("../brand/designs/tokens.html", false),
+    ] {
+        let error = fixture
+            .app
+            .save_design_draft(
+                fixture.specification(),
+                path,
+                None,
+                fixture.draft(Vec::new(), ""),
+            )
+            .unwrap_err();
+        if unavailable {
+            assert!(
+                matches!(error, WorkbenchError::Unavailable(_)),
+                "{path}: {error}"
+            );
+        } else {
+            assert!(
+                matches!(error, WorkbenchError::InvalidInput(_)),
+                "{path}: {error}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -835,6 +896,37 @@ fn the_request_and_its_views_blocked_files_reach_the_agent_context() {
 }
 
 #[test]
+fn a_view_that_shows_none_of_the_places_designs_is_refused() {
+    let fixture = Fixture::new();
+    let view = fixture
+        .app
+        .register_design_view(
+            WINDOW,
+            ORIGIN,
+            DesignViewRequest {
+                specification_id: fixture.brand_id.clone(),
+                relative_path: BRAND.into(),
+                source: DesignViewSource::Live {
+                    expected_revision: files::digest(BRAND_SOURCE.as_bytes()),
+                },
+                replaces: None,
+            },
+            &Cancellation::new(),
+        )
+        .unwrap();
+    let saved = fixture.save(vec![fixture.element("<p", "bigger")], "");
+    let before = fixture.written();
+    let error = fixture
+        .send(DesignSubmitRequest {
+            view_ids: vec![view.view_id.clone()],
+            ..fixture.request(&saved, None, None, DesignAction::Describe)
+        })
+        .unwrap_err();
+    assert!(matches!(error, WorkbenchError::InvalidInput(_)), "{error}");
+    assert_eq!(fixture.written(), before);
+}
+
+#[test]
 fn actions_of_later_increments_are_not_available_yet() {
     let fixture = Fixture::new();
     let saved = fixture.save(vec![fixture.element("<p", "three ways")], "");
@@ -896,6 +988,15 @@ fn a_screen_request_is_recorded_with_its_message_and_names_no_place() {
     };
     assert_eq!(context.action, DesignAction::NewScreen);
     assert!(context.places.is_empty() && context.blocked_requests.is_empty());
+    // A later message of the discussion does not start it, so it requests no screen.
+    let reply = Submission {
+        message_id: uuid::Uuid::new_v4().to_string(),
+        ..posted.clone()
+    };
+    assert!(matches!(
+        record_screen_request(&fixture.app.writer().unwrap().store.connection, &reply),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
     assert!(
         fixture
             .app

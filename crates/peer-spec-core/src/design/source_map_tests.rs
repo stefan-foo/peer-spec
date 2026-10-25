@@ -526,7 +526,11 @@ fn deeply_nested_unclosed_elements_and_stray_end_tags_parse_in_linear_time() {
     let started = std::time::Instant::now();
     let map = SourceMap::parse(&nested).expect("parses");
     assert_eq!(map.roots().len(), limit / 3);
-    assert!(map.elements().iter().all(|element| element.parent().is_none()));
+    assert!(
+        map.elements()
+            .iter()
+            .all(|element| element.parent().is_none())
+    );
 
     let paragraphs = 350_000;
     let mixed = format!("{}{}", "<p>".repeat(paragraphs), "</x>".repeat(250_000));

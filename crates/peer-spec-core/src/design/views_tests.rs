@@ -425,6 +425,99 @@ fn an_untrusted_project_runs_no_scripts_and_gets_no_probe() {
 }
 
 #[test]
+fn a_view_of_a_project_that_stops_being_trusted_serves_no_more_scripts() {
+    let fixture = Fixture::new();
+    let view = fixture.register();
+    assert!(view.scripts);
+    fixture
+        .app
+        .set_project_trust(&fixture.project_id, ProjectTrust::Untrusted)
+        .unwrap();
+    let served = fixture.get(&design_path(&view)).unwrap();
+    assert!(!served.scripts);
+    let DesignBody::Document(document) = served.body else {
+        panic!("the design is served as a document");
+    };
+    assert!(!document.contains("<script"));
+    assert_eq!(
+        fixture
+            .get(&format!("/{}/__peerspec/probe.js", view.view_id))
+            .unwrap_err()
+            .status,
+        DesignRefusalStatus::NotFound
+    );
+    let message = fixture
+        .app
+        .check_design_message(
+            WINDOW,
+            &view.view_id,
+            &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "clear",
+                     "payload": { "shift": false } }),
+            false,
+        )
+        .unwrap();
+    assert!(matches!(message, DesignMessage::Rejected { .. }));
+}
+
+#[test]
+fn names_shaped_like_windows_short_names_are_refused() {
+    let pad = ".peer-spec/".repeat(8);
+    for refused in ["NODE_M~1/x/index.js", "a/GIT~2/config", "photo~1.png"] {
+        assert!(
+            matches!(
+                resolve_target(&format!("{pad}{refused}"), &BlockedReason::OutsideProject),
+                Err(RefusedPath {
+                    reason: BlockedReason::InvalidPath,
+                    ..
+                })
+            ),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        resolve_target(&format!("{pad}a~b.css"), &BlockedReason::OutsideProject),
+        Ok(Target::File(SpecPath::parse("a~b.css").unwrap()))
+    );
+}
+
+#[test]
+fn a_registration_over_the_view_limit_keeps_the_view_it_would_replace() {
+    let fixture = Fixture::new();
+    let first = fixture.register();
+    for _ in 1..MAXIMUM_VIEWS {
+        fixture.register();
+    }
+    let mut other = fixture.request(fixture.revision());
+    other.relative_path = "designs/other.html".into();
+    other.source = DesignViewSource::Live {
+        expected_revision: files::digest(b"<p>Other</p>"),
+    };
+    other.replaces = Some(ReplacedView {
+        view_id: first.view_id.clone(),
+        navigation_blocked: false,
+    });
+    // Another design does not replace the first view, so the registry is full.
+    assert!(matches!(
+        fixture
+            .app
+            .register_design_view(WINDOW, ORIGIN, other, &Cancellation::new()),
+        Err(WorkbenchError::Limit(_))
+    ));
+    fixture.get(&design_path(&first)).unwrap();
+    // A reload of the same design frees the view it replaces, even with the registry full.
+    let mut reload = fixture.request(fixture.revision());
+    reload.replaces = Some(ReplacedView {
+        view_id: first.view_id.clone(),
+        navigation_blocked: false,
+    });
+    fixture
+        .app
+        .register_design_view(WINDOW, ORIGIN, reload, &Cancellation::new())
+        .unwrap();
+    assert!(fixture.get(&design_path(&first)).is_err());
+}
+
+#[test]
 fn the_policy_names_the_design_origin_the_allowed_hosts_and_no_connections() {
     let policy = design_content_security_policy("peerspec-design://localhost", true);
     let directive = |name: &str| {
