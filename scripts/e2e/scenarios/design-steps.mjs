@@ -17,6 +17,8 @@ export const DESIGN_BAR = ".design-bar";
 export const DESIGN_BUTTON = ".design-button";
 /** The design fixture's path in the specification. */
 export const CHECKOUT = "designs/checkout.html";
+/** A design that declares no viewport width. */
+export const PLAIN = "designs/plain.html";
 
 /**
  * Copies the design fixture into the run's project: `designs/` into the fixture specification and
@@ -65,17 +67,20 @@ export async function openDesign(window, path = CHECKOUT) {
   await window.clickByName(FIXTURE_SPECIFICATION, { role: "treeitem" });
   await window.waitUntil("the document tabs", async () => (await selectedFileTab(window)) !== null, { timeout: 20_000 });
   const switcher = 'button[aria-label="More documents"], button.file-strip-switcher';
-  await window.click(switcher);
-  await window.waitForSelector('[role="menu"]');
-  const point = await window.evaluate(`(() => {
-    const entry = [...document.querySelectorAll('[role="menu"] .ps-menu-item')]
-      .find((item) => item.textContent.includes(${JSON.stringify(path)}));
-    if (entry === undefined) return null;
-    const rect = entry.getBoundingClientRect();
-    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-  })()`);
-  if (point === null) throw new StepFailure(`The Documents pop-up lists no ${path}.`);
-  await window.clickAt(point.x, point.y);
+  // The menu entry is clicked again when the first click did not switch the document (a menu that
+  // is still opening can lose it).
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    if ((await selectedFileTab(window))?.includes(path)) break;
+    await window.click(switcher);
+    await window.waitForSelector('[role="menu"]');
+    // Clicked in the page: a menu that has just opened may still be moving, and a real click at its first position misses.
+    await chooseMenuEntry(window, path);
+    await window
+      .waitUntil(`${path} to be the shown document`, async () => (await selectedFileTab(window))?.includes(path), { timeout: 5_000 })
+      .catch((error) => {
+        if (attempt === 3) throw error;
+      });
+  }
   await window.waitForSelector(DESIGN_FRAME, { timeout: 20_000 });
 }
 
@@ -105,18 +110,17 @@ export async function designElementPoint(window, selector) {
   return { x: frame.x + (rect.left + rect.width / 2) * frame.scale, y: frame.y + (rect.top + rect.height / 2) * frame.scale };
 }
 
-/** The design bar's blocked-requests control text, or null when it is not drawn. */
+/** The blocked-requests shield in the design bar (SPEC-024 D66); its label reads "‹n› requests blocked". */
+export const BLOCKED_CONTROL = `${DESIGN_BAR} .design-bar-text-button[aria-label$="blocked"]`;
+
+/** The design bar's blocked-requests control label ("5 requests blocked"), or null when it is not drawn. */
 export function blockedControlText(window) {
-  return window.evaluate(`(() => {
-    const control = [...document.querySelectorAll(${JSON.stringify(`${DESIGN_BAR} .design-bar-text-button`)})]
-      .find((button) => /blocked$/.test(button.textContent));
-    return control?.textContent ?? null;
-  })()`);
+  return window.evaluate(`document.querySelector(${JSON.stringify(BLOCKED_CONTROL)})?.getAttribute("aria-label") ?? null`);
 }
 
 /** The listed blocked requests (kind, address, reason), opening the control's popover and closing it again. */
 export async function blockedList(window) {
-  await window.evaluate(`[...document.querySelectorAll(".design-bar-text-button")].find((button) => /blocked$/.test(button.textContent))?.click()`);
+  await window.evaluate(`document.querySelector(${JSON.stringify(BLOCKED_CONTROL)}).click()`);
   await window.waitForSelector(".design-blocked-list");
   const entries = await window.evaluate(`[...document.querySelectorAll(".design-blocked-entry")].map((entry) => ({
     kind: entry.querySelector(".design-blocked-kind").textContent,
@@ -134,6 +138,8 @@ export async function blockedList(window) {
  */
 export async function clickDesignElementUntil(window, selector, description, done) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
+    // A click that landed but is slow to show its effect is not clicked again.
+    if (attempt > 1 && (await done().catch(() => false))) return;
     const point = await designElementPoint(window, selector);
     await window.clickAt(point.x, point.y);
     try {

@@ -227,7 +227,12 @@ function Workbench({
   } = layout;
   const navigatorPinned = effective?.navigator.pinned ?? true;
   // A design in full screen hides the navigator and the Discussions panel (SPEC-024 REQ-175.3).
-  const { fullScreen: designFullScreen } = useDesignMode();
+  const { fullScreen: designFullScreen, designMode } = useDesignMode();
+  // Design mode lets a pinned panel float over the design and Done gives it back (REQ-178.6).
+  const { floatPanel } = layout;
+  useEffect(() => {
+    floatPanel(designMode);
+  }, [floatPanel, designMode]);
   const navigatorState: RegionState =
     designFullScreen || !navigatorVisible ? "hidden" : navigatorPinned ? "column" : "overlay";
   const panelState: RegionState =

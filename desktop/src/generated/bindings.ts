@@ -1580,6 +1580,11 @@ export type DesignView = {
 	 *  not include `allow-scripts`.
 	 */
 	scripts: boolean,
+	/**
+	 *  The width the design declares with `<meta name="viewport">` (design §5), which the
+	 *  interface shows it at unless the person chose another size (REQ-175.2).
+	 */
+	declared_viewport_width: number | null,
 };
 
 /**  What a view blocked and loaded so far. */
