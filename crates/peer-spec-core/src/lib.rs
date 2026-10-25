@@ -45,6 +45,7 @@ pub mod storage_maintenance;
 #[cfg(test)]
 mod test_support;
 mod watch;
+pub mod web_browser;
 mod wire;
 mod workbench_state;
 pub use application_job::{

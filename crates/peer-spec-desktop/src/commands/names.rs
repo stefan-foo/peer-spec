@@ -72,6 +72,7 @@ macro_rules! application_commands {
             documents::set_open_documents,
             references::open_document_externally,
             references::open_external_link,
+            references::open_design_in_browser,
             documents::describe_image,
             content::check_frame_message,
             design::register_design_view,

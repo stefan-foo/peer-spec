@@ -126,6 +126,62 @@ fn inventory_documents_resolve_for_external_opening_without_a_citation() {
     ));
 }
 
+/// Open in browser (SPEC-024 REQ-176) gets only a design of the specification itself: another
+/// document, a path outside the inventory, a missing file or a link is refused. The shell
+/// helper's own re-check accepts the checked path and nothing else.
+#[test]
+fn only_a_design_of_the_specification_opens_in_the_browser() {
+    let f = Fixture::new();
+    let folder = f.root.join("repo/specs/change");
+    std::fs::create_dir_all(folder.join("designs/a b Šđ")).unwrap();
+    std::fs::write(folder.join("designs/a b Šđ/checkout.HTML"), "<p>Pay</p>").unwrap();
+    std::fs::write(folder.join("designs/plan.htm"), "<p>Plan</p>").unwrap();
+    std::fs::write(f.root.join("repo/outside.html"), "<p>Out</p>").unwrap();
+    let resolve = |path: &str| {
+        f.app
+            .resolve_design_file(&f.spec, path, &Cancellation::new())
+    };
+    for name in ["designs/a b Šđ/checkout.HTML", "designs/plan.htm"] {
+        let path = resolve(name).unwrap();
+        assert!(path.is_absolute());
+        assert_eq!(
+            path.canonicalize().unwrap(),
+            folder.join(name).canonicalize().unwrap()
+        );
+        peer_spec_core::web_browser::check_design_file(&path).unwrap();
+    }
+    assert!(matches!(
+        resolve("tasks.md"),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    std::fs::create_dir_all(folder.join("node_modules")).unwrap();
+    std::fs::write(folder.join("node_modules/hidden.html"), "x").unwrap();
+    std::fs::create_dir(folder.join("folder.html")).unwrap();
+    let outside = f.root.join("repo/outside.html");
+    for path in [
+        "../outside.html",
+        "../../outside.html",
+        "missing.html",
+        "node_modules/hidden.html",
+        "folder.html",
+        outside.to_str().unwrap(),
+    ] {
+        assert!(resolve(path).is_err(), "{path}");
+    }
+    symlink(
+        folder.join("designs/plan.htm"),
+        folder.join("designs/linked.html"),
+    );
+    assert!(resolve("designs/linked.html").is_err());
+
+    let check = peer_spec_core::web_browser::check_design_file;
+    assert!(check(Path::new("designs/plan.htm")).is_err());
+    assert!(check(&folder.join("tasks.md")).is_err());
+    assert!(check(&folder.join("folder.html")).is_err());
+    assert!(check(&folder.join("designs/linked.html")).is_err());
+    assert!(check(&folder.join("designs/missing.html")).is_err());
+}
+
 #[test]
 fn citations_reveal_spec_source_and_open_repository_code() {
     let f = Fixture::new();

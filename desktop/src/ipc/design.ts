@@ -41,3 +41,16 @@ export function checkDesignMessage(
 ): Promise<DesignMessage> {
   return call("check_design_message", { view_id: viewId, message, tool_active: toolActive });
 }
+
+/**
+ * `open_design_in_browser`: opens the saved design `relativePath` of the specification in the
+ * default web browser (the `.html` association when none is set). The core opens only a design of
+ * that specification; outside the app the design runs without the frame's rules. Call it only on
+ * the person's menu choice.
+ */
+export function openDesignInBrowser(specificationId: string, relativePath: string): Promise<void> {
+  return call("open_design_in_browser", {
+    specification_id: specificationId,
+    relative_path: relativePath,
+  });
+}
