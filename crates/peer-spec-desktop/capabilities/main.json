@@ -69,6 +69,7 @@
     "allow-set-open-documents",
     "allow-open-document-externally",
     "allow-open-external-link",
+    "allow-open-design-in-browser",
     "allow-describe-image",
     "allow-check-frame-message",
     "allow-register-design-view",
