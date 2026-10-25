@@ -23,7 +23,8 @@
 //! served copy put in `data-ps-at`. This module bounds them; the view checks that every offset is
 //! a start tag of the revision it serves and adds what the source says about the element.
 //!
-//! The host's own messages to the frame (`setTool`, `setPlaces`, `measure`, `revertPreviews`)
+//! The host's own messages to the frame (`setTool`, `setPlaces`, `selectRelative`, `measure`,
+//! `revertPreviews`)
 //! are listed in the generated document too, so the probe and the interface share one list; the
 //! host builds them from its own state and the core never parses them.
 //!
@@ -123,6 +124,9 @@ const IMPLIED_TAGS: &[&str] = &["html", "head", "body", "tbody"];
 /// host's overlay takes the pointer above the frame (Area, or the app's text field over an
 /// element).
 const TOOLS: &[&str] = &["none", "select", "play", "inert"];
+/// Where `selectRelative` moves from the selected element: to its nearest ancestor with a place
+/// of its own, or to its first descendant with one (`[` and `]`, REQ-179.1).
+const RELATIVES: &[&str] = &["parent", "child"];
 
 /// The JSON type of one payload field.
 #[derive(Clone, Copy)]
@@ -404,6 +408,16 @@ const HOST_MESSAGES: &[Message] = &[
         name: "setPlaces",
         purpose: "The offsets whose boxes the probe reports in boxes (numbers and outlines are drawn by the host); an empty list stops the reports.",
         fields: &[Field::new("offsets", Kind::Integers).limited("maximumPlaces")],
+    },
+    Message {
+        name: "selectRelative",
+        purpose: "The selection moved to the parent or first child of the element at offset (`[` and `]`): the probe answers with a pick of that element, which the host checks like any pick, or with nothing when there is none.",
+        fields: &[
+            Field::offset("offset"),
+            Field::new("direction", Kind::String)
+                .limited("maximumNameBytes")
+                .one_of(RELATIVES),
+        ],
     },
     Message {
         name: "measure",

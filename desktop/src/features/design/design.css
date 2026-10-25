@@ -383,6 +383,17 @@ button.design-badge {
   flex-direction: column;
 }
 
+/* The element's name gives way before the design's. */
+.design-selection-dialog .comment-composer-target {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+}
+
 .design-selection-reason {
   flex: none;
   color: var(--color-text-tertiary);
