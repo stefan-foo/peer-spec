@@ -168,7 +168,7 @@ fn operation_active(connection: &Connection) -> Result<bool, WorkbenchError> {
 }
 
 /// Every text column that can name an object, as described on [`ObjectSweep`].
-const REFERENCE_QUERIES: [&str; 10] = [
+const REFERENCE_QUERIES: [&str; 11] = [
     "SELECT source_revision || ' ' || original_evidence FROM discussion_anchors",
     "SELECT source_revision || ' ' || evidence FROM discussion_reattachments",
     "SELECT evidence FROM proposals",
@@ -182,6 +182,9 @@ const REFERENCE_QUERIES: [&str; 10] = [
         WHERE state NOT IN ('Applied','AlreadySatisfied','NoChanges','Skipped','Superseded')",
     // The base files an agent workspace was last made equal to (SPEC-016 DD-12).
     "SELECT base FROM agent_workspaces",
+    // The design revision and element anchor of each design place, drafted or sent (SPEC-024 §8);
+    // its pictures are attachments (`REFERENCED_ATTACHMENTS`).
+    "SELECT source_revision || ' ' || evidence FROM design_places",
 ];
 /// Admissions and captures of runs whose provider work is active, queued or still reserved.
 const RUN_REFERENCE_QUERY: &str = "

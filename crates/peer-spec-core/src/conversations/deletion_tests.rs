@@ -282,6 +282,64 @@ fn deleting_a_discussion_forgets_its_agent_workspace() {
     );
 }
 
+/// SPEC-024 §8: deleting a discussion deletes its messages' design requests, places, checks and
+/// pictures with the pictures' attachment links in the same transaction; a design draft and its
+/// places belong to the design and are kept.
+#[test]
+fn deleting_a_discussion_deletes_its_design_requests_and_pictures() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let message = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap()
+        .id;
+    let digest = "a".repeat(64);
+    fixture
+        .database()
+        .execute_batch(&format!(
+            "INSERT INTO design_drafts(id,specification_id,relative_path,revision,body,preferences,
+                visibility,viewport_width,viewport_height,look_again)
+             VALUES('draft','{spec}','home.html',1,'','{{}}','everyone',393,852,1);
+             INSERT INTO design_requests(message_id,relative_path,action,viewport_width,
+                viewport_height,blocked,loaded_paths,look_again)
+             VALUES('{message}','home.html','Polish',393,852,'[]','[]',1);
+             INSERT INTO design_places(owner_kind,owner_id,number,kind,specification_id,
+                screen_path,source_revision,evidence,evidence_digest,words,details)
+             VALUES('Message','{message}',1,'Screen','{spec}','home.html','r','{{}}','d','','{{}}'),
+                   ('Draft','draft',1,'Screen','{spec}','home.html','r','{{}}','d','','{{}}');
+             INSERT INTO design_checks(run_id,message_id,kind,state) VALUES('check','{message}','Check','Pending');
+             INSERT INTO attachments(id,digest,name,media_type,bytes)
+                VALUES('picture','{digest}','screen-1.png','image/png',1);
+             INSERT INTO message_attachments(message_id,ordinal,attachment_id) VALUES('{message}',0,'picture');
+             INSERT INTO design_pictures(message_id,ordinal,role,screen_path,attachment_ordinal)
+                VALUES('{message}',1,'Request','home.html',0);",
+            spec = fixture.specification_id,
+        ))
+        .unwrap();
+    let preview = app
+        .preview_discussion_deletion(&fixture.conversation_id)
+        .unwrap();
+    app.delete_discussion(&fixture.conversation_id, &preview.revision_token)
+        .unwrap();
+    let database = fixture.database();
+    let count = |table: &str| -> i64 {
+        database
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    for table in [
+        "design_requests",
+        "design_checks",
+        "design_pictures",
+        "message_attachments",
+        "attachments",
+    ] {
+        assert_eq!(count(table), 0, "{table}");
+    }
+    assert_eq!((count("design_drafts"), count("design_places")), (1, 1));
+}
+
 #[test]
 fn draft_deletion_is_exact_atomic_and_cannot_expand_to_a_posted_discussion() {
     for inline in [false, true] {
