@@ -19,7 +19,7 @@ use peer_spec_core::design_protocol::DesignMessage;
 use peer_spec_core::discussions::{DiscussionAnchor, ElementReattachmentRequest};
 use peer_spec_core::{
     CanvasDocument, CustomProperty, DesignDraft, DesignDraftInput, DesignEdit, DesignPlaceTarget,
-    DesignResults, DesignReviewViews, DesignSubmitRequest, DesignView, DesignViewAccounting, DesignViewRequest,
+    DesignResults, KeptVariation, DesignReviewViews, DesignSubmitRequest, DesignView, DesignViewAccounting, DesignViewRequest,
     Lane, MAXIMUM_PICTURES, OwnChangeReceipt, ShownDesignRequest, WorkbenchError, WorkbenchFailure,
 };
 use tauri::State;
@@ -360,6 +360,24 @@ pub async fn retry_design_request(
 ) -> Result<(), WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| workbench.retry_design_request(&message_id)).await
+}
+
+/// Keep this on a variation result (REQ-230.4, D36): rewrites the agent's copy to alternative
+/// `variant` (1–3), re-derives the proposal and accepts it, or leaves it for the change card when
+/// it also changes other files or a file changed since. Starts no agent turn. Refused while the
+/// agent is still cooking or a look-again check is pending.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn keep_design_variation(
+    launched: State<'_, LaunchedWorkbench>,
+    proposal_id: String,
+    group_digest: String,
+    variant: u8,
+) -> Result<KeptVariation, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.keep_design_variation(&proposal_id, &group_digest, variant)
+    })
+    .await
 }
 
 /// The designs a proposal contains with the elements to outline on each side, for the change

@@ -97,6 +97,11 @@ impl Fixture {
     /// Sends a design request with one place on the design's button, as its own discussion; no
     /// agent runs yet. Returns the discussion and the request message.
     fn send_request(&self, look_again: bool) -> (String, String) {
+        self.send_request_as(DesignAction::Describe, look_again)
+    }
+
+    /// [`Self::send_request`] as `action`.
+    fn send_request_as(&self, action: DesignAction, look_again: bool) -> (String, String) {
         let place = DesignPlaceInput {
             target: DesignPlaceTarget::Element {
                 offset: SOURCE.find("<button").unwrap() as u64,
@@ -150,7 +155,7 @@ impl Fixture {
                     draft_revision: draft.revision,
                     discussion_draft: None,
                     current_place: None,
-                    action: DesignAction::Describe,
+                    action,
                     action_detail: None,
                     view_ids: Vec::new(),
                     submission_id: id(),
@@ -483,19 +488,19 @@ fn the_screens_follow_the_proposal_the_loaded_files_and_the_limits() {
     assert_eq!(
         paths(
             describe
-                .screens_to_check(&["designs/s2.html".into()], Some(&folder))
+                .screens_to_check(&["designs/s2.html".into()], Some(&folder), &[])
                 .unwrap()
         ),
         [("designs/s2.html".to_owned(), None)]
     );
     assert!(
         describe
-            .screens_to_check(&["README.md".into()], Some(&folder))
+            .screens_to_check(&["README.md".into()], Some(&folder), &[])
             .unwrap()
             .is_empty()
     );
     let all = describe
-        .screens_to_check(&["designs/app.css".into()], Some(&folder))
+        .screens_to_check(&["designs/app.css".into()], Some(&folder), &[])
         .unwrap();
     assert_eq!(all.len(), MAXIMUM_LOOK_AGAIN_SCREENS);
     assert_eq!(all[0].screen_path, "designs/s1.html");
@@ -503,32 +508,46 @@ fn the_screens_follow_the_proposal_the_loaded_files_and_the_limits() {
     let replica = request(DesignAction::Describe, &["designs/app.css"]);
     assert_eq!(
         replica
-            .screens_to_check(&["designs/app.css".into()], None)
+            .screens_to_check(&["designs/app.css".into()], None, &[])
             .unwrap()
             .len(),
         MAXIMUM_LOOK_AGAIN_SCREENS
     );
     assert!(
         describe
-            .screens_to_check(&["designs/app.css".into()], None)
+            .screens_to_check(&["designs/app.css".into()], None, &[])
             .unwrap()
             .is_empty(),
         "a project-relative loaded path is not a specification path"
     );
 
     let variations = request(DesignAction::Variations, &[]);
+    let changed = screens[..5].to_vec();
     let checked = paths(
         variations
-            .screens_to_check(
-                &screens[..5].iter().cloned().collect::<Vec<_>>(),
-                Some(&folder),
-            )
+            .screens_to_check(&changed, Some(&folder), &changed)
             .unwrap(),
     );
     assert_eq!(checked.len(), MAXIMUM_VARIATION_SCREENS * 3);
     assert_eq!(checked[0], ("designs/s1.html".to_owned(), Some(1)));
     assert_eq!(checked[2], ("designs/s1.html".to_owned(), Some(3)));
     assert_eq!(checked[8], ("designs/s3.html".to_owned(), Some(3)));
+    // Only the screens holding variations are shown in their alternatives.
+    let checked = paths(
+        variations
+            .screens_to_check(&changed, Some(&folder), &changed[1..2])
+            .unwrap(),
+    );
+    assert_eq!(
+        checked,
+        (1..=3)
+            .map(|variant| ("designs/s2.html".to_owned(), Some(variant)))
+            .collect::<Vec<_>>()
+    );
+    // A Variations result without markup is checked as an ordinary one.
+    let checked = variations.screens_to_check(&changed, Some(&folder), &[]).unwrap();
+    assert_eq!(checked.len(), MAXIMUM_LOOK_AGAIN_SCREENS);
+    assert!(checked.iter().all(|screen| screen.variant.is_none()));
 }
 
 /// REQ-185.2, design §10: while the check is pending a follow-up waits and a new turn of the
@@ -852,7 +871,8 @@ fn a_check_pending_at_close_is_skipped_at_the_next_start() {
 
 /// REQ-185.1 (SPEC-024 T5.4): while a check is pending, an agent-copy view serves the design and
 /// the specification's other files from the run's private copy, not from disk; it is refused for
-/// a variation, another specification and once the check was answered.
+/// a variation of a copy without variation markup, another specification and once the check was
+/// answered.
 #[test]
 fn an_agent_copy_view_serves_the_runs_copy_only_while_its_check_is_pending() {
     use crate::{Cancellation, DesignBody, DesignViewRequest, DesignViewSource};
@@ -906,7 +926,7 @@ fn an_agent_copy_view_serves_the_runs_copy_only_while_its_check_is_pending() {
 
     assert!(matches!(
         register(request(Some(1), &fixture.specification_id)),
-        Err(WorkbenchError::Unavailable(_))
+        Err(WorkbenchError::InvalidInput(_))
     ));
     assert!(
         register(request(None, &id())).is_err(),
@@ -920,5 +940,79 @@ fn an_agent_copy_view_serves_the_runs_copy_only_while_its_check_is_pending() {
         register(request(None, &fixture.specification_id)),
         Err(WorkbenchError::Unavailable(_))
     ));
+    settle(&fixture.app);
+}
+
+/// SPEC-024 design §19: the look-again pass of a variation result renders the changed screen in
+/// each of its three alternatives, and each agent-copy view serves only that alternative.
+#[test]
+fn a_variation_result_is_looked_at_in_all_three_alternatives() {
+    use crate::{Cancellation, DesignBody, DesignViewRequest, DesignViewSource};
+    const ORIGIN: &str = "http://peerspec-design.localhost";
+    let fixture = Fixture::new();
+    let varied = SOURCE.replace(
+        "<button class=\"pay\">Pay now</button>",
+        "<div data-ps-variants><button data-ps-variant=\"1\">One</button><button data-ps-variant=\"2\">Two</button><button data-ps-variant=\"3\">Three</button></div>",
+    );
+    let (conversation_id, message_id) = fixture.send_request_as(DesignAction::Variations, true);
+    let run = fixture.begin(&conversation_id, &message_id).unwrap();
+    let run = answer(
+        &fixture.app,
+        run,
+        json!({"write": [{"path": DESIGN, "text": varied}]}),
+    );
+    let check = fixture.app.look_again_check(&run.run_id).unwrap().unwrap();
+    let screens: Vec<_> = check
+        .screens
+        .iter()
+        .map(|screen| (screen.screen_path.as_str(), screen.variant))
+        .collect();
+    assert_eq!(
+        screens,
+        [(DESIGN, Some(1)), (DESIGN, Some(2)), (DESIGN, Some(3))]
+    );
+    for (variant, shown) in [(1, "One"), (2, "Two"), (3, "Three")] {
+        let view = fixture
+            .app
+            .register_design_view(
+                WINDOW,
+                ORIGIN,
+                DesignViewRequest {
+                    specification_id: fixture.specification_id.clone(),
+                    relative_path: DESIGN.into(),
+                    source: DesignViewSource::AgentCopy {
+                        run_id: run.run_id.clone(),
+                        variant: Some(variant),
+                    },
+                    replaces: None,
+                },
+                &Cancellation::new(),
+            )
+            .unwrap();
+        let body = fixture
+            .app
+            .design_resource(
+                WINDOW,
+                view.url.strip_prefix(ORIGIN).unwrap(),
+                None,
+                &Cancellation::new(),
+            )
+            .unwrap()
+            .body;
+        let DesignBody::Document(text) = body else {
+            panic!("expected the served copy: {body:?}");
+        };
+        let others = ["One", "Two", "Three"].into_iter().filter(|other| *other != shown);
+        assert!(text.contains(&format!(">{shown}</button>")), "{text}");
+        for other in others {
+            assert!(!text.contains(&format!(">{other}<")), "{text}");
+        }
+        assert!(!text.contains("data-ps-variant"));
+        fixture.app.end_design_view(WINDOW, &view.view_id);
+    }
+    fixture
+        .app
+        .skip_look_again(&run.run_id, "the test answered")
+        .unwrap();
     settle(&fixture.app);
 }

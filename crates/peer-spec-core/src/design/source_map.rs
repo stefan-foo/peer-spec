@@ -117,6 +117,18 @@ impl SourceAttribute {
     pub const fn value(&self) -> Option<&AttributeValue> {
         self.value.as_ref()
     }
+    /// The attribute as written: from its name to the end of its value, the closing quote
+    /// included.
+    pub fn source_range(&self) -> Range<usize> {
+        let end = match &self.value {
+            None => self.name_range.end,
+            Some(value) => match value.quote {
+                AttributeQuote::Double | AttributeQuote::Single => value.range.end + 1,
+                AttributeQuote::Unquoted => value.range.end,
+            },
+        };
+        self.name_range.start..end
+    }
 }
 
 /// One start tag of the source with its end and its place in the name-stack structure.
@@ -377,21 +389,57 @@ impl<'a> SourceMap<'a> {
     /// source, and at [`Self::probe_offset`] the probe script when `probe` is given, then
     /// [`FRAME_STYLE`]. Removing exactly those insertions gives the source back.
     pub fn served_copy(&self, probe: Option<&ProbeScript>) -> String {
+        self.served_copy_omitting(probe, &[])
+    }
+
+    /// [`Self::served_copy`] without the source bytes of `omitted` (sorted, disjoint ranges of
+    /// this source): an element whose start tag lies inside an omitted range gets no attribute,
+    /// every other element keeps its own offset. The probe and [`FRAME_STYLE`] are always
+    /// inserted. A variation view omits the other alternatives this way (design §19).
+    pub fn served_copy_omitting(
+        &self,
+        probe: Option<&ProbeScript>,
+        omitted: &[Range<usize>],
+    ) -> String {
         let insertion = format!("{}{FRAME_STYLE}", probe.map_or("", ProbeScript::markup));
         let per_element = SERVED_OFFSET_ATTRIBUTE.len() + 16;
         let mut served = String::with_capacity(
             self.source.len() + self.elements.len() * per_element + insertion.len(),
         );
+        let inside_omitted = |at: usize| {
+            omitted
+                .iter()
+                .any(|range| range.start < at && at < range.end)
+        };
+        // Appends the source from `from` to `to` without the omitted bytes.
+        let copy = |served: &mut String, from: usize, to: usize| {
+            let mut at = from;
+            for range in omitted {
+                if range.end <= at || range.start >= to {
+                    continue;
+                }
+                if range.start > at {
+                    served.push_str(&self.source[at..range.start]);
+                }
+                at = at.max(range.end);
+            }
+            if at < to {
+                served.push_str(&self.source[at..to]);
+            }
+        };
         let mut copied = 0;
         let mut inserted = false;
         for element in &self.elements {
             if !inserted && self.probe_at <= element.name_end {
-                served.push_str(&self.source[copied..self.probe_at]);
+                copy(&mut served, copied, self.probe_at);
                 served.push_str(&insertion);
                 copied = self.probe_at;
                 inserted = true;
             }
-            served.push_str(&self.source[copied..element.name_end]);
+            if inside_omitted(element.name_end) {
+                continue;
+            }
+            copy(&mut served, copied, element.name_end);
             served.push(' ');
             served.push_str(SERVED_OFFSET_ATTRIBUTE);
             served.push_str("=\"");
@@ -400,11 +448,11 @@ impl<'a> SourceMap<'a> {
             copied = element.name_end;
         }
         if !inserted {
-            served.push_str(&self.source[copied..self.probe_at]);
+            copy(&mut served, copied, self.probe_at);
             served.push_str(&insertion);
             copied = self.probe_at;
         }
-        served.push_str(&self.source[copied..]);
+        copy(&mut served, copied, self.source.len());
         served
     }
 

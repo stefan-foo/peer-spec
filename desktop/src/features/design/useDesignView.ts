@@ -29,7 +29,8 @@ function releaseView(viewId: string): void {
  * view of the same design is replaced and its blocked list carries over; one of another design is
  * ended), ends it when the surface closes, and reads what it blocked. A `version` shows that kept
  * version of the design instead of the saved file (SPEC-024 REQ-240.2), and otherwise a `proposal`
- * shows that agent result's version of it (its after side, REQ-229.1). `frameLoaded` is the frame's
+ * shows that agent result's version of it (its after side, REQ-229.1), one alternative of it for a
+ * variation result (`variant`, REQ-230.3). `frameLoaded` is the frame's
  * `load` handler: a `load` after the design's own means the frame navigated away.
  */
 export function useDesignView({
@@ -41,6 +42,7 @@ export function useDesignView({
   designMode,
   version,
   proposal,
+  variant,
   onRegistered,
 }: {
   specificationId: string;
@@ -56,6 +58,8 @@ export function useDesignView({
   version: { entryId: number; side: HistorySide } | null;
   /** The pending agent result to show, or `null` for the saved design. */
   proposal: string | null;
+  /** The alternative (1–3) of a variation result to show, or `null`. */
+  variant: number | null;
   onRegistered: (view: DesignView) => void;
 }) {
   const [view, setView] = useState<DesignView | null>(null);
@@ -77,7 +81,7 @@ export function useDesignView({
           versionEntryId !== undefined && versionSide !== undefined
             ? { HistoryVersion: { entry_id: versionEntryId, side: versionSide } }
             : proposal !== null
-              ? { ProposalAfter: { proposal_id: proposal, variant: null } }
+              ? { ProposalAfter: { proposal_id: proposal, variant } }
               : { Live: { expected_revision: revision } },
         replaces,
       }).then(
@@ -97,7 +101,7 @@ export function useDesignView({
         },
       );
     },
-    [specificationId, path, revision, versionEntryId, versionSide, proposal, onRegistered],
+    [specificationId, path, revision, versionEntryId, versionSide, proposal, variant, onRegistered],
   );
 
   useEffect(() => {

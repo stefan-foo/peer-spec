@@ -1786,9 +1786,9 @@ export type DefaultModels = {
 };
 
 /**
- *  What a design request asks of the agent (REQ-181.1). Describe, Polish and the component
- *  actions (naming a component of the design system) are available; the others arrive with their
- *  increments (SPEC-024 T5.7, T5.8, T6.6) and are refused until then. Stored by variant name in `design_requests.action`.
+ *  What a design request asks of the agent (REQ-181.1). Describe, Polish, Variations and the
+ *  component actions (naming a component of the design system) are available; the others arrive
+ *  with their increments (SPEC-024 T5.8, T6.6) and are refused until then. Stored by variant name in `design_requests.action`.
  */
 export type DesignAction = 
 /**
@@ -2221,8 +2221,11 @@ export type DesignResult = {
 	place: ResultPlace,
 	/**  Start-tag offsets to outline in the after view (changed and added elements). */
 	changed_elements: number[],
-	/**  The request asked for variations (REQ-230; shown one at a time from SPEC-024 T5.7). */
-	variation: boolean,
+	/**
+	 *  How the result shows its request's variations (REQ-230): one alternative at a time, an
+	 *  ordinary result, or one that says "No variations found".
+	 */
+	variation: ResultVariation,
 	/**
 	 *  A file of the proposal changed after it was made, so Keep opens the change card's
 	 *  refreshed preview (D54).
@@ -2369,8 +2372,8 @@ export type DesignViewRequest = {
 };
 
 /**
- *  Which bytes a view renders (design §4). A variation (a `variant`) is refused as not available
- *  yet until its task wires it (SPEC-024 T5.7).
+ *  Which bytes a view renders (design §4). A `variant` (1–3) shows one alternative of a variation
+ *  result (design §19).
  */
 export type DesignViewSource = 
 /**  The file on disk at `expected_revision`; a reload registers a new view. */
@@ -2394,7 +2397,8 @@ export type DesignViewSource =
 } }) & { AgentCopy?: never; HistoryVersion?: never; Live?: never; ProposalBefore?: never } | 
 /**
  *  The agent's private copy of a run's context for the files inside the specification folder,
- *  live files for the rest; only while the run's look-again check is pending.
+ *  live files for the rest; only while the run's look-again check is pending. `variant` (1–3)
+ *  shows one alternative of a variation result, for the look-again pictures of all three.
  */
 ({ AgentCopy: {
 	run_id: string,
@@ -3418,6 +3422,20 @@ export type JoinTarget =
 ({ Invitation: {
 	link: string,
 } }) & { Nearby?: never };
+
+/**  What Keep this left (REQ-230.4). */
+export type KeptVariation = 
+/**  The re-derived proposal `proposal_id` was accepted, as Keep accepts a result. */
+({ Kept: {
+	proposal_id: string,
+} }) & { Review?: never } | 
+/**
+ *  The re-derived proposal also changes other files, or a file changed since it was made, so
+ *  it waits for the change card's review, as Keep does then (design §18, D35, D54).
+ */
+({ Review: {
+	proposal_id: string,
+} }) & { Kept?: never };
 
 /**  The kind of work a request performs, which selects the lane it runs on (see the module table). */
 export type Lane = 
@@ -5074,6 +5092,18 @@ export type ResultPlace =
  *  that is not found in the revision shown. The interface puts it at the top of the screen.
  */
 "Screen";
+
+/**  How a result shows its request's variations (REQ-230.2). */
+export type ResultVariation = 
+/**  Not a Variations request, or the version Keep this left. */
+"Ordinary" | 
+/**  The after side holds three alternatives, shown one at a time. */
+"Variations" | 
+/**
+ *  A Variations request whose after side has no valid variation markup: an ordinary result
+ *  that says [`NO_VARIATIONS_FOUND`].
+ */
+"NoVariationsFound";
 
 /**
  *  Whether an applied proposal can be reverted now (SPEC-016 A5); interfaces show the reason a

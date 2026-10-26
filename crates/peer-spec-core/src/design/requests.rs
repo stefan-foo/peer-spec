@@ -52,6 +52,8 @@ const MAXIMUM_VIEWS: usize = MAXIMUM_PLACES;
 /// The message of a Polish request sent with an empty field (D32).
 pub const POLISH_WORDING: &str =
     "Polish this: keep the content and behaviour, use the design's own tokens";
+/// What a Variations request asks (REQ-230.1), followed by the field's words when there are any.
+pub const VARIATIONS_WORDING: &str = "Show three variations of this";
 
 /// Schema 40 → 41: the design tables and the trigger that removes a message's picture rows with
 /// it. New tables and a trigger only; no existing row changes. Cut actions and place kinds (D58,
@@ -151,9 +153,9 @@ pub(crate) fn forget_discussion(
     Ok(())
 }
 
-/// What a design request asks of the agent (REQ-181.1). Describe, Polish and the component
-/// actions (naming a component of the design system) are available; the others arrive with their
-/// increments (SPEC-024 T5.7, T5.8, T6.6) and are refused until then. Stored by variant name in `design_requests.action`.
+/// What a design request asks of the agent (REQ-181.1). Describe, Polish, Variations and the
+/// component actions (naming a component of the design system) are available; the others arrive
+/// with their increments (SPEC-024 T5.8, T6.6) and are refused until then. Stored by variant name in `design_requests.action`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DesignAction {
@@ -1533,8 +1535,8 @@ impl Workbench {
         action.validate()?;
         crate::conversations::valid_id(&request.draft_id)?;
         match (request.action, request.action_detail.as_deref()) {
-            (DesignAction::Describe | DesignAction::Polish, None) => {}
-            (DesignAction::Describe | DesignAction::Polish, Some(_)) => {
+            (DesignAction::Describe | DesignAction::Polish | DesignAction::Variations, None) => {}
+            (DesignAction::Describe | DesignAction::Polish | DesignAction::Variations, Some(_)) => {
                 return Err(WorkbenchError::InvalidInput(
                     "Only a component action names a component.".into(),
                 ));
@@ -2050,6 +2052,14 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
                 (POLISH_WORDING.to_owned(), DesignAction::Polish)
             }
             (Some(message), DesignAction::Describe) => (message, DesignAction::Describe),
+            // Three alternatives of the selection, with the field's words when written (REQ-230.1).
+            (None, DesignAction::Variations) => {
+                (VARIATIONS_WORDING.to_owned(), DesignAction::Variations)
+            }
+            (Some(message), DesignAction::Variations) => (
+                format!("{VARIATIONS_WORDING}: {message}"),
+                DesignAction::Variations,
+            ),
             // Use here says what it asks by itself (D37); Edit needs the change in words.
             (None, DesignAction::ComponentUse) => {
                 let component = self.request.action_detail.as_deref().ok_or_else(|| {

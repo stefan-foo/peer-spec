@@ -1,6 +1,6 @@
 import { type CSSProperties, type Ref, useState } from "react";
 
-import { Button, Icon, InlineNotice, MenuButton, type MenuAction } from "../../components";
+import { Button, Icon, IconButton, InlineNotice, MenuButton, type MenuAction } from "../../components";
 import type { AppliedResult, DesignResult } from "../../generated/bindings";
 import { FullReviewDialog } from "../review/FullReviewDialog";
 import { RevertButton } from "../review/RevertButton";
@@ -21,18 +21,41 @@ function keepReason(result: DesignResult): string | null {
   return null;
 }
 
+/** How many alternatives a variation result holds (REQ-230.1). */
+export const variationCount = 3;
+
+/** The ‹ n / 3 › control of a variation result (REQ-230.3): shows the previous or next alternative, wrapping. */
+function VariationFlip({ variant, onVariant }: { variant: number; onVariant: (variant: number) => void }) {
+  const step = (by: number) => () => {
+    onVariant(((variant - 1 + by + variationCount) % variationCount) + 1);
+  };
+  return (
+    <span className="design-result-flip" role="group" aria-label="Variations">
+      <IconButton size="small" label="Previous variation" icon={<Icon name="back" size={12} />} onClick={step(-1)} />
+      <span className="design-result-flip-count" aria-live="polite">
+        {`${String(variant)} / ${String(variationCount)}`}
+      </span>
+      <IconButton size="small" label="Next variation" icon={<Icon name="disclosure" size={12} />} onClick={step(1)} />
+    </span>
+  );
+}
+
 /**
  * The small bar of a shown agent result at the request's first place (SPEC-024 REQ-229, D63): Keep,
  * Discard, Try again and Changes, and a menu of the older pending results of this screen, each
  * opening its change card. Keep accepts the whole proposal; when it changes other files or a file
  * changed since, Keep is "Keep…" and opens the full review first, titled "Keep the design and ‹n› more
  * files" (D35) or "Keep the refreshed change" (D54), whose Accept keeps it. Try again is off while
- * the agent still cooks the request, with the reason as its tooltip.
+ * the agent still cooks the request, with the reason as its tooltip. A variation result (REQ-230.3)
+ * starts with ‹ n / 3 › to flip through the alternatives shown in place, and Keep this keeps the one
+ * shown; a Variations request whose agent wrote no variations says "No variations found".
  */
 export function ResultBar({
   result,
   older,
   stillCooking,
+  variant,
+  onVariant,
   titleOf,
   style,
   barRef,
@@ -44,6 +67,10 @@ export function ResultBar({
   older: readonly DesignResult[];
   /** A turn of the result's discussion runs (a follow-up revises it). */
   stillCooking: boolean;
+  /** The alternative shown (1–3) of a variation result; `null` for any other result. */
+  variant: number | null;
+  /** Shows another alternative of a variation result. */
+  onVariant: (variant: number) => void;
   /** The title of a discussion, for the older results' menu. */
   titleOf: (conversationId: string) => string;
   style: CSSProperties;
@@ -53,7 +80,7 @@ export function ResultBar({
   /** A decision was made here: the results are read again. */
   onDecided: () => void;
 }) {
-  const decisions = useResultDecisions(result, onDecided);
+  const decisions = useResultDecisions(result, onDecided, onChanges);
   const [moreOpen, setMoreOpen] = useState(false);
   const reason = keepReason(result);
   const decisionsOff = decisions.busy || !decisions.ready;
@@ -74,15 +101,33 @@ export function ResultBar({
         aria-label="Your agent’s result"
         style={style}
       >
-        <Button
-          size="small"
-          variant="prominent"
-          disabled={decisions.busy || (reason === null && !decisions.ready)}
-          title={reason ?? undefined}
-          onClick={decisions.keep}
-        >
-          {reason === null ? "Keep" : "Keep…"}
-        </Button>
+        {variant !== null && <VariationFlip variant={variant} onVariant={onVariant} />}
+        {result.variation === "NoVariationsFound" && (
+          <span className="design-result-bar-note">No variations found</span>
+        )}
+        {variant === null ? (
+          <Button
+            size="small"
+            variant="prominent"
+            disabled={decisions.busy || (reason === null && !decisions.ready)}
+            title={reason ?? undefined}
+            onClick={decisions.keep}
+          >
+            {reason === null ? "Keep" : "Keep…"}
+          </Button>
+        ) : (
+          <Button
+            size="small"
+            variant="prominent"
+            disabled={decisions.busy || stillCooking}
+            title={stillCooking ? "Your agent is still cooking" : (reason ?? undefined)}
+            onClick={() => {
+              decisions.keepVariation(variant);
+            }}
+          >
+            {reason === null ? "Keep this" : "Keep this…"}
+          </Button>
+        )}
         <Button size="small" disabled={decisionsOff} onClick={decisions.discard}>
           Discard
         </Button>

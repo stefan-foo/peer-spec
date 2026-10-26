@@ -40,7 +40,7 @@ use super::requests::{
 use crate::agent::{AgentChoice, AgentRunStatus, WorkbenchHandle, WorkerPhase};
 use crate::execution::recover_lock;
 use crate::spec_path::SpecPath;
-use crate::{ChangeKind, Workbench, WorkbenchError, files};
+use crate::{ChangeKind, DocumentKind, Workbench, WorkbenchError, files};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 use std::path::Path;
@@ -268,12 +268,15 @@ impl CheckedRequest {
     /// renders: the request's screens the proposal changes, or all of them when it changes a
     /// file the request's views loaded (a stylesheet, a script, an image); none when it changes
     /// neither. `folder` is the specification's folder below the root the loaded paths are
-    /// relative to. Limited to [`MAXIMUM_LOOK_AGAIN_SCREENS`] (a variation result to
-    /// [`MAXIMUM_VARIATION_SCREENS`], each in its three alternatives).
+    /// relative to. Limited to [`MAXIMUM_LOOK_AGAIN_SCREENS`]. A Variations request whose changed
+    /// screens include some of `variation_screens` (specification-relative, holding valid
+    /// variation markup, design §19) renders those, at most [`MAXIMUM_VARIATION_SCREENS`], each in
+    /// its three alternatives; without any it is checked as an ordinary result.
     fn screens_to_check(
         &self,
         affected: &[String],
         folder: Option<&SpecPath>,
+        variation_screens: &[String],
     ) -> Result<Vec<LookAgainScreen>, WorkbenchError> {
         let affected = affected
             .iter()
@@ -297,8 +300,13 @@ impl CheckedRequest {
                 changed.push(screen.clone());
             }
         }
-        Ok(if self.action == DesignAction::Variations {
-            changed
+        let varied: Vec<String> = changed
+            .iter()
+            .filter(|screen| variation_screens.contains(screen))
+            .cloned()
+            .collect();
+        Ok(if self.action == DesignAction::Variations && !varied.is_empty() {
+            varied
                 .into_iter()
                 .take(MAXIMUM_VARIATION_SCREENS)
                 .flat_map(|screen_path| {
@@ -384,8 +392,9 @@ impl Workbench {
             return Ok(());
         };
         let folder = self.specification_folder(run.require_specification()?)?;
+        let variation_screens = self.variation_screens(&request, Some(&proposal))?;
         if request
-            .screens_to_check(&proposal.affected_paths, folder.as_ref())?
+            .screens_to_check(&proposal.affected_paths, folder.as_ref(), &variation_screens)?
             .is_empty()
         {
             return Ok(());
@@ -425,6 +434,34 @@ impl Workbench {
         drop(state);
         self.agents.look_again.watch(run_id, self.handle());
         Ok(())
+    }
+
+    /// The screens (specification-relative) of a Variations `request`'s `proposal` whose after
+    /// side holds valid variation markup (design §19); none for any other request.
+    fn variation_screens(
+        &self,
+        request: &CheckedRequest,
+        proposal: Option<&crate::review::ProposalSummary>,
+    ) -> Result<Vec<String>, WorkbenchError> {
+        let (DesignAction::Variations, Some(proposal)) = (request.action, proposal) else {
+            return Ok(Vec::new());
+        };
+        let (_, entries) = crate::review::proposal_record(&*self.core.reads()?, &proposal.proposal_id)?;
+        let mut screens = Vec::new();
+        for entry in entries {
+            let Some(digest) = &entry.after_digest else {
+                continue;
+            };
+            if !matches!(files::kind(&entry.relative_path), DocumentKind::Design) {
+                continue;
+            }
+            let bytes = crate::review::read_object(self.core.directory(), digest)?;
+            let (text, _) = super::views::design_text(bytes)?;
+            if super::variations::holds_variations(&text) {
+                screens.push(entry.relative_path);
+            }
+        }
+        Ok(screens)
     }
 
     /// The pending look-again checks, oldest first, for the host to render (SPEC-024 T5.4): on
@@ -473,12 +510,13 @@ impl Workbench {
         };
         let run = self.agent_run(run_id)?;
         let specification_id = run.require_specification()?.to_owned();
-        let affected = self
-            .agent_run_proposal(run_id)?
+        let proposal = self.agent_run_proposal(run_id)?;
+        let variation_screens = self.variation_screens(&request, proposal.as_ref())?;
+        let affected = proposal
             .map(|proposal| proposal.affected_paths)
             .unwrap_or_default();
         let folder = self.specification_folder(&specification_id)?;
-        let screens = request.screens_to_check(&affected, folder.as_ref())?;
+        let screens = request.screens_to_check(&affected, folder.as_ref(), &variation_screens)?;
         Ok(Some(LookAgainCheck {
             run_id: run_id.to_owned(),
             conversation_id: request.conversation_id,

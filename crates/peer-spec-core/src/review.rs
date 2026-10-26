@@ -453,6 +453,58 @@ pub(crate) fn publish_derived(
     Ok(proposal_id)
 }
 
+/// Publishes the version of pending local-run proposal `revised` that Keep this re-derived from
+/// the agent's copy (SPEC-024 D36): `entries` in place of its own under a new identity that names
+/// it as predecessor, with its run, rationale, root identity and inventory, and records in the same
+/// transaction that context `context_id`'s copy, whose file `written` was replaced, carries it
+/// ([`crate::agent::workspace::record_revision`]). Publishes the editing and discussion notices.
+/// Returns the new version's summary.
+///
+/// Errors: `Conflict` when `revised` is no longer the pending current version or the context's
+/// copy no longer carries it (also while a turn holds it); the refusals of [`publish_derived`].
+pub(crate) fn publish_kept_variation(
+    core: &CoreState,
+    revised: &str,
+    context_id: &str,
+    written: crate::agent::workspace::CopyFile,
+    entries: Vec<Entry>,
+) -> Result<ProposalSummary, WorkbenchError> {
+    let state = core.writer()?;
+    let transaction = rusqlite::Transaction::new_unchecked(
+        &state.store.connection,
+        rusqlite::TransactionBehavior::Immediate,
+    )?;
+    let earlier = persistence::load(&transaction, revised)?;
+    if !carried_proposal(&transaction, revised)?.pending {
+        return Err(WorkbenchError::Conflict(
+            "This result changed. Look at it again.".into(),
+        ));
+    }
+    let ProposalOrigin::LocalRun { run_id } = earlier.summary.origin else {
+        return Err(WorkbenchError::Conflict(
+            "Only your agent’s variations can be kept here.".into(),
+        ));
+    };
+    let revision = publish_derived(
+        &transaction,
+        DerivedPublication {
+            run_id,
+            proposal_id: uuid::Uuid::new_v4().to_string(),
+            predecessor_id: Some(revised.to_owned()),
+            rationale: earlier.summary.rationale,
+            root_identity: earlier.root_identity,
+            inventory: earlier.inventory,
+            entries,
+        },
+    )?;
+    crate::agent::workspace::record_revision(&transaction, context_id, revised, &revision, written)?;
+    let summary = persistence::load(&transaction, &revision)?.summary;
+    transaction.commit()?;
+    crate::agent::scheduling::publish_editing(&state, &summary.specification_id)?;
+    crate::conversations::publish_changed(&state, &summary.conversation_id)?;
+    Ok(summary)
+}
+
 /// What a turn's derivation needs to know about the proposal its workspace carried (SPEC-016
 /// DD-03 step 5).
 pub(crate) struct CarriedProposal {
