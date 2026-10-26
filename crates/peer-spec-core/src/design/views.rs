@@ -391,7 +391,7 @@ impl ViewPlaces {
                     // The source is at most the text limit, so every offset fits.
                     offset: u32::try_from(element.offset()).unwrap_or(u32::MAX),
                     tag: element.tag().into(),
-                    text_only: element.holds_only_text(),
+                    text_only: source_map.holds_only_text(element),
                 })
                 .collect(),
         )

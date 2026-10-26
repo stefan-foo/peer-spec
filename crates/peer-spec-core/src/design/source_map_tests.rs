@@ -622,3 +622,98 @@ fn changed_elements_are_capped_per_side() {
     assert_eq!(changed.after.len(), MAXIMUM_CHANGED_ELEMENTS);
     assert!(changed.after.windows(2).all(|pair| pair[0] < pair[1]));
 }
+
+#[test]
+fn changed_elements_follow_the_comparisons_line_endings() {
+    // A lone `\r` ends a line for the comparison; the middle line changes.
+    let lone_cr = SourceMap::parse("<p>a</p>\r<p id=b>b</p>\r<p>c</p>").expect("parses");
+    let changed = SourceMap::parse("<p>a</p>\r<p id=b>bee</p>\r<p>c</p>").expect("parses");
+    let offsets = changed_elements(&lone_cr, &changed);
+    assert_eq!(offsets.before, [9]);
+    assert_eq!(offsets.after, [9]);
+
+    // Mixed endings: only the element on the changed line is outlined.
+    let mixed = "<p id=a>a</p>\r\n<p id=b>b</p>\r<p id=c>c</p>\n<p id=d>d</p>";
+    let (before, after) = changed_tags(mixed, &mixed.replace(">c<", ">see<"));
+    assert_eq!(before, ["<p id=c>"]);
+    assert_eq!(after, ["<p id=c>"]);
+
+    // CRLF throughout.
+    let crlf = LIST.replace('\n', "\r\n");
+    let (before, after) = changed_tags(&crlf, &crlf.replace(">B<", ">Bee<"));
+    assert_eq!(before, ["<li id=\"b\">"]);
+    assert_eq!(after, ["<li id=\"b\">"]);
+}
+
+#[test]
+fn many_changed_regions_outline_each_innermost_element() {
+    let before: String = (0..50)
+        .map(|index| format!("<section>\n<p>{index}</p>\n<p>keep</p>\n</section>\n"))
+        .collect();
+    let after = before.replace("<p>1", "<p>x1");
+    let (before_tags, after_tags) = changed_tags(&before, &after);
+    // `<p>1` and `<p>10` to `<p>19`: eleven paragraphs, never their sections.
+    assert_eq!(before_tags.len(), 11);
+    assert!(before_tags.iter().all(|tag| tag == "<p>"));
+    assert_eq!(after_tags.len(), 11);
+}
+
+#[test]
+fn served_copy_omitting_skips_ranges_across_insertions() {
+    let source = "<div><p>a</p><p>b</p><p>c</p><p>d</p></div>";
+    let map = SourceMap::parse(source).expect("parses");
+    let second = source.find("<p>b").expect("b");
+    let fourth = source.find("<p>d").expect("d");
+    // One range inside the first paragraph's text and one holding two paragraphs.
+    let omitted = [8..9, second..fourth];
+    let served = map.served_copy_omitting(None, &omitted);
+    assert_eq!(
+        served,
+        format!(
+            "{FRAME_STYLE}<div data-ps-at=\"0\"><p data-ps-at=\"5\"></p><p data-ps-at=\"{fourth}\">d</p></div>"
+        )
+    );
+}
+
+#[test]
+fn only_plain_text_content_holds_only_text() {
+    let source = "<p id=a>Plain &amp; simple</p><p id=b>a<!-- note -->b</p><p id=c>a<?pi?>b</p>\
+                  <p id=d>a<!x>b</p><p id=e>a</b>b</p><p id=f>a < b</p>";
+    let map = SourceMap::parse(source).expect("parses");
+    let text_only = |id: &str| {
+        let element = map
+            .elements()
+            .iter()
+            .find(|element| map.attribute_value(element, "id") == Some(id))
+            .expect("element");
+        map.holds_only_text(element)
+    };
+    assert!(text_only("a"));
+    assert!(!text_only("b"), "a comment");
+    assert!(!text_only("c"), "a processing instruction");
+    assert!(!text_only("d"), "a bogus comment");
+    assert!(!text_only("e"), "a stray end tag");
+    assert!(text_only("f"));
+}
+
+#[test]
+fn annotation_xml_with_an_html_encoding_is_an_integration_point() {
+    let map = SourceMap::parse(
+        "<math><annotation-xml encoding=\"Text/HTML\"><div>x</div></annotation-xml>\
+         <annotation-xml encoding=\"application/xhtml+xml\"><p>y</p></annotation-xml>\
+         <annotation-xml><mi>z</mi></annotation-xml></math>",
+    )
+    .expect("parses");
+    assert_eq!(
+        outline(&map),
+        [
+            "math math <math> | <math><annotation-xml encoding=\"Text/HTML\"><div>x</div></annotation-xml><annotation-xml encoding=\"application/xhtml+xml\"><p>y</p></annotation-xml><annotation-xml><mi>z</mi></annotation-xml></math> | end </math> | -",
+            "annotation-xml math <annotation-xml encoding=\"Text/HTML\"> | <annotation-xml encoding=\"Text/HTML\"><div>x</div></annotation-xml> | end </annotation-xml> | math",
+            "div <div> | <div>x</div> | end </div> | annotation-xml",
+            "annotation-xml math <annotation-xml encoding=\"application/xhtml+xml\"> | <annotation-xml encoding=\"application/xhtml+xml\"><p>y</p></annotation-xml> | end </annotation-xml> | math",
+            "p <p> | <p>y</p> | end </p> | annotation-xml",
+            "annotation-xml math <annotation-xml> | <annotation-xml><mi>z</mi></annotation-xml> | end </annotation-xml> | math",
+            "mi math <mi> | <mi>z</mi> | end </mi> | annotation-xml",
+        ]
+    );
+}
