@@ -347,11 +347,7 @@ td.home-table-changes {
   color: var(--color-accent);
 }
 
-/* The row is one control: the name's button stretches over it. */
-.home-table tbody tr {
-  position: relative;
-}
-
+/* Clicks bubble to the row; a positioned overlay can escape table rows in WebKit. */
 .home-table tbody tr:hover td {
   background: var(--color-row-hover);
 }
@@ -370,12 +366,6 @@ td.home-table-changes {
   background: none;
   border: 0;
   cursor: default;
-}
-
-.home-table-open::after {
-  position: absolute;
-  inset: 0;
-  content: "";
 }
 
 .home-table-open:focus-visible {
