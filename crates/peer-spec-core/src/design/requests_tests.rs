@@ -1065,15 +1065,133 @@ fn a_view_that_shows_none_of_the_places_designs_is_refused() {
     assert_eq!(fixture.written(), before);
 }
 
+/// Every action, by a match without a wildcard: a new variant fails to compile here until the
+/// test below covers it.
+fn every_action() -> Vec<DesignAction> {
+    let all = [
+        DesignAction::Describe,
+        DesignAction::Polish,
+        DesignAction::Variations,
+        DesignAction::ComponentEdit,
+        DesignAction::ComponentUse,
+        DesignAction::AddStates,
+        DesignAction::FillContent,
+        DesignAction::CheckSizes,
+        DesignAction::NewScreen,
+    ];
+    for action in all {
+        match action {
+            DesignAction::Describe
+            | DesignAction::Polish
+            | DesignAction::Variations
+            | DesignAction::ComponentEdit
+            | DesignAction::ComponentUse
+            | DesignAction::AddStates
+            | DesignAction::FillContent
+            | DesignAction::CheckSizes
+            | DesignAction::NewScreen => {}
+        }
+    }
+    all.to_vec()
+}
+
+/// SPEC-024 T5.8 (design §8, D58, D61): the actions are exactly the schema's list, the agent
+/// context names each by its stored name, and the guide gives each its own instruction.
 #[test]
-fn actions_of_later_increments_are_not_available_yet() {
+fn the_actions_are_exactly_those_of_design_section_8() {
+    let schema = SCHEMA
+        .split_once("action TEXT NOT NULL CHECK(action IN (")
+        .and_then(|(_, rest)| rest.split_once("))"))
+        .unwrap()
+        .0;
+    let listed: Vec<String> = schema
+        .split(',')
+        .map(|name| name.trim().trim_matches('\'').to_owned())
+        .collect();
+    let actions = every_action();
+    assert_eq!(
+        actions
+            .iter()
+            .map(|action| action.as_str().to_owned())
+            .collect::<Vec<_>>(),
+        listed
+    );
+    let mut instructions = std::collections::BTreeSet::new();
+    for action in actions {
+        assert_eq!(
+            serde_json::to_value(action).unwrap(),
+            serde_json::Value::String(action.as_str().into())
+        );
+        assert_eq!(DesignAction::from_stored(action.as_str()).unwrap(), action);
+        let guide = crate::design::guide::design_guide(action);
+        let instruction = guide
+            .rsplit_once("\n\nThis request: ")
+            .unwrap_or_else(|| panic!("{action:?} has no instruction"))
+            .1
+            .to_owned();
+        assert!(instructions.insert(instruction), "{action:?} repeats an instruction");
+    }
+    for cut in ["Match", "ComponentCreate", "StateOfScreen", "VariationsOfScreen"] {
+        assert!(DesignAction::from_stored(cut).is_err(), "{cut}");
+    }
+}
+
+/// SPEC-024 T5.8 (REQ-181.1, D37): More ▸ Add states, Fill with realistic content and Check at
+/// other sizes say what they ask, followed by the field's words; they name no component, the
+/// agent context carries the action and its guide, and the dialog cannot send a new screen.
+#[test]
+fn more_actions_say_what_they_ask_with_the_words() {
     let fixture = Fixture::new();
-    let saved = fixture.save(vec![fixture.element("<p", "all states")], "");
+    for (action, wording, guided) in [
+        (DesignAction::AddStates, ADD_STATES_WORDING, "#empty, #loading, #error"),
+        (DesignAction::FillContent, FILL_CONTENT_WORDING, "realistic fixture content"),
+        (DesignAction::CheckSizes, CHECK_SIZES_WORDING, "360 × 780"),
+    ] {
+        let saved = fixture.save(vec![fixture.element("<p", "")], "");
+        let receipt = fixture
+            .send(fixture.request(&saved, None, None, action))
+            .unwrap();
+        assert_eq!(fixture.body(&receipt.message_id), wording);
+        let context = {
+            let state = fixture.app.writer().unwrap();
+            crate::design::request_context::request_context(
+                &state.store.connection,
+                &state.store.directory,
+                &receipt.message_id,
+            )
+            .unwrap()
+            .unwrap()
+        };
+        assert_eq!(context.action, action);
+        assert!(context.guide().contains(guided), "{action:?}");
+
+        let saved = fixture.save(vec![fixture.element("<p", "for the trip list")], "");
+        let receipt = fixture
+            .send(fixture.request(&saved, None, None, action))
+            .unwrap();
+        assert_eq!(
+            fixture.body(&receipt.message_id),
+            format!("{wording}: for the trip list")
+        );
+
+        let saved = fixture.save(vec![fixture.element("<p", "")], "");
+        let before = fixture.written();
+        let error = fixture
+            .send(DesignSubmitRequest {
+                action_detail: Some("ps-button".into()),
+                ..fixture.request(&saved, None, None, action)
+            })
+            .unwrap_err();
+        assert!(matches!(error, WorkbenchError::InvalidInput(_)), "{error}");
+        assert_eq!(fixture.written(), before);
+    }
+
+    let saved = fixture.save(vec![fixture.element("<p", "a settings screen")], "");
     let before = fixture.written();
     let error = fixture
-        .send(fixture.request(&saved, None, None, DesignAction::AddStates))
+        .send(fixture.request(&saved, None, None, DesignAction::NewScreen))
         .unwrap_err();
-    assert!(matches!(error, WorkbenchError::Unavailable(_)), "{error}");
+    assert!(matches!(error, WorkbenchError::InvalidInput(_)), "{error}");
     assert_eq!(fixture.written(), before);
 }
 

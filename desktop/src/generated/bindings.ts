@@ -1786,9 +1786,10 @@ export type DefaultModels = {
 };
 
 /**
- *  What a design request asks of the agent (REQ-181.1). Describe, Polish, Variations and the
- *  component actions (naming a component of the design system) are available; the others arrive
- *  with their increments (SPEC-024 T5.8, T6.6) and are refused until then. Stored by variant name in `design_requests.action`.
+ *  What a design request asks of the agent (REQ-181.1): exactly the actions of design §8, stored
+ *  by variant name in `design_requests.action` and named so in the agent context. The selection
+ *  dialog sends all but `NewScreen`, which only Design a screen sends (REQ-187.1); the component
+ *  actions name a component of the design system.
  */
 export type DesignAction = 
 /**
@@ -1797,7 +1798,17 @@ export type DesignAction =
  */
 "Describe" | 
 /**  Polish the selection (D32); only a request with nothing written. */
-"Polish" | "Variations" | "ComponentEdit" | "ComponentUse" | "AddStates" | "FillContent" | "CheckSizes" | "NewScreen";
+"Polish" | 
+/**  Three alternatives of the selection (REQ-230). */
+"Variations" | "ComponentEdit" | "ComponentUse" | 
+/**  More ▸ Add states: the empty, loading and error states (D37). */
+"AddStates" | 
+/**  More ▸ Fill with realistic content (D37). */
+"FillContent" | 
+/**  More ▸ Check at other sizes (D37). */
+"CheckSizes" | 
+/**  Design a screen: a placeless request for a new design (REQ-187.1). */
+"NewScreen";
 
 /**  A box in the frame's viewport, in CSS pixels; the interface scales it by the frame's zoom. */
 export type DesignBounds = {
