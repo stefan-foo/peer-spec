@@ -1845,11 +1845,12 @@ impl Capture {
             .as_ref()
             .map(|passage| files::digest(passage.as_bytes()));
         let review_note = manifest.review_comments.is_some() && !held.review_note;
-        // Design a screen names no place, so its turn gets the guide only.
+        // Design a screen names no place, so its turn gets the guide only (unless it comes from a
+        // canvas, whose map and node it then needs).
         let design_request_digest = manifest
             .design_request
             .as_ref()
-            .filter(|request| request.action != crate::design::requests::DesignAction::NewScreen)
+            .filter(|request| request.has_entry())
             .map(|request| serde_json::to_vec(request).map(|bytes| files::digest(&bytes)))
             .transpose()?;
         let design_guide_digest = manifest
@@ -3346,6 +3347,7 @@ Later.
             action: DesignAction::Polish,
             component: None,
             canvas: None,
+            beside: None,
             canvas_map: None,
             viewport: DesignViewport {
                 width: 1280,
@@ -3418,6 +3420,7 @@ Later.
             action: DesignAction::NewScreen,
             component: None,
             canvas: None,
+            beside: None,
             canvas_map: None,
             viewport: DesignViewport {
                 width: 0,
@@ -3474,6 +3477,7 @@ Later.
             action: DesignAction::Describe,
             component: None,
             canvas: Some("app.canvas".into()),
+            beside: None,
             canvas_map: None,
             viewport: DesignViewport {
                 width: 393,

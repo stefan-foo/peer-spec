@@ -196,7 +196,7 @@ export async function run(app) {
 
   // SCN-563: a click on Sign in's heading picks it; the round handle dropped on Verify adds a step from
   // #title. A screen runs live (and can be picked in) at a readable size: the Sign in section is shown.
-  await window.click('.canvas-bar .design-bar-text-button[aria-haspopup="menu"]');
+  await window.clickByName("Sections", { role: "button" });
   await window.waitForSelector('[role="menu"]');
   await chooseMenuEntry(window, "Sign in");
   await pause(window, 800);
@@ -207,17 +207,27 @@ export async function run(app) {
       const screens = await window.evaluate(`[...document.querySelectorAll(".canvas-screen")].map((screen) => [screen.dataset.nodeId, screen.dataset.live, screen.dataset.picking, Math.round(screen.getBoundingClientRect().width)].join(":")).join(" ")`);
       throw new StepFailure(`${error.message} Screens: ${screens}`);
     });
+  // A click repeats only when the last one picked nothing: a second click on the picked heading would clear it.
+  const picked = () => window.evaluate(`document.querySelector(".canvas-arrange-pick") !== null && document.querySelector(".canvas-step-handle[data-from-element]") !== null`);
   await window.waitUntil("a click to pick the heading", async () => {
     const point = await framePoint(window, "sign-in", "#title");
     await window.clickAt(point.x, point.y);
-    await pause(window, 250);
-    return window.evaluate(`document.querySelector(".canvas-arrange-pick") !== null && document.querySelector(".canvas-step-handle[data-from-element]") !== null`);
-  }, { timeout: 15_000 });
+    await window.waitUntil("the click to pick", picked, { timeout: 2_000 }).catch(() => undefined);
+    return picked();
+  }, { timeout: 15_000 }).catch(async (error) => {
+    await window.screenshot("failed-pick");
+    throw error;
+  });
   await window.screenshot("01-element-picked");
   const handle = await centreOf(window, ".canvas-step-handle");
   const verify = await centreOf(window, '.canvas-screen[data-node-id="verify"]');
   await drag(window, handle, verify);
-  const steppedText = await waitForWrite(window, file, resizedText, "the step to be written");
+  const steppedText = await waitForWrite(window, file, resizedText, "the step to be written").catch(async (error) => {
+    // Known intermittent failure (also before T6.6): the press on the handle reaches the sign-in frame
+    // element, which the picking click left holding the pointer, so the canvas pans instead.
+    await window.screenshot("failed-step");
+    throw error;
+  });
   const stepped = JSON.parse(steppedText);
   const added = stepped.edges.find((edge) => !before.edges.some((old) => old.id === edge.id));
   check(

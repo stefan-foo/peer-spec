@@ -18,6 +18,19 @@ export interface CanvasBarHistory {
   onVersionHistory: () => void;
 }
 
+/** One item of the Add menu: off with its reason when it cannot be used. */
+export interface CanvasAddItem {
+  unavailable: string | null;
+  onSelect: () => void;
+}
+
+/** The Add menu (REQ-237.1): a new screen asked from your agent, a section and an existing design. */
+export interface CanvasBarAdd {
+  newScreen: CanvasAddItem;
+  section: CanvasAddItem;
+  existing: CanvasAddItem;
+}
+
 /** The canvas bar drops its Fit button (Fit stays in the zoom menu) below this width, in CSS pixels. */
 const compactBarBelow = 360;
 
@@ -26,7 +39,8 @@ const zoomPresets = [0.25, 0.5, 1, 2] as const;
 
 /**
  * The canvas bar (SPEC-024 REQ-232.2, REQ-233.1), shaped like the design bar (D66): Select and Area
- * (REQ-232.5; only who may start discussions has them), jump-to-section,
+ * (REQ-232.5; only who may start discussions has them), Add (New screen…, Section, Existing HTML
+ * file…; REQ-237), jump-to-section,
  * Play (P; disabled with its reason) and, when the canvas shows the design system, Tweaks of its
  * tokens (REQ-180.5), then Undo and Redo of the canvas's own changes and a menu with Version
  * history… (REQ-239.2, REQ-240; not on a guest's device) at its start, and at its end zoom out,
@@ -46,6 +60,7 @@ export function CanvasBar({
   tweaks,
   tweaksAnchor,
   history,
+  add,
 }: {
   sections: CanvasSection[];
   scale: number;
@@ -61,14 +76,17 @@ export function CanvasBar({
   /** Where the Tweaks popover is anchored: around the Tweaks button. */
   tweaksAnchor: RefObject<HTMLSpanElement | null>;
   history: CanvasBarHistory | null;
+  /** The Add menu (REQ-237.1); each item is off with its reason when it cannot be used. */
+  add: CanvasBarAdd;
   /** Select and Area, or `null` for who may not start discussions. */
   tools: { activeTool: BarTool | null; onToggleTool: (tool: BarTool) => void } | null;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const sectionsButton = useRef<HTMLButtonElement>(null);
   const zoomButton = useRef<HTMLButtonElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
   const [width, setWidth] = useState<number | null>(null);
-  const [menu, setMenu] = useState<"sections" | "zoom" | null>(null);
+  const [menu, setMenu] = useState<"add" | "sections" | "zoom" | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   useLayoutEffect(() => {
     const element = bar.current;
@@ -106,10 +124,35 @@ export function CanvasBar({
     })),
   ];
   const noSections = sections.length === 0;
+  const addEntry = (label: string, item: CanvasAddItem, separated = false): MenuAction => ({
+    label,
+    disabled: item.unavailable !== null,
+    title: item.unavailable ?? undefined,
+    separated,
+    onSelect: item.onSelect,
+  });
+  const addActions: MenuAction[] = [
+    addEntry("New screen…", add.newScreen),
+    addEntry("Section", add.section, true),
+    addEntry("Existing HTML file…", add.existing),
+  ];
 
   return (
     <div ref={bar} className="design-bar canvas-bar">
       {tools !== null && <CanvasToolButtons activeTool={tools.activeTool} onToggleTool={tools.onToggleTool} />}
+      <button
+        ref={addButton}
+        type="button"
+        className="design-bar-text-button"
+        aria-haspopup="menu"
+        aria-expanded={menu === "add"}
+        onClick={() => {
+          setMenu((open) => (open === "add" ? null : "add"));
+        }}
+      >
+        <span>Add</span>
+        <Icon name="menu" size={12} />
+      </button>
       <button
         ref={sectionsButton}
         type="button"
@@ -227,6 +270,19 @@ export function CanvasBar({
           </button>
         )}
       </div>
+      {menu === "add" && (
+        <MenuPopup
+          label="Add"
+          actions={addActions}
+          anchor={addButton}
+          align="start"
+          onDismiss={close}
+          onCloseAll={() => {
+            close();
+            addButton.current?.focus();
+          }}
+        />
+      )}
       {menu === "sections" && (
         <MenuPopup
           label="Sections"

@@ -833,3 +833,51 @@
   text-overflow: ellipsis;
   color: var(--color-text-secondary);
 }
+
+/*
+ * A canvas result (SPEC-024 REQ-238.1): screens it changes outlined with "Changed", screens it adds
+ * outlined dashed with "New"; the badge sits on the outline's top-right corner, clear of the label.
+ */
+.canvas-result-marks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.canvas-stage[data-capturing] .canvas-result-marks,
+.canvas-body[data-capturing] :is(.design-result-bar, .design-result-failure, .design-cooking) {
+  visibility: hidden;
+}
+
+.canvas-result-mark {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--color-accent);
+  border-radius: 2px;
+}
+
+.canvas-result-mark[data-kind="new"] {
+  border-style: dashed;
+}
+
+.canvas-result-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  padding: 1px var(--space-2-5);
+  font-size: var(--font-size-mini);
+  font-weight: var(--font-weight-semibold);
+  line-height: 14px;
+  color: var(--color-accent-text);
+  white-space: nowrap;
+  background: var(--color-accent);
+  border-radius: 0 2px 0 var(--radius-small);
+}
+
+/* Add > Existing HTML file: the designs to choose from, scrolling within the sheet. */
+.canvas-existing-list {
+  width: min(420px, 70vw);
+  max-height: 320px;
+  overflow: auto;
+}

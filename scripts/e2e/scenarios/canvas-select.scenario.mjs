@@ -133,7 +133,7 @@ async function showSignIn(window, canvas, width) {
   await openCanvasDocument(window, canvas);
   await window.waitForSelector(STAGE, { timeout: 20_000 });
   await window.waitUntil("the canvas's screens", () => window.evaluate(`document.querySelectorAll(".canvas-screen").length >= 6`), { timeout: 20_000 });
-  await window.click('.canvas-bar .design-bar-text-button[aria-haspopup="menu"]');
+  await window.clickByName("Sections", { role: "button" });
   await window.waitForSelector('[role="menu"]');
   await chooseMenuEntry(window, "Sign in");
   await window.waitUntil("Sign in and Verify to run live", () =>

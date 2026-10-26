@@ -730,3 +730,116 @@ fn a_variations_result_without_markup_is_ordinary() {
         Err(WorkbenchError::InvalidInput(_))
     ));
 }
+
+const CANVAS: &str = "app.canvas";
+
+/// A canvas of file nodes `(id, file, x)` at 393 × 852, as written.
+fn canvas_of(nodes: &[(&str, &str, i64)]) -> String {
+    let nodes: Vec<Value> = nodes
+        .iter()
+        .map(|(id, file, x)| {
+            json!({"id": id, "type": "file", "file": file, "x": x, "y": 0, "width": 393, "height": 852})
+        })
+        .collect();
+    format!(
+        "{}\n",
+        serde_json::to_string_pretty(&json!({ "nodes": nodes })).unwrap()
+    )
+}
+
+#[test]
+fn a_canvas_lists_results_that_change_its_screens_or_the_canvas_with_its_after_side() {
+    const PAUSED: &str = "designs/paused.html";
+    let fixture = Fixture::new();
+    let saved = canvas_of(&[("checkout", DESIGN, 0)]);
+    std::fs::write(fixture.root.join("project/specs/checkout").join(CANVAS), &saved).unwrap();
+    let after = canvas_of(&[("checkout", DESIGN, 0), ("paused", PAUSED, 473)]);
+    let paused = SOURCE.replace("Checkout", "Paused");
+    let (_, message_id, _) = fixture.requested_turn(
+        false,
+        edit(&[
+            (PAUSED, &paused),
+            (CANVAS, &after),
+            ("README.md", "# Checkout\nRevised\n"),
+        ]),
+    );
+
+    let shown = fixture.results(CANVAS);
+    assert_eq!(shown.results.len(), 1);
+    let result = &shown.results[0];
+    assert_eq!(result.request_message_id, message_id);
+    assert_eq!(result.place, ResultPlace::Screen);
+    assert!(result.changed_elements.is_empty());
+    assert_eq!(result.other_files, vec!["README.md".to_owned()]);
+    let on_canvas = result.canvas.as_ref().expect("a canvas result");
+    let mut screens = on_canvas.screens.clone();
+    screens.sort_by(|a, b| a.file.cmp(&b.file));
+    assert_eq!(
+        screens,
+        vec![
+            CanvasResultScreen {
+                file: DESIGN.into(),
+                added: false,
+                revision: Some(files::digest(blue().as_bytes())),
+            },
+            CanvasResultScreen {
+                file: PAUSED.into(),
+                added: true,
+                revision: Some(files::digest(paused.as_bytes())),
+            },
+        ]
+    );
+    // The after side holds the new node, its screen resolved to the proposal's bytes, and the
+    // changed screen to its after side.
+    let Some(CanvasContent::Arranged(layout)) = &on_canvas.after else {
+        panic!("the after side is not arranged: {:?}", on_canvas.after);
+    };
+    let revision_of = |id: &str| match &layout.nodes.iter().find(|node| node.id == id).unwrap().kind
+    {
+        crate::CanvasNodeKind::Screen {
+            resolution: crate::ScreenResolution::Design { revision },
+            ..
+        } => revision.clone(),
+        kind => panic!("{id} is not a design screen: {kind:?}"),
+    };
+    assert_eq!(revision_of("paused"), files::digest(paused.as_bytes()));
+    assert_eq!(revision_of("checkout"), files::digest(blue().as_bytes()));
+    // The design shows it as a design result.
+    assert!(fixture.results(DESIGN).results[0].canvas.is_none());
+}
+
+#[test]
+fn a_canvas_result_of_its_screens_alone_has_no_after_canvas() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.root.join("project/specs/checkout").join(CANVAS),
+        canvas_of(&[("receipt", OTHER, 0)]),
+    )
+    .unwrap();
+    // A result that changes only checkout.html, which this canvas does not show.
+    let (conversation_id, _, _) = fixture.requested_turn(false, edit(&[]));
+    assert!(fixture.results(CANVAS).results.is_empty());
+    let summary = fixture.results(DESIGN).results[0].summary.clone();
+    fixture
+        .app
+        .reject_proposal(&summary.proposal_id, &summary.group_digest, &summary.base_revision)
+        .unwrap();
+    assert_eq!(
+        fixture.state(&conversation_id),
+        Some(DesignRequestState::Discarded)
+    );
+
+    fixture.requested_turn(false, json!({ "write": [{"path": OTHER, "text": blue()}] }));
+    let shown = fixture.results(CANVAS);
+    assert_eq!(shown.results.len(), 1);
+    let on_canvas = shown.results[0].canvas.as_ref().unwrap();
+    assert!(on_canvas.after.is_none());
+    assert_eq!(
+        on_canvas.screens,
+        vec![CanvasResultScreen {
+            file: OTHER.into(),
+            added: false,
+            revision: Some(files::digest(blue().as_bytes())),
+        }]
+    );
+}
