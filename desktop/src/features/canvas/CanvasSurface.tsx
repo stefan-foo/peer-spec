@@ -1,15 +1,31 @@
-import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
-import designProtocol from "../../../../renderer/design/protocol.json";
-import { Button, InlineNotice, LoadingStatus } from "../../components";
-import type { CanvasProblem, CanvasStep, DesignBounds, DesignView, SpecificationRow } from "../../generated/bindings";
+import { Button, InlineNotice, LoadingStatus, MenuPopup } from "../../components";
+import type {
+  CanvasProblem,
+  CanvasStep,
+  DesignBounds,
+  DesignView,
+  SpecificationRow,
+} from "../../generated/bindings";
 import { postToDesignFrame } from "../../ipc/design";
 import { useProjectTrust } from "../design/useProjectTrust";
 import { useReaderControls } from "../reader/ReaderControls";
 import { CanvasBar } from "./CanvasBar";
 import { boundsOf, liveScreens } from "./canvasGeometry";
-import { type CanvasModel, type CanvasSection, canvasModel } from "./canvasModel";
+import { type CanvasModel, type CanvasSection, canvasModel, stepSelectors } from "./canvasModel";
 import { CanvasOverlay, type StepStarts } from "./CanvasOverlay";
+import { playStart } from "./canvasPlay";
+import { PlayOverlay } from "./PlayOverlay";
 import { ScreenFrame } from "./ScreenFrame";
 import { useCanvasDocument } from "./useCanvasDocument";
 import { useCanvasPictures } from "./useCanvasPictures";
@@ -19,7 +35,6 @@ import { type LiveFrames, useScreenMessages } from "./useScreenMessages";
 import "../design/design.css";
 import "./canvas.css";
 
-const limits = designProtocol.limits;
 /** A screen without scripts sends no `Ready`: it counts as rendered this long after its `load`, in milliseconds. */
 const renderedAfterLoad = 300;
 
@@ -34,24 +49,6 @@ export function canvasProblemText(problem: CanvasProblem): string {
     : `${problem.message} (line ${String(problem.line)}, column ${String(problem.column)})`;
 }
 
-function utf8Length(text: string): number {
-  return new TextEncoder().encode(text).length;
-}
-
-/** The steps leaving screen `id` that name a start element the frame can look for (`setSteps`). */
-function stepSelectors(steps: CanvasStep[], id: string): { step: string; selector: string }[] {
-  return steps
-    .flatMap((step) =>
-      step.from_node === id &&
-      step.start_element !== null &&
-      utf8Length(step.id) <= limits.maximumIdentifierBytes &&
-      utf8Length(step.start_element) <= limits.maximumSelectorBytes
-        ? [{ step: step.id, selector: step.start_element }]
-        : [],
-    )
-    .slice(0, limits.maximumSteps);
-}
-
 /**
  * A canvas in Read (SPEC-024 REQ-232.1–.3, design §20): view only. Sections and screens sit at
  * their positions in a stage moved and scaled by the canvas view (`useCanvasView`); screens near the
@@ -60,7 +57,8 @@ function stepSelectors(steps: CanvasStep[], id: string): { step: string; selecto
  * at constant size. Each live screen gets the selectors of the steps leaving it and reports where
  * their start elements are. A canvas that does not parse shows its problem with Open as source,
  * and the first time a revision is found invalid the reader switches to Source (REQ-231.4).
- * Nothing is written but the picture cache.
+ * Play (REQ-233) covers the canvas with one screen at a time; while it shows, no screen of the
+ * canvas runs live. Nothing is written but the picture cache.
  */
 export function CanvasSurface({
   specification,
@@ -82,7 +80,8 @@ export function CanvasSurface({
   const model = useMemo(() => (layout === null ? null : canvasModel(layout)), [layout]);
 
   // An invalid canvas opens in Source, once per revision: coming back to Read shows the problem.
-  const invalidKey = problem === null || canvas === null ? null : `${specificationId}\u0000${path}\u0000${canvas.revision}`;
+  const invalidKey =
+    problem === null || canvas === null ? null : `${specificationId}\u0000${path}\u0000${canvas.revision}`;
   useEffect(() => {
     if (invalidKey === null || switchedToSource.has(invalidKey)) return;
     switchedToSource.add(invalidKey);
@@ -109,7 +108,14 @@ export function CanvasSurface({
       </div>
     );
   }
-  return <CanvasView specification={specification} path={path} model={model} problems={layout?.problems ?? noProblems} />;
+  return (
+    <CanvasView
+      specification={specification}
+      path={path}
+      model={model}
+      problems={layout?.problems ?? noProblems}
+    />
+  );
 }
 
 /**
@@ -148,9 +154,33 @@ function CanvasView({
     };
   }, [setZoomOverride, zoomStep, zoomTo]);
 
+  // Play: the screen it started on while it shows. The canvas keeps its transform underneath.
+  const [playing, setPlaying] = useState<string | null>(null);
+  const firstScreen = model === null ? null : playStart(model);
+  const playUnavailable =
+    model === null || !known
+      ? "Loading canvas…"
+      : trust !== "Trusted"
+        ? "Scripts are off until you trust this project"
+        : firstScreen === null
+          ? "This canvas has no screens to play"
+          : null;
+  const play = useCallback(
+    (from: string | null) => {
+      if (playUnavailable === null && from !== null) setPlaying(from);
+    },
+    [playUnavailable],
+  );
+  // The context menu of a screen: Play from here.
+  const [screenMenu, setScreenMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const screenMenuAnchor = useRef<HTMLSpanElement>(null);
+
   const live = useMemo(
-    () => (model === null || room === null || settled === null ? new Set<string>() : liveScreens(model.screens, settled, room)),
-    [model, room, settled],
+    () =>
+      model === null || room === null || settled === null || playing !== null
+        ? new Set<string>()
+        : liveScreens(model.screens, settled, room),
+    [model, room, settled, playing],
   );
 
   // The live screens' frames and views, which the messages and the pictures read.
@@ -174,9 +204,9 @@ function CanvasView({
 
   // Where each screen's step start elements are, by the revision the screen reported them for; a
   // screen that stops running live keeps its last report.
-  const [reports, setReports] = useState<ReadonlyMap<string, { revision: string; steps: ReadonlyMap<string, DesignBounds | null> }>>(
-    new Map(),
-  );
+  const [reports, setReports] = useState<
+    ReadonlyMap<string, { revision: string; steps: ReadonlyMap<string, DesignBounds | null> }>
+  >(new Map());
   const steps = model?.steps ?? noSteps;
   const messages = useScreenMessages(frames, {
     ready: (id, shown, fontsReady) => {
@@ -223,7 +253,39 @@ function CanvasView({
   );
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (
+      (event.key === "p" || event.key === "P") &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
+      event.preventDefault();
+      play(firstScreen);
+      return;
+    }
     if (view.onKeyDown(event)) event.preventDefault();
+  };
+  const onContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    // The browser's own context menu has nothing for the canvas.
+    event.preventDefault();
+    const element = stage.current;
+    if (model === null || element === null) return;
+    const rect = element.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const point = { x: (x - transform.x) / transform.scale, y: (y - transform.y) / transform.scale };
+    // The topmost screen under the pointer: the last one drawn.
+    const hit = [...model.screens]
+      .reverse()
+      .find(
+        ({ box }) =>
+          point.x >= box.x &&
+          point.x <= box.x + box.width &&
+          point.y >= box.y &&
+          point.y <= box.y + box.height,
+      );
+    setScreenMenu(hit === undefined ? null : { id: hit.id, x, y });
   };
 
   const scale = transform.scale;
@@ -236,6 +298,10 @@ function CanvasView({
         onZoomStep={zoomStep}
         onZoomTo={zoomTo}
         onFit={fit}
+        playUnavailable={playUnavailable}
+        onPlay={() => {
+          play(firstScreen);
+        }}
       />
       {known && trust === "Untrusted" && (
         <div className="design-note" role="status">
@@ -269,14 +335,19 @@ function CanvasView({
         onKeyDown={onKeyDown}
         onKeyUp={view.onKeyUp}
         onBlur={view.onBlur}
+        onContextMenu={onContextMenu}
         {...view.stageHandlers}
       >
         {model === null && <LoadingStatus>Loading canvas…</LoadingStatus>}
-        {model !== null && model.boxes.size === 0 && <p className="empty-state canvas-empty">This canvas is empty</p>}
+        {model !== null && model.boxes.size === 0 && (
+          <p className="empty-state canvas-empty">This canvas is empty</p>
+        )}
         {model !== null && (
           <div
             className="canvas-world"
-            style={{ transform: `translate(${String(transform.x)}px, ${String(transform.y)}px) scale(${String(scale)})` }}
+            style={{
+              transform: `translate(${String(transform.x)}px, ${String(transform.y)}px) scale(${String(scale)})`,
+            }}
           >
             {model.sections.map((section) => (
               <div
@@ -288,7 +359,9 @@ function CanvasView({
                   top: section.box.y,
                   width: section.box.width,
                   height: section.box.height,
-                  ...(section.color?.startsWith("#") === true ? { "--canvas-section-color": section.color } : {}),
+                  ...(section.color?.startsWith("#") === true
+                    ? { "--canvas-section-color": section.color }
+                    : {}),
                 }}
               />
             ))}
@@ -298,7 +371,12 @@ function CanvasView({
                 className="canvas-stand-in"
                 data-node-id={standIn.id}
                 data-placeholder={standIn.file === null || undefined}
-                style={{ left: standIn.box.x, top: standIn.box.y, width: standIn.box.width, height: standIn.box.height }}
+                style={{
+                  left: standIn.box.x,
+                  top: standIn.box.y,
+                  width: standIn.box.width,
+                  height: standIn.box.height,
+                }}
               />
             ))}
             {known &&
@@ -316,8 +394,52 @@ function CanvasView({
               ))}
           </div>
         )}
-        {model !== null && room !== null && <CanvasOverlay model={model} transform={transform} room={room} starts={starts} />}
+        {model !== null && room !== null && (
+          <CanvasOverlay model={model} transform={transform} room={room} starts={starts} />
+        )}
+        {screenMenu !== null && (
+          <span
+            ref={screenMenuAnchor}
+            className="canvas-menu-anchor"
+            style={{ left: screenMenu.x, top: screenMenu.y }}
+          />
+        )}
       </div>
+      {screenMenu !== null && (
+        <MenuPopup
+          label="Screen"
+          actions={[
+            {
+              label: "Play from here",
+              disabled: playUnavailable !== null,
+              title: playUnavailable ?? undefined,
+              onSelect: () => {
+                play(screenMenu.id);
+              },
+            },
+          ]}
+          anchor={screenMenuAnchor}
+          align="start"
+          onDismiss={() => {
+            setScreenMenu(null);
+          }}
+          onCloseAll={() => {
+            setScreenMenu(null);
+            stage.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
+      {playing !== null && model !== null && (
+        <PlayOverlay
+          specificationId={specificationId}
+          model={model}
+          trust={trust}
+          start={playing}
+          onClose={() => {
+            setPlaying(null);
+          }}
+        />
+      )}
     </div>
   );
 }

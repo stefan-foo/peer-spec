@@ -6,7 +6,11 @@ import type { DesignScreen } from "./canvasModel";
 import { useScreenView } from "./useScreenView";
 
 /** What a live screen tells the canvas: its frame and view, or `null` for both once it stops. */
-export type ScreenFrameReport = (id: string, frame: HTMLIFrameElement | null, view: DesignView | null) => void;
+export type ScreenFrameReport = (
+  id: string,
+  frame: HTMLIFrameElement | null,
+  view: DesignView | null,
+) => void;
 
 /**
  * One design screen on the canvas (SPEC-024 REQ-232.3, D41), drawn in the stage at its node's box:
@@ -56,14 +60,23 @@ export function ScreenFrame({
         />
       )}
       {live && (
-        <LiveScreen specificationId={specificationId} screen={screen} trust={trust} onFrame={onFrame} onLoaded={onLoaded} />
+        <LiveScreen
+          specificationId={specificationId}
+          screen={screen}
+          trust={trust}
+          onFrame={onFrame}
+          onLoaded={onLoaded}
+        />
       )}
     </div>
   );
 }
 
-/** The live frame of a screen with its registered view; mounted only while the screen runs live. */
-function LiveScreen({
+/**
+ * The live frame of a screen with its registered view at the node's size; mounted only while the
+ * screen runs live on the canvas, or while Play shows it.
+ */
+export function LiveScreen({
   specificationId,
   screen,
   trust,

@@ -42,7 +42,7 @@ const cachedPictures = (app) => {
 };
 
 /** Opens `path` of the fixture specification from the Documents menu, which lists it under Designs. */
-async function openCanvasDocument(window, path) {
+export async function openCanvasDocument(window, path) {
   const switcher = 'button[aria-label="More documents"], button.file-strip-switcher';
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     if ((await selectedFileTab(window))?.includes(path)) return;

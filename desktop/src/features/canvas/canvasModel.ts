@@ -1,3 +1,4 @@
+import designProtocol from "../../../../renderer/design/protocol.json";
 import type { CanvasLayout, CanvasStep, ScreenPictureKey } from "../../generated/bindings";
 import { type Box, nodeBox } from "./canvasGeometry";
 
@@ -110,8 +111,32 @@ export function canvasModel(layout: CanvasLayout): CanvasModel {
   return model;
 }
 
+const limits = designProtocol.limits;
+
+function utf8Length(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/** The steps leaving screen `id` that name a start element the frame can look for (`setSteps`). */
+export function stepSelectors(steps: CanvasStep[], id: string): { step: string; selector: string }[] {
+  return steps
+    .flatMap((step) =>
+      step.from_node === id &&
+      step.start_element !== null &&
+      utf8Length(step.id) <= limits.maximumIdentifierBytes &&
+      utf8Length(step.start_element) <= limits.maximumSelectorBytes
+        ? [{ step: step.id, selector: step.start_element }]
+        : [],
+    )
+    .slice(0, limits.maximumSteps);
+}
+
 /** The picture cache's key of `screen` (design §20): its design, revision, state, size and whether scripts ran. */
-export function pictureKey(specificationId: string, screen: DesignScreen, scripts: boolean): ScreenPictureKey {
+export function pictureKey(
+  specificationId: string,
+  screen: DesignScreen,
+  scripts: boolean,
+): ScreenPictureKey {
   return {
     specification_id: specificationId,
     relative_path: screen.file,
