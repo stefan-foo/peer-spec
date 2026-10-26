@@ -9,6 +9,7 @@
 //! ```text
 //! claude -p --input-format stream-json --output-format stream-json --verbose
 //!   --include-partial-messages --permission-mode (default | auto) --restricted --strict-mcp-config
+//!   [--mcp-config <the extensions' MCP servers>]
 //!   --model <id> --effort <level> --tools <the turn's tools>
 //!   --permission-prompt-tool stdio
 //!   --add-dir <repository root> --add-dir <turn context folder> --add-dir <scratch>
@@ -39,8 +40,12 @@
 //! `--restricted` stays in every grant: it removes the command-running tools that `--tools` does
 //! not name, ignores user, project and local settings files (their hooks, MCP servers and `env`
 //! blocks), confines the file tools to the working directories and refuses bypass permissions;
-//! `--strict-mcp-config` with no `--mcp-config` starts no MCP server. Managed settings still apply;
-//! what they add shows in `system/init` and refuses the turn (`stream::verify_init`).
+//! `--strict-mcp-config` starts no MCP server besides those of `--mcp-config`, which is passed only
+//! when an active extension gives agents tools (SPEC-031 §5): `{"mcpServers": {...}}` with one stdio
+//! server `peerspec-<id>` per such extension, whose tools the settings allow
+//! (`mcp__peerspec-<id>__*`). Without one, no `--mcp-config` is passed and no MCP server starts.
+//! Managed settings still apply; what they add shows in `system/init` and refuses the turn
+//! (`stream::verify_init`).
 //!
 //! **Model discovery** (SPEC-021 D7) starts the same program with the same environment and the
 //! same leading arguments, without what belongs to one turn (`--model`, `--effort`, `--add-dir`,
@@ -52,6 +57,7 @@
 //! `--no-session-persistence` (resuming depends on Claude Code's own session),
 //! `--fallback-model`. No authentication or configuration-location variable is set or removed
 //! (REQ-064.5).
+use crate::agent::extensions::McpServer;
 use crate::agent::policy::ContainmentPolicy;
 use crate::agent::providers::EditingMeans;
 use crate::platform::{self, CommandSandbox};
@@ -265,6 +271,8 @@ pub(in crate::agent) struct Invocation<'a> {
     pub web: bool,
     /// The turn's permission mode: who decides what no rule allows.
     pub permission_mode: PermissionMode,
+    /// The extensions' MCP servers (SPEC-031 §5); none without an extension that has agent tools.
+    pub mcp_servers: &'a [McpServer],
 }
 
 impl Invocation<'_> {
@@ -273,6 +281,11 @@ impl Invocation<'_> {
     pub(in crate::agent) fn command(&self) -> Command {
         let tools = turn_tools(self.grant, self.web).join(",");
         let mut command = headless(self.executable, self.permission_mode);
+        if !self.mcp_servers.is_empty() {
+            command
+                .arg("--mcp-config")
+                .arg(mcp_config(self.mcp_servers).to_string());
+        }
         command.args([
             "--model",
             self.model,
@@ -349,9 +362,17 @@ impl Invocation<'_> {
     /// otherwise, probe 4). With web access on and Claude Code's command sandbox confining Bash
     /// (macOS), `WebFetch(domain:*)` also lets sandboxed commands reach every host: the sandbox
     /// pre-allows the domains of `WebFetch` allow rules, and a bare `*` matches every host (Claude
-    /// Code 2.1.186 or later). Unverified on macOS here.
+    /// Code 2.1.186 or later). Unverified on macOS here. The extensions' MCP tools are allowed
+    /// by server (`mcp__<server>__*`), so their read-only calls never wait for a decision.
     fn settings(&self) -> Value {
         let mut settings = self.grant_settings();
+        if let Value::Array(rules) = &mut settings["permissions"]["allow"] {
+            rules.extend(
+                self.mcp_servers
+                    .iter()
+                    .map(|server| json!(format!("mcp__{}__*", server.name))),
+            );
+        }
         if self.web {
             let allow = settings["permissions"]
                 .as_object_mut()
@@ -412,6 +433,20 @@ impl Invocation<'_> {
         }
         settings
     }
+}
+
+/// The inline `--mcp-config` of `servers`: one stdio server per extension, named as given.
+fn mcp_config(servers: &[McpServer]) -> Value {
+    let servers: serde_json::Map<String, Value> = servers
+        .iter()
+        .map(|server| {
+            (
+                server.name.clone(),
+                json!({"type": "stdio", "command": server.command, "args": server.args}),
+            )
+        })
+        .collect();
+    json!({ "mcpServers": servers })
 }
 
 /// The command of a model discovery: see the module documentation. The caller's process owner adds
@@ -529,6 +564,7 @@ mod tests {
             grant,
             web,
             permission_mode: PermissionMode::Default,
+            mcp_servers: &[],
         }
         .command()
         .get_args()
@@ -645,6 +681,7 @@ mod tests {
                 grant: Grant::ScratchOnly { scratch },
                 web,
                 permission_mode,
+                mcp_servers: &[],
             }
             .launch_arguments()
         };
@@ -856,6 +893,7 @@ mod tests {
             grant,
             web,
             permission_mode,
+            mcp_servers: &[],
         };
         let argv = |invocation: Invocation<'_>| -> Vec<String> {
             invocation
@@ -934,6 +972,7 @@ mod tests {
                 },
                 web: false,
                 permission_mode: PermissionMode::Default,
+                mcp_servers: &[],
             }
             .verify_protected()
         };
@@ -942,5 +981,126 @@ mod tests {
             invocation("/repo/.build/data/agent-workspaces/c/specification"),
             Err(crate::WorkbenchError::Unavailable(message)) if message.contains("inside the repository")
         ));
+    }
+
+    fn extension_server() -> McpServer {
+        McpServer {
+            name: "peerspec-flow".into(),
+            command: "/extensions/flow/event-demo".into(),
+            args: vec![
+                "mcp".into(),
+                "--root".into(),
+                "/data/agent-workspaces/c/specification".into(),
+            ],
+        }
+    }
+
+    /// The argv of an edit-tools turn with the extensions' `mcp_servers`.
+    fn argv_with_servers(mcp_servers: &[McpServer]) -> Vec<String> {
+        let policy = policy();
+        let session = Session::New("s".into());
+        Invocation {
+            executable: Path::new("claude"),
+            model: "m",
+            effort: "low",
+            session: &session,
+            repository: Path::new("/repo"),
+            context: Path::new("/data/c/claude-turn/context"),
+            scratch: Path::new(SCRATCH),
+            new_specification: None,
+            instructions: "i",
+            policy: &policy,
+            grant: Grant::EditTools {
+                workspace: Path::new("/data/agent-workspaces/c/specification"),
+                scratch: Path::new(SCRATCH),
+            },
+            web: false,
+            permission_mode: PermissionMode::Default,
+            mcp_servers,
+        }
+        .command()
+        .get_args()
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect()
+    }
+
+    /// SPEC-031 no-extension invariant (Claude Code): without an extension that has agent tools
+    /// the turn's command line is exactly contract 2's: `--strict-mcp-config` and no
+    /// `--mcp-config`, and settings without an MCP rule.
+    #[test]
+    fn without_extension_tools_the_claude_code_command_is_unchanged() {
+        assert_eq!(
+            argv_with_servers(&[]),
+            [
+                "-p",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                "--permission-mode",
+                "default",
+                "--restricted",
+                "--strict-mcp-config",
+                "--model",
+                "m",
+                "--effort",
+                "low",
+                "--tools",
+                "Read,Grep,Glob,Edit,Write,AskUserQuestion",
+                "--permission-prompt-tool",
+                "stdio",
+                "--add-dir",
+                "/repo",
+                "--add-dir",
+                "/data/c/claude-turn/context",
+                "--add-dir",
+                SCRATCH,
+                "--append-system-prompt",
+                "i",
+                "--settings",
+                r#"{"permissions":{"allow":["Edit(//data/agent-workspaces/c/specification/**)","Edit(//data/run/scratch/**)"],"deny":["Read(//home/a/.ssh)","Read(//home/a/.ssh/**)","Edit(//repo/**)","Write(//repo/**)","Edit(//data/c/claude-turn/context/**)","Write(//data/c/claude-turn/context/**)"]}}"#,
+                "--session-id",
+                "s",
+            ]
+        );
+    }
+
+    /// SPEC-031 §5: an extension with agent tools adds `--mcp-config` with its stdio server
+    /// beside `--strict-mcp-config` and allows the server's tools in the settings; the rest of
+    /// the command line is unchanged, and the launch identity differs, so a running process
+    /// restarts with the new tool set.
+    #[test]
+    fn extension_tools_add_their_mcp_config_and_allow_rule() {
+        let servers = [extension_server()];
+        let with = argv_with_servers(&servers);
+        let without = argv_with_servers(&[]);
+        let strict = with
+            .iter()
+            .position(|a| a == "--strict-mcp-config")
+            .unwrap();
+        assert_eq!(with[strict + 1], "--mcp-config");
+        let config: Value = serde_json::from_str(&with[strict + 2]).unwrap();
+        assert_eq!(
+            config,
+            json!({"mcpServers": {"peerspec-flow": {"type": "stdio",
+                "command": "/extensions/flow/event-demo",
+                "args": ["mcp", "--root", "/data/agent-workspaces/c/specification"]}}})
+        );
+        assert_eq!(
+            settings(&with)["permissions"]["allow"],
+            json!([
+                "Edit(//data/agent-workspaces/c/specification/**)",
+                SCRATCH_RULE,
+                "mcp__peerspec-flow__*"
+            ])
+        );
+        assert_eq!(settings(&with)["permissions"]["deny"], json!(DENY));
+        let mut rest = with.clone();
+        rest.drain(strict + 1..strict + 3);
+        let settings_at = rest.iter().position(|a| a == "--settings").unwrap() + 1;
+        rest[settings_at] = without[settings_at].clone();
+        assert_eq!(rest, without);
     }
 }

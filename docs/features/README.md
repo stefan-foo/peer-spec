@@ -8,7 +8,7 @@ User-facing behavior of the Tauri desktop app (Windows, Linux and macOS; one nav
 - [Agent and proposals](agent-and-proposals.md) — Codex integration, prompts, skills, refinement, diagram repair and proposal review/acceptance.
 - [Repositories](repositories.md) — Git branches and worktrees.
 - [Settings and storage](settings-and-storage.md) — Appearance, the Settings page, reading and model settings, per-discussion choices, diagnostics, the data directory and storage maintenance.
-- [Extensions](extensions.md) — Installing, turning on and off and uninstalling extensions in Settings, and the file viewers they add.
+- [Extensions](extensions.md) — Installing, turning on and off and uninstalling extensions in Settings, the file viewers they add, program extensions (validators, agent tools and notes).
 - [Collaboration](collaboration.md) — The provider-independent capability switch and lifecycle, sharing a specification, joining one, people and roles, and attributed discussions.
 - [Installation and upgrade](installation-and-upgrade.md) — The Windows installer, installing a newer release over an existing one, and what uninstalling keeps.
 

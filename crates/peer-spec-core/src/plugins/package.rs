@@ -9,6 +9,7 @@
 //! and the error type.
 use super::manifest::{self, MANIFEST_LIMIT, MANIFEST_NAME, Manifest};
 use crate::WorkbenchError;
+use crate::platform::{self, AccessMode};
 use std::collections::HashSet;
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
@@ -104,10 +105,12 @@ impl Package {
     }
 
     /// Writes every entry below the existing, empty folder `destination`, creating each file
-    /// new and syncing it. Reading more than an entry declares, or more than
-    /// [`UNCOMPRESSED_LIMIT`] in total, fails. The caller owns `destination` and removes it on
-    /// failure.
+    /// new and syncing it. This computer's program gets [`AccessMode::SHARED_EXECUTABLE`]
+    /// (`0755` on Unix); other files keep the mode they were created with. Reading more than an
+    /// entry declares, or more than [`UNCOMPRESSED_LIMIT`] in total, fails. The caller owns
+    /// `destination` and removes it on failure.
     pub(crate) fn extract(&self, destination: &Path) -> Result<(), WorkbenchError> {
+        let program = self.manifest.current_program();
         let mut archive =
             ZipArchive::new(Cursor::new(self.bytes.as_slice())).map_err(not_a_package)?;
         let mut written: u64 = 0;
@@ -143,6 +146,9 @@ impl Package {
             written = written.saturating_add(copied);
             if written > UNCOMPRESSED_LIMIT {
                 return Err(uncompressed_too_large());
+            }
+            if Some(entry.name.as_str()) == program {
+                platform::set_file_access_mode(&file, AccessMode::SHARED_EXECUTABLE)?;
             }
             file.flush()?;
             file.sync_all()?;
@@ -219,16 +225,27 @@ fn read_manifest(
         WorkbenchError::InvalidInput("plugin.toml cannot be read as UTF-8 text.".into())
     })?;
     let manifest = manifest::parse(&text)?;
-    for viewer in &manifest.viewers {
-        if !entries
+    let is_file = |name: &str| {
+        entries
             .iter()
-            .any(|entry| !entry.directory && entry.name == viewer.entry)
-        {
+            .any(|entry| !entry.directory && entry.name == name)
+    };
+    for viewer in &manifest.viewers {
+        if !is_file(&viewer.entry) {
             return Err(WorkbenchError::InvalidInput(format!(
                 "The viewer entry {} is not in the package.",
                 viewer.entry
             )));
         }
+    }
+    // A package without a program for this computer installs; the extension is then listed with
+    // that problem and never used (SPEC-031 §1).
+    if let Some(program) = manifest.current_program()
+        && !is_file(program)
+    {
+        return Err(WorkbenchError::InvalidInput(format!(
+            "The program {program} for this computer is not in the package."
+        )));
     }
     Ok(manifest)
 }

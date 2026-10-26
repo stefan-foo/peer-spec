@@ -314,3 +314,100 @@ fn changed_instructions_reach_a_running_context_once() {
             .any(|entry| entry.name == "peerspec_instructions")
     );
 }
+
+/// SPEC-031 §5: the active extensions' agent notes reach a context as one `peerspec_extensions`
+/// application entry on its first turn and whenever their text changes, never again while it is
+/// unchanged, and again after a compaction (which clears what the context holds). Without notes
+/// there is no entry and the context's record is the one before extensions existed.
+#[test]
+fn extension_notes_reach_a_context_once_per_text() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    let configuration = AgentConfiguration {
+        executable_path: "/unused".into(),
+        model: ModelRef::codex("fixture"),
+        reasoning_effort: "high".into(),
+        mcp_servers_enabled: true,
+        plugins_enabled: true,
+        skills_enabled: true,
+        debug_diagnostics: false,
+    };
+    let extensions = |note: Option<&str>| {
+        crate::agent::extensions::AgentExtensions::from_programs(&[crate::plugins::ActiveProgram {
+            id: "flow".into(),
+            name: "Flow".into(),
+            checksum: "sha256:0".into(),
+            program: "/extensions/flow/event-demo".into(),
+            agent_tools: true,
+            agent_note: note.map(str::to_owned),
+        }])
+    };
+    let turn = |delivered: continuity::Delivered,
+                extensions: crate::agent::extensions::AgentExtensions| {
+        let mut capture = capture::prepare(
+            &app.writer().unwrap(),
+            &fixture.conversation_id,
+            run.captured_message_version,
+            &uuid::Uuid::new_v4().to_string(),
+            &configuration,
+        )
+        .unwrap();
+        capture.extensions = extensions;
+        capture
+            .write_turn_context(
+                &continuity::Continuation {
+                    delivered,
+                    ..continuity::Continuation::new_context()
+                },
+                true,
+                true,
+                &[],
+            )
+            .unwrap();
+        let context = capture
+            .additional_context(EditingMeans::ConfinedCommands, None)
+            .unwrap();
+        let turn_context =
+            std::fs::read_to_string(capture.directory.join("turn-context.json")).unwrap();
+        (
+            capture.delivered().unwrap().clone(),
+            context["peerspec_extensions"].clone(),
+            turn_context,
+        )
+    };
+    let entry = |text: &str| serde_json::json!({"kind": "application", "value": text});
+
+    let (first, sent, _) = turn(
+        continuity::Delivered::default(),
+        extensions(Some("Use flow_read.")),
+    );
+    assert_eq!(sent, entry("Installed extensions:\nFlow: Use flow_read."));
+    let (held, sent, _) = turn(first.clone(), extensions(Some("Use flow_read.")));
+    assert_eq!(sent, Value::Null);
+    assert_eq!(held, first);
+    let (changed, sent, _) = turn(held, extensions(Some("Use flow_trace.")));
+    assert_eq!(sent, entry("Installed extensions:\nFlow: Use flow_trace."));
+    assert_ne!(changed.extensions_digest, first.extensions_digest);
+    // A compaction clears the record (`continuity::compacted`): the notes are stated again.
+    let (_, sent, _) = turn(
+        continuity::Delivered::default(),
+        extensions(Some("Use flow_trace.")),
+    );
+    assert_eq!(sent, entry("Installed extensions:\nFlow: Use flow_trace."));
+
+    let (without, sent, turn_context) = turn(continuity::Delivered::default(), extensions(None));
+    assert_eq!(sent, Value::Null);
+    assert_eq!(without.extensions_digest, None);
+    assert!(
+        !serde_json::to_string(&without)
+            .unwrap()
+            .contains("extensions"),
+        "the stored record stays as before extensions"
+    );
+    assert!(!turn_context.contains("\"extensions\""), "{turn_context}");
+    // Removing the last note sends nothing; the context no longer holds one.
+    let (removed, sent, _) = turn(changed, extensions(None));
+    assert_eq!(sent, Value::Null);
+    assert_eq!(removed.extensions_digest, None);
+}

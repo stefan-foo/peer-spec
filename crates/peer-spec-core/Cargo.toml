@@ -58,6 +58,15 @@ test = false
 doc = false
 bench = false
 
+# Scripted stand-in for an extension's program (SPEC-031 §2), found the same way by
+# `test_support::fake_provider`; nothing ships it.
+[[bin]]
+name = "fake-plugin"
+path = "../../tools/fake-plugin/main.rs"
+test = false
+doc = false
+bench = false
+
 # OS bindings are used only inside `src/platform/` (ADR-006).
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

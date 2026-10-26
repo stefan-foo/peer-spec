@@ -20,8 +20,9 @@ export interface InstallExtensionDialogProps {
 }
 
 /**
- * Asks to install an extension package: who published it, the files it opens, that Peer Spec has
- * not verified it and its checksum. Install passes the checksum back, so the core refuses a file
+ * Asks to install an extension package: who published it, the files it opens, whether it runs a
+ * program on this computer and gives agents tools, that Peer Spec has not verified it and its
+ * checksum. Install passes the checksum back, so the core refuses a file
  * that changed meanwhile. A refusal stays in the dialog with the core's message.
  */
 export function InstallExtensionDialog({
@@ -53,7 +54,9 @@ export function InstallExtensionDialog({
           {preview.installed_version !== null && (
             <span>{`Replaces version ${preview.installed_version}`}</span>
           )}
-          <span>{`Opens ${preview.viewers.join(", ")} files`}</span>
+          {preview.viewers.length > 0 && <span>{`Opens ${preview.viewers.join(", ")} files`}</span>}
+          {preview.program && <span>Runs a program on this computer.</span>}
+          {preview.agent_tools && <span>Gives agents tools.</span>}
           <span className="settings-secondary">
             Not verified by Peer Spec. Extensions run third-party code inside Peer Spec.
           </span>

@@ -14,7 +14,7 @@ use crate::agent::policy::{
 use crate::agent::probe::{ProbeFailure, ProbeFixture};
 use crate::agent::{
     AgentConfiguration, AgentModel, InputSupport, ProviderKind, SessionSwitches,
-    stop::StopCheckpoint, unavailable,
+    extensions::McpServer, stop::StopCheckpoint, unavailable,
 };
 use crate::platform::{self, HostOs};
 use serde::Deserialize;
@@ -533,6 +533,90 @@ pub(in crate::agent) fn integration_overrides(switches: &SessionSwitches) -> Vec
         overrides.push(("orchestrator.skills.enabled".into(), "false".into()));
     }
     overrides
+}
+
+/// Adds the extensions' MCP `servers` (SPEC-031 §5) to a session's `overrides`, which
+/// [`integration_overrides`] made for `mcp_servers_enabled`. With MCP servers off, the `mcp_servers`
+/// table that excludes the user's servers holds exactly these instead of nothing; with them on,
+/// each is added beside the user's own (`mcp_servers.<name>`). Without servers the overrides stay
+/// as they are.
+///
+/// Errors: MCP servers off without the `mcp_servers` override to fill.
+pub(in crate::agent) fn add_mcp_servers(
+    overrides: &mut Vec<(String, String)>,
+    servers: &[McpServer],
+    mcp_servers_enabled: bool,
+) -> Result<(), WorkbenchError> {
+    if servers.is_empty() {
+        return Ok(());
+    }
+    let table = |server: &McpServer| -> Result<String, WorkbenchError> {
+        Ok(format!(
+            "{{command={},args={}}}",
+            serde_json::to_string(&server.command)?,
+            serde_json::to_string(&server.args)?
+        ))
+    };
+    if mcp_servers_enabled {
+        for server in servers {
+            overrides.push((format!("mcp_servers.{}", server.name), table(server)?));
+        }
+        return Ok(());
+    }
+    let entries = servers
+        .iter()
+        .map(|server| Ok(format!("{}={}", server.name, table(server)?)))
+        .collect::<Result<Vec<String>, WorkbenchError>>()?
+        .join(",");
+    let (_, value) = overrides
+        .iter_mut()
+        .find(|(key, _)| key == "mcp_servers")
+        .ok_or_else(|| {
+            unavailable("The session has no MCP server switch to add the extensions' tools to.")
+        })?;
+    *value = format!("{{{entries}}}");
+    Ok(())
+}
+
+/// Requires that a session started with the extensions' MCP `servers` reports each of them
+/// enabled and, with the user's MCP servers off, no other (`reported`: the `mcp_servers` names of
+/// [`verify_integrations`]'s boundary). A Codex that reports no MCP servers at all is not taken
+/// as running any, as in [`verify_disabled_integrations`]. Without servers nothing is checked: the
+/// probe proved the switch.
+pub(in crate::agent) fn verify_mcp_servers(
+    reported: &Value,
+    servers: &[McpServer],
+    mcp_servers_enabled: bool,
+) -> Result<(), WorkbenchError> {
+    if servers.is_empty() {
+        return Ok(());
+    }
+    let Some(reported) = reported.as_object() else {
+        return Ok(());
+    };
+    let enabled: Vec<&str> = reported
+        .iter()
+        .filter(|(_, server)| server["enabled"] != false)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    if servers
+        .iter()
+        .any(|server| !enabled.contains(&server.name.as_str()))
+    {
+        return Err(unavailable(
+            "Codex did not load the extensions' agent tools. No agent turn was started.",
+        ));
+    }
+    if !mcp_servers_enabled
+        && enabled
+            .iter()
+            .any(|name| !servers.iter().any(|server| server.name == *name))
+    {
+        return Err(unavailable(
+            "Codex started MCP servers besides the extensions' agent tools while MCP servers are off. No agent turn was started.",
+        ));
+    }
+    Ok(())
 }
 
 /// The `config` of a turn's `thread/start` or `thread/resume` (SPEC-026 D6, probe 4): web search
@@ -1827,5 +1911,139 @@ mod tests {
         std::fs::rename(workspace.join("added.md"), workspace.join("renamed.md")).unwrap();
         std::fs::remove_file(workspace.join("renamed.md")).unwrap();
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    fn extension_server(name: &str) -> McpServer {
+        McpServer {
+            name: name.into(),
+            command: r"C:\ext\event-demo.exe".into(),
+            args: vec!["mcp".into(), "--root".into(), r"C:\copy".into()],
+        }
+    }
+
+    /// The `-c` overrides of a turn's process with MCP servers on or off and the extensions'
+    /// `servers`, as `opening::open` builds them.
+    fn session_overrides(
+        mcp_servers_enabled: bool,
+        servers: &[McpServer],
+    ) -> Vec<(String, String)> {
+        let base = std::env::temp_dir().join("peer-extension-overrides");
+        let mut overrides = run_overrides(
+            base_overrides(Approvals::Person),
+            &base.join("capture"),
+            &base.join("repository"),
+            Some(&base.join("workspace")),
+            None,
+            &base.join("scratch"),
+            &configuration(Path::new("/fixture/provider"), mcp_servers_enabled),
+            &catalog(Vec::new()),
+            false,
+        )
+        .unwrap();
+        add_mcp_servers(&mut overrides, servers, mcp_servers_enabled).unwrap();
+        overrides
+    }
+
+    /// SPEC-031 no-extension invariant (Codex): without an extension that has agent tools a
+    /// session's `-c` overrides are exactly the ones before extensions existed (`mcp_servers={}`
+    /// with MCP servers off, no MCP override with them on), and the server check accepts whatever
+    /// Codex reports.
+    #[test]
+    fn without_extension_tools_the_codex_overrides_are_unchanged() {
+        let base = std::env::temp_dir().join("peer-extension-overrides");
+        for enabled in [false, true] {
+            let before = run_overrides(
+                base_overrides(Approvals::Person),
+                &base.join("capture"),
+                &base.join("repository"),
+                Some(&base.join("workspace")),
+                None,
+                &base.join("scratch"),
+                &configuration(Path::new("/fixture/provider"), enabled),
+                &catalog(Vec::new()),
+                false,
+            )
+            .unwrap();
+            assert_eq!(session_overrides(enabled, &[]), before);
+            let mcp: Vec<&(String, String)> = before
+                .iter()
+                .filter(|(key, _)| key.starts_with("mcp_servers"))
+                .collect();
+            if enabled {
+                assert!(mcp.is_empty(), "{mcp:?}");
+            } else {
+                assert_eq!(mcp, [&("mcp_servers".to_owned(), "{}".to_owned())]);
+            }
+            verify_mcp_servers(&json!({"user": {"enabled": true}}), &[], enabled).unwrap();
+        }
+    }
+
+    /// SPEC-031 §5: with MCP servers off the table that excludes the user's servers holds exactly
+    /// the extensions' instead of nothing; with them on, each is added beside the user's. Nothing
+    /// else changes.
+    #[test]
+    fn extension_tools_fill_the_codex_mcp_servers_override() {
+        let servers = [
+            extension_server("peerspec-a"),
+            extension_server("peerspec-b"),
+        ];
+        let table = r#"{command="C:\\ext\\event-demo.exe",args=["mcp","--root","C:\\copy"]}"#;
+        let mcp = |overrides: &[(String, String)]| -> Vec<(String, String)> {
+            overrides
+                .iter()
+                .filter(|(key, _)| key.starts_with("mcp_servers"))
+                .cloned()
+                .collect()
+        };
+        let others = |overrides: &[(String, String)]| -> Vec<(String, String)> {
+            overrides
+                .iter()
+                .filter(|(key, _)| !key.starts_with("mcp_servers"))
+                .cloned()
+                .collect()
+        };
+        let off = session_overrides(false, &servers);
+        assert_eq!(
+            mcp(&off),
+            [(
+                "mcp_servers".to_owned(),
+                format!("{{peerspec-a={table},peerspec-b={table}}}")
+            )]
+        );
+        assert_eq!(others(&off), others(&session_overrides(false, &[])));
+        let on = session_overrides(true, &servers);
+        assert_eq!(
+            mcp(&on),
+            [
+                ("mcp_servers.peerspec-a".to_owned(), table.to_owned()),
+                ("mcp_servers.peerspec-b".to_owned(), table.to_owned()),
+            ]
+        );
+        assert_eq!(others(&on), others(&session_overrides(true, &[])));
+    }
+
+    /// SPEC-031 §5: a session started with the extensions' servers must report each of them and,
+    /// with the user's MCP servers off, no other enabled server; with them on, the user's own may
+    /// run too.
+    #[test]
+    fn the_session_must_report_exactly_the_extension_servers_while_mcp_is_off() {
+        let servers = [extension_server("peerspec-a")];
+        verify_mcp_servers(&json!({"peerspec-a": {"enabled": true}}), &servers, false).unwrap();
+        let with_user = json!({"peerspec-a": {"enabled": true}, "user": {"enabled": true}});
+        let error = verify_mcp_servers(&with_user, &servers, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("besides the extensions"), "{error}");
+        verify_mcp_servers(&with_user, &servers, true).unwrap();
+        let user_off = json!({"peerspec-a": {"enabled": true}, "user": {"enabled": false}});
+        verify_mcp_servers(&user_off, &servers, false).unwrap();
+        // Not reported at all: nothing to compare, as for the probe's switch check.
+        verify_mcp_servers(&Value::Null, &servers, false).unwrap();
+        for missing in [json!({}), json!({"peerspec-a": {"enabled": false}})] {
+            let error = verify_mcp_servers(&missing, &servers, true)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("did not load"), "{error}");
+        }
     }
 }

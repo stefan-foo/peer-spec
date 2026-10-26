@@ -3,7 +3,8 @@
 //! complete a turn. Unknown request methods receive a JSON-RPC error. User-facing messages name
 //! the provider of record; provider error details are never shown.
 use crate::agent::{
-    AgentModel, InputSupport, ProviderKind, providers::process::ProviderProcess, unavailable,
+    AgentModel, InputSupport, ProviderKind, extensions::McpServer,
+    providers::process::ProviderProcess, unavailable,
 };
 use crate::{Cancellation, WorkbenchError};
 use serde_json::{Value, json};
@@ -11,6 +12,19 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
+
+/// The `mcpServers` of `session/new` and `session/load`: each extension server as an ACP stdio
+/// server with no extra environment (SPEC-031 §5); empty without one.
+pub(in crate::agent) fn session_servers(servers: &[McpServer]) -> Value {
+    Value::Array(
+        servers
+            .iter()
+            .map(|server| {
+                json!({"name":server.name,"command":server.command,"args":server.args,"env":[]})
+            })
+            .collect(),
+    )
+}
 
 /// The reasoning levels a provider prefers for one model identifier, most preferred first. An
 /// empty preference keeps the agent's reported level.
@@ -64,14 +78,16 @@ impl Client {
         self.provider
     }
 
+    /// Opens a session in `directory` with the extensions' `mcp_servers` (none for discovery).
     pub(in crate::agent) fn new_session(
         &mut self,
         directory: &Path,
+        mcp_servers: &[McpServer],
         cancellation: &Cancellation,
     ) -> Result<Value, WorkbenchError> {
         let session = self.request(
             "session/new",
-            json!({"cwd":directory,"mcpServers":[]}),
+            json!({"cwd":directory,"mcpServers":session_servers(mcp_servers)}),
             cancellation,
         )?;
         required_text(self.provider, &session, "sessionId")?;

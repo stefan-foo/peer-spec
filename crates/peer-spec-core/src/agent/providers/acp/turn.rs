@@ -19,7 +19,7 @@ use crate::agent::{
     AgentApprovalKind, AgentApprovalRequest, AgentConfiguration, AgentModel, AgentRun,
     AgentRunStatus, AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
     capture::{Capture, attachments::ImageInput},
-    choice, continuity, images_unreadable, instructions,
+    choice, continuity, extensions, images_unreadable, instructions,
     output::{FINAL_LIMIT, FinalOutput, preview::without_trailer},
     persistence,
     policy::{
@@ -83,10 +83,13 @@ pub(in crate::agent) fn turn(
     };
     // Web access is not part of the boundary: each turn starts its own process and Peer Spec
     // decides the web tools' permission requests by this turn's switch, so a session resumes
-    // with the switch changed (as Claude Code's does).
-    let boundary = json!({"provider":kind.id(),"contract":1,"policy_version":policy.version(),
+    // with the switch changed (as Claude Code's does). The extensions' MCP servers are, when
+    // there are any (SPEC-031 §5): a changed set needs a new context.
+    let mcp_servers = capture.place().mcp_servers()?;
+    let mut boundary = json!({"provider":kind.id(),"contract":1,"policy_version":policy.version(),
         "working_directory":capture.working_directory(),"repository_root":capture.repository.root,
         "denied_reads":policy.denied_reads});
+    extensions::add_to_boundary(&mut boundary, &mcp_servers);
     let continuation = continuity::load(&*state.reads()?, run)?;
     if continuation
         .boundary
@@ -106,13 +109,18 @@ pub(in crate::agent) fn turn(
         Some(id) => {
             client.request(
                 "session/load",
-                json!({"sessionId":id,"cwd":capture.working_directory(),"mcpServers":[]}),
+                json!({"sessionId":id,"cwd":capture.working_directory(),
+                    "mcpServers":client::session_servers(&mcp_servers)}),
                 stop.cancellation(),
             )?;
             id.clone()
         }
         None => {
-            let session = client.new_session(capture.working_directory(), stop.cancellation())?;
+            let session = client.new_session(
+                capture.working_directory(),
+                &mcp_servers,
+                stop.cancellation(),
+            )?;
             let id = client::required_text(kind, &session, "sessionId")?.to_owned();
             let writer = state.writer()?;
             continuity::pending(&writer.store.connection, run)?;

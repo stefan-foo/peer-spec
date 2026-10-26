@@ -381,6 +381,12 @@ export type AgentRun = {
 	 *  failure is recorded.
 	 */
 	context_refused?: boolean,
+	/**
+	 *  The automatic fix this run makes because validators found problems in the change of the
+	 *  turn before it (SPEC-031 D44), frozen at admission; `None` for every other run and in
+	 *  snapshots written before automatic fixes.
+	 */
+	correction?: RunCorrection | null,
 };
 
 /**
@@ -2288,7 +2294,8 @@ export type InstallState =
  *  One installed extension as the Extensions page lists it.
  * 
  *  When its folder is missing or invalid, `problem` says so, `name` is the id, `version` and
- *  `publisher` are empty and `viewers` is empty: nothing of the folder is used.
+ *  `publisher` are empty, `viewers` and `validators` are empty and `program` and `agent_tools`
+ *  are false: nothing of the folder is used.
  */
 export type InstalledPlugin = {
 	id: string,
@@ -2297,11 +2304,20 @@ export type InstalledPlugin = {
 	publisher: string,
 	description: string | null,
 	viewers: string[],
+	/**  Whether it is a program extension: it runs a program on this computer. */
+	program: boolean,
+	/**  Whether its program gives agents tools. */
+	agent_tools: boolean,
+	/**  The file suffixes its program validates in proposals. */
+	validators: string[],
 	/**  The checksum of the package it was installed from. */
 	checksum: string,
 	/**  Whether it is turned on. An enabled extension with a `problem` is still not used. */
 	enabled: boolean,
-	/**  Why it is not used, or a suffix conflict that keeps it off; `None` when nothing is wrong. */
+	/**
+	 *  Why it is not used (missing files, no program for this computer) or a suffix conflict
+	 *  that keeps it off; `None` when nothing is wrong.
+	 */
 	problem: string | null,
 };
 
@@ -2709,6 +2725,29 @@ export type MessagePage = {
  */
 export type MessageSync = "Committed" | "Pending" | "Rejected";
 
+/**
+ *  One invariant or rule a proposal adds, changes or removes in one file, as its validator
+ *  reported it (SPEC-031 §4b). Shown in review; it never decides whether a proposal can be
+ *  accepted.
+ */
+export type ModelChange = {
+	/**  The specification-relative path of the file. */
+	path: string,
+	/**  A plain label the program chose, such as "Invariants" or "Rules". */
+	group: string,
+	change: ModelChangeKind,
+	/**  The id of the element that owns the invariant or rule. */
+	element: string,
+	id: string,
+	/**  The new sentence, or the removed one; cut to 500 characters. */
+	text: string,
+	/**  The old sentence, present exactly for [`ModelChangeKind::Changed`]; cut to 500 characters. */
+	before: string | null,
+};
+
+/**  How a proposal changes one invariant or rule. */
+export type ModelChangeKind = "Added" | "Changed" | "Removed";
+
 /**  An auxiliary action either follows Discussions at admission or keeps its explicit selection. */
 export type ModelDefault = { kind: "inherit" } | { kind: "explicit"; selection: InlineChatDefaults };
 
@@ -2974,6 +3013,12 @@ export type PluginPackagePreview = {
 	description: string | null,
 	/**  The file suffixes its viewers claim, such as `.hello.json`. */
 	viewers: string[],
+	/**  Whether it is a program extension: it runs a program on this computer. */
+	program: boolean,
+	/**  Whether its program gives agents tools. */
+	agent_tools: boolean,
+	/**  The file suffixes its program validates in proposals. */
+	validators: string[],
 	/**
 	 *  The SHA-256 of the package file in lowercase hex; [`Workbench::install_plugin`] requires
 	 *  the same value.
@@ -2989,6 +3034,8 @@ export type PluginViewer = {
 	plugin_name: string,
 	/**  The viewer page, a path inside the extension's folder. */
 	entry: string,
+	/**  Whether the viewer may ask its program ([`Workbench::plugin_request`]). */
+	requests: boolean,
 };
 
 /**  One present person. */
@@ -3196,6 +3243,17 @@ export type ProposalDetail = {
 	changed_paths: string[],
 	acceptance_diagnostic: string | null,
 	accepted_block_count: number,
+	/**
+	 *  How many times the agent tried to fix the problems validators find in this suggestion,
+	 *  set only once it has used every automatic fix and they still refuse it (SPEC-031 D44).
+	 */
+	exhausted_fix_attempts: number | null,
+	/**
+	 *  The invariants and rules this suggestion adds, changes or removes, as the validators of
+	 *  its files report them (SPEC-031 D45). Set only for a pending suggestion whose preview ran
+	 *  its validators, whether they accept it or not; empty otherwise.
+	 */
+	model_changes: ModelChange[],
 };
 
 /**  Exact terminator retained separately from a proposal row's source text. */
@@ -4007,6 +4065,14 @@ export type RunContainmentView = {
 	/**  `null` only for an empty record. */
 	weakest_label: Enforcement | null,
 } & RunContainment;
+
+/**  Which automatic fix a run makes ("Fixing problems (attempt 2 of 3)", SPEC-031 D44). */
+export type RunCorrection = {
+	/**  1 for the first fix after the person's own turn. */
+	attempt: number,
+	/**  The most automatic fixes one message of the person gets. */
+	limit: number,
+};
 
 /**  Provider-reported work metadata: reasoning summaries and streamed thinking, but no raw reasoning, tool output or file contents. */
 export type RunWorkStep = {

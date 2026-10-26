@@ -921,6 +921,7 @@ fn real_claude_commands_write_only_the_workspace() {
         web: false,
         // Without a person to answer, nothing the rules do not allow may be asked.
         permission_mode: super::invocation::PermissionMode::DontAsk,
+        mcp_servers: &[],
     }
     .command()
     .current_dir(&workspace)

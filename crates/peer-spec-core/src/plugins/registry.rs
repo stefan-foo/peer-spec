@@ -127,7 +127,7 @@ pub(crate) fn installed_folder(directory: &Path, id: &str) -> PathBuf {
 }
 
 /// Reads the manifest of the installed folder of `id` and checks that it is that extension and
-/// that its viewer entries exist. `Err` is the problem shown for the entry; the folder is then
+/// that its viewer entries and this computer's program (if it names one) exist. `Err` is the problem shown for the entry; the folder is then
 /// never used.
 pub(crate) fn installed_manifest(directory: &Path, id: &str) -> Result<Manifest, String> {
     let folder = installed_folder(directory, id);
@@ -156,26 +156,30 @@ pub(crate) fn installed_manifest(directory: &Path, id: &str) -> Result<Manifest,
             manifest.id
         )));
     }
-    for viewer in &manifest.viewers {
-        let entry = SpecPath::parse(&viewer.entry).map_err(|error| invalid(error.to_string()))?;
+    // Each file the manifest names: its viewer entries and this computer's program.
+    let named = manifest
+        .viewers
+        .iter()
+        .map(|viewer| ("viewer entry", viewer.entry.as_str()))
+        .chain(
+            manifest
+                .current_program()
+                .map(|program| ("program", program)),
+        );
+    for (what, path) in named {
+        let entry = SpecPath::parse(path).map_err(|error| invalid(error.to_string()))?;
         let is_file = match files::open_relative(&root, &entry, false) {
             Ok(file) => file
                 .metadata()
                 .map_err(|error| invalid(error.to_string()))?
                 .is_file(),
             Err(WorkbenchError::NotFound(_)) => {
-                return Err(invalid(format!(
-                    "the viewer entry {} is missing.",
-                    viewer.entry
-                )));
+                return Err(invalid(format!("the {what} {path} is missing.")));
             }
             Err(error) => return Err(invalid(error.to_string())),
         };
         if !is_file {
-            return Err(invalid(format!(
-                "the viewer entry {} is not a file.",
-                viewer.entry
-            )));
+            return Err(invalid(format!("the {what} {path} is not a file.")));
         }
     }
     Ok(manifest)

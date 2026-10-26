@@ -773,6 +773,9 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "sqlite_autoindex_agent_asks_1",
             "agent_asks_conversation",
             "agent_ask_reservation",
+            "sqlite_autoindex_agent_validator_corrections_1",
+            "sqlite_autoindex_agent_validator_corrections_2",
+            "sqlite_autoindex_agent_validator_corrections_3",
         ]
         .map(str::to_owned),
     );
@@ -1949,6 +1952,7 @@ fn populated_schema_27(scratch: &Scratch) {
         workspace_notes: Vec::new(),
         trailer_issue: None,
         context_refused: false,
+        correction: None,
         status: crate::agent::AgentRunStatus::Running,
         requested_model: crate::agent::ModelRef::codex("gpt-a"),
         requested_reasoning_effort: "high".into(),
@@ -2991,4 +2995,26 @@ fn schema_40_upgrade_stores_the_composer_recipient_in_place_of_the_mode() {
     assert_eq!(unreadable("drafts"), ["u-invalid", "u-unknown"]);
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 39).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 41 adds the automatic fixes of a validator's problems (SPEC-031 D44), a new table that
+/// starts empty: every existing row is kept and a schema 40 build refuses the upgraded store.
+#[test]
+fn schema_41_upgrade_keeps_rows_and_records_no_automatic_fix() {
+    let scratch = Scratch::new("automatic-fixes-upgrade");
+    populated_schema_31(&scratch);
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let fixes: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM agent_validator_corrections",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(fixes, 0);
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 40).unwrap(), StoreGeneration::Newer);
 }
