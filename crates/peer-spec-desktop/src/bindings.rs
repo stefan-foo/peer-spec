@@ -119,6 +119,8 @@ fn types() -> Types {
         .register::<peer_spec_core::DesignView>()
         .register::<peer_spec_core::DesignReviewViews>()
         .register::<peer_spec_core::CanvasDocument>()
+        .register::<peer_spec_core::ScreenPictureKey>()
+        .register::<crate::commands::canvas::ShownCanvasPicture>()
         .register::<peer_spec_core::design_protocol::DesignMessage>()
         .register::<peer_spec_core::DesignViewAccounting>()
         .register::<crate::design_capture::DesignPictureClip>()

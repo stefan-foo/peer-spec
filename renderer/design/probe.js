@@ -10,10 +10,11 @@
   // frame does not keep, and tool keys while a tool is active), `link` (a link it kept from
   // navigating the frame) and, with Select, `hover`, `pick` and `clear`; `boxes` follow the places
   // the host set; `scroll` follows the document's scroll position once the host sent `scrollTo`
-  // (rendered review). The design's own scripts can post the same messages, so the host validates every
+  // (rendered review); `stepBoxes` follow the start elements of a canvas screen's steps the host set
+  // with `setSteps`. The design's own scripts can post the same messages, so the host validates every
   // one in the core (`check_design_message`) and never acts on anything but view state. It takes
   // `setTool`, `setPlaces`, `selectRelative`, `select`, `measure`, `preview`, `applyTweaks`,
-  // `revertPreviews` and `scrollTo` from its parent window only, checked against the protocol's limits. Previews
+  // `revertPreviews`, `scrollTo` and `setSteps` from its parent window only, checked against the protocol's limits. Previews
   // are inline styles shown while a value is being changed; the core writes the file, and the
   // reload that follows replaces them.
   "use strict";
@@ -32,6 +33,7 @@
   const getAttribute = Element.prototype.getAttribute;
   const rectOf = Element.prototype.getBoundingClientRect;
   const selectAll = Document.prototype.querySelectorAll;
+  const selectOne = Document.prototype.querySelector;
   const selectWithin = Element.prototype.querySelectorAll;
   const Observer = window.MutationObserver;
   const setStyle = CSSStyleDeclaration.prototype.setProperty;
@@ -277,8 +279,31 @@
       }),
     });
   }
+  // Step boxes (canvas, REQ-232.1): where the element each step starts from is, by step; null when
+  // its selector matches nothing or is not a selector.
+  let steps = [];
+  let stepBoxesScheduled = false;
+  function reportStepBoxes() {
+    stepBoxesScheduled = false;
+    if (steps.length === 0) return;
+    send("stepBoxes", {
+      steps: steps.map(({ step, selector }) => {
+        let element = null;
+        try {
+          element = selectOne.call(document, selector);
+        } catch {
+          element = null;
+        }
+        return { step, bounds: element === null ? null : boundsOf(element) };
+      }),
+    });
+  }
   function scheduleLayoutReports() {
     if (hovered.offset !== null) scheduleHover();
+    if (!stepBoxesScheduled && steps.length > 0) {
+      stepBoxesScheduled = true;
+      nextFrame(reportStepBoxes);
+    }
     if (boxesScheduled || places.length === 0) return;
     boxesScheduled = true;
     nextFrame(reportBoxes);
@@ -539,7 +564,18 @@
       case "measure":
         reportReady();
         reportBoxes();
+        reportStepBoxes();
         break;
+      case "setSteps": {
+        const valid = entry => entry !== null && typeof entry === "object"
+          && withinBytes(entry.step, limits.maximumIdentifierBytes)
+          && withinBytes(entry.selector, limits.maximumSelectorBytes);
+        if (!Array.isArray(payload.steps) || payload.steps.length > limits.maximumSteps
+          || !payload.steps.every(valid)) return;
+        steps = payload.steps.map(({ step, selector }) => ({ step, selector }));
+        reportStepBoxes();
+        break;
+      }
       case "preview":
         if (!Array.isArray(payload.previews) || payload.previews.length > limits.maximumPlaces
           || !payload.previews.every(validPreview)) return;

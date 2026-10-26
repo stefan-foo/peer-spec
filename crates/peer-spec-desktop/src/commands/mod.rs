@@ -25,6 +25,7 @@ pub(crate) mod agent_runs;
 pub(crate) mod agent_settings;
 pub(crate) mod app;
 pub(crate) mod attachments;
+pub(crate) mod canvas;
 pub(crate) mod catalog;
 pub(crate) mod changes;
 pub(crate) mod clipboard;

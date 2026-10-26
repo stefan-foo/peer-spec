@@ -1,0 +1,123 @@
+import { useCallback, useEffect, useState } from "react";
+
+import type { DesignView, ShownCanvasPicture } from "../../generated/bindings";
+import { markDesignFrame } from "../reader/contentFrame";
+import type { DesignScreen } from "./canvasModel";
+import { useScreenView } from "./useScreenView";
+
+/** What a live screen tells the canvas: its frame and view, or `null` for both once it stops. */
+export type ScreenFrameReport = (id: string, frame: HTMLIFrameElement | null, view: DesignView | null) => void;
+
+/**
+ * One design screen on the canvas (SPEC-024 REQ-232.3, D41), drawn in the stage at its node's box:
+ * the picture of its last render when it has one, and over it, while it runs live, its design in a
+ * frame of the node's size under the frame's rules (`sandbox="allow-scripts"`, or empty when the
+ * project is not trusted), at the screen's state (the node's fragment). A screen with neither shows
+ * its box only; its caption above names it and its size. View only: the frame takes no pointer
+ * input, so dragging over it moves the canvas.
+ */
+export function ScreenFrame({
+  specificationId,
+  screen,
+  live,
+  trust,
+  picture,
+  onFrame,
+  onLoaded,
+}: {
+  specificationId: string;
+  screen: DesignScreen;
+  live: boolean;
+  trust: string | null;
+  picture: ShownCanvasPicture | null;
+  onFrame: ScreenFrameReport;
+  /** The frame loaded its design (a frame without scripts sends no `Ready`). */
+  onLoaded: (id: string) => void;
+}) {
+  const [pictureFailed, setPictureFailed] = useState<string | null>(null);
+  const shownPicture = picture !== null && pictureFailed !== picture.url ? picture : null;
+  return (
+    <div
+      className="canvas-screen"
+      data-node-id={screen.id}
+      data-live={live || undefined}
+      style={{ left: screen.box.x, top: screen.box.y, width: screen.box.width, height: screen.box.height }}
+    >
+      {shownPicture !== null && (
+        <img
+          className="canvas-screen-picture"
+          src={shownPicture.url}
+          alt=""
+          draggable={false}
+          onError={() => {
+            // An evicted picture: the box shows until the screen is captured again.
+            setPictureFailed(shownPicture.url);
+          }}
+        />
+      )}
+      {live && (
+        <LiveScreen specificationId={specificationId} screen={screen} trust={trust} onFrame={onFrame} onLoaded={onLoaded} />
+      )}
+    </div>
+  );
+}
+
+/** The live frame of a screen with its registered view; mounted only while the screen runs live. */
+function LiveScreen({
+  specificationId,
+  screen,
+  trust,
+  onFrame,
+  onLoaded,
+}: {
+  specificationId: string;
+  screen: DesignScreen;
+  trust: string | null;
+  onFrame: ScreenFrameReport;
+  onLoaded: (id: string) => void;
+}) {
+  const { view, failure, frameLoaded } = useScreenView({
+    specificationId,
+    path: screen.file,
+    revision: screen.revision,
+    trust,
+  });
+  const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+  const frameRef = useCallback((node: HTMLIFrameElement | null) => {
+    setFrame(node);
+    if (node?.contentWindow) markDesignFrame(node.contentWindow);
+  }, []);
+  const id = screen.id;
+  useEffect(() => {
+    onFrame(id, frame, frame === null ? null : view);
+    return () => {
+      onFrame(id, null, null);
+    };
+  }, [id, frame, view, onFrame]);
+  if (failure !== null) {
+    return (
+      <p className="canvas-screen-failure" role="status">
+        Couldn’t show the screen: {failure}
+      </p>
+    );
+  }
+  if (view === null) return null;
+  return (
+    <iframe
+      key={view.view_id}
+      ref={frameRef}
+      className="canvas-screen-frame"
+      title={screen.state === null ? screen.name : `${screen.name}, ${screen.state}`}
+      src={screen.state === null ? view.url : `${view.url}#${screen.state}`}
+      sandbox={view.scripts ? "allow-scripts" : ""}
+      referrerPolicy="no-referrer"
+      tabIndex={-1}
+      width={screen.box.width}
+      height={screen.box.height}
+      onLoad={() => {
+        frameLoaded();
+        onLoaded(id);
+      }}
+    />
+  );
+}

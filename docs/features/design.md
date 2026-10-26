@@ -118,6 +118,16 @@ Before you accept, the change card shows the new design rendered (see [Rendered 
 
 Focused checks: `node scripts/e2e/run.mjs design-create design-review`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests agent::capture`.
 
+## Canvases
+
+A `.canvas` file (JSON Canvas 1.0) in a specification shows its screens side by side: sections, screens at their positions and sizes, each with its name, state and size above it (**Start** on the start screen), and steps as arrows with their labels. The **Documents** pop-up lists canvases in the **Designs** group. A canvas opens view only; **Source** shows its file.
+
+Drag anywhere on the canvas (or hold Space and drag) to move around, scroll with the wheel or the arrow keys, and zoom with Ctrl+wheel (Cmd on macOS), a pinch, + and −, Ctrl++ and Ctrl+− or the canvas bar, from 6 % to 200 %. The bar's zoom menu and **Fit** (Shift+1) show the whole canvas; **Sections** jumps to a section. Labels and arrows keep their size at every zoom.
+
+Screens near the view at a readable size run live, at most 12 at a time; the others show a picture of their last render, kept in the app's cache (256 MiB, least recently used go first; never shared). A screen not rendered yet shows its box until it is. A step starts at its start element (`peerspec.from`), or at the screen's side marked "Start element not found" when nothing matches. A screen whose file is missing or not a design shows "File not found" or "Not a design", and another node type a placeholder. A canvas that does not parse opens in Source with the error and its line and column; Read then shows the problem with **Open as source**. Viewing a canvas writes nothing but the picture cache.
+
+Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs canvas-view`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design_protocol design::pictures`.
+
 ## Shared specifications
 
 In a specification shared with you, designs follow the discussion roles: a Commenter or Editor enters **Design mode**, selects and sends design requests to Chat or to an agent as on their own device; a Viewer sees **Design mode** disabled ("Viewers read discussions"). A guest makes no direct edits: Tweaks and the properties panel are disabled with "Not available for guests", and there is no Undo, Redo or Version history. Files outside the shared specification folder do not load on a guest and are listed as blocked "not shared".

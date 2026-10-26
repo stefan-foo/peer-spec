@@ -1819,7 +1819,7 @@ export type DesignMessage =
 	width: number | null,
 	height: number | null,
 	fonts_ready: boolean,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Rejected?: never; Scroll?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
 /**
  *  Policy refusals were added to the view's blocked list: how many the list now holds (at
  *  most 50) and how many were counted in all.
@@ -1827,7 +1827,7 @@ export type DesignMessage =
 ({ Blocked: {
 	listed: number,
 	count: number,
-} }) & { Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never } | 
+} }) & { Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
 /**  A forwarded key the interface may treat as pressed in the app; never a key that writes. */
 ({ Key: {
 	key: string,
@@ -1836,11 +1836,11 @@ export type DesignMessage =
 	alt: boolean,
 	control: boolean,
 	meta: boolean,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
 /**  A link click, resolved against the view. */
 ({ Link: {
 	link: DesignLink,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
 /**
  *  With Select, the place under the pointer (a start tag of the revision) and its box, or
  *  nothing under the pointer.
@@ -1848,19 +1848,19 @@ export type DesignMessage =
 ({ Hover: {
 	offset: number | null,
 	bounds: DesignBounds | null,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
 /**  With Select, a click on an element (REQ-179.1, .4, .5). */
 ({ Pick: {
 	pick: DesignPick,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Ready?: never; Rejected?: never; Scroll?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
 /**  With Select, a click on empty space: clear the selection unless `shift`. */
 ({ Clear: {
 	shift: boolean,
-} }) & { Blocked?: never; Boxes?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
 /**  The boxes of the places the host set, each offset a start tag of the revision. */
 ({ Boxes: {
 	places: PlaceBounds[],
-} }) & { Blocked?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never } | 
+} }) & { Blocked?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
 /**
  *  The document scrolled to `x`, `y` (CSS pixels); a rendered review scrolls the other side
  *  with it.
@@ -1868,17 +1868,21 @@ export type DesignMessage =
 ({ Scroll: {
 	x: number | null,
 	y: number | null,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; StepBoxes?: never } | 
+/**  Where the start elements of the steps the host set are, by step (REQ-232.1). */
+({ StepBoxes: {
+	steps: StepBounds[],
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never } | 
 /**  A well-formed message the host never acts on: a key that writes (D50). */
 ({ Dropped: {
 	name: string,
 	reason: string,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
 /**  The envelope breaks the protocol; `name` is the message name when known. */
 ({ Rejected: {
 	name: string | null,
 	reason: string,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Scroll?: never };
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Scroll?: never; StepBoxes?: never };
 
 /**
  *  A checked pick: the place (checked against the revision, with what the source says about it)
@@ -4920,6 +4924,21 @@ export type SandboxState =
 /**  This OS needs no setup the provider reports. */
 "NotApplicable";
 
+/**
+ *  What one canvas picture shows: the design `relative_path` of a specification at `revision`,
+ *  in the state `state` (the node's subpath without `#`), at the node's size, with or without
+ *  its scripts (an untrusted project renders without, D24).
+ */
+export type ScreenPictureKey = {
+	specification_id: string,
+	relative_path: string,
+	revision: string,
+	state: string | null,
+	width: number,
+	height: number,
+	scripts: boolean,
+};
+
 /**  What a screen's file is in the specification (REQ-231.3). */
 export type ScreenResolution = 
 /**  A design of the specification at `revision`, to register a live view with. */
@@ -5114,6 +5133,13 @@ export type SharedCopy = {
 	specification_id: string,
 	/**  The host as the joined specification names them. */
 	host_label: string,
+};
+
+/**  A kept canvas picture as the interface shows it: its URL on the asset origin and its pixel size. */
+export type ShownCanvasPicture = {
+	url: string,
+	width: number,
+	height: number,
 };
 
 /**  One place of a posted request with its current attachment. */
@@ -5462,6 +5488,17 @@ export type SteerWithMessage =
 	follow_up_id: string,
 	reason: string,
 } }) & { Steered?: never };
+
+/**  The box of the element one step starts from, as the frame measured it (`stepBoxes`). */
+export type StepBounds = {
+	/**  The step id the host set it with. */
+	step: string,
+	/**
+	 *  `None` when the selector matches no element: the step starts from the node's side
+	 *  ("start element not found").
+	 */
+	bounds: DesignBounds | null,
+};
 
 /**
  *  Finite storage groups; run working files, provider temporary files, unreferenced saved
