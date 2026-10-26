@@ -199,25 +199,6 @@ impl SourceElement {
             .iter()
             .find(|attribute| attribute.name == name)
     }
-    /// Whether the element holds only text in the file (REQ-180.1): it has an end tag, no child
-    /// elements, and is not a raw-text, escapable raw-text or `plaintext` element.
-    pub fn holds_only_text(&self) -> bool {
-        const NOT_TEXT: &[&str] = &[
-            "script",
-            "style",
-            "xmp",
-            "iframe",
-            "noembed",
-            "noframes",
-            "noscript",
-            "textarea",
-            "title",
-            "plaintext",
-        ];
-        matches!(self.end, ElementEnd::EndTag(_))
-            && self.children.is_empty()
-            && !NOT_TEXT.contains(&self.tag.as_str())
-    }
 }
 
 /// The probe `<script>` the served copy inserts; its URL is checked so the markup stays one
@@ -337,6 +318,34 @@ impl<'a> SourceMap<'a> {
         })
     }
 
+    /// Whether `element` holds only text in the file (REQ-180.1): it has an end tag, no child
+    /// elements, is not a raw-text, escapable raw-text or `plaintext` element, and its content
+    /// holds no other markup: no comment, doctype, CDATA or bogus comment (`<!`), processing
+    /// instruction (`<?`) or stray end tag (`</`), which replacing the text would delete.
+    pub fn holds_only_text(&self, element: &SourceElement) -> bool {
+        const NOT_TEXT: &[&str] = &[
+            "script",
+            "style",
+            "xmp",
+            "iframe",
+            "noembed",
+            "noframes",
+            "noscript",
+            "textarea",
+            "title",
+            "plaintext",
+        ];
+        let ElementEnd::EndTag(end_tag) = &element.end else {
+            return false;
+        };
+        let content = &self.source.as_bytes()[element.start_tag.end..end_tag.start];
+        element.children.is_empty()
+            && !NOT_TEXT.contains(&element.tag.as_str())
+            && !content
+                .windows(2)
+                .any(|pair| pair[0] == b'<' && matches!(pair[1], b'!' | b'?' | b'/'))
+    }
+
     /// The tags of the custom elements the source uses: HTML elements whose name holds a hyphen,
     /// sorted and once each (design §23: a screen uses a component when it writes its tag).
     pub fn custom_element_tags(&self) -> std::collections::BTreeSet<&str> {
@@ -406,40 +415,36 @@ impl<'a> SourceMap<'a> {
         let mut served = String::with_capacity(
             self.source.len() + self.elements.len() * per_element + insertion.len(),
         );
-        let inside_omitted = |at: usize| {
-            omitted
-                .iter()
-                .any(|range| range.start < at && at < range.end)
+        let mut copy = OmittingCopy {
+            source: self.source,
+            omitted,
+            next: 0,
         };
-        // Appends the source from `from` to `to` without the omitted bytes.
-        let copy = |served: &mut String, from: usize, to: usize| {
-            let mut at = from;
-            for range in omitted {
-                if range.end <= at || range.start >= to {
-                    continue;
-                }
-                if range.start > at {
-                    served.push_str(&self.source[at..range.start]);
-                }
-                at = at.max(range.end);
-            }
-            if at < to {
-                served.push_str(&self.source[at..to]);
-            }
-        };
+        // Name ends grow in source order, so one cursor answers every "inside an omitted
+        // range?" question.
+        let mut next_omitted = 0;
         let mut copied = 0;
         let mut inserted = false;
         for element in &self.elements {
             if !inserted && self.probe_at <= element.name_end {
-                copy(&mut served, copied, self.probe_at);
+                copy.append(&mut served, copied, self.probe_at);
                 served.push_str(&insertion);
                 copied = self.probe_at;
                 inserted = true;
             }
-            if inside_omitted(element.name_end) {
+            while omitted
+                .get(next_omitted)
+                .is_some_and(|range| range.end <= element.name_end)
+            {
+                next_omitted += 1;
+            }
+            if omitted
+                .get(next_omitted)
+                .is_some_and(|range| range.start < element.name_end)
+            {
                 continue;
             }
-            copy(&mut served, copied, element.name_end);
+            copy.append(&mut served, copied, element.name_end);
             served.push(' ');
             served.push_str(SERVED_OFFSET_ATTRIBUTE);
             served.push_str("=\"");
@@ -448,11 +453,11 @@ impl<'a> SourceMap<'a> {
             copied = element.name_end;
         }
         if !inserted {
-            copy(&mut served, copied, self.probe_at);
+            copy.append(&mut served, copied, self.probe_at);
             served.push_str(&insertion);
             copied = self.probe_at;
         }
-        copy(&mut served, copied, self.source.len());
+        copy.append(&mut served, copied, self.source.len());
         served
     }
 
@@ -492,36 +497,88 @@ impl<'a> SourceMap<'a> {
     /// none of its children meets it (the innermost element holding an edit, or a start tag whose
     /// attributes changed). Start-tag offsets in source order, at most
     /// [`MAXIMUM_CHANGED_ELEMENTS`].
-    fn touched_elements(&self, regions: &[Range<usize>]) -> Vec<u32> {
+    ///
+    /// The regions are disjoint; sorted, they are searched by binary search, so each element
+    /// visits only the regions it meets, and each child test is a binary search among its
+    /// children, whose ranges are disjoint and in source order too.
+    fn touched_elements(&self, mut regions: Vec<Range<usize>>) -> Vec<u32> {
+        regions.sort_unstable_by_key(|region| region.start);
         let meets = |range: &Range<usize>, region: &Range<usize>| {
             range.start < region.end && region.start < range.end
         };
         let inside = |range: &Range<usize>, region: &Range<usize>| {
             region.start <= range.start && range.end <= region.end
         };
+        let child_meets = |element: &SourceElement, region: &Range<usize>| {
+            let children = &element.children;
+            let first = children
+                .partition_point(|child| self.elements[child.0].full_range().end <= region.start);
+            children
+                .get(first)
+                .is_some_and(|child| meets(&self.elements[child.0].full_range(), region))
+        };
         self.elements
             .iter()
             .filter(|element| {
                 let range = element.full_range();
-                regions.iter().any(|region| {
-                    if inside(&range, region) {
-                        !element
-                            .parent
-                            .and_then(|parent| self.element(parent))
-                            .is_some_and(|parent| inside(&parent.full_range(), region))
-                    } else {
-                        meets(&range, region)
-                            && !element.children.iter().any(|child| {
-                                self.element(*child)
-                                    .is_some_and(|child| meets(&child.full_range(), region))
-                            })
-                    }
-                })
+                let first = regions.partition_point(|region| region.end <= range.start);
+                regions[first..]
+                    .iter()
+                    .take_while(|region| region.start < range.end)
+                    .any(|region| {
+                        if inside(&range, region) {
+                            !element
+                                .parent
+                                .and_then(|parent| self.element(parent))
+                                .is_some_and(|parent| inside(&parent.full_range(), region))
+                        } else {
+                            !child_meets(element, region)
+                        }
+                    })
             })
             .take(MAXIMUM_CHANGED_ELEMENTS)
             // The source is at most the text limit, so every offset fits.
             .map(|element| u32::try_from(element.offset()).unwrap_or(u32::MAX))
             .collect()
+    }
+}
+
+/// Appends a source to a served copy without the bytes of omitted ranges, keeping a cursor into
+/// the sorted, disjoint `omitted` ranges: callers append in source order, so the whole copy
+/// passes each range once.
+struct OmittingCopy<'s, 'o> {
+    source: &'s str,
+    omitted: &'o [Range<usize>],
+    /// The first omitted range that may still reach past the bytes appended so far.
+    next: usize,
+}
+
+impl OmittingCopy<'_, '_> {
+    /// Appends the source from `from` to `to` without the omitted bytes; `from` is never before
+    /// the previous call's `to`.
+    fn append(&mut self, served: &mut String, from: usize, to: usize) {
+        let mut at = from;
+        while let Some(range) = self.omitted.get(self.next) {
+            if range.end <= at {
+                self.next += 1;
+                continue;
+            }
+            if range.start >= to {
+                break;
+            }
+            if range.start > at {
+                served.push_str(&self.source[at..range.start]);
+            }
+            at = range.end;
+            if range.end > to {
+                // The range reaches past `to`: the next call starts inside it.
+                break;
+            }
+            self.next += 1;
+        }
+        if at < to {
+            served.push_str(&self.source[at..to]);
+        }
     }
 }
 
@@ -556,8 +613,10 @@ pub fn changed_elements(before: &SourceMap<'_>, after: &SourceMap<'_>) -> Change
         after.source,
         Instant::now() + CHANGED_ELEMENTS_BUDGET,
     );
-    let before_lines = line_starts(before.source);
-    let after_lines = line_starts(after.source);
+    // Offsets come from the comparison's own lines, so each line ending it splits at (`\n`,
+    // `\r\n` or a lone `\r`) ends a line here too.
+    let before_lines = line_starts(comparison.iter_old_slices());
+    let after_lines = line_starts(comparison.iter_new_slices());
     let mut removed = Vec::new();
     let mut added = Vec::new();
     for operation in comparison.ops() {
@@ -573,22 +632,22 @@ pub fn changed_elements(before: &SourceMap<'_>, after: &SourceMap<'_>) -> Change
         }
     }
     ChangedElements {
-        before: before.touched_elements(&removed),
-        after: after.touched_elements(&added),
+        before: before.touched_elements(removed),
+        after: after.touched_elements(added),
     }
 }
 
-/// The byte offset where each line of `text` starts, as the line comparison splits it (after
-/// every `\n`), followed by the text's length, so line range `a..b` is bytes
-/// `starts[a]..starts[b]`.
-fn line_starts(text: &str) -> Vec<usize> {
-    let mut starts = vec![0];
-    starts.extend(
-        text.match_indices('\n')
-            .map(|(index, _)| index + 1)
-            .filter(|start| *start < text.len()),
-    );
-    starts.push(text.len());
+/// The byte offset where each of `lines` starts, followed by their total length, so line range
+/// `a..b` is bytes `starts[a]..starts[b]`. `lines` are the comparison's slices of one text,
+/// which together make up the whole text.
+fn line_starts<'t>(lines: impl Iterator<Item = &'t str>) -> Vec<usize> {
+    let mut starts = Vec::with_capacity(lines.size_hint().0 + 1);
+    let mut at = 0;
+    starts.push(at);
+    for line in lines {
+        at += line.len();
+        starts.push(at);
+    }
     starts
 }
 
@@ -752,7 +811,7 @@ impl<'a> Tokenizer<'a> {
         self.only_html_so_far &= name == "html";
         let parent = self.open.last().map(|open| open.id);
         let opens = end == ElementEnd::Unclosed;
-        let children_namespace = children_namespace(namespace, &name);
+        let children_namespace = children_namespace(self.source, namespace, &name, &tag.attributes);
         let content = if opens && namespace == Namespace::Html {
             content_model(&name)
         } else {
@@ -1102,14 +1161,38 @@ fn element_namespace(context: Namespace, tag: &str, attributes: &[SourceAttribut
     }
 }
 
-/// The namespace children of an element start in: HTML inside SVG and MathML integration points.
-fn children_namespace(namespace: Namespace, tag: &str) -> Namespace {
+/// The namespace children of an element start in: HTML inside SVG and MathML integration points,
+/// MathML `annotation-xml` with an HTML `encoding` among them.
+fn children_namespace(
+    source: &str,
+    namespace: Namespace,
+    tag: &str,
+    attributes: &[SourceAttribute],
+) -> Namespace {
     match namespace {
         Namespace::Html => Namespace::Html,
         Namespace::Svg if matches!(tag, "foreignobject" | "desc" | "title") => Namespace::Html,
         Namespace::MathMl if matches!(tag, "mi" | "mo" | "mn" | "ms" | "mtext") => Namespace::Html,
+        Namespace::MathMl if tag == "annotation-xml" && has_html_encoding(source, attributes) => {
+            Namespace::Html
+        }
         foreign => foreign,
     }
+}
+
+/// Whether the first `encoding` attribute names HTML (`text/html` or `application/xhtml+xml`,
+/// ASCII case-insensitive), which makes `annotation-xml` an HTML integration point. Attribute
+/// values here are raw source; an encoding written with character references is not decoded.
+fn has_html_encoding(source: &str, attributes: &[SourceAttribute]) -> bool {
+    attributes
+        .iter()
+        .find(|attribute| attribute.name == "encoding")
+        .and_then(|attribute| attribute.value.as_ref())
+        .is_some_and(|value| {
+            let encoding = &source[value.range.clone()];
+            encoding.eq_ignore_ascii_case("text/html")
+                || encoding.eq_ignore_ascii_case("application/xhtml+xml")
+        })
 }
 
 fn content_model(tag: &str) -> Content {
