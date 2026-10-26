@@ -40,7 +40,7 @@ use super::requests::{
 use crate::agent::{AgentChoice, AgentRunStatus, WorkbenchHandle, WorkerPhase};
 use crate::execution::recover_lock;
 use crate::spec_path::SpecPath;
-use crate::{ChangeKind, DocumentKind, Workbench, WorkbenchError, files};
+use crate::{ChangeKind, Workbench, WorkbenchError, files};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 use std::path::Path;
@@ -69,6 +69,8 @@ pub const CLOSED: &str = "Peer Spec closed before it could look";
 const SKIPPED: &str = "Couldn't look at the result: ";
 /// Most characters of a reason the host gives.
 const MAXIMUM_REASON_CHARS: usize = 256;
+/// The reason a failed capture records when the host gave none.
+const CAPTURE_FAILED: &str = "The capture failed";
 
 /// One rendering a check asks for: a screen of the request (relative to its specification's
 /// folder) in the agent's copy, and for a variation result one of its alternatives.
@@ -449,15 +451,7 @@ impl Workbench {
         let (_, entries) = crate::review::proposal_record(&*self.core.reads()?, &proposal.proposal_id)?;
         let mut screens = Vec::new();
         for entry in entries {
-            let Some(digest) = &entry.after_digest else {
-                continue;
-            };
-            if !matches!(files::kind(&entry.relative_path), DocumentKind::Design) {
-                continue;
-            }
-            let bytes = crate::review::read_object(self.core.directory(), digest)?;
-            let (text, _) = super::views::design_text(bytes)?;
-            if super::variations::holds_variations(&text) {
+            if super::variations::variation_text(&self.core, &entry)?.is_some() {
                 screens.push(entry.relative_path);
             }
         }
@@ -775,9 +769,22 @@ fn valid_reason(reason: &str) -> Result<&str, WorkbenchError> {
     Ok(reason)
 }
 
+/// What a failed capture of a check records: the host's reason trimmed and cut to
+/// [`MAXIMUM_REASON_CHARS`] characters, or [`CAPTURE_FAILED`] for a blank one. A failure's wording
+/// never refuses the answer, so a check whose captures failed is answered at once instead of
+/// staying pending until its timeout.
+fn failure_reason(reason: &str) -> String {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return CAPTURE_FAILED.to_owned();
+    }
+    let cut: String = reason.chars().take(MAXIMUM_REASON_CHARS).collect();
+    cut.trim_end().to_owned()
+}
+
 /// Checks the host's `pictures` against the screens of `check`: exactly one per screen, each a
-/// valid image or a failure with its reason, ordered as the screens. All failed is a skip with
-/// the first reason.
+/// valid image or a failure ([`failure_reason`]), ordered as the screens. All failed is a skip
+/// with the first reason.
 fn prepare_answer(
     check: &LookAgainCheck,
     pictures: Vec<CapturedPicture>,
@@ -816,21 +823,26 @@ fn prepare_answer(
         let picture = picture.ok_or_else(|| {
             WorkbenchError::InvalidInput("A look-again screen has no picture.".into())
         })?;
-        match &picture.result {
-            CaptureResult::Captured(_) => captured = true,
-            CaptureResult::Failed(reason) => {
-                first_failure.get_or_insert_with(|| reason.trim().to_owned());
+        let result = match picture.result {
+            CaptureResult::Captured(bytes) => {
+                captured = true;
+                CaptureResult::Captured(bytes)
             }
-        }
+            CaptureResult::Failed(reason) => {
+                let reason = failure_reason(&reason);
+                first_failure.get_or_insert_with(|| reason.clone());
+                CaptureResult::Failed(reason)
+            }
+        };
         prepared.push(PreparedPicture::check(
             index + 1,
             screen.screen_path.clone(),
             screen.variant,
-            picture.result,
+            result,
         )?);
     }
     Ok(match (captured, first_failure) {
-        (false, Some(reason)) => Answer::Skip(valid_reason(&reason)?.to_owned()),
+        (false, Some(reason)) => Answer::Skip(reason),
         _ => Answer::Pictures(prepared),
     })
 }

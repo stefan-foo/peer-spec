@@ -724,6 +724,33 @@ fn skips_post_the_reason_and_release_the_follow_ups() {
         "Couldn't look at the result: The frame did not load"
     );
 
+    // A blank or over-long failure answers the check too, with a default or cut reason.
+    let (_, run) = fixture.pending_check();
+    let failed = |reason: String| {
+        vec![CapturedPicture {
+            screen_path: DESIGN.into(),
+            variant: None,
+            result: CaptureResult::Failed(reason),
+        }]
+    };
+    fixture
+        .app
+        .attach_look_again_pictures(&run.run_id, failed("  ".into()))
+        .unwrap();
+    assert_eq!(
+        fixture.check_row(&run.run_id).1.as_deref(),
+        Some("The capture failed")
+    );
+    let (_, run) = fixture.pending_check();
+    fixture
+        .app
+        .attach_look_again_pictures(&run.run_id, failed("é".repeat(300)))
+        .unwrap();
+    assert_eq!(
+        fixture.check_row(&run.run_id).1.as_deref(),
+        Some("é".repeat(256).as_str())
+    );
+
     let (conversation_id, run) = fixture.pending_check();
     assert!(matches!(
         fixture.app.skip_look_again(&run.run_id, "  "),

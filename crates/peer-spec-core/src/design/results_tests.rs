@@ -516,6 +516,38 @@ fn try_again_rejects_the_result_and_starts_one_turn_on_the_same_request() {
     assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Ready));
 }
 
+/// A Try again whose turn the admission refuses (here: the project is no longer trusted) leaves
+/// the result shown: the rejection is rolled back with the refused admission.
+#[test]
+fn a_refused_try_again_keeps_the_result() {
+    let fixture = Fixture::new();
+    let (conversation_id, message_id, _) = fixture.requested_turn(false, edit(&[]));
+    let result = fixture.results(DESIGN).results.remove(0);
+    let project_id = crate::specification(&fixture.app.core.catalog(), &fixture.specification_id)
+        .unwrap()
+        .project_id
+        .unwrap();
+    fixture
+        .app
+        .set_project_trust(&project_id, ProjectTrust::Untrusted)
+        .unwrap();
+
+    let refused = fixture.app.retry_design_request(&message_id);
+    assert!(refused.is_err(), "{refused:?}");
+
+    assert_eq!(
+        fixture
+            .app
+            .read_proposal(&result.summary.proposal_id)
+            .unwrap()
+            .summary
+            .status,
+        ProposalStatus::Pending
+    );
+    assert_eq!(fixture.app.list_agent_runs(&conversation_id).unwrap().len(), 1);
+    assert_eq!(fixture.results(DESIGN).results.len(), 1);
+}
+
 #[test]
 fn try_again_is_refused_while_a_turn_runs_or_a_check_is_pending() {
     let fixture = Fixture::new();
@@ -797,7 +829,7 @@ fn a_canvas_lists_results_that_change_its_screens_or_the_canvas_with_its_after_s
     let revision_of = |id: &str| match &layout.nodes.iter().find(|node| node.id == id).unwrap().kind
     {
         crate::CanvasNodeKind::Screen {
-            resolution: crate::ScreenResolution::Design { revision },
+            resolution: crate::ScreenResolution::Design { revision, .. },
             ..
         } => revision.clone(),
         kind => panic!("{id} is not a design screen: {kind:?}"),

@@ -348,8 +348,8 @@ impl Workbench {
     /// again; no file changes and the lifecycle generation is unchanged.
     ///
     /// Errors: `InvalidInput` for a specification of another project, a guest's replica or one
-    /// without designs; `Unavailable` when the project is no longer opened or the specification
-    /// is not available; `Cancelled`.
+    /// without designs; `Unavailable` when the project is no longer opened, the specification
+    /// left the project meanwhile, or it is not available; `Cancelled`.
     pub fn set_design_system(
         &self,
         project_id: &str,
@@ -375,17 +375,33 @@ impl Workbench {
         }
         cancellation.check()?;
         let mut state = self.writer()?;
-        // The specification is checked again under the writer: it still belongs to the project.
-        let changed = state.store.connection.execute(
-            "UPDATE projects SET design_system=?1 WHERE id=?2 AND opened=1
-                 AND (?1 IS NULL OR EXISTS(SELECT 1 FROM specifications WHERE id=?1 AND project_id=?2))",
-            params![specification_id, project_id],
+        let opened: bool = state.store.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND opened=1)",
+            [project_id],
+            |row| row.get(0),
         )?;
-        if changed != 1 {
+        if !opened {
             return Err(WorkbenchError::Unavailable(
                 "The project is no longer opened.".into(),
             ));
         }
+        // The specification is checked again under the writer: it still belongs to the project.
+        if let Some(specification_id) = specification_id {
+            let belongs: bool = state.store.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM specifications WHERE id=?1 AND project_id=?2)",
+                params![specification_id, project_id],
+                |row| row.get(0),
+            )?;
+            if !belongs {
+                return Err(WorkbenchError::Unavailable(
+                    "The specification is no longer in this project.".into(),
+                ));
+            }
+        }
+        state.store.connection.execute(
+            "UPDATE projects SET design_system=?1 WHERE id=?2",
+            params![specification_id, project_id],
+        )?;
         state.publish_catalog()?;
         Ok((*state.catalog()).clone())
     }
