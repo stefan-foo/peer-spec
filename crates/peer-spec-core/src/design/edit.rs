@@ -266,6 +266,10 @@ fn element_of<'m>(
 }
 
 /// Replaces the text between `element`'s tags, keeping the whitespace around it.
+///
+/// `text` is the element's new text as the reader sees it, so the whole text is written anew:
+/// character references of the old source other than the ones [`escaped_text`] writes (`&amp;`,
+/// `&lt;`, `&gt;`, `&nbsp;`) become the literal characters they stood for.
 fn text_edit(
     map: &SourceMap<'_>,
     element: &SourceElement,
@@ -274,7 +278,7 @@ fn text_edit(
     let ElementEnd::EndTag(end_tag) = element.end() else {
         return Err(refused(OwnChangeRefusal::HoldsMoreThanText, element.tag()));
     };
-    if !element.holds_only_text() {
+    if !map.holds_only_text(element) {
         return Err(refused(OwnChangeRefusal::HoldsMoreThanText, element.tag()));
     }
     if text.contains('\0') {
