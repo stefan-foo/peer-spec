@@ -1,5 +1,12 @@
 import { formatBytes } from "../../components/formatBytes";
-import type { AgentModel, Attachment, Message, MessageSync, PersonRef, RunCorrection } from "../../generated/bindings";
+import type {
+  AgentModel,
+  Attachment,
+  Message,
+  MessageSync,
+  PersonRef,
+  RunCorrection,
+} from "../../generated/bindings";
 import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";

@@ -365,6 +365,7 @@ fn extension_notes_reach_a_context_once_per_text() {
                 true,
                 true,
                 &[],
+                crate::agent::InputSupport::Supported,
             )
             .unwrap();
         let context = capture

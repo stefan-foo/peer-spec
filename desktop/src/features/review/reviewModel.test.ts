@@ -1,9 +1,20 @@
 import { describe, expect, it } from "vitest";
 
 import { EntityCache } from "../../app/entityCache";
-import type { ModelChange, ProposalDetail, ProposalPresentation, ProposalStatus } from "../../generated/bindings";
+import type {
+  ModelChange,
+  ProposalDetail,
+  ProposalPresentation,
+  ProposalStatus,
+} from "../../generated/bindings";
 import { CommandError } from "../../ipc/host";
-import { acceptAllLabel, decisionRefusal, decisionRequest, modelChangesView, sourceNotes } from "./reviewModel";
+import {
+  acceptAllLabel,
+  decisionRefusal,
+  decisionRequest,
+  modelChangesView,
+  sourceNotes,
+} from "./reviewModel";
 import { noRevert } from "./reviewFixtures";
 import { DiscussionReview, type ReviewApi } from "./reviewStore";
 
@@ -266,10 +277,20 @@ describe("modelChangesView", () => {
     const view = modelChangesView([
       change({}),
       change({ group: "Rules", change: "Removed", id: "PriceOrder.unknown-sku", text: "a sku has no price" }),
-      change({ change: "Changed", id: "priced-once", text: "total is set once", before: "total never changes" }),
+      change({
+        change: "Changed",
+        id: "priced-once",
+        text: "total is set once",
+        before: "total never changes",
+      }),
     ]);
     expect(view?.summary).toBe("Invariants: 1 added, 1 changed · Rules: 1 removed");
-    expect(view?.groups.map(({ group, entries }) => [group, entries.map(({ label, before, text }) => [label, before, text])])).toEqual([
+    expect(
+      view?.groups.map(({ group, entries }) => [
+        group,
+        entries.map(({ label, before, text }) => [label, before, text]),
+      ]),
+    ).toEqual([
       [
         "Invariants",
         [
