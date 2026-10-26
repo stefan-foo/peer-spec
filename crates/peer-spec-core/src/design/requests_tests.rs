@@ -827,6 +827,72 @@ fn shown_places_are_relocated_to_the_current_design() {
 }
 
 #[test]
+fn an_area_follows_the_first_start_tag_and_keeps_its_region() {
+    let fixture = Fixture::new();
+    let region = Region {
+        x: 16.0,
+        y: 120.5,
+        width: 240.0,
+        height: 96.25,
+        viewport_width: 393,
+        viewport_height: 852,
+    };
+    let area = |words: &str| DesignPlaceInput {
+        target: DesignPlaceTarget::Area { region },
+        ..fixture.element("<button", words)
+    };
+    // A kept area relocates with the document's first start tag after an edit above it.
+    let saved = fixture.save(vec![area("roomier")], "");
+    let changed = SOURCE.replace(
+        "<!doctype html>\n<html>",
+        "<!doctype html>\n<!-- edited -->\n<html lang=\"en\">",
+    );
+    std::fs::write(fixture.design_file(), &changed).unwrap();
+    let revision = files::digest(changed.as_bytes());
+    let relocated = fixture
+        .app
+        .relocate_design_draft(
+            &saved.id,
+            saved.revision,
+            fixture.specification(),
+            DESIGN,
+            &revision,
+        )
+        .unwrap();
+    assert!(!relocated.places[0].not_found);
+    assert_eq!(relocated.places[0].source_revision, revision);
+    assert_eq!(relocated.places[0].target, DesignPlaceTarget::Area { region });
+
+    // A sent area's discussion stays attached to the new first start tag and keeps its region.
+    std::fs::write(fixture.design_file(), SOURCE).unwrap();
+    let current = area("");
+    let dialog = fixture.dialog(&current, "Give this part more room");
+    let saved = fixture.save(Vec::new(), "");
+    let receipt = fixture
+        .send(fixture.request(&saved, Some(&dialog), Some(current), DesignAction::Describe))
+        .unwrap();
+    std::fs::write(fixture.design_file(), &changed).unwrap();
+    let shown = fixture
+        .app
+        .design_request_places(&receipt.conversation_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(shown.places.len(), 1);
+    assert_eq!(shown.places[0].target, DesignPlaceTarget::Area { region });
+    assert_eq!(
+        shown.places[0].anchor.original.element().unwrap().region,
+        Some(region)
+    );
+    match &shown.places[0].anchor.current {
+        DiscussionAttachment::Located(AnchorResolution::Attached(attachment)) => assert_eq!(
+            attachment.range().start(),
+            changed.find("<html").unwrap() as u64
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn a_discussion_without_a_design_request_shows_no_places() {
     let fixture = Fixture::new();
     let readme = fixture

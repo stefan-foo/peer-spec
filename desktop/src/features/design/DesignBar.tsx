@@ -8,6 +8,9 @@ import { BlockedPopover, BlockedRequests, blockedLabel } from "./BlockedRequests
 import type { DesignSize } from "./designSizes";
 import { SizeControl } from "./SizeControl";
 
+/** The tools of the design bar that act on the design under the pointer (REQ-178.1). */
+export type BarTool = "select" | "area";
+
 /** The design bar folds its controls into a menu below this width, in CSS pixels. */
 const compactBarBelow = 470;
 
@@ -28,8 +31,8 @@ export interface BarEdits {
 }
 
 /**
- * The design bar (SPEC-024 REQ-178.1, D66): Select at its start (only who may start discussions
- * has it, REQ-178.5), then Tweaks, Undo and Redo, and, at its end, the size control, full screen and the blocked-requests
+ * The design bar (SPEC-024 REQ-178.1, D66): Select and Area at its start (only who may start
+ * discussions has them, REQ-178.5), then Tweaks, Undo and Redo, and, at its end, the size control, full screen and the blocked-requests
  * shield. A bar too narrow for every control folds the blocked requests and full screen into a
  * menu and drops a device's name, so nothing is clipped. In full screen the same controls float
  * over the design (`floating`) and never fold.
@@ -38,8 +41,8 @@ export function DesignBar({
   floating,
   canComment,
   toolsDisabled,
-  selecting,
-  onToggleSelect,
+  activeTool,
+  onToggleTool,
   size,
   scale,
   onSizeChange,
@@ -53,9 +56,10 @@ export function DesignBar({
   canComment: boolean;
   /** The tools are off while a kept version is shown (REQ-240.2). */
   toolsDisabled: boolean;
-  /** Select is the active tool. */
-  selecting: boolean;
-  onToggleSelect: () => void;
+  /** The tool that is on, or `null` for none (view only). */
+  activeTool: BarTool | null;
+  /** Turns `tool` on, or off when it is on. */
+  onToggleTool: (tool: BarTool) => void;
   size: DesignSize;
   scale: number;
   onSizeChange: (size: DesignSize) => void;
@@ -97,9 +101,24 @@ export function DesignBar({
           label="Select"
           shortcut="V"
           icon={<Icon name="select" size={14} />}
-          aria-pressed={selecting && !toolsDisabled}
+          aria-pressed={activeTool === "select" && !toolsDisabled}
           disabled={toolsDisabled}
-          onClick={onToggleSelect}
+          onClick={() => {
+            onToggleTool("select");
+          }}
+        />
+      )}
+      {canComment && (
+        <IconButton
+          size="small"
+          label="Area"
+          shortcut="R"
+          icon={<Icon name="area" size={14} />}
+          aria-pressed={activeTool === "area" && !toolsDisabled}
+          disabled={toolsDisabled}
+          onClick={() => {
+            onToggleTool("area");
+          }}
         />
       )}
       <span ref={tweaksAnchor} className="design-bar-anchor">

@@ -115,7 +115,7 @@ async function foldProbe(window) {
 }
 
 /**
- * The design bar (D66): the tools Select, Tweaks, Undo and Redo (T3.3) at its start; at its end the
+ * The design bar (D66): the tools Select, Area (T4.7), Tweaks, Undo and Redo (T3.3) at its start; at its end the
  * size control, then full screen, then the blocked-requests shield last.
  */
 async function assertBarOrder(window, where) {
@@ -133,15 +133,15 @@ async function assertBarOrder(window, where) {
   const barRight = await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_BAR)}).getBoundingClientRect().right`);
   const labels = order.map((entry) => entry.label);
   check(
-    order.length === 7 &&
-      JSON.stringify(labels.slice(0, 4)) === JSON.stringify(["Select", "Tweaks", "Undo", "Redo"]) &&
-      /×|Fit width/.test(order[4].text) &&
-      labels[5] === "Full screen" &&
-      /requests? blocked$/.test(labels[6]),
-    `${where}: the design bar holds ${JSON.stringify(labels)}; expected Select, Tweaks, Undo, Redo, size, Full screen, blocked requests.`,
+    order.length === 8 &&
+      JSON.stringify(labels.slice(0, 5)) === JSON.stringify(["Select", "Area", "Tweaks", "Undo", "Redo"]) &&
+      /×|Fit width/.test(order[5].text) &&
+      labels[6] === "Full screen" &&
+      /requests? blocked$/.test(labels[7]),
+    `${where}: the design bar holds ${JSON.stringify(labels)}; expected Select, Area, Tweaks, Undo, Redo, size, Full screen, blocked requests.`,
   );
   check(order.every((entry, index) => index === 0 || order[index - 1].left < entry.left), `${where}: the bar's controls are out of order.`);
-  check(barRight - order[6].right <= 20 && order[6].icon, `${where}: the shield is not at the end of the bar with its icon.`);
+  check(barRight - order[7].right <= 20 && order[7].icon, `${where}: the shield is not at the end of the bar with its icon.`);
 }
 
 /** The page has no horizontal scroll anywhere that matters. */

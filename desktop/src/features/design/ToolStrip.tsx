@@ -15,17 +15,17 @@ export interface ToolStripActions {
   /** Sends the request. */
   request: StripAction;
   anotherPlace: StripAction;
-  /** Opens the properties panel (REQ-180.2). */
-  style: StripAction;
-  /** Edits the element's text in place (REQ-180.1). */
-  text: StripAction;
+  /** Opens the properties panel (REQ-180.2); an element's action, absent for an area. */
+  style?: StripAction;
+  /** Edits the element's text in place (REQ-180.1); an element's action, absent for an area. */
+  text?: StripAction;
 }
 
 /**
  * The tool strip at the side of the selection dialog (SPEC-024 REQ-179.8, design §24): a vertical
  * toolbar of the actions the selection has. Today those are the request itself (Describe; the core
- * sends an empty request as Polish, D32), Another place, Style and Text; the other actions appear
- * with their increments. Arrow keys move between the actions.
+ * sends an empty request as Polish, D32), Another place and, for an element, Style and Text; the
+ * other actions appear with their increments. Arrow keys move between the actions.
  */
 export function ToolStrip({ request, anotherPlace, style, text }: ToolStripActions) {
   const strip = useRef<HTMLDivElement>(null);
@@ -62,8 +62,8 @@ export function ToolStrip({ request, anotherPlace, style, text }: ToolStripActio
     >
       {action(request, <Icon name="agent" size={14} />, "Describe")}
       {action(anotherPlace, <Icon name="add" size={14} />, "Another place")}
-      {action(style, <Icon name="tweaks" size={14} />, "Style")}
-      {action(text, <Icon name="rename" size={14} />, "Text")}
+      {style !== undefined && action(style, <Icon name="tweaks" size={14} />, "Style")}
+      {text !== undefined && action(text, <Icon name="rename" size={14} />, "Text")}
     </div>
   );
 }

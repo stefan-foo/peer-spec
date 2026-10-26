@@ -315,6 +315,25 @@
   border: 1.5px dashed var(--color-accent);
 }
 
+/* An area (REQ-236) is drawn with a dashed edge, so it reads as a region and not an element. */
+.design-mark[data-area]:is([data-kind="selection"], [data-kind="kept"], [data-kind="drawing"]) {
+  border-style: dashed;
+}
+
+.design-mark[data-kind="drawing"] {
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  border: 1.5px dashed var(--color-accent);
+}
+
+/* The Area tool's layer takes the pointer above the frame (AreaLayer); the overlay's badges stay above it. */
+.design-area-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+}
+
 .design-badge {
   position: absolute;
   top: -8px;
