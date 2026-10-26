@@ -17,9 +17,11 @@ export type ScreenFrameReport = (
  * the picture of its last render when it has one, and over it, while it runs live, its design in a
  * frame of the node's size under the frame's rules (`sandbox="allow-scripts"`, or empty when the
  * project is not trusted), at the screen's state (the node's fragment). A screen with neither shows
- * its box only; its caption above names it and its size. The frame takes no pointer input, so
- * dragging over it moves the canvas, except while it is `picking`: it then holds Select, so an
- * element of it can be a new step's start element (REQ-234.1) or a request's place (REQ-232.5).
+ * its box only; its caption above names it and its size. A cover over the frame hands the pointer
+ * to the canvas, so dragging over it moves the canvas, except while it is `picking`: it then holds
+ * Select, so an element of it can be a new step's start element (REQ-234.1) or a request's place
+ * (REQ-232.5). Uncovering, not switching the frame's own pointer-events, lets the browser route the
+ * next press into the frame's process at once.
  */
 export function ScreenFrame({
   screen,
@@ -66,6 +68,7 @@ export function ScreenFrame({
         />
       )}
       {live && <LiveScreen screen={screen} trust={trust} onFrame={onFrame} onLoaded={onLoaded} />}
+      {live && !picking && <div className="canvas-screen-cover" />}
     </div>
   );
 }

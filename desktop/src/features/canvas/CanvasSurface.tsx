@@ -684,9 +684,11 @@ function CanvasView({
       }
       setMenu(target);
     };
-    // A label or a step under the pointer names what the menu is for.
+    // A label or a step under the pointer names what the menu is for (a screen's cover does not).
     const labelled =
-      event.target instanceof Element ? event.target.closest("[data-node-id], [data-step-id]") : null;
+      event.target instanceof Element
+        ? event.target.closest("[data-node-id]:not(.canvas-screen), [data-step-id]")
+        : null;
     const stepId =
       labelled instanceof HTMLElement || labelled instanceof SVGElement ? labelled.dataset.stepId : undefined;
     const nodeId = labelled instanceof HTMLElement ? labelled.dataset.nodeId : undefined;
