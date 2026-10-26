@@ -331,6 +331,8 @@ A request from the selection dialog or the tray goes to your agent as an ordinar
 
 **Design pictures** (see [Pictures](design.md#pictures)) follow the model's image input, per provider. Codex receives them as `localImage` items when the selected model lists `image` in its `inputModalities`. Claude Code receives base64 image blocks. ACP agents receive them when they advertise `promptCapabilities.image`. The OpenCode server receives them when the catalog model reports image input. When the model does not take images, the agent is not refused: it gets each picture's path in the design request and opens the file with its own tools. Your own image attachments keep the refusal on models without image input. Pictures go with the turn that sends them and are not repeated on later turns.
 
+After a turn that changed a requested screen, Peer Spec may look at the result and give the agent one more turn with the pictures (see [Look again](design.md#look-again)). That turn acts on the Peer Spec message, receives its pictures like a request's, and revises the same proposal; it never triggers another look.
+
 Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests agent::capture`; `node scripts/e2e/run.mjs design-request design-create`.
 
 ## Structured context

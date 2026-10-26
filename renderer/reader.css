@@ -96,6 +96,9 @@ body {
 .discussion-message header > .discussion-message-meta ~ .discussion-addressed { margin-left: 0; }
 .discussion-message.is-agent header { flex-wrap: wrap; margin-bottom: 2px; }
 .discussion-message.is-agent header strong { font-size: 13px; }
+/* SPEC-024 REQ-185.6: Peer Spec's own messages (the look-again pass) read quieter than an agent's answer. */
+.discussion-message.is-app header strong { font-weight: 500; color: color-mix(in srgb, CanvasText 62%, Canvas); }
+.discussion-message.is-app .discussion-message-body { color: color-mix(in srgb, CanvasText 78%, Canvas); }
 .discussion-message.is-person header strong { color: var(--person, CanvasText); }
 /* The author stays in the document for screen readers where the layout shows no name: your own bubbles and
    the continuation of a run. The name line still shows there when it holds the label of a message to an agent. */

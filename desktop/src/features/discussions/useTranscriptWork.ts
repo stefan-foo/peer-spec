@@ -63,7 +63,7 @@ export function useTranscriptWork(
       const batch = await conversationWorkSteps(id);
       const byRun = new Map(batch.map((run) => [run.run_id, run]));
       const entries = (messages ?? [])
-        .filter((message) => message.author !== "LocalHuman")
+        .filter((message) => message.author !== "LocalHuman" && message.author !== "PeerSpec")
         .map((message) => {
           const run = message.person.is_self ? byRun.get(message.id) : undefined;
           return [message.id, workLineModel(run?.status ?? null, run?.steps ?? null, Date.now())] as const;

@@ -14,6 +14,15 @@ import type { ComposerSession } from "./composerSession";
 import { useComposerSnapshot } from "./ComposerSessions";
 import { selectedModel } from "./selectedModel";
 
+/** A design request's look-again switch (SPEC-024 REQ-185.5): `on` is `null` until it is known. */
+export interface LookAgainOption {
+  on: boolean | null;
+  onChange: (on: boolean) => void;
+}
+
+/** The look-again entry's text: what it does. */
+const lookAgainEntry = "Look again at the result";
+
 /**
  * The model and reasoning effort of this message as a text chip, and the menu behind it
  * (`conversations-review.md` §6.2, SPEC-015 prototype `.mmenu`). The menu lists, under a "Model"
@@ -28,9 +37,16 @@ import { selectedModel } from "./selectedModel";
  * choice of this message. The launch discovers the models (SPEC-014 D12); until a
  * discovery settled with models the menu offers to load them. Discovery never happens because a
  * composer rendered. The composer shows it only when the message goes to an agent. One model at one
- * level is plain text without a menu.
+ * level is plain text without a menu. A design request to your own agent adds its look-again
+ * switch at the end (`lookAgain`), which keeps the menu even for one model at one level.
  */
-export function ComposerOptions({ session }: { session: ComposerSession }): ReactElement {
+export function ComposerOptions({
+  session,
+  lookAgain,
+}: {
+  session: ComposerSession;
+  lookAgain?: LookAgainOption | undefined;
+}): ReactElement {
   const snapshot = useComposerSnapshot(session);
   const models = useAgentModels();
   const [open, setOpen] = useState(false);
@@ -177,11 +193,27 @@ export function ComposerOptions({ session }: { session: ComposerSession }): Reac
       },
     });
   }
+  // The look-again pass follows your own agent's edits only (D14).
+  const offersLookAgain = lookAgain !== undefined && snapshot.to.kind === "own_agent";
+  if (offersLookAgain) {
+    actions.push({
+      id: "look-again",
+      label: lookAgainEntry,
+      separated: true,
+      checked: lookAgain.on === true,
+      checkKind: "checkbox",
+      keepOpen: true,
+      disabled: lookAgain.on === null,
+      onSelect: () => {
+        lookAgain.onChange(lookAgain.on !== true);
+      },
+    });
+  }
   // A separator only divides two groups, so the first entry never has one.
   const [first, ...rest] = actions;
   const menu: MenuAction[] = first === undefined ? [] : [{ ...first, separated: false }, ...rest];
 
-  if (onlyModel && onlyEffort && !models.discovering) {
+  if (onlyModel && onlyEffort && !models.discovering && !offersLookAgain) {
     return (
       <span className="composer-options">
         <span

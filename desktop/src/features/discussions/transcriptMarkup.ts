@@ -229,6 +229,7 @@ const runGroupMinutes = 5;
 function continuesRun(message: Message, previous: Message | undefined): boolean {
   if (previous === undefined || previous.person.id !== message.person.id) return false;
   if ((previous.author === "LocalHuman") !== (message.author === "LocalHuman")) return false;
+  if ((previous.author === "PeerSpec") !== (message.author === "PeerSpec")) return false;
   const gap = Date.parse(message.recorded_at) - Date.parse(previous.recorded_at);
   return gap >= 0 && gap <= runGroupMinutes * 60_000;
 }
@@ -439,7 +440,10 @@ function messageMarkup(
   checkouts: ReadonlyMap<string, string> | undefined,
   modelNames: ReadonlyMap<string, string> | undefined,
 ): string {
-  const agent = message.author !== "LocalHuman";
+  // Peer Spec's own messages (the look-again pass, REQ-185.6) sit unboxed like an agent's answer, with
+  // a quiet name line and none of an agent's work, model or instructions.
+  const app = message.author === "PeerSpec";
+  const agent = message.author !== "LocalHuman" && !app;
   const own = message.person.is_self;
   const author = authorLabel(message.author, message.person);
   // Only an agent's message names a model; a person's and Peer Spec's own messages do not.
@@ -456,7 +460,7 @@ function messageMarkup(
   const sync = syncText(message.sync);
   // Participant layout preserves saved attribution even after sharing ends. Solo transcripts
   // keep their simpler bubbles without person colours, avatars or grouping.
-  const classes = ["discussion-message", agent ? "is-agent" : own ? "is-own" : "is-person"];
+  const classes = ["discussion-message", app ? "is-agent is-app" : agent ? "is-agent" : own ? "is-own" : "is-person"];
   if (agent && own) classes.push("is-own");
   if (message.attachments.length > 0) classes.push("has-attachments");
   if (message.attachments.length > 0 && message.body.trim() === "") classes.push("has-no-text");
@@ -465,7 +469,7 @@ function messageMarkup(
     classes.push(`person-${String(personColorOf(message.person, ownPin))}`);
     if (continuesRun(message, previous)) classes.push("is-continued");
     // An agent has no avatar: its name ("Agent", "Jana's agent") says whose it is.
-    if (!agent && !own)
+    if (!agent && !own && !app)
       avatar = `<span class="discussion-avatar" aria-hidden="true">${escapeText(initials(author))}</span>`;
   }
   const syncMarkup =
@@ -475,7 +479,7 @@ function messageMarkup(
   // Every person's message to an agent, named for the reader by the agent's owner, at the end of the name line.
   const addressed = message.addressed;
   const label =
-    agent || addressed === null
+    agent || app || addressed === null
       ? ""
       : `<span class="discussion-addressed">${escapeText(addressedLabel(addressed.agent_owner))}</span>`;
   // Whom an agent answer replies to, where there are other people to tell apart.
