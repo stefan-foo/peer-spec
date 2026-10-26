@@ -197,11 +197,20 @@ impl Workbench {
                 return Ok(existing.draft.clone());
             }
         }
-        let snapshot = self.source_snapshot_with_cancellation(
-            specification_id,
-            relative_path,
-            &Cancellation::new(),
-        )?;
+        let snapshot = match selected {
+            // A place may be on a shown result's after side (SPEC-024 REQ-229.3).
+            Selected::Design(_) => self.design_snapshot_at(
+                specification_id,
+                relative_path,
+                expected_revision,
+                &Cancellation::new(),
+            )?,
+            Selected::Source { .. } => self.source_snapshot_with_cancellation(
+                specification_id,
+                relative_path,
+                &Cancellation::new(),
+            )?,
+        };
         snapshot
             .require_revision(expected_revision)
             .map_err(crate::anchor_error)?;

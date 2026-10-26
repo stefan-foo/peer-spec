@@ -14,6 +14,9 @@ import { elementOffset } from "./designSelection";
 /** Why Style, Text and Tweaks are off while the design's scripts are (REQ-180.8, D24). */
 const scriptsOffReason = "Scripts are off until you trust this project";
 
+/** Why every direct edit, Undo, Redo and Restore is off while the screen shows an agent's result (D51). */
+export const resultShownReason = "Keep or discard the result first";
+
 /** The element a direct edit names (design §25): a stand-in carries its reason, and the core refuses it. */
 interface EditTarget extends PanelTarget {
   element: DesignEditElement;
@@ -34,7 +37,8 @@ function writtenFile(token: CustomProperty, design: string): string {
  * this design at the revision on screen), the panel's and Tweaks' previews and writes, Style and
  * Text of the tool strip, the text field's state, the design bar's Tweaks, Undo and Redo, and the
  * design keys Undo, Redo (Ctrl+Y too outside macOS), Delete and Backspace. Every control is off with
- * its reason for a guest (D60) and while the design's scripts are off (REQ-180.8).
+ * its reason for a guest (D60), while the screen shows an agent's result (D51) and while the design's
+ * scripts are off (REQ-180.8).
  */
 export function useDesignEditing({
   specificationId,
@@ -44,6 +48,7 @@ export function useDesignEditing({
   reloadView,
   designMode,
   viewing,
+  resultShown,
   scriptsOff,
   ownChanges,
   selection,
@@ -59,6 +64,8 @@ export function useDesignEditing({
   designMode: boolean;
   /** A kept version is shown, read only (REQ-240.2). */
   viewing: boolean;
+  /** The screen shows an agent's pending result (SPEC-024 D51). */
+  resultShown: boolean;
   scriptsOff: boolean;
   ownChanges: { available: boolean; unavailable: string | null };
   selection: DesignSelectionControls;
@@ -70,8 +77,9 @@ export function useDesignEditing({
   const edits = useDesignEdits({ specificationId, path, revision, frame, reloadView });
   const { apply, busy } = edits;
   const tokens = edits.tokens;
-  const unavailable = ownChanges.unavailable ?? (scriptsOff ? scriptsOffReason : null);
-  const editable = ownChanges.available && !scriptsOff && !viewing;
+  const unavailable =
+    ownChanges.unavailable ?? (resultShown ? resultShownReason : null) ?? (scriptsOff ? scriptsOffReason : null);
+  const editable = ownChanges.available && !scriptsOff && !viewing && !resultShown;
 
   // Direct edits act on elements; an area has none (REQ-179.8).
   const open = selection.selection;
@@ -186,7 +194,11 @@ export function useDesignEditing({
   const { undoStep, redoStep, undo, redo } = edits;
   const step = (stack: typeof undoStep, onClick: () => void) =>
     ownChanges.available
-      ? { disabled: busy || viewing || stack.entry === null || stack.unavailable !== null, unavailable: stack.unavailable, onClick }
+      ? {
+          disabled: busy || viewing || resultShown || stack.entry === null || stack.unavailable !== null,
+          unavailable: resultShown ? resultShownReason : stack.unavailable,
+          onClick,
+        }
       : null;
   const bar: BarEdits = {
     tweaks: {
@@ -204,7 +216,7 @@ export function useDesignEditing({
 
   /** The design keys of design §14 with the focus in the app and not in a field; whether one acted. */
   const onKey = (event: KeyboardEvent): boolean => {
-    if (!designMode || viewing || !ownChanges.available || event.altKey) return false;
+    if (!designMode || viewing || resultShown || !ownChanges.available || event.altKey) return false;
     const key = event.key.toLowerCase();
     const primary = currentPlatform === "macos" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     if (primary && key === "z") {

@@ -95,6 +95,8 @@ macro_rules! application_commands {
             design::apply_design_edit,
             design::design_custom_properties,
             design::design_review_views,
+            design::design_results,
+            design::retry_design_request,
             design::open_canvas,
             canvas::canvas_pictures,
             canvas::picture_screen,

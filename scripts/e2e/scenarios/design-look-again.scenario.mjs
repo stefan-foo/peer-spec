@@ -225,7 +225,8 @@ export async function run(app) {
   await app.restart();
   window = app.window;
   await openSelect(window);
-  await select(window, "#pay", "Button “Pay”");
+  // The newest pending result's bar (SPEC-024 T5.6) sits under #total, over the buttons.
+  await select(window, "#title", "Checkout");
   await setRecipient(window, DIALOG, "own_agent");
   await say(window, "Rounder");
   await window.clickByName("Another place", { role: "button" });

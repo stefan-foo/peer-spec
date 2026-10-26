@@ -8,6 +8,7 @@ import { viewingTime } from "./versionHistoryModel";
 export function VersionBar({
   recordedAt,
   working,
+  restoreUnavailable,
   onBack,
   onRestore,
 }: {
@@ -15,6 +16,8 @@ export function VersionBar({
   recordedAt: string | null;
   /** A restore is being written. */
   working: boolean;
+  /** Why Restore is off (an agent's result waits on this screen, D51), or `null`. */
+  restoreUnavailable: string | null;
   onBack: () => void;
   onRestore: () => void;
 }) {
@@ -26,7 +29,14 @@ export function VersionBar({
       <Button size="small" onClick={onBack}>
         Back to current
       </Button>
-      <Button size="small" variant="prominent" aria-disabled={working} onClick={working ? undefined : onRestore}>
+      <Button
+        size="small"
+        variant="prominent"
+        disabled={restoreUnavailable !== null}
+        title={restoreUnavailable ?? undefined}
+        aria-disabled={working}
+        onClick={working ? undefined : onRestore}
+      >
         Restore this version
       </Button>
     </div>

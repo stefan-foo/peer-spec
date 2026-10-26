@@ -804,6 +804,22 @@ impl Workbench {
         ))
     }
 
+    /// [`Self::prepare_app_turn`] for Try again on a design result (SPEC-024 D63): the turn acts on
+    /// its triggering request message again, its words as the request, although the discussion's
+    /// context already received that message.
+    pub(crate) fn prepare_retry_turn(
+        &self,
+        owner: &crate::conversations::DiscussionOwner,
+        choice: AgentChoice,
+    ) -> AppTurn {
+        AppTurn(TurnPreparation::prepare(
+            &self.core,
+            capture::AdmissionContext::prepare_for_owner(&self.core, owner)
+                .map(capture::AdmissionContext::repeating),
+            Some(choice),
+        ))
+    }
+
     /// The writer section an app turn is admitted in, with published run state recovered first,
     /// as every admission does.
     pub(crate) fn app_turn_writer(&self) -> Result<WriterSection<'_>, WorkbenchError> {

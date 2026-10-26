@@ -10,8 +10,8 @@
 //! Refusals (REQ-180.7), with nothing written: a design no longer at the revision on screen
 //! (`DocumentChanged`), an element that is a stand-in (`StandIn`), Text on an element holding
 //! more than text (`HoldsMoreThanText`), a token declared outside the specification and the
-//! design system (`TokenOutside`) and a guest (`NotForGuests`). `ResultShown` (D51) arrives with
-//! result views (SPEC-024 T5.6). Malformed input (an offset that is not a start tag, a value
+//! design system (`TokenOutside`), a guest (`NotForGuests`) and a design whose agent result is on
+//! screen (`ResultShown`, D51, checked by `own_changes`). Malformed input (an offset that is not a start tag, a value
 //! that could break out of its declaration, an undeclared token) is `InvalidInput`.
 //!
 //! Dependency direction: uses `source_map`, `custom_properties`, `anchors` (text excerpts for

@@ -28,7 +28,8 @@ function releaseView(viewId: string): void {
  * project's trust is known, registers a new view when the saved revision or the trust changes (a
  * view of the same design is replaced and its blocked list carries over; one of another design is
  * ended), ends it when the surface closes, and reads what it blocked. A `version` shows that kept
- * version of the design instead of the saved file (SPEC-024 REQ-240.2). `frameLoaded` is the frame's
+ * version of the design instead of the saved file (SPEC-024 REQ-240.2), and otherwise a `proposal`
+ * shows that agent result's version of it (its after side, REQ-229.1). `frameLoaded` is the frame's
  * `load` handler: a `load` after the design's own means the frame navigated away.
  */
 export function useDesignView({
@@ -39,6 +40,7 @@ export function useDesignView({
   trust,
   designMode,
   version,
+  proposal,
   onRegistered,
 }: {
   specificationId: string;
@@ -52,6 +54,8 @@ export function useDesignView({
   designMode: boolean;
   /** The kept version to show, or `null` for the saved design. */
   version: { entryId: number; side: HistorySide } | null;
+  /** The pending agent result to show, or `null` for the saved design. */
+  proposal: string | null;
   onRegistered: (view: DesignView) => void;
 }) {
   const [view, setView] = useState<DesignView | null>(null);
@@ -70,9 +74,11 @@ export function useDesignView({
         specification_id: specificationId,
         relative_path: path,
         source:
-          versionEntryId === undefined || versionSide === undefined
-            ? { Live: { expected_revision: revision } }
-            : { HistoryVersion: { entry_id: versionEntryId, side: versionSide } },
+          versionEntryId !== undefined && versionSide !== undefined
+            ? { HistoryVersion: { entry_id: versionEntryId, side: versionSide } }
+            : proposal !== null
+              ? { ProposalAfter: { proposal_id: proposal, variant: null } }
+              : { Live: { expected_revision: revision } },
         replaces,
       }).then(
         (registered) => {
@@ -91,7 +97,7 @@ export function useDesignView({
         },
       );
     },
-    [specificationId, path, revision, versionEntryId, versionSide, onRegistered],
+    [specificationId, path, revision, versionEntryId, versionSide, proposal, onRegistered],
   );
 
   useEffect(() => {
