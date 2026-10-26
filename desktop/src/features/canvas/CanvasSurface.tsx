@@ -2,6 +2,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -9,7 +10,14 @@ import {
   useState,
 } from "react";
 
-import { Button, InlineNotice, LoadingStatus, MenuPopup } from "../../components";
+import {
+  Button,
+  InlineNotice,
+  LoadingStatus,
+  type MenuAction,
+  type MenuItemAction,
+  MenuPopup,
+} from "../../components";
 import type {
   CanvasProblem,
   CanvasStep,
@@ -18,12 +26,18 @@ import type {
   SpecificationRow,
 } from "../../generated/bindings";
 import { postToDesignFrame } from "../../ipc/design";
+import { currentPlatform } from "../../theme/platform";
 import { useDesignMode } from "../design/DesignMode";
 import { TweaksPopover } from "../design/TweaksPopover";
 import { useProjectTrust } from "../design/useProjectTrust";
+import { VersionHistoryPanel } from "../design/VersionHistoryPanel";
+import { useDiscussionActions } from "../discussions/DiscussionsContext";
 import { useReaderControls } from "../reader/ReaderControls";
+import { ArrangeLayer } from "./ArrangeLayer";
+import { dragThreshold, inside, nodeAt } from "./canvasArrange";
 import { CanvasBar } from "./CanvasBar";
-import { type Box, boundsOf, liveScreens } from "./canvasGeometry";
+import { boundsOf, liveScreens } from "./canvasGeometry";
+import { CanvasLabelDialog } from "./CanvasLabelDialog";
 import {
   type CanvasModel,
   type CanvasSection,
@@ -31,13 +45,16 @@ import {
   liveCandidates,
   stepSelectors,
 } from "./canvasModel";
-import { CanvasOverlay, type StepStarts } from "./CanvasOverlay";
+import { CanvasOverlay, type OverlayArranging, type StepStarts } from "./CanvasOverlay";
+import { CanvasVersionBar } from "./CanvasVersionBar";
 import { playStart } from "./canvasPlay";
 import { galleryFile } from "./componentsSection";
 import { PlayOverlay } from "./PlayOverlay";
 import { ScreenFrame } from "./ScreenFrame";
 import { TokensFrame } from "./TokensFrame";
+import { useCanvasArrange } from "./useCanvasArrange";
 import { useCanvasDocument } from "./useCanvasDocument";
+import { useCanvasHistory } from "./useCanvasHistory";
 import { useCanvasPictures } from "./useCanvasPictures";
 import { useCanvasTweaks } from "./useCanvasTweaks";
 import { useCanvasView } from "./useCanvasView";
@@ -61,8 +78,8 @@ export function canvasProblemText(problem: CanvasProblem): string {
 }
 
 /**
- * A canvas in Read (SPEC-024 REQ-232.1–.3, design §20): view only. Sections and screens sit at
- * their positions in a stage moved and scaled by the canvas view (`useCanvasView`); screens near the
+ * A canvas in Read (SPEC-024 REQ-232–REQ-234, design §20, §22). Sections and screens sit at their
+ * positions in a stage moved and scaled by the canvas view (`useCanvasView`); screens near the
  * view at a readable size run live in their own registered views (at most 12), the others show the
  * picture of their last render (`useCanvasPictures`), and `CanvasOverlay` draws the labels and steps
  * at constant size. Each live screen gets the selectors of the steps leaving it and reports where
@@ -70,8 +87,10 @@ export function canvasProblemText(problem: CanvasProblem): string {
  * and the first time a revision is found invalid the reader switches to Source (REQ-231.4).
  * Play (REQ-233) covers the canvas with one screen at a time; while it shows, no screen of the
  * canvas runs live. When the screens link the project's design system, its Components section
- * follows the canvas's own nodes (REQ-235.2) and Tweaks edits its tokens (REQ-180.5), the only
- * write; otherwise nothing is written but the picture cache.
+ * follows the canvas's own nodes (REQ-235.2) and Tweaks edits its tokens (REQ-180.5). Arranging
+ * (REQ-234: moving and resizing by labels and handles, steps from a screen's round handle, Set
+ * start, renaming and removing) writes the canvas file as the person's own change, with Undo, Redo
+ * and Version history (REQ-239, REQ-240); none of it on a guest's device (D60).
  */
 export function CanvasSurface({
   specification,
@@ -132,6 +151,7 @@ export function CanvasSurface({
     <CanvasView
       specification={specification}
       path={path}
+      canvasRevision={layout === null ? null : (canvas?.revision ?? null)}
       model={model}
       problems={layout?.problems ?? noProblems}
       onOpenDocument={onOpenDocument}
@@ -139,27 +159,53 @@ export function CanvasSurface({
   );
 }
 
-/** Whether canvas point `point` lies in `box`. */
-function inside(point: { x: number; y: number }, box: Box): boolean {
+/** What a right click on the canvas opened its menu on. */
+type CanvasMenu = { x: number; y: number } & (
+  | { kind: "screen"; id: string }
+  | { kind: "component"; id: string; component: string }
+  | { kind: "section"; id: string }
+  | { kind: "step"; id: string }
+  | { kind: "canvas" }
+);
+
+/** The sheet that names a section or labels a step. */
+type LabelEdit = { kind: "section" | "step"; id: string; initial: string };
+
+/** Whether `event` is the platform's primary modifier with `key` (Ctrl on Windows and Linux, Cmd on macOS). */
+function primaryKey(event: KeyboardEvent, key: string): boolean {
+  const primary =
+    currentPlatform === "macos" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  return primary && !event.altKey && event.key.toLowerCase() === key;
+}
+
+/** Whether a key press comes from a text field, which keeps its own editing keys. */
+function inTextField(target: EventTarget): boolean {
   return (
-    point.x >= box.x && point.x <= box.x + box.width && point.y >= box.y && point.y <= box.y + box.height
+    target instanceof Element &&
+    target.closest(
+      "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']",
+    ) !== null
   );
 }
 
 /**
- * The canvas drawn: the canvas bar, the stage with the sections, screens and stand-ins, and the
- * overlay. Mounted only while the canvas can be shown (`model` is `null` while it is read), so its
- * stage and the listeners on it start afresh when an invalid canvas becomes valid.
+ * The canvas drawn: the canvas bar, the stage with the sections, screens and stand-ins, the
+ * overlay and the arranging layer, and the Version history panel. Mounted only while the canvas
+ * can be shown (`model` is `null` while it is read), so its stage and the listeners on it start
+ * afresh when an invalid canvas becomes valid.
  */
 function CanvasView({
   specification,
   path,
+  canvasRevision,
   model,
   problems,
   onOpenDocument,
 }: {
   specification: SpecificationRow;
   path: string;
+  /** The revision of the canvas `model` was read from, which arranging expects. */
+  canvasRevision: string | null;
   model: CanvasModel | null;
   problems: string[];
   onOpenDocument: (specificationId: string, path: string) => void;
@@ -184,8 +230,50 @@ function CanvasView({
     };
   }, [setZoomOverride, zoomStep, zoomTo]);
 
-  // Play: the screen it started on while it shows. The canvas keeps its transform underneath.
   const [playing, setPlaying] = useState<string | null>(null);
+  const candidates = useMemo(() => (model === null ? noScreens : liveCandidates(model)), [model]);
+  const live = useMemo(
+    () =>
+      model === null || room === null || settled === null || playing !== null
+        ? new Set<string>()
+        : liveScreens(candidates, settled, room),
+    [model, candidates, room, settled, playing],
+  );
+  const scripts = trust === "Trusted";
+  // A screen of the canvas's own specification that runs live with its scripts can hold Select
+  // while it is the selected screen, so an element of it can start a new step (REQ-234.1).
+  const pickable = useMemo(
+    () =>
+      new Set(
+        scripts && model !== null
+          ? model.screens.flatMap((screen) =>
+              screen.specificationId === specificationId && live.has(screen.id) ? [screen.id] : [],
+            )
+          : [],
+      ),
+    [scripts, model, live, specificationId],
+  );
+
+  // Own changes: the canvas's undo stack and Version history, and arranging (none for a guest, D60).
+  const { editComponent, ownChanges } = useDesignMode();
+  const history = useCanvasHistory({ specificationId, path, revision: canvasRevision });
+  const arrange = useCanvasArrange({
+    specificationId,
+    path,
+    revision: canvasRevision,
+    model,
+    transform,
+    stage,
+    available: ownChanges.available,
+    pickable,
+    record: history.record,
+  });
+  // The canvas as drawn: with the move or resize being dragged; the live screens follow `model`.
+  const shown = arrange.shown ?? model;
+  const { openDiscussion } = useDiscussionActions();
+  const versions = history.versions;
+
+  // Play: the screen it started on while it shows. The canvas keeps its transform underneath.
   const firstScreen = model === null ? null : playStart(model);
   const playUnavailable =
     model === null || !known
@@ -201,23 +289,10 @@ function CanvasView({
     },
     [playUnavailable],
   );
-  // The context menu of a screen (Play from here) or of a component's frame (Edit component).
-  const [screenMenu, setScreenMenu] = useState<{
-    id: string;
-    x: number;
-    y: number;
-    component: string | null;
-  } | null>(null);
-  const screenMenuAnchor = useRef<HTMLSpanElement>(null);
+  const [menu, setMenu] = useState<CanvasMenu | null>(null);
+  const menuAnchor = useRef<HTMLSpanElement>(null);
+  const [labelEdit, setLabelEdit] = useState<LabelEdit | null>(null);
 
-  const candidates = useMemo(() => (model === null ? noScreens : liveCandidates(model)), [model]);
-  const live = useMemo(
-    () =>
-      model === null || room === null || settled === null || playing !== null
-        ? new Set<string>()
-        : liveScreens(candidates, settled, room),
-    [model, candidates, room, settled, playing],
-  );
   const designSystem = model?.components?.designSystem ?? null;
   // A change of the design system's files changes how every screen linking them looks: they run again.
   const systemRevision =
@@ -227,14 +302,12 @@ function CanvasView({
 
   // The live screens' frames and views, which the messages and the pictures read.
   const frames = useRef<LiveFrames>(new Map());
-  const onFrame = useCallback((id: string, frame: HTMLIFrameElement | null, shown: DesignView | null) => {
-    if (frame === null || shown === null) frames.current.delete(id);
-    else frames.current.set(id, { frame, view: shown });
+  const onFrame = useCallback((id: string, frame: HTMLIFrameElement | null, shownView: DesignView | null) => {
+    if (frame === null || shownView === null) frames.current.delete(id);
+    else frames.current.set(id, { frame, view: shownView });
   }, []);
-  const scripts = trust === "Trusted";
-  const tweaks = useCanvasTweaks({ designSystem, frames, scripts: trust === "Trusted" });
+  const tweaks = useCanvasTweaks({ designSystem, frames, scripts, onWritten: history.record });
   const tweaksAnchor = useRef<HTMLSpanElement>(null);
-  const { editComponent } = useDesignMode();
   const pictures = useCanvasPictures({
     screens: candidates,
     scripts,
@@ -242,9 +315,29 @@ function CanvasView({
     stage,
     frames,
     settled,
-    dragging: view.dragging,
+    // Picturing hides the labels and handles for a moment: not while something is selected or moved.
+    dragging:
+      view.dragging ||
+      arrange.shown !== model ||
+      arrange.selectedNodes.size > 0 ||
+      arrange.selectedStep !== null,
   });
   const { markRendered } = pictures;
+
+  // The selected screen holds Select (when it can); the canvas's other screens stay view only.
+  const pickingScreen = arrange.pickingScreen;
+  const postTool = useCallback((id: string, tool: "select" | "none") => {
+    const frame = frames.current.get(id)?.frame.contentWindow;
+    if (frame !== null && frame !== undefined)
+      postToDesignFrame(frame, { name: "setTool", payload: { tool } });
+  }, []);
+  useEffect(() => {
+    if (pickingScreen === null) return;
+    postTool(pickingScreen, "select");
+    return () => {
+      postTool(pickingScreen, "none");
+    };
+  }, [pickingScreen, postTool]);
 
   // Where each screen's step start elements are, by the revision the screen reported them for; a
   // screen that stops running live keeps its last report.
@@ -252,29 +345,53 @@ function CanvasView({
     ReadonlyMap<string, { revision: string; steps: ReadonlyMap<string, DesignBounds | null> }>
   >(new Map());
   const steps = model?.steps ?? noSteps;
-  const messages = useScreenMessages(frames, {
-    ready: (id, shown, fontsReady) => {
-      const frame = frames.current.get(id)?.frame.contentWindow;
-      if (frame !== null && frame !== undefined) {
-        postToDesignFrame(frame, { name: "setSteps", payload: { steps: stepSelectors(steps, id) } });
-      }
-      if (fontsReady) markRendered(id, shown.view_id);
+  // Steps added, removed or changed by arranging reach the screens that already run live (a screen
+  // that starts running gets them when it is ready).
+  useEffect(() => {
+    for (const [id, { frame }] of frames.current) {
+      const target = frame.contentWindow;
+      if (target !== null)
+        postToDesignFrame(target, { name: "setSteps", payload: { steps: stepSelectors(steps, id) } });
+    }
+  }, [steps]);
+  const messages = useScreenMessages(
+    frames,
+    {
+      ready: (id, readyView, fontsReady) => {
+        const frame = frames.current.get(id)?.frame.contentWindow;
+        if (frame !== null && frame !== undefined) {
+          postToDesignFrame(frame, { name: "setSteps", payload: { steps: stepSelectors(steps, id) } });
+          if (id === pickingScreen)
+            postToDesignFrame(frame, { name: "setTool", payload: { tool: "select" } });
+        }
+        if (fontsReady) markRendered(id, readyView.view_id);
+      },
+      stepBoxes: (id, boxesView, message) => {
+        setReports((current) =>
+          new Map(current).set(id, {
+            revision: boxesView.revision,
+            steps: new Map(message.steps.map(({ step, bounds }) => [step, bounds])),
+          }),
+        );
+      },
+      hover: (id, _view, bounds) => {
+        if (id === pickingScreen) arrange.hovered(id, bounds);
+      },
+      pick: (id, pickView, pick) => {
+        if (id === pickingScreen) arrange.picked(id, pickView.revision, pick);
+      },
+      clear: (id) => {
+        arrange.pickCleared(id);
+      },
     },
-    stepBoxes: (id, shown, message) => {
-      setReports((current) =>
-        new Map(current).set(id, {
-          revision: shown.revision,
-          steps: new Map(message.steps.map(({ step, bounds }) => [step, bounds])),
-        }),
-      );
-    },
-  });
+    pickingScreen !== null,
+  );
   const onLoaded = useCallback(
     (id: string) => {
-      const shown = frames.current.get(id)?.view;
-      if (shown === undefined || shown.scripts) return;
+      const loaded = frames.current.get(id)?.view;
+      if (loaded === undefined || loaded.scripts) return;
       window.setTimeout(() => {
-        if (frames.current.get(id)?.view.view_id === shown.view_id) markRendered(id, shown.view_id);
+        if (frames.current.get(id)?.view.view_id === loaded.view_id) markRendered(id, loaded.view_id);
       }, renderedAfterLoad);
     },
     [markRendered],
@@ -295,21 +412,97 @@ function CanvasView({
     },
     [show],
   );
+  const arrangeUnavailable = ownChanges.unavailable;
+  const editLabel = useCallback(
+    (kind: LabelEdit["kind"], id: string) => {
+      if (!arrange.available || model === null) return;
+      const initial =
+        kind === "section"
+          ? (model.sections.find((section) => section.id === id)?.label ?? "")
+          : (model.steps.find((step) => step.id === id)?.label ?? "");
+      setLabelEdit({ kind, id, initial });
+    },
+    [arrange.available, model],
+  );
+  const overlayArranging: OverlayArranging | null = arrange.available
+    ? {
+        kind: "arrange",
+        selectedStep: arrange.selectedStep,
+        onNodePointerDown: arrange.onNodePointerDown,
+        onNodeOpen: (id) => {
+          // A double click on a section's title names it.
+          if (model?.sections.some((section) => section.id === id) === true) editLabel("section", id);
+        },
+        onStepPointerDown: arrange.onStepPointerDown,
+        onStepOpen: (step) => {
+          editLabel("step", step);
+        },
+      }
+    : arrangeUnavailable === null
+      ? null
+      : { kind: "unavailable", reason: arrangeUnavailable };
+
+  // A click on empty canvas space (not a drag, which moves the canvas) clears the selection.
+  const pressed = useRef<{ x: number; y: number } | null>(null);
+  const stageHandlers = {
+    ...view.stageHandlers,
+    onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
+      pressed.current = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
+      view.stageHandlers.onPointerDown(event);
+    },
+    onPointerUp: (event: PointerEvent<HTMLDivElement>) => {
+      const at = pressed.current;
+      pressed.current = null;
+      if (at !== null && Math.hypot(event.clientX - at.x, event.clientY - at.y) < dragThreshold) {
+        arrange.clearSelection();
+      }
+      view.stageHandlers.onPointerUp(event);
+    },
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
-    if (
-      (event.key === "p" || event.key === "P") &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey &&
-      !event.shiftKey
-    ) {
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    if ((event.key === "p" || event.key === "P") && plain) {
       event.preventDefault();
       play(firstScreen);
       return;
     }
+    if (plain && (event.key === "Delete" || event.key === "Backspace")) {
+      if (arrange.removeSelection()) event.preventDefault();
+      return;
+    }
+    if (
+      plain &&
+      event.key === "Escape" &&
+      (arrange.selectedNodes.size > 0 || arrange.selectedStep !== null)
+    ) {
+      event.preventDefault();
+      arrange.clearSelection();
+      return;
+    }
     if (view.onKeyDown(event)) event.preventDefault();
   };
+  // Undo and Redo act with the focus anywhere in the canvas but a text field (design §14, D50).
+  const onSurfaceKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      !history.available ||
+      inTextField(event.target)
+    ) {
+      return;
+    }
+    if (primaryKey(event, "z")) {
+      event.preventDefault();
+      if (event.shiftKey) history.redo();
+      else history.undo();
+    } else if (primaryKey(event, "y") && !event.shiftKey && currentPlatform !== "macos") {
+      event.preventDefault();
+      history.redo();
+    }
+  };
+
   const onContextMenu = (event: MouseEvent<HTMLDivElement>) => {
     // The browser's own context menu has nothing for the canvas.
     event.preventDefault();
@@ -318,16 +511,51 @@ function CanvasView({
     const rect = element.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
+    const opened = (target: CanvasMenu) => {
+      if (arrange.available && target.kind !== "canvas" && target.kind !== "component") {
+        if (target.kind === "step") arrange.selectStep(target.id);
+        else arrange.selectNode(target.id);
+      }
+      setMenu(target);
+    };
+    // A label or a step under the pointer names what the menu is for.
+    const labelled =
+      event.target instanceof Element ? event.target.closest("[data-node-id], [data-step-id]") : null;
+    const stepId =
+      labelled instanceof HTMLElement || labelled instanceof SVGElement ? labelled.dataset.stepId : undefined;
+    const nodeId = labelled instanceof HTMLElement ? labelled.dataset.nodeId : undefined;
+    if (stepId !== undefined && model.steps.some((step) => step.id === stepId)) {
+      opened({ kind: "step", id: stepId, x, y });
+      return;
+    }
+    if (nodeId !== undefined && model.ownNodes.has(nodeId)) {
+      const section = model.sections.some((candidate) => candidate.id === nodeId);
+      opened({ kind: section ? "section" : "screen", id: nodeId, x, y });
+      return;
+    }
     const point = { x: (x - transform.x) / transform.scale, y: (y - transform.y) / transform.scale };
     // The topmost screen under the pointer: the last one drawn.
-    const hit = [...model.screens].reverse().find(({ box }) => inside(point, box));
-    if (hit !== undefined) {
-      setScreenMenu({ id: hit.id, x, y, component: null });
+    const screen = nodeAt(model, model.screenNodes, point);
+    if (screen !== null) {
+      opened({ kind: "screen", id: screen, x, y });
       return;
     }
     const frame = model.components?.screens.find(({ box }) => inside(point, box));
     const component = frame === undefined ? undefined : model.components?.componentOf.get(frame.id);
-    setScreenMenu(frame === undefined || component === undefined ? null : { id: frame.id, x, y, component });
+    if (frame !== undefined && component !== undefined) {
+      opened({ kind: "component", id: frame.id, component, x, y });
+      return;
+    }
+    const section = nodeAt(
+      model,
+      model.sections.flatMap(({ id }) => (model.ownNodes.has(id) ? [id] : [])),
+      point,
+    );
+    if (section !== null) {
+      opened({ kind: "section", id: section, x, y });
+      return;
+    }
+    setMenu(history.available ? { kind: "canvas", x, y } : null);
   };
   /** Edit component from its frame (REQ-235.3): the gallery opens in design mode with it selected. */
   const editFromFrame = (tag: string) => {
@@ -342,9 +570,95 @@ function CanvasView({
     onOpenDocument(designSystem.specification_id, galleryFile);
   };
 
+  /** A menu entry that arranges: off with the reason on a guest's device, and while a write is saved. */
+  const arranging = (
+    label: string,
+    onSelect: () => void,
+    extra: Partial<MenuItemAction> = {},
+  ): MenuItemAction => ({
+    label,
+    disabled: !arrange.available || arrange.busy,
+    title: arrangeUnavailable ?? undefined,
+    onSelect,
+    ...extra,
+  });
+  const menuActions = (target: CanvasMenu): MenuAction[] => {
+    switch (target.kind) {
+      case "screen": {
+        const playable = model?.screens.some((screen) => screen.id === target.id) === true;
+        return [
+          ...(playable
+            ? [
+                {
+                  label: "Play from here",
+                  disabled: playUnavailable !== null,
+                  title: playUnavailable ?? undefined,
+                  onSelect: () => {
+                    play(target.id);
+                  },
+                },
+              ]
+            : []),
+          arranging(
+            "Set as start",
+            () => {
+              arrange.write([{ SetStart: { node: target.id } }]);
+            },
+            model?.start === target.id ? { disabled: true, title: "This is the start screen" } : {},
+          ),
+          arranging(
+            "Remove from canvas",
+            () => {
+              arrange.write([{ RemoveNode: { id: target.id } }]);
+            },
+            { separated: true },
+          ),
+        ];
+      }
+      case "section":
+        return [
+          arranging("Rename section…", () => {
+            editLabel("section", target.id);
+          }),
+          arranging(
+            "Remove section",
+            () => {
+              arrange.write([{ RemoveNode: { id: target.id } }]);
+            },
+            { separated: true },
+          ),
+        ];
+      case "step":
+        return [
+          arranging("Edit label…", () => {
+            editLabel("step", target.id);
+          }),
+          arranging(
+            "Remove step",
+            () => {
+              arrange.write([{ RemoveStep: { id: target.id } }]);
+            },
+            { separated: true },
+          ),
+        ];
+      case "component":
+        return [
+          {
+            label: `Edit ${target.component}…`,
+            onSelect: () => {
+              editFromFrame(target.component);
+            },
+          },
+        ];
+      case "canvas":
+        return [{ label: "Version history…", onSelect: history.toggleHistory }];
+    }
+  };
+
   const scale = transform.scale;
+  const failure = arrange.failure ?? history.failure;
   return (
-    <div className="canvas-surface">
+    <div className="canvas-surface" onKeyDown={onSurfaceKeyDown}>
       <CanvasBar
         sections={model?.sections ?? noSections}
         scale={scale}
@@ -358,7 +672,35 @@ function CanvasView({
         }}
         tweaks={designSystem === null ? null : tweaks}
         tweaksAnchor={tweaksAnchor}
+        history={
+          history.undoControl === null || history.redoControl === null
+            ? null
+            : {
+                undo: history.undoControl,
+                redo: history.redoControl,
+                onVersionHistory: history.toggleHistory,
+              }
+        }
       />
+      {versions.version !== null && (
+        <CanvasVersionBar
+          recordedAt={versions.version.recordedAt}
+          working={versions.working}
+          onCancel={versions.backToCurrent}
+          onRestore={versions.restore}
+        />
+      )}
+      {failure !== null && (
+        <InlineNotice
+          title="Couldn’t change the canvas"
+          onDismiss={() => {
+            arrange.dismissFailure();
+            history.dismissFailure();
+          }}
+        >
+          {failure}
+        </InlineNotice>
+      )}
       {tweaks.failure !== null && (
         <InlineNotice title="Couldn’t change the design system" onDismiss={tweaks.dismissFailure}>
           {tweaks.failure}
@@ -379,127 +721,150 @@ function CanvasView({
           {messages.failure}
         </InlineNotice>
       )}
-      <div
-        ref={stage}
-        className="canvas-stage"
-        tabIndex={0}
-        aria-label="Canvas"
-        data-dragging={view.dragging || undefined}
-        data-space={view.spaceHeld || undefined}
-        style={
-          {
-            "--canvas-scale": String(scale),
-            "--canvas-x": `${String(transform.x)}px`,
-            "--canvas-y": `${String(transform.y)}px`,
-          } as CSSProperties
-        }
-        onKeyDown={onKeyDown}
-        onKeyUp={view.onKeyUp}
-        onBlur={view.onBlur}
-        onContextMenu={onContextMenu}
-        {...view.stageHandlers}
-      >
-        {model === null && <LoadingStatus>Loading canvas…</LoadingStatus>}
-        {model !== null && model.boxes.size === 0 && (
-          <p className="empty-state canvas-empty">This canvas is empty</p>
-        )}
-        {model !== null && (
-          <div
-            className="canvas-world"
-            style={{
-              transform: `translate(${String(transform.x)}px, ${String(transform.y)}px) scale(${String(scale)})`,
-            }}
-          >
-            {model.sections.map((section) => (
-              <div
-                key={section.id}
-                className="canvas-section"
-                data-color={section.color ?? undefined}
-                style={{
-                  left: section.box.x,
-                  top: section.box.y,
-                  width: section.box.width,
-                  height: section.box.height,
-                  ...(section.color?.startsWith("#") === true
-                    ? { "--canvas-section-color": section.color }
-                    : {}),
-                }}
-              />
-            ))}
-            {model.standIns.map((standIn) => (
-              <div
-                key={standIn.id}
-                className="canvas-stand-in"
-                data-node-id={standIn.id}
-                data-placeholder={standIn.file === null || undefined}
-                style={{
-                  left: standIn.box.x,
-                  top: standIn.box.y,
-                  width: standIn.box.width,
-                  height: standIn.box.height,
-                }}
-              />
-            ))}
-            {model.components?.tokens != null && (
-              <TokensFrame frame={model.components.tokens} previews={tweaks.previews} />
-            )}
-            {known &&
-              candidates.map((screen) => (
-                <ScreenFrame
-                  key={`${screen.id}\u0000${systemRevision}`}
-                  screen={screen}
-                  live={live.has(screen.id)}
-                  trust={trust}
-                  picture={pictures.pictureOf(screen)}
-                  onFrame={onFrame}
-                  onLoaded={onLoaded}
+      <div className="canvas-body">
+        <div
+          ref={stage}
+          className="canvas-stage"
+          tabIndex={0}
+          aria-label="Canvas"
+          data-dragging={view.dragging || undefined}
+          data-space={view.spaceHeld || undefined}
+          style={
+            {
+              "--canvas-scale": String(scale),
+              "--canvas-x": `${String(transform.x)}px`,
+              "--canvas-y": `${String(transform.y)}px`,
+            } as CSSProperties
+          }
+          onKeyDown={onKeyDown}
+          onKeyUp={view.onKeyUp}
+          onBlur={view.onBlur}
+          onContextMenu={onContextMenu}
+          {...stageHandlers}
+        >
+          {shown === null && <LoadingStatus>Loading canvas…</LoadingStatus>}
+          {shown !== null && shown.boxes.size === 0 && (
+            <p className="empty-state canvas-empty">This canvas is empty</p>
+          )}
+          {shown !== null && (
+            <div
+              className="canvas-world"
+              style={{
+                transform: `translate(${String(transform.x)}px, ${String(transform.y)}px) scale(${String(scale)})`,
+              }}
+            >
+              {shown.sections.map((section) => (
+                <div
+                  key={section.id}
+                  className="canvas-section"
+                  data-color={section.color ?? undefined}
+                  style={{
+                    left: section.box.x,
+                    top: section.box.y,
+                    width: section.box.width,
+                    height: section.box.height,
+                    ...(section.color?.startsWith("#") === true
+                      ? { "--canvas-section-color": section.color }
+                      : {}),
+                  }}
                 />
               ))}
-          </div>
-        )}
-        {model !== null && room !== null && (
-          <CanvasOverlay model={model} transform={transform} room={room} starts={starts} />
-        )}
-        {screenMenu !== null && (
-          <span
-            ref={screenMenuAnchor}
-            className="canvas-menu-anchor"
-            style={{ left: screenMenu.x, top: screenMenu.y }}
+              {shown.standIns.map((standIn) => (
+                <div
+                  key={standIn.id}
+                  className="canvas-stand-in"
+                  data-node-id={standIn.id}
+                  data-placeholder={standIn.file === null || undefined}
+                  style={{
+                    left: standIn.box.x,
+                    top: standIn.box.y,
+                    width: standIn.box.width,
+                    height: standIn.box.height,
+                  }}
+                />
+              ))}
+              {shown.components?.tokens != null && (
+                <TokensFrame frame={shown.components.tokens} previews={tweaks.previews} />
+              )}
+              {known &&
+                candidates.map((screen) => {
+                  const box = shown.boxes.get(screen.id) ?? screen.box;
+                  return (
+                    <ScreenFrame
+                      key={`${screen.id}\u0000${systemRevision}`}
+                      screen={box === screen.box ? screen : { ...screen, box }}
+                      live={live.has(screen.id)}
+                      picking={screen.id === pickingScreen}
+                      trust={trust}
+                      picture={pictures.pictureOf(screen)}
+                      onFrame={onFrame}
+                      onLoaded={onLoaded}
+                    />
+                  );
+                })}
+            </div>
+          )}
+          {shown !== null && room !== null && (
+            <CanvasOverlay
+              model={shown}
+              transform={transform}
+              room={room}
+              starts={starts}
+              arranging={overlayArranging}
+            />
+          )}
+          {shown !== null && room !== null && arrange.available && (
+            <ArrangeLayer model={shown} transform={transform} room={room} arrange={arrange} />
+          )}
+          {menu !== null && (
+            <span ref={menuAnchor} className="canvas-menu-anchor" style={{ left: menu.x, top: menu.y }} />
+          )}
+        </div>
+        {history.historyOpen && (
+          <VersionHistoryPanel
+            documentName={path}
+            history={versions.history}
+            viewed={versions.version}
+            failure={versions.failure}
+            onSelect={versions.select}
+            onOpenDiscussion={openDiscussion}
+            onClear={versions.clear}
+            onClose={history.closeHistory}
+            onDismissFailure={versions.dismissFailure}
           />
         )}
       </div>
-      {screenMenu !== null && (
+      {menu !== null && (
         <MenuPopup
-          label={screenMenu.component === null ? "Screen" : "Component"}
-          actions={
-            screenMenu.component === null
-              ? [
-                  {
-                    label: "Play from here",
-                    disabled: playUnavailable !== null,
-                    title: playUnavailable ?? undefined,
-                    onSelect: () => {
-                      play(screenMenu.id);
-                    },
-                  },
-                ]
-              : [
-                  {
-                    label: `Edit ${screenMenu.component}…`,
-                    onSelect: () => {
-                      if (screenMenu.component !== null) editFromFrame(screenMenu.component);
-                    },
-                  },
-                ]
-          }
-          anchor={screenMenuAnchor}
+          label={menuLabels[menu.kind]}
+          actions={menuActions(menu)}
+          anchor={menuAnchor}
           align="start"
           onDismiss={() => {
-            setScreenMenu(null);
+            setMenu(null);
           }}
           onCloseAll={() => {
-            setScreenMenu(null);
+            setMenu(null);
             stage.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
+      {labelEdit !== null && (
+        <CanvasLabelDialog
+          title={labelEdit.kind === "section" ? "Rename section" : "Edit step label"}
+          fieldLabel={labelEdit.kind === "section" ? "Name" : "Label"}
+          initial={labelEdit.initial}
+          required={labelEdit.kind === "section"}
+          onCancel={() => {
+            setLabelEdit(null);
+          }}
+          onSave={(value) => {
+            arrange.write([
+              labelEdit.kind === "section"
+                ? { RenameSection: { id: labelEdit.id, label: value } }
+                : { RelabelStep: { id: labelEdit.id, label: value === "" ? null : value } },
+            ]);
+            setLabelEdit(null);
           }}
         />
       )}
@@ -527,6 +892,14 @@ function CanvasView({
     </div>
   );
 }
+
+const menuLabels: Readonly<Record<CanvasMenu["kind"], string>> = {
+  screen: "Screen",
+  component: "Component",
+  section: "Section",
+  step: "Step",
+  canvas: "Canvas",
+};
 
 const noScreens: never[] = [];
 const noSteps: CanvasStep[] = [];

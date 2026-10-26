@@ -17,12 +17,14 @@ export type ScreenFrameReport = (
  * the picture of its last render when it has one, and over it, while it runs live, its design in a
  * frame of the node's size under the frame's rules (`sandbox="allow-scripts"`, or empty when the
  * project is not trusted), at the screen's state (the node's fragment). A screen with neither shows
- * its box only; its caption above names it and its size. View only: the frame takes no pointer
- * input, so dragging over it moves the canvas.
+ * its box only; its caption above names it and its size. The frame takes no pointer input, so
+ * dragging over it moves the canvas, except while it is `picking`: the selected screen then holds
+ * Select so an element of it can be a new step's start element (REQ-234.1).
  */
 export function ScreenFrame({
   screen,
   live,
+  picking = false,
   trust,
   picture,
   onFrame,
@@ -30,6 +32,7 @@ export function ScreenFrame({
 }: {
   screen: DesignScreen;
   live: boolean;
+  picking?: boolean;
   trust: string | null;
   picture: ShownCanvasPicture | null;
   onFrame: ScreenFrameReport;
@@ -43,6 +46,7 @@ export function ScreenFrame({
       className="canvas-screen"
       data-node-id={screen.id}
       data-live={live || undefined}
+      data-picking={picking || undefined}
       style={{ left: screen.box.x, top: screen.box.y, width: screen.box.width, height: screen.box.height }}
     >
       {shownPicture !== null && (

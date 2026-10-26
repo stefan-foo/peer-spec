@@ -614,3 +614,146 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/*
+ * Arranging (SPEC-024 T6.5, REQ-234): the canvas body that holds the stage and the Version history
+ * panel, the labels and steps that take the pointer, selection outlines and the handles.
+ */
+.canvas-body {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The selected screen holds Select: its frame takes the pointer to pick a step's start element. */
+.canvas-screen[data-picking] {
+  pointer-events: auto;
+}
+
+.canvas-overlay [data-arrange] {
+  pointer-events: auto;
+  cursor: default;
+}
+
+.canvas-step-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12px;
+  pointer-events: stroke;
+}
+
+.canvas-overlay[data-arranging] .canvas-step-label {
+  pointer-events: auto;
+  cursor: default;
+}
+
+.canvas-step[data-selected] .canvas-step-path {
+  stroke-width: 3px;
+}
+
+.canvas-step-label[data-selected] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 35%, transparent);
+}
+
+.canvas-step-fragile {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 1px var(--space-2-5);
+  font-size: var(--font-size-mini);
+  line-height: 14px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--color-warning) 14%, var(--color-popover));
+  border-radius: var(--radius-pill);
+}
+
+.canvas-arrange {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.canvas-stage[data-capturing] .canvas-arrange {
+  visibility: hidden;
+}
+
+.canvas-arrange-selected,
+.canvas-arrange-hover,
+.canvas-arrange-pick,
+.canvas-arrange-target {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.canvas-arrange-selected {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.canvas-arrange-hover {
+  border: 1px dashed var(--color-accent);
+}
+
+.canvas-arrange-pick {
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  border: 2px solid var(--color-accent);
+  border-radius: 3px;
+}
+
+.canvas-arrange-target {
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
+  outline: 2px solid var(--color-accent);
+}
+
+.canvas-arrange-drag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.canvas-arrange-drag line {
+  stroke: var(--color-accent);
+  stroke-width: 1.5px;
+  stroke-dasharray: 5 4;
+}
+
+.canvas-resize-handle,
+.canvas-step-handle {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: auto;
+  cursor: default;
+  background: var(--color-content);
+  border: 2px solid var(--color-accent);
+  transform: translate(-50%, -50%);
+}
+
+.canvas-resize-handle {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  cursor: nwse-resize;
+}
+
+.canvas-step-handle {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+
+.canvas-step-handle:hover,
+.canvas-resize-handle:hover {
+  background: var(--color-accent);
+}
+
+.canvas-arrange[data-busy] .canvas-resize-handle,
+.canvas-arrange[data-busy] .canvas-step-handle {
+  opacity: 0.5;
+}

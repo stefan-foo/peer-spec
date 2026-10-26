@@ -1,6 +1,6 @@
 import { type RefObject, useCallback, useState } from "react";
 
-import type { CustomProperty, DesignSystem } from "../../generated/bindings";
+import type { CustomProperty, DesignSystem, OwnChangeReceipt } from "../../generated/bindings";
 import { applyDesignEdit, postToDesignFrame } from "../../ipc/design";
 import { ownChangeFailure } from "../design/ownChangeFailure";
 import { galleryFile } from "./componentsSection";
@@ -29,18 +29,22 @@ export interface CanvasTweaks {
  * `tokens.css`. A change previews in every live screen of the canvas (`applyTweaks`, nothing
  * written) and is applied on release or Enter as an own change of the design system's
  * specification: a token edit through its gallery, which links `tokens.css`. The written file
- * reloads the canvas, and with it the screens. `designSystem` is `null` while the canvas shows no
- * Components section; Tweaks is then not offered.
+ * reloads the canvas, and with it the screens, and goes on the canvas's undo stack (`onWritten`,
+ * SCN-578). `designSystem` is `null` while the canvas shows no Components section; Tweaks is then
+ * not offered.
  */
 export function useCanvasTweaks({
   designSystem,
   frames,
   scripts,
+  onWritten,
 }: {
   designSystem: DesignSystem | null;
   frames: RefObject<LiveFrames>;
   /** The project runs the screens' scripts; previews need the frame's probe. */
   scripts: boolean;
+  /** A token was written to the design system's `tokens.css` (named by `written`) as an own change. */
+  onWritten: (receipt: OwnChangeReceipt, written: string) => void;
 }): CanvasTweaks {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -98,6 +102,9 @@ export function useCanvasTweaks({
       applyDesignEdit(designSystem.specification_id, galleryFile, gallery, {
         Token: { name: token.name, value },
       })
+        .then((receipt) => {
+          onWritten(receipt, `${designSystem.specification_id}/tokens.css`);
+        })
         .catch((error: unknown) => {
           setFailure(ownChangeFailure(error).message);
           onRevert();
@@ -106,7 +113,7 @@ export function useCanvasTweaks({
           setBusy(false);
         });
     },
-    [designSystem, busy, onRevert],
+    [designSystem, busy, onRevert, onWritten],
   );
   const close = useCallback(() => {
     setOpen(false);

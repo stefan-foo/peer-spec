@@ -1,10 +1,20 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 
-import { Icon, IconButton, type MenuAction, MenuPopup } from "../../components";
+import { commandShortcutLabel } from "../../app/appCommands";
+import { Icon, IconButton, type MenuAction, MenuButton, MenuPopup } from "../../components";
+import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import { zoomLabel } from "../reader/readerState";
 import { canvasZoomLimits } from "./canvasGeometry";
 import type { CanvasSection } from "./canvasModel";
+import type { CanvasStackStep } from "./useCanvasHistory";
 import type { CanvasTweaks } from "./useCanvasTweaks";
+
+/** The own-change controls of the canvas bar; `null` on a guest's device, which has none (D49, D60). */
+export interface CanvasBarHistory {
+  undo: CanvasStackStep;
+  redo: CanvasStackStep;
+  onVersionHistory: () => void;
+}
 
 /** The canvas bar drops its Fit button (Fit stays in the zoom menu) below this width, in CSS pixels. */
 const compactBarBelow = 360;
@@ -15,8 +25,10 @@ const zoomPresets = [0.25, 0.5, 1, 2] as const;
 /**
  * The canvas bar (SPEC-024 REQ-232.2, REQ-233.1), shaped like the design bar (D66): jump-to-section,
  * Play (P; disabled with its reason) and, when the canvas shows the design system, Tweaks of its
- * tokens (REQ-180.5) at its start, and at its end zoom out, the zoom level (a menu with Fit and preset levels), zoom in and
- * Fit. A narrow bar leaves Fit to the zoom menu, so nothing is clipped.
+ * tokens (REQ-180.5), then Undo and Redo of the canvas's own changes and a menu with Version
+ * history… (REQ-239.2, REQ-240; not on a guest's device) at its start, and at its end zoom out,
+ * the zoom level (a menu with Fit and preset levels), zoom in and Fit. A narrow bar leaves Fit to
+ * the zoom menu, so nothing is clipped.
  */
 export function CanvasBar({
   sections,
@@ -29,6 +41,7 @@ export function CanvasBar({
   onPlay,
   tweaks,
   tweaksAnchor,
+  history,
 }: {
   sections: CanvasSection[];
   scale: number;
@@ -43,12 +56,14 @@ export function CanvasBar({
   tweaks: CanvasTweaks | null;
   /** Where the Tweaks popover is anchored: around the Tweaks button. */
   tweaksAnchor: RefObject<HTMLSpanElement | null>;
+  history: CanvasBarHistory | null;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const sectionsButton = useRef<HTMLButtonElement>(null);
   const zoomButton = useRef<HTMLButtonElement>(null);
   const [width, setWidth] = useState<number | null>(null);
   const [menu, setMenu] = useState<"sections" | "zoom" | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   useLayoutEffect(() => {
     const element = bar.current;
     if (element === null) return;
@@ -126,6 +141,43 @@ export function CanvasBar({
             onClick={tweaks.toggle}
           />
         </span>
+      )}
+      {history !== null && (
+        <>
+          <IconButton
+            size="small"
+            label="Undo"
+            shortcut={shortcutLabel({ key: "z" }, currentPlatform)}
+            icon={<Icon name="undo" size={14} />}
+            disabled={history.undo.disabled}
+            unavailable={history.undo.unavailable}
+            onClick={history.undo.onClick}
+          />
+          <IconButton
+            size="small"
+            label="Redo"
+            shortcut={shortcutLabel({ key: "z", shift: true }, currentPlatform)}
+            icon={<Icon name="redo" size={14} />}
+            disabled={history.redo.disabled}
+            unavailable={history.redo.unavailable}
+            onClick={history.redo.onClick}
+          />
+          <MenuButton
+            label="More canvas actions"
+            icon={<Icon name="more" size={14} />}
+            variant="borderless"
+            size="small"
+            open={moreOpen}
+            onOpenChange={setMoreOpen}
+            actions={[
+              {
+                label: "Version history…",
+                shortcut: commandShortcutLabel("version_history"),
+                onSelect: history.onVersionHistory,
+              },
+            ]}
+          />
+        </>
       )}
       <div className="design-bar-end">
         <IconButton

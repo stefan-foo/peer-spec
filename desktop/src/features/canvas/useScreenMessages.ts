@@ -1,6 +1,6 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import type { DesignMessage, DesignView } from "../../generated/bindings";
+import type { DesignBounds, DesignMessage, DesignPick, DesignView } from "../../generated/bindings";
 import { checkDesignMessage } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
 
@@ -21,6 +21,12 @@ export interface ScreenMessageHandlers {
   stepClicked?: (id: string, step: string) => void;
   /** Play: a click on nothing that starts a step (`Missed`). */
   missed?: (id: string) => void;
+  /** Arranging: the element under the pointer on the screen holding Select (`Hover`). */
+  hover?: (id: string, view: DesignView, bounds: DesignBounds | null) => void;
+  /** Arranging: a click on an element of the screen holding Select (`Pick`), a step's start element. */
+  pick?: (id: string, view: DesignView, pick: DesignPick) => void;
+  /** Arranging: a click on no element of the screen holding Select (`Clear`). */
+  clear?: (id: string) => void;
   /** A key the frame forwarded (Esc, F6, shortcuts; never a key that writes). */
   key?: (id: string, key: Extract<DesignMessage, { Key: unknown }>["Key"]) => void;
 }
@@ -28,10 +34,11 @@ export interface ScreenMessageHandlers {
 /**
  * The frames' side of the canvas (SPEC-024 design §20): one listener for every live screen. A
  * message counts only when it comes from a live screen's window; the core checks each one for that
- * screen's view, in the order they arrived. The canvas acts on `Ready` and `StepBoxes` only (view
- * only: no tool, so no picks; links and blocked requests change nothing here); Play holds the
- * `play` tool (`toolActive`) and also acts on `StepClicked`, `Missed` and forwarded keys. Returns
- * why a message could not be checked.
+ * screen's view, in the order they arrived. The canvas acts on `Ready` and `StepBoxes` (links and
+ * blocked requests change nothing here) and, while the selected screen holds Select for a step's
+ * start element (`toolActive`), on `Hover`, `Pick` and `Clear`; Play holds the `play` tool
+ * (`toolActive`) and also acts on `StepClicked`, `Missed` and forwarded keys. Returns why a
+ * message could not be checked.
  */
 export function useScreenMessages(
   frames: RefObject<LiveFrames>,
@@ -68,6 +75,12 @@ export function useScreenMessages(
             act.stepClicked?.(id, message.StepClicked.step);
           } else if ("Missed" in message) {
             act.missed?.(id);
+          } else if ("Hover" in message) {
+            act.hover?.(id, view, message.Hover.bounds);
+          } else if ("Pick" in message) {
+            act.pick?.(id, view, message.Pick.pick);
+          } else if ("Clear" in message) {
+            act.clear?.(id);
           } else if ("Key" in message) {
             act.key?.(id, message.Key);
           }
