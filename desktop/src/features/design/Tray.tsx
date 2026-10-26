@@ -5,6 +5,7 @@ import type { ComposerRecipient, DesignDraft, DesignPlace, SubmitReceipt } from 
 import { describeFailure, failureCode } from "../../ipc/host";
 import { KeptPlacesSend } from "./KeptPlacesSend";
 import type { PictureSending } from "./designPictures";
+import { areaRegion } from "./designSelection";
 import type { DesignDraftControls } from "./useDesignDraft";
 
 /** How long after the last keystroke the note is saved, in milliseconds. */
@@ -22,9 +23,10 @@ function sendLabel(to: ComposerRecipient): string {
   }
 }
 
-/** What a chip calls its place: the element's accessible name, its text or its role. */
+/** What a chip calls its place: “Area” for an area, else the element's accessible name, its text or its role. */
 function chipLabel(place: DesignPlace): string {
   if (place.not_found) return "Not found";
+  if (areaRegion(place) !== null) return "Area";
   const name = place.details.name.trim();
   if (name !== "") return name;
   const target = place.target;

@@ -1,7 +1,8 @@
 /**
- * What the interface makes of an element the person picked in a design (SPEC-024 REQ-179, design
- * §6, §24): the place it sends, the label and starters the selection dialog shows, and where the
- * overlay draws it. Pure; the core checks the pick and owns the anchor.
+ * What the interface makes of an element the person picked, or an area the person drew, in a design
+ * (SPEC-024 REQ-179, REQ-236, design §6, §24): the place it sends, the label and starters the
+ * selection dialog shows, and where the overlay draws it. Pure; the core checks the pick and owns
+ * the anchor.
  */
 import type {
   ComputedStyles,
@@ -12,6 +13,7 @@ import type {
   DesignViewport,
   PathStep,
   PlaceReason,
+  Region,
   StandIn,
 } from "../../generated/bindings";
 import designProtocol from "../../../../renderer/design/protocol.json";
@@ -19,8 +21,11 @@ import designProtocol from "../../../../renderer/design/protocol.json";
 /** The most places one request carries (REQ-179.1); the core's limit, read from the design protocol. */
 export const maximumPlaces: number = designProtocol.limits.maximumPlaces;
 
-/** What kind of element a selection is, which chooses its starters. */
-export type SelectionKind = "button" | "text" | "container";
+/** What kind of element a selected element is. */
+export type ElementKind = "button" | "text" | "container";
+
+/** What the selection dialog is open on, which chooses its starters: an element's kind, or an area. */
+export type SelectionKind = ElementKind | "area";
 
 /** An element picked in the shown design. */
 export interface PickedPlace {
@@ -28,7 +33,7 @@ export interface PickedPlace {
   offset: number;
   /** The place as the request sends it; its words are the dialog's field. */
   input: DesignPlaceInput;
-  kind: SelectionKind;
+  kind: ElementKind;
   /** What the quote line calls the element: its accessible name, its text or its tag. */
   label: string;
   /** Why the place is where it is; a stand-in is explained in the quote line. */
@@ -42,7 +47,7 @@ export interface PickedPlace {
 const buttonTags: ReadonlySet<string> = new Set(["button", "summary"]);
 
 /** The kind of element `pick` is: a button, an element that holds only text, or a container. */
-export function selectionKindOf(pick: DesignPick): SelectionKind {
+export function selectionKindOf(pick: DesignPick): ElementKind {
   if (buttonTags.has(pick.tag) || pick.role === "button") return "button";
   return pick.text_only ? "text" : "container";
 }
@@ -52,6 +57,7 @@ export const starters: Readonly<Record<SelectionKind, readonly [string, string, 
   button: ["Make it the main action", "Make it less prominent", "Clearer label"],
   text: ["Shorter, clearer wording", "Make it stand out more", "Make it quieter"],
   container: ["Tighter spacing", "Clearer hierarchy", "Use the design’s own tokens"],
+  area: ["Simplify this part", "Make it easier to scan", "Match the rest of the design"],
 };
 
 function stepName(step: PathStep): string {
@@ -113,6 +119,74 @@ export function pickedPlace(
     text: pick.text_only ? pick.content : null,
     styles: pick.styles,
   };
+}
+
+/**
+ * An area drawn over the shown design (REQ-236.1): the core anchors it as the whole design with
+ * its region (REQ-182.1). It has no element, so Style, Text and the parent control do not apply.
+ */
+export interface AreaPlace {
+  kind: "area";
+  /** The place as the request sends it; its words are the dialog's field. */
+  input: DesignPlaceInput;
+  /** The drawn rectangle in the frame's CSS pixels, where the overlay draws it. */
+  box: DrawnBox;
+  /** What the quote line calls it. */
+  label: string;
+}
+
+/** What the selection dialog is open on: an element or an area. */
+export type SelectedPlace = PickedPlace | AreaPlace;
+
+/** The area `box` (the frame's CSS pixels) drawn on the design `path` of `specificationId`, at `revision` and `viewport`. */
+export function areaPlace(
+  box: DrawnBox,
+  specificationId: string,
+  path: string,
+  revision: string,
+  viewport: DesignViewport,
+): AreaPlace {
+  const region: Region = {
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height,
+    viewport_width: viewport.width,
+    viewport_height: viewport.height,
+  };
+  return {
+    kind: "area",
+    input: {
+      target: { Area: { region } },
+      specification_id: specificationId,
+      screen_path: path,
+      screen_node: null,
+      source_revision: revision,
+      words: "",
+      details: { bounds: { ...box }, viewport, styles: {}, role: "", name: "" },
+    },
+    box,
+    label: "Area",
+  };
+}
+
+/** Names a selection between picks: the same element, or the same drawn area, has the same key. */
+export function placeKey(place: SelectedPlace): string {
+  if (place.kind !== "area") return `element:${String(place.offset)}`;
+  const { x, y, width, height } = place.box;
+  return `area:${String(x)},${String(y)},${String(width)},${String(height)}`;
+}
+
+/** The region of an area place, or `null` for any other place. */
+export function areaRegion(input: Pick<DesignPlaceInput, "target">): Region | null {
+  const { target } = input;
+  return typeof target === "object" && "Area" in target ? target.Area.region : null;
+}
+
+/** Where an area's region is drawn on a design shown at `viewport`: only at the size it was drawn at. */
+export function regionBox(region: Region, viewport: Pick<DesignViewport, "width" | "height">): DrawnBox | null {
+  if (region.viewport_width !== viewport.width || region.viewport_height !== viewport.height) return null;
+  return drawnBox(region);
 }
 
 /** The offset of the element a place targets, or `null` for a place without one. */

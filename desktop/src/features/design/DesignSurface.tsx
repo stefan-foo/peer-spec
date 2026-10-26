@@ -14,14 +14,15 @@ import {
   useOpenDiscussionId,
 } from "../discussions/DiscussionsContext";
 import { markDesignFrame } from "../reader/contentFrame";
-import { DesignBar } from "./DesignBar";
+import { AreaLayer } from "./AreaLayer";
+import { type BarTool, DesignBar } from "./DesignBar";
 import { DesignPopover } from "./DesignPopover";
 import { useDesignMode } from "./DesignMode";
 import { type PictureSending, pictureClip, withControlsHidden } from "./designPictures";
-import { drawnBox, elementOffset } from "./designSelection";
+import { areaRegion, drawnBox, elementOffset, regionBox } from "./designSelection";
 import { type DesignLayout, type Room, layoutIn } from "./designSizes";
 import { placeMarks } from "./placeMarks";
-import { PlaceOverlay } from "./PlaceOverlay";
+import { type MarkPosition, PlaceOverlay } from "./PlaceOverlay";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { SelectionDialog } from "./SelectionDialog";
 import { sidePanelLayout } from "./sidePanel";
@@ -56,7 +57,7 @@ type LinkPopover = { kind: "external"; url: string } | { kind: "other"; url: str
  * the frame says: every message goes through the core first (`useDesignFrameMessages`) and only
  * view state is acted on. A navigation the frame made despite the protocol's 204 answers shows as
  * an extra `load` event, which re-registers the view and lists "Navigation blocked" (design §4). In
- * design mode the design bar above the frame holds Select, Tweaks, Undo and Redo and, at its end,
+ * design mode the design bar above the frame holds Select, Area, Tweaks, Undo and Redo and, at its end,
  * the size control, full screen and the blocked-requests shield (D66). Direct edits (§25) come from
  * `useDesignEditing`; the properties panel and Version history share one side panel slot.
  */
@@ -185,9 +186,9 @@ export function DesignSurface({
   );
   const draftControls = useDesignDraft(specificationId, path, revision, viewport);
   // Select is on when design mode starts, so a click selects at once.
-  const [selectTool, setSelectTool] = useState({ designMode, on: true });
-  if (selectTool.designMode !== designMode) setSelectTool({ designMode, on: true });
-  const selecting = selectTool.on;
+  const [barTool, setBarTool] = useState<{ designMode: boolean; on: BarTool | null }>({ designMode, on: "select" });
+  if (barTool.designMode !== designMode) setBarTool({ designMode, on: "select" });
+  const activeTool = barTool.on;
   const focusApp = useCallback(() => {
     surface.current?.focus({ preventScroll: true });
   }, []);
@@ -205,14 +206,23 @@ export function DesignSurface({
     onPicked: focusApp,
     onDoubleClick,
   });
-  // A reattachment waiting for its element takes the pointer too, in view only as well.
+  // A reattachment waiting for its element takes the pointer too, in view only as well. With Area
+  // the application's layer takes the pointer above the frame, which holds the inert tool.
   // A kept version is read only: no selection (REQ-240.2).
+  const designTool = !viewing && designMode && canComment ? activeTool : null;
   const tool: DesignTool =
-    !viewing && (selection.reattachWaiting || (designMode && selecting && canComment)) ? "select" : "none";
+    !viewing && selection.reattachWaiting ? "select" : designTool === "select" ? "select" : designTool === "area" ? "inert" : "none";
+  const drawingArea = tool === "inert";
   const [trayHidden, setTrayHidden] = useState(false);
-  const toggleSelect = useCallback(() => {
-    setSelectTool((previous) => ({ ...previous, on: !previous.on }));
+  const toggleTool = useCallback((chosen: BarTool) => {
+    setBarTool((previous) => ({ ...previous, on: previous.on === chosen ? null : chosen }));
   }, []);
+  const toggleSelect = useCallback(() => {
+    toggleTool("select");
+  }, [toggleTool]);
+  const toggleArea = useCallback(() => {
+    toggleTool("area");
+  }, [toggleTool]);
 
   // The places of the open discussion, when it is a design request: its numbers are drawn on the design.
   const openIsDesignRequest =
@@ -242,7 +252,13 @@ export function DesignSurface({
   );
   const keptCount = draftControls.draft?.places.length ?? 0;
   const selected = selection.selection;
-  const selectedOffset = selected?.place.offset ?? null;
+  const selectedElement = selected === null || selected.place.kind === "area" ? null : selected.place;
+  const selectedRegion = selected?.place.kind === "area" ? selected.place.box : null;
+  const selectedOffset = selectedElement?.offset ?? null;
+  const selectedAt = useMemo<MarkPosition | null>(
+    () => (selectedRegion !== null ? { area: selectedRegion } : selectedOffset !== null ? { offset: selectedOffset } : null),
+    [selectedRegion, selectedOffset],
+  );
   const openShown = openIsDesignRequest && openRequest?.id === openId ? openRequest : null;
   const { marks, offsets } = useMemo(
     () =>
@@ -250,14 +266,15 @@ export function DesignSurface({
         specificationId,
         path,
         revision,
-        selectedOffset,
+        viewport,
+        selected: selectedAt,
         keptCount,
         keptHere,
         openShown,
         discussionAnchors,
         openDiscussion,
       }),
-    [specificationId, path, revision, selectedOffset, keptCount, keptHere, openShown, discussionAnchors, openDiscussion],
+    [specificationId, path, revision, viewport, selectedAt, keptCount, keptHere, openShown, discussionAnchors, openDiscussion],
   );
   const offsetsKey = offsets.join(",");
 
@@ -296,6 +313,7 @@ export function DesignSurface({
     restoredPick: (offset) => frameReady.current.restoredPick(offset),
     onEscape,
     toggleSelect,
+    toggleArea,
     cancelReattach,
     refreshAccounting,
     openLink,
@@ -324,7 +342,10 @@ export function DesignSurface({
     startTextRef.current = editing.startText;
     frameReady.current = { ready: edits.frameReady, restoredPick: edits.restoredPick };
   });
+  // An area is drawn only at the size it was drawn at.
   const notShown = keptHere.filter((place) => {
+    const region = areaRegion(place);
+    if (region !== null) return regionBox(region, viewport) === null;
     const offset = elementOffset(place);
     return offset !== null && reports.get(offset)?.visible === false;
   }).length;
@@ -342,7 +363,7 @@ export function DesignSurface({
   }, [keptCount]);
 
   // Keys pressed with the focus in the application and not in a field (design §14): Undo, Redo and
-  // Delete act on the design, V chooses Select, Escape ends a selection. A held review decision's
+  // Delete act on the design, V chooses Select, R chooses Area, Escape ends a selection. A held review decision's
   // Ctrl+Z was taken by the reader before it reaches here.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target;
@@ -373,6 +394,9 @@ export function DesignSurface({
     } else if (event.key.toLowerCase() === "v" && !event.shiftKey && designMode && canComment) {
       event.preventDefault();
       toggleSelect();
+    } else if (event.key.toLowerCase() === "r" && !event.shiftKey && designMode && canComment) {
+      event.preventDefault();
+      toggleArea();
     }
   };
 
@@ -399,8 +423,8 @@ export function DesignSurface({
       floating={floating}
       canComment={canComment}
       toolsDisabled={viewing}
-      selecting={selecting}
-      onToggleSelect={toggleSelect}
+      activeTool={activeTool}
+      onToggleTool={toggleTool}
       size={size}
       scale={scale}
       onSizeChange={setSize}
@@ -446,9 +470,10 @@ export function DesignSurface({
     fullScreen,
   ]);
   const selectedBox =
-    selected === null
+    selectedRegion ??
+    (selectedElement === null
       ? null
-      : (drawnBox(reports.get(selected.place.offset)?.bounds ?? null) ?? drawnBox(selected.place.input.details.bounds));
+      : (drawnBox(reports.get(selectedElement.offset)?.bounds ?? null) ?? drawnBox(selectedElement.input.details.bounds)));
   const selectedArea =
     selectedBox === null || placement === null || layout === null
       ? null
@@ -580,6 +605,15 @@ export function DesignSurface({
               }}
               onLoad={frameLoaded}
             />
+            {drawingArea && (
+              <AreaLayer
+                scale={layout.scale}
+                width={layout.width}
+                height={layout.height}
+                onDrawn={selection.selectArea}
+                onClear={selection.clear}
+              />
+            )}
             <PlaceOverlay marks={marks} reports={reports} hover={tool === "select" ? hover : null} scale={layout.scale} />
           </div>
         )}
@@ -619,12 +653,12 @@ export function DesignSurface({
             pictures={pictures}
           />
         )}
-        {editing.textOpen && selected?.place.text != null && selectedArea !== null && layout !== null && (
+        {editing.textOpen && selectedElement?.text != null && selectedArea !== null && layout !== null && (
           <TextField
-            key={selected.place.offset}
-            text={selected.place.text}
+            key={selectedElement.offset}
+            text={selectedElement.text}
             box={selectedArea}
-            fontSize={(parseFloat(selected.place.styles.font_size) || 16) * layout.scale}
+            fontSize={(parseFloat(selectedElement.styles.font_size) || 16) * layout.scale}
             onApply={editing.applyText}
             onCancel={() => {
               editing.closeText();
