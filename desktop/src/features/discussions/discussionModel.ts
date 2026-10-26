@@ -8,6 +8,7 @@ import type {
   DiscussionSummary,
   Message,
   PersonRef,
+  ShownDesignRequest,
   UnattachedReason,
 } from "../../generated/bindings";
 import type { IconName } from "../../components";
@@ -261,6 +262,9 @@ export function isOwnMessage(author: Actor, person: PersonRef): boolean {
 /** What the interface calls an agent: "Agent", whatever the provider (SPEC-015 D8). */
 export const agentLabel = "Agent";
 
+/** The app itself as an author: the look-again pass's messages (SPEC-024 REQ-185.6). */
+export const peerSpecLabel = "Peer Spec";
+
 /** Another person's agent as every view names it: "‹Name›'s agent". */
 export function personAgentLabel(owner: Pick<PersonRef, "label">): string {
   return `${owner.label}'s agent`;
@@ -269,10 +273,12 @@ export function personAgentLabel(owner: Pick<PersonRef, "label">): string {
 /**
  * Who a message is from, as the transcript names it (SPEC-018 REQ-113.3, with SPEC-015 D8): the
  * person's own message is "You"; another person's is their name; an agent of this person is "Agent";
- * another person's agent is "‹Name›'s agent". The provider is named only in Settings.
+ * another person's agent is "‹Name›'s agent"; the app's own messages are "Peer Spec", never a person
+ * or an agent. The provider is named only in Settings.
  */
 export function authorLabel(author: Actor, person: PersonRef): string {
   if (author === "LocalHuman") return person.is_self ? "You" : person.label;
+  if (author === "PeerSpec") return peerSpecLabel;
   return person.is_self ? agentLabel : personAgentLabel(person);
 }
 
@@ -298,3 +304,19 @@ export function transcriptParticipants(messages: ReadonlyArray<{ person: PersonR
 
 /** The words of the lock on a discussion only you can see (SPEC-018 REQ-116.2), its tooltip and spoken name. */
 export const onlyYouCanSee = "Only you can see this discussion";
+
+/** What the first place of a design request is where it has no element, as its quote line words it. */
+export type DesignPlaceKind = "Area" | "Whole design";
+
+/** The quote line of a design discussion on an area or the whole design, as the selection dialog words it. */
+export function designPlaceQuote(kind: DesignPlaceKind, path: string): string {
+  return `${kind} · ${path.split("/").at(-1) ?? path}`;
+}
+
+/** The kind of a request's first place; `null` for an element (its start tag is the quote). */
+export function designPlaceKind(shown: ShownDesignRequest | null): DesignPlaceKind | null {
+  const target = shown?.places.find((place) => place.number === 1)?.target;
+  if (target === undefined) return null;
+  if (target === "Screen") return "Whole design";
+  return "Area" in target ? "Area" : null;
+}

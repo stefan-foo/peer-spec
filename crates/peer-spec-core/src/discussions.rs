@@ -11,7 +11,8 @@ use std::sync::Arc;
 mod reattachment;
 pub(crate) use reattachment::original_anchor;
 pub use reattachment::{
-    DiscussionReattachment, InlineAnchorRead, ReattachmentRequest, SpecificationDiscussionAnchor,
+    DiscussionReattachment, ElementReattachmentRequest, InlineAnchorRead, ReattachmentRequest,
+    SpecificationDiscussionAnchor,
 };
 
 pub(crate) const SCHEMA: &str = "
@@ -90,6 +91,50 @@ impl Workbench {
         selection: Utf16Range,
         kind: AnchorKind,
     ) -> Result<Draft, WorkbenchError> {
+        self.start_selected_draft(
+            specification_id,
+            draft_id,
+            relative_path,
+            expected_revision,
+            &Selected::Source { selection, kind },
+        )
+    }
+
+    /// Opens the selection dialog's composer on a design (SPEC-024 design §24): an inline
+    /// discussion draft anchored on the element, screen or area `target` of `relative_path` at
+    /// the displayed `expected_revision`, captured by the core like a passage. Its anchor
+    /// becomes place 1's when the design request is sent. Replaying `draft_id` with the same
+    /// input returns the same composer.
+    pub fn start_design_discussion_draft(
+        &self,
+        specification_id: &str,
+        draft_id: &str,
+        relative_path: &str,
+        expected_revision: &str,
+        target: &crate::design::requests::DesignPlaceTarget,
+    ) -> Result<Draft, WorkbenchError> {
+        if !matches!(files::kind(relative_path), crate::DocumentKind::Design) {
+            return Err(WorkbenchError::InvalidInput(
+                "Only an HTML design has elements to discuss.".into(),
+            ));
+        }
+        self.start_selected_draft(
+            specification_id,
+            draft_id,
+            relative_path,
+            expected_revision,
+            &Selected::Design(target),
+        )
+    }
+
+    fn start_selected_draft(
+        &self,
+        specification_id: &str,
+        draft_id: &str,
+        relative_path: &str,
+        expected_revision: &str,
+        selected: &Selected<'_>,
+    ) -> Result<Draft, WorkbenchError> {
         valid_id(draft_id)?;
         {
             let state = self.writer()?;
@@ -123,13 +168,10 @@ impl Workbench {
                 };
                 let bytes = retained_source(&state.store.directory, &revision)?;
                 let anchor = SourceAnchor::decode(&evidence, &digest, &bytes)?;
-                let range = crate::anchors::utf16_range_to_utf8(&bytes, selection)
-                    .map_err(crate::anchor_error)?;
                 if spec_id != specification_id
                     || anchor.relative_path() != relative_path
                     || anchor.original_revision() != expected_revision
-                    || anchor.range() != range
-                    || anchor.kind() != kind
+                    || !selected.matches(&anchor, &bytes)?
                 {
                     return Err(WorkbenchError::Conflict(
                         "This discussion identity has different original evidence.".into(),
@@ -143,13 +185,10 @@ impl Workbench {
                         "This draft is already an unanchored chat.".into(),
                     ));
                 };
-                let range = crate::anchors::utf16_range_to_utf8(&inline.source, selection)
-                    .map_err(crate::anchor_error)?;
                 if existing.draft.specification_id.as_deref() != Some(specification_id)
                     || inline.anchor.relative_path() != relative_path
                     || inline.anchor.original_revision() != expected_revision
-                    || inline.anchor.range() != range
-                    || inline.anchor.kind() != kind
+                    || !selected.matches(&inline.anchor, &inline.source)?
                 {
                     return Err(WorkbenchError::Conflict(
                         "This discussion identity has different original evidence.".into(),
@@ -158,16 +197,24 @@ impl Workbench {
                 return Ok(existing.draft.clone());
             }
         }
-        let snapshot = self.source_snapshot_with_cancellation(
-            specification_id,
-            relative_path,
-            &Cancellation::new(),
-        )?;
+        let snapshot = match selected {
+            // A place may be on a shown result's after side (SPEC-024 REQ-229.3).
+            Selected::Design(_) => self.design_snapshot_at(
+                specification_id,
+                relative_path,
+                expected_revision,
+                &Cancellation::new(),
+            )?,
+            Selected::Source { .. } => self.source_snapshot_with_cancellation(
+                specification_id,
+                relative_path,
+                &Cancellation::new(),
+            )?,
+        };
         snapshot
             .require_revision(expected_revision)
             .map_err(crate::anchor_error)?;
-        let anchor =
-            SourceAnchor::capture_utf16(&snapshot, selection, kind).map_err(crate::anchor_error)?;
+        let anchor = selected.capture(&snapshot).map_err(crate::anchor_error)?;
         let mut state = self.writer()?;
         crate::conversations::deletion::require_draft_identity(&state.store.connection, draft_id)?;
         let durable: bool = state.store.connection.query_row(
@@ -308,6 +355,41 @@ impl Workbench {
                 | WorkbenchError::InvalidEncoding(message),
             ) => Ok(CurrentAnchorSource::Unavailable(message)),
             Err(error) => Err(error),
+        }
+    }
+}
+
+/// What an inline draft is opened on: a source selection or a place on a design.
+enum Selected<'a> {
+    Source {
+        selection: Utf16Range,
+        kind: AnchorKind,
+    },
+    Design(&'a crate::design::requests::DesignPlaceTarget),
+}
+
+impl Selected<'_> {
+    /// Whether `anchor`, captured from its retained `source`, is this selection.
+    fn matches(&self, anchor: &SourceAnchor, source: &[u8]) -> Result<bool, WorkbenchError> {
+        Ok(match self {
+            Self::Source { selection, kind } => {
+                let range = crate::anchors::utf16_range_to_utf8(source, *selection)
+                    .map_err(crate::anchor_error)?;
+                anchor.range() == range && anchor.kind() == *kind
+            }
+            Self::Design(target) => target.selects(anchor),
+        })
+    }
+
+    fn capture(
+        &self,
+        snapshot: &crate::anchors::SourceSnapshot,
+    ) -> Result<SourceAnchor, crate::anchors::AnchorError> {
+        match self {
+            Self::Source { selection, kind } => {
+                SourceAnchor::capture_utf16(snapshot, *selection, *kind)
+            }
+            Self::Design(target) => target.capture(snapshot),
         }
     }
 }

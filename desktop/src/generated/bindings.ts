@@ -19,7 +19,13 @@ export type Actor =
 { Provider: {
 	provider: string,
 	model: string,
-} };
+} } | 
+/**
+ *  The app itself: a message the look-again pass posts with the pictures of the agent's copy,
+ *  or the reason it could not look (SPEC-024 REQ-185.6). Neither a person nor an agent, so it
+ *  is never editable and never counts as the own agent's answer.
+ */
+"PeerSpec";
 
 /**  Registration returns the canonical focus identity, including when an alias reopens an existing project. */
 export type AddProjectResult = {
@@ -474,8 +480,11 @@ export type AnchorAttachment = {
 	basis: AttachmentBasis,
 };
 
-/**  The source selected by a discussion: a passage or one complete diagram block. */
-export type AnchorKind = "Passage" | "WholeDiagram";
+/**
+ *  The source selected by a discussion: a passage, one complete diagram block or a design
+ *  element's start tag (with [`ElementLandmarks`]).
+ */
+export type AnchorKind = "Passage" | "WholeDiagram" | "Element";
 
 /**  A conservative current attachment result that preserves the original anchor either way. */
 export type AnchorResolution = ({ Attached: AnchorAttachment }) & { Unattached?: never } | ({ Unattached: UnattachedReason }) & { Attached?: never };
@@ -513,6 +522,16 @@ export type AppInfo = {
 };
 
 /**
+ *  The agent's edits of a request applied automatically to this screen (REQ-229.6): the newest
+ *  such proposal while the file is still as it left it and it was not reverted.
+ */
+export type AppliedResult = {
+	summary: ProposalSummary,
+	/**  Start-tag offsets to outline in the saved design (its revision is the proposal's after side). */
+	changed_elements: number[],
+};
+
+/**
  *  Who decides the approval requests of a provider's discussion turns, saved per provider as
  *  `approvals` in its section of `settings.toml` (`"ask"`, `"auto_review"`, `"full_access"`).
  *  [`ProviderKind::approval_modes`] lists the modes a provider offers.
@@ -534,6 +553,77 @@ export type ApprovalMode =
  *  it raises at once. Its sandbox, deny rules and questions are unchanged.
  */
 "full_access";
+
+/**
+ *  One arrangement edit of a canvas (design §22). Positions and sizes are CSS px; node and step
+ *  ids are the canvas's own.
+ */
+export type ArrangeEdit = 
+/**  Moves a node's top-left corner (a screen dragged by its label, a section by its title). */
+({ MoveNode: {
+	id: string,
+	x: number,
+	y: number,
+} }) & { AddScreen?: never; AddSection?: never; AddStep?: never; RelabelStep?: never; RemoveNode?: never; RemoveStep?: never; RenameSection?: never; ResizeNode?: never; SetStart?: never } | 
+/**  Resizes a node (a screen's bottom-right label handle, "Save size to canvas"). */
+({ ResizeNode: {
+	id: string,
+	width: number,
+	height: number,
+} }) & { AddScreen?: never; AddSection?: never; AddStep?: never; MoveNode?: never; RelabelStep?: never; RemoveNode?: never; RemoveStep?: never; RenameSection?: never; SetStart?: never } | 
+/**  A new section, written before every other node so it is drawn below them. */
+({ AddSection: {
+	label: string,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+} }) & { AddScreen?: never; AddStep?: never; MoveNode?: never; RelabelStep?: never; RemoveNode?: never; RemoveStep?: never; RenameSection?: never; ResizeNode?: never; SetStart?: never } | ({ RenameSection: {
+	id: string,
+	label: string,
+} }) & { AddScreen?: never; AddSection?: never; AddStep?: never; MoveNode?: never; RelabelStep?: never; RemoveNode?: never; RemoveStep?: never; ResizeNode?: never; SetStart?: never } | 
+/**
+ *  A new screen showing the HTML design `file` (relative to the specification folder) in
+ *  `state` (its fragment without `#`), appended after the other nodes.
+ */
+({ AddScreen: {
+	file: string,
+	state: string | null,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+} }) & { AddSection?: never; AddStep?: never; MoveNode?: never; RelabelStep?: never; RemoveNode?: never; RemoveStep?: never; RenameSection?: never; ResizeNode?: never; SetStart?: never } | 
+/**
+ *  Removes a node and the steps from or to it. Removing a section keeps the screens inside
+ *  it; removing the start screen clears the start.
+ */
+({ RemoveNode: {
+	id: string,
+} }) & { AddScreen?: never; AddSection?: never; AddStep?: never; MoveNode?: never; RelabelStep?: never; RemoveStep?: never; RenameSection?: never; ResizeNode?: never; SetStart?: never } | 
+/**
+ *  A new step from screen `from_node` to screen `to_node`, appended after the other steps.
+ *  With `start`, the step starts from that element of the source screen; its selector is
+ *  derived from the screen's source (design §22).
+ */
+({ AddStep: {
+	from_node: string,
+	to_node: string,
+	start: StepStart | null,
+	/**  An empty label is none. */
+	label: string | null,
+} }) & { AddScreen?: never; AddSection?: never; MoveNode?: never; RelabelStep?: never; RemoveNode?: never; RemoveStep?: never; RenameSection?: never; ResizeNode?: never; SetStart?: never } | 
+/**  A step's new label; `None` or an empty label removes it. */
+({ RelabelStep: {
+	id: string,
+	label: string | null,
+} }) & { AddScreen?: never; AddSection?: never; AddStep?: never; MoveNode?: never; RemoveNode?: never; RemoveStep?: never; RenameSection?: never; ResizeNode?: never; SetStart?: never } | ({ RemoveStep: {
+	id: string,
+} }) & { AddScreen?: never; AddSection?: never; AddStep?: never; MoveNode?: never; RelabelStep?: never; RemoveNode?: never; RenameSection?: never; ResizeNode?: never; SetStart?: never } | 
+/**  The screen Play starts from (`peerspec.start`). */
+({ SetStart: {
+	node: string,
+} }) & { AddScreen?: never; AddSection?: never; AddStep?: never; MoveNode?: never; RelabelStep?: never; RemoveNode?: never; RemoveStep?: never; RenameSection?: never; ResizeNode?: never };
 
 /**  The ask beside the discussion's turn in progress, for the composer's stop control. */
 export type AskInProgress = {
@@ -584,6 +674,204 @@ export type AttachmentsUnavailableReason =
 export type BellPage = {
 	items: DiscussionInboxRow[],
 	attention_count: number,
+};
+
+/**  What a blocked request was for. */
+export type BlockedKind = 
+/**  A navigation of the frame away from its design. */
+"Navigation" | 
+/**  A file the design protocol refused. */
+"File" | "Script" | "Style" | "Font" | "Image" | "Media" | 
+/**  `fetch`, XHR, WebSocket, EventSource or a beacon. */
+"Connection" | "Frame" | "Form" | "Worker" | "Other";
+
+/**  Why a request was blocked. */
+export type BlockedReason = 
+/**  Above the project folder (or the specification folder of a standalone specification). */
+"OutsideProject" | 
+/**  Outside the shared specification folder, on a guest (D29). */
+"NotShared" | 
+/**  A name the inventory skips (`.git`, `node_modules`, …). */
+"Skipped" | 
+/**  No such file. */
+"Missing" | 
+/**  Larger than the 20 MiB asset limit. */
+"TooLarge" | 
+/**  Not an ordinary file, a link, or not readable. */
+"Unreadable" | 
+/**  The design changed after the view was registered. */
+"Changed" | 
+/**  Not a plain project-relative path. */
+"InvalidPath" | 
+/**  The frame tried to leave its design. */
+"NavigationBlocked" | 
+/**  The frame's policy refused it; the violated directive. */
+{ Policy: {
+	directive: string,
+} };
+
+/**  One entry of a view's blocked list (REQ-173.5). */
+export type BlockedRequest = {
+	kind: BlockedKind,
+	/**  The URL, or for a file the path relative to the view's root (`../x` above it). */
+	url: string,
+	reason: BlockedReason,
+};
+
+/**
+ *  The design system as a canvas shows it (REQ-235.2), present when the open canvas's screens
+ *  link its tokens stylesheet or components script.
+ */
+export type CanvasComponents = 
+/**  The Components section: one frame per component of `design_system` and a Tokens frame. */
+({ Shown: {
+	design_system: DesignSystem,
+	/**  Per component, in the order of `design_system.components`. */
+	usage: ComponentUsage[],
+} }) & { Unavailable?: never } | 
+/**
+ *  The screens link a design system this device was not given: a guest's replica holds the
+ *  shared specification's folder only (design §13, "Design system not shared").
+ */
+"NotShared" | 
+/**
+ *  The screens link the design system but it cannot be read now (its specification is not
+ *  available, or a file of it could not be read).
+ */
+({ Unavailable: {
+	reason: string,
+} }) & { Shown?: never };
+
+/**
+ *  A canvas that parsed, or why it did not: the reader then opens Source with the problem and
+ *  Design is disabled with it (REQ-231.4).
+ */
+export type CanvasContent = ({ Arranged: CanvasLayout }) & { Invalid?: never } | ({ Invalid: CanvasProblem }) & { Arranged?: never };
+
+/**  A canvas of a specification as the interface shows it (REQ-231, REQ-232). */
+export type CanvasDocument = {
+	specification_id: string,
+	relative_path: string,
+	/**  The digest of the bytes read; arrangement edits name it as their expected revision. */
+	revision: string,
+	content: CanvasContent,
+	/**
+	 *  The design system's Components section (REQ-235.2, design §23): `None` when no screen of
+	 *  this canvas links the design system's tokens stylesheet or components script, when the
+	 *  project has no design system, and for a canvas that does not parse.
+	 */
+	components: CanvasComponents | null,
+};
+
+/**  The nodes and steps of a parsed canvas. */
+export type CanvasLayout = {
+	/**  In the file's order, which is the drawing order: the first is drawn at the bottom. */
+	nodes: CanvasNode[],
+	steps: CanvasStep[],
+	/**
+	 *  The start screen's node id (`peerspec.start`, else the first screen); `None` without
+	 *  screens.
+	 */
+	start: string | null,
+	/**
+	 *  What the canvas names that cannot be followed but does not stop it from showing: a start
+	 *  that is not a screen, a subpath that is not a fragment.
+	 */
+	problems: string[],
+};
+
+/**  One node with its box in CSS px. */
+export type CanvasNode = {
+	id: string,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+	/**  JSON Canvas colour: a preset `"1"`–`"6"` or a hex colour. */
+	color: string | null,
+	kind: CanvasNodeKind,
+};
+
+/**  What a node is on the canvas. */
+export type CanvasNodeKind = 
+/**  A `group` node. */
+({ Section: {
+	label: string | null,
+} }) & { Placeholder?: never; Screen?: never } | 
+/**  A `file` node: the design shown at the node's size in `state`. */
+({ Screen: {
+	/**  As the node names it, relative to the specification folder. */
+	file: string,
+	/**  The file's name without its extension. */
+	name: string,
+	/**  The subpath's fragment without `#`. */
+	state: string | null,
+	/**  The innermost section holding the screen. */
+	section: string | null,
+	resolution: ScreenResolution,
+} }) & { Placeholder?: never; Section?: never } | 
+/**  Any other node type (text, link, or one JSON Canvas may add), shown as a placeholder. */
+({ Placeholder: {
+	node_type: string,
+} }) & { Screen?: never; Section?: never };
+
+/**
+ *  Why a canvas cannot be shown: the parse error with its position when the JSON reader gave
+ *  one, or a broken rule of the canvas (limits, duplicate ids) without a position (REQ-231.4).
+ */
+export type CanvasProblem = {
+	message: string,
+	/**  From 1. */
+	line: number | null,
+	/**  From 1. */
+	column: number | null,
+};
+
+/**
+ *  A result shown on a canvas (REQ-238, D63): the canvas on the proposal's after side and the
+ *  screens it changes or adds, which the canvas outlines ("Changed", dashed "New") and shows from
+ *  the proposal's after side while After is chosen.
+ */
+export type CanvasResult = {
+	/**
+	 *  The canvas as the proposal leaves it, its screens resolved to the proposal's after side;
+	 *  `None` when the proposal does not change the canvas file.
+	 */
+	after: CanvasContent | null,
+	/**  The files of the canvas's screens (on either side) that the proposal changes. */
+	screens: CanvasResultScreen[],
+};
+
+/**  One screen file a canvas result changes. */
+export type CanvasResultScreen = {
+	/**  Specification-relative, as the proposal records it. */
+	file: string,
+	/**  The proposal adds the file ("New"); otherwise it changes it ("Changed"). */
+	added: boolean,
+	/**
+	 *  The file's revision on the after side, which its screens show while After is chosen;
+	 *  `None` when the proposal deletes it.
+	 */
+	revision: string | null,
+};
+
+/**  The side of a node an edge attaches to, as JSON Canvas spells it. */
+export type CanvasSide = "top" | "right" | "bottom" | "left";
+
+/**  One edge as a step. */
+export type CanvasStep = {
+	id: string,
+	from_node: string,
+	from_side: CanvasSide | null,
+	to_node: string,
+	to_side: CanvasSide | null,
+	label: string | null,
+	/**  The CSS selector of the element the step starts from (`peerspec.from`). */
+	start_element: string | null,
+	/**  The selector is structural and may move (design §22). */
+	fragile: boolean,
+	/**  The step's ends the canvas has no node for, drawn as "missing screen". */
+	missing_nodes: string[],
 };
 
 /**  Whether a provider can perform one worker-context maintenance action (REQ-062.3). */
@@ -671,7 +959,7 @@ export type ChangeKind =
  */
 ({ CollaborationChanged: {
 	generation: number | null,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A shared specification changed on this device: as host, its state, options, people with
  *  access, connections, pending requests or invite link; as guest, the replica's link, people,
@@ -682,7 +970,7 @@ export type ChangeKind =
  */
 ({ ShareChanged: {
 	specification_id: string,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  The presence of a shared specification changed (who is present, their open file and code
  *  context), as this device hosts or joined it: re-read `Workbench::presence_status`, which is
@@ -693,16 +981,16 @@ export type ChangeKind =
 ({ PresenceChanged: {
 	specification_id: string,
 	version: number,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  Immutable creation evidence was published or its review decision changed. */
 ({ CreationProposalChanged: {
 	conversation_id: string,
 	proposal_id: string,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  The published catalog changed; `generation` is its publication generation. */
 ({ CatalogChanged: {
 	generation: number,
-} }) & { AgentSetupChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  The core changed or learned of a change to a document's saved bytes; `revision` is the
  *  content digest that `Workbench::document_revision` reports for them.
@@ -711,7 +999,7 @@ export type ChangeKind =
 	specification_id: string,
 	relative_path: string,
 	revision: string,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A discussion's messages, resolution, title, read state or composer selection changed;
  *  `version` is its committed change version.
@@ -719,7 +1007,7 @@ export type ChangeKind =
 ({ ConversationChanged: {
 	conversation_id: string,
 	version: number,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  An agent run's snapshot changed (including `Queued` and `Applying` statuses and previews);
  *  `version` is its committed snapshot version.
@@ -727,7 +1015,7 @@ export type ChangeKind =
 ({ RunChanged: {
 	run_id: string,
 	version: number,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A steering request of a run was admitted or changed status; `version` counts the run's
  *  committed steering changes.
@@ -735,7 +1023,7 @@ export type ChangeKind =
 ({ SteeringChanged: {
 	run_id: string,
 	version: number,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never } | 
 /**
  *  A discussion's follow-ups (messages waiting for its turn to end) were queued, edited,
  *  removed, held or delivered; `version` is the value `Workbench::list_follow_ups` reports.
@@ -743,7 +1031,7 @@ export type ChangeKind =
 ({ FollowUpsChanged: {
 	conversation_id: string,
 	version: number,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's editing mode, options, queue, job state or pause reason changed;
  *  `revision` is the specification's `EditingActivity::revision`.
@@ -751,12 +1039,12 @@ export type ChangeKind =
 ({ EditingChanged: {
 	specification_id: string,
 	revision: number,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  A long operation registered under an interface-chosen identifier settled. */
 ({ OperationSettled: {
 	operation_id: string,
 	outcome: OperationOutcome,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A long operation registered under an interface-chosen identifier reported progress
  *  (fetch and branch switch; design §6, DR-18). Not tied to a commit and not versioned;
@@ -765,14 +1053,14 @@ export type ChangeKind =
 ({ OperationProgressed: {
 	operation_id: string,
 	progress: OperationProgress,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's recovery state changed: a source operation needs or finished recovery,
  *  or its editing queue could not record why it stopped. Re-read its recovery and activity.
  */
 ({ RecoveryChanged: {
 	specification_id: string,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  An application setting was saved (by this or another window of the person's interface):
  *  re-read the settings of `area`. Not versioned and not tied to a specification; every save
@@ -780,7 +1068,7 @@ export type ChangeKind =
  */
 ({ SettingsChanged: {
 	area: SettingsArea,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  The exclusive group or attention of one or more discussions changed. Re-read the inbox,
  *  counts and the destination's discussion lists. The fields name the owner: a specification
@@ -792,7 +1080,7 @@ export type ChangeKind =
 ({ DiscussionGroupChanged: {
 	project_id: string | null,
 	specification_id: string | null,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A provider's account limits changed: a refresh started or settled, a provider update or a
  *  limit event of a run was merged, or saved settings made them stale. Not versioned and not
@@ -800,13 +1088,23 @@ export type ChangeKind =
  */
 ({ ProviderLimitsChanged: {
 	provider: ProviderKind,
-} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  The latest provider setup changed: a discovery finished, or one provider's facts were read
  *  again (Check again, the sign-in refresh, sign-in or sign-out). Not versioned and not tied to
  *  a commit (the setup is held in memory); re-read `Workbench::latest_agent_setup`.
  */
-({ AgentSetupChanged: Record<string, never> }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+({ AgentSetupChanged: Record<string, never> }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; LookAgainRequested?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+/**
+ *  A look-again check of the agent run `run_id` is pending (SPEC-024 REQ-185): the host
+ *  renders and captures the agent's copy of its screens and answers with
+ *  `Workbench::attach_look_again_pictures` or `Workbench::skip_look_again`. Published once
+ *  per check after its row was committed; not versioned. After a `Resync` the host reads the
+ *  pending checks again (`Workbench::pending_look_again_checks`).
+ */
+({ LookAgainRequested: {
+	run_id: string,
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  Notices were missed or cannot be described; re-read every visible snapshot. */
 "Resync";
 
@@ -815,6 +1113,17 @@ export type ChangeNotice = {
 	/**  Increases by one per notice of this workbench, starting at 1. */
 	sequence: number,
 	kind: ChangeKind,
+};
+
+/**
+ *  The elements a change between two revisions of a design touched (design §5, REQ-186.2), as
+ *  start-tag offsets: `before` in the old revision (changed and removed elements, outlined in the
+ *  before view) and `after` in the new one (changed and added elements, outlined in the after
+ *  view). Each list is in source order and holds at most [`MAXIMUM_CHANGED_ELEMENTS`] offsets.
+ */
+export type ChangedElements = {
+	before: number[],
+	after: number[],
 };
 
 /**  An opened local project of the host's repository that a guest may choose as their checkout. */
@@ -1018,6 +1327,16 @@ export type CompactionOutcome =
  */
 "ScheduledBeforeNextRequest";
 
+/**  Which screens of the open specification's canvases use one component. */
+export type ComponentUsage = {
+	tag: string,
+	/**
+	 *  Each screen once, by its design file and state, however many canvases place it: "used on
+	 *  ‹n› screens" is their count.
+	 */
+	screens: UsedScreen[],
+};
+
 /**
  *  Durable discussion choices. An absent model uses the saved provider defaults until selected.
  *  `to` is required in the stored JSON: a missing or unknown recipient makes the stored value
@@ -1158,6 +1477,29 @@ export type ComposerState = {
 	 *  context, in One session it sets "Compact before next request", or why it cannot be sent.
 	 */
 	compact_command: CompactCommand,
+	/**
+	 *  Send is offered with an empty field: only a design's selection dialog
+	 *  ([`Workbench::design_composer_state`]) while a selection is open (Polish, SPEC-024 D32) or
+	 *  the design draft has places. Send stays unavailable for `send_unavailable`.
+	 */
+	send_without_text: boolean,
+};
+
+/**  The clicked element's computed styles (D15 with D45's properties), as the frame computed them. */
+export type ComputedStyles = {
+	font_family: string,
+	font_size: string,
+	font_weight: string,
+	line_height: string,
+	color: string,
+	background_color: string,
+	display: string,
+	width: string,
+	height: string,
+	margin: string,
+	padding: string,
+	gap: string,
+	border_radius: string,
 };
 
 /**  Additional captured authority, independent of edit approval and execution order. */
@@ -1351,6 +1693,13 @@ export type ConversationSnapshot = {
 	steerable_after_ordinal: number | null,
 };
 
+/**  A design request on this screen whose agent is cooking (D66). */
+export type CookingRequest = {
+	conversation_id: string,
+	/**  Place 1 in the saved design. */
+	place: ResultPlace,
+};
+
 /**
  *  A summed cost in one currency: an exact decimal string (`"1.2734"`) and the ISO 4217 code the
  *  provider reported (`"USD"`). Never a balance, a bill or an estimate.
@@ -1408,6 +1757,23 @@ export type CreationProposalSummary = {
 	decided_at: string | null,
 } & ProposalOrigin;
 
+/**  One token of a design, as Tweaks and the properties panel list it. */
+export type CustomProperty = {
+	/**  With its leading `--`, as written. */
+	name: string,
+	/**  The declared value as written, without surrounding whitespace and `!important`. */
+	value: string,
+	kind: CustomPropertyKind,
+	source: TokenSource,
+};
+
+/**  What a token's value is, which picks its editor and its group in the properties panel. */
+export type CustomPropertyKind = 
+/**  A hex colour, a colour function or a named colour. */
+"Colour" | 
+/**  A number with a length or percentage unit, or `0`. */
+"Length" | "Other";
+
 /**
  *  The process recorded beside a data directory's lock. It is informational only: the lock, not
  *  this record, decides ownership, so a record may be stale or absent while another process holds it.
@@ -1451,6 +1817,657 @@ export type DefaultModels = {
 	discussions: InlineChatDefaults | null,
 	prompt_refiner: ModelDefault,
 	diagram_repair: ModelDefault,
+};
+
+/**
+ *  What a design request asks of the agent (REQ-181.1): exactly the actions of design §8, stored
+ *  by variant name in `design_requests.action` and named so in the agent context. The selection
+ *  dialog sends all but `NewScreen`, which only Design a screen sends (REQ-187.1); the component
+ *  actions name a component of the design system.
+ */
+export type DesignAction = 
+/**
+ *  Do what each place's words say. A request with nothing written is sent as Polish (D32),
+ *  so the interface sends Describe unless the person chose Polish.
+ */
+"Describe" | 
+/**  Polish the selection (D32); only a request with nothing written. */
+"Polish" | 
+/**  Three alternatives of the selection (REQ-230). */
+"Variations" | "ComponentEdit" | "ComponentUse" | 
+/**  More ▸ Add states: the empty, loading and error states (D37). */
+"AddStates" | 
+/**  More ▸ Fill with realistic content (D37). */
+"FillContent" | 
+/**  More ▸ Check at other sizes (D37). */
+"CheckSizes" | 
+/**  Design a screen: a placeless request for a new design (REQ-187.1). */
+"NewScreen";
+
+/**  A box in the frame's viewport, in CSS pixels; the interface scales it by the frame's zoom. */
+export type DesignBounds = {
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
+};
+
+/**  One shared component: a custom element the components script registers. */
+export type DesignComponent = {
+	/**  The custom element's name, which is also its gallery fragment. */
+	tag: string,
+	/**
+	 *  The fragment (without `#`) of the gallery state showing the component; `None` when the
+	 *  gallery has no element with that `id`.
+	 */
+	gallery_fragment: string | null,
+	/**
+	 *  The place (`data-ps-at`) of the gallery's element with that `id` in `gallery_revision`,
+	 *  which Edit component selects (REQ-235.3); `None` with no fragment.
+	 */
+	gallery_offset: number | null,
+};
+
+/**
+ *  The composer of a design's selection dialog (SPEC-024 design §8, §24): the design, the
+ *  dialog's inline draft once it has one, and whether a selection is open in it.
+ * 
+ *  On the interface wire every field is required and unknown fields are refused.
+ */
+export type DesignComposerRequest = {
+	specification_id: string,
+	/**  The design or canvas, relative to the specification. */
+	relative_path: string,
+	/**  The dialog's inline draft; `None` while its field has never held text. */
+	discussion_draft_id: string | null,
+	selection_open: boolean,
+};
+
+/**  The unsent request on one design or canvas (REQ-178.3). */
+export type DesignDraft = {
+	id: string,
+	specification_id: string,
+	/**  The design or canvas, relative to the specification's folder. */
+	relative_path: string,
+	/**  Bumped by every change; the compare-and-set token of the next change. */
+	revision: number,
+	body: string,
+	preferences: ComposerPreferences,
+	visibility: DiscussionVisibility,
+	viewport: DesignViewport,
+	look_again: boolean,
+	places: DesignPlace[],
+};
+
+/**  The whole value of a design draft that [`Workbench::save_design_draft`] stores. */
+export type DesignDraftInput = {
+	/**  The tray's note for the whole request; may be empty. */
+	body: string,
+	/**  The recipient, model and approval the request goes with. */
+	preferences: ComposerPreferences,
+	/**  Who reads the discussion the request starts. */
+	visibility: DiscussionVisibility,
+	viewport: DesignViewport,
+	look_again: boolean,
+	/**  The kept places in order, at most 24; numbered from 1. */
+	places: DesignPlaceInput[],
+};
+
+/**  One direct edit of a design (design §25). `Size` and `Move` are cut (D58). */
+export type DesignEdit = 
+/**
+ *  New text for an element that holds only text; written with `&`, `<` and `>` escaped and
+ *  U+00A0 as `&nbsp;`.
+ */
+({ Text: {
+	element: DesignEditElement,
+	text: string,
+} }) & { Duplicate?: never; Remove?: never; Style?: never; Token?: never } | 
+/**
+ *  One property for every selected element (at most 24): a value of at most 200
+ *  characters, or `var(--token)` of a token the design declares.
+ */
+({ Style: {
+	elements: DesignEditElement[],
+	property: StyleProperty,
+	value: string,
+} }) & { Duplicate?: never; Remove?: never; Text?: never; Token?: never } | ({ Remove: {
+	element: DesignEditElement,
+} }) & { Duplicate?: never; Style?: never; Text?: never; Token?: never } | 
+/**  A copy of the element's whole source range right after it. */
+({ Duplicate: {
+	element: DesignEditElement,
+} }) & { Remove?: never; Style?: never; Text?: never; Token?: never } | 
+/**  A new value for the token `name` (with its `--`) where it is declared. */
+({ Token: {
+	name: string,
+	value: string,
+} }) & { Duplicate?: never; Remove?: never; Style?: never; Text?: never };
+
+/**
+ *  An element a direct edit names: its start tag's offset in the revision on screen (its
+ *  `data-ps-at`) and, when the selected element has no place of its own, why (REQ-179.4).
+ */
+export type DesignEditElement = {
+	offset: number,
+	/**  Set for a stand-in, which is refused (`StandIn`). */
+	stand_in: StandInReason | null,
+};
+
+/**  Where a clicked link in a design points (REQ-173.6). */
+export type DesignLink = 
+/**  A fragment of the design itself, without its `#`. */
+({ Fragment: {
+	fragment: string,
+} }) & { Design?: never; External?: never; NotOpenable?: never } | 
+/**
+ *  Another design of the same specification, by its specification-relative path, with the
+ *  fragment (state) it names. The interface opens it in the reader.
+ */
+({ Design: {
+	relative_path: string,
+	fragment: string | null,
+} }) & { External?: never; Fragment?: never; NotOpenable?: never } | 
+/**
+ *  A web page (`http` or `https`) that the external-link check accepted: shown with Open in
+ *  browser.
+ */
+({ External: {
+	url: string,
+} }) & { Design?: never; Fragment?: never; NotOpenable?: never } | 
+/**
+ *  Anything else (another file of the project, another scheme): its target is shown, nothing
+ *  opens.
+ */
+({ NotOpenable: {
+	url: string,
+} }) & { Design?: never; External?: never; Fragment?: never };
+
+/**
+ *  The look-again switch's default for this person on this device (SPEC-024 D14, REQ-185.5):
+ *  whether a new design request asks Peer Spec to look at the agent's result. On until the person
+ *  turns it off; the interface writes it when the tray's or the dialog's switch changes and reads
+ *  it when it starts a design draft, and each draft and sent request keeps its own value. It is
+ *  not a Settings page item.
+ */
+export type DesignLookAgainPreference = {
+	look_again: boolean,
+};
+
+/**
+ *  What the host makes of one envelope a design frame posted (REQ-189.1).
+ * 
+ *  Produced by [`crate::Workbench::check_design_message`]. Every variant is view state only: no
+ *  message starts a capture, a request, a navigation of the app, a file access or a write.
+ *  [`DesignMessage::Dropped`] and [`DesignMessage::Rejected`] name their reason, which the
+ *  interface may report on the console but never acts on.
+ */
+export type DesignMessage = 
+/**  The design loaded; its document size in CSS pixels. */
+({ Ready: {
+	width: number | null,
+	height: number | null,
+	fonts_ready: boolean,
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+/**
+ *  Policy refusals were added to the view's blocked list: how many the list now holds (at
+ *  most 50) and how many were counted in all.
+ */
+({ Blocked: {
+	listed: number,
+	count: number,
+} }) & { Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+/**  A forwarded key the interface may treat as pressed in the app; never a key that writes. */
+({ Key: {
+	key: string,
+	code: string,
+	shift: boolean,
+	alt: boolean,
+	control: boolean,
+	meta: boolean,
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+/**  A link click, resolved against the view. */
+({ Link: {
+	link: DesignLink,
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+/**
+ *  With Select, the place under the pointer (a start tag of the revision) and its box, or
+ *  nothing under the pointer.
+ */
+({ Hover: {
+	offset: number | null,
+	bounds: DesignBounds | null,
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+/**  With Select, a click on an element (REQ-179.1, .4, .5). */
+({ Pick: {
+	pick: DesignPick,
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+/**  With Select, a click on empty space: clear the selection unless `shift`. */
+({ Clear: {
+	shift: boolean,
+} }) & { Blocked?: never; Boxes?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+/**  The boxes of the places the host set, each offset a start tag of the revision. */
+({ Boxes: {
+	places: PlaceBounds[],
+} }) & { Blocked?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+/**
+ *  The document scrolled to `x`, `y` (CSS pixels); a rendered review scrolls the other side
+ *  with it.
+ */
+({ Scroll: {
+	x: number | null,
+	y: number | null,
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; StepBoxes?: never; StepClicked?: never } | 
+/**  Where the start elements of the steps the host set are, by step (REQ-232.1). */
+({ StepBoxes: {
+	steps: StepBounds[],
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepClicked?: never } | 
+/**
+ *  In Play, a click on the start element of step `step` (REQ-233.2). The id is the frame's
+ *  word: the interface follows it only when it names a step leaving the screen it shows.
+ */
+({ StepClicked: {
+	step: string,
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
+/**  In Play, a click on nothing that starts a step: outline the elements that do (REQ-233.2). */
+({ Missed: Record<string, never> }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+/**  A well-formed message the host never acts on: a key that writes (D50). */
+({ Dropped: {
+	name: string,
+	reason: string,
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+/**  The envelope breaks the protocol; `name` is the message name when known. */
+({ Rejected: {
+	name: string | null,
+	reason: string,
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never };
+
+/**
+ *  A checked pick: the place (checked against the revision, with what the source says about it)
+ *  and the clicked element as the frame described it. Everything but `offset`, `tag` and
+ *  `text_only` comes from the frame and may be wrong in a hostile design (design §6, D50); it is
+ *  shown and sent as reported, never used to decide a write.
+ */
+export type DesignPick = {
+	/**  The start tag of the place in the revision on screen. */
+	offset: number,
+	/**  The place's tag name in the source (lowercase). */
+	tag: string,
+	reason: PlaceReason,
+	/**
+	 *  The place holds only text in the source (no child elements, not raw text such as
+	 *  `script`, `style`, `title` or `textarea`), so its text can be edited in place (REQ-180.1).
+	 */
+	text_only: boolean,
+	/**  From the root; the last step is the clicked element. */
+	path: PathStep[],
+	/**  The clicked element's text, whitespace collapsed, at most 200 characters. */
+	text: string,
+	/**
+	 *  The clicked element's whole text as the frame decoded it, when it has no child elements
+	 *  and at most 10 000 characters; the text field over the element starts from it.
+	 */
+	content: string | null,
+	/**  The place's box. */
+	bounds: DesignBounds,
+	styles: ComputedStyles,
+	/**  The accessible role computed from markup; empty for none. */
+	role: string,
+	/**  The accessible name computed from markup, at most 200 characters. */
+	name: string,
+	shift: boolean,
+	/**  The click is the second of a double-click: the text field opens (REQ-180.1). */
+	double: boolean,
+};
+
+/**
+ *  One screen of a request as the interface shows it when the person sends: the design frame's
+ *  rectangle in the main window, in CSS pixels, with the places' overlay above it, and the scale
+ *  the frame is drawn at (a fixed size scaled down to the room it has). The rectangle is the part
+ *  of the frame that is visible.
+ */
+export type DesignPictureClip = {
+	/**  The screen, as the request's places name it (relative to their specification's folder). */
+	screen_path: string,
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
+	/**  The frame's drawn size divided by the design's CSS size; 1 when it is not scaled. */
+	frame_scale: number | null,
+};
+
+/**  Whether a design picture was taken. */
+export type DesignPictureContent = 
+/**  The message attachment (its `id`) that holds the picture. */
+({ Attached: {
+	attachment_id: string,
+} }) & { Missing?: never } | 
+/**  The capture failed; `reason` says why (REQ-183.4). */
+({ Missing: {
+	reason: string,
+} }) & { Attached?: never };
+
+/**  One numbered place of a design draft or request. */
+export type DesignPlace = {
+	/**  1 to 24, in the order the places were kept. */
+	number: number,
+	/**  The target in `source_revision`. */
+	target: DesignPlaceTarget,
+	specification_id: string,
+	screen_path: string,
+	screen_node: string | null,
+	/**  The revision the place's anchor holds. */
+	source_revision: string,
+	words: string,
+	details: DesignPlaceDetails,
+	/**
+	 *  The design changed and the place could not be found in it (REQ-178.4): shown as "Not
+	 *  found"; the draft cannot be sent until it is removed or picked again.
+	 */
+	not_found: boolean,
+};
+
+/**  A place's box in CSS pixels of its viewport, as the frame measured it. */
+export type DesignPlaceBox = {
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
+};
+
+/**
+ *  What the frame reported about a place when it was picked (REQ-179.5): shown and sent to the
+ *  agent as reported, never used to decide a write (D50).
+ */
+export type DesignPlaceDetails = {
+	bounds: DesignPlaceBox | null,
+	viewport: DesignViewport,
+	/**  Computed styles by CSS property name (`font-size`, `color`, …), at most 32. */
+	styles: { [key in string]: string },
+	/**  The accessible role computed from markup; empty for none. */
+	role: string,
+	/**  The accessible name computed from markup. */
+	name: string,
+};
+
+/**  A place the interface sends: in a draft (with its words) or the selection open in the dialog. */
+export type DesignPlaceInput = {
+	target: DesignPlaceTarget,
+	/**  The screen's specification; all places of a request share one (D52). */
+	specification_id: string,
+	/**  The design, relative to its specification's folder. */
+	screen_path: string,
+	/**  The canvas node, when picked on a canvas. */
+	screen_node: string | null,
+	/**  The revision on screen when the place was picked; the target is checked against it. */
+	source_revision: string,
+	/**  At most 4 KiB. The dialog's open selection carries none: its words are the field's text. */
+	words: string,
+	details: DesignPlaceDetails,
+};
+
+/**
+ *  Where a place is on its screen. The core captures the anchor from the saved design: an
+ *  element's start tag, or the document's first start tag for the whole screen and an area.
+ */
+export type DesignPlaceTarget = 
+/**  The element whose start tag begins at `offset` (its `data-ps-at`) in the place's revision. */
+({ Element: {
+	offset: number,
+	/**  The clicked element when it has no place of its own (REQ-179.4). */
+	stand_in: StandIn | null,
+} }) & { Area?: never } | 
+/**  The screen as a whole (D28). */
+"Screen" | 
+/**  An area drawn on the screen. */
+({ Area: {
+	region: Region,
+} }) & { Element?: never };
+
+/**
+ *  What a discussion list row says of a design request's discussion (REQ-181.6): it is listed at
+ *  place 1's element with "‹n› places", or as "Whole design" when place 1 has no element.
+ */
+export type DesignRequestListing = {
+	places: number,
+	whole_design: boolean,
+	/**
+	 *  Cooking, ready on the design, kept or discarded (REQ-229.4); `None` before the agent
+	 *  took it up or when it answered without a change.
+	 */
+	state: DesignRequestState | null,
+};
+
+/**
+ *  What a design request's row in the Discussions panel says (REQ-229.4), derived from its runs,
+ *  look-again checks and the newest proposal of its discussion; never stored.
+ */
+export type DesignRequestState = 
+/**
+ *  A turn of the discussion's context runs or waits in its queue, or its look-again pass is
+ *  pending.
+ */
+"Cooking" | 
+/**  Its newest proposal waits for a decision: the result shows on the design. */
+"Ready" | 
+/**  Its newest proposal was accepted. */
+"Kept" | 
+/**  Its newest proposal was rejected. */
+"Discarded";
+
+/**  One pending result on a screen (design §18). */
+export type DesignResult = {
+	/**  The proposal: its identity, discussion, digests the decision is bound to and status. */
+	summary: ProposalSummary,
+	/**  The design request message the result answers. */
+	request_message_id: string,
+	/**  Place 1 in the proposal's after side of this screen. */
+	place: ResultPlace,
+	/**  Start-tag offsets to outline in the after view (changed and added elements). */
+	changed_elements: number[],
+	/**
+	 *  How the result shows its request's variations (REQ-230): one alternative at a time, an
+	 *  ordinary result, or one that says "No variations found".
+	 */
+	variation: ResultVariation,
+	/**
+	 *  A file of the proposal changed after it was made, so Keep opens the change card's
+	 *  refreshed preview (D54).
+	 */
+	changed_since: boolean,
+	/**
+	 *  The proposal's other files (specification-relative), which Keep reviews first (D35). On a
+	 *  canvas, the files that are neither the canvas nor a screen of it on either side.
+	 */
+	other_files: string[],
+	/**  What the result changes on a canvas (REQ-238); `None` for a result on a design. */
+	canvas: CanvasResult | null,
+};
+
+/**  What a screen shows of its agent results (design §18). */
+export type DesignResults = {
+	/**  The pending results, newest first: the first shows, the others are in the bar's menu. */
+	results: DesignResult[],
+	applied: AppliedResult | null,
+	cooking: CookingRequest[],
+};
+
+/**  One design a proposal contains. */
+export type DesignReviewScreen = {
+	/**  Specification-relative, as the views are registered with. */
+	relative_path: string,
+	/**
+	 *  Which sides exist: an `Added` design has no before view and a `Deleted` one no after
+	 *  view (registering the missing side is refused). A rename is a `Deleted` and an `Added`
+	 *  screen.
+	 */
+	kind: EntryKind,
+	/**
+	 *  Offsets to outline: `before` in the before view (changed and removed elements), `after`
+	 *  in the after view (changed and added elements). An added design outlines its top-level
+	 *  elements after, a deleted one before.
+	 */
+	changed_elements: ChangedElements,
+};
+
+/**  The designs one proposal contains, for its change card's Rendered display (REQ-186). */
+export type DesignReviewViews = {
+	/**  The proposal's specification, which the views are registered for. */
+	specification_id: string,
+	/**
+	 *  The proposal's `.html`/`.htm` entries in the proposal's path order; empty when it changes
+	 *  no design.
+	 */
+	screens: DesignReviewScreen[],
+};
+
+/**
+ *  One send of a design request (design §8): the design draft at `draft_revision` with the
+ *  selection open in the dialog, as one discussion. Identity, recipient, choice and refinement
+ *  follow [`crate::agent::SubmitRequest`]: the same `submission_id` and `content_digest` (the
+ *  interface computes it over the design draft revision, the dialog's draft revision and the
+ *  action) return the stored receipt.
+ */
+export type DesignSubmitRequest = {
+	draft_id: string,
+	draft_revision: number,
+	/**
+	 *  The selection dialog's inline draft and the revision its field's text was saved as;
+	 *  `None` when the dialog has none (an empty field): the core then makes one.
+	 */
+	discussion_draft: DraftRevision | null,
+	/**
+	 *  The selection open in the dialog, sent as the last place with the field's text as its
+	 *  words (its own `words` must be empty); `None` for the tray's Send.
+	 */
+	current_place: DesignPlaceInput | null,
+	action: DesignAction,
+	/**  The component name of a component action; `None` otherwise. */
+	action_detail: string | null,
+	/**
+	 *  The calling window's registered views of the request's screens, whose blocked requests
+	 *  and loaded files go with the request.
+	 */
+	view_ids: string[],
+	submission_id: string,
+	content_digest: string,
+	to: ComposerRecipient,
+	answer_only: boolean,
+	choice: AgentChoice | null,
+	refinement_id: string | null,
+};
+
+/**
+ *  The project's design system as read now: its specification, the revision of each of its
+ *  three files (`None` for one that is missing), its components and its tokens.
+ */
+export type DesignSystem = {
+	specification_id: string,
+	title: string,
+	tokens_revision: string | null,
+	components_revision: string | null,
+	/**
+	 *  Register a `Live` view of `gallery.html` in the design system's specification at this
+	 *  revision to show a component's gallery state.
+	 */
+	gallery_revision: string | null,
+	/**  In the order the components script registers them, at most 200. */
+	components: DesignComponent[],
+	/**  The custom properties of `tokens.css`, each from `TokenSource::DesignSystem`. */
+	tokens: CustomProperty[],
+};
+
+/**  A registered view: the frame loads `url`. */
+export type DesignView = {
+	view_id: string,
+	/**
+	 *  The design's URL on the design origin: `<origin>/<view id>/<virtual folders>/<path below
+	 *  the root>`; the interface may append a fragment (a canvas screen's state).
+	 */
+	url: string,
+	/**  The served design's revision (its content digest). */
+	revision: string,
+	/**
+	 *  False in a project not marked trusted (D24): no script runs and the frame's sandbox must
+	 *  not include `allow-scripts`.
+	 */
+	scripts: boolean,
+	/**
+	 *  The width the design declares with `<meta name="viewport">` (design §5), which the
+	 *  interface shows it at unless the person chose another size (REQ-175.2).
+	 */
+	declared_viewport_width: number | null,
+};
+
+/**  What a view blocked and loaded so far. */
+export type DesignViewAccounting = {
+	/**  At most 50 distinct entries, in the order they happened. */
+	blocked: BlockedRequest[],
+	/**  Every blocked request counted, listed or not. */
+	blocked_count: number,
+	/**  Paths relative to the view's root that were served, at most 256. */
+	loaded_paths: string[],
+};
+
+/**
+ *  What `register_design_view` shows: a design of a specification, by its specification-relative
+ *  path, from one source.
+ */
+export type DesignViewRequest = {
+	specification_id: string,
+	relative_path: string,
+	source: DesignViewSource,
+	replaces: ReplacedView | null,
+};
+
+/**
+ *  Which bytes a view renders (design §4). A `variant` (1–3) shows one alternative of a variation
+ *  result (design §19).
+ */
+export type DesignViewSource = 
+/**  The file on disk at `expected_revision`; a reload registers a new view. */
+({ Live: {
+	expected_revision: string,
+} }) & { AgentCopy?: never; HistoryVersion?: never; ProposalAfter?: never; ProposalBefore?: never } | 
+/**
+ *  The proposal's recorded bytes before it, for the files it contains; live files for the
+ *  rest, the design itself included when the proposal does not change it (REQ-186.3).
+ */
+({ ProposalBefore: {
+	proposal_id: string,
+} }) & { AgentCopy?: never; HistoryVersion?: never; Live?: never; ProposalAfter?: never } | 
+/**
+ *  The proposal's recorded bytes after it, for the files it contains; live files for the
+ *  rest. `variant` (1–3) serves a variation result with only that alternative.
+ */
+({ ProposalAfter: {
+	proposal_id: string,
+	variant: number | null,
+} }) & { AgentCopy?: never; HistoryVersion?: never; Live?: never; ProposalBefore?: never } | 
+/**
+ *  The agent's private copy of a run's context for the files inside the specification folder,
+ *  live files for the rest; only while the run's look-again check is pending. `variant` (1–3)
+ *  shows one alternative of a variation result, for the look-again pictures of all three.
+ */
+({ AgentCopy: {
+	run_id: string,
+	variant: number | null,
+} }) & { HistoryVersion?: never; Live?: never; ProposalAfter?: never; ProposalBefore?: never } | 
+/**  A version kept in local history. */
+({ HistoryVersion: {
+	entry_id: number,
+	side: HistorySide,
+} }) & { AgentCopy?: never; Live?: never; ProposalAfter?: never; ProposalBefore?: never };
+
+/**
+ *  The viewport a design was shown at: its CSS size and the device size's name, if one was
+ *  chosen (REQ-174).
+ */
+export type DesignViewport = {
+	width: number,
+	height: number,
+	name: string | null,
 };
 
 /**  A bundle that was written. */
@@ -1698,6 +2715,11 @@ export type DiscussionSummary = {
 	attention: DiscussionAttention | null,
 	/**  The same exclusive group used by the cross-specification inbox; absent when resolved. */
 	group: DiscussionGroup | null,
+	/**
+	 *  The design request that started the discussion (SPEC-024 REQ-181.6): listed with its
+	 *  number of places, or as "Whole design"; `None` for any other discussion.
+	 */
+	design_request: DesignRequestListing | null,
 };
 
 /**  Who can read a discussion. */
@@ -1730,7 +2752,11 @@ export type DocumentInventory = {
 };
 
 /**  Supported presentation kinds; unsupported files remain explicit inventory entries. */
-export type DocumentKind = "Markdown" | "Image" | "Unsupported" | "SourceText";
+export type DocumentKind = "Markdown" | "Image" | "Unsupported" | "SourceText" | 
+/**  An HTML design (`.html`, `.htm`): UTF-8 text edited by agents and shown as a design. */
+"Design" | 
+/**  A canvas (`.canvas`, JSON Canvas 1.0) arranging a specification's designs as screens. */
+"Canvas";
 
 /**
  *  Where the person last read one document: the Read view's scroll position as a share of the
@@ -1782,6 +2808,12 @@ export type Draft = {
 	body: string,
 	/**  The files this revision carries, in order; a submission posts them with its text. */
 	attachments: Attachment[],
+};
+
+/**  A saved draft revision the interface names. */
+export type DraftRevision = {
+	draft_id: string,
+	revision: number,
 };
 
 /**
@@ -1916,6 +2948,48 @@ export type EditingOptions = {
 	worker_reasoning: string | null,
 	idle_context_minutes?: number | null,
 };
+
+/**
+ *  Landmarks that identify an element when its start tag's text moved or changed (D22), kept
+ *  with the anchor as immutable evidence and covered by its digest.
+ */
+export type ElementLandmarks = {
+	scope: ElementScope,
+	/**  ASCII-lowercased tag name. */
+	tag: string,
+	/**  The `id` attribute as written; an empty `id` is none. */
+	id: string | null,
+	/**  At most [`ELEMENT_CLASS_LIMIT`] classes, in source order without duplicates. */
+	classes: string[],
+	/**
+	 *  `tag#id.class` steps from the root to the element's parent, at most the innermost
+	 *  [`ELEMENT_PATH_LIMIT`]. The element's own tag, id and classes are separate landmarks, so
+	 *  the path still matches when they change.
+	 */
+	path: string[],
+	/**
+	 *  The element's shown source text, whitespace collapsed, at most
+	 *  [`ELEMENT_TEXT_EXCERPT_CHARS`] characters; empty for void and unclosed elements.
+	 */
+	text_excerpt: string,
+	/**
+	 *  Set when the selected element has no place of its own; this anchor is its nearest
+	 *  source element.
+	 */
+	stand_in: StandIn | null,
+	/**  The region of an area on this screen; whole-design anchors only. */
+	region: Region | null,
+};
+
+/**  What an element anchor stands for. */
+export type ElementScope = 
+/**  A selected element. */
+"Element" | 
+/**
+ *  The design as a whole: a request without an element (D28) or an area (D58), anchored on
+ *  the document's first start tag.
+ */
+"WholeDesign";
 
 /**
  *  A token chosen in the composer: the canonical link to save, the label it shows and what it
@@ -2180,6 +3254,32 @@ export type HeldReason =
  */
 "LargeChange";
 
+/**  What kind of change an entry records. */
+export type HistoryKind = 
+/**  A person's direct edit, tweak or arrangement. */
+"OwnChange" | 
+/**  The inverse of an own change or restore (`undoes` names it). */
+"Undo" | 
+/**  An undone change written again (`undoes` names the undo entry). */
+"Redo" | 
+/**  An earlier version written again. */
+"Restore" | 
+/**  An accepted agent change (`proposal_id` and `conversation_id` name it). */
+"AgentChange";
+
+/**  Which entries [`Workbench::clear_local_history`] removes. */
+export type HistoryScope = 
+/**  One document's entries (Version history's Clear history…). */
+{ Document: {
+	specification_id: string,
+	relative_path: string,
+} } | 
+/**  Every entry (Settings → Storage). */
+"All";
+
+/**  Which side of a local history entry a [`DesignViewSource::HistoryVersion`] shows. */
+export type HistorySide = "Before" | "After";
+
 /**
  *  A specification image shown as a document of its own: the digest of its bytes, which names the
  *  image in the asset protocol (`crate::content`) so that a changed file is refused, not served.
@@ -2413,6 +3513,20 @@ export type JoinTarget =
 ({ Invitation: {
 	link: string,
 } }) & { Nearby?: never };
+
+/**  What Keep this left (REQ-230.4). */
+export type KeptVariation = 
+/**  The re-derived proposal `proposal_id` was accepted, as Keep accepts a result. */
+({ Kept: {
+	proposal_id: string,
+} }) & { Review?: never } | 
+/**
+ *  The re-derived proposal also changes other files, or a file changed since it was made, so
+ *  it waits for the change card's review, as Keep does then (design §18, D35, D54).
+ */
+({ Review: {
+	proposal_id: string,
+} }) & { Kept?: never };
 
 /**  The kind of work a request performs, which selects the lane it runs on (see the module table). */
 export type Lane = 
@@ -2684,6 +3798,11 @@ export type Message = {
 	suggested_replies: string[],
 	/**  The files posted with the message, in order; every version of the message has them. */
 	attachments: Attachment[],
+	/**
+	 *  For a design request's message, the screen of each picture and the attachment that holds
+	 *  it, or why it is missing (SPEC-024 REQ-183); empty for every other message.
+	 */
+	design_pictures: MessageDesignPicture[],
 };
 
 /**  The agent a message was sent to: its owner and what it was asked to do. */
@@ -2704,6 +3823,20 @@ export type MessageAgentRequest = {
 	 *  own line) or a request the owner wrote to their own agent.
 	 */
 	card: AgentRequestCard | null,
+};
+
+/**
+ *  One picture of a design message as its transcript shows it (design §8 "Reading", REQ-183.3,
+ *  REQ-183.4): the screen it is of and either the message attachment that holds it or why it is
+ *  missing. Read from `design_pictures` with the message, in picture order.
+ */
+export type MessageDesignPicture = {
+	/**  The screen, relative to its specification's folder, as the request's places name it. */
+	screen_path: string,
+	/**  The variant shown (1–3) for a Variations request; `None` otherwise. */
+	variant: number | null,
+	role: PictureRole,
+	content: DesignPictureContent,
 };
 
 /**
@@ -2814,6 +3947,13 @@ export type NonSubscriptionAuth = "ApiKey" | "AmazonBedrock" |
 /**  The configured model provider needs no OpenAI authentication. */
 "NoOpenAiAuth";
 
+/**  The oldest kept version: the oldest entry's before side. */
+export type OldestVersion = {
+	entry_id: number,
+	revision: string,
+	stored: boolean,
+};
+
 /**  A document the interface displays, with the revision it displays. */
 export type OpenDocument = {
 	specification_id: string,
@@ -2883,6 +4023,22 @@ export type OverviewFile = {
 	added: number,
 	/**  A modified file's changed lines, every line of a deleted file. */
 	removed: number,
+};
+
+/**  A written own change: its local history entry and the file's new revision. */
+export type OwnChangeReceipt = {
+	entry_id: number,
+	revision: string,
+};
+
+/**
+ *  One step of a picked element's own path from the root: its tag, `id` and classes as the
+ *  frame reported them.
+ */
+export type PathStep = {
+	tag: string,
+	id: string | null,
+	classes: string[],
 };
 
 /**
@@ -3003,6 +4159,45 @@ export type PersonTyping = {
 	/**  The discussion's identity in wire form, as in [`PersonActivity::discussion`]. */
 	discussion: string,
 };
+
+/**
+ *  Why a design message carries a picture (`design_pictures.role`); also what the transcript
+ *  reads with each picture (`requests::MessageDesignPicture`).
+ */
+export type PictureRole = 
+/**  Taken when the person sent the request: the screen as they saw it. */
+"Request" | 
+/**  Taken by the look-again pass of the agent's copy after its change (REQ-185). */
+"LookAgain";
+
+/**  The box of one place the host set (`setPlaces`), by its offset. */
+export type PlaceBounds = {
+	offset: number,
+	/**  `None` when no element in the document carries the offset. */
+	bounds: DesignBounds | null,
+	/**  False when the element is not drawn at this size (hidden or empty), REQ-179.3. */
+	visible: boolean,
+	/**
+	 *  The element's computed styles now, which the properties panel shows (REQ-180.2); `None`
+	 *  when no element carries the offset. Reported by the frame, never used to decide a write.
+	 */
+	styles: ComputedStyles | null,
+};
+
+/**  Why a picked element's place is where it is (REQ-179.4, D22). */
+export type PlaceReason = 
+/**  The clicked element's own start tag. */
+"Own" | 
+/**
+ *  The nearest ancestor with a place: the clicked element was created or cloned by script
+ *  (no `data-ps-at`, or one that several elements carry).
+ */
+"ScriptMade" | 
+/**
+ *  The nearest ancestor with a place: the browser implied the clicked element (`html`,
+ *  `head`, `body` or `tbody` written nowhere in the file).
+ */
+"BrowserAdded";
 
 /**  What an extension package would install, read from the package without installing it. */
 export type PluginPackagePreview = {
@@ -3151,6 +4346,11 @@ export type ProjectRow = {
 	catalog_generation: number,
 	/**  Whether agents and network Git may run for this project's specifications (D39). */
 	trust: ProjectTrust,
+	/**
+	 *  The specification of this project the person chose as its design system (SPEC-024 D56),
+	 *  whose `tokens.css`, `components.js` and `gallery.html` other specifications' screens link.
+	 */
+	design_system: string | null,
 };
 
 /**  How projects are ordered in the catalog. */
@@ -3757,7 +4957,10 @@ export type RecoveryBlocker = {
 
 /**  What needs recovery. */
 export type RecoveryBlockerKind = 
-/**  A proposal application holds its specification's source reservation. */
+/**
+ *  A proposal application, or a person's own change (`proposal_id` is then `None`), holds
+ *  its specification's source reservation.
+ */
 ({ SourceOperation: {
 	operation_id: string,
 	proposal_id: string | null,
@@ -3839,6 +5042,16 @@ export type RefusedProposal = {
 	reason: string,
 };
 
+/**  An area's region on one screen, in CSS pixels of the viewport it was drawn at. */
+export type Region = {
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
+	viewport_width: number,
+	viewport_height: number,
+};
+
 /**
  *  Whether a person's branch is on a remote, as of this device's last fetch: no network is
  *  used to tell, so a push after that fetch shows only after the next one.
@@ -3865,6 +5078,16 @@ export type RenderedSelection = {
 	start_offset: number,
 	end_span: number,
 	end_offset: number,
+};
+
+/**
+ *  The view a new registration replaces after the interface reloaded its frame: its blocked
+ *  list carries over, and `navigation_blocked` adds "Navigation blocked" when the reload undid a
+ *  navigation the interface noticed through the iframe's `load` event (REQ-173.4).
+ */
+export type ReplacedView = {
+	view_id: string,
+	navigation_blocked: boolean,
 };
 
 /**  The replica link's connection as interfaces show it. */
@@ -4013,6 +5236,34 @@ export type ResolutionTarget = {
 	resolution_version: number,
 };
 
+/**  Where a result's bar or a cooking marker goes on a screen: the request's first place. */
+export type ResultPlace = 
+/**  The element whose start tag begins at `offset` in the revision shown. */
+({ Element: {
+	offset: number,
+} }) & { Area?: never } | 
+/**  An area, at its region when the screen is shown at the size it was drawn at. */
+({ Area: {
+	region: Region,
+} }) & { Element?: never } | 
+/**
+ *  The screen as a whole: a whole-screen place, a place on another screen, or an element
+ *  that is not found in the revision shown. The interface puts it at the top of the screen.
+ */
+"Screen";
+
+/**  How a result shows its request's variations (REQ-230.2). */
+export type ResultVariation = 
+/**  Not a Variations request, or the version Keep this left. */
+"Ordinary" | 
+/**  The after side holds three alternatives, shown one at a time. */
+"Variations" | 
+/**
+ *  A Variations request whose after side has no valid variation markup: an ordinary result
+ *  that says [`NO_VARIATIONS_FOUND`].
+ */
+"NoVariationsFound";
+
 /**
  *  Whether an applied proposal can be reverted now (SPEC-016 A5); interfaces show the reason a
  *  disabled Revert gives ([`Self::reason`]).
@@ -4116,6 +5367,67 @@ export type SandboxState =
 "NotApplicable";
 
 /**
+ *  Where Add ▸ New screen… on a canvas asks for the new screen (REQ-237.2): the canvas, whose
+ *  proposal adds the screen's node too, and the node it goes beside or into.
+ */
+export type ScreenOnCanvas = {
+	/**  The canvas, relative to the specification. */
+	canvas_path: string,
+	/**
+	 *  The selected screen the new one goes next to, or the selected section it goes into;
+	 *  `None` puts it in free space.
+	 */
+	beside: string | null,
+};
+
+/**
+ *  What one canvas picture shows: the design `relative_path` of a specification with the files it
+ *  links at `dependencies_revision` (as the screen's `ScreenResolution` gives it), in the state
+ *  `state` (the node's subpath without `#`), at the node's size, with or without its scripts (an
+ *  untrusted project renders without, D24).
+ */
+export type ScreenPictureKey = {
+	specification_id: string,
+	relative_path: string,
+	dependencies_revision: string,
+	state: string | null,
+	width: number,
+	height: number,
+	scripts: boolean,
+};
+
+/**  What a screen's file is in the specification (REQ-231.3). */
+export type ScreenResolution = 
+/**
+ *  A design of the specification at `revision`, to register a live view with.
+ *  `dependencies_revision` also covers the local files the design links; the screen's canvas
+ *  picture is keyed by it.
+ */
+({ Design: {
+	revision: string,
+	dependencies_revision: string,
+} }) & { DesignSystemGallery?: never; Unreadable?: never } | 
+/**
+ *  The project's design system's gallery (REQ-235, design §20), named by a relative path
+ *  that leaves the specification: register its live view with this specification, path and
+ *  revision, which are the design system's. `dependencies_revision` as for a design.
+ */
+({ DesignSystemGallery: {
+	specification_id: string,
+	relative_path: string,
+	revision: string,
+	dependencies_revision: string,
+} }) & { Design?: never; Unreadable?: never } | 
+/**  No file of the specification's inventory at that path: "File not found". */
+"NotFound" | 
+/**  A file of the specification that is not an HTML design: "Not a design". */
+"NotADesign" | 
+/**  A design that could not be read (too large, changed while read). */
+({ Unreadable: {
+	reason: string,
+} }) & { Design?: never; DesignSystemGallery?: never };
+
+/**
  *  Why the composer cannot send now. Interfaces map each reason to text and, where it applies, to
  *  the action that resolves it; none is a transient interface state.
  */
@@ -4209,6 +5521,8 @@ export type SettingsArea =
 "Collaboration" | 
 /**  "Let others talk to my agent" and its per-person overrides (SPEC-018 REQ-115.4). */
 "AgentTalk" | 
+/**  The look-again switch's default for new design requests (SPEC-024 D14). */
+"DesignLookAgain" | 
 /**  The installed extensions and whether each is on (`plugins.json`, SPEC-022). */
 "Plugins";
 
@@ -4294,6 +5608,37 @@ export type SharedCopy = {
 	specification_id: string,
 	/**  The host as the joined specification names them. */
 	host_label: string,
+};
+
+/**  A kept canvas picture as the interface shows it: its URL on the asset origin and its pixel size. */
+export type ShownCanvasPicture = {
+	url: string,
+	width: number,
+	height: number,
+};
+
+/**  One place of a posted request with its current attachment. */
+export type ShownDesignPlace = {
+	number: number,
+	target: DesignPlaceTarget,
+	specification_id: string,
+	screen_path: string,
+	screen_node: string | null,
+	words: string,
+	details: DesignPlaceDetails,
+	/**  The original evidence and where it is in the current saved design. */
+	anchor: DiscussionAnchor,
+};
+
+/**
+ *  The places of a posted design request, each located in its design's current saved revision
+ *  (REQ-181.6: the open discussion's numbers).
+ */
+export type ShownDesignRequest = {
+	message_id: string,
+	action: DesignAction,
+	viewport: DesignViewport,
+	places: ShownDesignPlace[],
 };
 
 /**
@@ -4457,6 +5802,11 @@ export type SourceAnchor = {
 	selected_source: string,
 	context: SourceContext,
 	original_file_identity: string,
+	/**
+	 *  Present exactly when `kind` is `Element`. Encoded as `null` otherwise, like every output
+	 *  `Option`; an encoding stored without the field reads as `None`.
+	 */
+	element?: ElementLandmarks | null,
 };
 
 /**  Bounded source immediately before and after the original selection. */
@@ -4580,6 +5930,28 @@ export type StaleReason =
 /**  The provider's settings were saved after this read (executable or switch changed). */
 "ProviderSettingsChanged";
 
+/**
+ *  The element the frame showed when it has no source place of its own (design §5): this anchor
+ *  is on its nearest ancestor with a unique place.
+ */
+export type StandIn = {
+	reason: StandInReason,
+	/**
+	 *  `tag#id.class` steps as the frame reported them, at most [`ELEMENT_PATH_LIMIT`] of at most
+	 *  [`STAND_IN_STEP_BYTES`] each.
+	 */
+	path: string[],
+	/**  At most [`ELEMENT_TEXT_EXCERPT_CHARS`] characters. */
+	text_excerpt: string,
+};
+
+/**  Why a selected element has no place of its own. */
+export type StandInReason = 
+/**  Created or cloned by the design's script. */
+"ScriptMade" | 
+/**  An `html`, `head`, `body` or `tbody` element the browser implied. */
+"BrowserAdded";
+
 /**  What "Steer my agent" did. */
 export type SteerWithMessage = 
 /**  The message went into the running turn `run_id`. */
@@ -4591,6 +5963,27 @@ export type SteerWithMessage =
 	follow_up_id: string,
 	reason: string,
 } }) & { Steered?: never };
+
+/**  The box of the element one step starts from, as the frame measured it (`stepBoxes`). */
+export type StepBounds = {
+	/**  The step id the host set it with. */
+	step: string,
+	/**
+	 *  `None` when the selector matches no element: the step starts from the node's side
+	 *  ("start element not found").
+	 */
+	bounds: DesignBounds | null,
+};
+
+/**
+ *  The element of a step's source screen the step starts from: the element as the screen's view
+ *  names it (its `data-ps-at` offset) in the screen's file at `revision`.
+ */
+export type StepStart = {
+	/**  The revision of the source screen's file the element was picked in. */
+	revision: string,
+	element: DesignEditElement,
+};
 
 /**
  *  Finite storage groups; run working files, provider temporary files, unreferenced saved
@@ -4660,6 +6053,9 @@ export type StoreRefusal =
 ({ SqliteMismatch: {
 	difference: string,
 } }) & { CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never };
+
+/**  A CSS property of the properties panel (D45, without width and height, D58). */
+export type StyleProperty = "FontFamily" | "FontSize" | "FontWeight" | "LineHeight" | "Color" | "BackgroundColor" | "Padding" | "Margin" | "Gap" | "BorderRadius";
 
 /**
  *  What a committed submission (or a follow-up sent now) did besides posting. Run, job and
@@ -4775,6 +6171,27 @@ export type TokenCounts = {
 	total: number | null,
 };
 
+/**  Where the declaration that decides a token's value is. */
+export type TokenSource = 
+/**  An inline `<style>` element of the design. */
+"Design" | 
+/**  A stylesheet inside the design's specification. */
+({ Specification: {
+	relative_path: string,
+} }) & { DesignSystem?: never; Outside?: never } | 
+/**  The design system's `tokens.css`; a change is an own change of that specification. */
+({ DesignSystem: {
+	specification_id: string,
+	relative_path: string,
+} }) & { Outside?: never; Specification?: never } | 
+/**
+ *  A stylesheet elsewhere in the project: listed read only, "Defined outside this
+ *  specification" ([`crate::OwnChangeRefusal::TokenOutside`]).
+ */
+({ Outside: {
+	project_path: string,
+} }) & { DesignSystem?: never; Specification?: never };
+
 /**
  *  A class of provider tools whose enforcement can differ (T0.9, design §5.2): the matrix has
  *  one row per tool class and property.
@@ -4864,10 +6281,47 @@ export type UsageSupport =
 /**  The provider reports it only sometimes, or only an approximation of it. */
 "Partial" | "NotReported";
 
+/**  A screen of a canvas: a design of the specification shown in a state. */
+export type UsedScreen = {
+	/**  Relative to the specification folder, as the specification's inventory names it. */
+	file: string,
+	state: string | null,
+};
+
 /**  A UTF-8 half-open byte range in the exact saved source bytes. */
 export type Utf8Range = {
 	start: number,
 	end: number,
+};
+
+/**  One kept version of a document, newest first in [`VersionHistory`]. */
+export type VersionEntry = {
+	entry_id: number,
+	kind: HistoryKind,
+	/**  The person of an own change (`self` for this device's person); `None` for an agent change. */
+	person_id: string | null,
+	/**  The accepted proposal of an agent change; its discussion is `conversation_id`. */
+	proposal_id: string | null,
+	conversation_id: string | null,
+	/**  UTC, RFC 3339. */
+	recorded_at: string,
+	summary: string,
+	/**  The file's revision before and after; `None` when the file was absent on that side. */
+	before_revision: string | null,
+	after_revision: string | null,
+	/**  Whether both sides' bytes are still stored (an absent side counts as stored). */
+	stored: boolean,
+	/**  An own change or restore that an undo currently inverts. */
+	undone: boolean,
+};
+
+/**
+ *  A document's kept versions (design §26): the entries newest first and the oldest kept version
+ *  (`None` without entries or when the oldest entry added the file).
+ */
+export type VersionHistory = {
+	entries: VersionEntry[],
+	oldest: OldestVersion | null,
 };
 
 /**  The web engine this build runs, for About and diagnostics (D31). */

@@ -10,8 +10,10 @@
 //! - `volume`: network-drive detection;
 //! - `process`: Job objects behind `ProcessTree`;
 //! - `programs`: Codex search locations and native-program checks;
+//! - `browser`: the default web browser's registered command (SPEC-024 D27);
 //! - `fixtures` (tests only).
 mod access;
+mod browser;
 mod fs;
 mod identity;
 mod metadata;
@@ -29,6 +31,7 @@ pub(crate) use access::{
     access_mode, allow_owner_removal, create_directory_with, grants_group_or_other, inherit_access,
     is_executable, set_access_mode, set_file_access_mode,
 };
+pub(crate) use browser::open_in_default_web_browser;
 #[cfg(test)]
 pub(crate) use fs::symlink;
 pub(crate) use fs::{

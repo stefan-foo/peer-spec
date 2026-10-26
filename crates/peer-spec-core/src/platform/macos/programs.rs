@@ -3,9 +3,19 @@
 //! Official installer locations are the standalone installer's default directory and the Codex
 //! and ChatGPT app bundles (current and legacy layouts); Homebrew's fixed executables are the
 //! package layouts. The npm package layout is not searched on macOS until it is proven here.
-use crate::platform::{CodexLocations, CodexRelocation, ProgramRefusal};
+use crate::platform::{CodexLocations, CodexRelocation, ProgramRefusal, WebBrowserLaunch};
 use std::io;
 use std::path::{Path, PathBuf};
+
+/// The default web browser is resolved in the desktop host on macOS (Launch Services through the
+/// host's AppKit bindings, SPEC-024 design §14); the core has no AppKit binding, so it reports
+/// the primitive unavailable rather than guessing.
+pub(crate) fn open_in_default_web_browser(_file: &Path) -> io::Result<WebBrowserLaunch> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "on macOS the desktop host resolves the default web browser",
+    ))
+}
 
 const CODEX_BUNDLE: &str = "/Applications/Codex.app/Contents/Resources/codex";
 const CHATGPT_BUNDLE: &str = "/Applications/ChatGPT.app/Contents/Resources/codex";

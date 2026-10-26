@@ -33,6 +33,10 @@ A file with outstanding suggested changes has a small change dot on its tab, on 
 
 Focused checks from `desktop/`: `npx vitest run src/app/TitleBar.test.ts src/app/openDocuments.test.ts src/app/fileStripModel.test.ts src/app/FileStrip.test.ts src/app/SpecificationSwitcher.test.ts src/app/ViewMenu.test.ts src/app/appCommands.test.ts src/features/reader`. On screen (`node scripts/e2e/run.mjs toolbar reader` after `pwsh scripts/run-desktop.ps1 -BuildOnly`): the title bar and the document tabs at 1200 x 800 and maximized without an ellipsis, the specification switcher, the open document switcher with and without a filter, the open View menu, Home's bare title bar; then edit an open file externally, navigate away and back, close a detached discussion window, and switch appearance with a zoomed diagram.
 
+## Designs
+
+Designs (`.html` files) open in the reader view only, with a **Design mode** button in the document bar. See [Designs](design.md) for design mode, sizes, **Open in browser** and the network rules.
+
 ## Suggestions in an out-of-date document
 
 The reader places an outstanding suggestion's changed passages over the document revision it displays. If the document changed after the suggestion was placed, the reader shows "The displayed document is out of date. Reload it to place this suggestion inline." instead of marking passages, and reloading places it again. A suggestion that cannot be placed for another reason names that reason beside a **Full review** button. Run `./scripts/test-core.sh -p peer-spec-core presentation` for the placement rules.

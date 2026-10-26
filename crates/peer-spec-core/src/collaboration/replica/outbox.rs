@@ -11,11 +11,15 @@
 //!
 //! A message for an agent carries whose agent it asks (`addressed`, by key pin) and the own
 //! agent's outcomes of other people's messages are reported (`ReportAgentOutcome`), both under
-//! `agent-requests` (SPEC-018 T9); the link removes them for a host without it.
+//! `agent-requests` (SPEC-018 T9); the link removes them for a host without it. A design request
+//! travels in the message's `design` field with the attachments of its pictures
+//! (`design_notes::post_of`, SPEC-024 design §13); the link uploads the pictures before it sends
+//! the command, and refuses the command for a host without `design`.
 //!
 //! An agent edit arrives from the source-write boundary of `review` ([`submit_edit`]) as a
 //! `PublishProposal`; its local proposal stays pending until the host decides.
 use super::binding::{self, Binding, key};
+use crate::collaboration::design_notes;
 use crate::collaboration::identity::KeyPin;
 use crate::collaboration::lifecycle::{
     CollaborationComponent, CollaborationFailure, CollaborationRegistration,
@@ -165,6 +169,10 @@ fn refusal_reason(category: ErrorCategory) -> String {
         ErrorCategory::IncompatibleProtocol => {
             "The host's Peer Spec version does not support this. Ask the host to update.".into()
         }
+        ErrorCategory::ObjectUnavailable => {
+            "A picture of this request did not reach the host. Send it again.".into()
+        }
+        ErrorCategory::IntegrityFailed => "The host refused a picture of this request.".into(),
         // Only after the link stopped resending (`settle_exhausted_resends`).
         transient if transient.is_transient() => {
             "The host could not take the change right now. Try again.".into()
@@ -743,6 +751,7 @@ impl Follow<'_> {
                 message: uuid(&message)?,
                 body,
                 addressed: self.addressed(&message)?,
+                design: design_notes::post_of(self.connection, &message)?,
             })?;
             let mut keys = vec![key::conversation(&conversation.id), key::message(&message)];
             if chosen_title {
@@ -755,13 +764,14 @@ impl Follow<'_> {
         Ok(())
     }
 
-    /// The person's and their own agents' new messages in shared discussions.
+    /// The person's and their own agents' new messages in shared discussions. Peer Spec's own
+    /// messages (a look-again check, SPEC-024) stay on this device.
     fn messages(&mut self) -> Result<(), WorkbenchError> {
         let mut query = self.connection.prepare(&format!(
             "SELECT m.id,m.conversation_id,m.actor,v.body,m.replies_to FROM messages m
              JOIN message_versions v ON v.message_id=m.id AND v.version=1
              JOIN conversations c ON c.id=m.conversation_id
-             WHERE {owned} AND m.person_id='self'
+             WHERE {owned} AND m.person_id='self' AND m.actor<>'peer-spec'
              AND EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?3 AND s.local_key='conversation:'||c.id)
              AND NOT EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?3 AND s.local_key='message:'||m.id)
              ORDER BY m.ordinal LIMIT ?4",
@@ -810,6 +820,8 @@ impl Follow<'_> {
                 provider: provider.clone(),
                 model: model.clone(),
             }),
+            // Peer Spec's own messages stay on this device (selected out above).
+            Actor::PeerSpec => return Ok(()),
         };
         let addressed = self.addressed(message)?;
         let replies_to = replies_to.map(uuid).transpose()?;
@@ -820,6 +832,7 @@ impl Follow<'_> {
             agent,
             addressed,
             replies_to,
+            design: design_notes::post_of(self.connection, message)?,
         })?;
         let sent = self.submit(CommandKind::PostMessage, value, &[key::message(message)])?;
         self.mark_message(message, sent)
@@ -833,7 +846,7 @@ impl Follow<'_> {
              JOIN message_versions v ON v.message_id=m.id AND v.version=1
              JOIN conversations c ON c.id=m.conversation_id
              JOIN replica_sent s ON s.session=?3 AND s.local_key='message:'||m.id
-             WHERE {owned} AND m.person_id='self' AND m.sync='pending'
+             WHERE {owned} AND m.person_id='self' AND m.sync='pending' AND m.actor<>'peer-spec'
              AND (s.op IS NULL OR NOT EXISTS(SELECT 1 FROM replica_outbox o WHERE o.op=s.op))
              ORDER BY m.ordinal LIMIT ?4",
             owned = *OWNED
@@ -863,6 +876,8 @@ impl Follow<'_> {
             let agent = match author {
                 Actor::LocalHuman => None,
                 Actor::Provider { provider, model } => Some(AgentAuthor { provider, model }),
+                // Peer Spec's own messages stay on this device (selected out above).
+                Actor::PeerSpec => continue,
             };
             let addressed = self.addressed(&message)?;
             let replies_to = replies_to.as_deref().map(uuid).transpose()?;
@@ -873,6 +888,7 @@ impl Follow<'_> {
                 agent,
                 addressed,
                 replies_to,
+                design: design_notes::post_of(self.connection, &message)?,
             })?;
             if !self.submit(CommandKind::PostMessage, value, &[key::message(&message)])? {
                 self.pass.changed.push(set_message_sync(

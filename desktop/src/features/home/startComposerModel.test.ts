@@ -12,6 +12,7 @@ const project = (id: string, label: string): ProjectRow => ({
   warnings: [],
   catalog_generation: 1,
   trust: "Trusted",
+  design_system: null,
 });
 
 const projects = [project("p1", "peer-spec"), project("p2", "catalog-service")];

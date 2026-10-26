@@ -34,6 +34,10 @@ export type AppCommand =
   | "zoom_in"
   | "zoom_out"
   | "zoom_actual"
+  | "toggle_design_full_screen"
+  | "toggle_design_tray"
+  | "version_history"
+  | "design_properties"
   | "open_settings"
   | "open_palette"
   | "quit";
@@ -66,6 +70,12 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   zoom_in: { key: "=" },
   zoom_out: { key: "-" },
   zoom_actual: { key: "0" },
+  // F11 on Windows and Linux, Ctrl+Cmd+F on macOS (REQ-175.3), as `menu.rs` lists it.
+  toggle_design_full_screen:
+    currentPlatform === "macos" ? { key: "f", control: true, command: true } : { key: "f11", bare: true },
+  toggle_design_tray: { key: "j" },
+  version_history: { key: "h", shift: true },
+  design_properties: { key: "\\" },
   open_settings: { key: "," },
   open_palette: { key: "k" },
   quit: { key: "q" },
@@ -97,6 +107,10 @@ export const appCommandLabels: Readonly<Record<AppCommand, string>> = {
   zoom_in: "Zoom in",
   zoom_out: "Zoom out",
   zoom_actual: "Actual size",
+  toggle_design_full_screen: "Design full screen",
+  toggle_design_tray: "Design tray",
+  version_history: "Version history…",
+  design_properties: "Design properties",
   open_settings: "Settings",
   open_palette: "Command palette",
   quit: "Quit Peer Spec",
@@ -122,13 +136,26 @@ function isAppCommand(id: string): id is AppCommand {
 /** The command a key press triggers, or `undefined` when it triggers none. */
 export function commandForKeyboardEvent(event: KeyboardEvent): AppCommand | undefined {
   // AltGr reports Ctrl and Alt on Windows; it types characters and is not a shortcut.
-  if (event.getModifierState("AltGraph") || !(event.ctrlKey || event.metaKey)) {
+  if (event.getModifierState("AltGraph")) {
     return undefined;
   }
+  const modified = event.ctrlKey || event.metaKey;
   return commands.find((command) => {
     const shortcut = appCommandShortcuts[command];
-    // A Control-key shortcut is not the primary modifier of the platform (Cmd on macOS).
-    if (shortcut.control === true && !(event.ctrlKey && !event.metaKey)) {
+    // A function key on its own (F11) is a shortcut without a modifier.
+    if (shortcut.bare === true) {
+      return !modified && !event.altKey && !event.shiftKey && event.key.toLowerCase() === shortcut.key;
+    }
+    if (!modified) {
+      return false;
+    }
+    // Control and Command together (Ctrl+Cmd+F).
+    if (shortcut.control === true && shortcut.command === true) {
+      if (!(event.ctrlKey && event.metaKey)) {
+        return false;
+      }
+    } else if (shortcut.control === true && !(event.ctrlKey && !event.metaKey)) {
+      // A Control-key shortcut is not the primary modifier of the platform (Cmd on macOS).
       return false;
     }
     if (event.key === alternativeKeys[command] && !event.altKey) {

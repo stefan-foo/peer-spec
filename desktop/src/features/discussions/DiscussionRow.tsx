@@ -38,7 +38,20 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
 }) {
   const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
   const time = activityTime(summary.last_activity_at, now);
-  const place = rowPlace(summary.scope, anchor);
+  // A design request is listed with its places, or as the whole design (SPEC-024 REQ-181.6), and
+  // with its result once decided (REQ-229.4); cooking and ready are its status.
+  const request = summary.design_request;
+  const decided =
+    request?.state === "Kept" ? " · Kept" : request?.state === "Discarded" ? " · Discarded" : "";
+  const place =
+    request === null
+      ? rowPlace(summary.scope, anchor)
+      : (request.whole_design
+          ? "Whole design"
+          : `${String(request.places)} ${request.places === 1 ? "place" : "places"}`) + decided;
+  // The place line runs right to left so a long path loses its start; a design request's words
+  // are isolated left to right, or "1 place · Kept" would read "place · Kept 1".
+  const shownPlace = request === null || place === null ? place : `⁦${place}⁩`;
   const location = rowLocation(anchor, attachment);
   const kind = summary.scope === "Global" ? "Specification discussion" : "Inline discussion";
   const preview = previewLine(summary.preview) ?? "No messages";
@@ -86,7 +99,7 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
         </span>
         {place !== null && (
           <span className="discussion-row-place" aria-hidden="true" title={location ?? place}>
-            {place}
+            {shownPlace}
           </span>
         )}
         {/* Spoken in full: the visible line leaves Open, Unread and the lines to the weight and tooltip. */}

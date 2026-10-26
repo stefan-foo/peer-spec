@@ -158,6 +158,7 @@ pub(in crate::agent) fn turn(
         continuation.thread_id.is_some(),
         web,
         &policy.denied_reads,
+        client.images(),
     )?;
     let prompt = prompt(capture, stop.cancellation())?;
     let blocks = prompt_blocks(
@@ -230,8 +231,10 @@ pub(in crate::agent) fn turn(
 }
 
 /// The prompt's content blocks: the text, then an image block for each image of the triggering
-/// message when the agent said it takes them (`images`). Images the agent cannot take refuse the
-/// turn, so none is dropped silently; files that are not images are listed in the text by path.
+/// message when the agent said it takes them (`images`). The person's own images the agent cannot
+/// take refuse the turn, so none is dropped silently; a design request's pictures are not among
+/// `images` then, its context entry names them by path (SPEC-024 REQ-184.2). Files that are not
+/// images are listed in the text by path.
 fn prompt_blocks(
     prompt: &str,
     images: &[ImageInput],

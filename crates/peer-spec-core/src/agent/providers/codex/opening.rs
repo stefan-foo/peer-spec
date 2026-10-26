@@ -22,7 +22,8 @@ use super::{
 use crate::WorkbenchError;
 use crate::agent::policy::{ContainmentPolicy, IntegrationRecord, PropertyRecord};
 use crate::agent::{
-    AgentConfiguration, InputSupport, choice, extensions::McpServer, images_unreadable, probe,
+    AgentConfiguration, AgentModel, InputSupport, ModelRef, choice, extensions::McpServer,
+    images_unreadable, probe,
     stop::StopCheckpoint,
 };
 use serde_json::Value;
@@ -45,7 +46,12 @@ pub(in crate::agent) struct SessionTarget<'a> {
     pub new_specification: Option<&'a Path>,
     /// The run's scratch, the provider's other writable directory.
     pub scratch: &'a Path,
+    /// What the session needs of the installed Codex. Its `images` are the person's own images,
+    /// which a model that cannot read images refuses.
     pub contract: ProtocolContract,
+    /// Whether the turn carries a design request's pictures (SPEC-024 REQ-184): given as
+    /// `localImage` items only when the model reads images, never a reason to refuse.
+    pub design_pictures: bool,
     /// The containment policy of the session: the context's recorded version for a turn, the
     /// current version for a refinement.
     pub policy: &'a ContainmentPolicy,
@@ -74,6 +80,21 @@ pub(in crate::agent) struct OpenedSession {
     pub properties: Vec<PropertyRecord>,
     /// The integrations the process reported, for the run's containment record (D19).
     pub integrations: Vec<IntegrationRecord>,
+    /// Whether the selected model reads images, from its `model/list` `inputModalities`;
+    /// `Unknown` when the model is not listed with them.
+    pub image_input: InputSupport,
+}
+
+/// Whether `model` reads images, as the discovered `models` list it (`inputModalities`);
+/// `Unknown` for a model they do not list.
+pub(in crate::agent) fn selected_image_input(
+    models: &[AgentModel],
+    model: &ModelRef,
+) -> InputSupport {
+    models
+        .iter()
+        .find(|listed| listed.is(model))
+        .map_or(InputSupport::Unknown, |listed| listed.image_input)
 }
 
 /// Runs the setup sequence of the module documentation. Fails without starting a thread when a
@@ -93,14 +114,16 @@ pub(in crate::agent) fn open(
     )?;
     stop.check()?;
     let configuration = &choice::with_offered_effort(target.configuration.clone(), &models)?;
-    if target.contract.images
-        && models.iter().any(|model| {
-            model.is(&configuration.model) && model.image_input == InputSupport::Unsupported
-        })
-    {
+    let image_input = selected_image_input(&models, &configuration.model);
+    if target.contract.images && image_input == InputSupport::Unsupported {
         return Err(images_unreadable("The selected Codex model"));
     }
-    cache.protocol(configuration, target.contract, target.scratch, stop)?;
+    let contract = ProtocolContract {
+        images: target.contract.images
+            || (target.design_pictures && image_input == InputSupport::Supported),
+        ..target.contract
+    };
+    cache.protocol(configuration, contract, target.scratch, stop)?;
     stop.check()?;
     let properties = cache.runtime(
         configuration,
@@ -147,5 +170,6 @@ pub(in crate::agent) fn open(
         integration_settings: settings.boundary,
         properties,
         integrations: settings.integrations,
+        image_input,
     })
 }

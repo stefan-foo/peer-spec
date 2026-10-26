@@ -48,6 +48,7 @@ const readyState: ComposerState = {
   attachments_unavailable: null,
   image_input: "Supported",
   compact_command: "CompactsNow",
+  send_without_text: false,
 };
 
 /** The core's answer while the discussion's own turn `r1` runs. */
@@ -67,6 +68,8 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     projection: { text: "hello", mentions: [] },
     to: ownAgent,
     answerOnly: false,
+    designScreen: false,
+    screenCanvas: null,
     toNotice: null,
     agents: [],
     model: null,
@@ -115,6 +118,7 @@ const comment: Message = {
   suggested_replies: [],
   recorded_at: "2026-10-06T10:00:00Z",
   attachments: [],
+  design_pictures: [],
 };
 
 const anna = { kind: "person_agent", person_id: "anna" } as const;

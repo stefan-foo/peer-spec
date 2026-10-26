@@ -1,7 +1,10 @@
 //! Saved presentation preferences (`presentation.json`), including the catalog orders, the
-//! layout and the reading choices, and the reading history (`reading-history.json`).
+//! layout and the reading choices, the reading history (`reading-history.json`) and the personal
+//! look-again default of design requests (SPEC-024 REQ-185.5).
 
-use peer_spec_core::preferences::{DocumentReading, PresentationPreferences, ReadingHistory};
+use peer_spec_core::preferences::{
+    DesignLookAgainPreference, DocumentReading, PresentationPreferences, ReadingHistory,
+};
 use peer_spec_core::{Lane, WorkbenchFailure};
 use tauri::State;
 
@@ -29,6 +32,30 @@ pub async fn save_presentation_preferences(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.save_presentation_preferences(preferences)
+    })
+    .await
+}
+
+/// Whether a new design request looks again at the agent's result: the person's default on this
+/// device, on until they turn it off (D14).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn design_look_again(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<DesignLookAgainPreference, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.design_look_again()).await
+}
+
+/// Saves the look-again default when the tray's or the selection dialog's switch changes; design
+/// drafts and requests already made keep their own value.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_design_look_again(
+    launched: State<'_, LaunchedWorkbench>,
+    preference: DesignLookAgainPreference,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_design_look_again(preference)
     })
     .await
 }

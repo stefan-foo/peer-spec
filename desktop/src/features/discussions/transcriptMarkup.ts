@@ -1,5 +1,12 @@
 import { formatBytes } from "../../components/formatBytes";
-import type { AgentModel, Attachment, Message, MessageSync, PersonRef, RunCorrection } from "../../generated/bindings";
+import type {
+  AgentModel,
+  Attachment,
+  Message,
+  MessageSync,
+  PersonRef,
+  RunCorrection,
+} from "../../generated/bindings";
 import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
@@ -240,6 +247,7 @@ const runGroupMinutes = 5;
 function continuesRun(message: Message, previous: Message | undefined): boolean {
   if (previous === undefined || previous.person.id !== message.person.id) return false;
   if ((previous.author === "LocalHuman") !== (message.author === "LocalHuman")) return false;
+  if ((previous.author === "PeerSpec") !== (message.author === "PeerSpec")) return false;
   const gap = Date.parse(message.recorded_at) - Date.parse(previous.recorded_at);
   return gap >= 0 && gap <= runGroupMinutes * 60_000;
 }
@@ -338,21 +346,24 @@ export function singleImageSize(width: number, height: number): { width: number;
 
 /**
  * One image tile, which the renderer makes a button naming the picture's digest to the host when the person opens
- * it. `rest` is the number the overlay shows on the last tile of a message with more images than tiles.
+ * it. `rest` is the number the overlay shows on the last tile of a message with more images than tiles. A design
+ * picture is named by its screen (`screen`, REQ-183.3) instead of its file name.
  */
 function imageMarkup(
   attachment: Attachment,
   single: { width: number; height: number } | null,
   rest: number | null,
+  screen: string | undefined,
 ): string {
-  const name = escapeText(attachment.name);
+  const name = escapeText(screen === undefined ? attachment.name : `picture of ${screen}`);
+  const title = screen === undefined ? name : escapeText(`Picture of ${screen}`);
   const size =
     single === null ? "" : ` data-ps-attachment-size="${String(single.width)}x${String(single.height)}"`;
   const label = rest === null ? `Preview ${name}` : `Preview ${String(rest)} images, starting with ${name}`;
   const overlay =
     rest === null ? "" : `<span class="attachment-overflow" aria-hidden="true">+${String(rest)}</span>`;
   return (
-    `<span class="attachment-image" aria-label="${label}" title="${name}">` +
+    `<span class="attachment-image${screen === undefined ? "" : " is-screen"}" aria-label="${label}" title="${title}">` +
     `<img data-ps-attachment="${attachment.digest}"${size} alt="">${overlay}</span>`
   );
 }
@@ -372,8 +383,12 @@ function fileChipMarkup(attachment: Attachment, extra: boolean): string {
  * as one picture or a grid of at most {@link shownImageTiles} tiles, whose last tile carries "+N" when there are more;
  * then the other files as chips, more than {@link shownFileChips} of them behind a "+N files" disclosure that opens
  * in place. An image without a recorded size is a tile whatever the count. Empty when there are no attachments.
+ * `screens` names the screen of each design picture by attachment id.
  */
-export function attachmentsMarkup(attachments: ReadonlyArray<Attachment>): string {
+export function attachmentsMarkup(
+  attachments: ReadonlyArray<Attachment>,
+  screens: ReadonlyMap<string, string> = new Map(),
+): string {
   if (attachments.length === 0) return "";
   const images = attachments.filter(isImageAttachment);
   const files = attachments.filter((attachment) => !isImageAttachment(attachment));
@@ -386,7 +401,7 @@ export function attachmentsMarkup(attachments: ReadonlyArray<Attachment>): strin
       images.length > shownImageTiles && index === shownImageTiles - 1
         ? images.length - shownImageTiles + 1
         : null;
-    return imageMarkup(attachment, loneSize, rest);
+    return imageMarkup(attachment, loneSize, rest, screens.get(attachment.id));
   });
   const imageBlock =
     tiles.length === 0
@@ -405,6 +420,29 @@ export function attachmentsMarkup(attachments: ReadonlyArray<Attachment>): strin
   return `<div class="discussion-attachments">${imageBlock}${fileBlock}</div>`;
 }
 
+/** The screen each design picture of `message` shows, by the id of the attachment that holds it (REQ-183.3). */
+function pictureScreens(message: Message): Map<string, string> {
+  const screens = new Map<string, string>();
+  for (const picture of message.design_pictures) {
+    if ("Attached" in picture.content)
+      screens.set(picture.content.Attached.attachment_id, picture.screen_path);
+  }
+  return screens;
+}
+
+/** "No picture of ‹screen›: ‹reason›" for each picture of a design message that could not be taken (REQ-183.4). */
+function missingPicturesMarkup(message: Message): string {
+  return message.design_pictures
+    .map((picture) =>
+      "Missing" in picture.content
+        ? `<p class="discussion-addressed discussion-picture-missing">${escapeText(
+            `No picture of ${picture.screen_path}: ${picture.content.Missing.reason}`,
+          )}</p>`
+        : "",
+    )
+    .join("");
+}
+
 /** The work of an answer whose run is not known: nothing to show. */
 const unknownWork = workLineModel(null, null, 0);
 
@@ -420,23 +458,30 @@ function messageMarkup(
   checkouts: ReadonlyMap<string, string> | undefined,
   modelNames: ReadonlyMap<string, string> | undefined,
 ): string {
-  const agent = message.author !== "LocalHuman";
+  // Peer Spec's own messages (the look-again pass, REQ-185.6) sit unboxed like an agent's answer, with
+  // a quiet name line and none of an agent's work, model or instructions.
+  const app = message.author === "PeerSpec";
+  const agent = message.author !== "LocalHuman" && !app;
   const own = message.person.is_self;
   const author = authorLabel(message.author, message.person);
+  // Only an agent's message names a model; a person's and Peer Spec's own messages do not.
   const model =
-    message.author === "LocalHuman"
-      ? null
-      : modelMeta(
+    typeof message.author === "object"
+      ? modelMeta(
           modelNames?.get(authorModelKey(message.author.Provider.provider, message.author.Provider.model)) ??
             message.author.Provider.model,
           own ? effort : undefined,
-        );
+        )
+      : null;
   const authorTitle = model === null ? author : `${author} · ${model}`;
   const instant = messageInstant(message.recorded_at);
   const sync = syncText(message.sync);
   // Participant layout preserves saved attribution even after sharing ends. Solo transcripts
   // keep their simpler bubbles without person colours, avatars or grouping.
-  const classes = ["discussion-message", agent ? "is-agent" : own ? "is-own" : "is-person"];
+  const classes = [
+    "discussion-message",
+    app ? "is-agent is-app" : agent ? "is-agent" : own ? "is-own" : "is-person",
+  ];
   if (agent && own) classes.push("is-own");
   if (message.attachments.length > 0) classes.push("has-attachments");
   if (message.attachments.length > 0 && message.body.trim() === "") classes.push("has-no-text");
@@ -445,7 +490,7 @@ function messageMarkup(
     classes.push(`person-${String(personColorOf(message.person, ownPin))}`);
     if (continuesRun(message, previous)) classes.push("is-continued");
     // An agent has no avatar: its name ("Agent", "Jana's agent") says whose it is.
-    if (!agent && !own)
+    if (!agent && !own && !app)
       avatar = `<span class="discussion-avatar" aria-hidden="true">${escapeText(initials(author))}</span>`;
   }
   const syncMarkup =
@@ -455,7 +500,7 @@ function messageMarkup(
   // Every person's message to an agent, named for the reader by the agent's owner, at the end of the name line.
   const addressed = message.addressed;
   const label =
-    agent || addressed === null
+    agent || app || addressed === null
       ? ""
       : `<span class="discussion-addressed">${escapeText(addressedLabel(addressed.agent_owner))}</span>`;
   // Whom an agent answer replies to, where there are other people to tell apart.
@@ -485,7 +530,7 @@ function messageMarkup(
   const body = `<div class="discussion-message-body">${agent ? staticWorkMarkup(message.id, agentWork) : ""}${message.html}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed under their name; people's messages are bubbles with the avatar beside.
-  return `${open}${avatar}${attachmentsMarkup(message.attachments)}<div class="discussion-bubble">${header}${body}${status}</div>${actions}</article>`;
+  return `${open}${avatar}${attachmentsMarkup(message.attachments, pictureScreens(message))}<div class="discussion-bubble">${header}${body}${missingPicturesMarkup(message)}${status}</div>${actions}</article>`;
 }
 
 /**

@@ -773,6 +773,16 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "sqlite_autoindex_agent_asks_1",
             "agent_asks_conversation",
             "agent_ask_reservation",
+            "sqlite_autoindex_design_drafts_1",
+            "sqlite_autoindex_design_drafts_2",
+            "sqlite_autoindex_design_requests_1",
+            "sqlite_autoindex_design_places_1",
+            "sqlite_autoindex_design_pictures_1",
+            "design_pictures_deleted",
+            "sqlite_autoindex_design_checks_1",
+            "sqlite_autoindex_own_change_operations_1",
+            "sqlite_autoindex_source_reservations_3",
+            "local_history_document",
             "sqlite_autoindex_agent_validator_corrections_1",
             "sqlite_autoindex_agent_validator_corrections_2",
             "sqlite_autoindex_agent_validator_corrections_3",
@@ -3017,4 +3027,228 @@ fn schema_41_upgrade_keeps_rows_and_records_no_automatic_fix() {
     assert_eq!(fixes, 0);
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 40).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 42 adds the design drafts, sent design requests, their places, pictures and checks, new
+/// and empty tables: every row of a schema 41 store is kept, a message's picture rows go with the
+/// message (and its attachment links with them), the cut actions and place kinds are refused, and
+/// a schema 41 build refuses the upgraded store.
+#[test]
+fn schema_42_upgrade_keeps_rows_and_adds_empty_design_tables() {
+    let scratch = Scratch::new("design-requests-upgrade");
+    populated_schema_31(&scratch);
+    {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..41 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        db.execute_batch("PRAGMA user_version=41; COMMIT; PRAGMA foreign_keys=ON;")
+            .unwrap();
+    }
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let count = |table: &str| -> i64 {
+        db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    for table in [
+        "design_drafts",
+        "design_requests",
+        "design_places",
+        "design_pictures",
+        "design_checks",
+    ] {
+        assert_eq!(count(table), 0, "{table}");
+    }
+    let request = |message: &str, action: &str| {
+        db.execute(
+            "INSERT INTO design_requests(message_id,relative_path,action,viewport_width,
+                viewport_height,blocked,loaded_paths,look_again)
+             VALUES(?1,'home.html',?2,393,852,'[]','[]',1)",
+            [message, action],
+        )
+    };
+    request("m2", "Polish").unwrap();
+    assert!(request("m3", "Match").is_err(), "a cut action is refused");
+    let place = |kind: &str| {
+        db.execute(
+            "INSERT INTO design_places(owner_kind,owner_id,number,kind,specification_id,
+                screen_path,source_revision,evidence,evidence_digest,words,details)
+             VALUES('Message','m2',1,?1,'s1','home.html','r','{}','d','Tighter','{}')",
+            [kind],
+        )
+    };
+    assert!(place("Sketch").is_err(), "a cut place kind is refused");
+    place("Element").unwrap();
+    let digest = "a".repeat(64);
+    db.execute_batch(&format!(
+        "INSERT INTO attachments(id,digest,name,media_type,bytes) VALUES('p1','{digest}','screen-1.png','image/png',1);
+         INSERT INTO message_attachments(message_id,ordinal,attachment_id) VALUES('m2',0,'p1');
+         INSERT INTO design_pictures(message_id,ordinal,role,screen_path,attachment_ordinal)
+             VALUES('m2',1,'Request','home.html',0);
+         INSERT INTO design_pictures(message_id,ordinal,role,screen_path,no_picture_reason)
+             VALUES('m2',2,'Request','other.html','The screen did not load');
+         INSERT INTO design_pictures(message_id,ordinal,role,screen_path,attachment_ordinal)
+             VALUES('m3',1,'LookAgain','home.html',0);"
+    ))
+    .unwrap();
+    assert!(
+        db.execute(
+            "INSERT INTO design_pictures(message_id,ordinal,role,screen_path) VALUES('m2',3,'Request','x.html')",
+            [],
+        )
+        .is_err(),
+        "a picture row has an attachment or the reason it has none"
+    );
+    db.execute_batch(
+        "DELETE FROM message_versions WHERE message_id='m2'; DELETE FROM messages WHERE id='m2';",
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            count("design_pictures"),
+            count("message_attachments"),
+            count("attachments")
+        ),
+        (1, 0, 0)
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 41).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 43 adds the own change operations and local history tables and rebuilds
+/// `source_reservations` so a reservation names a proposal application or an own change: every
+/// reservation of a schema 42 store is kept with its rowid, a reservation names exactly one
+/// operation, and a schema 42 build refuses the upgraded store.
+#[test]
+fn schema_43_upgrade_keeps_reservations_and_adds_own_changes_and_local_history() {
+    let scratch = Scratch::new("own-changes-upgrade");
+    populated_schema_31(&scratch);
+    {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..42 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        db.execute_batch(
+            "INSERT INTO source_operations(id,proposal_id,specification_id,journal)
+                 VALUES('op1','p1','s1','{}');
+             INSERT INTO source_reservations(rowid,specification_id,operation_id)
+                 VALUES(7,'s1','op1');
+             PRAGMA user_version=42; COMMIT; PRAGMA foreign_keys=ON;",
+        )
+        .unwrap();
+    }
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let reservations = db
+        .prepare("SELECT rowid,specification_id,operation_id,own_change_operation_id FROM source_reservations")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(reservations, [(7, "s1".into(), Some("op1".into()), None)]);
+    for table in ["own_change_operations", "local_history"] {
+        assert_eq!(
+            db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0,
+            "{table}"
+        );
+    }
+    db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+    assert!(
+        db.execute(
+            "INSERT INTO source_reservations(specification_id) VALUES('s2')",
+            []
+        )
+        .is_err(),
+        "a reservation names an operation"
+    );
+    assert!(
+        db.execute(
+            "INSERT INTO source_reservations(specification_id,operation_id,own_change_operation_id)
+             VALUES('s2','op2','own2')",
+            [],
+        )
+        .is_err(),
+        "a reservation names one operation"
+    );
+    db.execute(
+        "INSERT INTO source_reservations(specification_id,own_change_operation_id) VALUES('s2','own2')",
+        [],
+    )
+    .unwrap();
+    assert!(
+        db.execute(
+            "INSERT INTO local_history(specification_id,relative_path,recorded_at,local_day,kind,summary)
+             VALUES('s1','a.md','t','d','Sketch','x')",
+            [],
+        )
+        .is_err(),
+        "an unknown kind is refused"
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 42).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 44 adds the project's design-system setting: every project keeps its row and has no
+/// design system, the column names a specification, and a schema 43 build refuses the upgraded
+/// store.
+#[test]
+fn schema_44_upgrade_keeps_projects_without_a_design_system() {
+    let scratch = Scratch::new("design-system-upgrade");
+    populated_schema_31(&scratch);
+    let project_row = "SELECT json_array(id,identity,path,label,roots,ordinal,opened,
+        catalog_generation,trust) FROM projects ORDER BY id";
+    let before = {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..43 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        db.execute_batch("PRAGMA user_version=43; COMMIT; PRAGMA foreign_keys=ON;")
+            .unwrap();
+        db.query_row(project_row, [], |row| row.get::<_, String>(0))
+            .unwrap()
+    };
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(
+        db.query_row(project_row, [], |row| row.get::<_, String>(0))
+            .unwrap(),
+        before
+    );
+    assert_eq!(
+        db.query_row("SELECT design_system FROM projects", [], |row| row
+            .get::<_, Option<String>>(0))
+            .unwrap(),
+        None
+    );
+    db.execute("UPDATE projects SET design_system='s1'", [])
+        .unwrap();
+    assert!(
+        db.execute("UPDATE projects SET design_system='absent'", [])
+            .is_err(),
+        "the setting names a specification"
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 43).unwrap(), StoreGeneration::Newer);
 }

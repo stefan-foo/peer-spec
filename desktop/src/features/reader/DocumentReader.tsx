@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
+import { CanvasSourceNotice } from "../canvas/CanvasSourceNotice";
+import { CanvasSurface } from "../canvas/CanvasSurface";
+import { DesignSurface } from "../design/DesignSurface";
+import { useDesignMode } from "../design/DesignMode";
 import { useOpenDocument } from "../../app/OpenDocuments";
+import { inTextField } from "../../app/textFields";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { InlineNotice, LoadingStatus } from "../../components";
 import type {
@@ -114,8 +119,24 @@ export function DocumentReader({
     setPointerMode,
     documentReveal,
     takeDocumentReveal,
+    setMode,
     canFind,
   } = controls;
+  const design = useDesignMode();
+  const {
+    fullScreen: designFullScreen,
+    designMode,
+    setFullScreen: setDesignFullScreen,
+    done: leaveDesignMode,
+  } = design;
+  // An Escape the design's frame forwarded: full screen ends first, then design mode (REQ-174.2).
+  const escapeFromDesignFrame = useCallback(() => {
+    if (designFullScreen) setDesignFullScreen(false);
+    else if (designMode) leaveDesignMode();
+  }, [designFullScreen, designMode, setDesignFullScreen, leaveDesignMode]);
+  const showSource = useCallback(() => {
+    setMode("source");
+  }, [setMode]);
   // The outcome for `path`; one for another path is stale and not shown.
   const [opened, setOpened] = useState<{ path: string; result: Opened } | null>(null);
   const [linkFailure, setLinkFailure] = useState<string | null>(null);
@@ -920,33 +941,39 @@ export function DocumentReader({
   const viewerSnapshot =
     result?.kind === "text" && result.snapshot.viewer !== null && mode === "read" ? result.snapshot : null;
   const showsSource = mode === "source" && result?.kind === "text";
-  const findShown = find.open && canFind;
+  // A rendered design or canvas is not searched by the find bar: only its source is.
+  const findsShownDocument =
+    canFind && ((document.kind !== "Design" && document.kind !== "Canvas") || mode === "source");
+  const findShown = find.open && findsShownDocument;
+  const showsDesign = document.kind === "Design" && mode === "read" && result?.kind === "text";
+  const showsCanvas = document.kind === "Canvas" && mode === "read" && result?.kind === "text";
 
   return (
     <section
       className="document-reader"
       aria-label={document.title}
       tabIndex={0}
-      onKeyDown={(event) => {
+      onKeyDownCapture={(event) => {
+        // Ctrl+Z (Cmd+Z) cancels a held review decision while its notice shows. It comes first, before
+        // the design keys a design's surface handles below this element (SPEC-024 design §14).
         const target = event.target;
         if (
-          event.defaultPrevented ||
-          event.altKey ||
-          event.nativeEvent.isComposing ||
-          (target instanceof Element &&
-            target.closest(
-              "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']",
-            ))
-        )
-          return;
-        // Ctrl+Z (Cmd+Z) cancels a held review decision while its notice shows.
-        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
-          if (review.undoable) {
-            event.preventDefault();
-            review.undo();
-          }
-          return;
+          review.undoable &&
+          (event.ctrlKey || event.metaKey) &&
+          !event.shiftKey &&
+          !event.altKey &&
+          event.key.toLowerCase() === "z" &&
+          !event.nativeEvent.isComposing &&
+          !inTextField(target)
+        ) {
+          event.preventDefault();
+          review.undo();
         }
+      }}
+      onKeyDown={(event) => {
+        const target = event.target;
+        if (event.defaultPrevented || event.altKey || event.nativeEvent.isComposing || inTextField(target))
+          return;
         if (event.ctrlKey || event.metaKey || event.shiftKey) return;
         // Review keys: [ ] and J K step through changes. A and R decide the focused change and take
         // precedence; without a focused change, C, A or E points at the document to comment, ask or
@@ -968,13 +995,20 @@ export function DocumentReader({
           event.preventDefault();
           setPointerMode(pointerMode === requested ? null : requested);
         } else if (event.key === "Escape") {
-          // Pointing ends first; then the find bar, which belongs to the document the focus is in.
-          if (pointerMode !== null) {
+          // Full screen ends first, then pointing; then the find bar, which belongs to the document
+          // the focus is in; then design mode (REQ-174.2).
+          if (design.fullScreen) {
+            event.preventDefault();
+            design.setFullScreen(false);
+          } else if (pointerMode !== null) {
             event.preventDefault();
             setPointerMode(null);
           } else if (findShown) {
             event.preventDefault();
             closeFind();
+          } else if (design.designMode) {
+            event.preventDefault();
+            design.done();
           }
         }
       }}
@@ -1046,6 +1080,13 @@ export function DocumentReader({
           {linkFailure}
         </InlineNotice>
       )}
+      {showsSource && document.kind === "Canvas" && (
+        <CanvasSourceNotice
+          specificationId={specification.id}
+          path={path}
+          revision={result.snapshot.revision}
+        />
+      )}
       <div className="reader-views">
         {result === null && <span className="reader-progress" aria-hidden="true" />}
         {result === null && <LoadingStatus>Loading document…</LoadingStatus>}
@@ -1067,6 +1108,25 @@ export function DocumentReader({
             suggestions={review.suggestions}
             {...(document.kind === "Markdown" ? { discussions: surfaceDiscussions } : {})}
             reading={persistedReading}
+          />
+        )}
+        {showsDesign && (
+          <DesignSurface
+            specification={specification}
+            path={path}
+            revision={result.snapshot.revision}
+            title={document.title}
+            onOpenDocument={onOpenDocument}
+            onEscape={escapeFromDesignFrame}
+          />
+        )}
+        {showsCanvas && (
+          <CanvasSurface
+            specification={specification}
+            path={path}
+            revision={result.snapshot.revision}
+            onShowSource={showSource}
+            onOpenDocument={onOpenDocument}
           />
         )}
         {viewerSnapshot?.viewer != null && (

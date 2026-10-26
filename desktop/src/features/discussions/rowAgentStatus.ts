@@ -49,6 +49,8 @@ function waitingStatus(job: EditingJob): RowAgentStatus {
  * discussion's count). What needs the person comes first, then a request that runs, then one that
  * waits, then a run in progress that is not a request. A running request says "Working": whether
  * it answers or edits is the agent's to decide. A run without a request is an Ask, so it answers.
+ * A design request says what its agent's result is (SPEC-024 REQ-229.4): "Cooking" while a turn or its
+ * look-again pass runs, "Ready" while the result waits on the design.
  */
 export function rowAgentStatus(
   summary: DiscussionSummary,
@@ -61,13 +63,18 @@ export function rowAgentStatus(
     case "AgentRequest":
       return { label: "Approval", description: "Waiting for your approval", tone: "attention" };
     case "Review":
-      return { label: "Review", description: "Changes to review", tone: "review" };
+      return summary.design_request?.state === "Ready"
+        ? { label: "Ready", description: "Your agent’s result is ready on the design", tone: "review" }
+        : { label: "Review", description: "Changes to review", tone: "review" };
     case "RunFailed":
       return { label: "Failed", description: "The agent’s last run failed", tone: "error" };
     case "QueuePaused":
       return { label: "Paused", description: "Queue paused on this discussion", tone: "attention" };
     case null:
       break;
+  }
+  if (summary.design_request?.state === "Cooking") {
+    return { label: "Cooking", description: "Your agent is cooking", tone: "working" };
   }
   const own = jobs.filter((job) => job.conversation_id === summary.id);
   const running = own.find((job) => job.state === "Running");

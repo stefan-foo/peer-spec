@@ -140,7 +140,43 @@ pub struct SuggestedReplyReceipt {
 impl SubmitRequest {
     pub(super) fn validate(&self) -> Result<(), WorkbenchError> {
         crate::conversations::valid_id(&self.draft_id)?;
-        crate::conversations::valid_id(&self.submission_id)?;
+        self.action().validate()
+    }
+
+    /// Whether your own agent acts on the message: only your agent runs on this device.
+    pub(super) fn runs_agent(&self) -> bool {
+        self.to == ComposerRecipient::OwnAgent
+    }
+
+    fn action(&self) -> SubmissionAction<'_> {
+        SubmissionAction {
+            submission_id: &self.submission_id,
+            content_digest: &self.content_digest,
+            to: &self.to,
+            answer_only: self.answer_only,
+            choice: self.choice.as_ref(),
+            refinement_id: self.refinement_id.as_deref(),
+        }
+    }
+}
+
+/// The identity of a submission and what it asks of its recipient, without its draft: the part
+/// of [`SubmitRequest`] that a submission building its draft inside the transaction
+/// ([`Workbench::submit_built`]) shares with it.
+#[derive(Clone, Copy)]
+pub(crate) struct SubmissionAction<'a> {
+    pub submission_id: &'a str,
+    pub content_digest: &'a str,
+    pub to: &'a ComposerRecipient,
+    pub answer_only: bool,
+    pub choice: Option<&'a AgentChoice>,
+    pub refinement_id: Option<&'a str>,
+}
+
+impl SubmissionAction<'_> {
+    /// The identity and action rules every submission follows (module documentation).
+    pub(crate) fn validate(&self) -> Result<(), WorkbenchError> {
+        crate::conversations::valid_id(self.submission_id)?;
         if self.content_digest.is_empty()
             || self.content_digest.len() > 128
             || !self
@@ -152,26 +188,43 @@ impl SubmitRequest {
                 "A submission needs a content digest of 1–128 printable ASCII characters.".into(),
             ));
         }
-        if let Some(refinement) = &self.refinement_id {
+        let runs_agent = *self.to == ComposerRecipient::OwnAgent;
+        if let Some(refinement) = self.refinement_id {
             crate::conversations::valid_id(refinement)?;
-            if !self.runs_agent() || self.answer_only {
+            if !runs_agent || self.answer_only {
                 return Err(WorkbenchError::InvalidInput(
                     "Only an editing request can refine a proposal.".into(),
                 ));
             }
         }
-        if !self.runs_agent() && self.choice.is_some() {
+        if !runs_agent && self.choice.is_some() {
             return Err(WorkbenchError::InvalidInput(
                 "A post without an agent action takes no provider choice.".into(),
             ));
         }
         Ok(())
     }
+}
 
-    /// Whether your own agent acts on the message: only your agent runs on this device.
-    pub(super) fn runs_agent(&self) -> bool {
-        self.to == ComposerRecipient::OwnAgent
-    }
+/// The draft of a submission that is made inside the submission's writer transaction rather than
+/// saved beforehand (a design request takes or materialises its inline draft, design §8), and
+/// what it records with the posted message before the recipient acts.
+pub(crate) trait BuiltDraft {
+    /// Makes the draft revision to post, inside the open transaction of the writer section
+    /// `state`, after the identity was found unused; returns the draft and its revision.
+    fn build(
+        &mut self,
+        state: &WriterSection<'_>,
+        transaction: &Connection,
+    ) -> Result<(String, i64), WorkbenchError>;
+
+    /// Records what belongs to the posted message, inside the same transaction, before the
+    /// recipient acts (an admitted turn freezes its context from these rows).
+    fn posted(
+        &mut self,
+        transaction: &Connection,
+        posted: &crate::conversations::Submission,
+    ) -> Result<(), WorkbenchError>;
 }
 
 /// What must happen after the commit.
@@ -193,6 +246,46 @@ impl Workbench {
     /// documentation for identities, refusals and receipts. Runs on the mutation lane: provider
     /// work starts on the run's own worker after the commit.
     pub fn submit_and_act(&self, request: SubmitRequest) -> Result<SubmitReceipt, WorkbenchError> {
+        self.submit_posting(request, &mut |_, _| Ok(()))
+    }
+
+    /// Posts a specification discussion's first draft as a **Design a screen** request (SPEC-024
+    /// REQ-187.1): [`Self::submit_and_act`] for your own agent with an editing request, which also
+    /// records, with the message and before the turn is admitted, that the turn is to receive the
+    /// design guide (`peerspec_design_guide`, REQ-187.2). The new `.html` arrives as an added
+    /// file of an ordinary proposal. Idempotent like `submit_and_act`. With `canvas` (Add ▸ New
+    /// screen… on a canvas, REQ-237.2) the request names the canvas and the node the screen goes
+    /// beside, and the turn receives the canvas map and format, so the proposal adds the screen's
+    /// node to the canvas too.
+    ///
+    /// Errors: `InvalidInput` unless the message goes to your own agent as an editing request,
+    /// when the draft does not start a discussion of a specification, or for a canvas target that
+    /// is not a `.canvas` path; those of [`Self::submit_and_act`].
+    pub fn submit_design_screen(
+        &self,
+        request: SubmitRequest,
+        canvas: Option<crate::design::requests::ScreenOnCanvas>,
+    ) -> Result<SubmitReceipt, WorkbenchError> {
+        if !request.runs_agent() || request.answer_only || request.refinement_id.is_some() {
+            return Err(WorkbenchError::InvalidInput(
+                "A screen is requested from your own agent with an editing request.".into(),
+            ));
+        }
+        self.submit_posting(request, &mut |transaction, posted| {
+            crate::design::requests::record_screen_request(transaction, posted, canvas.as_ref())
+        })
+    }
+
+    /// The body of [`Self::submit_and_act`]; `posted_hook` records what belongs to the posted
+    /// message inside the submission's transaction.
+    fn submit_posting(
+        &self,
+        request: SubmitRequest,
+        posted_hook: &mut dyn FnMut(
+            &Connection,
+            &crate::conversations::Submission,
+        ) -> Result<(), WorkbenchError>,
+    ) -> Result<SubmitReceipt, WorkbenchError> {
         request.validate()?;
         let replayed = {
             let reads = self.core.reads()?;
@@ -222,7 +315,7 @@ impl Workbench {
                 request.choice.clone(),
             )
         });
-        self.commit_submission(&request, turn)
+        self.commit_submission(&request, turn, posted_hook)
     }
 
     /// Sends suggested reply `index` of the agent answer `message_id` (SPEC-026 D15): in one
@@ -355,6 +448,10 @@ impl Workbench {
         &self,
         request: &SubmitRequest,
         turn: Option<TurnPreparation>,
+        posted_hook: &mut dyn FnMut(
+            &Connection,
+            &crate::conversations::Submission,
+        ) -> Result<(), WorkbenchError>,
     ) -> Result<SubmitReceipt, WorkbenchError> {
         let state = self.writer()?;
         if request.runs_agent() {
@@ -367,17 +464,7 @@ impl Workbench {
         if let Some(receipt) = stored_receipt(&transaction, request)? {
             return Ok(receipt);
         }
-        let reused: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM submissions WHERE id=?1)
-                 OR EXISTS(SELECT 1 FROM discussion_follow_up_receipts WHERE submission_id=?1)",
-            [&request.submission_id],
-            |row| row.get(0),
-        )?;
-        if reused {
-            return Err(WorkbenchError::InvalidInput(
-                "This submission identity was already used by another command.".into(),
-            ));
-        }
+        require_unused_identity(&transaction, &request.submission_id)?;
         let head = match state.transient_drafts.get(&request.draft_id) {
             Some(transient) => transient.draft.revision,
             None => crate::conversations::required_draft(&transaction, &request.draft_id)?.revision,
@@ -387,21 +474,126 @@ impl Workbench {
                 "The draft changed after this text was prepared. Submit its current text.".into(),
             ));
         }
-        let posted = crate::conversations::post_submission(
+        let (receipt, effect) =
+            self.post_draft_and_act(&state, &transaction, request, turn, posted_hook)?;
+        transaction.commit()?;
+        crate::conversations::publish_changed(&state, &receipt.conversation_id)?;
+        self.apply_effect(state, effect)?;
+        Ok(receipt)
+    }
+
+    /// Posts a draft that `draft` builds inside the submission's transaction and acts on it as
+    /// [`Self::submit_and_act`] does: the same identity rules, receipts, acting and refusals,
+    /// with `draft`'s own rows written in the same transaction (design §8). The identity's
+    /// receipt is replayed by its digest alone, since the built draft is the core's choice.
+    /// `owner` is where the discussion will belong; the built draft must belong there.
+    pub(crate) fn submit_built(
+        &self,
+        action: SubmissionAction<'_>,
+        owner: &crate::conversations::DiscussionOwner,
+        draft: &mut dyn BuiltDraft,
+    ) -> Result<SubmitReceipt, WorkbenchError> {
+        action.validate()?;
+        let replayed = {
+            let reads = self.core.reads()?;
+            stored_receipt_by_digest(&reads, action.submission_id, action.content_digest)?
+        };
+        if let Some(receipt) = replayed {
+            return Ok(receipt);
+        }
+        let _in_flight = self.agents.begin_submission(action.submission_id);
+        let runs_agent = *action.to == ComposerRecipient::OwnAgent;
+        let turn = runs_agent.then(|| {
+            TurnPreparation::prepare(
+                &self.core,
+                capture::AdmissionContext::prepare_for_owner(&self.core, owner),
+                action.choice.cloned(),
+            )
+        });
+        let mut state = self.writer()?;
+        if runs_agent {
+            persistence::recover_published(&state)?;
+        }
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if let Some(receipt) =
+            stored_receipt_by_digest(&transaction, action.submission_id, action.content_digest)?
+        {
+            return Ok(receipt);
+        }
+        require_unused_identity(&transaction, action.submission_id)?;
+        let (draft_id, draft_revision) = draft.build(&state, &transaction)?;
+        let request = SubmitRequest {
+            draft_id,
+            draft_revision,
+            submission_id: action.submission_id.to_owned(),
+            content_digest: action.content_digest.to_owned(),
+            to: action.to.clone(),
+            answer_only: action.answer_only,
+            choice: action.choice.cloned(),
+            refinement_id: action.refinement_id.map(str::to_owned),
+        };
+        let (receipt, effect) = self.post_draft_and_act(
+            &state,
             &transaction,
+            &request,
+            turn,
+            &mut |transaction, posted| draft.posted(transaction, posted),
+        )?;
+        transaction.commit()?;
+        // The built draft is durable and posted now; a live value of it is stale.
+        state.transient_drafts.remove(&request.draft_id);
+        crate::conversations::publish_changed(&state, &receipt.conversation_id)?;
+        self.apply_effect(state, effect)?;
+        Ok(receipt)
+    }
+
+    /// The stored receipt of a built submission's identity, before its draft is prepared: a
+    /// retry returns it although what built the draft is gone. Refuses the identity with another
+    /// `content_digest`.
+    pub(crate) fn submission_replay(
+        &self,
+        submission_id: &str,
+        content_digest: &str,
+    ) -> Result<Option<SubmitReceipt>, WorkbenchError> {
+        crate::conversations::valid_id(submission_id)?;
+        let reads = self.core.reads()?;
+        stored_receipt_by_digest(&reads, submission_id, content_digest)
+    }
+
+    /// Posts the checked draft revision of `request` and acts for its recipient inside the
+    /// caller's open submission transaction, then records the receipt; `posted` records what
+    /// belongs to the new message before the recipient acts. The caller commits, publishes and
+    /// applies the returned effect.
+    fn post_draft_and_act(
+        &self,
+        state: &WriterSection<'_>,
+        transaction: &Connection,
+        request: &SubmitRequest,
+        turn: Option<TurnPreparation>,
+        posted_hook: &mut dyn FnMut(
+            &Connection,
+            &crate::conversations::Submission,
+        ) -> Result<(), WorkbenchError>,
+    ) -> Result<(SubmitReceipt, Effect), WorkbenchError> {
+        let posted = crate::conversations::post_submission(
+            transaction,
             &request.draft_id,
             request.draft_revision,
             &request.submission_id,
         )?;
+        posted_hook(transaction, &posted)?;
         let conversation =
-            crate::conversations::required_conversation(&transaction, &posted.conversation_id)?;
+            crate::conversations::required_conversation(transaction, &posted.conversation_id)?;
         let message_version = conversation.message_version;
         // Where the discussion offers no edits, a message to an agent asks for an answer; a
         // refinement stays an edit, which the admission then refuses with the reason.
         let answer_only = request.answer_only
             || request.refinement_id.is_none()
                 && crate::conversations::agent_mode_unavailable(
-                    &transaction,
+                    transaction,
                     conversation.specification_id.as_deref(),
                     conversation.visibility,
                 )?
@@ -415,7 +607,7 @@ impl Workbench {
                     AddressedAction::Edit
                 };
                 super::requests::mark_posted_request(
-                    &transaction,
+                    transaction,
                     &posted.conversation_id,
                     &posted.message_id,
                     person_id,
@@ -431,8 +623,8 @@ impl Workbench {
                 };
                 started_or_queued(
                     self.act(
-                        &state,
-                        &transaction,
+                        state,
+                        transaction,
                         &request.submission_id,
                         (&posted.conversation_id, &posted.message_id, message_version),
                         intent,
@@ -460,10 +652,7 @@ impl Workbench {
                 serde_json::to_string(&receipt)?
             ],
         )?;
-        transaction.commit()?;
-        crate::conversations::publish_changed(&state, &posted.conversation_id)?;
-        self.apply_effect(state, effect)?;
-        Ok(receipt)
+        Ok((receipt, effect))
     }
 
     /// Publishes and starts what a committed submission admitted: launches a started turn, wakes
@@ -592,6 +781,96 @@ impl Workbench {
     }
 }
 
+/// A turn the app starts on its own (the look-again turn, SPEC-024 REQ-185), prepared without the
+/// writer as a submission's turn is ([`Workbench::prepare_app_turn`]).
+pub(crate) struct AppTurn(TurnPreparation);
+
+/// An app turn admitted inside a transaction; [`Workbench::launch_app_turn`] starts it (or wakes
+/// the editing queue that holds it) after the commit.
+pub(crate) struct AdmittedAppTurn {
+    effect: Effect,
+    /// The run (or queued job) identity.
+    pub run_id: String,
+}
+
+impl Workbench {
+    /// Prepares a turn the app starts itself in a discussion of `owner` with `choice` (the run
+    /// it follows keeps its model), without the writer.
+    pub(crate) fn prepare_app_turn(
+        &self,
+        owner: &crate::conversations::DiscussionOwner,
+        choice: AgentChoice,
+    ) -> AppTurn {
+        AppTurn(TurnPreparation::prepare(
+            &self.core,
+            capture::AdmissionContext::prepare_for_owner(&self.core, owner),
+            Some(choice),
+        ))
+    }
+
+    /// [`Self::prepare_app_turn`] for Try again on a design result (SPEC-024 D63): the turn acts on
+    /// its triggering request message again, its words as the request, although the discussion's
+    /// context already received that message.
+    pub(crate) fn prepare_retry_turn(
+        &self,
+        owner: &crate::conversations::DiscussionOwner,
+        choice: AgentChoice,
+    ) -> AppTurn {
+        AppTurn(TurnPreparation::prepare(
+            &self.core,
+            capture::AdmissionContext::prepare_for_owner(&self.core, owner)
+                .map(capture::AdmissionContext::repeating),
+            Some(choice),
+        ))
+    }
+
+    /// The writer section an app turn is admitted in, with published run state recovered first,
+    /// as every admission does.
+    pub(crate) fn app_turn_writer(&self) -> Result<WriterSection<'_>, WorkbenchError> {
+        let state = self.writer()?;
+        persistence::recover_published(&state)?;
+        Ok(state)
+    }
+
+    /// Admits `turn` as the run `run_id` acting on the posted message `message_id` of
+    /// `conversation_id` at `message_version`, inside the caller's transaction on `state`, through
+    /// the same run start as [`Self::act`] (a provider turn of the discussion's context, or a job
+    /// of its editing queue). The message is not marked as addressed: it is the app's, not a
+    /// person's. Commits nothing. Errors: every refusal of an admission.
+    pub(crate) fn admit_app_turn(
+        &self,
+        state: &WriterSection<'_>,
+        transaction: &Connection,
+        run_id: &str,
+        (conversation_id, message_id, message_version): (&str, &str, i64),
+        turn: AppTurn,
+    ) -> Result<AdmittedAppTurn, WorkbenchError> {
+        let acted = self.admit_turn(
+            state,
+            transaction,
+            run_id,
+            (conversation_id, message_id, message_version),
+            AgentActionIntent::RequestEdit,
+            None,
+            Some(turn.0),
+        )?;
+        Ok(AdmittedAppTurn {
+            effect: started_or_queued(acted, None).1,
+            run_id: run_id.to_owned(),
+        })
+    }
+
+    /// Starts an app turn admitted in the committed transaction of `state`; takes the writer
+    /// section and releases it before anything starts.
+    pub(crate) fn launch_app_turn(
+        &self,
+        state: WriterSection<'_>,
+        admitted: AdmittedAppTurn,
+    ) -> Result<(), WorkbenchError> {
+        self.apply_effect(state, admitted.effect)
+    }
+}
+
 /// Maps an admitted turn or job to its receipt action and post-commit effect.
 pub(super) fn started_or_queued(
     acted: Acted,
@@ -670,23 +949,62 @@ pub(super) fn stored_receipt(
     connection: &Connection,
     request: &SubmitRequest,
 ) -> Result<Option<SubmitReceipt>, WorkbenchError> {
+    let stored =
+        stored_receipt_by_digest(connection, &request.submission_id, &request.content_digest)?;
+    if stored
+        .as_ref()
+        .is_some_and(|receipt| receipt.draft_id != request.draft_id)
+    {
+        return Err(reused_with_other_content());
+    }
+    Ok(stored)
+}
+
+/// The stored receipt of `submission_id`, refusing a reuse with another `content_digest`.
+fn stored_receipt_by_digest(
+    connection: &Connection,
+    submission_id: &str,
+    content_digest: &str,
+) -> Result<Option<SubmitReceipt>, WorkbenchError> {
     let Some((digest, receipt)) = connection
         .query_row(
             "SELECT content_digest,receipt FROM submission_receipts WHERE submission_id=?1",
-            [&request.submission_id],
+            [submission_id],
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()?
     else {
         return Ok(None);
     };
-    let receipt: SubmitReceipt = serde_json::from_str(&receipt)?;
-    if digest != request.content_digest || receipt.draft_id != request.draft_id {
+    if digest != content_digest {
+        return Err(reused_with_other_content());
+    }
+    Ok(Some(serde_json::from_str(&receipt)?))
+}
+
+fn reused_with_other_content() -> WorkbenchError {
+    WorkbenchError::InvalidInput(
+        "Submission reused with different content. Query its receipt; use a new submission identity for new text.".into(),
+    )
+}
+
+/// Refuses an identity that another command (a submission or a follow-up) already used.
+fn require_unused_identity(
+    transaction: &Connection,
+    submission_id: &str,
+) -> Result<(), WorkbenchError> {
+    let reused: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM submissions WHERE id=?1)
+             OR EXISTS(SELECT 1 FROM discussion_follow_up_receipts WHERE submission_id=?1)",
+        [submission_id],
+        |row| row.get(0),
+    )?;
+    if reused {
         return Err(WorkbenchError::InvalidInput(
-            "Submission reused with different content. Query its receipt; use a new submission identity for new text.".into(),
+            "This submission identity was already used by another command.".into(),
         ));
     }
-    Ok(Some(receipt))
+    Ok(())
 }
 
 #[cfg(test)]

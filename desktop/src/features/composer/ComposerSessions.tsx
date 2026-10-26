@@ -13,6 +13,7 @@ import {
   setDraftVisibility,
   submissionReceipt,
   submitAndAct,
+  submitDesignScreen,
   prepareSkillMentions,
 } from "../../ipc/composer";
 import {
@@ -39,6 +40,7 @@ import {
 
 const hostApi: ComposerApi = {
   submitAndAct,
+  submitDesignScreen,
   submissionReceipt,
   queueFollowUp,
   editFollowUp,

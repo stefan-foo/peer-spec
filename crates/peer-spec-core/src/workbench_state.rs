@@ -27,6 +27,8 @@
 //!   invocation (a leaf lock, never held across provider work).
 //! - the [`ProviderLimitsStore`] keeps each provider's account limits in memory (SPEC-012 D4; a
 //!   leaf lock, never held across provider work or while publishing).
+//! - the [`DesignViews`] registry holds the registered design views (SPEC-024 design §4; a leaf
+//!   lock, never held across file-system work).
 //! - the [`ClaimsCache`] keeps the installed extensions' claims between registry writes
 //!   (SPEC-022; a leaf lock, never held while reading files).
 //! - the [`ValidationCache`] keeps extension validators' answers for the app session (SPEC-031;
@@ -60,6 +62,7 @@ use crate::agent::{
     ClaudeModelCache, ClaudeProcesses, OpenCodeServers, ProviderCache, ProviderLimitsStore,
 };
 use crate::change_feed::{ChangeFeed, ChangeKind, SettingsArea};
+use crate::design::views::DesignViews;
 use crate::diagnostics_log::Attachment;
 use crate::instrumentation::{Histogram, HistogramSnapshot};
 use crate::operations::OperationRegistry;
@@ -109,6 +112,7 @@ pub(crate) struct CoreState {
     /// The shared OpenCode 2.x server, ended on close.
     opencode_servers: OpenCodeServers,
     provider_limits: ProviderLimitsStore,
+    design_views: DesignViews,
     /// The active extensions' claims, kept between registry writes (SPEC-022).
     plugin_claims: ClaimsCache,
     /// Extension validators' answers for proposed files (SPEC-031).
@@ -248,6 +252,7 @@ impl CoreState {
             claude_processes: ClaudeProcesses::default(),
             opencode_servers: OpenCodeServers::default(),
             provider_limits: ProviderLimitsStore::default(),
+            design_views: DesignViews::default(),
             plugin_claims: ClaimsCache::default(),
             plugin_validations: ValidationCache::default(),
             writer_hold: Histogram::new(),
@@ -350,6 +355,11 @@ impl CoreState {
     /// Account limits held in memory for every provider.
     pub(crate) fn provider_limits(&self) -> &ProviderLimitsStore {
         &self.provider_limits
+    }
+
+    /// The registered design views.
+    pub(crate) fn design_views(&self) -> &DesignViews {
+        &self.design_views
     }
 
     /// Releases storage deterministically (see the module documentation): waits for the current

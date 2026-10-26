@@ -7,6 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
 
 use super::failure;
+use crate::design_capture::LookAgain;
 use crate::state::LaunchedWorkbench;
 
 /// A Start fresh that archived the earlier data directory and opened a new one.
@@ -19,11 +20,12 @@ pub struct FreshStarted {
 /// Opens the workbench again after a refusal the user can resolve, for example after quitting the
 /// process that held the data directory. Fails with the core's new refusal when it still applies.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn retry_open<R: Runtime>(app: AppHandle<R>) -> Result<(), WorkbenchFailure> {
+pub async fn retry_open(app: AppHandle) -> Result<(), WorkbenchFailure> {
     tauri::async_runtime::spawn_blocking(move || {
         let launched = app.state::<LaunchedWorkbench>();
         launched.retry_open()?;
         launched.discover_provider();
+        app.state::<LookAgain>().start(&app);
         Ok(())
     })
     .await
@@ -34,12 +36,13 @@ pub async fn retry_open<R: Runtime>(app: AppHandle<R>) -> Result<(), WorkbenchFa
 /// beside itself and opens a new one (REQ-051.5). The interface asks the user to confirm first; the
 /// host refuses the call unless this launch was refused for exactly that reason.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn start_fresh<R: Runtime>(app: AppHandle<R>) -> Result<FreshStarted, WorkbenchFailure> {
+pub async fn start_fresh(app: AppHandle) -> Result<FreshStarted, WorkbenchFailure> {
     tauri::async_runtime::spawn_blocking(move || {
         let launched = app.state::<LaunchedWorkbench>();
         let archived = launched.start_fresh();
         if archived.is_ok() {
             launched.discover_provider();
+            app.state::<LookAgain>().start(&app);
         }
         archived
             .and_then(|archived| {

@@ -192,6 +192,24 @@ pub async fn submit_and_act(
     submit(Lane::Mutation, move |_| workbench.submit_and_act(request)).await
 }
 
+/// Posts a specification discussion's draft as a Design a screen request to your own agent
+/// (SPEC-024 REQ-187.1): `submit_and_act` for an editing request whose turn receives the design
+/// guide. `canvas` names the canvas and node of Add ▸ New screen… (REQ-237.2), whose proposal adds
+/// the screen's node too. Idempotent by `submission_id` and digest, like `submit_and_act`; the
+/// interface asks `submission_receipt` after an `outcome_unknown` failure.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn submit_design_screen(
+    launched: State<'_, LaunchedWorkbench>,
+    request: SubmitRequest,
+    canvas: Option<peer_spec_core::ScreenOnCanvas>,
+) -> Result<SubmitReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.submit_design_screen(request, canvas)
+    })
+    .await
+}
+
 /// Sends suggested reply `index` of the agent answer `message_id` as the person's next message
 /// and acts on it (SPEC-026 D15). Idempotent by `(message_id, index)`; `Conflict` when the reply
 /// is no longer offered.

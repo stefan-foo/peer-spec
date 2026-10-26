@@ -642,16 +642,24 @@ fn a_host_without_agent_requests_gets_no_addressed_field_and_no_outcome_report()
     posted
         .input
         .insert("addressed".into(), serde_json::json!({}));
+    let without = HostCapabilities {
+        agent_requests: false,
+        design: true,
+    };
+    let with = HostCapabilities {
+        agent_requests: true,
+        design: true,
+    };
     assert!(
-        !for_host(&posted, false)
+        !for_host(&posted, without)
             .unwrap()
             .input
             .contains_key("addressed")
     );
-    assert_eq!(for_host(&posted, true).unwrap(), posted);
+    assert_eq!(for_host(&posted, with).unwrap(), posted);
     let mut report = command(&target);
     report.kind = CommandKind::ReportAgentOutcome;
-    assert_eq!(for_host(&report, false), None);
+    assert_eq!(for_host(&report, without), None);
 
     let negotiated =
         crate::collaboration::protocol::hello::negotiate(&Hello::local(), &Hello::local()).unwrap();
@@ -845,4 +853,118 @@ fn an_attachment_above_the_source_object_bound_is_fetched_and_a_refused_one_is_r
     assert!(sink.unavailable().contains(&source));
     assert_eq!(sink.object(&source), None);
     link.stop();
+}
+
+/// The `design` field of a command whose one picture is the object `digest` of `bytes`.
+fn design_post(digest: Sha256Digest, bytes: &[u8]) -> serde_json::Value {
+    use crate::collaboration::design_notes::DesignPost;
+    use crate::collaboration::test_fixture::design_note;
+    let id = WireUuid(uuid::Uuid::new_v4());
+    serde_json::to_value(DesignPost {
+        request: design_note(WireUuid(uuid::Uuid::new_v4()), id).request,
+        attachments: vec![WireAttachment {
+            id,
+            name: "screen-1.png".into(),
+            media_type: "image/png".into(),
+            bytes: bytes.len() as u64,
+            width: Some(2),
+            height: Some(2),
+            digest,
+        }],
+    })
+    .unwrap()
+}
+
+/// A command with a design request reaches the host only after the host kept its picture; a
+/// picture the host refuses settles the command as refused without sending it; the host's design
+/// notes follow their batch. A host without `design` is never sent such a command.
+#[test]
+fn a_design_request_is_sent_after_the_host_kept_its_pictures() {
+    use crate::collaboration::test_fixture::{design_note, tiny_png};
+    let host = host();
+    let guest = Guest::new();
+    let target = guest.target(&host, "Bob", MemberRole::Commenter);
+    let sink = Arc::new(FakeSink::default());
+    let picture = tiny_png(1);
+    let digest = sink.add_picture(picture.clone());
+    let mut posted = command(&target);
+    posted
+        .input
+        .insert("design".into(), design_post(digest, &picture));
+    sink.submit(posted.clone());
+    let link = guest.link(&target, &sink);
+    let receipt = wait_until(|| {
+        sink.receipts()
+            .into_iter()
+            .find(|receipt| receipt.op == posted.op)
+    });
+    assert_eq!(receipt.state, ReceiptState::Committed);
+    let uploads = host.authority.uploads();
+    assert_eq!(uploads.len(), 1);
+    assert_eq!((uploads[0].1, &uploads[0].2), (digest, &picture));
+    assert!(
+        host.authority
+            .commands()
+            .iter()
+            .any(|command| command.op == posted.op && command.input.contains_key("design"))
+    );
+
+    // The guest forgets a picture once its command is sent: a later command that references the
+    // same picture uploads it again, as the host used the first upload up.
+    let mut again = command(&target);
+    again
+        .input
+        .insert("design".into(), design_post(digest, &picture));
+    sink.submit(again.clone());
+    link.wake();
+    let receipt = wait_until(|| {
+        sink.receipts()
+            .into_iter()
+            .find(|receipt| receipt.op == again.op)
+    });
+    assert_eq!(receipt.state, ReceiptState::Committed);
+    assert_eq!(host.authority.uploads().len(), 2);
+
+    host.authority.refuse_uploads();
+    let other = tiny_png(2);
+    let other_digest = sink.add_picture(other.clone());
+    let mut refused = command(&target);
+    refused
+        .input
+        .insert("design".into(), design_post(other_digest, &other));
+    sink.submit(refused.clone());
+    link.wake();
+    let receipt = wait_until(|| {
+        sink.receipts()
+            .into_iter()
+            .find(|receipt| receipt.op == refused.op)
+    });
+    assert_eq!(receipt.failure, Some(ErrorCategory::IntegrityFailed));
+    assert!(
+        !host
+            .authority
+            .commands()
+            .iter()
+            .any(|command| command.op == refused.op)
+    );
+
+    let note = design_note(
+        WireUuid(uuid::Uuid::new_v4()),
+        WireUuid(uuid::Uuid::new_v4()),
+    );
+    host.authority.set_design_notes(vec![note.clone()]);
+    host.authority.commit(0);
+    wait_until(|| sink.design_notes().contains(&note).then_some(()));
+    link.stop();
+
+    let without = HostCapabilities {
+        agent_requests: true,
+        design: false,
+    };
+    assert_eq!(for_host(&posted, without), None);
+    let mut plain = command(&target);
+    plain
+        .input
+        .insert("body".into(), serde_json::json!("Hello"));
+    assert_eq!(for_host(&plain, without), Some(plain.clone()));
 }

@@ -13,6 +13,7 @@ pub(crate) use fs::{
 };
 pub(crate) use identity::object_identity;
 pub(crate) use programs::{
-    NATIVE_TARGET_TRIPLE, codex_fallback, codex_locations, codex_relocation, native_program_refusal,
+    NATIVE_TARGET_TRIPLE, codex_fallback, codex_locations, codex_relocation,
+    native_program_refusal, open_in_default_web_browser,
 };
 pub(crate) use volume::{filesystem_kind, name_case};

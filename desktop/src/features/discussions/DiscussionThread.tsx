@@ -42,6 +42,8 @@ import { type Sharing, useCodeContext, useOwnKeyPin, useSharing } from "../colla
 import {
   type Attachment,
   attachmentOf,
+  type DesignPlaceKind,
+  designPlaceQuote,
   displayTitle,
   hasOtherParticipants,
   onlyYouCanSee,
@@ -49,6 +51,7 @@ import {
   suggestedPromptFor,
   transcriptParticipants,
 } from "./discussionModel";
+import { useDesignPlaceKind } from "./useDesignPlaceKind";
 import { useTetheredQuote } from "./tetherEnds";
 import { EditMessageDialog } from "./EditMessageDialog";
 import { messageText } from "./messageText";
@@ -150,6 +153,9 @@ export function DiscussionThread({
   const anchor: DiscussionAnchor | undefined =
     selectedId === null ? undefined : anchors.anchors.get(selectedId);
   const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
+  const isDesignRequest =
+    selectedId !== null && (anchors.summaries.get(selectedId)?.design_request ?? null) !== null;
+  const designPlace = useDesignPlaceKind(selectedId, isDesignRequest);
   useOpenDocument(
     shown && specificationId !== null && attachment?.kind === "attached"
       ? {
@@ -435,6 +441,7 @@ export function DiscussionThread({
       selectedId === null ||
       message === undefined ||
       message.author === "LocalHuman" ||
+      message.author === "PeerSpec" ||
       !message.person.is_self
     )
       return;
@@ -732,6 +739,7 @@ export function DiscussionThread({
         <PassageHeader
           anchor={anchor}
           attachment={attachment}
+          designPlace={designPlace}
           // Showing a passage in its document needs the main window's reader.
           onShowInDocument={showInDocument}
           // Only the Discussions panel is beside the reader.
@@ -926,11 +934,14 @@ export function DiscussionThread({
 export function PassageHeader({
   anchor,
   attachment,
+  designPlace = null,
   onShowInDocument,
   tetherId,
 }: {
   anchor: DiscussionAnchor;
   attachment: Attachment;
+  /** What the first place of a design request is where it has no element: its quote line names that, not a start tag. */
+  designPlace?: DesignPlaceKind | null;
   /** Absent where the reader is not available (the detached window): the card only quotes. */
   onShowInDocument: (() => void) | undefined;
   /** The discussion (or unposted draft) the card quotes, where the tether may reach it: in the panel. */
@@ -938,18 +949,26 @@ export function PassageHeader({
 }) {
   const location = rowLocation(anchor, attachment);
   const { register: registerQuote, tethered } = useTetheredQuote(tetherId);
-  const content = (
-    <>
-      {location !== null && (
-        <span className="discussion-passage-location" translate="no">
-          {location}
-        </span>
-      )}
-      <span className="discussion-passage-quote" translate="no">
-        {anchor.original.selected_source}
+  const content =
+    designPlace !== null ? (
+      <span className="discussion-passage-location" translate="no">
+        {designPlaceQuote(
+          designPlace,
+          attachment.kind === "attached" ? attachment.path : anchor.original.relative_path,
+        )}
       </span>
-    </>
-  );
+    ) : (
+      <>
+        {location !== null && (
+          <span className="discussion-passage-location" translate="no">
+            {location}
+          </span>
+        )}
+        <span className="discussion-passage-quote" translate="no">
+          {anchor.original.selected_source}
+        </span>
+      </>
+    );
   return (
     <div className="discussion-passage-area">
       {attachment.kind === "attached" && onShowInDocument !== undefined ? (

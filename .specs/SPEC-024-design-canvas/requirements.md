@@ -1,31 +1,35 @@
 # SPEC-024 — Design canvas for HTML documents
 
-Status: **Draft for review (2026-10-22), revised 2026-10-24 (round 2). Not authorized; no code.** Revised again 2026-10-25 after a
-second independent review (D50–D54). Decisions D1–D13
+Status: **Implemented 2026-10-26 (Windows; see [evidence/progress.md](evidence/progress.md) for deferred items and
+known gaps).** History: **Draft for review (2026-10-22), revised 2026-10-24 (round 2). Authorized for implementation 2026-10-25.** Revised again 2026-10-25 after a
+second independent review (D50–D54), and once more on 2026-10-25 after a product review that cut scope and settled
+first use (D58–D66; the owner delegated those choices). Decisions D1–D13
 come from the [proposal](proposal.md) (2026-10-18 and 2026-10-21); D14–D29 were recorded with the user on
 2026-10-21/22, D24–D29 after an independent specification review; D30–D43 on 2026-10-24 from the round-2 proposal
 (its questions C1–C6 answered as proposed, except that C2 was revised by D44 and C5's location is open as Q10);
-D44–D49 later on 2026-10-24/25 (direct edits apply at once; a limited, clearable local history on the host). Design: [design.md](design.md). Tasks: [tasks.md](tasks.md).
+D44–D49 later on 2026-10-24/25 (direct edits apply at once; a limited, clearable local history on the host);
+D58–D66 on 2026-10-25 (lean scope, deferred parts, result bar, first use and design surface fit). Design: [design.md](design.md). Tasks: [tasks.md](tasks.md).
 Decision records: [adrs/](adrs/). Verified facts and sources: [evidence/research.md](evidence/research.md).
 
 Visual references: [design/app-canvas-proposal.html](design/app-canvas-proposal.html) (round 2, current: the
 selection dialog, tool strip, tray, in-place results, the canvas, Play and the Components section) and the frozen
 first proposal [design/proposal.html](design/proposal.html) (density and mock details only; it still shows
-Comment/Ask/Edit, Move and Draw and no Open in browser). This document wins where either page differs. The mock's
-agent results are simulated. The whole feature is built after SPEC-021 (D13).
+Comment/Ask/Edit, Move and Draw and no Open in browser). This document wins where either page differs, in particular
+where the round-2 mock still shows what D58–D66 cut or changed (Match, Sketch, Hand, Overlay, resize handles, the
+result bar's Undo, standalone export, Versions in the design bar). The mock's agent results are simulated. The whole feature is built after SPEC-021 (D13).
 
 ## Outcome and scope
 
-An `.html` file in a specification opens rendered and view only, in its own sandboxed frame. **Design** turns on a
-design bar. You click any part of the design and the app's own comment box opens there, ready to type, with design
-tools at its side: say what should change, or use Variations, Match, Component and the rest. Several places, each
+An `.html` file in a specification opens rendered and view only, in its own sandboxed frame. **Design mode** turns on
+a design bar. You click any part of the design and the app's own comment box opens there, ready to type, with design
+tools at its side: say what should change, or use Variations, Component and the rest. Several places, each
 with its own words, can go as one request. For people who want to change things themselves, a **properties panel**
-edits text, fonts, colours, sizes, spacing and corners directly; those changes apply at once, without the agent, and
+edits text, fonts, colours, font sizes, spacing and corners directly; those changes apply at once, without the agent, and
 every change (yours, the agent's, a restore) is in the document's **Version history**, where any earlier version can be
-previewed and restored. The agent receives each place's position in the
+previewed and restored (from the Design menu or Ctrl+Shift+H). The agent receives each place's position in the
 source, its path, box, a few computed styles, its accessible name, the size you were viewing and a picture of each
 screen involved. Agent edits go through the agent's private copy and a proposal as for Markdown; the result then
-shows on the design itself, outlined, with Keep and Undo (variations flip in place). After an Agent edit the app shows
+shows on the design itself, outlined, with Keep, Discard, Try again and Changes (variations flip in place). After an Agent edit the app shows
 the agent a picture of its result once, so it can fix what looks wrong. Change cards render the design before and
 after.
 
@@ -37,13 +41,16 @@ click through a flow. The same selection dialog works across screens. A **Compon
 In scope: the core (HTML and canvas document kinds, element anchors, design drafts with places, design
 requests, image evidence, the design frame's file serving and message checks, provider image delivery, the look-again
 pass, in-place results and variations, direct edits written into the HTML, canvas parsing and arrangement edits,
-own edits and per-document history, the design-system link, standalone export, rendered review data), the Tauri
+own edits and per-document history, the design-system link, rendered review data; standalone export is deferred, D59), the Tauri
 desktop app (design frames, probe script, document bar, design bar, selection dialog and tool strip, properties
 panel, tray, sizes, full screen, capture, canvas surface, Play, result bars, Version history panel, change-card and
 full-review views), the three providers (Codex, Claude Code, ACP), collaboration messages for design requests and
 images, docs and e2e scenarios.
 
-Out of scope: moving elements by drag and adding new elements by hand (D45; ask the agent), state and theme toggles
+Out of scope: Save as standalone HTML (deferred, D59); Match, Sketch, the Hand tool, the Overlay review mode, resize
+handles and Move up/down, and More ▸ Ask in chat instead (cut, D58); direct edits by guests (D60); Turn into component,
+the "Screens using it" change-card tab, Start a design system and Add ▸ Component… (deferred, D61); moving elements by
+drag and adding new elements by hand (D45; ask the agent), state and theme toggles
 (dark, hover, reduced motion), Version history for documents other than designs and canvases (D47), HTML outside
 specifications and the design system, device bezels, several screens
 inside one HTML file (a canvas arranges files), pages inside one canvas (D39), canvas node types other than group and
@@ -56,9 +63,9 @@ designs inside new-specification creation and specification references (both sta
 | Document | Relationship |
 |---|---|
 | SPEC-008 | The design frame follows the content-surface model (custom scheme, opaque origin, per-response CSP, no bridge; design §7.3, P5). **Overrides for design frames only (D25):** D24's "scripts stay packaged-only" and D37's acceptance of a passive bridge check; an active hostile-design proof replaces the passive check for this frame (REQ-189.5). D35 (unsandboxed CEF renderers on Windows) is accepted for design scripts as well. D39 (project trust) applies: untrusted projects run no design scripts (D24). D32 bounds the threat model and Open in browser. |
-| SPEC-009, SPEC-018 | Roles and the guest message flow apply to design discussions with the same rules as Markdown discussions (D19). The collaboration protocol gains design requests and a guest image upload (major version bump; both sides need this version). |
+| SPEC-009, SPEC-018 | Roles and the guest message flow apply to design discussions with the same rules as Markdown discussions (D19). The collaboration protocol gains design requests and a guest image upload as an optional `design` capability, with no major version change (design §13). Guests make no direct edits (D60). |
 | SPEC-015, SPEC-020 | The selection dialog **is** the floating comment composer of comment anywhere (SPEC-015 REQ-090.4) with a design tool strip at its side (D30); its To chip carries the Chat and your agent modes (C, A; D11). Change cards are reused; a change card for a design gains a rendered display (REQ-186) and an in-place result (REQ-229). |
-| SPEC-016 | Agent edits use the private copy and byte-derived proposals; designs and canvases join the text kinds that derive proposals; a follow-up turn revises the pending proposal as today. Keep in place accepts the proposal; Undo rejects it (D35). |
+| SPEC-016 | Agent edits use the private copy and byte-derived proposals; designs and canvases join the text kinds that derive proposals; a follow-up turn revises the pending proposal as today. Keep in place accepts the proposal; Discard rejects it; Try again resends the request (D35, D63). |
 | SPEC-021, SPEC-023 | Provider status and ACP capabilities; image input is gated per provider (REQ-184). |
 | SPEC-022 | Not used now (D2). |
 
@@ -87,17 +94,17 @@ check; D13 after SPEC-021.
 |---|---|
 | D14 | (Q6) The look-again pass (D12) is **on by default** for every Agent edit that changes a design; exactly one extra turn; a switch in the request bar turns it off and is remembered per person. The app does not try to tell text-only from layout edits. (Since D31 the switch sits in the tray and in the selection dialog's options.) |
 | D15 | (Q7) Each mark also carries a **short fixed list** of computed styles (font size, font weight, colour, background colour, display, width, height, margin, padding, gap) and the element's accessible role and name. Same list every time. |
-| D16 | (Q8) **Save as standalone HTML** ships in increment 1 from the Design menu. It downloads only from the D4 allowed hosts, on the user's click. |
+| D16 | (Q8) **Save as standalone HTML** ships in increment 1 from the Design menu. It downloads only from the D4 allowed hosts, on the user's click. **Deferred by D59.** |
 | D17 | **One request is one discussion.** It holds the message, all numbered marks with their notes, the tweaks and the screenshot; it is listed at mark 1's element with "‹n› marks". Any mark's number on the design opens it. A single mark is a discussion on that element. (Since D31 marks are called places and the listing reads "‹n› places".) (Since D44 tweaks and edits are not part of a request.) |
 | D18 | A design may load files from the **whole project folder** (not only the specification folder). Anything outside the project, and every network request D4 does not allow, is blocked and listed. |
 | D19 | **Guests as for other discussions:** the same role rules as Markdown discussions apply to design discussions; marks and screenshots show for everyone. A guest's screenshot is taken by the guest's app and travels to the host with the message. |
 | D20 | **After send, the design shows the saved file again.** Retyped text and tweaks are previews; the screenshot sent with the request is taken with them applied, so the agent and the discussion keep what you previewed. The result appears in the change card (and, since D35, in place on the design). (Since D44 retyped text and tweaks apply to the file at once; only places are sent.) |
 | D21 | The screenshot is **always attached** to a design request and shown as a thumbnail in its message; there is no switch. (On a canvas: one picture per screen involved, D39.) |
 | D22 | A mark whose element cannot be found after an edit shows its discussion as not attached; you reattach it by clicking an element, as for Markdown. An element made by the design's own script is marked on the nearest element that is in the file, and the mark says so. Tweaks lists the custom properties the design declares on `:root` or `html`. |
-| D23 | Dependencies approved 2026-10-22 (exact versions, already in `Cargo.lock`): core `ureq =3.4.2` (MIT OR Apache-2.0); desktop on macOS only `objc2 =0.6.4` (MIT), `objc2-web-kit =0.3.2`, `objc2-app-kit =0.3.2` (Zlib OR Apache-2.0 OR MIT), `objc2-foundation =0.3.2`, `block2 =0.6.2` (MIT). Licences recorded in `THIRD_PARTY_NOTICES.md` and `supply-chain/` when added. |
+| D23 | Dependencies approved 2026-10-22 (exact versions, already in `Cargo.lock`; core `ureq` is not used at runtime while standalone export is deferred, D59): core `ureq =3.4.2` (MIT OR Apache-2.0); desktop on macOS only `objc2 =0.6.4` (MIT), `objc2-web-kit =0.3.2`, `objc2-app-kit =0.3.2` (Zlib OR Apache-2.0 OR MIT), `objc2-foundation =0.3.2`, `block2 =0.6.2` (MIT). Licences recorded in `THIRD_PARTY_NOTICES.md` and `supply-chain/` when added. |
 | D24 | In a project **not marked trusted** (SPEC-008 D39), a design renders with **no scripts** (its own and CDN scripts) and a quiet note "Scripts are off until you trust this project" with Trust…. |
 | D25 | On Windows, design scripts (including CDN scripts) run in the embedded Chromium **without its process sandbox** until the runtime supports it, as accepted for Markdown (SPEC-008 D35). Increment 1 adds an active test in which a hostile design tries to reach the app and must fail (REQ-189.5). |
-| D26 | Standalone downloads check certificates against **Mozilla's list** (`webpki-roots =1.0.9`, already in `Cargo.lock`), shipped in the app; its licence CDLA-Permissive-2.0 is allowed at runtime for that exact crate. Networks that replace certificates make downloads fail; those files stay links. |
+| D26 | (Deferred with standalone export, D59.) Standalone downloads check certificates against **Mozilla's list** (`webpki-roots =1.0.9`, already in `Cargo.lock`), shipped in the app; its licence CDLA-Permissive-2.0 is allowed at runtime for that exact crate. Networks that replace certificates make downloads fail; those files stay links. |
 | D27 | **Open in browser** uses the default **web browser** (the program set for `https` links), given the saved file; only when none is set does it use the program set for `.html` files. |
 | D28 | **A request without marks** is a discussion on the design as a whole ("Whole design"). The message is **optional** when there are marks with notes, text changes or tweaks; the posted message then lists them, numbered, in the user's own words. |
 | D29 | **Guests see designs without project files outside the specification folder**: those requests are blocked and listed as "not shared"; their screenshots show what they see. Sharing sends nothing new. |
@@ -110,27 +117,45 @@ check; D13 after SPEC-021.
 | D31 | **Several places, one request.** Another place (tool strip) keeps the current place with its words, outlined on the design, and you select the next place. Kept places wait in a **tray** at the bottom of the design and go as one request, numbered, each with its own words. Enter in the dialog sends the kept places together with the current one; the tray's Send sends the kept places. One request is still one discussion (D17). |
 | D32 | **An empty box still sends**: the request asks the agent to polish the selection with the fixed wording "Polish this: keep the content and behaviour, use the design's own tokens". |
 | D33 | (C2) ~~Simple edits still go through the agent.~~ **Superseded by D44** (2026-10-24): direct edits apply at once. D1 still holds for everything sent as a request. |
-| D34 | **Direct edits in the first selection release:** Text (double-click or the strip), Style, **Resize** by the selection's handles, **Remove** (Delete), as listed in D45. Tweaks stays as the design-wide control (D22) and, on a canvas, applies to every screen that uses the design system's tokens. This revises D6. (How they apply: D44.) |
-| D35 | (C3) **Results are reviewed in place.** When the agent's proposal is ready, the design shows the agent's version outlined, with a small bar: Keep, Undo and Changes (the change card). **Keep accepts the whole proposal; Undo rejects it.** When the proposal also changes files other than the screens shown, Keep opens the change card first and says "and ‹n› more files". Change cards stay for the full diff. |
+| D34 | **Direct edits in the first selection release:** Text (double-click or the strip), Style, ~~**Resize** by the selection's handles~~ (cut, D58), **Remove** (Delete), as listed in D45 (as trimmed by D58). Tweaks stays as the design-wide control (D22) and, on a canvas, applies to every screen that uses the design system's tokens. This revises D6. (How they apply: D44.) |
+| D35 | (C3) **Results are reviewed in place.** When the agent's proposal is ready, the design shows the agent's version outlined, with a small bar: Keep, ~~Undo~~ Discard, Try again (D63) and Changes (the change card). **Keep accepts the whole proposal; Discard (earlier "Undo") rejects it.** When the proposal also changes files other than the screens shown, Keep opens the change card first and says "and ‹n› more files". Change cards stay for the full diff. |
 | D36 | (C4) **Variations:** one agent turn writes three alternatives of the selection, marked, in its private copy; the design flips through them (‹ 1 / 3 ›) and **Keep this** keeps one; Peer Spec drops the other two without another turn, then accepts. |
-| D37 | **Tool strip actions** (More ▸ Link to screen… starts a step from the selection, as the round handle does, REQ-234): Variations; **Match** (then click the element whose look to copy); Style; Text; **Component** (edit the shared component, use an existing one here, turn this into one); **More** (add states: empty, loading, error; fill with realistic content; check at other sizes; link to screen; ask in chat instead; remove); **Another place**. Each sends the words in the field with it, when there are any. |
-| D38 | **Area** (drag over any region, even across screens) and **Sketch** (draw what you mean) ship in the first release (with pictures; across several screens once the canvas lands); both open the same dialog and send a picture with the region. Sketch replaces the deferred Draw (D6). |
+| D37 | **Tool strip actions** (More ▸ Link to screen… starts a step from the selection, as the round handle does, REQ-234): Variations; ~~**Match**~~ (cut, D58); Style; Text; **Component** (edit the shared component, use an existing one here; ~~turn this into one~~ deferred, D61); **More** (add states: empty, loading, error; fill with realistic content; check at other sizes; link to screen; remove; ~~ask in chat instead~~ cut, D58: the To chip covers it); **Another place**. Each sends the words in the field with it, when there are any. |
+| D38 | **Area** (drag over any region, even across screens) and ~~**Sketch** (draw what you mean)~~ (Sketch cut, D58; Area stays) ship in the first release (with pictures; across several screens once the canvas lands); both open the same dialog and send a picture with the region. Sketch replaces the deferred Draw (D6). |
 | D39 | **App canvas format:** a `.canvas` file in **JSON Canvas 1.0**: `group` nodes are sections, `file` nodes are screens (an HTML file; width and height are the device size in CSS px; `subpath` names the state, read by the screen from its address), `edges` are steps. A `peerspec` key adds which element a step starts from and where Play starts. Other node types show as a placeholder. A specification may hold several canvases; there are no pages inside one. |
 | D40 | (C6) **Arranging the canvas is your own edit**: moving and resizing screens, drawing sections and connecting steps are saved at once and are undoable; they change only the canvas file. Everything that changes a screen's HTML goes to the agent. |
 | D41 | (C6) **Live screens and pictures:** screens visible at a readable size run live; screens out of view or very small show a picture of their last render. |
 | D42 | (C5) **One design system per project**, shared by every specification and canvas: the tokens stylesheet, the shared components and a gallery page with one state per component. A canvas shows it in a **Components** section; Component in the tool strip offers "Edit ‹component› (‹n› screens)", and that change card shows every affected screen. Its files change through reviewed proposals like specification files. Where it lives on disk: Q10. |
 | D43 | **Play** clicks through a canvas's steps from its start screen inside the canvas area; clicking anything but a step's element shows the tappable parts. |
 | D44 | **Direct edits apply at once**, as Claude Design's do: the app writes the change into the HTML file itself (no agent turn, no review card, no proposal) through its crash-safe file writing, and records it in local history (D48); canvas arrangement (D40) works the same way. They are exact byte edits of the element's text, its `style` attribute, a token's declaration or the element's whole source range (remove, duplicate, move); nothing else in the file is rewritten. Edits are for people who know what they want; the comment box stays the main path. |
-| D45 | **The properties panel** (Style in the strip, `Ctrl+\` / `Cmd+\`) holds: text (retyped in place), font family, size, weight, line height, text and background colour, inner and outer spacing, gap, corners, width and height (also by handles), and the element actions Duplicate (Ctrl+D), Remove (Delete) and Move up or down among its siblings (Alt+arrow keys). Values offer the design's own tokens first, then any value. Adding elements, moving them freely and adding fonts the design does not load are requests to the agent. |
+| D45 | **The properties panel** (Style in the strip, `Ctrl+\` / `Cmd+\`) holds: text (retyped in place), font family, size, weight, line height, text and background colour, inner and outer spacing, gap, corners, ~~width and height (also by handles)~~ (cut, D58), and the element actions Duplicate (in the panel, no shortcut), Remove (Delete) and ~~Move up or down among its siblings (Alt+arrow keys)~~ (cut, D58). Values offer the design's own tokens first, then any value. Adding elements, moving them freely and adding fonts the design does not load are requests to the agent. |
 | D46 | **History, like Miro's version history:** Ctrl+Z and Ctrl+Shift+Z undo and redo your own changes step by step; the **Version history** panel lists the kept versions of the design or canvas, newest first and grouped by time (your edits, each accepted agent change with a link to its discussion, restores), shows any version rendered, and **Restore this version** brings it back as a new change. |
 | D47 | Local history is **recorded for every text document** the app changes but **shown for designs and canvases** in this specification; other documents follow in their own specification. |
 | D48 | **Local history, like IntelliJ's and VS Code's:** a separate store on this device, not shared and not evidence. It keeps a document's versions from the **last 5 days on which the document changed** and **at most 100 versions per document**, whichever is fewer, within a total storage cap; older versions are dropped. **Clear history** empties it for one document (History panel) or for all (Settings → Storage). Clearing frees the stored copies of those versions unless something else (a proposal, an anchor) still uses them, and never touches discussions, change cards or the files. Agent proposals stay permanent records in their discussions as today. |
-| D49 | **Guests have no Version history, Undo or Restore** in a shared specification: history lives on the host's device (D48), only the host can go back in it, and a guest cannot revert the host's files. A guest who may have edits applied can still make direct edits; they reach the host and appear in its History under the guest's name. |
-| D50 | **Keys that write act only in the app.** Delete, Backspace, Ctrl+D, Alt+↑/↓, Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y change files only when the keyboard focus is in the app, never when the design frame forwards them, since a design's own scripts can forge what the frame sends. A hostile design can still mislead what is outlined; that residual risk is accepted under SPEC-008 D32, and every write is undoable and listed in Version history. |
-| D51 | **A result and direct edits exclude each other.** While a screen shows an agent's result, direct edits, Tweaks, Undo, Redo and Restore are off on that screen ("Keep or undo the result first"), so the agent's unreviewed content is never written as your own change. |
+| D49 | **Guests have no Version history, Undo or Restore** in a shared specification: history lives on the host's device (D48), only the host can go back in it, and a guest cannot revert the host's files. ~~A guest who may have edits applied can still make direct edits; they reach the host and appear in its History under the guest's name.~~ Guests make no direct edits in this specification (D60). |
+| D50 | **Keys that write act only in the app.** Delete, Backspace, Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y (and Ctrl+D and Alt+↑/↓ should they return; they are cut by D58) change files only when the keyboard focus is in the app, never when the design frame forwards them, since a design's own scripts can forge what the frame sends. A hostile design can still mislead what is outlined; that residual risk is accepted under SPEC-008 D32, and every write is undoable and listed in Version history. |
+| D51 | **A result and direct edits exclude each other.** While a screen shows an agent's result, direct edits, Tweaks, Undo, Redo and Restore are off on that screen ("Keep or discard the result first"), so the agent's unreviewed content is never written as your own change. |
 | D52 | **One request, one specification.** All places of a request are in one specification; places from a screen and from the design system (another specification) cannot be combined ("Send these separately"). Edit component opens its request on the design system's specification. |
 | D53 | **Pictures are message attachments.** Request and look-again pictures are stored and delivered with the existing composer attachments (validation, limits, providers, capture copies); the design request adds only which screen and role each picture has. They count toward a message's attachment limit. |
 | D54 | **Keep after the file changed.** When a screen's file changed after the agent's proposal was made (for example by your direct edit), Keep opens the change card's refreshed preview to review and accept, as Accept does today; "different places apply together" waits for SPEC-020 D7. |
+| D55 | (Q9, answered 2026-10-25) If the T4.1 probe shows Chromium does not paint a hidden or covered window, the look-again pass **waits until the main window is visible** (no app-wide background painting). |
+| D56 | (Q10, answered 2026-10-25) The design system is **a specification the person chooses** as the project's design system; other specifications' screens link its files. |
+| D57 | (Q11, answered 2026-10-25) Canvas keys are written **sorted** in the first release; no `preserve_order` feature. |
+
+### Recorded after the product review (2026-10-25; the owner delegated these choices)
+
+| ID | Decision |
+|---|---|
+| D58 | **Lean scope.** Cut: **Match** (D37's strip action); **Sketch** (REQ-236's sketch; Area stays); the **Overlay-with-opacity** review mode (REQ-186; side by side and outlines stay); the **Hand tool** (dragging empty canvas space pans; Space-drag too); More ▸ **Ask in chat instead** (the To chip covers it); **Resize handles and Move up/down** (REQ-180's resize and move, D34's handles; width and height leave the properties panel). Remove and Duplicate stay (Duplicate without the Ctrl+D shortcut; it is in the panel's actions). Text, colour, background, font, size, line height, spacing, corners and Tweaks stay. |
+| D59 | **Standalone HTML export deferred** (REQ-177, D16, D26, T1.7 and the `ureq`/`webpki-roots` runtime use): not in this specification's release; Open in browser covers showing a design. IDs are kept and marked deferred. The Design menu holds Open in browser, Version history… (D62) and Show source. |
+| D60 | **Guests do not make direct edits** in this specification: they select, comment and ask agents by the Markdown rules; the guest `OwnChange` command (REQ-188.1, design §13, the collaboration part of T6.5, the guest-edit part of SCN-571) is cut. Guests still have no Version history, Undo or Restore (D49). |
+| D61 | **Design-system extras deferred:** Turn into component, the "Screens using it" change-card tab (REQ-235.4), Start a design system (REQ-235.5) and Add ▸ Component…. Kept: choosing a specification as the design system (D56), the Components section on a canvas, Component ▸ Edit and Use here, and Tweaks of `tokens.css`. |
+| D62 | **Version history stays but leaves the design bar:** it opens from the Design menu ("Version history…") and Ctrl+Shift+H; the design bar holds Undo and Redo only. The panel, Restore, Clear and the Settings › Storage row stay as specified. |
+| D63 | **Result bar: Keep · Discard · Try again · Changes.** "Discard" replaces the result bar's "Undo" (it rejects the proposal), so "Undo" only means undoing your own change. **Try again** discards the result and resends the same request (same places, words and action) as a new turn of the same agent context, giving another take. A canvas result (REQ-238) uses the same bar instead of its own Before/After/Discard/Accept bar; Before \| After flipping stays on that bar as a toggle for canvases. |
+| D64 | **The mode button is "Design mode"** (and "Done" while on), so it does not repeat the "Design" document tab. |
+| D65 | **First use and discovery:** "Design a screen…" (REQ-187) moves from increment 8 to increment 2 (T2.7); the Documents ▾ menu lists designs and canvases in their own "Designs" group; a specification with no design shows "Design a screen…" in its menu, and an empty canvas shows "Add a screen" at its centre; Add on a canvas holds New screen…, Section and Existing HTML file… only (State of selected screen and Variations of selected screen are cut: the strip's Variations and Add states cover them). |
+| D66 | **Design surface fit:** entering design mode lets a pinned Discussions panel float (as the existing width-priority rule does) and restores it on Done; the design bar puts the tools at the start (Select, Area, Tweaks, Undo, Redo) and size and full screen at the end; blocked requests show as a quiet shield icon with a count at the end of the bar, with details in its popover; the default size is the design's `<meta name="viewport">` width or the canvas node's size when present, else the size last used in that specification, else Fit width; while a request cooks, a small "cooking" marker shows at place 1 on the design; the frame gets a 1 px edge and the served copy uses thin overlay scrollbars (served copy only, never the file). |
+| D67 | **Nothing about design where there is no design.** Most specifications are backend or text-only, so a specification (and a project) without any design or canvas shows no design controls, groups, starters, settings or tools: no Designs group, no Design mode button, no design-system entry, no Version history entry. The one way in is **Design a screen…** as the last item of the specification's ⋯ menu in the navigator. Design controls appear once the specification holds a design or canvas, and only on those documents; "Use as design system" appears only in the menu of a specification that holds designs. |
 
 ## Terms
 
@@ -141,10 +166,10 @@ check; D13 after SPEC-021.
   frame at its size and state. **Section** — a group node. **Step** — an edge, from an element of one screen to
   another screen. **Start** — the screen Play begins with.
 - **Selection** — what you clicked or drew: one or more elements (on one or several screens), a whole screen, an
-  **area** or a **sketch**. **Selection dialog** — the comment box opened at the selection, with the **tool strip** at
+  **area** (a sketch was cut, D58). **Selection dialog** — the comment box opened at the selection, with the **tool strip** at
   its side (D30).
 - **Place** — a selection kept for a request, with its words (earlier "mark"). **Direct edit** — a change you make
-  yourself in the properties panel, by handles or with Tweaks, applied to the file at once (D44). **Tweak** — a new
+  yourself in the properties panel or with Tweaks, applied to the file at once (D44). **Tweak** — a new
   value for one of the design's CSS custom properties. **Tray** — the bar listing kept places that wait to be sent.
 - **Own change** — a direct edit, a canvas arrangement, an undo, a redo or a restore, written at once and recorded in
   local history (D44). **Local history** — this device's limited, clearable record of document versions (D48).
@@ -209,9 +234,9 @@ check; D13 after SPEC-021.
 ### REQ-174: Design button and menu
 
 1. When a design or a canvas is open, the document bar SHALL show a split button where the Markdown pointer control
-   sits (left of Read | Source): main action **Design** (enters design mode), menu **Open in browser** and **Save as
-   standalone HTML…** (designs only) and **Show source**. The Markdown pointer control SHALL not show for designs and
-   canvases.
+   sits (left of Read | Source): main action **Design mode** (enters design mode, D64), menu **Open in browser**,
+   **Version history…** (D62) and **Show source**; ~~Save as standalone HTML…~~ is deferred (D59). The Markdown pointer
+   control SHALL not show for designs and canvases.
 2. In design mode the main action SHALL read **Done** and leave design mode; Esc SHALL do the same when nothing is
    selected, no dialog or popover is open, nothing is being edited and full screen is off.
 3. Labels SHALL be sentence case; disabled items SHALL say why in their tooltip.
@@ -223,7 +248,9 @@ check; D13 after SPEC-021.
    disabled for Fit width). The bar SHALL show the current size as "‹w› × ‹h›" and its name. On a canvas each screen
    has the size its node gives; the size control shows while one screen is open (REQ-232.4).
 2. A design larger than the available space SHALL be scaled down to fit, never cropped; the scale SHALL be shown
-   when below 100%. The size SHALL be kept per design while the app runs, in view only too; the default is Fit width.
+   when below 100%. The size SHALL be kept per design while the app runs, in view only too. The default size (D66)
+   SHALL be the width of the design's `<meta name="viewport">` when it names a number of pixels (the canvas node's size
+   for a canvas screen), else the size last used in that specification, else Fit width.
 3. Full screen (button; F11 on Windows and Linux, Ctrl+Cmd+F on macOS) SHALL hide the navigator, document bar and
    Discussions panel and keep a small floating bar with the design tools, size and Exit; the tray and dialog stay.
    Esc SHALL leave full screen first.
@@ -237,7 +264,10 @@ check; D13 after SPEC-021.
 2. The feature documentation SHALL say that outside the app the design runs without the frame's rules: its scripts
    may call APIs.
 
-### REQ-177: Save as standalone HTML
+### REQ-177: Save as standalone HTML — Deferred (D59)
+
+**Deferred (D59):** not part of this specification's release; the text below is kept for the later specification that
+takes it up. Open in browser (REQ-176) covers showing a design outside the app.
 
 1. Save as standalone HTML… SHALL ask for a location with the system save dialog (default name
    `‹name›-standalone.html`) and write one file in which the design's local stylesheets, scripts, images and fonts
@@ -253,10 +283,12 @@ check; D13 after SPEC-021.
 ### REQ-178: Design mode and design drafts
 
 1. Design mode SHALL add a design bar under the document bar, in the reader column only (it ends where a pinned
-   Discussions panel begins): the tools **Select** (V), **Area** (R), **Sketch** (D) and, on a canvas, **Hand** (H);
-   **Add** (canvas only, REQ-237); **Tweaks**; **Undo** and **Redo**; **Versions** (Version history, REQ-240); the size control; full
-   screen; and the blocked-requests control when there are any. On a canvas it also holds jump-to-section, zoom, Fit and Play (REQ-232, REQ-233). It SHALL fit from
-   the main window's minimum width without horizontal scroll, folding controls into a menu before clipping.
+   Discussions panel begins). Its tools SHALL be at its start: **Select** (V), **Area** (R), **Tweaks**, **Undo** and
+   **Redo**, and on a canvas **Add** (REQ-237); ~~Sketch (D), Hand (H) and Versions~~ are not there (D58, D62). Its end
+   SHALL hold the size control, full screen and, when there are blocked requests, a quiet shield icon with their count
+   whose popover lists the details (REQ-173.5; D66). On a canvas it also holds jump-to-section, zoom, Fit and Play
+   (REQ-232, REQ-233). It SHALL fit from the main window's minimum width without horizontal scroll, folding controls
+   into a menu before clipping.
 2. The **tray** SHALL sit at the bottom of the design or canvas while the design draft has kept places; Ctrl+J
    (Cmd+J) SHALL show or hide it. It lists them as numbered chips (each removable), an optional note
    for the whole request, the look-again switch (your agent only, D14) and **Send to agent**.
@@ -268,6 +300,8 @@ check; D13 after SPEC-021.
    sending SHALL require that no place is "Not found".
 5. Design mode SHALL be available to everyone who may start discussions on the specification (owner, and guests by
    the Markdown rules, D19).
+6. Entering design mode SHALL let a pinned Discussions panel float, as the reader's existing width-priority rule does,
+   and Done SHALL restore it (D66).
 
 ### REQ-179: Selection and the selection dialog
 
@@ -289,18 +323,19 @@ check; D13 after SPEC-021.
    pixels, the viewport size and name, the D15 computed styles, its accessible role and name (computed from the
    element's markup; see design) and its words.
 6. The selection dialog SHALL be the comment-anywhere composer (SPEC-015 REQ-090.4) opened under the selection (D30):
-   the quote line ("element · ‹screen› › ‹label›", "‹n› elements on ‹m› screens", "screen", "area" or "sketch"), the
+   the quote line ("element · ‹screen› › ‹label›", "‹n› elements on ‹m› screens", "screen" or "area"), the
    field with the placeholder "Comment, or ask the agent about this ‹kind›…", attachments, the To chip (Chat or your
    agent and the other recipients the composer offers) and Send. The field SHALL take the keyboard focus on every
    selection made by the person (C1).
 7. While the field is empty, the dialog SHALL offer three starters chosen by the kind of selection (a button, a text,
-   a container, several elements, a screen, an area, a sketch); choosing one SHALL put its text in the field without
+   a container, several elements, a screen, an area); choosing one SHALL put its text in the field without
    sending.
-8. The **tool strip** SHALL sit at the dialog's side with the actions D37 lists for the kind of selection: for
-   elements Variations, Match, Style (the properties panel), Text (single text element), Component, Another place and
-   More; for a screen
-   Open, Variations, Play from here, Another place and More; for an area Variations, Another place and More; for a
-   sketch Clear drawing and Another place. Disabled actions SHALL say why in their tooltip.
+8. The **tool strip** SHALL sit at the dialog's side with the actions D37 lists, as trimmed by D58 and D61, for the
+   kind of selection: for elements Variations, Style (the properties panel), Text (single text element), Component
+   (Edit, Use here), Another place and More; for a screen
+   Open, Variations, Play from here, Another place and More; for an area Variations, Another place and More. (~~Match~~
+   and the sketch's ~~Clear drawing~~ are cut, D58.) More holds Add states, Fill with realistic content, Check at other
+   sizes, Link to screen and Remove. Disabled actions SHALL say why in their tooltip.
 9. Esc in the dialog SHALL close it and clear the selection; an unsent field with text SHALL be kept as the
    selection's words until the draft is sent or cleared (it reopens with the same selection); it SHALL not become a
    kept place in the tray. Single-key tool
@@ -314,14 +349,15 @@ check; D13 after SPEC-021.
    disabled with "Holds more than text; ask the agent". The text SHALL be written with `&`, `<` and `>` escaped and
    non-breaking spaces as `&nbsp;`.
 2. **The properties panel** (Style in the strip, `Ctrl+\` / `Cmd+\`) SHALL show, for the selected elements, the
-   properties D45 lists with their computed values. Each value SHALL offer the design's own custom properties of
+   properties D45 lists (as trimmed by D58: no width and height) with their computed values. Each value SHALL offer the design's own custom properties of
    that kind first (REQ-180.5), then a free value (colour well and text for colours, number and unit for lengths, the
    families the design declares or loads plus generic families for fonts). Choosing a value SHALL apply it to every
    selected element (D44).
-3. **Resize:** a single selected element SHALL show handles on its right edge, bottom edge and corner; dragging SHALL
-   preview the new size and apply it on release.
-4. **Remove** (Delete or Backspace with no field focused, or More ▸ Remove), **Duplicate** (Ctrl+D / Cmd+D) and
-   **Move up / Move down** among the element's siblings in the file (Alt+↑ / Alt+↓) SHALL apply at once.
+3. ~~**Resize:** a single selected element SHALL show handles on its right edge, bottom edge and corner; dragging SHALL
+   preview the new size and apply it on release.~~ **Cut (D58).**
+4. **Remove** (Delete or Backspace with no field focused, or More ▸ Remove) and **Duplicate** (the properties panel's
+   action; no shortcut, D58) SHALL apply at once. ~~Move up / Move down among the element's siblings (Alt+↑ / Alt+↓)~~
+   is cut (D58).
 5. **Tweaks** SHALL open a popover listing the custom properties the design declares on `:root` or `html` (D22) with
    their current computed values: colours with a colour well and text field, lengths with a number field and unit,
    others as text; properties declared in a file that cannot be written (REQ-180.7) SHALL be listed read only with
@@ -330,24 +366,24 @@ check; D13 after SPEC-021.
    that uses it.
 6. Direct edits SHALL be written by the core as exact edits of the revision on screen: an element's text content, a
    declaration in its `style` attribute (added when missing), a token's value in its declaration, or the element's
-   whole source range (remove, duplicate, move); no other byte of the file SHALL change. Values SHALL be written as
+   whole source range (remove, duplicate); no other byte of the file SHALL change. Values SHALL be written as
    `var(--token)` when a token was chosen.
 7. A direct edit SHALL be refused, with the reason shown and nothing written, when: the file changed since it was
    shown ("The design changed; try again", and it reloads); the element is a stand-in (REQ-179.4: "Made by the
    design's script; ask the agent"); the token is declared in a file outside the specification and the design
-   system, or (on a guest) outside the shared specification ("Defined outside this specification"); the screen shows
-   a result (D51: "Keep or undo the result first"); or the person may not have edits applied (REQ-188.1).
+   system ("Defined outside this specification"); the screen shows
+   a result (D51: "Keep or discard the result first"); or the person is a guest (REQ-188.1, D60).
 8. Style, Text and Tweaks SHALL be disabled, with the reason in their tooltip, when the design's scripts are off
    (D24); Tweaks SHALL also be disabled when the design declares no custom properties.
-9. Keys that write (Delete, Backspace, Ctrl+D, Alt+↑/↓, Undo and Redo) SHALL act only when the keyboard focus is in
+9. Keys that write (Delete, Backspace, Undo and Redo) SHALL act only when the keyboard focus is in
    the app; keys forwarded from the design frame SHALL never write (D50). Esc in the dialog returns the focus to the
    app's design surface, not to the frame.
 
 ### REQ-181: Design requests
 
-1. A design request SHALL carry an **action**: Describe (the words), Polish (empty field, D32), Variations, Match (with
-   the element copied from), Component (edit, use or turn into), Add states, Fill with realistic content or Check at
-   other sizes; plus the kept places with their words, the current selection as the last place, the optional tray
+1. A design request SHALL carry an **action**: Describe (the words), Polish (empty field, D32), Variations,
+   Component (edit or use; turn into is deferred, D61), Add states, Fill with realistic content or Check at
+   other sizes (~~Match~~ is cut, D58); plus the kept places with their words, the current selection as the last place, the optional tray
    note, the recipient from the To chip and, for your agent, the look-again switch (D14).
 2. Enter or Send in the dialog, and the strip's actions that send (D37), SHALL take the pictures (REQ-183), then
    create one discussion (D17) whose first message carries the design request, and act as the
@@ -359,7 +395,7 @@ check; D13 after SPEC-021.
    message SHALL be posted as the numbered list of places with their words, then the tray note (D28); an empty Polish
    request SHALL be posted as D32's wording.
 4. After send the design draft SHALL be empty, and the design SHALL show the saved file until a result arrives
-   (REQ-229). A send that fails SHALL keep the draft. Direct edits are already in the file and need no sending.
+   (REQ-229), with a small "cooking" marker at place 1 while the request is cooking (D66). A send that fails SHALL keep the draft. Direct edits are already in the file and need no sending.
 5. The agent SHALL receive the design request as context: action, file or canvas, revision, size, each place
    (REQ-179.5) with its words, the blocked requests (REQ-173.5), on a canvas the canvas map
    (REQ-231.5), and the pictures (REQ-184).
@@ -371,7 +407,7 @@ check; D13 after SPEC-021.
 
 1. A place's position SHALL be an element anchor in the core: the element's start tag as an exact source range and
    quote with context, plus the path, tag, id, classes and a text excerpt as landmarks; "Whole design" anchors the
-   document's first start tag with a whole-design scope. An area or a sketch SHALL be anchored as the whole design of
+   document's first start tag with a whole-design scope. An area SHALL be anchored as the whole design of
    each screen it covers, with its region in CSS pixels of that screen. Its evidence SHALL be digested and checked
    like other anchors.
 2. After the design changes, an element anchor SHALL relocate by exact quote with context, then by unchanged-region
@@ -387,7 +423,7 @@ check; D13 after SPEC-021.
 1. On send, the app window SHALL capture the visible area of each screen the request's places are on (at most 8,
    in place order) with the numbered places, at the design's CSS size where the platform allows, PNG, with the long
    edge at most 2576 px and at most 3.75 MiB each (so its base64 form stays within 5 MB; JPEG at high quality when
-   PNG exceeds it). A sketch or an area SHALL also be captured as drawn. The capture SHALL be taken by the host from
+   PNG exceeds it). An area SHALL also be captured as drawn (sketch is cut, D58). The capture SHALL be taken by the host from
    the composited window, never by a script in the frame.
 2. Each picture SHALL be stored as an attachment of the posted message (the existing attachment validation and
    limits; pictures count toward the message's attachment limit, and sending is refused with that limit's reason
@@ -428,8 +464,8 @@ check; D13 after SPEC-021.
 ### REQ-186: Rendered review
 
 1. A change card and the full review of a proposal that changes a design SHALL offer **Rendered** next to the text
-   display: Side by side (before and after at the same size, scrolled together), Overlay (after over before with an
-   opacity control) and Source (today's diff). The size SHALL default to the request's size, else the size the design
+   display: Side by side (before and after at the same size, scrolled together) and Source (today's diff); ~~Overlay
+   (after over before with an opacity control)~~ is cut (D58). The size SHALL default to the request's size, else the size the design
    was last viewed at, and be changeable.
 2. Elements whose source changed SHALL be outlined in the after view; removed elements in the before view.
 3. Before and after SHALL render the proposal's recorded bytes for the files it contains and the project's current
@@ -438,7 +474,7 @@ check; D13 after SPEC-021.
 
 ### REQ-187: Create a design
 
-1. The specification's menu in the navigator SHALL offer **Design a screen…**, which opens a composer and sends a
+1. The specification's menu in the navigator SHALL offer **Design a screen…** (built in increment 2, D65), which opens a composer and sends a
    request to your agent that asks
    for a new `.html` design in the specification; the new file SHALL arrive as an added file of an ordinary proposal
    and open rendered in its change card.
@@ -447,16 +483,19 @@ check; D13 after SPEC-021.
    the design system's tokens stylesheet, custom properties on `:root` for colours and spacing, states read from the
    address's fragment, no API calls (fixtures instead), only the D4 hosts for remote files, the variation markup
    (REQ-230.2), and the canvas format (D39) when a canvas is involved.
+3. The Documents ▾ menu SHALL list a specification's designs and canvases in their own **Designs** group, shown
+   only when the specification has at least one (D65, D67). A specification without designs SHALL show no design
+   control anywhere except **Design a screen…** as the last item of its ⋯ menu in the navigator (D67).
+4. A canvas without screens SHALL show **Add a screen** at its centre; it does what Add ▸ New screen… does (REQ-237)
+   (D65).
 
 ### REQ-188: Shared specifications
 
 1. Design discussions SHALL follow the same role rules as Markdown discussions in shared specifications (D19): who
-   may read, start discussions, ask an agent and have edits applied is unchanged. Keep and Undo in place follow the
-   rules for Accept and Reject; direct edits, arrangement edits and restores (REQ-239, REQ-240) follow the rules for
-   applying edits. A guest's own change SHALL be sent to the host and written there, and appears in the host's
-   Version history under the guest's name. Until that command exists (task T6.5), direct edits SHALL be disabled for guests
-   with "Not available for guests yet". A guest's own change SHALL be refused when it would write outside the shared
-   specification. Guests SHALL have no Version history, Undo, Redo or Restore (D49): the host's local history is the
+   may read, start discussions, ask an agent and have edits applied is unchanged. Keep and Discard in place follow the
+   rules for Accept and Reject (Discard, Try again). Guests SHALL make no direct edits, Tweaks, canvas
+   arrangements or restores in this specification (D60): the controls are disabled with "Not available for guests".
+   Guests SHALL have no Version history, Undo, Redo or Restore (D49): the host's local history is the
    only one, and only the host goes back in it.
 2. Design requests and their places SHALL travel with the discussion to the host and every member; a guest's
    pictures SHALL be uploaded to the host as objects (verified digest, size and image type) before the message is
@@ -493,8 +532,9 @@ check; D13 after SPEC-021.
 
 1. When the proposal from an Agent request on a design is ready (after its look-again pass, if any), each screen the
    proposal changes and that is open SHALL show the agent's version (the proposal's after view) with the changed
-   elements outlined, and a small result bar at the request's first place: **Keep**, **Undo** and **Changes**.
-2. Keep SHALL accept the whole proposal and Undo SHALL reject it, with the same checks, history and recovery as
+   elements outlined, and a small result bar at the request's first place: **Keep**, **Discard**, **Try again** and
+   **Changes** (D63).
+2. Keep SHALL accept the whole proposal and Discard SHALL reject it, with the same checks, history and recovery as
    Accept and Reject in the change card. When the proposal changes files other than the screens shown, Keep SHALL
    open the change card first, stating "and ‹n› more files" (D35). When a file of the proposal changed after it was
    made, Keep SHALL open the change card's refreshed preview to review and accept (D54). Changes SHALL open the
@@ -502,12 +542,17 @@ check; D13 after SPEC-021.
 3. While a result is shown, its screens SHALL take no direct edits, Tweaks, Undo, Redo or Restore (D51); selections
    and requests SHALL work. A result whose proposal is decided elsewhere (change card, another device) SHALL leave
    the design and show the file as it now is.
-4. The Discussions panel row of the request SHALL show its state: cooking, ready on the design, kept, undone.
+4. The Discussions panel row of the request SHALL show its state: cooking, ready on the design, kept, discarded.
 5. Results SHALL survive switching documents and restarting the app (they are proposals); the result bar shows again
    when its screen is open.
 6. When the request's edits were applied automatically (auto-approve), there is no result: the screen shows the
    applied file with the changed elements outlined until the next selection, and a bar "Applied by your agent" with
    **Revert** (the existing revert of that proposal) and **Changes**.
+7. **Try again** SHALL reject the shown proposal as Discard does and then start a new turn of the same agent context
+   that acts on the same request again (same places, words and action, the look-again switch as the request had it),
+   so that the agent gives another take; it SHALL post no new message and start no new discussion. It SHALL be offered
+   only while the result is pending and no turn of the context runs, and SHALL be refused with the reason otherwise.
+   The Discussions row reads cooking again (D63).
 
 ### REQ-230: Variations
 
@@ -517,8 +562,8 @@ check; D13 after SPEC-021.
    each in an element carrying `data-ps-variant="1"`, `"2"` and `"3"` inside one wrapper carrying `data-ps-variants`.
    The core SHALL check this markup in the proposal; when it is missing or malformed, the result SHALL show as an
    ordinary result (REQ-229) and say "No variations found".
-3. A variation result SHALL show one alternative at a time in place, with ‹ and › to switch (1 / 3), **Keep this** and
-   **Undo**. The served after view SHALL show only the chosen alternative.
+3. A variation result SHALL show one alternative at a time in place, with ‹ and › to switch (1 / 3), **Keep this**,
+   **Discard** and **Try again** (the bar of REQ-229). The served after view SHALL show only the chosen alternative.
 4. Keep this SHALL replace the wrapper with the chosen alternative's content in the agent's private copy (removing
    the `data-ps-*` attributes), re-derive the proposal and accept it, without another agent turn (D36).
 
@@ -544,7 +589,7 @@ check; D13 after SPEC-021.
 1. A canvas SHALL open view only: sections and screens at their positions and sizes, each screen's label (name,
    state, size; Start on the start screen) above it, and steps as arrows from the start element's box (or the node's
    side when the selector matches nothing, marked "start element not found") to the target screen, with their labels.
-2. Moving around SHALL work by dragging empty space or with Hand, scrolling with the canvas focused, Ctrl or Cmd with
+2. Moving around SHALL work by dragging empty space (also Space-drag; there is no Hand tool, D58), scrolling with the canvas focused, Ctrl or Cmd with
    the wheel or pinch to zoom (6 %–200 %), the zoom buttons, Fit, and jump-to-section. Labels, arrows and outlines
    SHALL keep their size on screen at every zoom.
 3. Screens visible at a readable size SHALL run live (one view each, REQ-189.4); screens out of view or smaller than a
@@ -575,7 +620,7 @@ check; D13 after SPEC-021.
    the canvas file SHALL change.
 3. When the canvas file changed on disk since it was shown, the gesture SHALL be refused with "The canvas changed;
    try again" and the canvas SHALL reload. While an agent proposal that changes the canvas file is pending, arranging
-   SHALL be off ("Keep or undo the agent's change first"), since writing the canvas back rewrites the whole file.
+   SHALL be off ("Keep or discard the agent's change first"), since writing the canvas back rewrites the whole file.
 4. A new section SHALL be written before every other node (JSON Canvas draws the first node at the bottom); a new
    screen or step SHALL be written after the existing ones.
 
@@ -587,41 +632,44 @@ check; D13 after SPEC-021.
    the components script: one frame per gallery state, labelled with the component's name and "used on ‹n› screens"
    (screens of the open specification's canvases that use it).
 3. Component in the tool strip SHALL offer **Edit ‹component› (‹n› screens)** for an element that is an instance of a
-   shared component (its tag is a custom element the components script defines), **Use ‹component› here** and **Turn
-   into component…**. Edit selects the component in the Components section and opens the dialog there, as a request
-   on the design system's specification (D52). Turn into component is two requests: one on the design system that
-   adds the component, then one on the screen that uses it; the guide tells the agent so.
-4. A request on the design system SHALL be a discussion where the design system's files can be proposed; its change
-   card SHALL render every screen of the open specification's canvases that uses the changed component, before and
-   after.
-5. **Start a design system** SHALL ask your agent to create the design system from the project's existing frontend
-   files or, without any, from the screens of the open canvas.
+   shared component (its tag is a custom element the components script defines) and **Use ‹component› here**. Edit
+   selects the component in the Components section and opens the dialog there, as a request on the design system's
+   specification (D52). ~~**Turn into component…**~~ (two requests, one on the design system and one on the screen)
+   is **deferred (D61)**.
+4. **Deferred (D61).** ~~A request on the design system SHALL be a discussion where the design system's files can be
+   proposed; its change card SHALL render every screen of the open specification's canvases that uses the changed
+   component, before and after.~~ (A request on the design system is still such a discussion; only the "Screens using
+   it" rendered tab is deferred.)
+5. **Deferred (D61).** ~~**Start a design system** SHALL ask your agent to create the design system from the project's
+   existing frontend files or, without any, from the screens of the open canvas.~~
 
-### REQ-236: Area and Sketch
+### REQ-236: Area and Sketch (Sketch cut, D58)
 
 1. **Area** SHALL let you drag a rectangle over any part of a design or canvas, also across screens; releasing SHALL
    select the area and open the dialog. The area keeps its region per screen it covers (REQ-182.1).
-2. **Sketch** SHALL let you draw freehand strokes over the design or canvas; releasing SHALL select the sketch and
+2. ~~**Sketch** SHALL let you draw freehand strokes over the design or canvas; releasing SHALL select the sketch and
    open the dialog with the placeholder "What does the drawing mean?". The strokes SHALL be part of the pictures sent
-   (REQ-183.1) and their bounding region per screen SHALL be recorded.
-3. Areas and sketches SHALL never be drawn into the frame; the host draws them above it.
+   (REQ-183.1) and their bounding region per screen SHALL be recorded.~~ **Cut (D58).**
+3. Areas SHALL never be drawn into the frame; the host draws them above it.
 
 ### REQ-237: Add on the canvas
 
-1. Add (canvas bar) SHALL offer **New screen…**, **State of selected screen…**, **Variations of selected screen**,
-   **Component…**, **Section** and **Existing HTML file…**.
-2. New screen, State and Variations of a screen SHALL send a request to your agent (with the dialog's words) whose
-   proposal adds the HTML files or states and the canvas nodes; the new screens SHALL appear in the result as added
+1. Add (canvas bar) SHALL offer **New screen…**, **Section** and **Existing HTML file…** (D65). ~~State of selected
+   screen…, Variations of selected screen~~ are cut (the strip's Variations and Add states cover them) and
+   ~~Component…~~ is deferred (D61).
+2. New screen SHALL send a request to your agent (with the dialog's words) whose
+   proposal adds the HTML files and the canvas nodes; the new screens SHALL appear in the result as added
    (outlined dashed) next to the selected screen or in the selected section.
-3. Component… SHALL open the dialog for a request on the design system's specification that adds a component
-   (D52).
+3. **Deferred (D61).** ~~Component… SHALL open the dialog for a request on the design system's specification that adds
+   a component (D52).~~
 4. Section and Existing HTML file SHALL be arrangement edits (REQ-234).
 
 ### REQ-238: Reviewing a proposal on the canvas
 
 1. A proposal that changes screens or the canvas file SHALL, while its canvas is open, outline changed screens with
-   "Changed", added screens dashed with "New", and show a review bar with **Before | After**, Discard and Accept
-   (the same decisions as the change card).
+   "Changed" and added screens dashed with "New", and show the result bar of REQ-229 (**Keep**, **Discard**, **Try
+   again**, **Changes**; the same decisions as the change card) with a **Before | After** toggle (D63). There is no
+   separate review bar.
 2. Before and After SHALL switch the shown screens, steps and texts between the proposal's two sides.
 
 ### REQ-239: Own changes
@@ -650,8 +698,8 @@ check; D13 after SPEC-021.
 
 ### REQ-240: Version history and local history
 
-1. The **Version history** panel (Versions in the design bar, or Ctrl+Shift+H / Cmd+Shift+H; named apart from the
-   agent's Edit history) SHALL list the kept versions of the open design
+1. The **Version history** panel (**Version history…** in the Design menu, or Ctrl+Shift+H / Cmd+Shift+H, D62; named
+   apart from the agent's Edit history) SHALL list the kept versions of the open design
    or canvas, newest first: own changes, accepted agent changes (with a link to their discussion) and restores, each
    with who, when and a short summary ("Text ‹old› → ‹new›", "fill → --accent", "Moved 3 screens"). Consecutive own
    changes of one person within 10 minutes SHALL be grouped and expandable. The before state of the oldest kept entry
@@ -677,14 +725,14 @@ check; D13 after SPEC-021.
 
 | ID | Scenario |
 |---|---|
-| SCN-462 | `designs/checkout.html` in a trusted project opens rendered; its script runs; Design is the split button's main action; the Markdown pointer control is absent. |
-| SCN-463 | A design loads a Google Font and a script from cdnjs (both load when online) and calls `fetch("https://api.example.com")` (blocked); in design mode "1 request blocked" lists it. |
+| SCN-462 | `designs/checkout.html` in a trusted project opens rendered; its script runs; Design mode is the split button's main action; the Markdown pointer control is absent. |
+| SCN-463 | A design loads a Google Font and a script from cdnjs (both load when online) and calls `fetch("https://api.example.com")` (blocked); in design mode the blocked-requests shield at the end of the design bar shows 1 and its popover lists it. |
 | SCN-464 | A design links `../../brand/tokens.css` inside the project (loads), a file above the project (blocked) and `.git/config` (blocked); all refusals are listed. |
 | SCN-465 | `location.href = "other.html"` in the design's script leaves the design shown (not committed, or reloaded) and lists the attempt; clicking `<a href="other.html">` opens that design in the reader. |
 | SCN-466 | Size menu: iPhone 16 393 × 852, Rotate gives 852 × 393, Custom 1000 × 700, Fit width; a 1920 × 1080 size in a narrow window is scaled and the scale shows. |
 | SCN-467 | Full screen hides navigator, bars and Discussions; Esc leaves full screen, a second Esc leaves design mode. |
 | SCN-468 | Open in browser starts the default web browser with the saved file (not the `.html` editor association). |
-| SCN-469 | Save as standalone HTML embeds a project stylesheet, an image and a font; the saved file renders offline with the same look; an unreachable remote file stays a link and the result says so. |
+| SCN-469 | **Deferred (D59).** Save as standalone HTML embeds a project stylesheet, an image and a font; the saved file renders offline with the same look; an unreachable remote file stays a link and the result says so. |
 | SCN-470 | Select a button: the comment box opens under it with "element · Checkout › Button “Pay”", the field has the focus and three starters; typing and Another place keeps it as place 1; two more elements become places 2 and 3; `[` moves the current selection to its parent; removing place 1 in the tray renumbers to 1–2. |
 | SCN-471 | Places follow their elements from 1440 × 900 to 393 × 852; a place on an element hidden on mobile reports "1 not shown at this size". |
 | SCN-472 | Selecting an element created by the design's script, and one on a template clone, selects their nearest source element and the quote line says "made by the design's script". |
@@ -698,7 +746,7 @@ check; D13 after SPEC-021.
 | SCN-480 | Look-again switched off: no message, no extra turn; the switch is still off after restart. |
 | SCN-481 | Look-again capture times out: "Couldn't look at the result: …" appears and no turn starts. |
 | SCN-482 | The agent renames the selected element's class; the discussion stays attached through the landmark; after the element is deleted it shows not attached, and clicking another element reattaches it. |
-| SCN-483 | Change card of a design proposal: Rendered side by side at 393 × 852 with the changed button outlined; Overlay; Source shows the diff; Reject leaves the file unchanged; Accept applies it. |
+| SCN-483 | Change card of a design proposal: Rendered side by side at 393 × 852 with the changed button outlined; Source shows the diff; Reject leaves the file unchanged; Accept applies it. |
 | SCN-484 | Design a screen: the agent's new `designs/settings.html` arrives as an added file in a change card, renders there, and opens rendered after acceptance. |
 | SCN-485 | A guest selects an element and sends with the To chip on Chat; the host sees the discussion with the places and the guest's picture; role rules match Markdown discussions. |
 | SCN-486 | A frame script posts a forged pick with an offset that is not a start tag: the core refuses it and nothing is selected. |
@@ -710,13 +758,13 @@ check; D13 after SPEC-021.
 | SCN-547 | Sending with an empty field on a selected card posts "Polish this: keep the content and behaviour, use the design's own tokens" with the card as place 1. |
 | SCN-548 | Choosing the starter "Make it the main action" on a button fills the field with that text and sends nothing; editing it and pressing Enter sends. |
 | SCN-549 | Shift-click selects a stat on Bike details and a row on Ride complete; the quote line reads "2 elements on 2 screens"; the request has two places and two pictures. |
-| SCN-550 | Resize: dragging a selected button's right handle from 346 to 300 px writes `width: 300px` into its `style` attribute on release; Undo removes it. |
-| SCN-551 | Remove, Duplicate and Move: Delete removes a selected card from the file; Ctrl+D on another card inserts a copy after it; Alt+↑ moves it before its previous sibling; each is one own change in Version history. |
-| SCN-552 | Result in place: the agent's proposal changes the selected stat; the screen shows the after view with the stat outlined and Keep, Undo, Changes; Keep accepts and the file changes; on another request Undo rejects and the file stays. |
+| SCN-550 | ~~Resize: dragging a selected button's right handle from 346 to 300 px writes `width: 300px` into its `style` attribute on release; Undo removes it.~~ **Cut (D58).** |
+| SCN-551 | Remove and Duplicate: Delete removes a selected card from the file; the properties panel's Duplicate on another card inserts a copy after it (there is no Ctrl+D, and no Move, D58); each is one own change in Version history. |
+| SCN-552 | Result in place: the agent's proposal changes the selected stat; the screen shows the after view with the stat outlined and Keep, Discard, Try again, Changes; Keep accepts and the file changes; on another request Discard rejects and the file stays. |
 | SCN-553 | Keep on a result whose proposal also changes `requirements.md` opens the change card first with "and 1 more file". |
 | SCN-554 | Variations on a button: the result flips ‹ 1 / 3 › in place; Keep this on 2 accepts a proposal that contains only alternative 2 without `data-ps-*` attributes, and no agent turn runs. |
 | SCN-555 | A variations proposal without `data-ps-variant` markup shows as an ordinary result with "No variations found". |
-| SCN-556 | Match: with a button selected, Match, then a click on another button, sends "Make Button “Reserve” look like Button “End ride”" with both elements' styles in the context. |
+| SCN-556 | ~~Match: with a button selected, Match, then a click on another button, sends "Make Button “Reserve” look like Button “End ride”" with both elements' styles in the context.~~ **Cut (D58).** |
 | SCN-557 | `app.canvas` with two sections, six screens (one with `subpath` `#payment-failed`) and five steps opens view only; labels and arrows keep their size from 10 % to 150 % zoom; the screen in the failed state shows its error sheet. |
 | SCN-558 | A canvas with an unknown node type shows a placeholder; one that does not parse opens in Source with the error and Design disabled. |
 | SCN-559 | Out-of-view screens show pictures and in-view screens run live (one registered view each); scrolling a screen into view switches it to live. |
@@ -724,17 +772,17 @@ check; D13 after SPEC-021.
 | SCN-561 | Play starts on the Start screen; clicking the bike card shows Bike details; clicking empty space outlines the tappable elements; Restart returns to the start. |
 | SCN-562 | Dragging a screen by its label saves the canvas at once as the person's edit; Ctrl+Z reverts it; a canvas changed on disk refuses the gesture with "The canvas changed; try again". |
 | SCN-563 | Dragging the round handle of a selected button with an `id` to another screen adds a step with `"peerspec": {"from": "#id"}` and draws it. |
-| SCN-564 | The Components section shows the design system's Button and Tokens frames; Component ▸ Edit t-button (5 screens) on a screen's button selects the gallery's button; the resulting change card renders the five screens before and after. |
-| SCN-565 | Area over parts of two screens opens the dialog "area · Bike details, Unlock"; Sketch draws a stroke and opens "What does the drawing mean?"; both requests carry pictures with the region drawn. |
-| SCN-566 | Add ▸ New screen with "a paused ride screen" next to Riding: the result adds `screens/paused.html` and a canvas node, shown dashed as New; the canvas review bar switches Before and After. |
+| SCN-564 | The Components section shows the design system's Button and Tokens frames; Component ▸ Edit t-button (5 screens) on a screen's button selects the gallery's button and opens the request on the design system's specification. (The change card rendering the five screens before and after is deferred, D61.) |
+| SCN-565 | Area over parts of two screens opens the dialog "area · Bike details, Unlock" and sends a request with pictures that show the region drawn. (Sketch is cut, D58.) |
+| SCN-566 | Add ▸ New screen with "a paused ride screen" next to Riding: the result adds `screens/paused.html` and a canvas node, shown dashed as New; the result bar's Before | After toggle switches the shown screens. |
 | SCN-567 | A direct edit on an element made by the design's script is refused with "Made by the design's script; ask the agent"; a text edit after the file changed on disk is refused with "The design changed; try again" and the design reloads. |
 | SCN-568 | While the agent works on a request about a card's title, the person changes the card's colour directly; Keep on the agent's later result opens the change card's refreshed preview, and accepting it keeps both changes (D54). |
 | SCN-569 | Version history of a design after two own edits, one accepted agent change and an undo lists them newest first with who and what; the agent change links to its discussion; consecutive own edits are grouped. |
 | SCN-570 | Selecting an older version in Version history shows it read only with "Viewing ‹time›"; Restore this version writes it as a new change; the newer versions are still listed; Back to current returns. |
-| SCN-571 | A guest without the right to have edits applied sees the properties panel and Tweaks disabled with the reason; a guest with that right changes a text, which the host's Version history lists under the guest's name; no guest has Version history, Undo or Restore. |
+| SCN-571 | A guest sees the properties panel, Tweaks, canvas arrangement and Restore disabled with "Not available for guests" (D60) and no Version history, Undo or Redo; a guest who may start discussions still selects, comments and asks agents. (The guest direct edit that reached the host's Version history is cut, D60.) |
 | SCN-572 | A design changed on 7 different days keeps only the entries of the last 5 of those days; a design with 120 own edits in one day keeps the newest 100; Undo on a dropped entry says "No longer in history". |
 | SCN-573 | Clear history… on a design empties its Version history after confirmation; its discussions and change cards are unchanged; Settings → Storage shows local history's size and Clear history… empties it for all documents. |
-| SCN-574 | While Unlock shows an agent's result, the properties panel, Tweaks, Undo and Restore are disabled with "Keep or undo the result first"; after Keep they work again. |
+| SCN-574 | While Unlock shows an agent's result, the properties panel, Tweaks, Undo and Restore are disabled with "Keep or discard the result first"; after Keep they work again. |
 | SCN-575 | A design's script posts a forged `key` message for Delete and for Ctrl+Z while a card is selected: nothing is written and Version history is unchanged; Delete pressed in the app removes the card. |
 | SCN-576 | Shift-click a screen's button and the Components section's button, then Send: the request is refused with "Send these separately"; Component ▸ Edit opens a request on the design system's specification. |
 | SCN-577 | After a direct edit of a card's colour, Keep on the agent's pending result for that screen opens the change card's refreshed preview; accepting it there applies the agent's change with the colour kept. |
@@ -742,18 +790,15 @@ check; D13 after SPEC-021.
 | SCN-579 | Opening a design with scripts and a canvas of six screens while a design draft exists writes nothing to the project or the store (store revision and files unchanged), starts no agent and makes no network request by the app; only the picture cache gains files. |
 | SCN-580 | A guest who may not start discussions sees Design disabled with the reason; a guest who may enters design mode, selects an element and sends a request to Chat. |
 | SCN-581 | The app closes while a look-again check is pending; on the next start the discussion shows "Couldn't look at the result: Peer Spec closed before it could look" and no look-again turn runs. |
-| SCN-582 | A shown result's proposal is rejected in its change card: the result bar leaves the design, the file shows as it is and the Discussions row reads undone; another request's result survives a restart and its bar shows again when its screen opens. |
+| SCN-582 | A shown result's proposal is rejected in its change card: the result bar leaves the design, the file shows as it is and the Discussions row reads discarded; another request's result survives a restart and its bar shows again when its screen opens. |
 | SCN-583 | A direct edit whose write fails (debug-only disk error) leaves the file and Version history unchanged and shows the reason; a write interrupted between its steps (debug-only stop) offers recovery on the next start, and its entry is listed only after Complete. |
 | SCN-584 | With auto-approve on, a request's edits are applied at once: the screen shows "Applied by your agent" with Revert and Changes; Revert restores the file and Version history lists both changes. |
+| SCN-585 | Try again: on a shown result, Try again rejects the proposal, the screen shows the saved file with the "cooking" marker at place 1 and the Discussions row reads cooking; the agent's new turn (same places, words and action, in the same context and discussion) produces another proposal that shows as a new result with Keep, Discard, Try again and Changes; no extra message was posted. |
+| SCN-586 | First use: a specification with no design lists a "Designs" group with "Design a screen…" in the Documents ▾ menu; sending it adds a `.html` file through an ordinary proposal, and after Keep the Designs group lists the file; a canvas without screens shows "Add a screen" at its centre. |
+| SCN-587 | Design surface fit: Design mode (button) floats a pinned Discussions panel and Done restores it; the bar shows Select, Area, Tweaks, Undo, Redo at its start and size, full screen and the blocked-requests shield with its count at its end; a design with `<meta name="viewport" content="width=393">` opens at 393 px wide, one without it at the size last used in that specification, else Fit width; the frame has a 1 px edge and thin overlay scrollbars and the file on disk is unchanged; while a request cooks the "cooking" marker shows at place 1; Version history… is in the Design menu and opens with Ctrl+Shift+H. |
 
-Next free IDs after this specification: REQ-241, SCN-585.
+Next free IDs after this specification: REQ-241, SCN-588.
 
 ## Open questions
 
-| ID | Question | Proposed answer |
-|---|---|---|
-| Q9 | After the T4.1 probe, only if Chromium does not paint an off-screen or covered window in production: keep Chromium painting background windows for the whole app (the two process-wide switches the e2e build uses, some battery cost), or let the look-again pass wait until the main window is visible? | Decide after the probe, with its measurements. |
-| Q10 | Where does the design system (D42) live on disk? Agents edit only their specification's private copy today (SPEC-016), so a folder outside every specification cannot be proposed without widening that copy. | A specification chosen as the project's design system (for example `.specs/design-system/`, named in the project's settings); every other specification's screens link its tokens and components, and requests on it are discussions of that specification. Alternative: a `design-system/` folder outside the specifications, which needs the private copy and proposals to cover a second root. |
-| Q11 | Writing a canvas back with the default JSON map sorts keys alphabetically, which reorders files made by other tools on the first save. (Direct edits of HTML are exact byte edits and reorder nothing.) | Accept key sorting for the first release; keeping the original order needs serde_json's `preserve_order` feature, an approval for a dependency feature. |
-
-Q1–Q8 are answered (D1–D4, D13–D16); C1–C6 of the round-2 proposal are answered (D30–D43).
+None. Q9, Q10 and Q11 were answered on 2026-10-25 (D55–D57).

@@ -3,13 +3,20 @@ import {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useLayoutEffect,
   useMemo,
   useState,
 } from "react";
 
 import { ValueStore, useStoreValue } from "../../app/valueStore";
-import type { DiscussionAnchor, DiscussionOwner, Draft, SubmitReceipt } from "../../generated/bindings";
+import type {
+  DiscussionAnchor,
+  DiscussionOwner,
+  Draft,
+  ScreenOnCanvas,
+  SubmitReceipt,
+} from "../../generated/bindings";
 import { ownerKey, projectOwner, specificationOwner, startNewDiscussion } from "../../ipc/composer";
 import { canComment } from "../collaboration/collaborationModel";
 import { useSharing } from "../collaboration/useSharing";
@@ -100,6 +107,13 @@ export interface DiscussionActions {
     ((specificationId: string, conversationId: string, path: string | null) => void) | null;
   /** Starts an unposted specification-wide discussion and opens its composer in the panel. */
   newDiscussion: () => void;
+  /**
+   * Design a screen… (REQ-187.1): starts an unposted discussion of `specificationId` that asks
+   * your agent for a new design, and opens its composer in the panel; the specification is shown
+   * first when it is not. Does nothing where the window cannot select a specification. `canvas`
+   * asks for the screen from a canvas of it (Add ▸ New screen…, REQ-237.2).
+   */
+  designScreen: (specificationId: string, canvas?: ScreenOnCanvas | null) => void;
   dismissCreationFailure: () => void;
   /** An unposted composer posted its first message: the discussion it became replaces it everywhere. */
   adoptPosted: (draftId: string, receipt: SubmitReceipt) => void;
@@ -304,6 +318,11 @@ function DiscussionsStateProvider({
     stores.anchors.set(anchors);
   }, [stores, anchors]);
 
+  // The specification a Design a screen request waits to start in, until the window shows it (or
+  // shows another one, which ends the wait), and the specification that was shown when it began.
+  const pendingScreen = useRef<{ target: string; from: string | null; canvas: ScreenOnCanvas | null } | null>(
+    null,
+  );
   const { add: addDraft, remove: removeDraft, posted, replyDraft } = drafts;
   const { reload: reloadAnchors } = anchors;
   const actions = useMemo<DiscussionActions>(() => {
@@ -375,6 +394,23 @@ function DiscussionsStateProvider({
         options.creationFailure === failure ? options : { ...options, creationFailure: failure },
       );
     };
+    /**
+     * Starts an unposted discussion of the shown specification; `screen` makes it a Design a screen
+     * request, from a canvas when it names one.
+     */
+    const startDiscussion = (screen: { canvas: ScreenOnCanvas | null } | null) => {
+      if (specificationId === null) return;
+      setCreationFailure(null);
+      void startNewDiscussion(specificationOwner(specificationId)).then((composer) => {
+        if (composer.kind === "ready") {
+          if (screen !== null) registry.session(composer.draft).requestScreen(screen.canvas);
+          addDraft(composer.draft);
+          openDraft(composer.draft.id);
+        } else {
+          setCreationFailure(composer.failure);
+        }
+      });
+    };
     const adoptPosted = (draftId: string, receipt: SubmitReceipt) => {
       posted(draftId, receipt.conversation_id);
       reloadAnchors();
@@ -438,16 +474,22 @@ function DiscussionsStateProvider({
               else openDocument(targetSpecificationId, path);
             },
       newDiscussion: () => {
-        if (specificationId === null) return;
-        setCreationFailure(null);
-        void startNewDiscussion(specificationOwner(specificationId)).then((composer) => {
-          if (composer.kind === "ready") {
-            addDraft(composer.draft);
-            openDraft(composer.draft.id);
-          } else {
-            setCreationFailure(composer.failure);
+        startDiscussion(null);
+      },
+      designScreen: (target, canvas = null) => {
+        if (target === specificationId) {
+          startDiscussion({ canvas });
+        } else if (openSpecification !== undefined) {
+          // The composer is made once the window shows that specification (the effect below).
+          pendingScreen.current = { target, from: specificationId, canvas };
+          try {
+            openSpecification(target);
+          } catch (error) {
+            // Not opened: no composer may appear later when that specification is shown.
+            pendingScreen.current = null;
+            throw error;
           }
-        });
+        }
       },
       dismissCreationFailure: () => {
         setCreationFailure(null);
@@ -518,6 +560,18 @@ function DiscussionsStateProvider({
     [registry, draftList, adoptPosted],
   );
 
+  const { designScreen } = actions;
+  useEffect(() => {
+    const pending = pendingScreen.current;
+    if (pending === null) return;
+    if (pending.target === specificationId) {
+      pendingScreen.current = null;
+      designScreen(pending.target, pending.canvas);
+    } else if (pending.from !== specificationId) {
+      // The window went somewhere else (or the target did not open): the request is not wanted any more.
+      pendingScreen.current = null;
+    }
+  }, [specificationId, designScreen]);
   const value = useMemo<DiscussionsContextValue>(() => ({ stores, actions }), [stores, actions]);
   return (
     <DiscussionsContext.Provider value={value}>

@@ -323,6 +323,18 @@ Earlier images are never sent again. A fresh context (another provider or model,
 
 Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- capture::attachments providers::base64 providers::acp::tests providers::claude::tests::images_are composer::tests::the_composer_reports submission_tests::a_message_of_only codex::thread::input_tests`.
 
+## Design requests reach the agent
+
+A request from the selection dialog or the tray goes to your agent as an ordinary message plus two context entries (SPEC-024). **The design request** (untrusted, `peerspec_design_request`) holds the action (Polish for an empty field, else Describe), the viewport the design was shown at and each place: its number, the element's start tag as a source range with lines in the file, what the page showed there (box in CSS pixels, computed styles, accessible role and name) and the words you wrote for it, and the requests the design's frame blocked. The agent reads the file at the revision named, changes it in its workspace and the change arrives as an ordinary proposal. **The design guide** (application context, `peerspec_design_guide`) tells it how designs are built here: one self-contained `.html` file, colours and spacing as custom properties, states from the address's fragment, no API calls, only the allowed hosts. Both are sent on a context's first design turn and again only when they change; an ordinary turn receives neither.
+
+**Design a screen…** sends no request, because nothing is selected: the turn carries the guide with the instruction to write the described screen as one new `.html` file in a `designs/` folder, and your message. The new file arrives as an added file of the proposal.
+
+**Design pictures** (see [Pictures](design.md#pictures)) follow the model's image input, per provider. Codex receives them as `localImage` items when the selected model lists `image` in its `inputModalities`. Claude Code receives base64 image blocks. ACP agents receive them when they advertise `promptCapabilities.image`. The OpenCode server receives them when the catalog model reports image input. When the model does not take images, the agent is not refused: it gets each picture's path in the design request and opens the file with its own tools. Your own image attachments keep the refusal on models without image input. Pictures go with the turn that sends them and are not repeated on later turns.
+
+After a turn that changed a requested screen, Peer Spec may look at the result and give the agent one more turn with the pictures (see [Look again](design.md#look-again)). That turn acts on the Peer Spec message, receives its pictures like a request's, and revises the same proposal; it never triggers another look.
+
+Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests agent::capture`; `node scripts/e2e/run.mjs design-request design-create`.
+
 ## Structured context
 
 The user input contains the rendered template and selected comment once. Required action rules, unseen discussion background and inline source evidence use Codex's separate `additionalContext` field; proposal captures remain the exact reviewed base. The installed provider must advertise this context contract before a turn starts. Permissions and runtime paths remain structured settings; only a reconciliation turn sends an output schema. This uses an experimental Codex protocol field; unsupported providers fail visibly instead of silently dropping grounding.
@@ -369,6 +381,8 @@ Two kinds of change are held for review even then, so a person decides them: a c
 
 Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review::held storage conversations::preferences`; see also the change card scenarios in [Change cards](discussions.md#change-cards).
 
+A design request's change is also decided on the design itself (Keep, Discard, Try again; an auto-accepted one shows "Applied by your agent" with Revert); these use the same accept, reject and revert as the change card. See [Results in place](design.md#results-in-place).
+
 On macOS, validate the auto-accept policy with `./scripts/test-core.sh -p peer-spec-core --lib review::held` and `./scripts/test-core.sh -p peer-spec-core --lib agent::output::tests` (design edits, deletion holds, conflicts and retained held reasons).
 
 ## Agent workspace
@@ -389,6 +403,8 @@ Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent
 ## Changed targets during review
 
 Suggestions validate only their affected documents. Changes to other files do not warn or block acceptance. When an affected file changes, review recalculates non-conflicting line edits against its current bytes and shows a warning with the updated diff. Accept binds that exact preview; another target change requires refreshed review. Overlapping or ambiguous passages remain blocked. Original proposal evidence and journalled application bytes remain separate for recovery.
+
+**Your own changes are not proposals.** A direct edit to a design (see [Direct edits](design.md#direct-edits)), its Undo, Redo and a restore from Version history are written to the file at once, without a change card or review, and kept in local history on this device. They do not pause or reorder the agent's queue. When an agent suggestion is pending for a file you then changed, its target has changed like any other: review recalculates it against the file's current bytes and shows the refreshed preview, and **Keep** (accept) binds that preview. A suggestion whose passages overlap your change stays blocked. An accepted agent change is also recorded in local history, so Version history lists both.
 
 ## Suggestion history
 
@@ -575,6 +591,27 @@ removes this document”, a renamed one “renames this document to …”, and 
 exists is closed once the acceptance is applied. The Activity changes view lists the same kinds. A
 suggestion that started from changes of one that was rejected meanwhile says “May still contain
 changes from the rejected suggestion”.
+
+### Rendered review of design changes (desktop)
+
+A change to a design (an `.html` file of the specification, SPEC-024 REQ-186) is shown **Rendered**
+first. In the change card the design's lines offer **Rendered** and **Source**: Rendered shows the
+design before and after the change side by side at thumbnail size, at most as tall as a file's lines;
+Source shows the lines as for any file. In **Open in review** the view adds **Rendered** before
+Changes, Before and After, with the same panes filling the dialog. Both sides show the same size:
+the size the design opens at in the reader (the one chosen for it, else the width its viewport meta
+declares, else the size last used in its specification, else Fit width, which lays the design out
+at least 960 px wide) and the size menu beside it changes it for that review. Scrolling either side
+scrolls the other to the same place. Changed elements are outlined: green in the after view (changed
+and added elements), red in the before view (changed and removed ones), at most 24 per side. A new
+design shows only its after side and a deleted one only its before side. Each side is a design frame
+under the design view's rules, rendering the proposal's recorded bytes for the files it contains and
+the project's current files for the rest; in a project that is not trusted no script runs, so there
+are no outlines and no scroll sync. Accept, Reject, Revert and the per-block **Accept** (in Changes)
+work as for any file.
+
+Focused validation: `node scripts/e2e/run.mjs design-review design-create` (after
+`pwsh scripts/run-desktop.ps1 -BuildOnly`); `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design_protocol design::review`.
 
 A run's result lists what its agent copy left out under **Not included in the suggestion**: files the
 core did not collect, with the reason (links, non-text files, files over 2 MiB, never-collected

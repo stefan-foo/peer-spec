@@ -84,7 +84,7 @@ function fileNameOf(path: string): string {
 /**
  * Every document of the specification, grouped for the switcher menu: top-level Markdown first
  * (conventional documents, then the rest in inventory order), then one section per folder holding
- * Markdown, in order of first appearance, then every file that is not Markdown. When `query` is not
+ * Markdown, in order of first appearance, then the designs, then every other file. When `query` is not
  * blank, only documents whose relative path contains it (ignoring case) remain, and empty sections
  * are dropped.
  */
@@ -107,8 +107,14 @@ export function switcherSections(entries: readonly DocumentEntry[], query = ""):
     folders.set(directory, documents);
   }
 
+  // Designs and canvases have their own group, which exists only for a specification that holds
+  // one (REQ-187.3, D67).
+  const designs = matching
+    .filter((entry) => entry.kind === "Design" || entry.kind === "Canvas")
+    .map((entry) => ({ path: entry.relative_path, label: entry.relative_path }));
+
   const others = matching
-    .filter((entry) => entry.kind !== "Markdown")
+    .filter((entry) => entry.kind !== "Markdown" && entry.kind !== "Design" && entry.kind !== "Canvas")
     .map((entry) => ({ path: entry.relative_path, label: entry.relative_path }));
 
   return [
@@ -118,6 +124,7 @@ export function switcherSections(entries: readonly DocumentEntry[], query = ""):
       heading: `${directory}/`,
       documents,
     })),
+    { id: "designs", heading: "Designs", documents: designs },
     { id: "other", heading: "Other files", documents: others },
   ].filter((section) => section.documents.length > 0);
 }

@@ -491,3 +491,34 @@ fn a_peer_edit_addresses_each_file_once_by_its_canonical_path() {
     assert_eq!(prepared.entries[0].relative_path, "README.md");
     assert_eq!(prepared.inventory[0].relative_path, "README.md");
 }
+
+/// A peer's agent may add a design (`.html`); a file that is no supported text is refused.
+#[test]
+fn a_peer_edit_may_add_a_design_but_not_an_image() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let added = |relative_path: &str| RemoteEdit {
+        relative_path: relative_path.into(),
+        kind: RemoteEditKind::Added,
+        base_digest: None,
+        after_source: Some("<p>New</p>\n".into()),
+    };
+    let Ok(PeerPreparation::Ready(prepared)) = prepare_peer_publication(
+        &app.core,
+        &fixture.specification_id,
+        "Add a screen",
+        &[added("screens/new.html")],
+    ) else {
+        panic!("the design was not prepared");
+    };
+    assert_eq!(prepared.entries[0].relative_path, "screens/new.html");
+    assert!(matches!(
+        prepare_peer_publication(
+            &app.core,
+            &fixture.specification_id,
+            "Add a picture",
+            &[added("screens/new.png")],
+        ),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+}

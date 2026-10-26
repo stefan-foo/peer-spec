@@ -11,6 +11,7 @@ import type {
   DiscussionOwner,
   DiscussionVisibility,
   Draft,
+  DraftRevision,
   FollowUp,
   FollowUpReceipt,
   FollowUpRequest,
@@ -22,6 +23,7 @@ import type {
   PersonAgent,
   ProviderKind,
   RecipientUnavailable,
+  ScreenOnCanvas,
   SubmitReceipt,
   SubmitRequest,
 } from "../../generated/bindings";
@@ -65,6 +67,8 @@ export type SendKind = "default" | "steer";
 
 /** The commands a composer session uses, so a test can stand in for the host. */
 export interface ComposerApi extends SubmissionApi {
+  /** `submit_design_screen`: the first message of a Design a screen discussion ({@link ComposerSession.requestScreen}). */
+  submitDesignScreen: (request: SubmitRequest, canvas: ScreenOnCanvas | null) => Promise<SubmitReceipt>;
   /** `queue_follow_up`: keeps the draft for the next turn, or submits it when nothing runs. */
   queueFollowUp: (request: FollowUpRequest) => Promise<FollowUpReceipt>;
   /** `edit_follow_up`: takes a follow-up back into this draft. */
@@ -143,6 +147,24 @@ const browserFiles: AttachmentFiles = {
     URL.revokeObjectURL(url);
   },
 };
+
+/**
+ * What a design's selection dialog changes about its composer (SPEC-024 design §24): the core
+ * answers `composer_state` for the design (an empty field may send), and Send posts the design
+ * request, with the design draft and the open selection, instead of a plain submission. The text,
+ * the choices, the saving and the retry identity stay the session's own.
+ */
+export interface DesignSending {
+  /** Reads the composer state for the dialog's inline draft `draftId`. */
+  composerState: (draftId: string) => Promise<ComposerState>;
+  /**
+   * Sends the saved design draft and the open selection (`submit_design_request`). `discussionDraft`
+   * is the dialog's inline draft with the revision its text was saved as, or `null` for an empty field.
+   */
+  submit: (request: SubmitRequest, discussionDraft: DraftRevision | null) => Promise<SubmitReceipt>;
+  /** What else the request is made of (the design draft's revision); part of the retry digest. */
+  digestContext: string;
+}
 
 /** What a session needs from its surroundings. */
 export interface ComposerDeps {
@@ -236,6 +258,14 @@ export interface ComposerSnapshot {
    * message, so it is not saved and a send clears it.
    */
   answerOnly: boolean;
+  /**
+   * The unposted discussion asks for a new design screen (Design a screen…): its first message is
+   * sent through `submit_design_screen`, to your own agent. Not saved: it belongs to this window's
+   * composer, as the choice to start the discussion that way did.
+   */
+  designScreen: boolean;
+  /** The canvas and node of Add ▸ New screen… (REQ-237.2), whose proposal adds the screen's node too. */
+  screenCanvas: ScreenOnCanvas | null;
   /**
    * Why the core moved To from another person's agent to your agent (D10, `to_notice`), shown
    * quietly by the composer until the next action.
@@ -361,6 +391,17 @@ export class ComposerSession {
   private edits = 0;
   private posted: ((receipt: SubmitReceipt) => void) | null = null;
   private repairTitle: string | null = null;
+  private design: DesignSending | null = null;
+
+  /**
+   * Makes this the composer of a design's selection dialog (or ends it with `null`), and reads
+   * the core's answer again. Attach before the first send; a retained submission keeps the
+   * behavior it was frozen with.
+   */
+  attachDesign(design: DesignSending | null): void {
+    this.design = design;
+    this.requestState();
+  }
 
   /**
    * Has `handler` called after a submission was recorded, with its receipt; the latest handler
@@ -386,6 +427,8 @@ export class ComposerSession {
       projection: { text: draft.body, mentions: [] },
       to: draft.composer_preferences.to,
       answerOnly: false,
+      designScreen: false,
+      screenCanvas: null,
       toNotice: null,
       agents: [],
       model: draft.composer_preferences.model,
@@ -537,6 +580,16 @@ export class ComposerSession {
     this.patch({ to, ...(to.kind === "chat" ? { answerOnly: false } : {}) });
     this.scheduleSave();
     this.requestState();
+  }
+
+  /**
+   * Makes this unposted discussion a Design a screen request (REQ-187.1): its first message is an
+   * editing request to your own agent, whose turn carries the design guide. The composer's
+   * presenter moves To to your agent once the draft is loaded, as the start composer does. Call it
+   * before the first send. `canvas` asks for the screen from a canvas (Add ▸ New screen…).
+   */
+  requestScreen(canvas: ScreenOnCanvas | null = null): void {
+    this.patch({ designScreen: true, screenCanvas: canvas });
   }
 
   /** Turns `/ask` (answer only) on or off for the next message. */
@@ -866,7 +919,9 @@ export class ComposerSession {
     const conversationId = this.current.draft.conversation_id;
     try {
       const [state, discussion] = await Promise.all([
-        api.composerStateForDraft(this.draftId),
+        this.design === null
+          ? api.composerStateForDraft(this.draftId)
+          : this.design.composerState(this.draftId),
         conversationId === null ? Promise.resolve(null) : api.conversationSnapshot(conversationId),
       ]);
       // The newest comment of a person changes only with the discussion's messages.
@@ -1020,7 +1075,7 @@ export class ComposerSession {
         id: this.deps.newId(),
         revision: draft.revision,
         digest: await submissionDigest(
-          draft.body,
+          this.design === null ? draft.body : `${this.design.digestContext} ${draft.body}`,
           frozen.to,
           frozen.answerOnly,
           draft.attachments.map((item) => item.digest),
@@ -1039,7 +1094,7 @@ export class ComposerSession {
       };
       const outcome = frozen.followUp
         ? await this.queueOnce(request, frozen.steer)
-        : await submitOnce(this.deps.api, request);
+        : await submitOnce(this.submissionApi(draft), request);
       if (outcome.kind === "queued") {
         await this.adoptQueued();
         return;
@@ -1084,6 +1139,28 @@ export class ComposerSession {
       this.patch({ failure: `Message not sent: ${outcome.message} Your draft is kept.` });
       return;
     }
+  }
+
+  /** The calls a submission makes: the design request for a selection dialog, else the draft's own. */
+  private submissionApi(draft: Draft): SubmissionApi {
+    const { api } = this.deps;
+    const { design } = this;
+    if (design === null) {
+      const { designScreen, screenCanvas } = this.current;
+      return designScreen
+        ? {
+            submissionReceipt: api.submissionReceipt,
+            submitAndAct: (request) => api.submitDesignScreen(request, screenCanvas),
+          }
+        : api;
+    }
+    // An empty field has no inline draft to take; the core makes one.
+    const hasContent = draft.body.trim() !== "" || draft.attachments.length > 0;
+    return {
+      submissionReceipt: api.submissionReceipt,
+      submitAndAct: (request) =>
+        design.submit(request, hasContent ? { draft_id: draft.id, revision: request.draft_revision } : null),
+    };
   }
 
   /**
@@ -1175,6 +1252,14 @@ export class ComposerSession {
 
   /** A committed submission: the cleared draft, then whoever shows the discussion refreshes it. */
   private async adopt(receipt: SubmitReceipt): Promise<void> {
+    if (this.design !== null) {
+      // The core took the dialog's draft or made one: there is no draft here left to refresh.
+      this.frozen = null;
+      this.patch({ failure: null, answerOnly: false });
+      this.deps.posted?.(this.draftId, receipt);
+      this.posted?.(receipt);
+      return;
+    }
     try {
       const head = await this.deps.api.readDraft(this.draftId);
       await this.adoptHead(head);

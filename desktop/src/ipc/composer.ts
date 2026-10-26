@@ -16,6 +16,7 @@ import type {
   LocatedSpecReference,
   ProviderKind,
   ReferenceCandidate,
+  ScreenOnCanvas,
   SkillCatalog,
   SteerWithMessage,
   SubmitReceipt,
@@ -131,6 +132,18 @@ export function composerStateForDraft(draftId: string): Promise<ComposerState> {
 /** `submit_and_act`: posts a saved draft revision and acts on it, idempotently by `submission_id`. */
 export function submitAndAct(request: SubmitRequest): Promise<SubmitReceipt> {
   return call("submit_and_act", { request });
+}
+
+/**
+ * `submit_design_screen`: posts a specification discussion's first message as a Design a screen
+ * request to your own agent, idempotently by `submission_id` like `submit_and_act`. `canvas` is Add ▸ New
+ * screen…'s canvas and node (REQ-237.2), whose proposal adds the screen's node too.
+ */
+export function submitDesignScreen(
+  request: SubmitRequest,
+  canvas: ScreenOnCanvas | null,
+): Promise<SubmitReceipt> {
+  return call("submit_design_screen", { request, canvas });
 }
 
 /**

@@ -58,12 +58,14 @@ export function clampWidth(width: number, limits: WidthLimits): number {
  * panel narrows down to its minimum, then the pinned navigator narrows down to its minimum, then the
  * navigator is unpinned, then the panel floats. A wider window gives the room back in the reverse
  * order, because the result depends only on the window's width and the choices. A closed region
- * takes no room and keeps its state. The result is never saved: it is what this width shows.
+ * takes no room and keeps its state. `panelFloated` (design mode, SPEC-024 REQ-178.6) floats the
+ * panel at once, whatever the width. The result is never saved: it is what this width shows.
  */
 export function effectiveLayout(
   windowWidth: number,
   navigatorChoice: SideRegionChoice,
   panelChoice: SideRegionChoice,
+  panelFloated = false,
 ): EffectiveLayout {
   const navigator: SideRegion = {
     pinned: navigatorChoice.pinned,
@@ -75,6 +77,10 @@ export function effectiveLayout(
     width: panelChoice.width,
     temporarilyUnpinned: false,
   };
+  if (panelFloated && panel.pinned) {
+    panel.pinned = false;
+    panel.temporarilyUnpinned = true;
+  }
   const navigatorRoom = (): number => (navigator.pinned && navigatorChoice.open ? navigator.width : 0);
   const panelRoom = (): number => (panel.pinned && panelChoice.open ? panel.width : 0);
   const excess = (): number => navigatorRoom() + panelRoom() + documentMinimum - windowWidth;

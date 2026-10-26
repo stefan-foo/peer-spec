@@ -1,0 +1,186 @@
+// SPEC-024 T4.3, T4.5 (REQ-183, REQ-181.2; SCN-476 complete, SCN-487): the pictures of a design request.
+// Three places sent to your agent post one discussion "3 places" whose message carries one picture of the
+// screen: it is the design's CSS size, a colour sampled in it matches the same point of a window capture,
+// the transcript shows it as a thumbnail named by its screen at the transcript's size, and the fake Codex
+// receives it as a `localImage` holding the same bytes with the design request context. With the debug-only
+// capture failure switch (`PEER_SPEC_DEBUG_DESIGN_CAPTURE_FAILURE`) a request is still sent, its message says
+// "No picture of ‹screen›: ‹reason›" and the agent context says the same (needs the fake-codex binary).
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+
+import { StepFailure } from "../window.mjs";
+import { TRANSCRIPT, transcriptShows } from "./conversation-steps.mjs";
+import { installFakeProvider, invoke } from "./fake-provider.mjs";
+import { PANEL, addFixtureProject, pinDiscussionsPanel, setRecipient, showDiscussionsPanel, showPanelList } from "./fixture-project.mjs";
+import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, SELECT, TRAY, dialogState, enterDesignMode, inDesign, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
+
+export const name = "design-screenshot";
+export const description =
+  "a design request's picture: the design's CSS size, a colour that matches a window capture, a thumbnail named by its screen, a localImage for the fake Codex; with the capture failure switch the message and the context say which picture is missing (needs the fake-codex binary)";
+
+const MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high"], defaultEffort: "high", inputModalities: ["text", "image"] }];
+/** The `#side` panel's background in the fixture (`#e8eefc`). */
+const SIDE_COLOUR = [232, 238, 252];
+/** How far two samples of one colour may differ per channel (colour management, rounding). */
+const COLOUR_TOLERANCE = 6;
+const FAILURE_VARIABLE = "PEER_SPEC_DEBUG_DESIGN_CAPTURE_FAILURE";
+const FAILURE_LINE = `No picture of ${SELECT}: the capture failed (simulated)`;
+
+const check = (condition, message) => {
+  if (!condition) throw new StepFailure(message);
+};
+const dialogOpen = (window) => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) !== null`);
+
+/** The `turn/start` requests the fake received. */
+const turnStarts = (requests) =>
+  existsSync(requests)
+    ? readFileSync(requests, "utf8").split("\n").filter((line) => line.includes('"turn/start"')).map((line) => JSON.parse(line))
+    : [];
+
+async function select(window, selector, quote) {
+  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false);
+  await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
+}
+
+async function say(window, text) {
+  await window.type(text);
+  await window.waitUntil("the field to hold the words", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}).value.includes(${JSON.stringify(text)})`));
+}
+
+/** The newest discussion's first message, read from the core. */
+async function newestRequestMessage(window, specificationId) {
+  const page = await invoke(window, "discussion_summaries", { specification_id: specificationId, scope: null, filter: "All", sort: "NewestCreated", cursor: null });
+  check(page.items.length > 0, "The specification has no discussion.");
+  return (await invoke(window, "message_page", { conversation_id: page.items[0].id, after: 0 })).messages[0];
+}
+
+/** The RGB of pixel (`x`, `y`) of the PNG or JPEG `bytes`, decoded in the page (its policy allows no data: image). */
+function samplePixel(window, bytes, x, y) {
+  return window.evaluate(`(async () => {
+    const bytes = Uint8Array.from(atob(${JSON.stringify(Buffer.from(bytes).toString("base64"))}), (character) => character.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes]));
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    return [...context.getImageData(${Math.round(x)}, ${Math.round(y)}, 1, 1).data].slice(0, 3);
+  })()`);
+}
+
+const close = (a, b) => a.every((channel, index) => Math.abs(channel - b[index]) <= COLOUR_TOLERANCE);
+
+export async function run(app) {
+  const { window } = app;
+  installSelectFixture(app.projectDirectory);
+  await addFixtureProject(app);
+  const requests = join(app.runDirectory, "codex-requests.jsonl");
+  await installFakeProvider(app, "Noted.", { requests, models: MODELS, localImages: true });
+  await invoke(window, "discover_agent", { operation_id: randomUUID() });
+  const catalog = await invoke(window, "catalog_view", { sort: { projects: "LastUpdate", specifications: "LastUpdate", manual_project_order: [] }, query: "", visibility: "Complete" });
+  const specification = catalog.projects.flatMap((project) => project.specifications).find((candidate) => candidate.relative_path.endsWith("E2E-001-reading-fixture"));
+  await openDesign(window, SELECT);
+  await showDiscussionsPanel(window);
+  await pinDiscussionsPanel(window);
+  await enterDesignMode(window);
+
+  // SCN-476: three places to your agent.
+  await select(window, "#pay", "Button “Pay”");
+  await setRecipient(window, DIALOG, "own_agent");
+  await say(window, "one");
+  await window.clickByName("Another place", { role: "button" });
+  await select(window, "#total", "Paragraph");
+  await say(window, "two");
+  await window.clickByName("Another place", { role: "button" });
+  await select(window, "#back", "Button “Back”");
+  await say(window, "three");
+  // Where the frame is drawn and the design's CSS size of its part the floating Discussions panel leaves
+  // visible, which the picture must match.
+  const frame = await window.evaluate(`(() => {
+    const box = document.querySelector(".design-frame-box").getBoundingClientRect();
+    const stage = document.querySelector(".design-stage");
+    const covered = parseFloat(stage.style.getPropertyValue("--design-covered")) || 0;
+    const right = Math.min(box.right, stage.getBoundingClientRect().right - covered);
+    const iframe = document.querySelector(${JSON.stringify(DESIGN_FRAME)});
+    const scale = box.width / iframe.offsetWidth;
+    return { x: box.left, y: box.top, width: Math.round((right - box.left) / scale), height: iframe.offsetHeight, scale, covered, ratio: devicePixelRatio };
+  })()`);
+  await window.screenshot("01-three-places");
+  await window.press("Enter");
+  await window.waitUntil("the request to post", async () => !(await dialogOpen(window)) && (await window.evaluate(`document.querySelector(${JSON.stringify(TRAY)}) === null`)), { timeout: 30_000 });
+  await window.waitUntil("the agent's turn", () => turnStarts(requests).length === 1, { timeout: 60_000 });
+
+  const message = await newestRequestMessage(window, specification.id);
+  check(message.design_pictures.length === 1, `The message has ${JSON.stringify(message.design_pictures)}; expected one picture.`);
+  const [picture] = message.design_pictures;
+  check(picture.screen_path === SELECT && "Attached" in picture.content, `The picture is ${JSON.stringify(picture)}.`);
+  const attachment = message.attachments.find((item) => item.id === picture.content.Attached.attachment_id);
+  check(attachment !== undefined, "The picture's attachment is not on the message.");
+  console.log(`    picture ${attachment.name} ${String(attachment.width)} x ${String(attachment.height)} ${attachment.media_type} ${String(attachment.bytes)} bytes; visible frame ${String(frame.width)} x ${String(frame.height)} at scale ${String(frame.scale)} (${String(frame.covered)} px covered by the panel), device ratio ${String(frame.ratio)}`);
+  check(Math.abs(attachment.width - frame.width) <= 1 && Math.abs(attachment.height - frame.height) <= 1,
+    `The picture is ${String(attachment.width)} x ${String(attachment.height)}; the visible design is ${String(frame.width)} x ${String(frame.height)} CSS px.`);
+
+  // A colour of the picture matches the same point of a window capture (and the fixture's CSS).
+  const bytes = readFileSync(join(app.runDirectory, "data", "objects", attachment.digest.slice(0, 2), attachment.digest));
+  const side = await inDesign(window, `(() => { const rect = document.getElementById("side").getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height - 4 }; })()`);
+  const inPicture = await samplePixel(window, bytes, side.x, side.y);
+  const { data: windowCapture } = await window.send("Page.captureScreenshot", { format: "png" });
+  const inWindow = await samplePixel(window, Buffer.from(windowCapture, "base64"), (frame.x + side.x * frame.scale) * frame.ratio, (frame.y + side.y * frame.scale) * frame.ratio);
+  console.log(`    sampled #side: picture ${JSON.stringify(inPicture)}, window ${JSON.stringify(inWindow)}`);
+  check(close(inPicture, inWindow), `The picture's colour ${JSON.stringify(inPicture)} differs from the window's ${JSON.stringify(inWindow)}.`);
+  check(close(inPicture, SIDE_COLOUR), `The picture's colour ${JSON.stringify(inPicture)} is not the design's ${JSON.stringify(SIDE_COLOUR)}.`);
+
+  // The fake Codex received the picture as a localImage with the same bytes, and the request context.
+  const turn = turnStarts(requests)[0];
+  check(JSON.stringify(turn).includes("peerspec_design_request"), "The turn does not carry the design request.");
+  const images = turn.params.input.filter((item) => item.type === "localImage");
+  check(images.length === 1, `The turn input holds ${JSON.stringify(turn.params.input)}; expected one localImage.`);
+  check(existsSync(images[0].path) && readFileSync(images[0].path).equals(bytes), "The localImage is not the picture's bytes.");
+
+  // The message shows the thumbnail, named by its screen, at the transcript's size.
+  await showPanelList(window);
+  await window.waitUntil("a row listing 3 places", () => window.evaluate(`[...document.querySelectorAll('${PANEL} [role=option]')].some((row) => row.textContent.includes("3 places"))`), { timeout: 20_000 });
+  await window.evaluate(`[...document.querySelectorAll('${PANEL} [role=option]')].find((row) => row.textContent.includes("3 places")).click()`);
+  await transcriptShows(window, "three");
+  const tile = await window.waitUntil("the picture's thumbnail to load", () => window.evaluateInFrame(TRANSCRIPT, `(() => {
+    const tile = document.querySelector('[title="Picture of ${SELECT}"]');
+    const image = tile?.querySelector("img");
+    if (!image || !image.complete || image.naturalWidth === 0) return null;
+    const rect = image.getBoundingClientRect();
+    return { label: tile.getAttribute("aria-label"), width: rect.width, height: rect.height, naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight };
+  })()`), { timeout: 20_000 });
+  const fit = Math.min(1, 240 / attachment.width, 180 / attachment.height);
+  console.log(`    thumbnail ${JSON.stringify(tile)}`);
+  check(tile.naturalWidth === attachment.width && tile.naturalHeight === attachment.height, `The thumbnail's image is ${String(tile.naturalWidth)} x ${String(tile.naturalHeight)}.`);
+  check(Math.abs(tile.width - attachment.width * fit) <= 1 && Math.abs(tile.height - attachment.height * fit) <= 1,
+    `The thumbnail is drawn at ${String(tile.width)} x ${String(tile.height)}; expected the picture fitted into 240 x 180.`);
+  await window.screenshot("02-thumbnail");
+
+  // SCN-487: a failed capture still sends; the message and the agent context say which picture is missing.
+  process.env[FAILURE_VARIABLE] = "1";
+  try {
+    await app.restart();
+  } finally {
+    delete process.env[FAILURE_VARIABLE];
+  }
+  const restarted = app.window;
+  await restarted.waitForName("E2E-001-reading-fixture", { role: "treeitem", timeout: 30_000 });
+  await openDesign(restarted, SELECT);
+  await showDiscussionsPanel(restarted);
+  await pinDiscussionsPanel(restarted);
+  await enterDesignMode(restarted);
+  await select(restarted, "#pay", "Button “Pay”");
+  await setRecipient(restarted, DIALOG, "own_agent");
+  await say(restarted, "darker");
+  await restarted.press("Enter");
+  await restarted.waitUntil("the request to post", async () => !(await dialogOpen(restarted)), { timeout: 30_000 });
+  await restarted.waitUntil("the second turn", () => turnStarts(requests).length === 2, { timeout: 60_000 });
+  const failed = await newestRequestMessage(restarted, specification.id);
+  check(failed.attachments.length === 0, "A failed capture attached a picture.");
+  check(JSON.stringify(failed.design_pictures) === JSON.stringify([{ screen_path: SELECT, variant: null, role: "Request", content: { Missing: { reason: "the capture failed (simulated)" } } }]),
+    `The failed request's pictures are ${JSON.stringify(failed.design_pictures)}.`);
+  check(JSON.stringify(turnStarts(requests)[1]).includes(FAILURE_LINE), `The agent context does not say "${FAILURE_LINE}".`);
+  await restarted.waitForSelector(`${PANEL} .discussions-panel-thread`, { timeout: 20_000 }).catch(() => undefined);
+  await transcriptShows(restarted, FAILURE_LINE);
+  await restarted.screenshot("03-no-picture");
+}

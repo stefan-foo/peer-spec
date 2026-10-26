@@ -110,6 +110,36 @@ pub fn is_outstanding(status: ProposalStatus) -> bool {
 /// revises it.
 pub(crate) const CURRENT_OUTSTANDING_PROPOSAL: &str = "json_extract(p.status,'$') IN('Pending','Conflicted') AND NOT EXISTS(SELECT 1 FROM proposals successor WHERE successor.conversation_id=p.conversation_id AND successor.predecessor_id=p.id)";
 
+/// Whether a current proposal of `specification_id` that waits for review (see
+/// [`CURRENT_OUTSTANDING_PROPOSAL`]) changes, adds or deletes `relative_path`. Proposals of
+/// deleted discussions are left out: nobody can keep or discard them any more. Used to refuse a
+/// whole-file rewrite of the person's own while the agent's change of that file is undecided
+/// (SPEC-024 REQ-234.3).
+pub(crate) fn outstanding_proposal_changes(
+    connection: &rusqlite::Connection,
+    specification_id: &str,
+    relative_path: &crate::spec_path::SpecPath,
+) -> Result<bool, WorkbenchError> {
+    let mut query = connection.prepare(&format!(
+        "SELECT p.id FROM proposals p
+         WHERE p.specification_id=?1 AND {CURRENT_OUTSTANDING_PROPOSAL}
+         AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=p.conversation_id)"
+    ))?;
+    let proposal_ids = query
+        .query_map([specification_id], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for proposal_id in proposal_ids {
+        let proposal = super::persistence::load(connection, &proposal_id)?;
+        if proposal.entries.iter().any(|entry| {
+            crate::spec_path::SpecPath::parse(&entry.relative_path)
+                .is_ok_and(|path| &path == relative_path)
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Where a suggestion sits in its discussion's transcript and what its inline controls offer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

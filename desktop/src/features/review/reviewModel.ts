@@ -246,9 +246,7 @@ export function sourceNotes(detail: ProposalDetail): {
       : null);
   const attempts = detail.exhausted_fix_attempts;
   const fixes =
-    attempts === null
-      ? null
-      : `The agent tried ${pluralize(attempts, "time")} to fix these problems.`;
+    attempts === null ? null : `The agent tried ${pluralize(attempts, "time")} to fix these problems.`;
   return { accepted, warning, fixes };
 }
 
