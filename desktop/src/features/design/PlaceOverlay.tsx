@@ -33,6 +33,13 @@ export interface PlaceMark {
  */
 export type PlaceReports = ReadonlyMap<number, Pick<PlaceBounds, "bounds" | "visible" | "styles">>;
 
+/** What a frame's `Boxes` reported about its places, by the offset of each. */
+export function reportsOf(places: readonly PlaceBounds[]): PlaceReports {
+  return new Map(
+    places.map((place) => [place.offset, { bounds: place.bounds, visible: place.visible, styles: place.styles }]),
+  );
+}
+
 export function placed(box: DrawnBox, scale: number): { left: number; top: number; width: number; height: number } {
   return { left: box.x * scale, top: box.y * scale, width: box.width * scale, height: box.height * scale };
 }

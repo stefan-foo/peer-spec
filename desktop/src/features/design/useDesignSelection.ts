@@ -372,12 +372,19 @@ export function useDesignSelection(context: DesignSelectionContext) {
     [settleInScope, specificationId, onPicked, choose],
   );
 
-  /** A click on empty space clears the selection, unless Shift is held (REQ-179.1). */
+  /**
+   * A click on empty space clears the selection, unless Shift is held (REQ-179.1). It waits in the
+   * queue behind a pick still being settled, so that pick cannot reopen the dialog afterwards.
+   */
   const clear = useCallback(
     (shift: boolean) => {
-      if (!shift) cancel();
+      if (shift) return;
+      settleInScope(() => {
+        cancel();
+        return Promise.resolve();
+      });
     },
-    [cancel],
+    [settleInScope, cancel],
   );
 
   /** Another place (the tool strip): the open selection becomes a kept place and the dialog closes. */

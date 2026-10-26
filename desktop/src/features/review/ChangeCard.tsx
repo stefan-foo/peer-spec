@@ -133,6 +133,9 @@ export function ChangeCard({
           })}
         </ul>
       )}
+      {designs.failure !== null && (
+        <p className="proposal-caption">Couldn’t show the designs rendered: {designs.failure}</p>
+      )}
       {presentation.may_decide || summary.status !== "Pending" ? (
         <DecisionButtons
           presentation={presentation}

@@ -1,27 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-import type { DesignView, DesignViewAccounting, HistorySide, ReplacedView } from "../../generated/bindings";
-import { designViewAccounting, endDesignView, registerDesignView } from "../../ipc/design";
-import { describeFailure } from "../../ipc/host";
+import type { DesignView, DesignViewAccounting, HistorySide } from "../../generated/bindings";
+import { designViewAccounting } from "../../ipc/design";
+import { useRegisteredView } from "./useRegisteredView";
 
 /** How often the blocked-requests count is read while a design is shown in design mode (protocol refusals send no message). */
 const accountingIntervalMilliseconds = 2_000;
-
-/** The registered view and the design it shows. */
-interface ShownView {
-  view: DesignView;
-  specificationId: string;
-  path: string;
-}
-
-/**
- * Ends a view the core registered for this window. Ending is idempotent and the view lives in the
- * core's memory only, so a failure (the host is closing, the view is already gone) leaves nothing
- * the person could act on.
- */
-function releaseView(viewId: string): void {
-  endDesignView(viewId).catch(() => undefined);
-}
 
 /**
  * The view of one design in this window (SPEC-024 REQ-172.2, design §4): registers it once the
@@ -62,88 +46,42 @@ export function useDesignView({
   variant: number | null;
   onRegistered: (view: DesignView) => void;
 }) {
-  const [view, setView] = useState<DesignView | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  const {
+    view,
+    current,
+    shownView,
+    failure,
+    frameLoaded: registeredFrameLoaded,
+    reload,
+  } = useRegisteredView({
+    specificationId,
+    path,
+    source:
+      version !== null
+        ? { HistoryVersion: { entry_id: version.entryId, side: version.side } }
+        : proposal !== null
+          ? { ProposalAfter: { proposal_id: proposal, variant } }
+          : { Live: { expected_revision: revision } },
+    renewal: "replace",
+    ready,
+    // A shown version or result is registered again too when the saved file changes.
+    renew: JSON.stringify([trust, revision]),
+    onRegistered,
+  });
   const [accounting, setAccounting] = useState<DesignViewAccounting | null>(null);
-  // The registered view, which the callbacks below read.
-  const current = useRef<ShownView | null>(null);
-  // The `load` events of the current frame; the first is the design's own.
-  const loads = useRef(0);
-
-  const versionEntryId = version?.entryId;
-  const versionSide = version?.side;
-  const register = useCallback(
-    (replaces: ReplacedView | null, isCurrent: () => boolean) => {
-      registerDesignView({
-        specification_id: specificationId,
-        relative_path: path,
-        source:
-          versionEntryId !== undefined && versionSide !== undefined
-            ? { HistoryVersion: { entry_id: versionEntryId, side: versionSide } }
-            : proposal !== null
-              ? { ProposalAfter: { proposal_id: proposal, variant } }
-              : { Live: { expected_revision: revision } },
-        replaces,
-      }).then(
-        (registered) => {
-          if (!isCurrent()) {
-            releaseView(registered.view_id);
-            return;
-          }
-          current.current = { view: registered, specificationId, path };
-          loads.current = 0;
-          setFailure(null);
-          onRegistered(registered);
-          setView(registered);
-        },
-        (error: unknown) => {
-          if (isCurrent()) setFailure(describeFailure(error));
-        },
-      );
-    },
-    [specificationId, path, revision, versionEntryId, versionSide, proposal, variant, onRegistered],
-  );
-
-  useEffect(() => {
-    if (!ready) return;
-    let active = true;
-    const previous = current.current;
-    let replaces: ReplacedView | null = null;
-    if (previous !== null) {
-      if (previous.specificationId === specificationId && previous.path === path) {
-        replaces = { view_id: previous.view.view_id, navigation_blocked: false };
-      } else {
-        releaseView(previous.view.view_id);
-        current.current = null;
-      }
-    }
-    register(replaces, () => active);
-    return () => {
-      active = false;
-    };
-    // `trust` is a dependency on purpose: the core decides scripts from it.
-  }, [register, specificationId, path, trust, ready]);
-  useEffect(
-    () => () => {
-      const last = current.current;
-      current.current = null;
-      if (last !== null) releaseView(last.view.view_id);
-    },
-    [],
-  );
 
   const refreshAccounting = useCallback(() => {
-    const shown = current.current?.view.view_id;
+    const shown = shownView()?.view.view_id;
     if (shown === undefined) return;
     designViewAccounting(shown).then(
       (next) => {
-        if (current.current?.view.view_id === shown) setAccounting(next);
+        if (shownView()?.view.view_id === shown) setAccounting(next);
       },
       () => {
         // The next read (a message, a load or the timer) asks again; the shield keeps its last count meanwhile.
       },
     );
-  }, []);
+  }, [shownView]);
   useEffect(() => {
     if (view === null || !designMode) return;
     refreshAccounting();
@@ -157,19 +95,9 @@ export function useDesignView({
 
   /** The frame's `load`: a second one means it navigated away, which is undone and listed. */
   const frameLoaded = useCallback(() => {
-    loads.current += 1;
-    const shown = current.current;
-    if (shown !== null && loads.current > 1) {
-      register({ view_id: shown.view.view_id, navigation_blocked: true }, () => current.current === shown);
-    }
+    registeredFrameLoaded();
     refreshAccounting();
-  }, [register, refreshAccounting]);
-
-  /** Registers the view again, as a new view of the same revision: a file the design loads was written. */
-  const reload = useCallback(() => {
-    const shown = current.current;
-    if (shown !== null) register({ view_id: shown.view.view_id, navigation_blocked: false }, () => current.current === shown);
-  }, [register]);
+  }, [registeredFrameLoaded, refreshAccounting]);
 
   return { view, current, failure, accounting, refreshAccounting, frameLoaded, reload };
 }
