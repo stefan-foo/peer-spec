@@ -1,0 +1,13 @@
+# SPEC-022 — Tasks for the first increment (D9)
+
+Worktree `../peer-spec-plugins`, branch `feature/plugins`. Contract: [design.md](design.md). Research:
+[evidence/research.md](evidence/research.md). After all tasks: `/simplify`, then `/codex:review --fix` (user,
+2026-10-25).
+
+| ID | Task | Owns | Depends on | Status |
+|---|---|---|---|---|
+| T1 | Core plugin host: `zip` and `toml` crates (exact versions, licenses and supply-chain records), `plugins` module (manifest, package checks and limits, install with checksum recheck and staging move, registry `plugins.json` with `SettingsArea::Plugins`, list, enable with suffix conflicts, uninstall, `plugin_asset`), claimed suffixes in inventories and `DocumentSnapshot.viewer`. Focused unit tests: manifest refusals, traversal and symlink entries, limits, checksum change, replace, conflict, uninstall, viewer resolution. | `Cargo.toml`, `Cargo.lock`, `supply-chain/`, `vendor/` license inventory and notices, `crates/peer-spec-core/` | — | Done |
+| T2 | Host: plugin commands, `names.rs`, `capabilities/main.json`, `peerspec-plugin` scheme with its CSP, `frame-src` in `tauri.conf.json`, regenerated `desktop/src/generated/bindings.ts`. | `crates/peer-spec-desktop/`, `desktop/src/generated/bindings.ts` | T1 | Done |
+| T3 | Interface: `ipc/plugins.ts`, Settings Extensions page (row, switch, "…" menu, install and uninstall dialogs, empty state), reader plugin viewer frame with the ready/load messages. Simple and sparse, like Obsidian, Zed and VS Code extension lists; shared components only. | `desktop/src/` except generated bindings | T2 (types) | Done |
+| T4 | SDK `sdk/plugins/` (`viewer.js`, `viewer.d.ts`, `package.mjs`, `README.md`), sample `examples/plugins/hello-viewer/` built with it, e2e scenario `extensions` (install the packaged sample, open a `.hello.json` fixture, see the viewer, turn it off and see source text, uninstall), `docs/features/extensions.md` and its index entry. | `sdk/`, `examples/`, `scripts/e2e/`, `docs/features/` | T3 | Done |
+| T5 | Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core plugins`, host binding test, `npm run typecheck`, build, `node scripts/e2e/run.mjs extensions`; then `/simplify` and a code review with fixes. | — | T1–T4 | Done (2026-10-25): core plugins tests (21), `npm run typecheck`, reader vitest (131), build and `extensions` e2e (with the viewer-frame isolation check) passed; `/simplify` and `/code-review --fix` applied (the Codex review was dropped at the user's request). A malformed `plugins.json` still blocks document reads (finding left open for the user). `/simplify` runs again before merging to main. |

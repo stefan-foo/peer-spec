@@ -44,11 +44,11 @@ use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::path::Path;
 
-/// Schema 41 → 42 (SPEC-024 T3.1): the `own_change_operations` and `local_history` tables, and
+/// Schema 42 → 43 (SPEC-024 T3.1): the `own_change_operations` and `local_history` tables, and
 /// `source_reservations` rebuilt so a reservation names either a proposal application
 /// (`operation_id`) or an own change (`own_change_operation_id`), exactly one. Every reservation
-/// is copied unchanged with its rowid. A schema 41 build refuses the upgraded store.
-pub(crate) fn upgrade_to_42(connection: &Connection) -> Result<(), WorkbenchError> {
+/// is copied unchanged with its rowid. A schema 42 build refuses the upgraded store.
+pub(crate) fn upgrade_to_43(connection: &Connection) -> Result<(), WorkbenchError> {
     connection.execute_batch(
         "CREATE TABLE own_change_operations (
             id TEXT PRIMARY KEY,

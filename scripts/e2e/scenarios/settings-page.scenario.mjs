@@ -83,7 +83,7 @@ async function checkSearch(window) {
   await window.screenshot("02-search");
   // Escape clears the search first and keeps Settings open.
   await window.press("Escape");
-  await window.waitUntil("the search to clear", async () => (await sectionTitles(window)).length === 7);
+  await window.waitUntil("the search to clear", async () => (await sectionTitles(window)).length === 8);
   if (!(await window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}) !== null`))) {
     throw new StepFailure("Escape closed Settings instead of clearing the search.");
   }
@@ -178,7 +178,7 @@ export async function run(app) {
     throw new StepFailure("Workspace commands changed the mounted workspace behind Settings.");
   }
   const titles = await sectionTitles(window);
-  if (JSON.stringify(titles) !== JSON.stringify(["General", "Providers", "Models", "Agent", "Prompts", "Storage and diagnostics", "About"])) {
+  if (JSON.stringify(titles) !== JSON.stringify(["General", "Providers", "Models", "Agent", "Prompts", "Extensions", "Storage and diagnostics", "About"])) {
     throw new StepFailure(`The sections are ${JSON.stringify(titles)}.`);
   }
   await window.screenshot("01-settings");

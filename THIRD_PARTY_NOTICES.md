@@ -44,7 +44,10 @@ The application directly pins these crates in `Cargo.toml`:
 | `ring` | 0.17.14 | Apache-2.0 AND ISC | Crypto provider for rustls; SHA-256, HMAC-SHA-256 and system randomness for LAN pairing. |
 | `rcgen` | 0.14.10 | MIT OR Apache-2.0 | Generates the LAN device key and self-signed certificate; features `crypto`, `ring`, `zeroize`. Brings `yasna` 0.6.0 (MIT OR Apache-2.0). |
 | `zeroize` | 1.9.0 | Apache-2.0 OR MIT | Wipes device-key bytes and pairing secrets after use. |
+| `zip` | 9.0.1 | MIT | Reads extension packages (SPEC-022); default features off, `deflate-flate2-zlib-rs` only (no encryption, bzip2, zstd, lzma or time support). Brings `typed-path` 0.12.3 (MIT OR Apache-2.0) and, on macOS, `nix` 0.31.3 (MIT). |
+| `toml` | 1.1.6+spec-1.1.0 | MIT OR Apache-2.0 | Parses extension manifests (`plugin.toml`, SPEC-022); features `parse`, `serde` and `std`. Already locked with `toml_parser`, `toml_datetime`, `serde_spanned` and `winnow`. |
 
+The SPEC-022 rows (`zip`, `toml`) were added on 2026-10-25 and are not in the generated files yet either.
 The SPEC-009 rows above were added on 2026-10-08; `vendor/rust-license-inventory.tsv`,
 `vendor/RUST_NOTICES.txt` and the OSV audit are regenerated from `Cargo.lock` at the next
 release inventory and do not list them yet.

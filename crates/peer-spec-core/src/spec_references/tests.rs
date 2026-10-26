@@ -130,6 +130,7 @@ fn requirements_headings_and_files_resolve_to_their_current_text_and_anchor() {
         &files::open_root(&root, None).unwrap(),
         "spec",
         "requirements.md",
+        crate::DocumentKind::Markdown,
         &cancellation,
     )
     .unwrap();

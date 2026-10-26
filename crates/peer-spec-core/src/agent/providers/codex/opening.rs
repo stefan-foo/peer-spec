@@ -6,8 +6,9 @@
 //! default first, SPEC-021 REQ-137.2, so this holds without a cached discovery at admission), the
 //! prompt-protocol contract (cached), the enforcement probe of the session's containment policy
 //! with the shipped `peer-spec-probe` (cached, giving the enforcement matrix), the policy's
-//! overrides, the provider process with its `initialize` handshake, and the integration settings
-//! read on that process. Every phase observes one [`StopCheckpoint`].
+//! overrides with the extensions' MCP servers, the provider process with its `initialize`
+//! handshake, and the integration settings read on that process (which must report exactly those
+//! servers when the user's are off). Every phase observes one [`StopCheckpoint`].
 //!
 //! Callers keep their differences: a turn then resumes or starts a persistent thread under
 //! continuity (`thread::open_thread`); a refinement starts an ephemeral thread without continuity.
@@ -21,7 +22,8 @@ use super::{
 use crate::WorkbenchError;
 use crate::agent::policy::{ContainmentPolicy, IntegrationRecord, PropertyRecord};
 use crate::agent::{
-    AgentConfiguration, AgentModel, InputSupport, ModelRef, choice, images_unreadable, probe,
+    AgentConfiguration, AgentModel, InputSupport, ModelRef, choice, extensions::McpServer,
+    images_unreadable, probe,
     stop::StopCheckpoint,
 };
 use serde_json::Value;
@@ -59,6 +61,9 @@ pub(in crate::agent) struct SessionTarget<'a> {
     /// Who answers the session's approval requests: the person or Codex's reviewer for a turn,
     /// nobody (`never`) for a refinement.
     pub approvals: policy::Approvals,
+    /// The extensions' MCP servers of the session (SPEC-031 §5): a turn's and Compact now's;
+    /// none for a refinement.
+    pub mcp_servers: &'a [McpServer],
 }
 
 /// A provider process that passed every setup check, ready for `thread/start` or
@@ -128,7 +133,7 @@ pub(in crate::agent) fn open(
         stop,
     )?;
     stop.check()?;
-    let overrides = policy::run_overrides(
+    let mut overrides = policy::run_overrides(
         policy::base_overrides(target.approvals),
         target.capture,
         target.repository_root,
@@ -139,6 +144,11 @@ pub(in crate::agent) fn open(
         target.policy,
         target.network,
     )?;
+    policy::add_mcp_servers(
+        &mut overrides,
+        target.mcp_servers,
+        configuration.mcp_servers_enabled,
+    )?;
     let mut transport = Transport::spawn(
         executable,
         target.working_directory,
@@ -148,6 +158,11 @@ pub(in crate::agent) fn open(
         configuration.debug_diagnostics,
     )?;
     let settings = policy::verify_integrations(&mut transport, target.working_directory)?;
+    policy::verify_mcp_servers(
+        &settings.boundary["mcp_servers"],
+        target.mcp_servers,
+        configuration.mcp_servers_enabled,
+    )?;
     Ok(OpenedSession {
         configuration: configuration.clone(),
         transport,

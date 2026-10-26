@@ -47,16 +47,18 @@ export function SpecificationList({
           {specificationLines(specifications, now).map((line) => {
             const mark = marks.get(line.id);
             return (
-              <tr key={line.id}>
+              <tr
+                key={line.id}
+                onClick={() => {
+                  onOpen(line.id);
+                }}
+              >
                 <td>
                   <button
                     type="button"
                     className="home-table-open"
                     title={line.title}
                     data-unavailable={!line.available || undefined}
-                    onClick={() => {
-                      onOpen(line.id);
-                    }}
                   >
                     {line.title}
                   </button>

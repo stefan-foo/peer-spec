@@ -75,6 +75,7 @@ pub(in crate::agent) fn turn(
     let approvals = policy::Approvals::for_turn(settings.codex_approvals);
     // The turn's images are decided before its context is written, from the admitted message.
     let images_pending = capture.images_pending;
+    let mcp_servers = capture.place().mcp_servers()?;
     let opened = opening::open(
         state.provider_cache(),
         &SessionTarget {
@@ -94,6 +95,7 @@ pub(in crate::agent) fn turn(
             policy: &policy,
             network: web,
             approvals,
+            mcp_servers: &mcp_servers,
         },
         stop,
     )?;

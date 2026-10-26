@@ -1,4 +1,4 @@
-import type { AgentRunStatus, RunWorkStep, RunWorkStepKind } from "../../generated/bindings";
+import type { AgentRunStatus, RunCorrection, RunWorkStep, RunWorkStepKind } from "../../generated/bindings";
 import { pluralize } from "../../components/pluralize";
 import { plainReasoning } from "./plainReasoning";
 import { isActiveStatus, isDismissibleFailure, isProvisionalPlaceholder } from "./runPresentation";
@@ -13,6 +13,11 @@ export interface WorkLineModel {
   active: boolean;
   /** The provider is still starting the turn (`Preparing`): the line reads "Starting" instead of "Working". */
   starting: boolean;
+  /**
+   * An active automatic fix of a validator's problems, which the running line reads instead of
+   * "Cooking" ("Fixing problems (attempt 2 of 3)"); `null` for any other turn and once the fix settled.
+   */
+  fixing: RunCorrection | null;
   /**
    * The failed state: the run's error once its provider turn ended without a result for a reason other
    * than the person's own Stop or withdrawal (failed or interrupted, {@link isDismissibleFailure}),
@@ -125,6 +130,8 @@ function instant(value: string | null): number | null {
  *
  * `interimHtml` is the run's rendered preview (`AgentRun.provisional_html`), shown the same way.
  *
+ * `correction` is the run's automatic fix (`AgentRun.correction`), if it is one.
+ *
  * `error` is the run's error (`AgentRun.error`); a failed or interrupted run that ended with one is the
  * failed state. A stopped run is not a failure whatever its error: it is told by its status
  * (`stopped`).
@@ -137,6 +144,7 @@ export function workLineModel(
   interimText = "",
   error: string | null = null,
   interimHtml: string | null = null,
+  correction: RunCorrection | null = null,
 ): WorkLineModel {
   const active = status !== null && isActiveStatus(status);
   const failure = status !== null && isDismissibleFailure(status) ? error : null;
@@ -193,6 +201,7 @@ export function workLineModel(
   return {
     active,
     starting,
+    fixing: active ? correction : null,
     elapsed: duration,
     startedAt: start,
     failure,

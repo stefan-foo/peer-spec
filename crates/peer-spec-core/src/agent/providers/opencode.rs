@@ -140,7 +140,7 @@ pub(in crate::agent) fn discover(
         let models = match transport(parts) {
             Some(Transport::Acp) => {
                 let mut client = start(&executable, directory, cancellation)?;
-                let session = client.new_session(directory, cancellation)?;
+                let session = client.new_session(directory, &[], cancellation)?;
                 client.models(&session, preferred_efforts, cancellation)?
             }
             Some(Transport::Server) => {
@@ -186,7 +186,7 @@ fn start(
 ) -> Result<Client, WorkbenchError> {
     Client::start(
         ProviderKind::OpenCode,
-        invocation::command(executable, directory)?,
+        invocation::command(executable, directory, &[])?,
         directory,
         directory,
         cancellation,
@@ -277,7 +277,11 @@ pub(in crate::agent) fn turn(
     }
     let agent = acp_turn::Agent {
         kind: ProviderKind::OpenCode,
-        command: invocation::command(&executable, &capture.scratch)?,
+        command: invocation::command(
+            &executable,
+            &capture.scratch,
+            &capture.place().mcp_servers()?,
+        )?,
         models,
         mode: invocation::AGENT,
         web: settings.opencode_web,

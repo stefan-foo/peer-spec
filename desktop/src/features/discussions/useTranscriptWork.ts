@@ -152,6 +152,7 @@ export function useTranscriptWork(
               ownRun?.provisional_text,
               error,
               ownRun?.provisional_html,
+              ownRun?.correction,
             ),
           }
         : null;

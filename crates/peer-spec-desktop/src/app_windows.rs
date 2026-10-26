@@ -323,10 +323,16 @@ fn with_application_chrome<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
 }
 
 /// Allows packaged application pages and the configured development server. WebKit also reports
-/// subframe navigations here, so macOS must admit the exact packaged renderer document. The
-/// frame remains opaque (`sandbox="allow-scripts"`), with its own CSP and no Tauri IPC access.
+/// subframe navigations here, so macOS must admit the exact packaged renderer document and
+/// extension HTML documents. Each frame remains opaque (`sandbox="allow-scripts"`), with its
+/// own CSP and no Tauri IPC access.
 /// Tauri admits its isolation frame before calling this guard.
 fn is_allowed_navigation(url: &Url, development_server: Option<&Url>) -> bool {
+    #[cfg(target_os = "macos")]
+    if crate::content::is_plugin_viewer_navigation(url) {
+        return true;
+    }
+
     #[cfg(target_os = "macos")]
     if url.scheme() == crate::content::RENDERER_SCHEME
         && url.host_str() == Some("localhost")
@@ -484,6 +490,34 @@ mod tests {
             "peerspec-renderer://user@localhost/index.html",
             "peerspec-renderer://localhost/index.html?remote=true",
             "peerspec-asset://localhost/index.html",
+        ] {
+            assert!(!is_allowed_navigation(&url(refused), None), "{refused}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn webkit_can_navigate_to_extension_viewer_documents() {
+        for allowed in [
+            "peerspec-plugin://localhost/event-demo/viewer/viewer.html",
+            "peerspec-plugin://localhost/hello-viewer/viewer.html",
+            "peerspec-plugin://localhost/hello%2Dviewer/views/my%20viewer.HTML",
+        ] {
+            assert!(is_allowed_navigation(&url(allowed), None), "{allowed}");
+        }
+        for refused in [
+            "peerspec-plugin://example.com/event-demo/viewer/viewer.html",
+            "peerspec-plugin://localhost.example.com/event-demo/viewer/viewer.html",
+            "peerspec-plugin://localhost:1234/event-demo/viewer/viewer.html",
+            "peerspec-plugin://user@localhost/event-demo/viewer/viewer.html",
+            "peerspec-plugin://localhost/event-demo/viewer/viewer.html?remote=true",
+            "peerspec-plugin://localhost/event-demo/viewer/viewer.html#remote",
+            "peerspec-plugin://localhost/event-demo/viewer/demo-app.js",
+            "peerspec-plugin://localhost/viewer.html",
+            "peerspec-plugin://localhost/event-demo/",
+            "peerspec-plugin://localhost/event-demo//viewer.html",
+            "peerspec-plugin://localhost/event-demo/..%2Fother%2Fviewer.html",
+            "peerspec-plugin://localhost/event%2Fflow/viewer.html",
         ] {
             assert!(!is_allowed_navigation(&url(refused), None), "{refused}");
         }

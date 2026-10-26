@@ -1,6 +1,6 @@
-# End-to-end harness (Windows)
+# End-to-end tests
 
-Drives the real Peer Spec desktop window through the Chrome DevTools protocol (CDP): real mouse
+The Windows harness drives the real Peer Spec desktop window through the Chrome DevTools protocol (CDP): real mouse
 and keyboard input, script evaluation in the window and the reader frame, PNG screenshots and the
 console errors of every frame. Plain Node 24 ESM with the built-in `WebSocket` and `fetch`; no npm
 dependencies.
@@ -129,6 +129,7 @@ suspended; the failure message lists the ended PIDs. The app's own job (see
 | `codex-api-key-rejected` | Settings > Providers: a key the fake Codex refuses (its error quotes the key) keeps the sheet open with "The key was not saved" and Peer Spec's own message, the field empty, neither the key nor Codex's text in the page and Codex still Not signed in; Cancel and Escape close the sheet; light and dark screenshots (needs fake-codex) |
 | `claude-api-key` | Settings > Providers: Claude Code's Use API key… sheet shows `claude auth login --console` with Copy and no key field; the fake Claude Code then reporting an API key sign-in (a focus event) reads "Signed in · API key" with no sign-in command or button left; light and dark screenshots (needs fake-codex and fake-claude) |
 | `models-page` | SPEC-021 T8 (SCN-403): Settings > Models groups Codex and Claude Code with "n of m shown"; collapsing Claude Code keeps its models counted; Hide all and Show all per group; hiding all Codex models but one and then Claude Code leaves the last model's eye refused with the tooltip "Keep at least one model shown", as is Hide all on the group holding every shown model; the collapse survives a restart; light and dark screenshots (needs fake-codex and fake-claude) |
+| `extensions` | SPEC-022: Settings > Extensions is empty; Install from file… (the page answers the one `choose_plugin_package` request with the packaged `examples/plugins/hello-viewer`, since the native dialog cannot be driven) shows the not-verified confirmation and installs it; `sample.hello.json` opens in a sandboxed `iframe.plugin-viewer-frame` whose page drew its cards (read through CDP, opaque origin, told the dark appearance); turning the switch off shows the source text; Uninstall… confirms and the page is empty again; light and dark screenshots |
 | `one-session` | Queues Ask behind a running Edit, shows the One session destination and returns the answer to its asking discussion |
 | `failed-run` | A failed turn becomes the failed state of the transcript's work line (reason, Retry, Open settings, Dismiss); Dismiss clears the need-you state and the composer stays usable; screenshots at the default size and at 700 px |
 | `context-refusal` | A turn refused because the session's permission settings changed fails with Start new session (tooltip) in place of Retry; choosing it clears the failure and the discussion's next turn is answered by a new session; screenshots |
@@ -191,5 +192,7 @@ Modules: `cdp.mjs` (protocol connection), `window.mjs` (the window API: `evaluat
 fixture steps, including the To chip helpers `recipient` and `setRecipient`, and
 `scenarios/conversation-steps.mjs` the steps for talking to the scripted agent through the panel composer). A new scenario exports `name`, `description` and `run(app)`.
 
-Not covered: Linux (CEF too, untested) and macOS (system WebKit, no CDP), CI, the native folder
-dialog (paths are typed instead).
+Not covered by the CDP harness: Linux (CEF too, untested), macOS (system WebKit, no CDP), CI,
+and the native folder dialog (paths are typed instead). The macOS viewer integration test below
+uses system WebKit directly.
+

@@ -733,6 +733,21 @@ pub struct AgentRun {
     /// failure is recorded.
     #[serde(default)]
     pub context_refused: bool,
+    /// The automatic fix this run makes because validators found problems in the change of the
+    /// turn before it (SPEC-031 D44), frozen at admission; `None` for every other run and in
+    /// snapshots written before automatic fixes.
+    #[serde(default)]
+    pub correction: Option<RunCorrection>,
+}
+
+/// Which automatic fix a run makes ("Fixing problems (attempt 2 of 3)", SPEC-031 D44).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct RunCorrection {
+    /// 1 for the first fix after the person's own turn.
+    pub attempt: u32,
+    /// The most automatic fixes one message of the person gets.
+    pub limit: u32,
 }
 
 impl AgentRun {
