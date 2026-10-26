@@ -15,11 +15,14 @@
 //! were. A write that stopped part way, or was interrupted (startup marks its row `interrupted`),
 //! keeps the reservation and is offered as a source recovery blocker: Complete finishes it and
 //! appends the entry, Revert puts the original back and Abandon keeps every file; Revert and
-//! Abandon append nothing, and each deletes the row.
+//! Abandon append nothing, and each deletes the row. A write that stopped after its staging
+//! folder was removed (settled `Applied`) needs no decision: the file verifiably holds the change
+//! and the original is no longer kept, so its entry is appended without a blocker (at once, or at
+//! the next start when even that failed).
 //!
 //! The person is always this device's own person ([`crate::people::SELF_PERSON_ID`]); guests make
 //! no own changes. `ResultShown` (D51) is refused once results are shown in place on designs
-//! (SPEC-024 T5.1); no result view exists before that.
+//! (SPEC-024 T5.6); no result view exists before that.
 //!
 //! Dependency direction: uses `review` (file replacement, reservation and recovery publication),
 //! `local_history`, `journal`, `files` and the object store; used by `design` edits (T3.2),
@@ -290,9 +293,8 @@ fn admit(
     Ok(())
 }
 
-/// Settles a verified replacement: journals `Verified`, removes the staging folder, then in one
-/// transaction appends the entry, releases the reservation and deletes the row, and applies the
-/// store cap. Returns the entry id. Repeating it after a failure is safe.
+/// Settles a verified replacement: journals `Verified`, removes the staging folder, then records
+/// the settlement ([`record_applied`]). Returns the entry id. Repeating it after a failure is safe.
 fn settle_applied(
     core: &CoreState,
     root: &File,
@@ -302,15 +304,21 @@ fn settle_applied(
     let replacement = &operation.journal.replacement;
     replacement.record_verified(journal, &operation.id)?;
     replacement.remove_staging(journal, root, &operation.id, ReplacementOutcome::Applied)?;
-    let state = core.writer()?;
-    let store = &state.store;
-    let entry_id = {
+    record_applied(journal, operation)
+}
+
+/// Records a replacement settled `Applied`: in one transaction appends the entry, releases the
+/// reservation and deletes the row, then applies the store cap. Returns the entry id.
+fn record_applied(journal: Journal<'_>, operation: &OperationRow) -> Result<i64, WorkbenchError> {
+    let replacement = &operation.journal.replacement;
+    journal.with_store(|store| {
         let transaction = rusqlite::Transaction::new_unchecked(
             &store.connection,
             TransactionBehavior::Immediate,
         )?;
         let entry_id = local_history::append(
             &transaction,
+            &store.directory,
             &NewEntry {
                 specification_id: &operation.specification_id,
                 relative_path: replacement.relative_path(),
@@ -326,10 +334,50 @@ fn settle_applied(
         )?;
         release(&transaction, &operation.id)?;
         transaction.commit()?;
-        entry_id
-    };
-    limit_store(store);
-    Ok(entry_id)
+        limit_store(store);
+        Ok(entry_id)
+    })
+}
+
+/// How an installed change whose settling failed with `error` waits: Complete, Revert or Abandon
+/// while its staging folder holds the original; once the folder is gone (settled `Applied`) the
+/// original is no longer kept, so only Abandon is offered now and the next start records the
+/// change (`recover_one`). Returns the kind and the diagnostic's detail.
+fn unsettled(
+    journal: Journal<'_>,
+    root: &File,
+    operation: &OperationRow,
+    error: &WorkbenchError,
+) -> (SourceRecoveryKind, String) {
+    let relative_path = operation.journal.replacement.relative_path();
+    if is_settled(journal, root, operation) {
+        (
+            SourceRecoveryKind::Unobservable,
+            not_in_history(relative_path, error),
+        )
+    } else {
+        (
+            SourceRecoveryKind::PartiallyApplied,
+            format!("{relative_path} holds the change, but it could not be settled: {error}."),
+        )
+    }
+}
+
+/// Whether the replacement is classified [`ReplacementState::Settled`] now.
+fn is_settled(journal: Journal<'_>, root: &File, operation: &OperationRow) -> bool {
+    let observed = root.try_clone().map_err(WorkbenchError::from);
+    operation
+        .journal
+        .replacement
+        .classify(journal, observed, &operation.id)
+        == ReplacementState::Settled
+}
+
+/// The detail of a settled change whose entry could not be appended.
+fn not_in_history(relative_path: &str, error: &WorkbenchError) -> String {
+    format!(
+        "{relative_path} holds the change, but it could not be added to Version history: {error}. It is added when Peer Spec starts again."
+    )
 }
 
 /// Announces a settled own change: the document's new revision and the specification's
@@ -404,13 +452,18 @@ fn settle_failure(
         }
         ReplacementState::Installed => match settle_applied(core, root, operation) {
             Ok(entry_id) => return Ok(entry_id),
-            Err(settle) => block(
+            Err(settle) => {
+                let (kind, detail) = unsettled(journal, root, operation, &settle);
+                block(journal, operation, kind, format!("{cause}{detail}"))
+            }
+        },
+        ReplacementState::Settled => match record_applied(journal, operation) {
+            Ok(entry_id) => return Ok(entry_id),
+            Err(record) => block(
                 journal,
                 operation,
-                SourceRecoveryKind::PartiallyApplied,
-                format!(
-                    "{cause}{relative_path} holds the change, but it could not be settled: {settle}."
-                ),
+                SourceRecoveryKind::Unobservable,
+                format!("{cause}{}", not_in_history(&relative_path, &record)),
             ),
         },
         ReplacementState::MovedAside => block(
@@ -624,6 +677,17 @@ fn recover_one(
                 )?;
             }
         }
+        // Settled before the interruption: nothing is left to decide, only to record.
+        (ReplacementState::Settled, _) => {
+            if let Err(record) = record_applied(journal, &operation) {
+                block(
+                    journal,
+                    &mut operation,
+                    SourceRecoveryKind::Unobservable,
+                    format!("{cause}{}", not_in_history(&relative_path, &record)),
+                )?;
+            }
+        }
         (ReplacementState::Installed, _) => {
             block(
                 journal,
@@ -701,16 +765,18 @@ pub(crate) fn blockers(
             .map(|(_, _, diagnostic)| diagnostic.clone());
         let (kind, diagnostic) = match (session, state.as_str()) {
             (Some(diagnostic), _) => (SourceRecoveryKind::Unobservable, diagnostic),
-            (None, "interrupted") => {
-                let kind = serde_json::from_str::<OwnChangeJournal>(&journal)
-                    .ok()
-                    .and_then(|journal| journal.recovery)
-                    .unwrap_or(SourceRecoveryKind::Unobservable);
-                (
-                    kind,
+            (None, "interrupted") => match serde_json::from_str::<OwnChangeJournal>(&journal) {
+                Ok(journal) => (
+                    journal.recovery.unwrap_or(SourceRecoveryKind::Unobservable),
                     diagnostic.unwrap_or_else(|| "This change needs a decision.".into()),
-                )
-            }
+                ),
+                Err(error) => (
+                    SourceRecoveryKind::Unobservable,
+                    format!(
+                        "The own change record is unreadable: {error}. Abandon (keep files) releases the specification without changing any file."
+                    ),
+                ),
+            },
             (None, _) => continue,
         };
         blockers.push(OwnChangeBlocker {
@@ -833,13 +899,38 @@ pub(crate) fn resolve(
     let Err(error) = result else {
         return Ok(());
     };
-    // Still waiting: keep the blocker with the reason the action was refused.
-    let kind = operation
-        .journal
-        .recovery
-        .unwrap_or(SourceRecoveryKind::Unobservable);
-    let diagnostic = format!("{} was not completed: {error}.", action_name(action));
-    block(journal, &mut operation, kind, diagnostic)?;
+    // Still waiting: keep the blocker with the reason the action was refused. A Complete that
+    // removed the staging folder before failing leaves a change that can no longer be reverted.
+    let settled = core
+        .specification_root(&operation.specification_id)
+        .is_ok_and(|root| is_settled(journal, &root, &operation));
+    let (kind, diagnostic) = if settled {
+        (
+            SourceRecoveryKind::Unobservable,
+            not_in_history(operation.journal.replacement.relative_path(), &error),
+        )
+    } else {
+        (
+            operation
+                .journal
+                .recovery
+                .unwrap_or(SourceRecoveryKind::Unobservable),
+            format!("{} was not completed: {error}.", action_name(action)),
+        )
+    };
+    if let Err(record) = block(journal, &mut operation, kind, diagnostic.clone()) {
+        // The row stays `preparing` with the reservation held: list it for this session so
+        // Abandon releases it, as for a failed write.
+        let diagnostic = format!(
+            "{diagnostic} Its outcome could not be recorded ({record}); the specification stays reserved and is classified again on restart. Abandon (keep files) releases it now."
+        );
+        core.recovery().operation_unrecorded(
+            &operation.specification_id,
+            &operation.id,
+            &diagnostic,
+        );
+        return Err(error.with_diagnostic(&diagnostic));
+    }
     publish_recovery(core, &operation.specification_id)?;
     Err(error.with_diagnostic("The change still needs a decision."))
 }
@@ -885,46 +976,7 @@ impl Workbench {
     /// file is no longer at the entry's after revision; `InvalidInput` for an entry that is not
     /// the person's own change or restore, or is already undone; `NotForGuests`.
     pub fn undo_own_change(&self, entry_id: i64) -> Result<OwnChangeReceipt, WorkbenchError> {
-        let (entry, undone) = {
-            let reads = self.core.reads()?;
-            let entry = local_history::entry(&reads, entry_id)?.ok_or_else(|| {
-                refused(OwnChangeRefusal::NoLongerInHistory, &entry_id.to_string())
-            })?;
-            let undone = local_history::active_undo(&reads, entry_id)?;
-            (entry, undone)
-        };
-        if !matches!(entry.kind, HistoryKind::OwnChange | HistoryKind::Restore)
-            || entry.person_id.as_deref() != Some(SELF_PERSON_ID)
-        {
-            return Err(WorkbenchError::InvalidInput(
-                "Only your own changes can be undone.".into(),
-            ));
-        }
-        if undone.is_some() {
-            return Err(WorkbenchError::InvalidInput(
-                "This change is already undone.".into(),
-            ));
-        }
-        let (Some(before), Some(after)) = (&entry.before_digest, &entry.after_digest) else {
-            return Err(refused(
-                OwnChangeRefusal::NoLongerInHistory,
-                &entry.relative_path,
-            ));
-        };
-        let bytes = stored_version(&self.core, Some(before), &entry.relative_path)?;
-        write_own_change(
-            &self.core,
-            &entry.specification_id,
-            &entry.relative_path,
-            after,
-            &bytes,
-            OwnChangeRecord {
-                kind: OwnChangeKind::Undo,
-                summary: local_history::bounded_summary(&format!("Undo {}", entry.summary)),
-                undoes: Some(entry.id),
-            },
-        )
-        .map_err(changed_since)
+        self.invert_own_change(entry_id, Inversion::Undo)
     }
 
     /// Redoes the undone own change or restore `entry_id`: writes its after bytes again as an own
@@ -932,6 +984,16 @@ impl Workbench {
     ///
     /// Errors: as [`Self::undo_own_change`]; `InvalidInput` when the entry is not undone.
     pub fn redo_own_change(&self, entry_id: i64) -> Result<OwnChangeReceipt, WorkbenchError> {
+        self.invert_own_change(entry_id, Inversion::Redo)
+    }
+
+    /// Undo writes the entry's before bytes over its after revision and inverts the entry; Redo
+    /// writes its after bytes over its before revision and inverts the entry's active Undo.
+    fn invert_own_change(
+        &self,
+        entry_id: i64,
+        inversion: Inversion,
+    ) -> Result<OwnChangeReceipt, WorkbenchError> {
         let (entry, undo) = {
             let reads = self.core.reads()?;
             let entry = local_history::entry(&reads, entry_id)?.ok_or_else(|| {
@@ -940,10 +1002,27 @@ impl Workbench {
             let undo = local_history::active_undo(&reads, entry_id)?;
             (entry, undo)
         };
-        let Some(undo) = undo else {
-            return Err(WorkbenchError::InvalidInput(
-                "This change is not undone.".into(),
-            ));
+        let undoes = match (inversion, undo) {
+            (Inversion::Undo, _)
+                if !matches!(entry.kind, HistoryKind::OwnChange | HistoryKind::Restore)
+                    || entry.person_id.as_deref() != Some(SELF_PERSON_ID) =>
+            {
+                return Err(WorkbenchError::InvalidInput(
+                    "Only your own changes can be undone.".into(),
+                ));
+            }
+            (Inversion::Undo, None) => entry.id,
+            (Inversion::Undo, Some(_)) => {
+                return Err(WorkbenchError::InvalidInput(
+                    "This change is already undone.".into(),
+                ));
+            }
+            (Inversion::Redo, Some(undo)) => undo,
+            (Inversion::Redo, None) => {
+                return Err(WorkbenchError::InvalidInput(
+                    "This change is not undone.".into(),
+                ));
+            }
         };
         let (Some(before), Some(after)) = (&entry.before_digest, &entry.after_digest) else {
             return Err(refused(
@@ -951,17 +1030,25 @@ impl Workbench {
                 &entry.relative_path,
             ));
         };
-        let bytes = stored_version(&self.core, Some(after), &entry.relative_path)?;
+        let (kind, expected, written) = match inversion {
+            Inversion::Undo => (OwnChangeKind::Undo, after, before),
+            Inversion::Redo => (OwnChangeKind::Redo, before, after),
+        };
+        let bytes = stored_version(&self.core, Some(written), &entry.relative_path)?;
         write_own_change(
             &self.core,
             &entry.specification_id,
             &entry.relative_path,
-            before,
+            expected,
             &bytes,
             OwnChangeRecord {
-                kind: OwnChangeKind::Redo,
-                summary: local_history::bounded_summary(&format!("Redo {}", entry.summary)),
-                undoes: Some(undo),
+                kind,
+                summary: local_history::bounded_summary(&format!(
+                    "{} {}",
+                    inversion.verb(),
+                    entry.summary
+                )),
+                undoes: Some(undoes),
             },
         )
         .map_err(changed_since)
@@ -1018,6 +1105,22 @@ impl Workbench {
         };
         let bytes = stored_version(&self.core, digest, relative_path)?;
         Ok((entry, bytes))
+    }
+}
+
+/// Which way an own change entry is inverted.
+#[derive(Clone, Copy)]
+enum Inversion {
+    Undo,
+    Redo,
+}
+
+impl Inversion {
+    fn verb(self) -> &'static str {
+        match self {
+            Self::Undo => "Undo",
+            Self::Redo => "Redo",
+        }
     }
 }
 

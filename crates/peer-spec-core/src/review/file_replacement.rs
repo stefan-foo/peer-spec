@@ -43,8 +43,12 @@ pub(crate) struct FileReplacement {
 pub(crate) enum ReplacementState {
     /// The file was not changed (or was put back): it can be released without a decision.
     Unchanged,
-    /// The new bytes are installed and verify.
+    /// The new bytes are installed and verify; the staging folder still holds the original.
     Installed,
+    /// The new bytes are installed and verify, and the staging folder was removed after settling
+    /// `Applied`: only recording the settlement remains. The original is no longer kept, so the
+    /// change cannot be reverted.
+    Settled,
     /// Move-aside only: the original was moved into the staging folder and the new bytes were not
     /// installed, so the file's name holds nothing.
     MovedAside,
@@ -256,8 +260,8 @@ impl FileReplacement {
     }
 
     /// Without its staging folder, a replacement is classified only when the folder was removed
-    /// after settling (`SettleIntent`): by the file holding the after bytes it installed (applied)
-    /// or the before bytes (failed or reverted).
+    /// after settling (`SettleIntent`): by the file holding the after bytes it installed (applied,
+    /// `Settled`) or the before bytes (failed or reverted, `Unchanged`).
     fn observe_settled(
         &self,
         root: &File,
@@ -272,7 +276,7 @@ impl FileReplacement {
             Some(APPLIED) => {
                 let staged = source_changes::staged_identity(steps, &self.exchange)?;
                 source_changes::require_file(&parent, &name, &staged, &self.after_digest)?;
-                Ok(ReplacementState::Installed)
+                Ok(ReplacementState::Settled)
             }
             Some(FAILED | REVERTED) => {
                 source_changes::require_file(

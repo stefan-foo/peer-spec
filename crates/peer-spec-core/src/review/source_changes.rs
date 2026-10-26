@@ -1316,6 +1316,7 @@ fn finalize(
     // accepted peer publications and recovery's Complete) settles here (SPEC-024 §26).
     crate::local_history::record_agent_changes(
         &transaction,
+        &store.directory,
         &proposal.summary,
         &operation.application.entries,
     )?;

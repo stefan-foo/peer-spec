@@ -315,6 +315,52 @@ fn an_interrupted_write_is_recovered_and_only_complete_records_it() {
     }
 }
 
+/// A write interrupted after its staging folder was removed (settled `Applied`, before or after
+/// the `Settled` row) holds the change and keeps no original to revert to: restart records it
+/// without a blocker. Interrupted just before the folder is removed it still offers all three.
+#[test]
+fn a_write_interrupted_after_settling_is_recorded_at_restart() {
+    for phase in [Phase::BeforeRecord, Phase::AfterRecord] {
+        let fixture = Fixture::new();
+        let app = crash_and_restart(&fixture, StepKind::Settled, phase);
+        assert!(app.recovery_blockers().unwrap().is_empty(), "{phase:?}");
+        assert_eq!(readme(&fixture), EDITED_README);
+        let history = app
+            .version_history(&fixture.specification_id, "README.md")
+            .unwrap();
+        assert_eq!(history.entries.len(), 1, "{phase:?}");
+        assert_eq!(
+            history.entries[0].after_revision,
+            Some(digest(EDITED_README))
+        );
+        assert_eq!(
+            count(&fixture, "SELECT COUNT(*) FROM own_change_operations"),
+            0
+        );
+        assert_eq!(
+            count(&fixture, "SELECT COUNT(*) FROM source_reservations"),
+            0
+        );
+        assert_no_staging(&fixture);
+        edit(&app, &fixture, EDITED_README, ORIGINAL_README).unwrap();
+    }
+    let fixture = Fixture::new();
+    let app = crash_and_restart(&fixture, StepKind::SettleIntent, Phase::AfterRecord);
+    let (operation_id, actions) = own_change_blocker(&app);
+    assert_eq!(
+        actions,
+        [
+            RecoveryAction::Complete,
+            RecoveryAction::Revert,
+            RecoveryAction::Abandon
+        ]
+    );
+    app.resolve_source_operation(&operation_id, SourceRecoveryAction::Revert)
+        .unwrap();
+    assert_eq!(readme(&fixture), ORIGINAL_README);
+    assert_no_staging(&fixture);
+}
+
 /// The digests every journal step and the operation record of one own change name.
 fn named_objects(fixture: &Fixture, operation_id: &str) -> HashSet<String> {
     let database = fixture.database();
