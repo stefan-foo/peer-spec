@@ -102,7 +102,9 @@ A specification with no design shows no design control. The one way in is **Desi
 
 The new `.html` arrives as an added file of an ordinary proposal in the discussion's change card, and you accept or reject it like any other change. After Accept it opens as a design. From then on the **Documents** pop-up lists the specification's designs in their own **Designs** group; a specification without designs has no such group.
 
-Focused checks: `node scripts/e2e/run.mjs design-create`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests agent::capture`.
+Before you accept, the change card shows the new design rendered (see [Rendered review of design changes](agent-and-proposals.md#rendered-review-of-design-changes-desktop)); a change to an existing design shows it before and after, side by side.
+
+Focused checks: `node scripts/e2e/run.mjs design-create design-review`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests agent::capture`.
 
 ## Shared specifications
 

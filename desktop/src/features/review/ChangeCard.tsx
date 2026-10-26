@@ -1,7 +1,10 @@
 import { type ReactElement, useState } from "react";
 
-import { Button, Icon } from "../../components";
-import type { ProposalPresentation } from "../../generated/bindings";
+import { Button, Icon, SegmentedControl } from "../../components";
+import type { DesignReviewScreen, DesignReviewViews, ProposalPresentation } from "../../generated/bindings";
+import { RenderedReview, useReviewSize } from "../design/RenderedReview";
+import { SizeControl } from "../design/SizeControl";
+import { mayBeDesign, useDesignReviewScreens } from "../design/useDesignReviewScreens";
 import { type ChangeCardFile, type ChangeCardModel, changeCardLines, hasLines } from "./changeCardModel";
 import { DecisionButtons } from "./DecisionButtons";
 import { ProposalDiffBlock } from "./ProposalDiff";
@@ -28,6 +31,10 @@ export interface ChangeCardFold {
  * enabled only as the core's decisions say; the core revalidates every decision. Without the
  * core's `may_decide` (a Viewer or Commenter of a joined specification) an outstanding card has no
  * Accept or Reject. `fold` is set for an applied change, which folds to its header line.
+ *
+ * A design file's lines offer Rendered and Source (SPEC-024 REQ-186): Rendered, shown first, is the
+ * design before and after the change at thumbnail size with its changed elements outlined; Source is
+ * the file's lines as for any file. The large view is the full review's.
  */
 export function ChangeCard({
   model,
@@ -50,6 +57,10 @@ export function ChangeCard({
 }): ReactElement {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const { summary } = presentation.detail;
+  const designs = useDesignReviewScreens(
+    summary.proposal_id,
+    fold?.folded !== true && model.files.some((file) => mayBeDesign(file.path)),
+  );
   const [only] = model.files;
   const single = model.files.length === 1 ? (only ?? null) : null;
   const heading = <ChangeCardHeading model={model} kind={single?.label ?? null} />;
@@ -82,11 +93,11 @@ export function ChangeCard({
         </button>
       )}
       {single !== null ? (
-        hasLines(single) && <FileLines file={single} />
+        <CardFileLines file={single} presentation={presentation} designs={designs.views} />
       ) : (
         <ul className="change-card-files" aria-label="Changed files">
           {model.files.map((file) => {
-            const expandable = hasLines(file);
+            const expandable = hasLines(file) || screenOf(designs.views, file) !== null;
             const expanded = expandable && open.has(file.path);
             return (
               <li key={file.path} className="change-card-file">
@@ -114,7 +125,9 @@ export function ChangeCard({
                   )}
                   <Counts added={file.added} removed={file.removed} />
                 </button>
-                {expanded && <FileLines file={file} />}
+                {expanded && (
+                  <CardFileLines file={file} presentation={presentation} designs={designs.views} />
+                )}
               </li>
             );
           })}
@@ -150,6 +163,85 @@ function ChangeCardHeading({ model, kind }: { model: ChangeCardModel; kind: stri
       )}
       <Counts added={model.added} removed={model.removed} />
     </>
+  );
+}
+
+/** The design screen the core names for a card's file, or `null` (a rename's content is unchanged). */
+function screenOf(designs: DesignReviewViews | null, file: ChangeCardFile): DesignReviewScreen | null {
+  if (designs === null || typeof file.kind !== "string") return null;
+  return (
+    designs.screens.find((screen) => screen.relative_path === file.path && screen.kind === file.kind) ?? null
+  );
+}
+
+/** What a shown file holds: a design's Rendered and Source, or the file's lines. */
+function CardFileLines({
+  file,
+  presentation,
+  designs,
+}: {
+  file: ChangeCardFile;
+  presentation: ProposalPresentation;
+  designs: DesignReviewViews | null;
+}): ReactElement | null {
+  const screen = screenOf(designs, file);
+  if (screen === null || designs === null) return hasLines(file) ? <FileLines file={file} /> : null;
+  return (
+    <DesignFileLines
+      file={file}
+      screen={screen}
+      proposalId={presentation.detail.summary.proposal_id}
+      specificationId={designs.specification_id}
+    />
+  );
+}
+
+/** A design file in a card: Rendered (thumbnails before and after, at a size) or Source (its lines). */
+function DesignFileLines({
+  file,
+  screen,
+  proposalId,
+  specificationId,
+}: {
+  file: ChangeCardFile;
+  screen: DesignReviewScreen;
+  proposalId: string;
+  specificationId: string;
+}): ReactElement {
+  const [display, setDisplay] = useState<"rendered" | "source">("rendered");
+  const { size, setSize, declare } = useReviewSize(specificationId, screen.relative_path);
+  const source = hasLines(file);
+  const shown = source ? display : "rendered";
+  return (
+    <div className="change-card-design">
+      <div className="rendered-review-controls">
+        {source && (
+          <SegmentedControl
+            size="small"
+            label={`Display of ${file.path}`}
+            segments={[
+              { value: "rendered", label: "Rendered" },
+              { value: "source", label: "Source" },
+            ]}
+            value={shown}
+            onChange={setDisplay}
+          />
+        )}
+        {shown === "rendered" && <SizeControl size={size} scale={1} compact onChange={setSize} />}
+      </div>
+      {shown === "rendered" ? (
+        <RenderedReview
+          proposalId={proposalId}
+          specificationId={specificationId}
+          screen={screen}
+          size={size}
+          compact
+          onDeclaredWidth={declare}
+        />
+      ) : (
+        <FileLines file={file} />
+      )}
+    </div>
   );
 }
 

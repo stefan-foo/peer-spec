@@ -691,6 +691,26 @@ fn hover_clear_and_boxes_are_bounded() {
     }
 }
 
+/// A review side reports its scroll position as two bounded numbers (REQ-186.1).
+#[test]
+fn scroll_reports_a_bounded_position() {
+    assert_eq!(
+        parse_frame_message(&envelope("scroll", json!({ "x": 0, "y": 412.5 })), false),
+        FrameMessage::Scroll { x: 0.0, y: 412.5 }
+    );
+    for (payload, expected) in [
+        (json!({ "x": 0 }), "y is missing"),
+        (json!({ "x": 0, "y": "12" }), "y is not a finite number"),
+        (json!({ "x": 0, "y": 2_000_000 }), "y is 2000000, beyond 1000000"),
+        (json!({ "x": 0, "y": 1, "z": 2 }), "it has the unknown field \"z\""),
+    ] {
+        assert_eq!(
+            reason(parse_frame_message(&envelope("scroll", payload), false)),
+            expected
+        );
+    }
+}
+
 /// The host's own messages are listed for the probe and the interface; the frame cannot post
 /// them to the host.
 #[test]
@@ -705,6 +725,7 @@ fn host_messages_are_documented_and_never_accepted_from_the_frame() {
         "preview",
         "applyTweaks",
         "revertPreviews",
+        "scrollTo",
     ] {
         assert!(document["hostMessages"][name].is_object(), "{name}");
         assert_eq!(

@@ -25,7 +25,7 @@
 //! a start tag of the revision it serves and adds what the source says about the element.
 //!
 //! The host's own messages to the frame (`setTool`, `setPlaces`, `selectRelative`, `select`,
-//! `measure`, `preview`, `applyTweaks`, `revertPreviews`) are listed in the generated document
+//! `measure`, `preview`, `applyTweaks`, `revertPreviews`, `scrollTo`) are listed in the generated document
 //! too, so the probe and the interface share one list; the host builds them from its own state,
 //! the probe validates them against the document, and the core never parses them. Previews only
 //! change what the frame shows; a direct edit is written by the core (design §25).
@@ -452,6 +452,14 @@ const MESSAGES: &[Message] = &[
         purpose: "The boxes of the places the host set (setPlaces), by their offsets, after a resize, scroll or change of the document, or when measured. bounds is null when no element carries the offset; visible is false when it is not drawn (hidden or empty); styles are the element's computed styles now (null without an element), which the properties panel shows.",
         fields: &[Field::new("places", Kind::Records("placeBounds")).limited("maximumPlaces")],
     },
+    Message {
+        name: "scroll",
+        purpose: "The document's scroll position changed, in CSS pixels (review scroll sync, REQ-186.1). Reported only after the host's first scrollTo, at most once per animation frame, and not for the position a scrollTo itself set.",
+        fields: &[
+            Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
+        ],
+    },
 ];
 
 /// What the host posts into a design frame, in the same envelope. The probe acts only on
@@ -503,6 +511,14 @@ const HOST_MESSAGES: &[Message] = &[
         name: "revertPreviews",
         purpose: "Remove every previewed style and tweak, restoring the inline styles the design had.",
         fields: &[],
+    },
+    Message {
+        name: "scrollTo",
+        purpose: "Scroll the document to x, y in CSS pixels at once (the other side of a rendered review scrolled); from then on the probe reports scroll.",
+        fields: &[
+            Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
+        ],
     },
 ];
 
@@ -612,6 +628,9 @@ pub enum DesignMessage {
     Clear { shift: bool },
     /// The boxes of the places the host set, each offset a start tag of the revision.
     Boxes { places: Vec<PlaceBounds> },
+    /// The document scrolled to `x`, `y` (CSS pixels); a rendered review scrolls the other side
+    /// with it.
+    Scroll { x: f64, y: f64 },
     /// A well-formed message the host never acts on: a key that writes (D50).
     Dropped { name: String, reason: String },
     /// The envelope breaks the protocol; `name` is the message name when known.
@@ -853,6 +872,10 @@ pub(crate) enum FrameMessage {
         shift: bool,
     },
     Boxes(Vec<PlaceBounds>),
+    Scroll {
+        x: f64,
+        y: f64,
+    },
     /// A message the host refuses to act on, with its name and reason.
     Dropped {
         name: String,
@@ -1003,6 +1026,10 @@ pub(crate) fn parse_frame_message(envelope: &Value, tool_active: bool) -> FrameM
                 })
                 .collect(),
         ),
+        "scroll" => FrameMessage::Scroll {
+            x: number("x"),
+            y: number("y"),
+        },
         // Every message of `MESSAGES` is parsed above.
         _ => rejected(Some(name), "it is not defined in the design protocol"),
     }

@@ -1162,6 +1162,7 @@ impl Workbench {
                     Some(place) => not_a_place("boxes", place.offset),
                     None => DesignMessage::Boxes { places },
                 },
+                FrameMessage::Scroll { x, y } => DesignMessage::Scroll { x, y },
                 FrameMessage::Dropped { name, reason } => DesignMessage::Dropped { name, reason },
                 FrameMessage::Rejected { name, reason } => DesignMessage::Rejected { name, reason },
             }

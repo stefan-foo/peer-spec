@@ -14,9 +14,11 @@ export interface PlaceMark {
   at: MarkPosition;
   /**
    * `selection` is the open dialog's element or area, `kept` a place waiting in the tray, `discussion` a
-   * place of the open discussion, and `marker` where another discussion of the design begins.
+   * place of the open discussion, and `marker` where another discussion of the design begins. In a
+   * rendered review (REQ-186.2), `added` outlines a changed or added element after the change and
+   * `removed` a changed or removed one before it; neither has a badge.
    */
-  kind: "selection" | "kept" | "discussion" | "marker";
+  kind: "selection" | "kept" | "discussion" | "marker" | "added" | "removed";
   /** The number the badge shows; a marker has none. */
   number?: number;
   /** Names the badge for assistive technology. */
@@ -86,7 +88,7 @@ export function PlaceOverlay({
 }
 
 function Badge({ mark }: { mark: PlaceMark }) {
-  if (mark.kind === "selection" && mark.number === undefined) return null;
+  if ((mark.kind === "selection" || mark.kind === "added" || mark.kind === "removed") && mark.number === undefined) return null;
   const content = mark.number === undefined ? null : String(mark.number);
   if (mark.onOpen === undefined) {
     return (
