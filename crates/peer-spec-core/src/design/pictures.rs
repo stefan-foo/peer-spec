@@ -2,9 +2,12 @@
 //! render, shown for screens out of view or smaller than a readable size so a canvas never runs
 //! more live design frames than it may.
 //!
-//! A picture is keyed by what it shows ([`ScreenPictureKey`]: the design, its revision, the state
-//! fragment, the node's size and whether scripts ran), so a changed file, state or size never shows
-//! an old picture. The pictures live in `cache/design-pictures/` of the data directory, one file per
+//! A picture is keyed by what it shows ([`ScreenPictureKey`]: the design, its dependencies
+//! revision, the state fragment, the node's size and whether scripts ran), so a changed design,
+//! linked file (stylesheet, script, image, the design system's tokens or components), state or size
+//! never shows an old picture. The core computes the dependencies revision when it opens a canvas
+//! ([`super::canvas::dependencies_revision`]); what a stylesheet imports or a script fetches is not
+//! covered. The pictures live in `cache/design-pictures/` of the data directory, one file per
 //! key named by the key's `digest-v2`; they are a cache only: never evidence, never synced, never
 //! referenced by the store, and the oldest (by last use) are removed once the folder holds more than
 //! [`PICTURE_CACHE_LIMIT`] bytes. Writing a picture is the only write a canvas view makes (SCN-579).
@@ -32,16 +35,17 @@ const HEADER_BYTES: usize = 64 * 1024;
 /// The data directory's folder of the cache.
 const FOLDER: [&str; 2] = ["cache", "design-pictures"];
 
-/// What one canvas picture shows: the design `relative_path` of a specification at `revision`,
-/// in the state `state` (the node's subpath without `#`), at the node's size, with or without
-/// its scripts (an untrusted project renders without, D24).
+/// What one canvas picture shows: the design `relative_path` of a specification with the files it
+/// links at `dependencies_revision` (as the screen's `ScreenResolution` gives it), in the state
+/// `state` (the node's subpath without `#`), at the node's size, with or without its scripts (an
+/// untrusted project renders without, D24).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct ScreenPictureKey {
     pub specification_id: String,
     pub relative_path: String,
-    pub revision: String,
+    pub dependencies_revision: String,
     pub state: Option<String>,
     pub width: u32,
     pub height: u32,
@@ -50,7 +54,7 @@ pub struct ScreenPictureKey {
 
 impl ScreenPictureKey {
     /// The file name of this key's picture: its `digest-v2` in lowercase hexadecimal. Errors:
-    /// `InvalidInput` for an empty or over-long text field, a revision that is not a content
+    /// `InvalidInput` for an empty or over-long text field, a dependencies revision that is not a
     /// digest, or a size of 0 or above 20 000.
     fn name(&self) -> Result<String, WorkbenchError> {
         let texts = [
@@ -67,7 +71,7 @@ impl ScreenPictureKey {
                     .into(),
             ));
         }
-        if !is_name(&self.revision) {
+        if !is_name(&self.dependencies_revision) {
             return Err(WorkbenchError::InvalidInput(
                 "A canvas picture names a revision that is not a content digest.".into(),
             ));
@@ -82,7 +86,7 @@ impl ScreenPictureKey {
         Ok(DigestEncoder::new("canvas-picture")
             .text(&self.specification_id)
             .text(&self.relative_path)
-            .text(&self.revision)
+            .text(&self.dependencies_revision)
             .optional_text(self.state.as_deref())
             .number(u64::from(self.width))
             .number(u64::from(self.height))
@@ -168,7 +172,11 @@ impl PictureFolder {
             ));
         }
         fs::create_dir_all(&self.path).map_err(|error| io("create the folder of", &error))?;
-        let temporary = self.path.join(format!(".{name}.{}.tmp", std::process::id()));
+        // A unique name per store, so concurrent stores of one key never write the same file;
+        // the last rename wins with a whole picture either way.
+        let temporary = self
+            .path
+            .join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple()));
         let written = fs::write(&temporary, bytes)
             .and_then(|()| fs::rename(&temporary, self.path.join(name)));
         if let Err(error) = written {
