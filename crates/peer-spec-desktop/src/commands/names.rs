@@ -98,6 +98,7 @@ macro_rules! application_commands {
             design::open_canvas,
             canvas::canvas_pictures,
             canvas::picture_screen,
+            canvas::arrange_canvas,
             history::version_history,
             history::restore_version,
             history::clear_local_history,

@@ -538,6 +538,77 @@ export type ApprovalMode =
  */
 "full_access";
 
+/**
+ *  One arrangement edit of a canvas (design §22). Positions and sizes are CSS px; node and step
+ *  ids are the canvas's own.
+ */
+export type ArrangeEdit = 
+/**  Moves a node's top-left corner (a screen dragged by its label, a section by its title). */
+({ MoveNode: {
+	id: string,
+	x: number,
+	y: number,
+} }) & { AddScreen?: never; AddSection?: never; AddStep?: never; RelabelStep?: never; RemoveNode?: never; RemoveStep?: never; RenameSection?: never; ResizeNode?: never; SetStart?: never } | 
+/**  Resizes a node (a screen's bottom-right label handle, "Save size to canvas"). */
+({ ResizeNode: {
+	id: string,
+	width: number,
+	height: number,
+} }) & { AddScreen?: never; AddSection?: never; AddStep?: never; MoveNode?: never; RelabelStep?: never; RemoveNode?: never; RemoveStep?: never; RenameSection?: never; SetStart?: never } | 
+/**  A new section, written before every other node so it is drawn below them. */
+({ AddSection: {
+	label: string,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+} }) & { AddScreen?: never; AddStep?: never; MoveNode?: never; RelabelStep?: never; RemoveNode?: never; RemoveStep?: never; RenameSection?: never; ResizeNode?: never; SetStart?: never } | ({ RenameSection: {
+	id: string,
+	label: string,
+} }) & { AddScreen?: never; AddSection?: never; AddStep?: never; MoveNode?: never; RelabelStep?: never; RemoveNode?: never; RemoveStep?: never; ResizeNode?: never; SetStart?: never } | 
+/**
+ *  A new screen showing the HTML design `file` (relative to the specification folder) in
+ *  `state` (its fragment without `#`), appended after the other nodes.
+ */
+({ AddScreen: {
+	file: string,
+	state: string | null,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+} }) & { AddSection?: never; AddStep?: never; MoveNode?: never; RelabelStep?: never; RemoveNode?: never; RemoveStep?: never; RenameSection?: never; ResizeNode?: never; SetStart?: never } | 
+/**
+ *  Removes a node and the steps from or to it. Removing a section keeps the screens inside
+ *  it; removing the start screen clears the start.
+ */
+({ RemoveNode: {
+	id: string,
+} }) & { AddScreen?: never; AddSection?: never; AddStep?: never; MoveNode?: never; RelabelStep?: never; RemoveStep?: never; RenameSection?: never; ResizeNode?: never; SetStart?: never } | 
+/**
+ *  A new step from screen `from_node` to screen `to_node`, appended after the other steps.
+ *  With `start`, the step starts from that element of the source screen; its selector is
+ *  derived from the screen's source (design §22).
+ */
+({ AddStep: {
+	from_node: string,
+	to_node: string,
+	start: StepStart | null,
+	/**  An empty label is none. */
+	label: string | null,
+} }) & { AddScreen?: never; AddSection?: never; MoveNode?: never; RelabelStep?: never; RemoveNode?: never; RemoveStep?: never; RenameSection?: never; ResizeNode?: never; SetStart?: never } | 
+/**  A step's new label; `None` or an empty label removes it. */
+({ RelabelStep: {
+	id: string,
+	label: string | null,
+} }) & { AddScreen?: never; AddSection?: never; AddStep?: never; MoveNode?: never; RemoveNode?: never; RemoveStep?: never; RenameSection?: never; ResizeNode?: never; SetStart?: never } | ({ RemoveStep: {
+	id: string,
+} }) & { AddScreen?: never; AddSection?: never; AddStep?: never; MoveNode?: never; RelabelStep?: never; RemoveNode?: never; RenameSection?: never; ResizeNode?: never; SetStart?: never } | 
+/**  The screen Play starts from (`peerspec.start`). */
+({ SetStart: {
+	node: string,
+} }) & { AddScreen?: never; AddSection?: never; AddStep?: never; MoveNode?: never; RelabelStep?: never; RemoveNode?: never; RemoveStep?: never; RenameSection?: never; ResizeNode?: never };
+
 /**  The ask beside the discussion's turn in progress, for the composer's stop control. */
 export type AskInProgress = {
 	run_id: string,
@@ -5593,6 +5664,16 @@ export type StepBounds = {
 	 *  ("start element not found").
 	 */
 	bounds: DesignBounds | null,
+};
+
+/**
+ *  The element of a step's source screen the step starts from: the element as the screen's view
+ *  names it (its `data-ps-at` offset) in the screen's file at `revision`.
+ */
+export type StepStart = {
+	/**  The revision of the source screen's file the element was picked in. */
+	revision: string,
+	element: DesignEditElement,
 };
 
 /**

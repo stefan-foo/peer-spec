@@ -15,7 +15,7 @@
 use super::system::{CanvasComponents, CanvasDesignSystem};
 use crate::cancellation::Cancellation;
 use crate::spec_path::SpecPath;
-use crate::{DocumentKind, Workbench, WorkbenchError, files};
+use crate::{CoreState, DocumentKind, Workbench, WorkbenchError, files};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -28,7 +28,7 @@ pub(crate) const MAXIMUM_EDGES: usize = 400;
 /// Most bytes of the canvas map an agent receives (design §20).
 pub(crate) const MAXIMUM_MAP_BYTES: usize = 8 * 1024;
 /// Largest magnitude of a position or size; larger values are refused rather than drawn.
-const MAXIMUM_COORDINATE: f64 = 1_000_000_000.0;
+pub(crate) const MAXIMUM_COORDINATE: f64 = 1_000_000_000.0;
 
 /// A parsed canvas file. Owns no state beyond the file's value; writing it back with
 /// [`Canvas::write`] keeps every field it does not model.
@@ -263,13 +263,6 @@ impl Canvas {
 
     /// The file's text: pretty JSON with two-space indentation, keys sorted at every level (D57)
     /// and a final newline. Unknown fields are kept.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "arrangement edits write canvases from SPEC-024 T6.5"
-        )
-    )]
     pub(crate) fn write(&self) -> Result<String, serde_json::Error> {
         let value = sorted(serde_json::to_value(self)?);
         let mut text = serde_json::to_string_pretty(&value)?;
@@ -310,13 +303,6 @@ impl Canvas {
 
 /// `value` with the keys of every object in sorted order, whatever map order `serde_json` was
 /// built with (another crate of the application may enable its insertion order).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "arrangement edits write canvases from SPEC-024 T6.5"
-    )
-)]
 fn sorted(value: Value) -> Value {
     match value {
         Value::Object(map) => {
@@ -736,6 +722,52 @@ fn bounded_lines(lines: Vec<String>) -> String {
     text
 }
 
+/// A canvas file of a specification as read: its path, text and revision.
+pub(crate) struct ReadCanvas {
+    pub path: SpecPath,
+    pub text: String,
+    /// The digest of the bytes read; arrangement edits name it as their expected revision.
+    pub revision: String,
+}
+
+/// Reads the canvas `relative_path` of `specification_id`: a `.canvas` file of the
+/// specification's inventory, as UTF-8 text without null bytes. Returns the specification's root
+/// with it for reading its screens.
+///
+/// Errors: `InvalidInput` for a path that is not a `.canvas` file, `Unavailable` for one outside
+/// the specification's inventory, `Limit` above 2 MiB, `InvalidEncoding`, `Cancelled`, and the
+/// specification's errors.
+pub(crate) fn read_canvas(
+    core: &CoreState,
+    specification_id: &str,
+    relative_path: &str,
+    cancellation: &Cancellation,
+) -> Result<(std::fs::File, ReadCanvas), WorkbenchError> {
+    let path = SpecPath::parse(relative_path)?;
+    if !matches!(files::kind(path.as_str()), DocumentKind::Canvas) {
+        return Err(WorkbenchError::InvalidInput(
+            "Only a .canvas file opens as a canvas.".into(),
+        ));
+    }
+    let root = core.specification_root(specification_id)?;
+    if files::inventory_entry(&root, &path, cancellation)?.is_none() {
+        return Err(WorkbenchError::Unavailable(
+            "The canvas is outside this specification inventory.".into(),
+        ));
+    }
+    let bytes =
+        files::read_verified_with_cancellation(&root, &path, files::TEXT_LIMIT, cancellation)?;
+    let (text, revision) = canvas_text(bytes)?;
+    Ok((
+        root,
+        ReadCanvas {
+            path,
+            text,
+            revision,
+        },
+    ))
+}
+
 /// The text and revision of a canvas's bytes, which must be UTF-8 without null bytes.
 fn canvas_text(bytes: Vec<u8>) -> Result<(String, String), WorkbenchError> {
     if bytes.contains(&0) {
@@ -794,21 +826,14 @@ impl Workbench {
         relative_path: &str,
         cancellation: &Cancellation,
     ) -> Result<CanvasDocument, WorkbenchError> {
-        let path = SpecPath::parse(relative_path)?;
-        if !matches!(files::kind(path.as_str()), DocumentKind::Canvas) {
-            return Err(WorkbenchError::InvalidInput(
-                "Only a .canvas file opens as a canvas.".into(),
-            ));
-        }
-        let root = self.core.specification_root(specification_id)?;
-        if files::inventory_entry(&root, &path, cancellation)?.is_none() {
-            return Err(WorkbenchError::Unavailable(
-                "The canvas is outside this specification inventory.".into(),
-            ));
-        }
-        let bytes =
-            files::read_verified_with_cancellation(&root, &path, files::TEXT_LIMIT, cancellation)?;
-        let (text, revision) = canvas_text(bytes)?;
+        let (
+            root,
+            ReadCanvas {
+                path,
+                text,
+                revision,
+            },
+        ) = read_canvas(&self.core, specification_id, relative_path, cancellation)?;
         let (content, components) = match Canvas::parse(&text) {
             Ok(canvas) => {
                 let system = CanvasDesignSystem::open(&self.core, specification_id)?;
