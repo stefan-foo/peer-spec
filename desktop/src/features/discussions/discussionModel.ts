@@ -8,6 +8,7 @@ import type {
   DiscussionSummary,
   Message,
   PersonRef,
+  ShownDesignRequest,
   UnattachedReason,
 } from "../../generated/bindings";
 import type { IconName } from "../../components";
@@ -298,3 +299,19 @@ export function transcriptParticipants(messages: ReadonlyArray<{ person: PersonR
 
 /** The words of the lock on a discussion only you can see (SPEC-018 REQ-116.2), its tooltip and spoken name. */
 export const onlyYouCanSee = "Only you can see this discussion";
+
+/** What the first place of a design request is where it has no element, as its quote line words it. */
+export type DesignPlaceKind = "Area" | "Whole design";
+
+/** The quote line of a design discussion on an area or the whole design, as the selection dialog words it. */
+export function designPlaceQuote(kind: DesignPlaceKind, path: string): string {
+  return `${kind} · ${path.split("/").at(-1) ?? path}`;
+}
+
+/** The kind of a request's first place; `null` for an element (its start tag is the quote). */
+export function designPlaceKind(shown: ShownDesignRequest | null): DesignPlaceKind | null {
+  const target = shown?.places.find((place) => place.number === 1)?.target;
+  if (target === undefined) return null;
+  if (target === "Screen") return "Whole design";
+  return "Area" in target ? "Area" : null;
+}
