@@ -2,6 +2,7 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import type { ShownCanvasPicture } from "../../generated/bindings";
 import { canvasPictures, pictureScreen } from "../../ipc/canvas";
+import { describeFailure } from "../../ipc/host";
 import { withControlsHidden } from "../design/designPictures";
 import type { StageTransform } from "./canvasGeometry";
 import { type DesignScreen, pictureKey, pictureKeyText } from "./canvasModel";
@@ -11,6 +12,8 @@ import type { LiveFrames } from "./useScreenMessages";
 const idleMilliseconds = 600;
 /** Screens drawn smaller than this scale are not pictured: the picture would be blurry when shown larger. */
 const minimumPictureScale = 0.25;
+/** Most keys one read of the picture cache may name (the host refuses more). */
+const maximumKeysPerRead = 200;
 
 /** The shell's floating Discussions panel, which may lie over the canvas. */
 function overlayPanel(): DOMRect | null {
@@ -29,7 +32,13 @@ function overlaps(a: DOMRect, b: DOMRect): boolean {
  */
 function wholly(frame: DOMRect, stage: HTMLElement): boolean {
   const room = stage.getBoundingClientRect();
-  if (frame.left < room.left || frame.top < room.top || frame.right > room.right || frame.bottom > room.bottom) return false;
+  if (
+    frame.left < room.left ||
+    frame.top < room.top ||
+    frame.right > room.right ||
+    frame.bottom > room.bottom
+  )
+    return false;
   const panel = overlayPanel();
   if (panel !== null && overlaps(frame, panel)) return false;
   const inset = 2;
@@ -52,7 +61,9 @@ function wholly(frame: DOMRect, stage: HTMLElement): boolean {
  * of live screens that have rendered. A screen is pictured once the canvas has rested, when it lies
  * wholly in view with nothing over it and is drawn at a quarter of its size or more; the stage hides
  * its labels and steps meanwhile. One picture is taken at a time, and a screen whose picture could
- * not be taken is not tried again for that key. Only the picture cache is written.
+ * not be taken is not tried again for that key (a changed design or file it links is a new key,
+ * which is tried). Only the picture cache is written. Returns why the cache could not be read or a
+ * screen pictured, which the canvas shows; the screens keep their boxes meanwhile.
  */
 export function useCanvasPictures({
   screens,
@@ -75,7 +86,11 @@ export function useCanvasPictures({
   dragging: boolean;
 }) {
   const keys = useMemo(
-    () => screens.map((screen) => ({ screen, key: pictureKey(screen, scripts) })),
+    () =>
+      screens.flatMap((screen) => {
+        const key = pictureKey(screen, scripts);
+        return key === null ? [] : [{ screen, key }];
+      }),
     [screens, scripts],
   );
   const [pictures, setPictures] = useState<ReadonlyMap<string, ShownCanvasPicture>>(new Map());
@@ -85,24 +100,34 @@ export function useCanvasPictures({
   const capturing = useRef(false);
   // Grows after each attempt, so the next screen is pictured whether or not this one could be.
   const [round, setRound] = useState(0);
+  const [failure, setFailure] = useState<string | null>(null);
 
   useEffect(() => {
     if (!known || keys.length === 0) return;
     let active = true;
-    canvasPictures(keys.map(({ key }) => key)).then(
+    const batches: (typeof keys)[] = [];
+    for (let start = 0; start < keys.length; start += maximumKeysPerRead) {
+      batches.push(keys.slice(start, start + maximumKeysPerRead));
+    }
+    Promise.all(batches.map((batch) => canvasPictures(batch.map(({ key }) => key)))).then(
       (found) => {
         if (!active) return;
         setPictures(
           new Map(
-            found.flatMap((picture, index) => {
-              const entry = keys[index];
-              return picture === null || entry === undefined ? [] : [[pictureKeyText(entry.key), picture] as const];
-            }),
+            found.flatMap((pictures, batch) =>
+              pictures.flatMap((picture, index) => {
+                const entry = batches[batch]?.[index];
+                return picture === null || entry === undefined
+                  ? []
+                  : [[pictureKeyText(entry.key), picture] as const];
+              }),
+            ),
           ),
         );
       },
-      () => {
-        // Without the cache every screen shows its box until it runs live; nothing else depends on it.
+      (error: unknown) => {
+        // Every screen shows its box until it runs live.
+        if (active) setFailure(`The kept pictures could not be read: ${describeFailure(error)}`);
       },
     );
     return () => {
@@ -117,7 +142,8 @@ export function useCanvasPictures({
 
   useEffect(() => {
     const element = stage.current;
-    if (!known || settled === null || dragging || element === null || settled.scale < minimumPictureScale) return;
+    if (!known || settled === null || dragging || element === null || settled.scale < minimumPictureScale)
+      return;
     const timer = window.setTimeout(() => {
       if (capturing.current) return;
       const next = keys.find(({ screen, key }) => {
@@ -153,8 +179,9 @@ export function useCanvasPictures({
           (picture) => {
             if (picture !== null) setPictures((current) => new Map(current).set(text, picture));
           },
-          () => {
-            // A screen the window could not picture keeps its box; it is not tried again for this key.
+          (error: unknown) => {
+            // The screen keeps its box; it is not tried again for this key.
+            setFailure(`A screen could not be pictured: ${describeFailure(error)}`);
           },
         )
         .finally(() => {
@@ -168,9 +195,14 @@ export function useCanvasPictures({
   }, [known, settled, dragging, stage, frames, keys, pictures, rendered, round]);
 
   const pictureOf = useCallback(
-    (screen: DesignScreen): ShownCanvasPicture | null =>
-      pictures.get(pictureKeyText(pictureKey(screen, scripts))) ?? null,
+    (screen: DesignScreen): ShownCanvasPicture | null => {
+      const key = pictureKey(screen, scripts);
+      return key === null ? null : (pictures.get(pictureKeyText(key)) ?? null);
+    },
     [pictures, scripts],
   );
-  return { pictureOf, markRendered };
+  const dismissFailure = useCallback(() => {
+    setFailure(null);
+  }, []);
+  return { pictureOf, markRendered, failure, dismissFailure };
 }

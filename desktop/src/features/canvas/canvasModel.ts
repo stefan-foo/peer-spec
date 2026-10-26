@@ -33,6 +33,13 @@ export interface DesignScreen {
   state: string | null;
   revision: string;
   /**
+   * What tells the screen's pictures apart beyond its file: the core's `dependencies_revision`,
+   * which also covers the local files the design links (the design system's tokens and components
+   * among them). `null` where the core gives none (a frame of the Components section, a result's
+   * after side): such a screen is not pictured, so it never shows a picture of other files.
+   */
+  dependenciesRevision: string | null;
+  /**
    * The agent's proposal whose after side the screen shows (a canvas result with After chosen,
    * REQ-238.2); absent for the saved design.
    */
@@ -132,6 +139,7 @@ export function canvasModel(
           name: screen.name,
           state: screen.state,
           revision: resolution.Design.revision,
+          dependenciesRevision: resolution.Design.dependencies_revision,
         });
       } else if (typeof resolution === "object" && "DesignSystemGallery" in resolution) {
         // The design system's gallery runs live in its own specification (REQ-235).
@@ -144,6 +152,7 @@ export function canvasModel(
           name: screen.name,
           state: screen.state,
           revision: gallery.revision,
+          dependenciesRevision: gallery.dependencies_revision,
         });
       } else {
         const title =
@@ -203,12 +212,17 @@ export function stepSelectors(steps: CanvasStep[], id: string): { step: string; 
     .slice(0, limits.maximumSteps);
 }
 
-/** The picture cache's key of `screen` (design §20): its design, revision, state, size and whether scripts ran. */
-export function pictureKey(screen: DesignScreen, scripts: boolean): ScreenPictureKey {
+/**
+ * The picture cache's key of `screen` (design §20): its design, the revision of it and the files
+ * it links, state, size and whether scripts ran; `null` for a screen without a dependencies
+ * revision, which is not pictured.
+ */
+export function pictureKey(screen: DesignScreen, scripts: boolean): ScreenPictureKey | null {
+  if (screen.dependenciesRevision === null) return null;
   return {
     specification_id: screen.specificationId,
     relative_path: screen.file,
-    revision: screen.revision,
+    dependencies_revision: screen.dependenciesRevision,
     state: screen.state,
     width: Math.max(1, Math.round(screen.box.width)),
     height: Math.max(1, Math.round(screen.box.height)),
@@ -221,7 +235,7 @@ export function pictureKeyText(key: ScreenPictureKey): string {
   return JSON.stringify([
     key.specification_id,
     key.relative_path,
-    key.revision,
+    key.dependencies_revision,
     key.state,
     key.width,
     key.height,

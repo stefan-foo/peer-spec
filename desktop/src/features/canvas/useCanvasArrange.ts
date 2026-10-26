@@ -2,6 +2,7 @@ import {
   type PointerEvent,
   type RefObject,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -64,13 +65,14 @@ const nothingSelected: ArrangeSelection = { nodes: new Set(), step: null };
  * Follows one pointer from a press on a label or handle until it is released, on the window so
  * the drag survives leaving the element (the pointer is captured too, so a screen's frame under it
  * does not take it). `onMove` gets the travel in CSS pixels once it passed the drag threshold;
- * `onEnd` whether it became a drag (`false` for a click) and whether it was cancelled.
+ * `onEnd` whether it became a drag (`false` for a click) and whether it was cancelled. Returns
+ * a function that ends it now, as cancelled; ending it again does nothing.
  */
 function follow(
   event: PointerEvent,
   onMove: (dx: number, dy: number, at: globalThis.PointerEvent) => void,
   onEnd: (dragged: boolean, cancelled: boolean) => void,
-): void {
+): () => void {
   const pointer = event.pointerId;
   const startX = event.clientX;
   const startY = event.clientY;
@@ -85,16 +87,25 @@ function follow(
     dragged = true;
     onMove(dx, dy, at);
   };
-  const end = (at: globalThis.PointerEvent) => {
-    if (at.pointerId !== pointer) return;
+  let ended = false;
+  const finish = (cancelled: boolean) => {
+    if (ended) return;
+    ended = true;
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", end);
     window.removeEventListener("pointercancel", end);
-    onEnd(dragged, at.type === "pointercancel");
+    if (element.hasPointerCapture(pointer)) element.releasePointerCapture(pointer);
+    onEnd(dragged, cancelled);
+  };
+  const end = (at: globalThis.PointerEvent) => {
+    if (at.pointerId === pointer) finish(at.type === "pointercancel");
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", end);
   window.addEventListener("pointercancel", end);
+  return () => {
+    finish(true);
+  };
 }
 
 /**
@@ -147,6 +158,15 @@ export function useCanvasArrange({
   useLayoutEffect(() => {
     latest.current = { model, transform, revision, selection };
   });
+  // Ends the gesture in progress (a drag, or Link to screen following the pointer) as cancelled:
+  // before another starts, and when the canvas closes, so no listener stays on the window.
+  const endGesture = useRef<(() => void) | null>(null);
+  const cancelGesture = useCallback(() => {
+    const end = endGesture.current;
+    endGesture.current = null;
+    end?.();
+  }, []);
+  useEffect(() => cancelGesture, [cancelGesture]);
 
   // Until the canvas is read again, another gesture would expect the old revision. (The revision
   // itself cannot tell: Undo writes the bytes, and so the revision, of before.)
@@ -238,7 +258,8 @@ export function useCanvasArrange({
       if (busy || !nodes.has(id)) return;
       const ids = movedNodes(current, nodes);
       let last: ArrangeDraft | null = null;
-      follow(
+      cancelGesture();
+      endGesture.current = follow(
         event,
         (dx, dy) => {
           const scale = latest.current.transform.scale;
@@ -253,7 +274,7 @@ export function useCanvasArrange({
         },
       );
     },
-    [available, busy, stage, write],
+    [available, busy, stage, write, cancelGesture],
   );
 
   /** A press on the corner handle of the selected node: resizes it. */
@@ -265,7 +286,8 @@ export function useCanvasArrange({
       event.stopPropagation();
       event.preventDefault();
       let last: ArrangeDraft | null = null;
-      follow(
+      cancelGesture();
+      endGesture.current = follow(
         event,
         (dx, dy) => {
           const scale = latest.current.transform.scale;
@@ -280,7 +302,7 @@ export function useCanvasArrange({
         },
       );
     },
-    [available, busy, write],
+    [available, busy, write, cancelGesture],
   );
 
   /** A press on the round handle of the selected screen at stage point `origin`: drags a new step. */
@@ -294,7 +316,8 @@ export function useCanvasArrange({
       const rect = stage.current?.getBoundingClientRect();
       if (rect === undefined) return;
       let last: StepDrag | null = null;
-      follow(
+      cancelGesture();
+      endGesture.current = follow(
         event,
         (_dx, _dy, at) => {
           const point = canvasPoint(at.clientX, at.clientY);
@@ -324,7 +347,7 @@ export function useCanvasArrange({
         },
       );
     },
-    [available, busy, shownPick, stage, canvasPoint, write],
+    [available, busy, shownPick, stage, canvasPoint, write, cancelGesture],
   );
 
   /**
@@ -337,6 +360,7 @@ export function useCanvasArrange({
       const current = latest.current.model;
       const rect = stage.current?.getBoundingClientRect();
       if (!available || busy || current === null || rect === undefined) return;
+      cancelGesture();
       let last: StepDrag = { from, start: null, origin, pointer: origin, target: null };
       setStepDrag(last);
       const move = (at: globalThis.PointerEvent) => {
@@ -349,7 +373,10 @@ export function useCanvasArrange({
         };
         setStepDrag(last);
       };
+      let ended = false;
       const end = () => {
+        if (ended) return;
+        ended = true;
         window.removeEventListener("pointermove", move, true);
         window.removeEventListener("pointerdown", press, true);
         window.removeEventListener("keydown", key, true);
@@ -382,8 +409,9 @@ export function useCanvasArrange({
       window.addEventListener("pointermove", move, true);
       window.addEventListener("pointerdown", press, true);
       window.addEventListener("keydown", key, true);
+      endGesture.current = end;
     },
-    [available, busy, stage, canvasPoint, write],
+    [available, busy, stage, canvasPoint, write, cancelGesture],
   );
 
   /** A press on a step's line or label: selects the step. */

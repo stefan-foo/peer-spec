@@ -111,6 +111,8 @@ export function componentsSection(components: CanvasComponents, content: Box | n
           name: component.tag,
           state: component.gallery_fragment,
           revision: system.gallery_revision,
+          // The core gives the gallery's frames no dependencies revision: they are not pictured.
+          dependenciesRevision: null,
         });
       } else {
         result.standIns.push({ id, box, title: "Not in the gallery", file: galleryFile });
