@@ -19,6 +19,8 @@
 //!   (REQ-232.3).
 
 pub(crate) mod canvas;
+//! - [`system`]: the project's design system, its components and tokens, and their use on a
+//!   canvas (REQ-235).
 pub(crate) mod custom_properties;
 pub(crate) mod edit;
 pub(crate) mod guide;
@@ -35,3 +37,4 @@ pub(crate) mod review;
 )]
 pub(crate) mod source_map;
 pub(crate) mod views;
+pub(crate) mod system;

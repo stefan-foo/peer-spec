@@ -1,10 +1,12 @@
-//! Project registration and discovery: add, refresh, rename and remove (close) projects. The core
-//! owns discovery, lifecycle generations and the pending-work checks.
+//! Project registration and discovery: add, refresh, rename and remove (close) projects, and the
+//! project's settings (trust, design system). The core owns discovery, lifecycle generations and
+//! the pending-work checks.
 
 use std::path::PathBuf;
 
 use peer_spec_core::{
-    AddProjectResult, CatalogSnapshot, Lane, ProjectTrust, WorkbenchError, WorkbenchFailure,
+    AddProjectResult, CatalogSnapshot, DesignSystem, Lane, ProjectTrust, WorkbenchError,
+    WorkbenchFailure,
 };
 use tauri::State;
 
@@ -45,6 +47,36 @@ pub async fn set_project_trust(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.set_project_trust(&project_id, trust)
+    })
+    .await
+}
+
+/// "Use as design system" with a specification of the project that holds designs, or "Stop using
+/// as design system" with `null` (SPEC-024 D56, D67). The new setting arrives with the catalog
+/// (and a `CatalogChanged` notice); no file changes.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_design_system(
+    launched: State<'_, LaunchedWorkbench>,
+    project_id: String,
+    specification_id: Option<String>,
+) -> Result<CatalogSnapshot, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |cancellation| {
+        workbench.set_design_system(&project_id, specification_id.as_deref(), &cancellation)
+    })
+    .await
+}
+
+/// The project's design system (design §23): its specification, files' revisions, components
+/// with their gallery fragments and tokens, or `null` when the project has none. Reads files only.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn design_system(
+    launched: State<'_, LaunchedWorkbench>,
+    project_id: String,
+) -> Result<Option<DesignSystem>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |cancellation| {
+        workbench.design_system(&project_id, &cancellation)
     })
     .await
 }

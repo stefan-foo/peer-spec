@@ -21,6 +21,7 @@
 //! properties panel and Tweaks.
 
 use super::source_map::{ElementEnd, Namespace, SourceElement, SourceMap};
+use super::system::TOKENS_FILE as DESIGN_SYSTEM_TOKENS;
 use crate::spec_path::SpecPath;
 use crate::{Cancellation, CoreState, Workbench, WorkbenchError, files, local_history, storage};
 use serde::Serialize;
@@ -30,9 +31,6 @@ use std::path::Path;
 
 /// At most this many tokens are listed for a design (design §5).
 pub(crate) const MAXIMUM_CUSTOM_PROPERTIES: usize = 64;
-
-/// The file of the design system that holds its tokens (design §23).
-const DESIGN_SYSTEM_TOKENS: &str = "tokens.css";
 
 /// What a token's value is, which picks its editor and its group in the properties panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -243,6 +241,17 @@ impl DesignTokens {
     }
 }
 
+/// The tokens the stylesheet `text` declares, as the design system lists them (design §23),
+/// each with `source`; the same rules and cascade as a design's tokens.
+pub(crate) fn stylesheet_properties(text: &str, source: &TokenSource) -> Vec<CustomProperty> {
+    let sheet = Sheet {
+        source: source.clone(),
+        file: None,
+        declarations: root_declarations(text, 0..text.len()),
+    };
+    DesignTokens::cascade(vec![sheet], text).properties(text)
+}
+
 /// Whether a `link` element loads a stylesheet: its `rel` holds the `stylesheet` keyword and not
 /// `alternate`.
 fn links_stylesheet(map: &SourceMap<'_>, element: &SourceElement) -> bool {
@@ -395,7 +404,7 @@ fn below(path: &SpecPath, folder: &SpecPath) -> Option<SpecPath> {
 
 /// The path part of a relative `href` (no scheme, no leading `/`, no backslash), without its
 /// query and fragment.
-fn local_reference(href: &str) -> Option<&str> {
+pub(crate) fn local_reference(href: &str) -> Option<&str> {
     let href = href.trim_matches(|character: char| character.is_ascii_whitespace());
     let path = href.split(['?', '#']).next().unwrap_or_default();
     let scheme = path
@@ -857,9 +866,8 @@ impl Workbench {
     /// with its value, kind and where it is declared (a token declared outside the specification
     /// and the design system is read only). Reads files and writes nothing.
     ///
-    /// The project's design-system setting arrives with SPEC-024 T7.1 (design §23); until then
-    /// no specification is the design system, so a token in another specification is
-    /// [`TokenSource::Outside`].
+    /// A token of the project's design system's `tokens.css` is [`TokenSource::DesignSystem`]
+    /// (design §23); one in any other specification is [`TokenSource::Outside`].
     ///
     /// Errors: `Conflict` when the design is no longer at `expected_revision` (reload it); those
     /// of reading the design and its stylesheets.
@@ -878,12 +886,13 @@ impl Workbench {
         }
         let map = SourceMap::parse(&design.text)
             .map_err(|error| WorkbenchError::Limit(error.to_string()))?;
+        let design_system = super::system::chosen(&self.core, specification_id)?;
         let tokens = DesignTokens::read(
             &self.core,
             specification_id,
             &design.path,
             &map,
-            None,
+            design_system.as_deref(),
             &cancellation,
         )?;
         Ok(tokens.properties(&design.text))

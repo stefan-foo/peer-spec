@@ -219,6 +219,13 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::own_changes::upgrade_to_42,
         rebuilds_tables: true,
     },
+    // The project's design system (SPEC-024 D56, design §23): a nullable `design_system` column
+    // of `projects` naming the chosen specification; every project starts without one. A schema
+    // 42 build refuses the upgraded store.
+    Upgrade {
+        apply: upgrade_to_43,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
@@ -591,6 +598,16 @@ fn upgrade_to_12(connection: &Connection) -> Result<(), WorkbenchError> {
     crate::agent::upgrade_to_12(connection)
 }
 
+/// Schema 42 → 43 (SPEC-024 D56): the specification a project uses as its design system, a
+/// project setting beside its trust. No existing row changes; every project has none until the
+/// person chooses "Use as design system".
+fn upgrade_to_43(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "ALTER TABLE projects ADD COLUMN design_system TEXT REFERENCES specifications(id);",
+    )?;
+    Ok(())
+}
+
 /// Schema 12 → 13 (SPEC-008 D42): a discussion's follow-ups, their change versions and queue
 /// receipts, from the agent module. No existing row changes. Builds before schema 13 refuse an
 /// upgraded store as newer.
@@ -767,7 +784,7 @@ impl Store {
     pub fn retained_catalog(&self) -> Result<CatalogSnapshot, WorkbenchError> {
         let mut catalog = CatalogSnapshot::default();
         let mut query = self.connection.prepare(
-            "SELECT id,label,path,roots,catalog_generation,identity,trust FROM projects ORDER BY ordinal,id",
+            "SELECT id,label,path,roots,catalog_generation,identity,trust,design_system FROM projects ORDER BY ordinal,id",
         )?;
         let rows = query.query_map([], |r| {
             Ok((
@@ -778,10 +795,11 @@ impl Store {
                 catalog_generation(r, 4)?,
                 r.get::<_, String>(5)?,
                 project_trust(r, 6)?,
+                r.get::<_, Option<String>>(7)?,
             ))
         })?;
         for row in rows {
-            let (id, label, path, roots, catalog_generation, identity, trust) = row?;
+            let (id, label, path, roots, catalog_generation, identity, trust, design_system) = row?;
             let warnings = match files::identity::RecordedIdentity::require_stable(&identity) {
                 Ok(_) => Vec::new(),
                 Err(error) => vec![error.to_string()],
@@ -795,6 +813,7 @@ impl Store {
                 warnings,
                 catalog_generation,
                 trust,
+                design_system,
             });
         }
         let mut query = self.connection.prepare(
