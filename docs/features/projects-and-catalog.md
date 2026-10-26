@@ -64,6 +64,8 @@ Projects → … → Sort projects → Manual order enables drag-and-drop orderi
 
 The project tree shows currently available specifications. Missing roots and specs reconcile quietly after filesystem changes; retained records are available from Projects → … → Specification Archive. Returning folders reuse history only when their filesystem identity verifies. Recreated folders appear separately, preserving the old history in the archive. The archive retains existing discussions and captured history, not uncaptured source files; bulk archive deletion is not yet implemented.
 
+**Visible specifications…** lists one choice per project-relative path, using the current source's name when archived records share that path. Retained and saved paths without current source say **Source unavailable in this checkout**. Choosing them preserves visibility for when their files return, such as after switching to the branch that contains them; it does not restore source files or put unavailable specifications in the navigator. Focused regression: from `desktop/`, `npx vitest run src/features/projects/VisibleSpecificationsDialog.test.ts`.
+
 The core file-event source checks configured watch roots every second and re-arms a returning root even when no catalog update or watched ancestor announces it. A failed watch registration is reported once per outage and retried. Focused core check: `./scripts/test-core.sh -p peer-spec-core watch::` (on Windows, use the MSVC and reviewed SQLite core-test wrapper).
 
 ## Sort projects and specifications

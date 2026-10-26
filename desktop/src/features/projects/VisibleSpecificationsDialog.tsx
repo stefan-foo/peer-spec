@@ -19,6 +19,7 @@ interface VisibleSpecificationsDialogProps {
 interface Choice {
   path: string;
   title: string;
+  available: boolean;
 }
 
 type Draft =
@@ -53,14 +54,24 @@ export function VisibleSpecificationsDialog({
         }
         const discovered = presentation.projects.find((candidate) => candidate.id === project.id);
         const saved = selections.find((selection) => selection.project_id === project.id);
-        const choices: Choice[] = (discovered?.specifications ?? []).map((specification) => ({
-          path: specification.relative_path,
-          title: specification.title,
-        }));
+        // Recreated folders retain archived identities at the same path. Visibility belongs to
+        // the path, so show one choice and prefer the current source's title and availability.
+        const choicesByPath = new Map<string, Choice>();
+        for (const specification of discovered?.specifications ?? []) {
+          const prior = choicesByPath.get(specification.relative_path);
+          if (prior === undefined || (specification.available && !prior.available)) {
+            choicesByPath.set(specification.relative_path, {
+              path: specification.relative_path,
+              title: specification.title,
+              available: specification.available,
+            });
+          }
+        }
+        const choices = [...choicesByPath.values()];
         // Saved paths that nothing matches now stay listed and selected, so they are not dropped.
         for (const path of saved?.relative_paths ?? []) {
           if (!choices.some((choice) => choice.path === path)) {
-            choices.push({ path, title: path });
+            choices.push({ path, title: path, available: false });
           }
         }
         setDraft({
@@ -124,7 +135,7 @@ export function VisibleSpecificationsDialog({
           </span>
           <InfoButton
             title="About visible specifications"
-            details="Choose which specifications appear under this project in the navigator. Hidden specifications keep their source, drafts and history. Your choices use relative paths and stay saved when branches change. Use All specifications to include newly discovered ones too."
+            details="Choose which specifications appear under this project in the navigator. Hidden specifications keep their source, drafts and history. Your choices use relative paths and stay saved when branches change. Use All specifications to include newly discovered ones too. Entries marked Source unavailable in this checkout appear in the navigator only when their specification files return, for example after switching to a branch that contains them. Selecting an entry does not restore its files."
           />
         </div>
         {draft.kind === "loading" && <p className="dialog-note">Loading specifications…</p>}
@@ -169,6 +180,9 @@ export function VisibleSpecificationsDialog({
                         <span className="tree-secondary" title={choice.path}>
                           {choice.path}
                         </span>
+                      )}
+                      {!choice.available && (
+                        <span className="tree-secondary">Source unavailable in this checkout</span>
                       )}
                     </span>
                   </label>
