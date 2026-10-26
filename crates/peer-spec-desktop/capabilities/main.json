@@ -54,6 +54,8 @@
     "allow-refresh-project",
     "allow-rename-project",
     "allow-set-project-trust",
+    "allow-set-design-system",
+    "allow-design-system",
     "allow-reveal-project",
     "allow-remove-project",
     "allow-rename-specification",

@@ -641,6 +641,30 @@ export type CanvasContent = ({ Arranged: CanvasLayout }) & { Invalid?: never } |
 export type CanvasDocument = {
 	specification_id: string,
 	relative_path: string,
+/**
+ *  The design system as a canvas shows it (REQ-235.2), present when the open canvas's screens
+ *  link its tokens stylesheet or components script.
+ */
+export type CanvasComponents = 
+/**  The Components section: one frame per component of `design_system` and a Tokens frame. */
+({ Shown: {
+	design_system: DesignSystem,
+	/**  Per component, in the order of `design_system.components`. */
+	usage: ComponentUsage[],
+} }) & { Unavailable?: never } | 
+/**
+ *  The screens link a design system this device was not given: a guest's replica holds the
+ *  shared specification's folder only (design §13, "Design system not shared").
+ */
+"NotShared" | 
+/**
+ *  The screens link the design system but it cannot be read now (its specification is not
+ *  available, or a file of it could not be read).
+ */
+({ Unavailable: {
+	reason: string,
+} }) & { Shown?: never };
+
 	/**  The digest of the bytes read; arrangement edits name it as their expected revision. */
 	revision: string,
 	content: CanvasContent,
@@ -654,6 +678,12 @@ export type CanvasLayout = {
 	/**
 	 *  The start screen's node id (`peerspec.start`, else the first screen); `None` without
 	 *  screens.
+	/**
+	 *  The design system's Components section (REQ-235.2, design §23): `None` when no screen of
+	 *  this canvas links the design system's tokens stylesheet or components script, when the
+	 *  project has no design system, and for a canvas that does not parse.
+	 */
+	components: CanvasComponents | null,
 	 */
 	start: string | null,
 	/**
@@ -1192,6 +1222,16 @@ export type ComposerPreferences = {
 	model: InlineChatDefaults | null,
 	/**  None follows app settings; an explicit choice survives changes to those defaults. */
 	automatically_apply_edits?: boolean | null,
+/**  Which screens of the open specification's canvases use one component. */
+export type ComponentUsage = {
+	tag: string,
+	/**
+	 *  Each screen once, by its design file and state, however many canvases place it: "used on
+	 *  ‹n› screens" is their count.
+	 */
+	screens: UsedScreen[],
+};
+
 };
 
 /**
@@ -1696,6 +1736,17 @@ export type DesignComposerRequest = {
 
 /**  The unsent request on one design or canvas (REQ-178.3). */
 export type DesignDraft = {
+/**  One shared component: a custom element the components script registers. */
+export type DesignComponent = {
+	/**  The custom element's name, which is also its gallery fragment. */
+	tag: string,
+	/**
+	 *  The fragment (without `#`) of the gallery state showing the component; `None` when the
+	 *  gallery has no element with that `id`.
+	 */
+	gallery_fragment: string | null,
+};
+
 	id: string,
 	specification_id: string,
 	/**  The design or canvas, relative to the specification's folder. */
@@ -2178,6 +2229,26 @@ export type DesignViewSource =
 } }) & { HistoryVersion?: never; Live?: never; ProposalAfter?: never; ProposalBefore?: never } | 
 /**  A version kept in local history. */
 ({ HistoryVersion: {
+/**
+ *  The project's design system as read now: its specification, the revision of each of its
+ *  three files (`None` for one that is missing), its components and its tokens.
+ */
+export type DesignSystem = {
+	specification_id: string,
+	title: string,
+	tokens_revision: string | null,
+	components_revision: string | null,
+	/**
+	 *  Register a `Live` view of `gallery.html` in the design system's specification at this
+	 *  revision to show a component's gallery state.
+	 */
+	gallery_revision: string | null,
+	/**  In the order the components script registers them, at most 200. */
+	components: DesignComponent[],
+	/**  The custom properties of `tokens.css`, each from `TokenSource::DesignSystem`. */
+	tokens: CustomProperty[],
+};
+
 	entry_id: number,
 	side: HistorySide,
 } }) & { AgentCopy?: never; Live?: never; ProposalAfter?: never; ProposalBefore?: never };
@@ -4033,6 +4104,11 @@ export type ProposalDecisions = {
 	accept_all: DecisionAvailability,
 	/**  Accept one displayed block; the same rule as `accept_all`. */
 	accept_block: DecisionAvailability,
+	/**
+	 *  The specification of this project the person chose as its design system (SPEC-024 D56),
+	 *  whose `tokens.css`, `components.js` and `gallery.html` other specifications' screens link.
+	 */
+	design_system: string | null,
 	reject: DecisionAvailability,
 	/**  Recalculate the preview against the current files. */
 	refresh: DecisionAvailability,
@@ -4944,7 +5020,17 @@ export type ScreenResolution =
 /**  A design of the specification at `revision`, to register a live view with. */
 ({ Design: {
 	revision: string,
-} }) & { Unreadable?: never } | 
+} }) & { DesignSystemGallery?: never; Unreadable?: never } | 
+/**
+ *  The project's design system's gallery (REQ-235, design §20), named by a relative path
+ *  that leaves the specification: register its live view with this specification, path and
+ *  revision, which are the design system's.
+ */
+({ DesignSystemGallery: {
+	specification_id: string,
+	relative_path: string,
+	revision: string,
+} }) & { Design?: never; Unreadable?: never } | 
 /**  No file of the specification's inventory at that path: "File not found". */
 "NotFound" | 
 /**  A file of the specification that is not an HTML design: "Not a design". */
@@ -4952,7 +5038,7 @@ export type ScreenResolution =
 /**  A design that could not be read (too large, changed while read). */
 ({ Unreadable: {
 	reason: string,
-} }) & { Design?: never };
+} }) & { Design?: never; DesignSystemGallery?: never };
 
 /**
  *  Why the composer cannot send now. Interfaces map each reason to text and, where it applies, to
@@ -5879,3 +5965,10 @@ export type WorkspaceNote = { kind: "Accepted"; proposal_id: string; paths: stri
  *  the turn ran (REQ-102.6).
  */
 { kind: "MayContainRejected"; proposal_id: string };
+/**  A screen of a canvas: a design of the specification shown in a state. */
+export type UsedScreen = {
+	/**  Relative to the specification folder, as the specification's inventory names it. */
+	file: string,
+	state: string | null,
+};
+

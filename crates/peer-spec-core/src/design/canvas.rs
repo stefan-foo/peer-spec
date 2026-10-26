@@ -10,8 +10,9 @@
 //! [`Workbench::open_canvas`] reads a canvas of a specification and resolves its screens to the
 //! specification's designs; [`canvas_map`] is the text the agent receives about the canvas a
 //! request was sent from (REQ-231.5). Only `design/arrange.rs` writes canvases (SPEC-024 T6.5);
-//! agents change them as any text file. This module depends on `files` for verified reads and
-//! never writes.
+//! agents change them as any text file. This module depends on `files` for verified reads and on
+//! `system` for the design system's gallery and Components section, and never writes.
+use super::system::{CanvasComponents, CanvasDesignSystem};
 use crate::cancellation::Cancellation;
 use crate::spec_path::SpecPath;
 use crate::{DocumentKind, Workbench, WorkbenchError, files};
@@ -342,7 +343,7 @@ impl Node {
 
     /// A screen's state without its `#`; `None` without one or for a subpath that is not a
     /// fragment.
-    fn state(&self) -> Option<&str> {
+    pub(crate) fn state(&self) -> Option<&str> {
         self.subpath
             .as_deref()
             .and_then(|subpath| subpath.strip_prefix('#'))
@@ -369,6 +370,10 @@ pub struct CanvasDocument {
     /// The digest of the bytes read; arrangement edits name it as their expected revision.
     pub revision: String,
     pub content: CanvasContent,
+    /// The design system's Components section (REQ-235.2, design §23): `None` when no screen of
+    /// this canvas links the design system's tokens stylesheet or components script, when the
+    /// project has no design system, and for a canvas that does not parse.
+    pub components: Option<CanvasComponents>,
 }
 
 /// A canvas that parsed, or why it did not: the reader then opens Source with the problem and
@@ -442,6 +447,14 @@ pub enum CanvasNodeKind {
 pub enum ScreenResolution {
     /// A design of the specification at `revision`, to register a live view with.
     Design { revision: String },
+    /// The project's design system's gallery (REQ-235, design §20), named by a relative path
+    /// that leaves the specification: register its live view with this specification, path and
+    /// revision, which are the design system's.
+    DesignSystemGallery {
+        specification_id: String,
+        relative_path: String,
+        revision: String,
+    },
     /// No file of the specification's inventory at that path: "File not found".
     NotFound,
     /// A file of the specification that is not an HTML design: "Not a design".
@@ -766,7 +779,9 @@ fn resolve_screen(
 impl Workbench {
     /// Opens the canvas `relative_path` of a specification (design §20): its nodes and steps with
     /// each screen resolved to a design of the specification and its revision, and the start
-    /// screen. A canvas that does not parse, exceeds the limits (200 nodes, 400 edges) or repeats
+    /// screen; a screen naming the design system's gallery resolves to it, and the design
+    /// system's Components section comes with the canvas when its screens link the system
+    /// (design §23). A canvas that does not parse, exceeds the limits (200 nodes, 400 edges) or repeats
     /// an id opens as [`CanvasContent::Invalid`] with the problem and its position. Reads the
     /// canvas and its screens once each and writes nothing.
     ///
@@ -794,17 +809,27 @@ impl Workbench {
         let bytes =
             files::read_verified_with_cancellation(&root, &path, files::TEXT_LIMIT, cancellation)?;
         let (text, revision) = canvas_text(bytes)?;
-        let content = match Canvas::parse(&text) {
-            Ok(canvas) => CanvasContent::Arranged(
-                canvas.layout(|file| resolve_screen(&root, file, cancellation))?,
-            ),
-            Err(problem) => CanvasContent::Invalid(problem),
+        let (content, components) = match Canvas::parse(&text) {
+            Ok(canvas) => {
+                let system = CanvasDesignSystem::open(&self.core, specification_id)?;
+                let layout = canvas.layout(|file| {
+                    match system.gallery_screen(&self.core, specification_id, file, cancellation)? {
+                        Some(gallery) => Ok(gallery),
+                        None => resolve_screen(&root, file, cancellation),
+                    }
+                })?;
+                let components =
+                    system.components(&self.core, &root, &path, &canvas, cancellation)?;
+                (CanvasContent::Arranged(layout), components)
+            }
+            Err(problem) => (CanvasContent::Invalid(problem), None),
         };
         Ok(CanvasDocument {
             specification_id: specification_id.to_owned(),
             relative_path: path.as_str().to_owned(),
             revision,
             content,
+            components,
         })
     }
 }

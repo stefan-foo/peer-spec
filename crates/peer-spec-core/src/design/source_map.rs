@@ -325,6 +325,16 @@ impl<'a> SourceMap<'a> {
         })
     }
 
+    /// The tags of the custom elements the source uses: HTML elements whose name holds a hyphen,
+    /// sorted and once each (design §23: a screen uses a component when it writes its tag).
+    pub fn custom_element_tags(&self) -> std::collections::BTreeSet<&str> {
+        self.elements
+            .iter()
+            .filter(|element| element.namespace == Namespace::Html && element.tag.contains('-'))
+            .map(SourceElement::tag)
+            .collect()
+    }
+
     /// The lines `element`'s full range covers.
     pub fn lines(&self, element: &SourceElement) -> SourceLines {
         let range = element.full_range();

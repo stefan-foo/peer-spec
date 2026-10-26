@@ -3181,3 +3181,48 @@ fn schema_42_upgrade_keeps_reservations_and_adds_own_changes_and_local_history()
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 41).unwrap(), StoreGeneration::Newer);
 }
+
+/// Schema 43 adds the project's design-system setting: every project keeps its row and has no
+/// design system, the column names a specification, and a schema 42 build refuses the upgraded
+/// store.
+#[test]
+fn schema_43_upgrade_keeps_projects_without_a_design_system() {
+    let scratch = Scratch::new("design-system-upgrade");
+    populated_schema_31(&scratch);
+    let project_row = "SELECT json_array(id,identity,path,label,roots,ordinal,opened,
+        catalog_generation,trust) FROM projects ORDER BY id";
+    let before = {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..42 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        db.execute_batch("PRAGMA user_version=42; COMMIT; PRAGMA foreign_keys=ON;")
+            .unwrap();
+        db.query_row(project_row, [], |row| row.get::<_, String>(0))
+            .unwrap()
+    };
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(
+        db.query_row(project_row, [], |row| row.get::<_, String>(0))
+            .unwrap(),
+        before
+    );
+    assert_eq!(
+        db.query_row("SELECT design_system FROM projects", [], |row| row
+            .get::<_, Option<String>>(0))
+            .unwrap(),
+        None
+    );
+    db.execute("UPDATE projects SET design_system='s1'", [])
+        .unwrap();
+    assert!(
+        db.execute("UPDATE projects SET design_system='absent'", [])
+            .is_err(),
+        "the setting names a specification"
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 42).unwrap(), StoreGeneration::Newer);
+}

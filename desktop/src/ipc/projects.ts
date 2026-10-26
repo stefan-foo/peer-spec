@@ -3,6 +3,7 @@ import type {
   CatalogSnapshot,
   ChosenFolder,
   CreationPlan,
+  DesignSystem,
   ProjectSpecificationSelection,
   ProjectTrust,
   SpecificationRow,
@@ -22,6 +23,24 @@ export function addProject(
 /** `set_project_trust`: trusts a project or withdraws trust; the core enforces it. */
 export function setProjectTrust(projectId: string, trust: ProjectTrust): Promise<CatalogSnapshot> {
   return call("set_project_trust", { project_id: projectId, trust });
+}
+
+/**
+ * `set_design_system`: "Use as design system" with a specification of the project that holds
+ * designs, or "Stop using as design system" with `null` (SPEC-024 D56, D67). Returns the catalog
+ * with the project's new `design_system`; a specification without designs is refused.
+ */
+export function setDesignSystem(projectId: string, specificationId: string | null): Promise<CatalogSnapshot> {
+  return call("set_design_system", { project_id: projectId, specification_id: specificationId });
+}
+
+/**
+ * `design_system`: the project's design system (its specification, the revisions of `tokens.css`,
+ * `components.js` and `gallery.html`, its components with their gallery fragments and its tokens),
+ * or `null` when the project has none. Reads files only.
+ */
+export function designSystem(projectId: string): Promise<DesignSystem | null> {
+  return call("design_system", { project_id: projectId });
 }
 
 /** `reveal_project`: shows an opened project's folder in the file manager. */

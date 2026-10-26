@@ -120,6 +120,7 @@ fn types() -> Types {
         .register::<peer_spec_core::DesignReviewViews>()
         .register::<peer_spec_core::CanvasDocument>()
         .register::<peer_spec_core::ScreenPictureKey>()
+        .register::<peer_spec_core::DesignSystem>()
         .register::<crate::commands::canvas::ShownCanvasPicture>()
         .register::<peer_spec_core::design_protocol::DesignMessage>()
         .register::<peer_spec_core::DesignViewAccounting>()

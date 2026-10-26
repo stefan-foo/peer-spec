@@ -655,8 +655,9 @@ impl Workbench {
     /// history entry and the written file's new revision; the change notice names the written
     /// file, which for a Token edit may be a stylesheet.
     ///
-    /// The project's design-system setting arrives with SPEC-024 T7.1 (design §23); until then
-    /// a token declared in another specification is refused as `TokenOutside`.
+    /// A Token edit of the project's design system's `tokens.css` is an own change of the
+    /// design-system specification (design §23); a token declared in any other specification is
+    /// refused as `TokenOutside`.
     ///
     /// Errors: [`WorkbenchError::OwnChangeRefused`] with `DocumentChanged`, `StandIn`,
     /// `HoldsMoreThanText`, `TokenOutside`, `NotForGuests` or the other refusals of an own
@@ -668,13 +669,14 @@ impl Workbench {
         expected_revision: &str,
         edit: &DesignEdit,
     ) -> Result<OwnChangeReceipt, WorkbenchError> {
+        let design_system = super::system::chosen(&self.core, specification_id)?;
         apply_design_edit(
             &self.core,
             specification_id,
             relative_path,
             expected_revision,
             edit,
-            None,
+            design_system.as_deref(),
         )
     }
 }

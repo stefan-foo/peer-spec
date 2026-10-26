@@ -57,6 +57,8 @@ macro_rules! application_commands {
             projects::refresh_project,
             projects::rename_project,
             projects::set_project_trust,
+            projects::set_design_system,
+            projects::design_system,
             projects::reveal_project,
             projects::remove_project,
             projects::rename_specification,
