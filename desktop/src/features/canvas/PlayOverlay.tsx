@@ -275,8 +275,8 @@ function PlayScreen({
         onReport(reported);
       },
       // A design's script can post a step click; only the person's own click follows a step (D50).
-      stepClicked: (_id, step, acting) => {
-        if (acting) onFollow(step);
+      stepClicked: (_id, step, clicked) => {
+        if (clicked) onFollow(step);
       },
       missed: () => {
         setMiss((current) => (current ?? 0) + 1);

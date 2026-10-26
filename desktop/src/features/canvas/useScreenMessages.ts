@@ -8,7 +8,7 @@ import type {
   PlaceBounds,
 } from "../../generated/bindings";
 import { type FrameArrival, useCheckedFrameMessages } from "../design/useCheckedFrameMessages";
-import { personIsActingIn } from "../design/useDesignFrameMessages";
+import { personIsActingIn, personJustActed } from "../design/useDesignFrameMessages";
 
 /** The live screens of the canvas by node id: each one's frame and registered view. */
 export type LiveFrames = Map<string, { frame: HTMLIFrameElement; view: DesignView }>;
@@ -25,9 +25,9 @@ export interface ScreenMessageHandlers {
   ) => void;
   /**
    * Play: a click on the start element of `step` (`StepClicked`); the id is the frame's word.
-   * `acting`: the person was acting in the frame when the message arrived ({@link personIsActingIn}).
+   * `clicked`: the person had just clicked when the message arrived ({@link personJustActed}).
    */
-  stepClicked?: (id: string, step: string, acting: boolean) => void;
+  stepClicked?: (id: string, step: string, clicked: boolean) => void;
   /** Play: a click on nothing that starts a step (`Missed`). */
   missed?: (id: string) => void;
   /** The element under the pointer on a screen holding Select (`Hover`). */
@@ -42,8 +42,8 @@ export interface ScreenMessageHandlers {
   /** Where the places the canvas set on the screen are (`Boxes`). */
   boxes?: (id: string, view: DesignView, places: PlaceBounds[]) => void;
   /**
-   * A key the frame forwarded (Esc, F6, shortcuts; never a key that writes); `acting` as for
-   * `stepClicked`, captured when the message arrived.
+   * A key the frame forwarded (Esc, F6, shortcuts; never a key that writes); `acting`: the person
+   * was acting in the frame when the message arrived ({@link personIsActingIn}).
    */
   key?: (id: string, key: Extract<DesignMessage, { Key: unknown }>["Key"], acting: boolean) => void;
 }
@@ -53,6 +53,7 @@ interface ScreenArrival extends FrameArrival {
   id: string;
   view: DesignView;
   acting: boolean;
+  clicked: boolean;
 }
 
 /**
@@ -81,19 +82,20 @@ export function useScreenMessages(
             id,
             view: live.view,
             acting: personIsActingIn(live.frame),
+            clicked: personJustActed(),
           };
         }
       }
       return null;
     },
     isCurrent: ({ id, viewId }) => frames.current.get(id)?.view.view_id === viewId,
-    apply: ({ id, view, acting }, message) => {
+    apply: ({ id, view, acting, clicked }, message) => {
       if ("Ready" in message) {
         handlers.ready(id, view, message.Ready.fonts_ready);
       } else if ("StepBoxes" in message) {
         handlers.stepBoxes(id, view, message.StepBoxes);
       } else if ("StepClicked" in message) {
-        handlers.stepClicked?.(id, message.StepClicked.step, acting);
+        handlers.stepClicked?.(id, message.StepClicked.step, clicked);
       } else if ("Missed" in message) {
         handlers.missed?.(id);
       } else if ("Hover" in message) {
