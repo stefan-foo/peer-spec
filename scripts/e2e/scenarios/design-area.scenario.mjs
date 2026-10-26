@@ -104,7 +104,7 @@ export async function run(app) {
   check(JSON.stringify(dialog.starters) === JSON.stringify(AREA_STARTERS), `The starters are ${JSON.stringify(dialog.starters)}.`);
   await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
   const strip = await window.evaluate(`[...document.querySelectorAll("${DIALOG} .design-tool-strip button")].map((button) => button.textContent)`);
-  check(JSON.stringify(strip) === JSON.stringify(["Describe", "Variations", "Another place"]), `The strip offers ${JSON.stringify(strip)}.`);
+  check(JSON.stringify(strip) === JSON.stringify(["Describe", "Variations", "Another place", "More"]), `The strip offers ${JSON.stringify(strip)}.`);
   check(await window.evaluate(`document.querySelector("${DIALOG} .design-selection-parent") === null`), "An area offers Select parent.");
   const placeholder = await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}).placeholder`);
   check(placeholder === "Comment, or ask the agent about this area…", `The placeholder reads ${JSON.stringify(placeholder)}.`);
