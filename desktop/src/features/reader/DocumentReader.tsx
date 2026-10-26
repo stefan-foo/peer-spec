@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
+import { CanvasSourceNotice } from "../canvas/CanvasSourceNotice";
+import { CanvasSurface } from "../canvas/CanvasSurface";
 import { DesignSurface } from "../design/DesignSurface";
 import { useDesignMode } from "../design/DesignMode";
 import { useOpenDocument } from "../../app/OpenDocuments";
@@ -114,6 +116,7 @@ export function DocumentReader({
     setPointerMode,
     documentReveal,
     takeDocumentReveal,
+    setMode,
   } = controls;
   const design = useDesignMode();
   const {
@@ -127,6 +130,9 @@ export function DocumentReader({
     if (designFullScreen) setDesignFullScreen(false);
     else if (designMode) leaveDesignMode();
   }, [designFullScreen, designMode, setDesignFullScreen, leaveDesignMode]);
+  const showSource = useCallback(() => {
+    setMode("source");
+  }, [setMode]);
   // The outcome for `path`; one for another path is stale and not shown.
   const [opened, setOpened] = useState<{ path: string; result: Opened } | null>(null);
   const [linkFailure, setLinkFailure] = useState<string | null>(null);
@@ -866,14 +872,14 @@ export function DocumentReader({
   }
   const showsSurface = document.kind === "Markdown" || document.kind === "Image";
   const showsSource = mode === "source" && result?.kind === "text";
-  // A rendered design is searched by the browser, not by the find bar: only its source is.
+  // A rendered design or canvas is not searched by the find bar: only its source is.
   const canFind =
     document.kind === "Markdown" ||
     document.kind === "SourceText" ||
-    document.kind === "Canvas" ||
-    (document.kind === "Design" && mode === "source");
+    ((document.kind === "Design" || document.kind === "Canvas") && mode === "source");
   const findShown = find.open && canFind;
   const showsDesign = document.kind === "Design" && mode === "read" && result?.kind === "text";
+  const showsCanvas = document.kind === "Canvas" && mode === "read" && result?.kind === "text";
 
   return (
     <section
@@ -1020,6 +1026,9 @@ export function DocumentReader({
           {linkFailure}
         </InlineNotice>
       )}
+      {showsSource && document.kind === "Canvas" && (
+        <CanvasSourceNotice specificationId={specification.id} path={path} revision={result.snapshot.revision} />
+      )}
       <div className="reader-views">
         {result === null && <span className="reader-progress" aria-hidden="true" />}
         {result === null && <LoadingStatus>Loading document…</LoadingStatus>}
@@ -1051,6 +1060,14 @@ export function DocumentReader({
             title={document.title}
             onOpenDocument={onOpenDocument}
             onEscape={escapeFromDesignFrame}
+          />
+        )}
+        {showsCanvas && (
+          <CanvasSurface
+            specification={specification}
+            path={path}
+            revision={result.snapshot.revision}
+            onShowSource={showSource}
           />
         )}
         {showsSource && (

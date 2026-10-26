@@ -88,10 +88,13 @@ export function DocumentBar({ selected, onSelect, commentControl }: DocumentBarP
             disabled={!reader.canSwitchMode}
             onChange={reader.setMode}
           />
-          {/* The magnification as a quiet value (prototype `.zoom`); Ctrl+ and Ctrl− and the View menu change it. */}
-          <span className="document-bar-zoom" title="Zoom">
-            {zoomLabel(reader.zoom)}
-          </span>
+          {/* The magnification as a quiet value (prototype `.zoom`); Ctrl+ and Ctrl− and the View menu change it.
+              A canvas shows its own zoom in its bar. */}
+          {!reader.zoomOverridden && (
+            <span className="document-bar-zoom" title="Zoom">
+              {zoomLabel(reader.zoom)}
+            </span>
+          )}
           <ViewMenu selected={selected} />
         </div>
       )}

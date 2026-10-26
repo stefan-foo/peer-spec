@@ -15,12 +15,15 @@
 //! - [`look_again`]: the look-again pass after an agent changed a requested design (REQ-185).
 //! - [`canvas`]: `.canvas` files arranging designs as screens, and their map for agents
 //!   (REQ-231).
+//! - [`pictures`]: the cache of canvas screens' pictures, shown for screens that are not live
+//!   (REQ-232.3).
 
 pub(crate) mod canvas;
 pub(crate) mod custom_properties;
 pub(crate) mod edit;
 pub(crate) mod guide;
 pub(crate) mod look_again;
+pub(crate) mod pictures;
 pub(crate) mod request_context;
 pub(crate) mod requests;
 pub(crate) mod review;

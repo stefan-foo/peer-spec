@@ -1193,6 +1193,7 @@ impl Workbench {
                     None => DesignMessage::Boxes { places },
                 },
                 FrameMessage::Scroll { x, y } => DesignMessage::Scroll { x, y },
+                FrameMessage::StepBoxes(steps) => DesignMessage::StepBoxes { steps },
                 FrameMessage::Dropped { name, reason } => DesignMessage::Dropped { name, reason },
                 FrameMessage::Rejected { name, reason } => DesignMessage::Rejected { name, reason },
             }

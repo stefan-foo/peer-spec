@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=393" />
+    <title>Payment</title>
+    <link rel="stylesheet" href="screen.css" />
+  </head>
+  <body>
+    <h1 id="title">Payment</h1>
+    <p>Pay 18.40 € with your saved card.</p>
+    <input class="field" placeholder="Card number" />
+    <div class="spacer"></div>
+    <button id="pay" class="primary" type="button">Pay 18.40 €</button>
+    <div id="error-sheet" class="sheet" role="alert">
+      <h2>Payment failed</h2>
+      <p>Your card was declined. Try another card or contact your bank.</p>
+    </div>
+    <script>
+      // The canvas shows this screen in its failed state through the URL's fragment.
+      const showState = () => document.body.classList.toggle("failed", location.hash === "#payment-failed");
+      showState();
+      addEventListener("hashchange", showState);
+    </script>
+  </body>
+</html>

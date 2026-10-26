@@ -37,7 +37,9 @@ use tauri::{Manager as _, Runtime, UriSchemeContext, UriSchemeResponder, Url};
 
 use crate::app_windows::is_application_window;
 use crate::state::LaunchedWorkbench;
-use asset_url::{AssetRequest, AssetRoute, AttachmentRequest};
+use asset_url::{
+    AssetRequest, AssetRoute, AttachmentRequest, CANVAS_PICTURE_ROUTE, CanvasPictureRequest,
+};
 pub(crate) use design::{DESIGN_SCHEME, serve_design};
 
 /// Scheme of the renderer protocol.
@@ -247,8 +249,8 @@ fn renderer_file(path: &str) -> Response<Cow<'static, [u8]>> {
     }
 }
 
-/// The asset protocol: GET of a specification image by the [`asset_url`] grammar, or of a message
-/// attachment by digest. The core reads and verifies the file on the interactive lane; an image
+/// The asset protocol: GET of a specification image by the [`asset_url`] grammar, of a message
+/// attachment by digest, or of a kept canvas picture by name. The core reads and verifies the file on the interactive lane; an image
 /// whose content no longer has the requested revision is refused, never served in its place, and
 /// an attachment is served only while a message or draft of this store references its digest.
 pub(crate) fn serve_asset<R: Runtime>(
@@ -293,6 +295,9 @@ pub(crate) fn serve_asset<R: Runtime>(
             AssetRoute::Attachment(AttachmentRequest { digest }) => {
                 attachment_response(read_attachment(workbench, digest).await)
             }
+            AssetRoute::CanvasPicture(CanvasPictureRequest { name }) => {
+                canvas_picture(workbench, name).await
+            }
         });
     });
 }
@@ -321,6 +326,33 @@ async fn specification_image(
             StatusCode::CONFLICT,
             "The image changed after this document was rendered.",
         ),
+        Err(error) => refusal(
+            StatusCode::NOT_FOUND,
+            &WorkbenchFailure::from(&error).message,
+        ),
+    }
+}
+
+/// The URL of the kept canvas picture `name` on the asset origin (SPEC-024 design §20).
+pub(crate) fn canvas_picture_url(name: &str) -> String {
+    format!("{}/{CANVAS_PICTURE_ROUTE}/{name}", origins::ASSET)
+}
+
+/// A kept canvas picture, read from the core's cache folder. Its media type comes from its bytes;
+/// a picture evicted since the interface learnt its name is not found (the screen then shows its
+/// name and size until it is captured again).
+async fn canvas_picture(workbench: Arc<Workbench>, name: String) -> Response<Cow<'static, [u8]>> {
+    let read = execution::submit(Lane::Interactive, Cancellation::new(), move |_| {
+        workbench.canvas_picture_bytes(&name)
+    })
+    .await;
+    match read {
+        Ok(bytes) => match peer_spec_core::attachments::image_header(&bytes) {
+            Some((media_type @ ("image/png" | "image/jpeg"), _, _)) => {
+                response(StatusCode::OK, media_type, Cow::Owned(bytes))
+            }
+            _ => refusal(StatusCode::NOT_FOUND, "The canvas picture is not an image."),
+        },
         Err(error) => refusal(
             StatusCode::NOT_FOUND,
             &WorkbenchFailure::from(&error).message,

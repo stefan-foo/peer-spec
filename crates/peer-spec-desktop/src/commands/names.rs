@@ -94,6 +94,8 @@ macro_rules! application_commands {
             design::design_custom_properties,
             design::design_review_views,
             design::open_canvas,
+            canvas::canvas_pictures,
+            canvas::picture_screen,
             history::version_history,
             history::restore_version,
             history::clear_local_history,

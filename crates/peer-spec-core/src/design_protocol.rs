@@ -24,8 +24,12 @@
 //! served copy put in `data-ps-at`. This module bounds them; the view checks that every offset is
 //! a start tag of the revision it serves and adds what the source says about the element.
 //!
+//! Steps (REQ-232.1): a canvas screen's frame gets the CSS selectors of the steps that start from
+//! it (`setSteps`) and reports where each matching element is (`stepBoxes`); the interface draws
+//! the step from that box, or from the node's side when the selector matches nothing.
+//!
 //! The host's own messages to the frame (`setTool`, `setPlaces`, `selectRelative`, `select`,
-//! `measure`, `preview`, `applyTweaks`, `revertPreviews`, `scrollTo`) are listed in the generated document
+//! `measure`, `preview`, `applyTweaks`, `revertPreviews`, `scrollTo`, `setSteps`) are listed in the generated document
 //! too, so the probe and the interface share one list; the host builds them from its own state,
 //! the probe validates them against the document, and the core never parses them. Previews only
 //! change what the frame shows; a direct edit is written by the core (design §25).
@@ -81,6 +85,10 @@ const MAXIMUM_STYLE_VALUE_BYTES: u64 = 200;
 const MAXIMUM_CONTENT_CHARACTERS: u64 = 10_000;
 /// Longest custom property name a tweak previews, with its `--`, in UTF-8 bytes.
 const MAXIMUM_TOKEN_NAME_BYTES: u64 = 128;
+/// Most steps one `setSteps` names and one `stepBoxes` reports (design §6).
+const MAXIMUM_STEPS: u64 = 64;
+/// Longest CSS selector of a step's start element, in UTF-8 bytes (design §6).
+const MAXIMUM_SELECTOR_BYTES: u64 = 512;
 /// Most tokens one `applyTweaks` previews: as many as Tweaks lists (design §5).
 const MAXIMUM_TWEAKS: u64 = crate::design::custom_properties::MAXIMUM_CUSTOM_PROPERTIES as u64;
 /// The CSS properties a `preview` may set: those of the properties panel (D45, D58).
@@ -115,6 +123,8 @@ const LIMITS: &[(&str, u64)] = &[
     ("maximumPathSteps", MAXIMUM_PATH_STEPS),
     ("maximumPlaces", MAXIMUM_PLACES),
     ("maximumRoleBytes", MAXIMUM_ROLE_BYTES),
+    ("maximumSelectorBytes", MAXIMUM_SELECTOR_BYTES),
+    ("maximumSteps", MAXIMUM_STEPS),
     ("maximumStyleValueBytes", MAXIMUM_STYLE_VALUE_BYTES),
     ("maximumTagBytes", MAXIMUM_TAG_BYTES),
     ("maximumTokenNameBytes", MAXIMUM_TOKEN_NAME_BYTES),
@@ -351,6 +361,20 @@ const RECORDS: &[Record] = &[
         ],
     },
     Record {
+        name: "stepBounds",
+        fields: &[
+            Field::new("step", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("bounds", Kind::Record("bounds")).nullable(),
+        ],
+    },
+    Record {
+        name: "stepSelector",
+        fields: &[
+            Field::new("step", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("selector", Kind::String).limited("maximumSelectorBytes"),
+        ],
+    },
+    Record {
         name: "stylePreview",
         fields: &[
             Field::offset("offset"),
@@ -460,6 +484,11 @@ const MESSAGES: &[Message] = &[
             Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
         ],
     },
+    Message {
+        name: "stepBoxes",
+        purpose: "The boxes of the elements the steps the host set (setSteps) start from, by step, after the steps were set, a resize, scroll or change of the document, or when measured. bounds is null when the selector matches no element (or is not a valid selector); the host then draws the step from the screen's side, marked start element not found.",
+        fields: &[Field::new("steps", Kind::Records("stepBounds")).limited("maximumSteps")],
+    },
 ];
 
 /// What the host posts into a design frame, in the same envelope. The probe acts only on
@@ -519,6 +548,11 @@ const HOST_MESSAGES: &[Message] = &[
             Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
             Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
         ],
+    },
+    Message {
+        name: "setSteps",
+        purpose: "The steps of a canvas that start from this screen, each with the CSS selector of its start element (peerspec.from); the probe answers with stepBoxes and reports them again when the layout changes. An empty list stops the reports.",
+        fields: &[Field::new("steps", Kind::Records("stepSelector")).limited("maximumSteps")],
     },
 ];
 
@@ -631,6 +665,8 @@ pub enum DesignMessage {
     /// The document scrolled to `x`, `y` (CSS pixels); a rendered review scrolls the other side
     /// with it.
     Scroll { x: f64, y: f64 },
+    /// Where the start elements of the steps the host set are, by step (REQ-232.1).
+    StepBoxes { steps: Vec<StepBounds> },
     /// A well-formed message the host never acts on: a key that writes (D50).
     Dropped { name: String, reason: String },
     /// The envelope breaks the protocol; `name` is the message name when known.
@@ -768,6 +804,18 @@ pub struct PlaceBounds {
     pub styles: Option<ComputedStyles>,
 }
 
+/// The box of the element one step starts from, as the frame measured it (`stepBoxes`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct StepBounds {
+    /// The step id the host set it with.
+    pub step: String,
+    /// `None` when the selector matches no element: the step starts from the node's side
+    /// ("start element not found").
+    pub bounds: Option<DesignBounds>,
+}
+
 /// A pick as the frame reported it, before the view checks its offset.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ReportedPick {
@@ -876,6 +924,7 @@ pub(crate) enum FrameMessage {
         x: f64,
         y: f64,
     },
+    StepBoxes(Vec<StepBounds>),
     /// A message the host refuses to act on, with its name and reason.
     Dropped {
         name: String,
@@ -1030,6 +1079,14 @@ pub(crate) fn parse_frame_message(envelope: &Value, tool_active: bool) -> FrameM
             x: number("x"),
             y: number("y"),
         },
+        "stepBoxes" => FrameMessage::StepBoxes(
+            records(payload, "steps")
+                .map(|entry| StepBounds {
+                    step: entry["step"].as_str().unwrap_or_default().to_owned(),
+                    bounds: bounds_of(&entry["bounds"]),
+                })
+                .collect(),
+        ),
         // Every message of `MESSAGES` is parsed above.
         _ => rejected(Some(name), "it is not defined in the design protocol"),
     }

@@ -711,6 +711,67 @@ fn scroll_reports_a_bounded_position() {
     }
 }
 
+/// A canvas screen reports where its steps' start elements are, by step, with null for a selector
+/// that matched nothing (REQ-232.1); the list and its strings are bounded.
+#[test]
+fn step_boxes_are_bounded_and_name_their_steps() {
+    assert_eq!(
+        parse_frame_message(
+            &envelope(
+                "stepBoxes",
+                json!({ "steps": [{ "step": "reserve", "bounds": bounds() }, { "step": "gone", "bounds": null }] }),
+            ),
+            false,
+        ),
+        FrameMessage::StepBoxes(vec![
+            StepBounds {
+                step: "reserve".into(),
+                bounds: Some(DesignBounds {
+                    x: 10.0,
+                    y: -20.5,
+                    width: 120.0,
+                    height: 44.0
+                }),
+            },
+            StepBounds {
+                step: "gone".into(),
+                bounds: None,
+            },
+        ])
+    );
+    let many: Vec<Value> = (0..65)
+        .map(|index| json!({ "step": index.to_string(), "bounds": null }))
+        .collect();
+    for (payload, expected) in [
+        (json!({ "steps": many }), "steps has 65 items, more than 64"),
+        (
+            json!({ "steps": [{ "step": "x".repeat(257), "bounds": null }] }),
+            "steps: step is 257 bytes, more than 256",
+        ),
+        (json!({ "steps": [{ "step": "a" }] }), "steps: bounds is missing"),
+        (
+            json!({ "steps": [{ "step": "a", "bounds": { "x": 0, "y": 0, "width": -1, "height": 1 } }] }),
+            "steps: bounds: width is -1, less than 0",
+        ),
+        (
+            json!({ "steps": [], "selector": "#a" }),
+            "it has the unknown field \"selector\"",
+        ),
+    ] {
+        assert_eq!(
+            reason(parse_frame_message(&envelope("stepBoxes", payload), false)),
+            expected
+        );
+    }
+    let document: Value = serde_json::from_str(&document()).expect("JSON");
+    assert_eq!(document["limits"]["maximumSteps"], json!(64));
+    assert_eq!(document["limits"]["maximumSelectorBytes"], json!(512));
+    assert_eq!(
+        document["hostMessages"]["setSteps"]["fields"]["steps"],
+        json!({ "type": "array", "items": "stepSelector", "limit": "maximumSteps" })
+    );
+}
+
 /// The host's own messages are listed for the probe and the interface; the frame cannot post
 /// them to the host.
 #[test]
@@ -726,6 +787,7 @@ fn host_messages_are_documented_and_never_accepted_from_the_frame() {
         "applyTweaks",
         "revertPreviews",
         "scrollTo",
+        "setSteps",
     ] {
         assert!(document["hostMessages"][name].is_object(), "{name}");
         assert_eq!(

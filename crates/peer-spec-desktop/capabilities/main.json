@@ -95,6 +95,8 @@
     "allow-design-custom-properties",
     "allow-design-review-views",
     "allow-open-canvas",
+    "allow-canvas-pictures",
+    "allow-picture-screen",
     "allow-undo-own-change",
     "allow-redo-own-change",
     "allow-storage-usage",

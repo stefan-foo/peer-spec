@@ -107,14 +107,14 @@ export function switcherSections(entries: readonly DocumentEntry[], query = ""):
     folders.set(directory, documents);
   }
 
-  // Designs (and later canvases) have their own group, which exists only for a specification
-  // that holds one (REQ-187.3, D67).
+  // Designs and canvases have their own group, which exists only for a specification that holds
+  // one (REQ-187.3, D67).
   const designs = matching
-    .filter((entry) => entry.kind === "Design")
+    .filter((entry) => entry.kind === "Design" || entry.kind === "Canvas")
     .map((entry) => ({ path: entry.relative_path, label: entry.relative_path }));
 
   const others = matching
-    .filter((entry) => entry.kind !== "Markdown" && entry.kind !== "Design")
+    .filter((entry) => entry.kind !== "Markdown" && entry.kind !== "Design" && entry.kind !== "Canvas")
     .map((entry) => ({ path: entry.relative_path, label: entry.relative_path }));
 
   return [
