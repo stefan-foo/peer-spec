@@ -353,6 +353,9 @@ struct RegisteredView {
     /// The agent's private copy of the specification folder an agent-copy view serves the
     /// specification's files from; `None` for every other view.
     agent_copy: Option<Arc<Path>>,
+    /// The proposal whose after side a [`DesignViewSource::ProposalAfter`] view shows, so own
+    /// changes can refuse a file whose result is on screen (D51); `None` for every other view.
+    proposal_after: Option<String>,
     /// The start tags of `revision`, which frame messages name places by (REQ-189.2).
     places: ViewPlaces,
     scripts: bool,
@@ -666,6 +669,22 @@ impl DesignViews {
 
     fn end_window(&self, window: &str) {
         self.lock().retain(|_, view| view.window != window);
+    }
+
+    /// The proposals whose after side a registered view of any window shows for the design
+    /// `screen` (specification-relative) of `specification_id` (SPEC-024 D51).
+    pub(crate) fn proposals_after(&self, specification_id: &str, screen: &SpecPath) -> Vec<String> {
+        self.lock()
+            .values()
+            .filter(|view| {
+                view.specification_id == specification_id
+                    && match &view.specification_folder {
+                        Some(folder) => below(&view.design, folder).as_ref() == Some(screen),
+                        None => &view.design == screen,
+                    }
+            })
+            .filter_map(|view| view.proposal_after.clone())
+            .collect()
     }
 }
 
@@ -1054,6 +1073,10 @@ impl Workbench {
         let declared_viewport_width = source_map.declared_viewport_width();
         let places = ViewPlaces::of(&source_map);
         let design = in_root(&in_specification);
+        let proposal_after = match &request.source {
+            DesignViewSource::ProposalAfter { proposal_id, .. } => Some(proposal_id.clone()),
+            _ => None,
+        };
         let view_id = new_view_id()?;
         let url = format!("{design_origin}{}", view_path(&view_id, &design));
         self.core.design_views().insert(
@@ -1069,6 +1092,7 @@ impl Workbench {
                 recorded_text,
                 recorded_files: recorded_files.into(),
                 agent_copy,
+                proposal_after,
                 places,
                 scripts: placement.scripts,
                 blocked: Vec::new(),

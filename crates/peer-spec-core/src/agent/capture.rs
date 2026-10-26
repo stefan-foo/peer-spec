@@ -837,6 +837,9 @@ pub(super) struct AdmissionContext {
     /// The name this device's person chose for shared specifications, which the agent reads as
     /// its user's name (SPEC-020).
     owner_name: Option<String>,
+    /// Try again on a design result (SPEC-024 D63): the turn acts on its triggering message
+    /// again, its words as the request, even though its context already received it.
+    repeats_request: bool,
 }
 
 /// The owner locator an [`AdmissionContext`] was prepared from.
@@ -870,6 +873,15 @@ impl AdmissionContext {
         Self::prepare_for_owner(core, &owner)
     }
 
+    /// This context for a turn that acts on its triggering message again (Try again, SPEC-024
+    /// D63): the request is the message's words even when the context already received it.
+    pub(super) fn repeating(self) -> Self {
+        Self {
+            repeats_request: true,
+            ..self
+        }
+    }
+
     /// [`Self::prepare`] for a discussion that its submission creates, by owner.
     pub(super) fn prepare_for_owner(
         core: &crate::CoreState,
@@ -889,6 +901,7 @@ impl AdmissionContext {
                     repository: RepositoryContext::resolve(project.clone(), Path::new(&path))?,
                     templates,
                     owner_name,
+                    repeats_request: false,
                     owner: PreparedOwner::Specification {
                         specification_id: specification_id.clone(),
                         path,
@@ -907,6 +920,7 @@ impl AdmissionContext {
                     )?,
                     templates,
                     owner_name,
+                    repeats_request: false,
                     owner: PreparedOwner::Project {
                         project_id: project_id.clone(),
                         path,
@@ -1083,6 +1097,7 @@ pub(super) fn freeze_prepared(
     )?;
     let admission = admission?;
     admission.require_current(state, &owner)?;
+    let repeats_request = admission.repeats_request;
     let AdmissionContext {
         repository,
         templates,
@@ -1125,6 +1140,7 @@ pub(super) fn freeze_prepared(
             .transpose()?
             .is_some_and(|receipts| receipts.contains(&(trigger.id.clone(), trigger.version)));
     let request = if already_sent
+        && !repeats_request
         && !(owner_input.single_worker && intent == AgentActionIntent::RequestEdit)
     {
         "Continue: respond to the messages since your last turn without repeating your last reply."

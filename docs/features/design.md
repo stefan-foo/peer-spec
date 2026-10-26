@@ -88,6 +88,17 @@ When your agent changes a screen of a design request (or a file the screen loade
 
 Focused checks: `node scripts/e2e/run.mjs design-look-again` (runs with production painting; keep the display awake); `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::look_again design::views`; `pwsh scripts/test-core.ps1 -p peer-spec-desktop -- design_capture app_windows`.
 
+## Results in place
+
+While your agent works on a design request, a small **Cooking** marker shows at its first place and its Discussions row reads Cooking. When its change is ready (after the look again, if on), the design shows the agent's version with the changed elements outlined and a bar at the first place: **Keep** accepts the whole change, **Discard** rejects it, **Try again** discards it and lets the agent act on the same request again (no new message; off while it still cooks) and **Changes** opens the discussion's change card. The row then reads Ready, and Kept or Discarded once decided.
+
+- When the change also touches other files, Keep reads **Keep…** and opens the full review first ("Keep the design and ‹n› more files"); when the file changed since, it opens the refreshed change ("Keep the refreshed change"). Accept there keeps it.
+- One result shows per screen, the newest; the bar's menu lists the others and opens their change cards. A result decided anywhere (its card, another window) leaves the screen at once; a pending result shows again after a restart.
+- While a result shows, direct edits, Tweaks, Undo, Redo and Restore are off with "Keep or discard the result first". Places you select then are on the agent's version.
+- With auto-accept on, the applied change is outlined with **Applied by your agent**, **Revert** and **Changes** until your next selection.
+
+Focused checks: `node scripts/e2e/run.mjs design-result`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::results`.
+
 ## Direct edits
 
 In design mode you can change a design yourself. The tool strip beside the selection dialog has **Style**, which opens the properties panel (Ctrl+\, Cmd+\ on macOS), and **Text**, which edits the selected element's words in place (Enter or leaving the field applies, Esc cancels). The panel shows the selected elements' computed values in four sections: Text (font, size, weight, line height, colour), Fill (background), Layout (padding, margin, gap) and Corners (radius), and applies a value to every selected element at once. A value previews in the design while you step or pick it and is written when you finish. Where the design declares custom properties of the right kind (`--*` in a top-level `:root` or `html` rule), a row's token menu chooses one and writes `var(--name)`; a row with no matching token shows **None**. **Duplicate** and **Remove** (also the Delete key) work on a single selected element. **Tweaks** in the design bar lists the design's custom properties (colours and lengths) so one change restyles everything that uses it; a token declared outside the specification is read only.

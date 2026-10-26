@@ -568,7 +568,7 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
          WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
         attention = *ATTENTION, group = *GROUP, local_human = super::actor::LOCAL_HUMAN,
         may_delete = *super::deletion::MAY_DELETE,
-        design = crate::design::requests::LISTING_COLUMNS,
+        design = *crate::design::requests::LISTING_COLUMNS,
     )
 });
 

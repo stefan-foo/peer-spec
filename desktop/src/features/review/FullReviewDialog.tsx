@@ -53,17 +53,19 @@ const shownIdentityCharacters = 8;
  * the notes; and, while undecided, Reject, Refresh and Accept all. It cannot close while a decision
  * is in flight. Selection returns to the first file and its first view when the suggestion changes.
  * For a design file the view adds Rendered (side by side, with its size instead of zoom); Changes is
- * its source with the per-block decisions.
+ * its source with the per-block decisions. A caller may name the decision it opened for in the title.
  */
 export function FullReviewDialog({
   proposalId,
   view,
   review,
+  title = "Suggested changes",
   onClose,
 }: {
   proposalId: string;
   view: ReviewView;
   review: DiscussionReview;
+  title?: string;
   onClose: () => void;
 }): ReactElement {
   const presentation = view.presentations.get(proposalId);
@@ -76,7 +78,7 @@ export function FullReviewDialog({
 
   return (
     <ModalDialog
-      title="Suggested changes"
+      title={title}
       onCancel={onClose}
       busy={busy}
       dismissOnOutsidePress

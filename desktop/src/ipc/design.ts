@@ -9,6 +9,7 @@ import type {
   DesignMessage,
   DesignPictureClip,
   DesignPlaceTarget,
+  DesignResults,
   DesignReviewViews,
   DesignSubmitRequest,
   DesignView,
@@ -306,4 +307,21 @@ export function reattachDiscussionToElement(
  */
 export function designReviewViews(proposalId: string): Promise<DesignReviewViews> {
   return call("design_review_views", { proposal_id: proposalId });
+}
+
+/**
+ * `design_results`: the agent results of a design (SPEC-024 design §18): its pending results newest
+ * first (the first shows through a `ProposalAfter` view), the edits applied automatically and still on
+ * disk, and the requests on it whose agent is cooking, each with where its bar or marker goes.
+ */
+export function designResults(specificationId: string, relativePath: string): Promise<DesignResults> {
+  return call("design_results", { specification_id: specificationId, relative_path: relativePath });
+}
+
+/**
+ * `retry_design_request`: Try again (REQ-229.7): discards the request's result and starts one more
+ * turn of the same agent context on it; posts no message. Refused while the agent is still cooking.
+ */
+export function retryDesignRequest(messageId: string): Promise<void> {
+  return call("retry_design_request", { message_id: messageId });
 }

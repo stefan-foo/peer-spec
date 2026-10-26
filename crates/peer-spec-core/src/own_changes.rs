@@ -21,8 +21,9 @@
 //! the next start when even that failed).
 //!
 //! The person is always this device's own person ([`crate::people::SELF_PERSON_ID`]); guests make
-//! no own changes. `ResultShown` (D51) is refused once results are shown in place on designs
-//! (SPEC-024 T5.6); no result view exists before that.
+//! no own changes. A design whose agent result is on screen in a registered view is refused as
+//! `ResultShown` (D51, `design::results::shows_result`), so a stale panel cannot write the
+//! agent's unreviewed content as the person's own change.
 //!
 //! Dependency direction: uses `review` (file replacement, reservation and recovery publication),
 //! `local_history`, `journal`, `files` and the object store; used by `design` edits (T3.2),
@@ -135,7 +136,7 @@ struct OperationRow {
 /// `DocumentChanged` and the specification's recovery state.
 ///
 /// Errors: [`WorkbenchError::OwnChangeRefused`] (`DocumentChanged`, `OutsideSpecification`,
-/// `NotForGuests`) with nothing written; `RecoveryRequired` when a source operation holds the
+/// `NotForGuests`, `ResultShown`) with nothing written; `RecoveryRequired` when a source operation holds the
 /// specification, or when the write stopped part way and now waits for a recovery decision; any
 /// other error leaves the file and local history unchanged.
 pub(crate) fn write_own_change(
@@ -167,6 +168,10 @@ pub(crate) fn write_own_change(
         let reads = core.reads()?;
         if local_history::is_guest_replica(&reads, specification_id)? {
             return Err(refused(OwnChangeRefusal::NotForGuests, relative_path));
+        }
+        drop(reads);
+        if crate::design::results::shows_result(core, specification_id, &path)? {
+            return Err(refused(OwnChangeRefusal::ResultShown, relative_path));
         }
         crate::specification(&core.catalog(), specification_id)?.path
     };

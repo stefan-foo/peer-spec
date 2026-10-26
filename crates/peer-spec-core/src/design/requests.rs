@@ -841,6 +841,9 @@ pub(crate) fn message_pictures_from_json(
 pub struct DesignRequestListing {
     pub places: u32,
     pub whole_design: bool,
+    /// Cooking, ready on the design, kept or discarded (REQ-229.4); `None` before the agent
+    /// took it up or when it answered without a change.
+    pub state: Option<super::results::DesignRequestState>,
 }
 
 /// The places of a posted design request, each located in its design's current saved revision
@@ -1151,25 +1154,60 @@ pub(crate) fn draft_composer_facts(
     }))
 }
 
-/// The SQL of a discussion list row's [`DesignRequestListing`] columns over its first message
-/// `fm`: `design_places` (NULL without a request) and `design_whole` (place 1 has no element).
-pub(crate) const LISTING_COLUMNS: &str = "
+/// The SQL of a discussion list row's [`DesignRequestListing`] columns over discussion `c` and its
+/// first message `fm`: `design_places` (NULL without a request), `design_whole` (place 1 has no
+/// element) and `design_state` ([`super::results::LISTING_STATE`]).
+pub(crate) static LISTING_COLUMNS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "
     (SELECT COUNT(*) FROM design_places dp WHERE dp.owner_kind='Message' AND dp.owner_id=fm.id
         AND EXISTS(SELECT 1 FROM design_requests dr WHERE dr.message_id=fm.id)) AS design_places,
     (SELECT dp.kind!='Element' FROM design_places dp
-        WHERE dp.owner_kind='Message' AND dp.owner_id=fm.id AND dp.number=1) AS design_whole";
+        WHERE dp.owner_kind='Message' AND dp.owner_id=fm.id AND dp.number=1) AS design_whole,
+    {}",
+        *super::results::LISTING_STATE
+    )
+});
 
 /// The listing of a row read with [`LISTING_COLUMNS`].
 pub(crate) fn listing(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<DesignRequestListing>> {
     let places: Option<u32> = row.get("design_places")?;
     let whole: Option<bool> = row.get("design_whole")?;
+    let state: Option<String> = row.get("design_state")?;
     Ok(match (places, whole) {
         (Some(places), Some(whole_design)) if places > 0 => Some(DesignRequestListing {
             places,
             whole_design,
+            state: state
+                .as_deref()
+                .and_then(super::results::DesignRequestState::from_stored),
         }),
         _ => None,
     })
+}
+
+/// Place 1 of a sent design request, as [`first_place`] reads it.
+pub(crate) struct FirstPlace {
+    pub screen_path: String,
+    pub target: DesignPlaceTarget,
+    /// Verified against its stored digest.
+    pub anchor: SourceAnchor,
+}
+
+/// Place 1 of the sent design request `message_id`; `None` for a request without places (Design
+/// a screen…). Errors: `RecoveryRequired` for a stored place that fails its digest check.
+pub(crate) fn first_place(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<Option<FirstPlace>, WorkbenchError> {
+    Ok(load_places(connection, Owner::Message(message_id))?
+        .into_iter()
+        .next()
+        .map(|place| FirstPlace {
+            screen_path: place.screen_path,
+            target: place.target,
+            anchor: place.anchor,
+        }))
 }
 
 /// A place captured from the saved design before the writer is taken; its source object is
@@ -1360,9 +1398,11 @@ impl Workbench {
             }
             load_places(&reads, Owner::Draft(draft_id))?
         };
-        let snapshot = self.source_snapshot_with_cancellation(
+        // A shown result's after side counts as the design on screen (REQ-229.3).
+        let snapshot = self.design_snapshot_at(
             specification_id,
             screen_path,
+            new_source_revision,
             &Cancellation::new(),
         )?;
         snapshot
@@ -1666,8 +1706,9 @@ impl Workbench {
         }))
     }
 
-    /// Captures the anchor of `place` from its saved design, which must be at the place's
-    /// revision, and installs the revision's object so the anchor can be stored.
+    /// Captures the anchor of `place` from its saved design (or the shown result's after side,
+    /// REQ-229.3), which must be at the place's revision, and installs the revision's object so
+    /// the anchor can be stored.
     fn capture_place(
         &self,
         snapshots: &mut Snapshots,
@@ -1675,9 +1716,10 @@ impl Workbench {
     ) -> Result<CapturedPlace, WorkbenchError> {
         let key = (place.specification_id.clone(), place.screen_path.clone());
         if !snapshots.0.contains_key(&key) {
-            let snapshot = self.source_snapshot_with_cancellation(
+            let snapshot = self.design_snapshot_at(
                 &place.specification_id,
                 &place.screen_path,
+                &place.source_revision,
                 &Cancellation::new(),
             )?;
             snapshots.0.insert(key.clone(), (snapshot, false));

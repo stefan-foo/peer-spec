@@ -777,14 +777,16 @@ fn only_me_is_kept_and_a_whole_design_request_is_listed_as_such() {
         listed(&receipt.conversation_id),
         Some(DesignRequestListing {
             places: 2,
-            whole_design: true
+            whole_design: true,
+            state: None
         })
     );
     assert_eq!(
         listed(&other.conversation_id),
         Some(DesignRequestListing {
             places: 1,
-            whole_design: false
+            whole_design: false,
+            state: None
         })
     );
 }
