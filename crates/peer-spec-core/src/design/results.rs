@@ -571,16 +571,17 @@ impl Workbench {
     }
 
     /// Try again on a shown result (REQ-229.7, D63): rejects the current proposal of the design
-    /// request `message_id` as Discard does (the existing rejection, with its checks), then starts
+    /// request `message_id` as Discard does (the existing rejection, with its checks) and starts
     /// one turn of the same agent context acting on that request message again, through the run
-    /// start `act` uses, with the model of the turn that made the result. Posts no message; the
-    /// request's look-again switch applies to the new turn's result as to the first.
+    /// start `act` uses, with the model of the turn that made the result. The rejection and the
+    /// turn's admission share one writer transaction: a refused admission rolls the rejection
+    /// back, so the result stays shown. Posts no message; the request's look-again switch applies
+    /// to the new turn's result as to the first.
     ///
     /// Errors: `NotFound` when `message_id` is not a design request or its discussion has no
     /// current result; `Conflict` while a turn of the discussion's context runs or waits
     /// ("still cooking"), while its look-again check is pending, for a result that is not this
-    /// device's agent's, and every refusal of the rejection; once the result was rejected, every
-    /// refusal of the turn's admission (the result then stays discarded).
+    /// device's agent's; every refusal of the rejection and of the turn's admission.
     pub fn retry_design_request(&self, message_id: &str) -> Result<(), WorkbenchError> {
         crate::conversations::valid_id(message_id)?;
         let (conversation_id, summary) = {
@@ -625,7 +626,6 @@ impl Workbench {
             reasoning_effort: run.requested_reasoning_effort.clone(),
             integrations: None,
         };
-        self.reject_proposal(&summary.proposal_id, &summary.group_digest, &summary.base_revision)?;
         let owner = crate::conversations::DiscussionOwner::specification(&summary.specification_id);
         let turn = self.prepare_retry_turn(&owner, choice);
         let state = self.app_turn_writer()?;
@@ -633,6 +633,17 @@ impl Workbench {
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
         )?;
+        let rejected = crate::review::record_rejection(
+            &state,
+            &transaction,
+            &summary.proposal_id,
+            &summary.group_digest,
+            &summary.base_revision,
+        )?;
+        // The rejection may settle a pending mode change, which the admission then sees.
+        if let Some(specification_id) = &rejected {
+            crate::agent::scheduling::settle_mode_transition(&state.store, specification_id)?;
+        }
         let message_version =
             crate::conversations::required_conversation(&transaction, &conversation_id)?
                 .message_version;
@@ -645,6 +656,9 @@ impl Workbench {
             turn,
         )?;
         transaction.commit()?;
+        if let Some(specification_id) = &rejected {
+            crate::review::publish_decision(&state, specification_id)?;
+        }
         crate::conversations::publish_changed(&state, &conversation_id)?;
         self.launch_app_turn(state, admitted)
     }

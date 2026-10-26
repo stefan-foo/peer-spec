@@ -235,47 +235,16 @@ impl Workbench {
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
-            let proposal = checked_proposal(
-                &state.store.connection,
+            if let Some(specification_id) = record_rejection(
+                &state,
+                &transaction,
                 proposal_id,
                 group_digest,
                 expected_base_revision,
-            )?;
-            crate::conversations::deletion::require_live(
-                &transaction,
-                &proposal.summary.conversation_id,
-            )?;
-            if proposal.summary.status != ProposalStatus::Rejected {
-                if !matches!(
-                    proposal.summary.status,
-                    ProposalStatus::Pending | ProposalStatus::Conflicted
-                ) || persistence::operation(&state.store.connection, proposal_id)?.is_some_and(
-                    |op| {
-                        matches!(
-                            op.status,
-                            SourceOperationStatus::Preparing
-                                | SourceOperationStatus::RecoveryRequired
-                        )
-                    },
-                ) {
-                    return Err(WorkbenchError::Conflict(
-                        "An accepted or unresolved source operation cannot be rejected.".into(),
-                    ));
-                }
-                persistence::set_status(&state.store, proposal_id, ProposalStatus::Rejected)?;
-                crate::agent::workspace::note_decision(
-                    &transaction,
-                    proposal_id,
-                    &WorkspaceNote::Rejected {
-                        proposal_id: proposal_id.into(),
-                    },
-                )?;
+            )? {
                 transaction.commit()?;
-                crate::agent::scheduling::settle_mode_transition(
-                    &state.store,
-                    &proposal.summary.specification_id,
-                )?;
-                publish_decision(&state, &proposal.summary.specification_id)?;
+                crate::agent::scheduling::settle_mode_transition(&state.store, &specification_id)?;
+                publish_decision(&state, &specification_id)?;
             }
         }
         self.proposal_detail(proposal_id)
@@ -453,20 +422,34 @@ pub(crate) fn publish_derived(
     Ok(proposal_id)
 }
 
+/// The copy file Keep this writes (SPEC-024 D36): `path` of the agent's copy, which must still
+/// hold the bytes of digest `expected`, rewritten to `bytes`.
+pub(crate) struct KeptCopyFile<'b> {
+    pub path: SpecPath,
+    pub expected: String,
+    pub bytes: &'b [u8],
+}
+
 /// Publishes the version of pending local-run proposal `revised` that Keep this re-derived from
-/// the agent's copy (SPEC-024 D36): `entries` in place of its own under a new identity that names
-/// it as predecessor, with its run, rationale, root identity and inventory, and records in the same
-/// transaction that context `context_id`'s copy, whose file `written` was replaced, carries it
+/// the agent's copy (SPEC-024 D36): rewrites `kept`'s file of context `context_id`'s copy
+/// ([`crate::agent::workspace::replace_copy_file`]) and publishes `entries` in place of the
+/// proposal's own under a new identity that names it as predecessor, with its run, rationale,
+/// root identity and inventory, recording in the same transaction that the copy carries it
 /// ([`crate::agent::workspace::record_revision`]). Publishes the editing and discussion notices.
 /// Returns the new version's summary.
 ///
+/// The copy is rewritten under the writer, after the proposal and the workspace record are
+/// checked and before anything is recorded: no turn can be admitted to the copy meanwhile, and a
+/// refused check leaves the copy untouched.
+///
 /// Errors: `Conflict` when `revised` is no longer the pending current version or the context's
-/// copy no longer carries it (also while a turn holds it); the refusals of [`publish_derived`].
+/// copy no longer carries it (also while a turn holds it); the refusals of [`publish_derived`]
+/// and of the rewrite.
 pub(crate) fn publish_kept_variation(
     core: &CoreState,
     revised: &str,
     context_id: &str,
-    written: crate::agent::workspace::CopyFile,
+    kept: KeptCopyFile<'_>,
     entries: Vec<Entry>,
 ) -> Result<ProposalSummary, WorkbenchError> {
     let state = core.writer()?;
@@ -485,6 +468,14 @@ pub(crate) fn publish_kept_variation(
             "Only your agent’s variations can be kept here.".into(),
         ));
     };
+    crate::agent::workspace::require_carries(&transaction, context_id, revised)?;
+    let written = crate::agent::workspace::replace_copy_file(
+        core.directory(),
+        context_id,
+        &kept.path,
+        &kept.expected,
+        kept.bytes,
+    )?;
     let revision = publish_derived(
         &transaction,
         DerivedPublication {
@@ -1542,7 +1533,58 @@ fn conflict_with_evidence(
 /// After the commit of a proposal decision or source recovery: publishes the specification's
 /// editing revision and wakes its queue dispatcher, because the decision can release the hold of
 /// a job that waits for review. Call inside the committing writer section.
-fn publish_decision(
+/// Marks `proposal_id` rejected inside the caller's open `transaction` on `state`, with the checks
+/// of [`Workbench::reject_proposal`]. Returns the proposal's specification when its status
+/// changed, which the caller publishes after committing (and whose mode transition it settles);
+/// `None` when it was already rejected. Commits nothing, so a caller that is refused later in the
+/// same transaction leaves the proposal as it was.
+///
+/// Errors: `Conflict` for a stale group or base revision, an accepted proposal or one with an
+/// unresolved source operation; the discussion's deletion refusal.
+pub(crate) fn record_rejection(
+    state: &crate::WriterSection<'_>,
+    transaction: &rusqlite::Connection,
+    proposal_id: &str,
+    group_digest: &str,
+    expected_base_revision: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    let proposal = checked_proposal(
+        &state.store.connection,
+        proposal_id,
+        group_digest,
+        expected_base_revision,
+    )?;
+    crate::conversations::deletion::require_live(transaction, &proposal.summary.conversation_id)?;
+    if proposal.summary.status == ProposalStatus::Rejected {
+        return Ok(None);
+    }
+    if !matches!(
+        proposal.summary.status,
+        ProposalStatus::Pending | ProposalStatus::Conflicted
+    ) || persistence::operation(&state.store.connection, proposal_id)?.is_some_and(|op| {
+        matches!(
+            op.status,
+            SourceOperationStatus::Preparing | SourceOperationStatus::RecoveryRequired
+        )
+    }) {
+        return Err(WorkbenchError::Conflict(
+            "An accepted or unresolved source operation cannot be rejected.".into(),
+        ));
+    }
+    persistence::set_status(&state.store, proposal_id, ProposalStatus::Rejected)?;
+    crate::agent::workspace::note_decision(
+        transaction,
+        proposal_id,
+        &WorkspaceNote::Rejected {
+            proposal_id: proposal_id.into(),
+        },
+    )?;
+    Ok(Some(proposal.summary.specification_id))
+}
+
+/// Publishes a committed decision on a proposal of `specification_id`: the editing state, the
+/// queue's wakeup, a hosted share and the discussion groups.
+pub(crate) fn publish_decision(
     state: &crate::WriterSection<'_>,
     specification_id: &str,
 ) -> Result<(), WorkbenchError> {

@@ -187,9 +187,22 @@ fn marker_range(map: &SourceMap<'_>, element: &SourceElement) -> Option<Range<us
     Some(start..attribute.end)
 }
 
-/// The text of a retained design object.
-fn object_text(core: &crate::CoreState, digest: &str) -> Result<String, WorkbenchError> {
-    Ok(super::views::design_text(crate::review::read_object(core.directory(), digest)?)?.0)
+/// The after side's text of a proposal's `entry` when it is a design holding variation markup
+/// (design §19); `None` for an entry without after bytes, one that is not a design, or one whose
+/// after side holds no variations. Every caller asking which screens of a proposal hold
+/// variations reads them through this one check.
+pub(crate) fn variation_text(
+    core: &crate::CoreState,
+    entry: &Entry,
+) -> Result<Option<String>, WorkbenchError> {
+    let (Some(digest), DocumentKind::Design) =
+        (&entry.after_digest, files::kind(&entry.relative_path))
+    else {
+        return Ok(None);
+    };
+    let (text, _) =
+        super::views::design_text(crate::review::read_object(core.directory(), digest)?)?;
+    Ok(holds_variations(&text).then_some(text))
 }
 
 /// How a result shows variations: whether its request asked for them and its after side for
@@ -205,10 +218,7 @@ pub(crate) fn result_variation(
     if !asked {
         return Ok(ResultVariation::Ordinary);
     }
-    let holds = |entry: &Entry| match &entry.after_digest {
-        Some(digest) => Ok::<_, WorkbenchError>(holds_variations(&object_text(core, digest)?)),
-        None => Ok(false),
-    };
+    let holds = |entry: &Entry| Ok::<_, WorkbenchError>(variation_text(core, entry)?.is_some());
     if holds(entry)? {
         return Ok(ResultVariation::Variations);
     }
@@ -284,14 +294,7 @@ impl Workbench {
             unreachable!("an entry holding variations has after bytes");
         };
         self.core.objects().install(&after_digest, kept.as_bytes())?;
-        let written = crate::agent::workspace::replace_copy_file(
-            self.core.directory(),
-            &context_id,
-            &path,
-            expected,
-            kept.as_bytes(),
-        )?;
-        // The copy changed in this one file, so deriving it again gives these entries.
+        // The copy changes in this one file, so deriving it again gives these entries.
         let revised: Vec<Entry> = entries
             .iter()
             .map(|other| {
@@ -306,7 +309,11 @@ impl Workbench {
             &self.core,
             proposal_id,
             &context_id,
-            written,
+            crate::review::KeptCopyFile {
+                path,
+                expected: expected.clone(),
+                bytes: kept.as_bytes(),
+            },
             revised,
         )?;
         let root = self.core.specification_root(&summary.specification_id)?;
@@ -339,13 +346,7 @@ impl Workbench {
     fn variation_entry<'e>(&self, entries: &'e [Entry]) -> Result<(&'e Entry, String), WorkbenchError> {
         let mut found = None;
         for entry in entries {
-            let (Some(digest), DocumentKind::Design) =
-                (&entry.after_digest, files::kind(&entry.relative_path))
-            else {
-                continue;
-            };
-            let text = object_text(&self.core, digest)?;
-            if holds_variations(&text) {
+            if let Some(text) = variation_text(&self.core, entry)? {
                 if found.is_some() {
                     return Err(WorkbenchError::InvalidInput(
                         "This result holds variations on more than one screen.".into(),
