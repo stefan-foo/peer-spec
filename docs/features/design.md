@@ -64,6 +64,18 @@ Focused checks: `node scripts/e2e/run.mjs design-select design-request design-fo
 
 Focused checks: `node scripts/e2e/run.mjs design-area`; core rules with `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests anchors::`.
 
+## Pictures
+
+When you send a design request, Peer Spec takes a picture of each screen the request's places are on and attaches it to the message, after your own attachments. The dialog, the tray and the text field are hidden during the capture, and the floating Discussions panel is left out. The transcript shows each picture as a tile titled "Picture of ‹screen›".
+
+- At most 8 pictures per request. Each is at most 3.75 MiB and its longest edge at most 2576 px, scaled down when larger. A PNG is kept when it fits; otherwise it is a JPEG at high quality.
+- A screen that could not be captured does not stop the request. The bubble shows "No picture of ‹screen›: ‹reason›", and the agent is told the reason.
+- The agent gets each picture once, with the turn that sends it. Later turns do not repeat it. How the picture reaches the model depends on the provider (see [Design requests reach the agent](agent-and-proposals.md#design-requests-reach-the-agent)).
+- An area's picture shows the area as drawn.
+- macOS: pictures are not available yet. Every picture is missing with "pictures are not available on this platform yet", and the request is still sent.
+
+Focused checks: `node scripts/e2e/run.mjs design-screenshot`; core rules with `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests attachments::`; host capture rules with `pwsh scripts/test-core.ps1 -p peer-spec-desktop -- design_capture`.
+
 ## Direct edits
 
 In design mode you can change a design yourself. The tool strip beside the selection dialog has **Style**, which opens the properties panel (Ctrl+\, Cmd+\ on macOS), and **Text**, which edits the selected element's words in place (Enter or leaving the field applies, Esc cancels). The panel shows the selected elements' computed values in four sections: Text (font, size, weight, line height, colour), Fill (background), Layout (padding, margin, gap) and Corners (radius), and applies a value to every selected element at once. A value previews in the design while you step or pick it and is written when you finish. Where the design declares custom properties of the right kind (`--*` in a top-level `:root` or `html` rule), a row's token menu chooses one and writes `var(--name)`; a row with no matching token shows **None**. **Duplicate** and **Remove** (also the Delete key) work on a single selected element. **Tweaks** in the design bar lists the design's custom properties (colours and lengths) so one change restyles everything that uses it; a token declared outside the specification is read only.

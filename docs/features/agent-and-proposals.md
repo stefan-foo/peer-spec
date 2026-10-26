@@ -329,6 +329,8 @@ A request from the selection dialog or the tray goes to your agent as an ordinar
 
 **Design a screen…** sends no request, because nothing is selected: the turn carries the guide with the instruction to write the described screen as one new `.html` file in a `designs/` folder, and your message. The new file arrives as an added file of the proposal.
 
+**Design pictures** (see [Pictures](design.md#pictures)) follow the model's image input, per provider. Codex receives them as `localImage` items when the selected model lists `image` in its `inputModalities`. Claude Code receives base64 image blocks. ACP agents receive them when they advertise `promptCapabilities.image`. The OpenCode server receives them when the catalog model reports image input. When the model does not take images, the agent is not refused: it gets each picture's path in the design request and opens the file with its own tools. Your own image attachments keep the refusal on models without image input. Pictures go with the turn that sends them and are not repeated on later turns.
+
 Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests agent::capture`; `node scripts/e2e/run.mjs design-request design-create`.
 
 ## Structured context
