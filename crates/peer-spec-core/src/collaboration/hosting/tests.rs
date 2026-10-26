@@ -1769,3 +1769,241 @@ fn attachments_are_noted_and_served_only_for_messages_the_session_disclosed() {
     // The source path never serves an attachment.
     assert_eq!(authority.object(&digest(&attachment.digest)), None);
 }
+
+const DESIGN: &str = "designs/checkout.html";
+const DESIGN_SOURCE: &str =
+    "<!doctype html>\n<html><body><main><button class=\"pay\">Pay now</button></main></body></html>\n";
+
+impl Fixture {
+    /// Writes the host's design into the specification (before sharing, so it is shared).
+    fn write_design(&self) {
+        std::fs::create_dir_all(self.root.join("spec/designs")).unwrap();
+        std::fs::write(self.root.join("spec").join(DESIGN), DESIGN_SOURCE).unwrap();
+    }
+
+    /// Sends a design request on the host's design as the host (one element place, no picture)
+    /// and returns the wire form its message records: the request a guest sends for that place.
+    fn host_design_request(&self) -> crate::collaboration::design_notes::WireDesignRequest {
+        use crate::design::requests::{
+            DesignAction, DesignDraftInput, DesignPlaceBox, DesignPlaceDetails, DesignPlaceInput,
+            DesignPlaceTarget, DesignSubmitRequest, DesignViewport,
+        };
+        let app = self.app();
+        let viewport = DesignViewport {
+            width: 393,
+            height: 852,
+            name: None,
+        };
+        let place = DesignPlaceInput {
+            target: DesignPlaceTarget::Element {
+                offset: DESIGN_SOURCE.find("<button").unwrap() as u64,
+                stand_in: None,
+            },
+            specification_id: self.specification_id.clone(),
+            screen_path: DESIGN.into(),
+            screen_node: None,
+            source_revision: crate::files::digest(DESIGN_SOURCE.as_bytes()),
+            words: "Bigger".into(),
+            details: DesignPlaceDetails {
+                // Fractional and negative numbers travel as the details' JSON text.
+                bounds: Some(DesignPlaceBox {
+                    x: -2.5,
+                    y: 410.25,
+                    width: 108.0,
+                    height: 64.0,
+                }),
+                viewport: viewport.clone(),
+                styles: std::collections::BTreeMap::from([(
+                    "color".to_owned(),
+                    "rgb(17, 24, 39)".to_owned(),
+                )]),
+                role: "button".into(),
+                name: "Pay now".into(),
+            },
+        };
+        let draft = app
+            .save_design_draft(
+                &self.specification_id,
+                DESIGN,
+                None,
+                DesignDraftInput {
+                    body: String::new(),
+                    preferences: ComposerPreferences::default(),
+                    visibility: DiscussionVisibility::Everyone,
+                    viewport,
+                    look_again: true,
+                    places: vec![place],
+                },
+            )
+            .unwrap();
+        let receipt = app
+            .submit_design_request(
+                "main",
+                DesignSubmitRequest {
+                    draft_id: draft.id.clone(),
+                    draft_revision: draft.revision,
+                    discussion_draft: None,
+                    current_place: None,
+                    action: DesignAction::Describe,
+                    action_detail: None,
+                    view_ids: Vec::new(),
+                    submission_id: new_id(),
+                    content_digest: format!("design-{}", draft.id),
+                    to: ComposerRecipient::Chat,
+                    answer_only: false,
+                    choice: None,
+                    refinement_id: None,
+                },
+                Vec::new(),
+            )
+            .unwrap();
+        crate::collaboration::design_notes::request_of(
+            &app.core.reads().unwrap(),
+            &receipt.message_id,
+        )
+        .unwrap()
+        .unwrap()
+    }
+
+    /// A guest's `CreateDiscussion` that sends `request` with one picture of `picture`'s bytes,
+    /// described by `describe`; returns the command, the message and the attachment.
+    fn guest_design_command(
+        &self,
+        request: &crate::collaboration::design_notes::WireDesignRequest,
+        picture: &[u8],
+        describe: impl FnOnce(&mut crate::collaboration::attachment_notes::WireAttachment),
+    ) -> (
+        CommandEnvelope,
+        String,
+        crate::collaboration::attachment_notes::WireAttachment,
+    ) {
+        use crate::collaboration::design_notes::{DesignPost, WireDesignPicture, WirePictureRole};
+        let mut attachment = crate::collaboration::attachment_notes::WireAttachment {
+            id: WireUuid(uuid::Uuid::new_v4()),
+            name: "screen-1.png".into(),
+            media_type: "image/png".into(),
+            bytes: picture.len() as u64,
+            width: Some(2),
+            height: Some(2),
+            digest: Sha256Digest::parse(&crate::files::digest(picture)).unwrap(),
+        };
+        describe(&mut attachment);
+        let mut request = request.clone();
+        request.pictures = vec![WireDesignPicture {
+            ordinal: 1,
+            role: WirePictureRole::Request,
+            screen_path: DESIGN.into(),
+            variant: None,
+            attachment: Some(attachment.id),
+            no_picture_reason: None,
+        }];
+        let place = &request.places[0];
+        let message = new_id();
+        let command = self.command(
+            CommandKind::CreateDiscussion,
+            json!({
+                "conversation": new_id(),
+                "space": "Specification",
+                "scope": "Inline",
+                "anchor": {"source_revision": place.source_revision, "evidence": place.evidence},
+                "message": message,
+                "body": "Bigger",
+                "design": DesignPost {
+                    request: request.clone(),
+                    attachments: vec![attachment.clone()],
+                },
+            }),
+        );
+        (command, message, attachment)
+    }
+}
+
+/// A guest's design request is accepted only with a picture that member uploaded and the host
+/// checked: then the picture becomes the message's attachment under the guest's identity and the
+/// request its rows, noted for every member; a picture nobody (or another member) uploaded is
+/// refused `ObjectUnavailable`, one its attachment misdescribes `IntegrityFailed`, and uploads
+/// that are not a PNG or JPEG picture or do not match their digest are not kept. A Viewer may not
+/// send one, as for any message.
+#[test]
+fn a_guest_design_request_is_recorded_with_the_picture_it_uploaded() {
+    use crate::collaboration::design_notes;
+    use crate::collaboration::test_fixture::tiny_png;
+    let fixture = Fixture::new();
+    fixture.write_design();
+    fixture.share(false);
+    let request = fixture.host_design_request();
+    fixture.active().disclose(&fixture.app().core, false).unwrap();
+    let authority = fixture.active().authority.clone();
+    let ana = fixture.member(MemberRole::Commenter);
+    let other = fixture.member(MemberRole::Commenter);
+    let picture = tiny_png(1);
+    let digest = Sha256Digest::parse(&crate::files::digest(&picture)).unwrap();
+
+    let (unknown, unknown_message, _) = fixture.guest_design_command(&request, &picture, |_| {});
+    assert_eq!(
+        failure(&fixture.run(&ana, &unknown)),
+        Some(ErrorCategory::ObjectUnavailable)
+    );
+    assert!(!authority.upload(other.member, &Sha256Digest([7; 32]), &picture));
+    assert!(!authority.upload(other.member, &Sha256Digest::parse(&crate::files::digest(b"text")).unwrap(), b"text"));
+    assert!(authority.upload(other.member, &digest, &picture));
+    let (foreign, _, _) = fixture.guest_design_command(&request, &picture, |_| {});
+    assert_eq!(
+        failure(&fixture.run(&ana, &foreign)),
+        Some(ErrorCategory::ObjectUnavailable)
+    );
+
+    assert!(authority.upload(ana.member, &digest, &picture));
+    let (misdescribed, _, _) =
+        fixture.guest_design_command(&request, &picture, |attachment| attachment.width = Some(3));
+    assert_eq!(
+        failure(&fixture.run(&ana, &misdescribed)),
+        Some(ErrorCategory::IntegrityFailed)
+    );
+    let viewer = fixture.member(MemberRole::Viewer);
+    assert!(authority.upload(viewer.member, &digest, &picture));
+    let (denied, _, _) = fixture.guest_design_command(&request, &picture, |_| {});
+    assert_eq!(
+        failure(&fixture.run(&viewer, &denied)),
+        Some(ErrorCategory::RoleDenied)
+    );
+
+    let (accepted, message, attachment) = fixture.guest_design_command(&request, &picture, |_| {});
+    let receipt = fixture.run(&ana, &accepted);
+    assert_eq!(receipt.state, ReceiptState::Committed, "{receipt:?}");
+    let app = fixture.app();
+    let reads = app.core.reads().unwrap();
+    let listed = crate::attachments::list(
+        &reads,
+        crate::attachments::Holder::Message(&message.to_lowercase()),
+    )
+    .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, attachment.id.to_string());
+    assert_eq!(listed[0].digest, digest.to_string());
+    let recorded = design_notes::request_of(&reads, &message.to_lowercase())
+        .unwrap()
+        .unwrap();
+    assert_eq!(recorded.places, request.places);
+    assert_eq!(recorded.pictures[0].attachment, Some(attachment.id));
+    let unrecorded: i64 = reads
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE lower(id)=?1",
+            [unknown_message.to_lowercase()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(unrecorded, 0, "a refused request records nothing");
+    drop(reads);
+
+    let notes = authority.design_notes(&fixture.records());
+    let noted = notes
+        .iter()
+        .find(|note| note.message.to_string() == message.to_lowercase())
+        .expect("the guest's request is noted");
+    assert_eq!(noted.request, recorded);
+    assert_eq!(notes.len(), 2, "the host's own request is noted too");
+    assert_eq!(authority.all_design_notes(), notes);
+    // The picture is served to members as an attachment of a disclosed message.
+    assert_eq!(authority.attachment_object(&digest), Some(picture));
+}

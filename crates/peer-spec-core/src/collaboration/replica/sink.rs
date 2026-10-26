@@ -8,6 +8,7 @@ use super::join::JoinSlot;
 use super::runtime::LiveStatus;
 use super::{fetch, materialize, outbox};
 use crate::collaboration::attachment_notes::{self, AttachmentNote};
+use crate::collaboration::design_notes::{self, DesignNote};
 use crate::collaboration::identity::KeyPin;
 use crate::collaboration::protocol::command::{CommandEnvelope, Receipt};
 use crate::collaboration::protocol::control::ErrorCategory;
@@ -754,6 +755,27 @@ impl ReplicaSink for Sink {
         }
     }
 
+    fn design_notes(&self, notes: &[DesignNote]) {
+        if let Err(error) = self.apply_design_notes(notes) {
+            crate::diagnostics_log::warning(
+                "replica",
+                format_args!(
+                    "The host's design notes could not be recorded: {}",
+                    error.code()
+                ),
+            );
+        }
+    }
+
+    /// Reads the picture from this device's object store; only digests an outgoing command
+    /// references are asked for, and the object store holds what this device attached.
+    fn upload_bytes(&self, digest: &Sha256Digest) -> Option<Vec<u8>> {
+        let digest = digest.to_string();
+        let path = crate::storage::object_path(self.core.directory(), &digest).ok()?;
+        let bytes = std::fs::read(path).ok()?;
+        (files::digest(&bytes) == digest).then_some(bytes)
+    }
+
     fn outgoing(&self) -> Vec<CommandEnvelope> {
         // The follower submits a discussion before it wakes the link to send it.
         self.refresh_shared();
@@ -940,6 +962,52 @@ impl Sink {
 }
 
 impl Sink {
+    /// Records the host's design notes in one writer transaction: each note makes the design
+    /// request of a message the replica holds the host's, with its places on this replica's
+    /// specification. A note on a message (or picture attachments) this replica does not hold yet
+    /// is skipped; a note the design rules refuse is logged and skipped, so the message stays a
+    /// plain message with its attachments.
+    fn apply_design_notes(&self, notes: &[DesignNote]) -> Result<(), WorkbenchError> {
+        let state = self.core.writer()?;
+        let mut changed: Vec<String> = Vec::new();
+        {
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let Some(binding) = binding::by_session(&transaction, self.session())? else {
+                return Ok(());
+            };
+            for note in notes {
+                transaction.execute_batch("SAVEPOINT design_note")?;
+                match design_notes::apply_note(&transaction, &binding.specification_id, note) {
+                    Ok(applied) => {
+                        transaction.execute_batch("RELEASE design_note")?;
+                        if let Some(conversation_id) = applied
+                            && !changed.contains(&conversation_id)
+                        {
+                            changed.push(conversation_id);
+                        }
+                    }
+                    Err(WorkbenchError::InvalidInput(reason)) => {
+                        transaction
+                            .execute_batch("ROLLBACK TO design_note; RELEASE design_note")?;
+                        crate::diagnostics_log::warning(
+                            "replica",
+                            format_args!("A design note was refused: {reason}"),
+                        );
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            transaction.commit()?;
+        }
+        for conversation_id in changed {
+            Replication::Applied { conversation_id }.publish(&state)?;
+        }
+        Ok(())
+    }
+
     /// Reads the discussions shared in this session into the live status, on the link's
     /// threads after it applied, sent or settled changes, so typing and agent activity are judged
     /// from memory. A failure keeps the previous set and is logged.

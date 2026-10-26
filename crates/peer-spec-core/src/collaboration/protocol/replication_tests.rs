@@ -87,3 +87,45 @@ fn commands_get_their_own_bound_and_other_control_kinds_keep_the_negotiated_one(
     let receipt = vec![b' '; negotiated as usize + 1];
     assert!(encode_frame(&mut out, FrameKind::Receipt, &receipt, &control).is_err());
 }
+
+#[test]
+fn uploads_are_bounded_to_a_design_picture_and_travel_on_the_object_path() {
+    assert_eq!(MAX_UPLOAD_BYTES, crate::attachments::MAX_IMAGE_BYTES);
+    let digest = Sha256Digest([2; 32]);
+    let upload = ObjectUpload {
+        object: digest,
+        size: 1024,
+    };
+    let mut out = Vec::new();
+    upload
+        .encode(&limits(ConnectionPath::Objects), &mut out)
+        .unwrap();
+    let expected = format!(r#"{{"object":"{}","size":1024}}"#, "02".repeat(32));
+    assert_eq!(&out[5..], expected.as_bytes());
+    assert_eq!(ObjectUpload::decode_payload(expected.as_bytes()), Ok(upload));
+    for size in [0, MAX_UPLOAD_BYTES + 1] {
+        let payload = format!(r#"{{"object":"{}","size":{size}}}"#, "02".repeat(32));
+        assert_eq!(
+            ObjectUpload::decode_payload(payload.as_bytes()),
+            Err(DecodeError::NumberOutOfRange)
+        );
+    }
+    let reply = UploadReply {
+        object: digest,
+        accepted: true,
+    };
+    reply
+        .encode(&limits(ConnectionPath::Objects), &mut Vec::new())
+        .unwrap();
+    // Neither belongs to the control path.
+    assert!(
+        upload
+            .encode(&limits(ConnectionPath::Control), &mut Vec::new())
+            .is_err()
+    );
+    assert!(
+        reply
+            .encode(&limits(ConnectionPath::Control), &mut Vec::new())
+            .is_err()
+    );
+}

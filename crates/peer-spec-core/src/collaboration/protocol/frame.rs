@@ -79,12 +79,20 @@ pub enum FrameKind {
     /// `AttachmentNotes` (`collaboration::attachment_notes`, `attachments` capability only): the
     /// host's non-durable notes on the attachments of shared messages, host to guest.
     AttachmentNotes = 0x0c,
+    /// `DesignNotes` (`collaboration::design_notes`, `design` capability only): the host's
+    /// non-durable notes on the design requests of shared messages, host to guest.
+    DesignNotes = 0x0d,
     /// [`ObjectChunk`]: binary header and raw bytes.
     ObjectChunk = 0x10,
     /// [`super::replication::ObjectRequest`].
     ObjectRequest = 0x11,
     /// [`super::replication::ObjectReply`]: precedes an object's chunks, or reports it unavailable.
     ObjectReply = 0x12,
+    /// [`super::replication::ObjectUpload`] (`design` only): a guest offers one design picture,
+    /// followed by its chunks.
+    ObjectUpload = 0x13,
+    /// [`super::replication::UploadReply`] (`design` only): the host kept or refused an upload.
+    UploadReply = 0x14,
     /// `PairRequest` (`collaboration::enrollment`).
     PairRequest = 0x20,
     /// `PairOffer` (`collaboration::enrollment`).
@@ -121,9 +129,12 @@ impl FrameKind {
             0x0a => Self::Resume,
             0x0b => Self::AgentNotes,
             0x0c => Self::AttachmentNotes,
+            0x0d => Self::DesignNotes,
             0x10 => Self::ObjectChunk,
             0x11 => Self::ObjectRequest,
             0x12 => Self::ObjectReply,
+            0x13 => Self::ObjectUpload,
+            0x14 => Self::UploadReply,
             0x20 => Self::PairRequest,
             0x21 => Self::PairOffer,
             0x22 => Self::PairDenied,
@@ -158,7 +169,8 @@ pub enum ConnectionPath {
     /// The control connection after negotiation: resume, commands, receipts, event batches,
     /// checkpoints, errors and heartbeats. Commands may reach [`COMMAND_MAX_PAYLOAD`].
     Control,
-    /// The object connection after negotiation: requests, replies, chunks, errors and heartbeats.
+    /// The object connection after negotiation: requests, replies, chunks, errors and heartbeats;
+    /// with `design` also a guest's uploads and the host's answers.
     Objects,
     /// The presence connection after negotiation: presence updates and states, errors and
     /// heartbeats within the negotiated presence bound.
@@ -228,9 +240,12 @@ impl FrameLimits {
             (
                 ConnectionPath::Control,
                 Resume | Receipt | Error | EventBatch | Checkpoint | Heartbeat | AgentNotes
-                | AttachmentNotes,
+                | AttachmentNotes | DesignNotes,
             )
-            | (ConnectionPath::Objects, Error | Heartbeat | ObjectRequest | ObjectReply) => {
+            | (
+                ConnectionPath::Objects,
+                Error | Heartbeat | ObjectRequest | ObjectReply | ObjectUpload | UploadReply,
+            ) => {
                 Some(self.control_payload)
             }
             (ConnectionPath::Objects, ObjectChunk) => Some(CHUNK_MAX_PAYLOAD),
