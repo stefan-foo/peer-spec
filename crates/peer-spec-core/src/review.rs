@@ -321,6 +321,17 @@ impl Workbench {
     }
 }
 
+/// The summary (with `reverted_by`) and affected entries of retained proposal `proposal_id`, read
+/// on `connection`; their objects are read with [`read_object`]. A proposal that is not retained
+/// is [`WorkbenchError::Unavailable`].
+pub(crate) fn proposal_record(
+    connection: &rusqlite::Connection,
+    proposal_id: &str,
+) -> Result<(ProposalSummary, Vec<Entry>), WorkbenchError> {
+    let proposal = persistence::load(connection, proposal_id)?;
+    Ok((proposal.summary, proposal.entries))
+}
+
 /// Only a Request edit capture of the run's own discussion and specification publishes source
 /// changes; Ask and handoff runs never do (SPEC-016 D16).
 fn require_edit_origin(manifest: &RunManifest, run: &AgentRun) -> Result<(), WorkbenchError> {

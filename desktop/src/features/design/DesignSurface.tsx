@@ -19,7 +19,8 @@ import { type BarTool, DesignBar } from "./DesignBar";
 import { DesignPopover } from "./DesignPopover";
 import { useDesignMode } from "./DesignMode";
 import { type PictureSending, pictureClip, withControlsHidden } from "./designPictures";
-import { areaRegion, drawnBox, elementOffset, regionBox } from "./designSelection";
+import { DesignResultLayer, useShownResult } from "./DesignResultLayer";
+import { areaRegion, drawnBox, elementOffset, maximumPlaces, regionBox } from "./designSelection";
 import { type DesignLayout, type Room, layoutIn } from "./designSizes";
 import { placeMarks } from "./placeMarks";
 import { type MarkPosition, PlaceOverlay } from "./PlaceOverlay";
@@ -32,7 +33,8 @@ import { TweaksPopover } from "./TweaksPopover";
 import { VersionBar } from "./VersionBar";
 import { VersionHistoryPanel } from "./VersionHistoryPanel";
 import { useDesignDraft } from "./useDesignDraft";
-import { useDesignEditing } from "./useDesignEditing";
+import { resultShownReason, useDesignEditing } from "./useDesignEditing";
+import { useDesignResults } from "./useDesignResults";
 import { relativeDirection, useDesignFrameMessages } from "./useDesignFrameMessages";
 import { useDesignSelection } from "./useDesignSelection";
 import { useDesignView } from "./useDesignView";
@@ -59,7 +61,9 @@ type LinkPopover = { kind: "external"; url: string } | { kind: "other"; url: str
  * an extra `load` event, which re-registers the view and lists "Navigation blocked" (design §4). In
  * design mode the design bar above the frame holds Select, Area, Tweaks, Undo and Redo and, at its end,
  * the size control, full screen and the blocked-requests shield (D66). Direct edits (§25) come from
- * `useDesignEditing`; the properties panel and Version history share one side panel slot.
+ * `useDesignEditing`; the properties panel and Version history share one side panel slot. An agent's
+ * pending result shows in place of the saved file with its bar (`DesignResultLayer`, REQ-229), and
+ * direct edits wait until it is kept or discarded (D51).
  */
 export function DesignSurface({
   specification,
@@ -124,16 +128,22 @@ export function DesignSurface({
   // The kept versions of this design; a chosen one is shown read only instead of the saved file.
   const versions = useVersionHistory({ specificationId, path, revision, open: historyOpen, onRestored });
   const viewing = versions.version !== null;
+  // The agent's results on this screen (REQ-229): the newest pending one is shown instead of the file.
+  const designResults = useDesignResults(specificationId, path, revision);
+  const resultProposal = viewing ? null : (designResults.results.results[0]?.summary.proposal_id ?? null);
   const { view, current, failure, accounting, refreshAccounting, frameLoaded, reload } = useDesignView({
     specificationId,
     path,
     revision,
-    ready: projectKnown,
+    ready: projectKnown && designResults.loaded,
     trust,
     designMode,
     version: versions.version,
+    proposal: resultProposal,
     onRegistered,
   });
+  // The revision on screen: a shown result's after side, where places are kept and drawn (REQ-229.3).
+  const shownRevision = resultProposal !== null && view !== null ? view.revision : revision;
 
   const openLink = useCallback(
     (link: DesignLink) => {
@@ -184,7 +194,7 @@ export function DesignSurface({
     }),
     [layout?.width, layout?.height, size],
   );
-  const draftControls = useDesignDraft(specificationId, path, revision, viewport);
+  const draftControls = useDesignDraft(specificationId, path, shownRevision, viewport);
   // Select is on when design mode starts, so a click selects at once.
   const [barTool, setBarTool] = useState<{ designMode: boolean; on: BarTool | null }>({ designMode, on: "select" });
   if (barTool.designMode !== designMode) setBarTool({ designMode, on: "select" });
@@ -200,7 +210,7 @@ export function DesignSurface({
   const selection = useDesignSelection({
     specificationId,
     path,
-    revision,
+    revision: shownRevision,
     viewport,
     controls: draftControls,
     onPicked: focusApp,
@@ -265,7 +275,7 @@ export function DesignSurface({
       placeMarks({
         specificationId,
         path,
-        revision,
+        revision: shownRevision,
         viewport,
         selected: selectedAt,
         keptCount,
@@ -274,9 +284,15 @@ export function DesignSurface({
         discussionAnchors,
         openDiscussion,
       }),
-    [specificationId, path, revision, viewport, selectedAt, keptCount, keptHere, openShown, discussionAnchors, openDiscussion],
+    [specificationId, path, shownRevision, viewport, selectedAt, keptCount, keptHere, openShown, discussionAnchors, openDiscussion],
   );
-  const offsetsKey = offsets.join(",");
+  // The shown result's outlines and the places of its bar and of the cooking markers are measured too.
+  const results = useShownResult(designResults.results, viewing, selected?.draft.id ?? null);
+  const offsetsKey = [...new Set([...offsets, ...results.offsets])].slice(0, maximumPlaces).join(",");
+  const titleOf = useCallback(
+    (conversationId: string) => discussionAnchors.summaries.get(conversationId)?.title ?? "Earlier result",
+    [discussionAnchors],
+  );
 
   // The frame holds the tool and the places the interface set; a reloaded frame knows neither, and says so with `Ready`.
   const syncFrame = useCallback(() => {
@@ -329,6 +345,7 @@ export function DesignSurface({
     reloadView: reload,
     designMode,
     viewing,
+    resultShown: results.shown !== null,
     scriptsOff,
     ownChanges,
     selection,
@@ -506,6 +523,7 @@ export function DesignSurface({
         <VersionBar
           recordedAt={versions.version.recordedAt}
           working={versions.working}
+          restoreUnavailable={designResults.results.results.length > 0 ? resultShownReason : null}
           onBack={versions.backToCurrent}
           onRestore={versions.restore}
         />
@@ -546,6 +564,9 @@ export function DesignSurface({
         </InlineNotice>
       )}
       {failure !== null && <InlineNotice title="Couldn’t show the design">{failure}</InlineNotice>}
+      {designResults.failure !== null && (
+        <InlineNotice title="Couldn’t read your agent’s results">{designResults.failure}</InlineNotice>
+      )}
       {messages.failure !== null && (
         <InlineNotice title="Couldn’t read the design" onDismiss={messages.dismissFailure}>
           {messages.failure}
@@ -614,8 +635,29 @@ export function DesignSurface({
                 onClear={selection.clear}
               />
             )}
-            <PlaceOverlay marks={marks} reports={reports} hover={tool === "select" ? hover : null} scale={layout.scale} />
+            <PlaceOverlay
+              marks={results.marks.length === 0 ? marks : [...marks, ...results.marks]}
+              reports={reports}
+              hover={tool === "select" ? hover : null}
+              scale={layout.scale}
+            />
           </div>
+        )}
+        {view !== null && layout !== null && placement !== null && (
+          <DesignResultLayer
+            cooking={results.cooking}
+            stillCooking={results.stillCooking}
+            shown={results.shown}
+            older={results.older}
+            applied={results.applied}
+            reports={reports}
+            viewport={viewport}
+            scale={layout.scale}
+            placement={placement}
+            titleOf={titleOf}
+            onChanges={openDiscussion}
+            onDecided={designResults.refresh}
+          />
         )}
         {selected !== null && view !== null && placement !== null && selectedArea !== null && (
           <SelectionDialog

@@ -516,6 +516,16 @@ export type AppInfo = {
 };
 
 /**
+ *  The agent's edits of a request applied automatically to this screen (REQ-229.6): the newest
+ *  such proposal while the file is still as it left it and it was not reverted.
+ */
+export type AppliedResult = {
+	summary: ProposalSummary,
+	/**  Start-tag offsets to outline in the saved design (its revision is the proposal's after side). */
+	changed_elements: number[],
+};
+
+/**
  *  Who decides the approval requests of a provider's discussion turns, saved per provider as
  *  `approvals` in its section of `settings.toml` (`"ask"`, `"auto_review"`, `"full_access"`).
  *  [`ProviderKind::approval_modes`] lists the modes a provider offers.
@@ -703,16 +713,6 @@ export type BlockedRequest = {
 };
 
 /**
- *  A canvas that parsed, or why it did not: the reader then opens Source with the problem and
- *  Design is disabled with it (REQ-231.4).
- */
-export type CanvasContent = ({ Arranged: CanvasLayout }) & { Invalid?: never } | ({ Invalid: CanvasProblem }) & { Arranged?: never };
-
-/**  A canvas of a specification as the interface shows it (REQ-231, REQ-232). */
-export type CanvasDocument = {
-	specification_id: string,
-	relative_path: string,
-/**
  *  The design system as a canvas shows it (REQ-235.2), present when the open canvas's screens
  *  link its tokens stylesheet or components script.
  */
@@ -736,9 +736,25 @@ export type CanvasComponents =
 	reason: string,
 } }) & { Shown?: never };
 
+/**
+ *  A canvas that parsed, or why it did not: the reader then opens Source with the problem and
+ *  Design is disabled with it (REQ-231.4).
+ */
+export type CanvasContent = ({ Arranged: CanvasLayout }) & { Invalid?: never } | ({ Invalid: CanvasProblem }) & { Arranged?: never };
+
+/**  A canvas of a specification as the interface shows it (REQ-231, REQ-232). */
+export type CanvasDocument = {
+	specification_id: string,
+	relative_path: string,
 	/**  The digest of the bytes read; arrangement edits name it as their expected revision. */
 	revision: string,
 	content: CanvasContent,
+	/**
+	 *  The design system's Components section (REQ-235.2, design §23): `None` when no screen of
+	 *  this canvas links the design system's tokens stylesheet or components script, when the
+	 *  project has no design system, and for a canvas that does not parse.
+	 */
+	components: CanvasComponents | null,
 };
 
 /**  The nodes and steps of a parsed canvas. */
@@ -749,12 +765,6 @@ export type CanvasLayout = {
 	/**
 	 *  The start screen's node id (`peerspec.start`, else the first screen); `None` without
 	 *  screens.
-	/**
-	 *  The design system's Components section (REQ-235.2, design §23): `None` when no screen of
-	 *  this canvas links the design system's tokens stylesheet or components script, when the
-	 *  project has no design system, and for a canvas that does not parse.
-	 */
-	components: CanvasComponents | null,
 	 */
 	start: string | null,
 	/**
@@ -1283,16 +1293,6 @@ export type CompactionOutcome =
  */
 "ScheduledBeforeNextRequest";
 
-/**
- *  Durable discussion choices. An absent model uses the saved provider defaults until selected.
- *  `to` is required in the stored JSON: a missing or unknown recipient makes the stored value
- *  unreadable (a typed error), never a silent default.
- */
-export type ComposerPreferences = {
-	to: ComposerRecipient,
-	model: InlineChatDefaults | null,
-	/**  None follows app settings; an explicit choice survives changes to those defaults. */
-	automatically_apply_edits?: boolean | null,
 /**  Which screens of the open specification's canvases use one component. */
 export type ComponentUsage = {
 	tag: string,
@@ -1303,6 +1303,16 @@ export type ComponentUsage = {
 	screens: UsedScreen[],
 };
 
+/**
+ *  Durable discussion choices. An absent model uses the saved provider defaults until selected.
+ *  `to` is required in the stored JSON: a missing or unknown recipient makes the stored value
+ *  unreadable (a typed error), never a silent default.
+ */
+export type ComposerPreferences = {
+	to: ComposerRecipient,
+	model: InlineChatDefaults | null,
+	/**  None follows app settings; an explicit choice survives changes to those defaults. */
+	automatically_apply_edits?: boolean | null,
 };
 
 /**
@@ -1649,6 +1659,13 @@ export type ConversationSnapshot = {
 	steerable_after_ordinal: number | null,
 };
 
+/**  A design request on this screen whose agent is cooking (D66). */
+export type CookingRequest = {
+	conversation_id: string,
+	/**  Place 1 in the saved design. */
+	place: ResultPlace,
+};
+
 /**
  *  A summed cost in one currency: an exact decimal string (`"1.2734"`) and the ISO 4217 code the
  *  provider reported (`"USD"`). Never a balance, a bill or an estimate.
@@ -1790,6 +1807,22 @@ export type DesignBounds = {
 	height: number | null,
 };
 
+/**  One shared component: a custom element the components script registers. */
+export type DesignComponent = {
+	/**  The custom element's name, which is also its gallery fragment. */
+	tag: string,
+	/**
+	 *  The fragment (without `#`) of the gallery state showing the component; `None` when the
+	 *  gallery has no element with that `id`.
+	 */
+	gallery_fragment: string | null,
+	/**
+	 *  The place (`data-ps-at`) of the gallery's element with that `id` in `gallery_revision`,
+	 *  which Edit component selects (REQ-235.3); `None` with no fragment.
+	 */
+	gallery_offset: number | null,
+};
+
 /**
  *  The composer of a design's selection dialog (SPEC-024 design §8, §24): the design, the
  *  dialog's inline draft once it has one, and whether a selection is open in it.
@@ -1807,17 +1840,6 @@ export type DesignComposerRequest = {
 
 /**  The unsent request on one design or canvas (REQ-178.3). */
 export type DesignDraft = {
-/**  One shared component: a custom element the components script registers. */
-export type DesignComponent = {
-	/**  The custom element's name, which is also its gallery fragment. */
-	tag: string,
-	/**
-	 *  The fragment (without `#`) of the gallery state showing the component; `None` when the
-	 *  gallery has no element with that `id`.
-	 */
-	gallery_fragment: string | null,
-};
-
 	id: string,
 	specification_id: string,
 	/**  The design or canvas, relative to the specification's folder. */
@@ -2165,6 +2187,57 @@ export type DesignPlaceTarget =
 export type DesignRequestListing = {
 	places: number,
 	whole_design: boolean,
+	/**
+	 *  Cooking, ready on the design, kept or discarded (REQ-229.4); `None` before the agent
+	 *  took it up or when it answered without a change.
+	 */
+	state: DesignRequestState | null,
+};
+
+/**
+ *  What a design request's row in the Discussions panel says (REQ-229.4), derived from its runs,
+ *  look-again checks and the newest proposal of its discussion; never stored.
+ */
+export type DesignRequestState = 
+/**
+ *  A turn of the discussion's context runs or waits in its queue, or its look-again pass is
+ *  pending.
+ */
+"Cooking" | 
+/**  Its newest proposal waits for a decision: the result shows on the design. */
+"Ready" | 
+/**  Its newest proposal was accepted. */
+"Kept" | 
+/**  Its newest proposal was rejected. */
+"Discarded";
+
+/**  One pending result on a screen (design §18). */
+export type DesignResult = {
+	/**  The proposal: its identity, discussion, digests the decision is bound to and status. */
+	summary: ProposalSummary,
+	/**  The design request message the result answers. */
+	request_message_id: string,
+	/**  Place 1 in the proposal's after side of this screen. */
+	place: ResultPlace,
+	/**  Start-tag offsets to outline in the after view (changed and added elements). */
+	changed_elements: number[],
+	/**  The request asked for variations (REQ-230; shown one at a time from SPEC-024 T5.7). */
+	variation: boolean,
+	/**
+	 *  A file of the proposal changed after it was made, so Keep opens the change card's
+	 *  refreshed preview (D54).
+	 */
+	changed_since: boolean,
+	/**  The proposal's other files (specification-relative), which Keep reviews first (D35). */
+	other_files: string[],
+};
+
+/**  What a screen shows of its agent results (design §18). */
+export type DesignResults = {
+	/**  The pending results, newest first: the first shows, the others are in the bar's menu. */
+	results: DesignResult[],
+	applied: AppliedResult | null,
+	cooking: CookingRequest[],
 };
 
 /**  One design a proposal contains. */
@@ -2230,6 +2303,26 @@ export type DesignSubmitRequest = {
 	answer_only: boolean,
 	choice: AgentChoice | null,
 	refinement_id: string | null,
+};
+
+/**
+ *  The project's design system as read now: its specification, the revision of each of its
+ *  three files (`None` for one that is missing), its components and its tokens.
+ */
+export type DesignSystem = {
+	specification_id: string,
+	title: string,
+	tokens_revision: string | null,
+	components_revision: string | null,
+	/**
+	 *  Register a `Live` view of `gallery.html` in the design system's specification at this
+	 *  revision to show a component's gallery state.
+	 */
+	gallery_revision: string | null,
+	/**  In the order the components script registers them, at most 200. */
+	components: DesignComponent[],
+	/**  The custom properties of `tokens.css`, each from `TokenSource::DesignSystem`. */
+	tokens: CustomProperty[],
 };
 
 /**  A registered view: the frame loads `url`. */
@@ -2309,26 +2402,6 @@ export type DesignViewSource =
 } }) & { HistoryVersion?: never; Live?: never; ProposalAfter?: never; ProposalBefore?: never } | 
 /**  A version kept in local history. */
 ({ HistoryVersion: {
-/**
- *  The project's design system as read now: its specification, the revision of each of its
- *  three files (`None` for one that is missing), its components and its tokens.
- */
-export type DesignSystem = {
-	specification_id: string,
-	title: string,
-	tokens_revision: string | null,
-	components_revision: string | null,
-	/**
-	 *  Register a `Live` view of `gallery.html` in the design system's specification at this
-	 *  revision to show a component's gallery state.
-	 */
-	gallery_revision: string | null,
-	/**  In the order the components script registers them, at most 200. */
-	components: DesignComponent[],
-	/**  The custom properties of `tokens.css`, each from `TokenSource::DesignSystem`. */
-	tokens: CustomProperty[],
-};
-
 	entry_id: number,
 	side: HistorySide,
 } }) & { AgentCopy?: never; Live?: never; ProposalAfter?: never; ProposalBefore?: never };
@@ -4107,6 +4180,11 @@ export type ProjectRow = {
 	catalog_generation: number,
 	/**  Whether agents and network Git may run for this project's specifications (D39). */
 	trust: ProjectTrust,
+	/**
+	 *  The specification of this project the person chose as its design system (SPEC-024 D56),
+	 *  whose `tokens.css`, `components.js` and `gallery.html` other specifications' screens link.
+	 */
+	design_system: string | null,
 };
 
 /**  How projects are ordered in the catalog. */
@@ -4184,11 +4262,6 @@ export type ProposalDecisions = {
 	accept_all: DecisionAvailability,
 	/**  Accept one displayed block; the same rule as `accept_all`. */
 	accept_block: DecisionAvailability,
-	/**
-	 *  The specification of this project the person chose as its design system (SPEC-024 D56),
-	 *  whose `tokens.css`, `components.js` and `gallery.html` other specifications' screens link.
-	 */
-	design_system: string | null,
 	reject: DecisionAvailability,
 	/**  Recalculate the preview against the current files. */
 	refresh: DecisionAvailability,
@@ -4985,6 +5058,22 @@ export type ResolutionTarget = {
 	message_version: number,
 	resolution_version: number,
 };
+
+/**  Where a result's bar or a cooking marker goes on a screen: the request's first place. */
+export type ResultPlace = 
+/**  The element whose start tag begins at `offset` in the revision shown. */
+({ Element: {
+	offset: number,
+} }) & { Area?: never } | 
+/**  An area, at its region when the screen is shown at the size it was drawn at. */
+({ Area: {
+	region: Region,
+} }) & { Element?: never } | 
+/**
+ *  The screen as a whole: a whole-screen place, a place on another screen, or an element
+ *  that is not found in the revision shown. The interface puts it at the top of the screen.
+ */
+"Screen";
 
 /**
  *  Whether an applied proposal can be reverted now (SPEC-016 A5); interfaces show the reason a
@@ -5972,6 +6061,13 @@ export type UsageSupport =
 /**  The provider reports it only sometimes, or only an approximation of it. */
 "Partial" | "NotReported";
 
+/**  A screen of a canvas: a design of the specification shown in a state. */
+export type UsedScreen = {
+	/**  Relative to the specification folder, as the specification's inventory names it. */
+	file: string,
+	state: string | null,
+};
+
 /**  A UTF-8 half-open byte range in the exact saved source bytes. */
 export type Utf8Range = {
 	start: number,
@@ -6055,10 +6151,3 @@ export type WorkspaceNote = { kind: "Accepted"; proposal_id: string; paths: stri
  *  the turn ran (REQ-102.6).
  */
 { kind: "MayContainRejected"; proposal_id: string };
-/**  A screen of a canvas: a design of the specification shown in a state. */
-export type UsedScreen = {
-	/**  Relative to the specification folder, as the specification's inventory names it. */
-	file: string,
-	state: string | null,
-};
-

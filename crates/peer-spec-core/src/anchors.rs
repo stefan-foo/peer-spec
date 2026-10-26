@@ -173,6 +173,11 @@ impl SourceSnapshot {
         &self.source
     }
 
+    /// The verified file identity the snapshot was read under; `None` only in tests.
+    pub(crate) fn file_identity(&self) -> Option<&str> {
+        self.file_identity.as_deref()
+    }
+
     pub(crate) fn require_revision(&self, expected: &str) -> Result<(), AnchorError> {
         if self.revision != expected {
             return Err(AnchorError::RevisionDigestMismatch {

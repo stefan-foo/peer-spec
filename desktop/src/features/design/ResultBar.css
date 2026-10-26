@@ -1,0 +1,91 @@
+/*
+ * Results in place (SPEC-024 T5.6, REQ-229): the small bar of a shown agent result at the request's
+ * first place, the "Applied by your agent" bar and the "Cooking" marker. The bar floats over the
+ * stage like the tray, in the popover material; its position comes from the surface.
+ */
+.design-result-bar {
+  position: absolute;
+  z-index: var(--z-lifted);
+  box-sizing: border-box;
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  max-width: calc(100% - 2 * var(--space-3));
+  padding: var(--space-1);
+  white-space: nowrap;
+  background: var(--color-popover);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-popover);
+}
+
+.design-result-bar-text {
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-semibold);
+  text-overflow: ellipsis;
+}
+
+/* A request's pictures (designPictures.ts) show the design and its places, not these controls. */
+.design-stage[data-capturing] :is(.design-result-bar, .design-result-failure, .design-cooking) {
+  opacity: 0;
+  transition: none;
+}
+
+/* A decision's failure, under the bar. */
+.design-result-failure {
+  position: absolute;
+  z-index: var(--z-lifted);
+  width: min(360px, calc(100% - 2 * var(--space-3)));
+  margin-top: 40px;
+}
+
+/*
+ * A request the agent is cooking: a quiet pill at the corner of its first place. Drawn over the
+ * design, which is always light, so it keeps its own light colours.
+ */
+.design-cooking {
+  position: absolute;
+  z-index: var(--z-raised);
+  box-sizing: border-box;
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px 0 6px;
+  font-size: 11px;
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+  color: #1d1d1f;
+  white-space: nowrap;
+  pointer-events: none;
+  background: rgb(255 255 255 / 92%);
+  border: 0.5px solid rgb(0 0 0 / 18%);
+  border-radius: 9px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 15%);
+  transform: translateY(-50%);
+}
+
+.design-cooking-spinner {
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid rgb(0 122 255 / 30%);
+  border-top-color: rgb(0 122 255);
+  border-radius: 50%;
+  animation: design-cooking-spin 0.9s linear infinite;
+}
+
+@keyframes design-cooking-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .design-cooking-spinner {
+    border-color: rgb(0 122 255);
+    animation: none;
+  }
+}

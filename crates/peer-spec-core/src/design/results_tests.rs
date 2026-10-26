@@ -1,0 +1,544 @@
+//! Results in place (SPEC-024 T5.6, REQ-229): results listed per screen, the look-again pass
+//! first, other files and files changed since, own changes refused while a result is on screen,
+//! Try again and the requests' states. Runs use the test-only fake provider, whose answer is a
+//! JSON edit script of the agent's copy.
+use super::*;
+use crate::ProjectTrust;
+use crate::agent::{AgentActionIntent, AgentAnswer, AgentRun, AgentRunStatus, ModelRef, ProviderKind};
+use crate::conversations::{
+    ComposerPreferences, ComposerRecipient, DiscussionFilter, DiscussionSort, DiscussionVisibility,
+};
+use crate::design::edit::{DesignEdit, DesignEditElement};
+use crate::design::requests::{
+    DesignDraftInput, DesignPlaceBox, DesignPlaceDetails, DesignPlaceInput, DesignSubmitRequest,
+    DesignViewport,
+};
+use crate::design::views::{DesignViewRequest, DesignViewSource};
+use crate::preferences::InlineChatDefaults;
+use crate::{OwnChangeRefusal, WorkbenchError};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+const WINDOW: &str = "main";
+const ORIGIN: &str = "http://peerspec-design.localhost";
+const DESIGN: &str = "designs/checkout.html";
+const OTHER: &str = "designs/receipt.html";
+const SOURCE: &str = "<!doctype html>
+<html>
+<head><title>Checkout</title></head>
+<body>
+<main class=\"page\">
+<button class=\"pay\">Pay now</button>
+</main>
+</body>
+</html>
+";
+
+/// A trusted project with the specification `specs/checkout` and two designs, whose default
+/// model is the fake provider's.
+struct Fixture {
+    root: PathBuf,
+    app: Workbench,
+    specification_id: String,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-results-{}", uuid::Uuid::new_v4()));
+        let project = root.join("project");
+        for (path, contents) in [
+            ("specs/checkout/README.md", "# Checkout\n"),
+            ("specs/checkout/designs/checkout.html", SOURCE),
+            ("specs/checkout/designs/receipt.html", SOURCE),
+        ] {
+            let path = project.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, contents).unwrap();
+        }
+        let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+        let added = app
+            .add_project(project.to_str().unwrap(), "Shop", ProjectTrust::Trusted)
+            .unwrap();
+        let specification_id = added
+            .catalog
+            .projects
+            .iter()
+            .find(|candidate| candidate.id == added.project_id)
+            .unwrap()
+            .specifications
+            .iter()
+            .find(|specification| specification.relative_path.ends_with("checkout"))
+            .unwrap()
+            .id
+            .clone();
+        app.save_provider_program(
+            ProviderKind::Codex,
+            crate::agent::ProviderProgram {
+                enabled: true,
+                executable_path: Some(crate::test_support::absolute(
+                    "/missing/peer-spec-fake-provider-codex",
+                )),
+            },
+        )
+        .unwrap();
+        app.configure_agent(InlineChatDefaults {
+            model: ModelRef {
+                provider: ProviderKind::Fake,
+                model_id: "fake-model".into(),
+            },
+            reasoning_effort: "standard".into(),
+        })
+        .unwrap();
+        Self {
+            root,
+            app,
+            specification_id,
+        }
+    }
+
+    /// Sends a design request with one place on the design's button; no agent runs yet.
+    /// Returns the discussion and the request message.
+    fn send_request(&self, look_again: bool) -> (String, String) {
+        let place = DesignPlaceInput {
+            target: DesignPlaceTarget::Element {
+                offset: SOURCE.find("<button").unwrap() as u64,
+                stand_in: None,
+            },
+            specification_id: self.specification_id.clone(),
+            screen_path: DESIGN.into(),
+            screen_node: None,
+            source_revision: files::digest(SOURCE.as_bytes()),
+            words: "Make it blue".into(),
+            details: DesignPlaceDetails {
+                bounds: Some(DesignPlaceBox {
+                    x: 22.0,
+                    y: 410.0,
+                    width: 108.0,
+                    height: 64.0,
+                }),
+                viewport: viewport(),
+                styles: BTreeMap::new(),
+                role: "button".into(),
+                name: "Pay now".into(),
+            },
+        };
+        let expected = self
+            .app
+            .open_design_draft(&self.specification_id, DESIGN)
+            .unwrap()
+            .map(|draft| draft.revision);
+        let draft = self
+            .app
+            .save_design_draft(
+                &self.specification_id,
+                DESIGN,
+                expected,
+                DesignDraftInput {
+                    body: String::new(),
+                    preferences: ComposerPreferences::default(),
+                    visibility: DiscussionVisibility::Everyone,
+                    viewport: viewport(),
+                    look_again,
+                    places: vec![place],
+                },
+            )
+            .unwrap();
+        let receipt = self
+            .app
+            .submit_design_request(
+                WINDOW,
+                DesignSubmitRequest {
+                    draft_id: draft.id.clone(),
+                    draft_revision: draft.revision,
+                    discussion_draft: None,
+                    current_place: None,
+                    action: DesignAction::Describe,
+                    action_detail: None,
+                    view_ids: Vec::new(),
+                    submission_id: id(),
+                    content_digest: format!("design-{}-{}", draft.id, draft.revision),
+                    to: ComposerRecipient::Chat,
+                    answer_only: false,
+                    choice: None,
+                    refinement_id: None,
+                },
+                Vec::new(),
+            )
+            .unwrap();
+        (receipt.conversation_id, receipt.message_id)
+    }
+
+    /// A design request whose turn ran to its end with the edit `script`.
+    fn requested_turn(&self, look_again: bool, script: Value) -> (String, String, AgentRun) {
+        let (conversation_id, message_id) = self.send_request(look_again);
+        let run = self
+            .app
+            .begin_agent_action(
+                &conversation_id,
+                &id(),
+                self.app
+                    .read_conversation(&conversation_id)
+                    .unwrap()
+                    .message_version,
+                &message_id,
+                AgentActionIntent::RequestEdit,
+                None,
+            )
+            .unwrap();
+        let run = await_question(&self.app, &run.run_id);
+        (conversation_id, message_id, answer(&self.app, run, script))
+    }
+
+    fn results(&self, path: &str) -> DesignResults {
+        self.app
+            .design_results(&self.specification_id, path, &Cancellation::new())
+            .unwrap()
+    }
+
+    fn state(&self, conversation_id: &str) -> Option<DesignRequestState> {
+        self.app
+            .discussion_summaries(
+                &self.specification_id,
+                None,
+                DiscussionFilter::All,
+                DiscussionSort::LatestActivity,
+                None,
+            )
+            .unwrap()
+            .items
+            .into_iter()
+            .find(|item| item.id == conversation_id)
+            .unwrap()
+            .design_request
+            .unwrap()
+            .state
+    }
+
+    fn show_after(&self, proposal_id: &str) -> String {
+        self.app
+            .register_design_view(
+                WINDOW,
+                ORIGIN,
+                DesignViewRequest {
+                    specification_id: self.specification_id.clone(),
+                    relative_path: DESIGN.into(),
+                    source: DesignViewSource::ProposalAfter {
+                        proposal_id: proposal_id.into(),
+                        variant: None,
+                    },
+                    replaces: None,
+                },
+                &Cancellation::new(),
+            )
+            .unwrap()
+            .view_id
+    }
+
+    /// A direct edit of the button's text on the saved design.
+    fn edit_text(&self) -> Result<crate::OwnChangeReceipt, WorkbenchError> {
+        let saved = std::fs::read(self.design_file()).unwrap();
+        let text = String::from_utf8(saved.clone()).unwrap();
+        self.app.apply_design_edit(
+            &self.specification_id,
+            DESIGN,
+            &files::digest(&saved),
+            &DesignEdit::Text {
+                element: DesignEditElement {
+                    offset: text.find("<button").unwrap() as u64,
+                    stand_in: None,
+                },
+                text: "Pay".into(),
+            },
+        )
+    }
+
+    fn design_file(&self) -> PathBuf {
+        self.root.join("project/specs/checkout").join(DESIGN)
+    }
+
+    fn message_count(&self, conversation_id: &str) -> usize {
+        self.app.list_messages(conversation_id, 0).unwrap().len()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = self.app.close();
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+fn viewport() -> DesignViewport {
+    DesignViewport {
+        width: 393,
+        height: 852,
+        name: Some("iPhone 16".into()),
+    }
+}
+
+fn blue() -> String {
+    SOURCE.replace("class=\"pay\"", "class=\"pay\" style=\"background:blue\"")
+}
+
+/// The fake's edit script that makes the design's button blue, with more files when given.
+fn edit(more: &[(&str, &str)]) -> Value {
+    let mut writes = vec![json!({"path": DESIGN, "text": blue()})];
+    writes.extend(more.iter().map(|(path, text)| json!({"path": path, "text": text})));
+    json!({ "write": writes })
+}
+
+fn await_run(app: &Workbench, run_id: &str, ready: impl Fn(&AgentRun) -> bool) -> AgentRun {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let run = app.agent_run(run_id).unwrap();
+        if ready(&run) {
+            return run;
+        }
+        assert!(Instant::now() < deadline, "run state not reached: {run:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn await_question(app: &Workbench, run_id: &str) -> AgentRun {
+    await_run(app, run_id, |run| run.status == AgentRunStatus::WaitingForAnswers)
+}
+
+/// Answers the fake's question of the waiting `run` with `reply` and waits for its end and for
+/// every worker to finish.
+fn answer(app: &Workbench, run: AgentRun, reply: Value) -> AgentRun {
+    let request = run.question_request.unwrap();
+    let draft = app
+        .read_agent_question_draft(&run.run_id, &request.request_id)
+        .unwrap();
+    let draft = app
+        .save_agent_question_draft(
+            &run.run_id,
+            &request.request_id,
+            draft.revision,
+            vec![AgentAnswer {
+                question_id: request.questions[0].id.clone(),
+                answers: vec![reply.to_string()],
+            }],
+        )
+        .unwrap();
+    app.answer_agent_questions(&run.run_id, &request.request_id, draft.revision)
+        .unwrap();
+    let ended = await_run(app, &run.run_id, |run| !run.status.is_active());
+    assert_eq!(ended.status, AgentRunStatus::Completed, "{:?}", ended.error);
+    assert!(app.wait_for_agents_to_stop(Duration::from_secs(20)).unwrap());
+    ended
+}
+
+#[test]
+fn a_pending_result_is_listed_on_the_screen_it_changes_with_its_other_files() {
+    let fixture = Fixture::new();
+    let (conversation_id, message_id, _) =
+        fixture.requested_turn(false, edit(&[("README.md", "# Checkout\nRevised\n")]));
+
+    let shown = fixture.results(DESIGN);
+    assert_eq!(shown.results.len(), 1);
+    let result = &shown.results[0];
+    assert_eq!(result.request_message_id, message_id);
+    assert_eq!(result.summary.conversation_id, conversation_id);
+    assert_eq!(result.other_files, vec!["README.md".to_owned()]);
+    assert!(!result.changed_since);
+    assert!(!result.variation);
+    // Place 1 is the button in the agent's version, which is also the changed element.
+    let button = blue().find("<button").unwrap() as u32;
+    assert_eq!(result.place, ResultPlace::Element { offset: button });
+    assert_eq!(result.changed_elements, vec![button]);
+    assert!(shown.applied.is_none());
+    assert!(shown.cooking.is_empty());
+    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Ready));
+
+    // The other screen shows no result, and only designs show results.
+    assert!(fixture.results(OTHER).results.is_empty());
+    assert!(matches!(
+        fixture
+            .app
+            .design_results(&fixture.specification_id, "README.md", &Cancellation::new()),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+}
+
+#[test]
+fn a_result_waits_for_its_look_again_check() {
+    let fixture = Fixture::new();
+    let (conversation_id, _, run) = fixture.requested_turn(true, edit(&[]));
+    assert!(fixture.app.look_again_check(&run.run_id).unwrap().is_some());
+
+    let waiting = fixture.results(DESIGN);
+    assert!(waiting.results.is_empty(), "the pass comes first");
+    assert_eq!(waiting.cooking.len(), 1);
+    assert_eq!(waiting.cooking[0].conversation_id, conversation_id);
+    let button = SOURCE.find("<button").unwrap() as u32;
+    assert_eq!(waiting.cooking[0].place, ResultPlace::Element { offset: button });
+    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Cooking));
+
+    fixture
+        .app
+        .skip_look_again(&run.run_id, "No window could render it")
+        .unwrap();
+    let shown = fixture.results(DESIGN);
+    assert_eq!(shown.results.len(), 1);
+    assert!(shown.cooking.is_empty());
+    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Ready));
+}
+
+#[test]
+fn an_own_change_is_refused_while_the_result_is_on_screen() {
+    let fixture = Fixture::new();
+    fixture.requested_turn(false, edit(&[]));
+    let result = fixture.results(DESIGN).results.remove(0);
+
+    let view = fixture.show_after(&result.summary.proposal_id);
+    assert!(matches!(
+        fixture.edit_text(),
+        Err(WorkbenchError::OwnChangeRefused {
+            refusal: OwnChangeRefusal::ResultShown,
+            ..
+        })
+    ));
+    // Another screen is not held.
+    fixture.app.end_design_view(WINDOW, &view);
+    fixture.edit_text().unwrap();
+    let changed = fixture.results(DESIGN).results.remove(0);
+    assert!(changed.changed_since, "Keep reviews the refreshed preview");
+}
+
+#[test]
+fn a_place_can_be_kept_on_a_shown_result() {
+    let fixture = Fixture::new();
+    fixture.requested_turn(false, edit(&[]));
+    let after = files::digest(blue().as_bytes());
+    let snapshot = fixture
+        .app
+        .design_snapshot_at(&fixture.specification_id, DESIGN, &after, &Cancellation::new())
+        .unwrap();
+    snapshot.require_revision(&after).unwrap();
+    // Any other revision is the saved design's, which the caller checks.
+    let saved = fixture
+        .app
+        .design_snapshot_at(&fixture.specification_id, DESIGN, &"0".repeat(64), &Cancellation::new())
+        .unwrap();
+    saved.require_revision(&files::digest(SOURCE.as_bytes())).unwrap();
+}
+
+#[test]
+fn try_again_rejects_the_result_and_starts_one_turn_on_the_same_request() {
+    let fixture = Fixture::new();
+    let (conversation_id, message_id, first) = fixture.requested_turn(false, edit(&[]));
+    let result = fixture.results(DESIGN).results.remove(0);
+    let messages = fixture.message_count(&conversation_id);
+
+    fixture.app.retry_design_request(&message_id).unwrap();
+
+    let rejected = fixture.app.read_proposal(&result.summary.proposal_id).unwrap();
+    assert_eq!(rejected.summary.status, ProposalStatus::Rejected);
+    let runs = fixture.app.list_agent_runs(&conversation_id).unwrap();
+    assert_eq!(runs.len(), 2, "exactly one more turn");
+    let again = runs
+        .into_iter()
+        .find(|run| run.run_id != first.run_id)
+        .unwrap();
+    assert_eq!(again.context_id, first.context_id, "the same agent context");
+    assert_eq!(
+        fixture.app.agent_action(&again.run_id).unwrap().trigger_message_id,
+        message_id
+    );
+    assert_eq!(fixture.message_count(&conversation_id), messages, "no new message");
+    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Cooking));
+    assert!(fixture.results(DESIGN).results.is_empty());
+
+    // Refused while the turn runs.
+    let again = await_question(&fixture.app, &again.run_id);
+    assert!(matches!(
+        fixture.app.retry_design_request(&message_id),
+        Err(WorkbenchError::Conflict(_))
+    ));
+
+    answer(
+        &fixture.app,
+        again,
+        json!({"write": [{"path": DESIGN, "text": SOURCE.replace("Pay now", "Pay")}]}),
+    );
+    let next = fixture.results(DESIGN);
+    assert_eq!(next.results.len(), 1);
+    assert_ne!(next.results[0].summary.proposal_id, result.summary.proposal_id);
+    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Ready));
+}
+
+#[test]
+fn try_again_is_refused_while_a_turn_runs_or_a_check_is_pending() {
+    let fixture = Fixture::new();
+    let (conversation_id, message_id, run) = fixture.requested_turn(true, edit(&[]));
+    assert!(matches!(
+        fixture.app.retry_design_request(&message_id),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    let proposal = fixture
+        .app
+        .agent_run_proposal(&run.run_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fixture.app.read_proposal(&proposal.proposal_id).unwrap().summary.status,
+        ProposalStatus::Pending,
+        "a refusal rejects nothing"
+    );
+    fixture.app.skip_look_again(&run.run_id, "Busy").unwrap();
+
+    // A follow-up turn of the discussion running.
+    let follow_up = fixture
+        .app
+        .begin_agent_action(
+            &conversation_id,
+            &id(),
+            fixture
+                .app
+                .read_conversation(&conversation_id)
+                .unwrap()
+                .message_version,
+            &message_id,
+            AgentActionIntent::RequestEdit,
+            None,
+        )
+        .unwrap();
+    let follow_up = await_question(&fixture.app, &follow_up.run_id);
+    assert!(matches!(
+        fixture.app.retry_design_request(&message_id),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    answer(&fixture.app, follow_up, json!({"write": []}));
+
+    // A request without a result has nothing to try again.
+    let (_, other_message) = fixture.send_request(false);
+    assert!(matches!(
+        fixture.app.retry_design_request(&other_message),
+        Err(WorkbenchError::NotFound(_))
+    ));
+}
+
+#[test]
+fn a_decided_result_leaves_the_screen_with_its_state() {
+    let fixture = Fixture::new();
+    let (conversation_id, _, _) = fixture.requested_turn(false, edit(&[]));
+    let result = fixture.results(DESIGN).results.remove(0);
+    fixture
+        .app
+        .reject_proposal(
+            &result.summary.proposal_id,
+            &result.summary.group_digest,
+            &result.summary.base_revision,
+        )
+        .unwrap();
+    assert!(fixture.results(DESIGN).results.is_empty());
+    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Discarded));
+}

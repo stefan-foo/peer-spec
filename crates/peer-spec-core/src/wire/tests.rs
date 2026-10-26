@@ -458,6 +458,7 @@ fn discussion_inputs_round_trip() {
                 design_request: Some(crate::design::requests::DesignRequestListing {
                     places: 3,
                     whole_design: false,
+                    state: Some(crate::design::results::DesignRequestState::Ready),
                 }),
                 group: Some(DiscussionGroup::NeedsInput),
             }],
@@ -472,7 +473,7 @@ fn discussion_inputs_round_trip() {
                 "person": {"id": "self", "label": "", "is_self": true, "pin": null}, "text": "Done"},
             "starter": {"id": "p1", "label": "Ana", "is_self": false, "pin": "a".repeat(64)},
             "attention": "RunFailed", "group": "NeedsInput",
-            "design_request": {"places": 3, "whole_design": false}}], "next_cursor": null, "has_more": false}),
+            "design_request": {"places": 3, "whole_design": false, "state": "Ready"}}], "next_cursor": null, "has_more": false}),
     );
 }
 

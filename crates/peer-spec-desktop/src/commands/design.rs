@@ -19,7 +19,7 @@ use peer_spec_core::design_protocol::DesignMessage;
 use peer_spec_core::discussions::{DiscussionAnchor, ElementReattachmentRequest};
 use peer_spec_core::{
     CanvasDocument, CustomProperty, DesignDraft, DesignDraftInput, DesignEdit, DesignPlaceTarget,
-    DesignReviewViews, DesignSubmitRequest, DesignView, DesignViewAccounting, DesignViewRequest,
+    DesignResults, DesignReviewViews, DesignSubmitRequest, DesignView, DesignViewAccounting, DesignViewRequest,
     Lane, MAXIMUM_PICTURES, OwnChangeReceipt, ShownDesignRequest, WorkbenchError, WorkbenchFailure,
 };
 use tauri::State;
@@ -332,6 +332,34 @@ pub async fn open_canvas(
         workbench.open_canvas(&specification_id, &relative_path, &cancellation)
     })
     .await
+}
+
+/// The agent results of design `relative_path` (SPEC-024 design §18): pending results newest
+/// first, the edits applied automatically and still on disk, and the requests on this screen
+/// whose agent is cooking. Reads the store, retained objects and the proposals' files.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn design_results(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    relative_path: String,
+) -> Result<DesignResults, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |cancellation| {
+        workbench.design_results(&specification_id, &relative_path, &cancellation)
+    })
+    .await
+}
+
+/// Try again on a shown result (REQ-229.7): rejects the current proposal of design request
+/// `message_id` and starts one more turn of the same agent context on that request; posts no
+/// message. Refused while the agent is still cooking or a look-again check is pending.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn retry_design_request(
+    launched: State<'_, LaunchedWorkbench>,
+    message_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| workbench.retry_design_request(&message_id)).await
 }
 
 /// The designs a proposal contains with the elements to outline on each side, for the change
