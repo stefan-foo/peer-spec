@@ -9,6 +9,7 @@ use crate::collaboration::protocol::command::{
 use crate::collaboration::protocol::control::ErrorCategory;
 use crate::collaboration::protocol::events::{EventKind, EventRecord};
 use crate::collaboration::protocol::hello::ProtocolVersion;
+use crate::collaboration::protocol::replication::UploadOutcome;
 use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest};
 use crate::collaboration::share::{MemberIdentity, SessionAuthority};
 use crate::collaboration::test_fixture::record_digest;
@@ -1771,8 +1772,7 @@ fn attachments_are_noted_and_served_only_for_messages_the_session_disclosed() {
 }
 
 const DESIGN: &str = "designs/checkout.html";
-const DESIGN_SOURCE: &str =
-    "<!doctype html>\n<html><body><main><button class=\"pay\">Pay now</button></main></body></html>\n";
+const DESIGN_SOURCE: &str = "<!doctype html>\n<html><body><main><button class=\"pay\">Pay now</button></main></body></html>\n";
 
 impl Fixture {
     /// Writes the host's design into the specification (before sharing, so it is shared).
@@ -1932,7 +1932,10 @@ fn a_guest_design_request_is_recorded_with_the_picture_it_uploaded() {
     fixture.write_design();
     fixture.share(false);
     let request = fixture.host_design_request();
-    fixture.active().disclose(&fixture.app().core, false).unwrap();
+    fixture
+        .active()
+        .disclose(&fixture.app().core, false)
+        .unwrap();
     let authority = fixture.active().authority.clone();
     let ana = fixture.member(MemberRole::Commenter);
     let other = fixture.member(MemberRole::Commenter);
@@ -1944,30 +1947,56 @@ fn a_guest_design_request_is_recorded_with_the_picture_it_uploaded() {
         failure(&fixture.run(&ana, &unknown)),
         Some(ErrorCategory::ObjectUnavailable)
     );
-    assert!(!authority.upload(other.member, &Sha256Digest([7; 32]), &picture));
-    assert!(!authority.upload(other.member, &Sha256Digest::parse(&crate::files::digest(b"text")).unwrap(), b"text"));
-    assert!(authority.upload(other.member, &digest, &picture));
+    let text_digest = Sha256Digest::parse(&crate::files::digest(b"text")).unwrap();
+    assert_eq!(
+        authority.upload(other.member, &Sha256Digest([7; 32]), &picture),
+        UploadOutcome::Refused
+    );
+    assert_eq!(
+        authority.upload(other.member, &text_digest, b"text"),
+        UploadOutcome::Refused
+    );
+    assert_eq!(
+        authority.upload(other.member, &digest, &picture),
+        UploadOutcome::Kept
+    );
     let (foreign, _, _) = fixture.guest_design_command(&request, &picture, |_| {});
     assert_eq!(
         failure(&fixture.run(&ana, &foreign)),
         Some(ErrorCategory::ObjectUnavailable)
     );
 
-    assert!(authority.upload(ana.member, &digest, &picture));
+    assert_eq!(
+        authority.upload(ana.member, &digest, &picture),
+        UploadOutcome::Kept
+    );
     let (misdescribed, _, _) =
         fixture.guest_design_command(&request, &picture, |attachment| attachment.width = Some(3));
     assert_eq!(
         failure(&fixture.run(&ana, &misdescribed)),
         Some(ErrorCategory::IntegrityFailed)
     );
+    // The refused command used the upload up: the same command again needs it uploaded again.
+    let (unuploaded, _, _) = fixture.guest_design_command(&request, &picture, |_| {});
+    assert_eq!(
+        failure(&fixture.run(&ana, &unuploaded)),
+        Some(ErrorCategory::ObjectUnavailable)
+    );
     let viewer = fixture.member(MemberRole::Viewer);
-    assert!(authority.upload(viewer.member, &digest, &picture));
+    assert_eq!(
+        authority.upload(viewer.member, &digest, &picture),
+        UploadOutcome::Kept
+    );
     let (denied, _, _) = fixture.guest_design_command(&request, &picture, |_| {});
     assert_eq!(
         failure(&fixture.run(&viewer, &denied)),
         Some(ErrorCategory::RoleDenied)
     );
 
+    assert_eq!(
+        authority.upload(ana.member, &digest, &picture),
+        UploadOutcome::Kept
+    );
     let (accepted, message, attachment) = fixture.guest_design_command(&request, &picture, |_| {});
     let receipt = fixture.run(&ana, &accepted);
     assert_eq!(receipt.state, ReceiptState::Committed, "{receipt:?}");
@@ -2006,4 +2035,152 @@ fn a_guest_design_request_is_recorded_with_the_picture_it_uploaded() {
     assert_eq!(authority.all_design_notes(), notes);
     // The picture is served to members as an attachment of a disclosed message.
     assert_eq!(authority.attachment_object(&digest), Some(picture));
+}
+
+/// The host holds at most one request's pictures per member, in memory only: a further upload is
+/// `Busy`, a held picture reaches the object store only when a command records it, and a new
+/// connection group of the member forgets what no command used.
+#[test]
+fn held_uploads_are_bounded_per_member_and_written_only_when_used() {
+    use crate::collaboration::test_fixture::tiny_png;
+    use crate::design::requests::MAXIMUM_PICTURES;
+    let fixture = Fixture::new();
+    fixture.write_design();
+    fixture.share(false);
+    let request = fixture.host_design_request();
+    fixture
+        .active()
+        .disclose(&fixture.app().core, false)
+        .unwrap();
+    let authority = fixture.active().authority.clone();
+    let ana = fixture.member(MemberRole::Commenter);
+    let other = fixture.member(MemberRole::Commenter);
+    let pictures: Vec<Vec<u8>> = (1..=MAXIMUM_PICTURES as u8 + 1).map(tiny_png).collect();
+    let digest = |picture: &[u8]| Sha256Digest::parse(&crate::files::digest(picture)).unwrap();
+    let stored = |picture: &[u8]| {
+        crate::storage::object_path(fixture.app().core.directory(), &digest(picture).to_string())
+            .unwrap()
+            .exists()
+    };
+    for picture in &pictures[..MAXIMUM_PICTURES] {
+        assert_eq!(
+            authority.upload(ana.member, &digest(picture), picture),
+            UploadOutcome::Kept
+        );
+    }
+    // Uploading a held picture again holds nothing more.
+    assert_eq!(
+        authority.upload(ana.member, &digest(&pictures[0]), &pictures[0]),
+        UploadOutcome::Kept
+    );
+    let extra = &pictures[MAXIMUM_PICTURES];
+    assert_eq!(
+        authority.upload(ana.member, &digest(extra), extra),
+        UploadOutcome::Busy
+    );
+    // Another member's allowance is its own.
+    assert_eq!(
+        authority.upload(other.member, &digest(extra), extra),
+        UploadOutcome::Kept
+    );
+    assert!(
+        pictures.iter().all(|picture| !stored(picture)),
+        "nothing on disk yet"
+    );
+
+    let (command, _, _) = fixture.guest_design_command(&request, &pictures[0], |_| {});
+    let receipt = fixture.run(&ana, &command);
+    assert_eq!(receipt.state, ReceiptState::Committed, "{receipt:?}");
+    assert!(stored(&pictures[0]));
+    assert!(!stored(&pictures[1]));
+    // The command used its picture, which frees room for one more.
+    assert_eq!(
+        authority.upload(ana.member, &digest(extra), extra),
+        UploadOutcome::Kept
+    );
+    assert_eq!(
+        authority.upload(ana.member, &digest(&pictures[0]), &pictures[0]),
+        UploadOutcome::Busy
+    );
+    authority.group_started(ana.member);
+    assert_eq!(
+        authority.upload(ana.member, &digest(&pictures[0]), &pictures[0]),
+        UploadOutcome::Kept
+    );
+    let (forgotten, _, _) = fixture.guest_design_command(&request, &pictures[1], |_| {});
+    assert_eq!(
+        failure(&fixture.run(&ana, &forgotten)),
+        Some(ErrorCategory::ObjectUnavailable)
+    );
+}
+
+/// A replayed message (same identity, author and body under a new operation) is accepted only
+/// with the design request and attachments recorded for it; a different design is refused as a
+/// conflict and leaves the recorded rows and attachments as they were.
+#[test]
+fn a_replayed_design_message_must_carry_the_same_design() {
+    use crate::collaboration::design_notes::{self, DesignPost};
+    use crate::collaboration::test_fixture::tiny_png;
+    let fixture = Fixture::new();
+    fixture.write_design();
+    fixture.share(false);
+    let request = fixture.host_design_request();
+    fixture
+        .active()
+        .disclose(&fixture.app().core, false)
+        .unwrap();
+    let authority = fixture.active().authority.clone();
+    let ana = fixture.member(MemberRole::Commenter);
+    let picture = tiny_png(1);
+    let digest = Sha256Digest::parse(&crate::files::digest(&picture)).unwrap();
+    assert_eq!(
+        authority.upload(ana.member, &digest, &picture),
+        UploadOutcome::Kept
+    );
+    let (created, message, _) = fixture.guest_design_command(&request, &picture, |_| {});
+    let receipt = fixture.run(&ana, &created);
+    assert_eq!(receipt.state, ReceiptState::Committed, "{receipt:?}");
+    let recorded = || {
+        let app = fixture.app();
+        let reads = app.core.reads().unwrap();
+        design_notes::post_of(&reads, &message.to_lowercase())
+            .unwrap()
+            .unwrap()
+    };
+    let before = recorded();
+    let replay = |design: &DesignPost| {
+        fixture.command(
+            CommandKind::PostMessage,
+            json!({
+                "conversation": created.input["conversation"],
+                "message": message,
+                "body": "Bigger",
+                "design": design,
+            }),
+        )
+    };
+    let mut changed = before.clone();
+    changed.request.action_detail = Some("Another detail".into());
+    assert_eq!(
+        failure(&fixture.run(&ana, &replay(&changed))),
+        Some(ErrorCategory::OperationConflict)
+    );
+    assert_eq!(recorded(), before);
+    let same = fixture.run(&ana, &replay(&before));
+    assert_eq!(same.state, ReceiptState::Committed, "{same:?}");
+    assert_eq!(recorded(), before);
+
+    // A look-again picture names its screen without a place; it is held to a place's path rules.
+    assert_eq!(
+        authority.upload(ana.member, &digest, &picture),
+        UploadOutcome::Kept
+    );
+    let (mut outside, _, _) = fixture.guest_design_command(&request, &picture, |_| {});
+    let shown = &mut outside.input["design"]["request"]["pictures"][0];
+    shown["role"] = json!("LookAgain");
+    shown["screen_path"] = json!("../outside.html");
+    assert_eq!(
+        failure(&fixture.run(&ana, &outside)),
+        Some(ErrorCategory::InvalidFrame)
+    );
 }

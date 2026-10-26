@@ -109,7 +109,7 @@ use super::protocol::presence::{
 };
 use super::protocol::replication::{
     MAX_ATTACHMENT_OBJECT_BYTES, MAX_OBJECT_BYTES, ObjectReply, ObjectRequest, ObjectUpload,
-    Resume, UploadReply,
+    Resume, UploadOutcome, UploadReply,
 };
 use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use super::share::{
@@ -1609,6 +1609,8 @@ impl Shared {
                 if let Some(old) = old {
                     state.end_group(member, old, self);
                 }
+                // Pictures uploaded in an earlier group wait for no command any more.
+                self.authority.group_started(member);
                 let mut tag = [0; 32];
                 tag.copy_from_slice(hmac::sign(&self.group_key, &token.0).as_ref());
                 if let Some(record) = state.members.get_mut(&member) {
@@ -2767,17 +2769,20 @@ impl Worker {
         }
     }
 
-    /// Receives the chunks of `upload` in order and answers with an [`UploadReply`]: kept when
-    /// the member may post (Commenter or above) and [`SessionAuthority::upload`] took the bytes.
-    /// Chunks that do not continue the upload end the path with `InvalidFrame`.
+    /// Receives the chunks of `upload` in order and answers with an [`UploadReply`]: the outcome
+    /// of [`SessionAuthority::upload`] when the member may post (Commenter or above), which is
+    /// checked before any chunk is read; otherwise the chunks are read and dropped unbuffered and
+    /// the upload is refused. Chunks that do not continue the upload end the path with
+    /// `InvalidFrame`.
     fn receive_upload(
         &self,
         path: &mut PathConnection,
         upload: ObjectUpload,
     ) -> Result<(), WorkerEnd> {
+        let may_post = self.current_role(path, None)?.role >= MemberRole::Commenter;
         // At most MAX_UPLOAD_BYTES, checked when the offer was decoded.
         let size = usize::try_from(upload.size).map_err(|_| WorkerEnd::Protocol)?;
-        let mut bytes = Vec::with_capacity(size);
+        let mut bytes = Vec::with_capacity(if may_post { size } else { 0 });
         for index in 0..size.div_ceil(CHUNK_SIZE) {
             let frame = loop {
                 if let Some(frame) = self.next_frame(path, POLL_SLICE)? {
@@ -2799,18 +2804,21 @@ impl Worker {
                 send_error(&mut path.connection, ErrorCategory::InvalidFrame);
                 return Err(WorkerEnd::Protocol);
             };
-            bytes.extend_from_slice(chunk.data);
+            if may_post {
+                bytes.extend_from_slice(chunk.data);
+            }
         }
-        let identity = self.current_role(path, None)?;
-        let accepted = identity.role >= MemberRole::Commenter
-            && self
-                .shared
+        let outcome = if may_post {
+            self.shared
                 .authority
-                .upload(path.member, &upload.object, &bytes);
+                .upload(path.member, &upload.object, &bytes)
+        } else {
+            UploadOutcome::Refused
+        };
         path.connection.send(
             &UploadReply {
                 object: upload.object,
-                accepted,
+                outcome,
             },
             deadline(),
         )?;

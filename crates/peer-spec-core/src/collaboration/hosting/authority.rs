@@ -8,11 +8,14 @@
 //! refused with `RoleDenied`. A design request (`design`) is a message: who may post may send one
 //! (SPEC-024 D19).
 //!
-//! A guest's design pictures arrive on its object path before the command that references them
-//! ([`SessionAuthority::upload`]); the host keeps the last [`MAX_WAITING_UPLOADS`] checked pictures
-//! of each member in memory and refuses, with `ObjectUnavailable`, a command whose picture that
-//! member did not upload, and with `IntegrityFailed` one whose attachment does not describe the
-//! uploaded bytes.
+//! A guest's design pictures arrive on its object path just before the command that references
+//! them ([`SessionAuthority::upload`]). The host holds at most [`MAX_HELD_UPLOADS`] checked
+//! pictures of each member in memory, none written to disk; the next command that references
+//! them uses them up (installing the ones a design request records), and a new connection group
+//! of the member forgets the rest. It refuses, with `ObjectUnavailable`, a command whose picture
+//! that member does not hold, and with `IntegrityFailed` one whose attachment does not describe
+//! the uploaded bytes. A replayed message (same identity, author and body) is accepted only with
+//! the same design request and attachments; otherwise it is refused with `OperationConflict`.
 //!
 //! An Editor's agent edit (`PublishProposal`, D12) becomes a `PeerPublication` proposal of the
 //! review module. With automatic application it is applied through the journalled source
@@ -41,6 +44,7 @@ use crate::collaboration::protocol::command::{
 };
 use crate::collaboration::protocol::control::ErrorCategory;
 use crate::collaboration::protocol::events::{Actor, EventKind, EventRecord, KnownEventKind};
+use crate::collaboration::protocol::replication::UploadOutcome;
 use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use crate::collaboration::share::{
     AgentNote, AgentNotes, CorrectMessageInput, CreateDiscussionInput, DiscussionCreatedBody,
@@ -67,14 +71,21 @@ use crate::{ChangeKind, CoreState, WorkbenchError, files};
 use rusqlite::{OptionalExtension, params};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-/// Most checked design pictures the host keeps waiting for one member's commands; an older one
-/// is forgotten when a newer one arrives. A request has at most eight pictures.
-pub(super) const MAX_WAITING_UPLOADS: usize = 32;
+/// Most checked design pictures the host holds for one member's next command: one request's
+/// pictures, so at most this many times [`crate::collaboration::protocol::replication::MAX_UPLOAD_BYTES`]
+/// of memory per member. A further upload is answered `Busy` and nothing is held.
+pub(super) const MAX_HELD_UPLOADS: usize = crate::design::requests::MAXIMUM_PICTURES;
+
+/// A checked design picture a member uploaded that no command has used yet.
+struct HeldUpload {
+    digest: Sha256Digest,
+    bytes: Vec<u8>,
+}
 
 /// A person's access to the shared specification (`share_access`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,10 +155,10 @@ pub(super) struct ShareAuthority {
     notifier: Mutex<Option<CommitNotifier>>,
     /// Serializes this share's Editor agent edits (D12), from the base check to the answer.
     edits: Mutex<()>,
-    /// The digests of the design pictures each member uploaded and the host checked and
-    /// installed, oldest first, at most [`MAX_WAITING_UPLOADS`] per member. Memory only: after a
-    /// restart the guest's next connection uploads again.
-    uploads: Mutex<HashMap<WireUuid, VecDeque<String>>>,
+    /// The checked design pictures each member uploaded that no command used yet, at most
+    /// [`MAX_HELD_UPLOADS`] per member. Memory only: forgotten when the member attaches a new
+    /// connection group, and after a restart.
+    uploads: Mutex<HashMap<WireUuid, Vec<HeldUpload>>>,
 }
 
 /// How far the publication transaction of an agent edit answered it.
@@ -574,7 +585,7 @@ impl ShareAuthority {
                 model: agent.model.clone(),
             },
         };
-        replications.push(post_shared_message(
+        let posted = post_shared_message(
             log.connection(),
             &PostedMessage {
                 conversation_id: local,
@@ -586,7 +597,16 @@ impl ShareAuthority {
                 sync: MessageSync::Committed,
                 replies_to: input.replies_to.map(|replied| replied.to_string()),
             },
-        )?);
+        )?;
+        // A replay of a recorded message (same identity, author and body) must also carry the
+        // same design request; it never replaces the recorded one.
+        let replayed = matches!(posted, Replication::Unchanged);
+        if replayed
+            && design_notes::post_of(log.connection(), &input.message.to_string())? != input.design
+        {
+            return Err(Refusal::terminal(ErrorCategory::OperationConflict));
+        }
+        replications.push(posted);
         if let Some((action, owner)) = addressed {
             agent_requests::mark_request(
                 log.connection(),
@@ -595,7 +615,9 @@ impl ShareAuthority {
                 &owner,
             )?;
         }
-        if let Some(design) = &input.design {
+        if let Some(design) = &input.design
+            && !replayed
+        {
             self.record_design(log.connection(), member, &input.message.to_string(), design)?;
         }
         if !log.view().messages.contains_key(&input.message) {
@@ -615,10 +637,12 @@ impl ShareAuthority {
     }
 
     /// Records a guest's design request with its message `message_id`, inside the command's
-    /// transaction: each picture must be one `member` uploaded ([`SessionAuthority::upload`]) and
-    /// still in the object store, and its attachment must describe those bytes as the design
-    /// module checks a picture; then the pictures become the message's attachments (with the
-    /// guest's record identities, so its own list stays as it is) and the request its rows.
+    /// transaction: at most a request's pictures, each one `member` holds uploaded
+    /// ([`SessionAuthority::upload`]) and whose attachment describes those bytes as the design
+    /// module checks a picture; the pictures are installed in the object store, then become the
+    /// message's attachments (with the guest's record identities, so its own list stays as it
+    /// is) and the request its rows. An installed picture of a transaction that does not commit
+    /// is left to storage maintenance.
     fn record_design(
         &self,
         connection: &rusqlite::Connection,
@@ -629,17 +653,19 @@ impl ShareAuthority {
         if !design.valid() {
             return Err(Refusal::terminal(ErrorCategory::InvalidFrame));
         }
+        if design.request.pictures.len() > crate::design::requests::MAXIMUM_PICTURES {
+            return Err(Refusal::terminal(ErrorCategory::LimitExceeded));
+        }
+        let core = self
+            .core
+            .upgrade()
+            .ok_or(Refusal::transient(ErrorCategory::StorageUnavailable))?;
         let mut records = Vec::with_capacity(design.attachments.len());
         for (number, attachment) in (1..).zip(&design.attachments) {
-            let digest = attachment.digest.to_string();
-            let uploaded = lock(&self.uploads)
+            let bytes = lock(&self.uploads)
                 .get(&member)
-                .is_some_and(|waiting| waiting.contains(&digest));
-            let bytes = uploaded
-                .then(|| crate::storage::object_path(&self.objects_directory, &digest).ok())
-                .flatten()
-                .and_then(|path| std::fs::read(path).ok())
-                .filter(|bytes| files::digest(bytes) == digest)
+                .and_then(|held| held.iter().find(|held| held.digest == attachment.digest))
+                .map(|held| held.bytes.clone())
                 .ok_or(Refusal::terminal(ErrorCategory::ObjectUnavailable))?;
             let candidate =
                 crate::design::requests::inspect_picture(number, &attachment.name, &bytes)
@@ -650,6 +676,8 @@ impl ShareAuthority {
             if !described {
                 return Err(Refusal::terminal(ErrorCategory::IntegrityFailed));
             }
+            core.objects()
+                .install(&attachment.digest.to_string(), &bytes)?;
             records.push(attachment.clone().into_record());
         }
         crate::attachments::replace_message(connection, message_id, &records)?;
@@ -1034,7 +1062,16 @@ impl SessionAuthority for ShareAuthority {
             return failed(command.op, ErrorCategory::StorageUnavailable);
         };
         let digest = command_input_digest(command).to_string();
-        match self.run_command(&core, member, command, &digest) {
+        let result = self.run_command(&core, member, command, &digest);
+        // A command uses up the pictures it references, whatever its outcome: the guest uploads
+        // them again before it sends the command again.
+        let used = design_notes::uploads_of(command);
+        if !used.is_empty()
+            && let Some(held) = lock(&self.uploads).get_mut(&member.member)
+        {
+            held.retain(|upload| !used.contains(&upload.digest));
+        }
+        match result {
             Ok(receipt) => receipt,
             Err(refusal) => {
                 let receipt = failed(command.op, refusal.category);
@@ -1157,25 +1194,29 @@ impl SessionAuthority for ShareAuthority {
         design_notes::notes_for(&reads, &disclosed).unwrap_or_default()
     }
 
-    fn upload(&self, member: WireUuid, digest: &Sha256Digest, bytes: &[u8]) -> bool {
-        let Some(core) = self.core.upgrade() else {
-            return false;
-        };
-        let digest = digest.to_string();
-        let kept = files::digest(bytes) == digest
-            && crate::design::requests::inspect_picture(1, "the uploaded picture", bytes).is_ok()
-            && core.objects().install(&digest, bytes).is_ok();
-        if kept {
-            let mut uploads = lock(&self.uploads);
-            let waiting = uploads.entry(member).or_default();
-            if !waiting.contains(&digest) {
-                if waiting.len() >= MAX_WAITING_UPLOADS {
-                    waiting.pop_front();
-                }
-                waiting.push_back(digest);
-            }
+    fn upload(&self, member: WireUuid, digest: &Sha256Digest, bytes: &[u8]) -> UploadOutcome {
+        let picture = files::digest(bytes) == digest.to_string()
+            && crate::design::requests::inspect_picture(1, "the uploaded picture", bytes).is_ok();
+        if !picture {
+            return UploadOutcome::Refused;
         }
-        kept
+        let mut uploads = lock(&self.uploads);
+        let held = uploads.entry(member).or_default();
+        if held.iter().any(|upload| upload.digest == *digest) {
+            return UploadOutcome::Kept;
+        }
+        if held.len() >= MAX_HELD_UPLOADS {
+            return UploadOutcome::Busy;
+        }
+        held.push(HeldUpload {
+            digest: *digest,
+            bytes: bytes.to_vec(),
+        });
+        UploadOutcome::Kept
+    }
+
+    fn group_started(&self, member: WireUuid) {
+        lock(&self.uploads).remove(&member);
     }
 
     fn attachment_object(&self, digest: &Sha256Digest) -> Option<Vec<u8>> {

@@ -102,7 +102,10 @@ fn uploads_are_bounded_to_a_design_picture_and_travel_on_the_object_path() {
         .unwrap();
     let expected = format!(r#"{{"object":"{}","size":1024}}"#, "02".repeat(32));
     assert_eq!(&out[5..], expected.as_bytes());
-    assert_eq!(ObjectUpload::decode_payload(expected.as_bytes()), Ok(upload));
+    assert_eq!(
+        ObjectUpload::decode_payload(expected.as_bytes()),
+        Ok(upload)
+    );
     for size in [0, MAX_UPLOAD_BYTES + 1] {
         let payload = format!(r#"{{"object":"{}","size":{size}}}"#, "02".repeat(32));
         assert_eq!(
@@ -112,7 +115,7 @@ fn uploads_are_bounded_to_a_design_picture_and_travel_on_the_object_path() {
     }
     let reply = UploadReply {
         object: digest,
-        accepted: true,
+        outcome: UploadOutcome::Kept,
     };
     reply
         .encode(&limits(ConnectionPath::Objects), &mut Vec::new())

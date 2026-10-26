@@ -15,7 +15,7 @@
 //!
 //! Dependency direction: uses the codec and `crate::attachments`; used by `hosting` (reads) and
 //! `replica` (writes).
-use super::hosting::{local_message, wire_id};
+use super::hosting::{local_message_of, wire_id};
 use super::protocol::frame::FrameKind;
 use super::protocol::scalar::{Sha256Digest, WireUuid};
 use super::protocol::{ControlMessage, DecodeError, strict_json};
@@ -227,12 +227,14 @@ pub(crate) fn referenced_by_disclosed_message(
 
 /// Makes the attachments of the replica message named by `note` the note's, inside the caller's
 /// transaction. Returns the message's conversation when the list changed; `None` for a message
-/// this replica does not hold or an identical list.
+/// this replica does not hold in a discussion of `specification_id` (the replica's) or an
+/// identical list.
 pub(crate) fn apply_note(
     connection: &Connection,
+    specification_id: &str,
     note: &AttachmentNote,
 ) -> Result<Option<String>, WorkbenchError> {
-    let Some(message) = local_message(connection, note.message)? else {
+    let Some(message) = local_message_of(connection, specification_id, note.message)? else {
         return Ok(None);
     };
     let records: Vec<Attachment> = note
