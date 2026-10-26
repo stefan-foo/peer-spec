@@ -1342,7 +1342,7 @@ fn attachments_reach_only_members_that_negotiated_them() {
 }
 
 /// Uploads `bytes` as `digest` on `group`'s object path and returns the host's answer.
-fn upload(group: &mut guest::ConnectionGroup, digest: Sha256Digest, bytes: &[u8]) -> bool {
+fn upload(group: &mut guest::ConnectionGroup, digest: Sha256Digest, bytes: &[u8]) -> UploadOutcome {
     let limits = FrameLimits::negotiated(ConnectionPath::Objects, group.objects.negotiated());
     group
         .objects
@@ -1371,7 +1371,7 @@ fn upload(group: &mut guest::ConnectionGroup, digest: Sha256Digest, bytes: &[u8]
     let frame = group.objects.receive(Instant::now() + WAIT).unwrap();
     let reply: UploadReply = frame.decode().unwrap();
     assert_eq!(reply.object, digest);
-    reply.accepted
+    reply.outcome
 }
 
 /// A member whose build lacks `design` gets no design notes (it sees the plain message with its
@@ -1400,9 +1400,14 @@ fn design_reaches_only_members_that_negotiated_it() {
     let older_guest = Guest::new();
     let older_joined = older_guest.admitted(&host.session, "Old", MemberRole::Commenter);
     let older = Hello {
-        optional: ["presence", "presence-activity", "agent-requests", "attachments"]
-            .map(|name| Capability::new(name).unwrap())
-            .to_vec(),
+        optional: [
+            "presence",
+            "presence-activity",
+            "agent-requests",
+            "attachments",
+        ]
+        .map(|name| Capability::new(name).unwrap())
+        .to_vec(),
         ..Hello::local()
     };
     let mut old_group = guest::open_group_with_hello(
@@ -1466,14 +1471,23 @@ fn design_reaches_only_members_that_negotiated_it() {
     assert!(attachments < designs, "{kinds:?}");
     let picture: Vec<u8> = (0..CHUNK_SIZE * 2 + 10).map(|index| index as u8).collect();
     let digest = sha256(&picture);
-    assert!(upload(&mut group, digest, &picture));
+    assert_eq!(upload(&mut group, digest, &picture), UploadOutcome::Kept);
     let member = host.authority.uploads()[0].0;
-    assert_eq!(host.authority.uploads(), vec![(member, digest, picture.clone())]);
-    assert!(!upload(&mut group, Sha256Digest([9; 32]), &picture));
+    assert_eq!(
+        host.authority.uploads(),
+        vec![(member, digest, picture.clone())]
+    );
+    assert_eq!(
+        upload(&mut group, Sha256Digest([9; 32]), &picture),
+        UploadOutcome::Refused
+    );
 
     host.authority
         .set_role(guest.pin(), Some(MemberRole::Viewer));
     let other: Vec<u8> = vec![3; 100];
-    assert!(!upload(&mut group, sha256(&other), &other));
+    assert_eq!(
+        upload(&mut group, sha256(&other), &other),
+        UploadOutcome::Refused
+    );
     assert_eq!(host.authority.uploads().len(), 1);
 }

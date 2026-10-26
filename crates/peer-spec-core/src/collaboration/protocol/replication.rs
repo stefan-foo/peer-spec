@@ -10,8 +10,8 @@
 //!
 //! With `design`, the object path also carries a guest's design pictures to the host: the guest
 //! sends an [`ObjectUpload`] followed by the object's chunks, and the host answers with one
-//! [`UploadReply`] after checking the bytes (SPEC-024 design §13). The guest sends the command
-//! that references a picture only after the host kept it.
+//! [`UploadReply`] after checking the bytes (SPEC-024 design §13). The guest uploads one
+//! command's pictures just before it sends that command, and only after the host kept each.
 //!
 //! Dependency direction: uses `scalar`, `strict_json` and `frame`.
 use super::frame::FrameKind;
@@ -169,16 +169,31 @@ impl ControlMessage for ObjectUpload {
     }
 }
 
-/// The host's answer to an [`ObjectUpload`]: `accepted` when the bytes matched their digest and
-/// the host kept them as a design picture of the uploading member; refused otherwise (not an
-/// image the host takes, or too many uploads waiting). A command that references a refused or
-/// never uploaded picture is refused.
+wire_names! {
+    /// What the host did with an [`ObjectUpload`].
+    // Provisional until P0 freezes the field tables (SPEC-009 D5).
+    pub enum UploadOutcome {
+        /// The bytes matched their digest and are a design picture: the host holds them for the
+        /// member's next command that references them.
+        Kept,
+        /// Not a picture the host takes (or the member may not post): a command that references
+        /// it cannot succeed.
+        Refused,
+        /// The member already holds a request's worth of pictures no command has used; nothing is
+        /// kept. The guest reconnects, which forgets them, and uploads again.
+        Busy,
+    }
+}
+
+/// The host's answer to an [`ObjectUpload`]. A command that references a picture the member did
+/// not upload in its current connection group, or whose upload a command already used, is
+/// refused.
 // Provisional until P0 freezes the field tables (SPEC-009 D5): field names and order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UploadReply {
     pub object: Sha256Digest,
-    pub accepted: bool,
+    pub outcome: UploadOutcome,
 }
 
 impl ControlMessage for UploadReply {

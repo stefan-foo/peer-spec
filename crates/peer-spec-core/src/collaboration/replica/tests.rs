@@ -1867,6 +1867,56 @@ fn attachment_notes_fill_replica_messages_and_repeat_harmlessly() {
     assert_eq!(records, 1);
 }
 
+/// A note names a message by its identity only: one of a discussion of another specification on
+/// this device is never changed, whatever the note says.
+#[test]
+fn notes_change_only_messages_of_the_replicas_specification() {
+    use crate::collaboration::design_notes::request_of;
+    use crate::collaboration::test_fixture::{design_note, tiny_png};
+    let mut replica = Replica::new("commenter");
+    replica.joined();
+    let (conversation, message) = replica.host_discussion();
+    let specification_of = |specification_id: &str| {
+        let state = replica.app.writer().unwrap();
+        let connection = &state.store.connection;
+        connection
+            .execute_batch("PRAGMA foreign_keys=OFF;")
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE conversations SET specification_id=?1 WHERE lower(id)=?2",
+                params![specification_id, conversation.to_string()],
+            )
+            .unwrap();
+        connection.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    };
+    let specification_id: String = replica
+        .app
+        .core
+        .reads()
+        .unwrap()
+        .query_row(
+            "SELECT specification_id FROM conversations WHERE lower(id)=?1",
+            [conversation.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let recorded = || request_of(&replica.app.core.reads().unwrap(), &message.to_string()).unwrap();
+    specification_of("another-specification");
+    let attachments = attachment_note(message, "screen-1.png", &tiny_png(1));
+    let note = design_note(message, attachments.attachments[0].id);
+    replica.sink.attachment_notes(&[attachments.clone()]);
+    replica.sink.design_notes(&[note.clone()]);
+    specification_of(&specification_id);
+    assert!(message_attachments(&replica, conversation).is_empty());
+    assert_eq!(recorded(), None);
+    // Back in the replica's specification, the same notes apply.
+    replica.sink.attachment_notes(&[attachments]);
+    replica.sink.design_notes(&[note.clone()]);
+    assert_eq!(message_attachments(&replica, conversation).len(), 1);
+    assert_eq!(recorded(), Some(note.request));
+}
+
 /// Callers waiting for the same object share one request and are all released by the one
 /// transfer that installs it.
 #[test]
@@ -2125,9 +2175,7 @@ fn design_notes_follow_attachment_notes_and_refused_ones_leave_a_plain_message()
     let (_, message) = replica.host_discussion();
     let attachments = attachment_note(message, "screen-1.png", &tiny_png(1));
     let note = design_note(message, attachments.attachments[0].id);
-    let recorded = || {
-        request_of(&replica.app.core.reads().unwrap(), &message.to_string()).unwrap()
-    };
+    let recorded = || request_of(&replica.app.core.reads().unwrap(), &message.to_string()).unwrap();
 
     replica.sink.design_notes(&[note.clone()]);
     assert_eq!(recorded(), None, "a note before its attachments is skipped");

@@ -936,7 +936,8 @@ impl Sink {
 impl Sink {
     /// Records the host's attachment notes in one writer transaction: each note makes the
     /// attachments of a message the replica holds the host's list. A note on a message this
-    /// replica does not hold is skipped (the batch that carries it is followed by its notes).
+    /// replica does not hold (in its specification) is skipped (the batch that carries it is
+    /// followed by its notes).
     fn apply_attachment_notes(&self, notes: &[AttachmentNote]) -> Result<(), WorkbenchError> {
         let state = self.core.writer()?;
         let mut changed: Vec<String> = Vec::new();
@@ -945,8 +946,12 @@ impl Sink {
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
+            let Some(binding) = binding::by_session(&transaction, self.session())? else {
+                return Ok(());
+            };
             for note in notes {
-                if let Some(conversation_id) = attachment_notes::apply_note(&transaction, note)?
+                if let Some(conversation_id) =
+                    attachment_notes::apply_note(&transaction, &binding.specification_id, note)?
                     && !changed.contains(&conversation_id)
                 {
                     changed.push(conversation_id);

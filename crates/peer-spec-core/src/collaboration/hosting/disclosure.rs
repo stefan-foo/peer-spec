@@ -268,7 +268,7 @@ fn disclose_messages(
     let messages: Vec<(String, i64, Option<String>)> = connection
         .prepare(
             "SELECT id,version,replies_to FROM messages WHERE conversation_id=?1 AND sync='committed'
-             ORDER BY ordinal",
+             AND actor<>'peer-spec' ORDER BY ordinal",
         )?
         .query_map([conversation_id], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
@@ -297,6 +297,8 @@ fn disclose_messages(
                 let agent = match author {
                     Author::LocalHuman => None,
                     Author::Provider { provider, model } => Some(AgentAuthor { provider, model }),
+                    // Peer Spec's own messages (SPEC-024 look-again) stay on this device.
+                    Author::PeerSpec => continue,
                 };
                 log.push(
                     KnownEventKind::MessagePosted,
@@ -438,6 +440,25 @@ pub(super) fn local_conversation(
         .query_row(
             "SELECT id FROM conversations WHERE id=?1 OR lower(id)=?1 LIMIT 1",
             [wire],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// The stored identity of a message of a discussion of `specification_id` named by its wire
+/// identity, whatever its letter case; `None` for a message held only elsewhere. A replica applies
+/// the host's notes only to messages of its own specification.
+pub(crate) fn local_message_of(
+    connection: &Connection,
+    specification_id: &str,
+    wire: WireUuid,
+) -> Result<Option<String>, WorkbenchError> {
+    let wire = wire.to_string();
+    Ok(connection
+        .query_row(
+            "SELECT m.id FROM messages m JOIN conversations c ON c.id=m.conversation_id
+             WHERE (m.id=?1 OR lower(m.id)=?1) AND c.specification_id=?2 LIMIT 1",
+            params![wire, specification_id],
             |row| row.get(0),
         )
         .optional()?)

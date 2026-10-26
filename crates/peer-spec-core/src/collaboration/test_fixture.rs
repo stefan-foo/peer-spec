@@ -6,6 +6,7 @@ use super::protocol::command::{CommandEnvelope, Receipt, ReceiptState};
 use super::protocol::control::ErrorCategory;
 use super::protocol::events::{Actor, EventKind, EventRecord, KnownEventKind};
 use super::protocol::hello::ProtocolVersion;
+use super::protocol::replication::UploadOutcome;
 use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use super::share::{
     AgentNote, LinkState, MemberIdentity, PresenceEntry, ReplicaFailure, ReplicaSink,
@@ -282,16 +283,19 @@ impl SessionAuthority for FakeAuthority {
     }
 
     /// Keeps bytes that match their digest, unless told to refuse every upload.
-    fn upload(&self, member: WireUuid, digest: &Sha256Digest, bytes: &[u8]) -> bool {
+    fn upload(&self, member: WireUuid, digest: &Sha256Digest, bytes: &[u8]) -> UploadOutcome {
         if self.refuse_uploads.load(Ordering::SeqCst) || sha256(bytes) != *digest {
-            return false;
+            return UploadOutcome::Refused;
         }
         self.uploads
             .lock()
             .unwrap()
             .push((member, *digest, bytes.to_vec()));
-        true
+        UploadOutcome::Kept
     }
+
+    /// Keeps every upload received, so tests see each one the guest sent.
+    fn group_started(&self, _member: WireUuid) {}
 }
 
 /// A design note that the design rules accept: one element place on the button of a small
