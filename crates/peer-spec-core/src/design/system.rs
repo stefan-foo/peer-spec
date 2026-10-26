@@ -16,7 +16,7 @@
 //! `projects`.
 
 use super::canvas::{Canvas, ScreenResolution};
-use super::custom_properties::{self, CustomProperty, TokenSource};
+use super::custom_properties::{self, CustomProperty, LinkScope, TokenSource};
 use super::source_map::{Namespace, SourceMap};
 use crate::spec_path::SpecPath;
 use crate::{
@@ -417,12 +417,15 @@ impl CanvasDesignSystem {
     }
 
     /// The design system's gallery when a canvas of another specification names it as a screen
-    /// (`file` relative to the canvas's specification folder); `None` for any other file.
+    /// (`file` relative to the canvas's specification folder); `None` for any other file. `links`
+    /// is the canvas's specification's link scope, rooted at the project folder like the gallery's
+    /// view.
     ///
     /// Errors: `Cancelled`; an unreadable gallery is [`ScreenResolution::Unreadable`].
     pub(crate) fn gallery_screen(
         &self,
         core: &CoreState,
+        links: &LinkScope,
         canvas_specification_id: &str,
         file: &str,
         cancellation: &Cancellation,
@@ -441,7 +444,8 @@ impl CanvasDesignSystem {
         let Ok(path) = SpecPath::resolve(Some(specification_folder), file) else {
             return Ok(None);
         };
-        if path != system_folder.join(GALLERY_FILE)? {
+        let gallery_path = system_folder.join(GALLERY_FILE)?;
+        if path != gallery_path {
             return Ok(None);
         }
         let read = core
@@ -451,6 +455,14 @@ impl CanvasDesignSystem {
             Ok(Some(gallery)) => ScreenResolution::DesignSystemGallery {
                 specification_id: specification_id.clone(),
                 relative_path: GALLERY_FILE.to_owned(),
+                dependencies_revision: super::canvas::dependencies_revision(
+                    links,
+                    &gallery_path,
+                    &gallery.revision,
+                    &gallery.text,
+                    &[],
+                    cancellation,
+                )?,
                 revision: gallery.revision,
             },
             Ok(None) => ScreenResolution::NotFound,
@@ -642,8 +654,12 @@ impl CanvasDesignSystem {
             })
             .filter_map(custom_properties::local_reference)
             .map(|reference| Link {
-                path: SpecPath::resolve(design.parent().as_ref(), reference).ok(),
-                file_name: reference.rsplit('/').next().unwrap_or(reference).to_owned(),
+                path: SpecPath::resolve(design.parent().as_ref(), &reference).ok(),
+                file_name: reference
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&reference)
+                    .to_owned(),
             })
             .collect();
         let tags = map

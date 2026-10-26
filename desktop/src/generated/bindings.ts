@@ -5258,14 +5258,15 @@ export type ScreenOnCanvas = {
 };
 
 /**
- *  What one canvas picture shows: the design `relative_path` of a specification at `revision`,
- *  in the state `state` (the node's subpath without `#`), at the node's size, with or without
- *  its scripts (an untrusted project renders without, D24).
+ *  What one canvas picture shows: the design `relative_path` of a specification with the files it
+ *  links at `dependencies_revision` (as the screen's `ScreenResolution` gives it), in the state
+ *  `state` (the node's subpath without `#`), at the node's size, with or without its scripts (an
+ *  untrusted project renders without, D24).
  */
 export type ScreenPictureKey = {
 	specification_id: string,
 	relative_path: string,
-	revision: string,
+	dependencies_revision: string,
 	state: string | null,
 	width: number,
 	height: number,
@@ -5274,19 +5275,25 @@ export type ScreenPictureKey = {
 
 /**  What a screen's file is in the specification (REQ-231.3). */
 export type ScreenResolution = 
-/**  A design of the specification at `revision`, to register a live view with. */
+/**
+ *  A design of the specification at `revision`, to register a live view with.
+ *  `dependencies_revision` also covers the local files the design links; the screen's canvas
+ *  picture is keyed by it.
+ */
 ({ Design: {
 	revision: string,
+	dependencies_revision: string,
 } }) & { DesignSystemGallery?: never; Unreadable?: never } | 
 /**
  *  The project's design system's gallery (REQ-235, design §20), named by a relative path
  *  that leaves the specification: register its live view with this specification, path and
- *  revision, which are the design system's.
+ *  revision, which are the design system's. `dependencies_revision` as for a design.
  */
 ({ DesignSystemGallery: {
 	specification_id: string,
 	relative_path: string,
 	revision: string,
+	dependencies_revision: string,
 } }) & { Design?: never; Unreadable?: never } | 
 /**  No file of the specification's inventory at that path: "File not found". */
 "NotFound" | 
