@@ -19,7 +19,7 @@ import {
   maximumPlaces,
   regionBox,
 } from "../design/designSelection";
-import type { MarkPosition, PlaceMark, PlaceReports } from "../design/PlaceOverlay";
+import { type MarkPosition, type PlaceMark, type PlaceReports, reportsOf } from "../design/PlaceOverlay";
 import { useDesignDraft } from "../design/useDesignDraft";
 import { useDesignSelection } from "../design/useDesignSelection";
 import { type StageTransform, onScreen } from "./canvasGeometry";
@@ -29,16 +29,6 @@ import type { LiveFrames } from "./useScreenMessages";
 
 /** Most pictures one request carries (REQ-183.1). */
 const maximumPictures = 8;
-
-/** What a frame reported about its places, by offset. */
-function reportsOf(places: readonly PlaceBounds[]): PlaceReports {
-  return new Map(
-    places.map((place) => [
-      place.offset,
-      { bounds: place.bounds, visible: place.visible, styles: place.styles },
-    ]),
-  );
-}
 
 /** Where a place with `input` is drawn on `screen`: its element, its region at the node's size, or the whole screen. */
 function positionOn(input: Pick<DesignPlaceInput, "target">, screen: DesignScreen): MarkPosition | null {

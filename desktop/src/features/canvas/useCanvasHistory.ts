@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { useAppCommand } from "../../app/appCommands";
 import type { OwnChangeReceipt } from "../../generated/bindings";
@@ -41,6 +41,8 @@ export function useCanvasHistory({
   const available = ownChanges.available;
   const [failure, setFailure] = useState<string | null>(null);
   const [walking, setWalking] = useState(false);
+  // Set at once, so a second Ctrl+Z pressed before the next render does not walk the same entry again.
+  const walkingNow = useRef(false);
 
   /** A written own change from this canvas goes on its stack; `written` is the file it changed. */
   const record = useCallback(
@@ -54,7 +56,8 @@ export function useCanvasHistory({
   const walk = useCallback(
     (direction: "undo" | "redo") => {
       const entry = direction === "undo" ? undoTarget(stack) : redoTarget(stack);
-      if (entry === null || entry.refused !== null || walking) return;
+      if (entry === null || entry.refused !== null || walkingNow.current) return;
+      walkingNow.current = true;
       setWalking(true);
       setFailure(null);
       (direction === "undo" ? undoOwnChange(entry.entryId) : redoOwnChange(entry.entryId))
@@ -76,10 +79,11 @@ export function useCanvasHistory({
           },
         )
         .finally(() => {
+          walkingNow.current = false;
           setWalking(false);
         });
     },
-    [stack, walking, updateUndoStack, specificationId, path],
+    [stack, updateUndoStack, specificationId, path],
   );
   const undo = useCallback(() => {
     walk("undo");
@@ -87,14 +91,9 @@ export function useCanvasHistory({
   const redo = useCallback(() => {
     walk("redo");
   }, [walk]);
-  const control = (entry: ReturnType<typeof undoTarget>, onClick: () => void): CanvasStackStep | null =>
-    available
-      ? {
-          disabled: walking || entry === null || entry.refused !== null,
-          unavailable: entry?.refused ?? null,
-          onClick,
-        }
-      : null;
+  const undoEntry = undoTarget(stack);
+  const redoEntry = redoTarget(stack);
+  const blocked = (entry: typeof undoEntry) => walking || entry === null || entry.refused !== null;
 
   // Version history: a panel at the stage's right edge, closed when the canvas changes.
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -125,8 +124,12 @@ export function useCanvasHistory({
     record,
     undo,
     redo,
-    undoControl: control(undoTarget(stack), undo),
-    redoControl: control(redoTarget(stack), redo),
+    undoControl: available
+      ? { disabled: blocked(undoEntry), unavailable: undoEntry?.refused ?? null, onClick: undo }
+      : null,
+    redoControl: available
+      ? { disabled: blocked(redoEntry), unavailable: redoEntry?.refused ?? null, onClick: redo }
+      : null,
     failure,
     dismissFailure: () => {
       setFailure(null);

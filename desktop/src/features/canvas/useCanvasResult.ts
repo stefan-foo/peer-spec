@@ -19,7 +19,7 @@ function afterSide(model: CanvasModel, proposal: string, specificationId: string
   const screens = model.screens.flatMap((screen) => {
     const changed = screen.specificationId === specificationId ? files.get(screen.file) : undefined;
     if (changed === undefined) return [screen];
-    return changed.revision === null ? [] : [{ ...screen, revision: changed.revision, proposal }];
+    return changed.revision === null ? [] : [{ ...screen, revision: changed.revision, dependenciesRevision: null, proposal }];
   });
   const deleted = model.screens.flatMap((screen) =>
     screen.specificationId === specificationId && files.get(screen.file)?.revision === null
