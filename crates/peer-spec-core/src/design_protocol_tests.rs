@@ -252,6 +252,40 @@ fn keys_that_write_are_dropped_even_with_a_tool_active() {
     }
 }
 
+/// A design's scripts can forge keys, so Quit and the shortcuts that open a dialog (Add project…,
+/// Add specification…, Join shared specification…, Rename project…, Settings…) are dropped.
+#[test]
+fn quit_and_dialog_shortcuts_are_dropped() {
+    for (pressed, shift, control, meta) in [
+        ("q", false, true, false),
+        ("q", false, false, true),
+        ("Q", false, true, false),
+        ("n", false, true, false),
+        (",", false, false, true),
+        ("O", true, true, false),
+        ("J", true, false, true),
+        ("R", true, true, false),
+    ] {
+        assert!(
+            matches!(
+                parse_frame_message(&key(pressed, shift, false, control, meta), false),
+                FrameMessage::Dropped { ref name, .. } if name == "key"
+            ),
+            "{pressed} shift={shift}"
+        );
+    }
+    // The same letters without a dialog shortcut's modifiers still reach the app.
+    for (pressed, shift) in [("r", false), ("N", true), ("j", false)] {
+        assert!(
+            matches!(
+                parse_frame_message(&key(pressed, shift, false, true, false), false),
+                FrameMessage::Key(_)
+            ),
+            "{pressed} shift={shift}"
+        );
+    }
+}
+
 #[test]
 fn escape_f6_f11_and_shortcuts_are_forwarded_and_tool_keys_only_with_a_tool() {
     for (pressed, shift, control, meta) in [

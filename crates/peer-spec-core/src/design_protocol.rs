@@ -145,6 +145,17 @@ pub(crate) const TOOL_KEYS: &[&str] = &["v", "r", "p", "[", "]", "Enter"];
 /// The Ctrl or Cmd shortcuts the frame keeps for its own text (select all, copy, paste, cut,
 /// undo, redo); the probe does not forward them without Shift or Alt.
 const FRAME_EDITING_KEYS: &[&str] = &["a", "c", "v", "x", "y", "z"];
+/// The Ctrl or Cmd shortcuts, as (Shift held, key), that quit the app or open a dialog: Quit,
+/// Add specification…, Settings…, Add project…, Join shared specification… and Rename project….
+/// A design's scripts can forge forwarded keys, so these are dropped.
+const DIALOG_SHORTCUTS: &[(bool, &str)] = &[
+    (false, "q"),
+    (false, "n"),
+    (false, ","),
+    (true, "o"),
+    (true, "j"),
+    (true, "r"),
+];
 /// Why a picked element is placed where it is (REQ-179.4): its own start tag, or the nearest
 /// ancestor with one because script made it (or cloned it) or the browser implied it.
 const PLACE_REASONS: &[&str] = &["own", "scriptMade", "browserAdded"];
@@ -1083,6 +1094,15 @@ fn classify_key(key: KeyPress, tool_active: bool) -> FrameMessage {
             name: "key".into(),
             reason: format!(
                 "{} changes files and acts only with the keyboard focus in the app",
+                key.key
+            ),
+        };
+    }
+    if primary && DIALOG_SHORTCUTS.contains(&(key.shift, letter.as_str())) {
+        return FrameMessage::Dropped {
+            name: "key".into(),
+            reason: format!(
+                "{} quits or opens a dialog and acts only with the keyboard focus in the app",
                 key.key
             ),
         };
