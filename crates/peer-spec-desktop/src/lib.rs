@@ -144,6 +144,9 @@ pub fn run() {
                 window
                     .state::<commands::changes::ChangeFeeds>()
                     .stop(window.label());
+                window
+                    .state::<design_capture::DesignCapture>()
+                    .forget_window(window);
             }
         })
         .setup(|app| {

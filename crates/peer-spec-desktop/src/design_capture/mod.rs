@@ -58,16 +58,30 @@ pub(crate) struct DesignPictureClip {
 }
 
 /// The managed state of design capture: the replies of the DevTools requests in flight and the
-/// webviews whose protocol traffic is already observed. The CEF runtime keeps every observer it
-/// is given for the life of the browser, so each webview gets exactly one. Cloning shares both.
+/// webviews (by label) whose protocol traffic is already observed. The CEF runtime keeps every
+/// observer it is given for the life of the browser, so each webview gets exactly one; a
+/// destroyed window's labels are forgotten ([`Self::forget_window`]), so a webview created again
+/// under the same label is observed again. Cloning shares both.
 #[derive(Clone, Default)]
 pub(crate) struct DesignCapture {
     replies: Arc<PendingReplies>,
-    #[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
     observed: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 impl DesignCapture {
+    /// Forgets the observers of `window`'s webviews (its own label, which a single-webview
+    /// window's webview shares, and any webview it still lists), once the window is destroyed.
+    pub(crate) fn forget_window(&self, window: &tauri::Window) {
+        let mut observed = self
+            .observed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        observed.remove(window.label());
+        for webview in window.webviews() {
+            observed.remove(webview.label());
+        }
+    }
+
     /// Captures each of `clips` (in order) from `webview`, whose window draws `device_scale`
     /// device pixels per CSS pixel. Never fails as a whole: a screen that could not be captured
     /// is a [`CaptureResult::Failed`] with its reason, so the request is still sent (REQ-183.4).
