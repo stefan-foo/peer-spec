@@ -297,6 +297,8 @@ button.attachment-file { border: 0; }
 .attachment-images.is-single .attachment-image { width: auto; height: auto; max-width: 100%; }
 .attachment-image img { display: block; margin: 0; }
 .attachment-images:not(.is-single) .attachment-image img { width: 100%; height: 100%; object-fit: cover; }
+/* A tile of a design picture shows the top of its screen: a tall screen's middle is often empty. */
+.attachment-images:not(.is-single) .attachment-image.is-screen img { object-position: top; }
 /* The single picture takes the width and height the markup gave it (its aspect inside 240 x 180). */
 .attachment-images.is-single .attachment-image img { max-width: 100%; height: auto; }
 .attachment-image:hover img { filter: brightness(0.94); }

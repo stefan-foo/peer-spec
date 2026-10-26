@@ -106,6 +106,8 @@ export function useDesignFrameMessages(
     const apply = (message: DesignMessage, acting: boolean) => {
       const now = latest.current;
       if ("Ready" in message) {
+        // A newly loaded design (another revision, say after Remove) has not reported a hover yet.
+        setHover(null);
         now.refreshAccounting();
         now.syncFrame();
         now.frameReady();
