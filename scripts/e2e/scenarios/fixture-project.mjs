@@ -203,8 +203,12 @@ export function recipient(window, scope) {
  */
 export async function setRecipient(window, scope, to) {
   if (to !== "chat" && to !== "own_agent") throw new StepFailure(`Unknown recipient ${to}.`);
-  const current = await recipient(window, scope);
-  if (current === null) throw new StepFailure(`No To chip in ${scope}.`);
+  // A dialog opened on a new place shows its composer once the draft's session is read.
+  const current = await window
+    .waitUntil(`the To chip in ${scope}`, () => recipient(window, scope), { timeout: 5_000 })
+    .catch(() => {
+      throw new StepFailure(`No To chip in ${scope}.`);
+    });
   if (current === to) return;
   await window.click(`${scope} ${TO_CHIP}`);
   await window.waitForSelector(TO_MENU);

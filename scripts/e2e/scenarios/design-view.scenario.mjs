@@ -269,6 +269,9 @@ export async function run(app) {
   check(!withoutDesigns.button && !withoutDesigns.bar && withoutDesigns.entries === 0, `A specification without designs shows design controls: ${JSON.stringify(withoutDesigns)}.`);
   await window.screenshot("00-backend-only");
   await window.clickByName(FIXTURE_SPECIFICATION, { role: "treeitem" });
+  // A specification not read before opens its design.md; the Markdown document checked here is Requirements.
+  await window.waitUntil("the fixture's documents", async () => (await selectedFileTab(window)) !== null, { timeout: 20_000 });
+  if ((await selectedFileTab(window)) !== "Requirements") await window.clickByName("Requirements", { role: "tab" });
   await window.waitUntil("the Requirements tab", async () => (await selectedFileTab(window)) === "Requirements", { timeout: 20_000 });
   await window.screenshot("00-markdown-document");
   check(await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_BUTTON)}) === null`), "A Markdown document shows the Design mode button.");
