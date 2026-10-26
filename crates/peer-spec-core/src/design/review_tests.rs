@@ -251,7 +251,7 @@ fn proposal_views_keep_the_script_and_navigation_rules_of_live_views() {
         fixture.served(&after, "new.html"),
         Ok(DesignBody::NoContent)
     ));
-    // A variation of the after side is not available yet.
+    // An after side without variation markup has no variation to show.
     assert!(matches!(
         fixture.register(
             "screen.html",
@@ -260,6 +260,6 @@ fn proposal_views_keep_the_script_and_navigation_rules_of_live_views() {
                 variant: Some(1),
             },
         ),
-        Err(WorkbenchError::Unavailable(_))
+        Err(WorkbenchError::InvalidInput(_))
     ));
 }

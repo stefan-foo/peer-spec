@@ -99,6 +99,14 @@ While your agent works on a design request, a small **Cooking** marker shows at 
 
 Focused checks: `node scripts/e2e/run.mjs design-result`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::results`.
 
+## Variations
+
+**Variations** in the selection dialog's tool strip asks your agent for three alternatives of the selection, with the field's words when you wrote any. The agent writes them into its copy of the screen in place of the selection, in a wrapper marked `data-ps-variants` with each alternative marked `data-ps-variant="1"`, `"2"` and `"3"`; the design guide tells it so. When look again is on, Peer Spec pictures each alternative, so the agent compares all three.
+
+The result then shows one alternative at a time in place. The result bar starts with **‹ 1 / 3 ›** to flip between them (the frame shows only the chosen one, without the markers), followed by **Keep this**, **Discard**, **Try again** and **Changes**. Keep this keeps the alternative shown: Peer Spec rewrites the agent's copy to that alternative without the wrapper and markers, makes the change again from it and accepts it, with no further agent turn. When the change also touches other files, or a file changed since, the change card opens for review first. Keep this is off while the agent still cooks the request. If the agent wrote no valid variation markup, the result is an ordinary one and its bar says "No variations found".
+
+Focused checks: `node scripts/e2e/run.mjs design-variations`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::variations design::results design::look_again design::views`.
+
 ## Direct edits
 
 In design mode you can change a design yourself. The tool strip beside the selection dialog has **Style**, which opens the properties panel (Ctrl+\, Cmd+\ on macOS), and **Text**, which edits the selected element's words in place (Enter or leaving the field applies, Esc cancels). The panel shows the selected elements' computed values in four sections: Text (font, size, weight, line height, colour), Fill (background), Layout (padding, margin, gap) and Corners (radius), and applies a value to every selected element at once. A value previews in the design while you step or pick it and is written when you finish. Where the design declares custom properties of the right kind (`--*` in a top-level `:root` or `html` rule), a row's token menu chooses one and writes `var(--name)`; a row with no matching token shows **None**. **Duplicate** and **Remove** (also the Delete key) work on a single selected element. **Tweaks** in the design bar lists the design's custom properties (colours and lengths) so one change restyles everything that uses it; a token declared outside the specification is read only.

@@ -131,7 +131,22 @@ export function DesignSurface({
   const viewing = versions.version !== null;
   // The agent's results on this screen (REQ-229): the newest pending one is shown instead of the file.
   const designResults = useDesignResults(specificationId, path, revision);
-  const resultProposal = viewing ? null : (designResults.results.results[0]?.summary.proposal_id ?? null);
+  const newestResult = viewing ? null : (designResults.results.results[0] ?? null);
+  const resultProposal = newestResult?.summary.proposal_id ?? null;
+  // The alternative shown of a variation result (REQ-230.3), 1 until the person flips.
+  const [chosenVariant, setChosenVariant] = useState<{ proposal: string; variant: number } | null>(null);
+  const variant =
+    newestResult?.variation !== "Variations"
+      ? null
+      : chosenVariant?.proposal === resultProposal
+        ? chosenVariant.variant
+        : 1;
+  const showVariant = useCallback(
+    (next: number) => {
+      if (resultProposal !== null) setChosenVariant({ proposal: resultProposal, variant: next });
+    },
+    [resultProposal],
+  );
   const { view, current, failure, accounting, refreshAccounting, frameLoaded, reload } = useDesignView({
     specificationId,
     path,
@@ -141,6 +156,7 @@ export function DesignSurface({
     designMode,
     version: versions.version,
     proposal: resultProposal,
+    variant,
     onRegistered,
   });
   // The revision on screen: a shown result's after side, where places are kept and drawn (REQ-229.3).
@@ -673,6 +689,8 @@ export function DesignSurface({
             titleOf={titleOf}
             onChanges={openDiscussion}
             onDecided={designResults.refresh}
+            variant={variant}
+            onVariant={showVariant}
           />
         )}
         {selected !== null && view !== null && placement !== null && selectedArea !== null && (

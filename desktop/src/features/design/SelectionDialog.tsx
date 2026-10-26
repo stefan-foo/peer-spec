@@ -30,6 +30,9 @@ export interface ComponentRequest {
   component: string;
 }
 
+/** What a strip action sends the field's words as (D37): a component action or Variations (REQ-230.1). */
+type StripRequest = ComponentRequest | { action: "Variations"; component: null };
+
 /**
  * The project's design system as the dialog offers it (REQ-235.3, D67): Component in the strip
  * lists its components; Edit of a component in another specification goes to its gallery.
@@ -127,7 +130,7 @@ export function SelectionDialog({
     latest.current = { controls, place, viewId, session, pictures, componentRequest };
   });
   // A strip action sends the field's words as that action (D37); Send uses the dialog's own.
-  const sendingAs = useRef<ComponentRequest | null>(null);
+  const sendingAs = useRef<StripRequest | null>(null);
   const design = useMemo<DesignSending>(
     () => ({
       composerState: (draftId) =>
@@ -209,6 +212,13 @@ export function SelectionDialog({
       : componentActions(designSystem.system, element.tag, specificationId, advice.canSend ? null : advice.help);
   // Style, Text and Component act on an element; an area has none (REQ-179.8).
   const elementActions = element === null ? {} : { ...edits, component };
+  /** Sends the field's words (or nothing) as a strip action (D37). */
+  const sendAs = (request: StripRequest) => {
+    sendingAs.current = request;
+    void session.submit().finally(() => {
+      sendingAs.current = null;
+    });
+  };
   /**
    * Edit sends at once in the design system's own specification, else opens its gallery with the
    * component selected; Use here sends at once on this screen (D37, D52).
@@ -220,10 +230,7 @@ export function SelectionDialog({
       designSystem.onEdit(chosen);
       return;
     }
-    sendingAs.current = { action: choice.kind === "edit" ? "ComponentEdit" : "ComponentUse", component: chosen.tag };
-    void session.submit().finally(() => {
-      sendingAs.current = null;
-    });
+    sendAs({ action: choice.kind === "edit" ? "ComponentEdit" : "ComponentUse", component: chosen.tag });
   };
   const stripped = (
     <ToolStrip
@@ -232,6 +239,13 @@ export function SelectionDialog({
         unavailable: advice.canSend ? null : advice.help,
         onClick: () => {
           void session.submit();
+        },
+      }}
+      variations={{
+        disabled: !advice.canSend,
+        unavailable: advice.canSend ? null : advice.help,
+        onClick: () => {
+          sendAs({ action: "Variations", component: null });
         },
       }}
       anotherPlace={{

@@ -17,6 +17,7 @@ import type {
   DesignViewRequest,
   DiscussionAnchor,
   Draft,
+  KeptVariation,
   OwnChangeReceipt,
   ShownDesignRequest,
   SubmitReceipt,
@@ -324,4 +325,13 @@ export function designResults(specificationId: string, relativePath: string): Pr
  */
 export function retryDesignRequest(messageId: string): Promise<void> {
   return call("retry_design_request", { message_id: messageId });
+}
+
+/**
+ * `keep_design_variation`: Keep this on a variation result (REQ-230.4): keeps alternative `variant`
+ * (1–3) without another agent turn. `Kept` when it was accepted; `Review` when the re-derived
+ * proposal also changes other files or a file changed since, so the change card reviews it first.
+ */
+export function keepDesignVariation(proposalId: string, groupDigest: string, variant: number): Promise<KeptVariation> {
+  return call("keep_design_variation", { proposal_id: proposalId, group_digest: groupDigest, variant });
 }

@@ -15,7 +15,7 @@ How to write and change designs:
 - Make no API calls and open no connections: the frame blocks fetch, XHR, WebSocket, EventSource and beacons. Use fixture data written in the page.
 - Load remote files only from https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net and https://unpkg.com (scripts, styles, fonts), and fonts from https://fonts.googleapis.com and https://fonts.gstatic.com. Anything else is blocked; the request lists what this design tried.
 - No frames, workers, forms that submit, <base> or navigation away from the page.
-- To offer alternatives of an element, write them in its place inside one wrapper carrying data-ps-variants, each alternative in an element carrying data-ps-variant=\"1\", \"2\" and \"3\".
+- To offer alternatives of an element, write them in its place inside one wrapper carrying data-ps-variants, each alternative in an element carrying data-ps-variant=\"1\", \"2\" and \"3\". Write no other data-ps- attribute.
 - Change only what the request asks for and keep everything else byte for byte; the person reviews the change rendered.";
 
 /// The guide with `action`'s instruction.
@@ -28,7 +28,7 @@ pub(crate) fn design_guide(action: DesignAction) -> String {
             "This request: \"{POLISH_WORDING}\". Tidy the selected places' spacing, alignment, type and colour with the design's own custom properties; change no content or behaviour."
         ),
         DesignAction::Variations => {
-            "This request: write three alternatives of the selection in its place, with the variation markup above.".to_owned()
+            "This request: write exactly three alternatives of the selection in its place, with the variation markup above: one wrapper element carrying data-ps-variants whose only child elements are the three alternatives, each a complete replacement of the selected element carrying data-ps-variant=\"1\", \"2\" or \"3\". Make them clearly different. Peer Spec shows one at a time, and the person keeps one: the wrapper and the other two are removed and the kept one loses its data-ps-variant attribute, so each must stand on its own.".to_owned()
         }
         DesignAction::ComponentEdit => {
             "This request: edit the shared component in the design system, not the screen.".to_owned()

@@ -1,7 +1,8 @@
 //! Results in place (SPEC-024 T5.6, REQ-229): results listed per screen, the look-again pass
 //! first, other files and files changed since, own changes refused while a result is on screen,
-//! Try again and the requests' states. Runs use the test-only fake provider, whose answer is a
-//! JSON edit script of the agent's copy.
+//! Try again, the requests' states, and variation results with Keep this (SPEC-024 T5.7,
+//! REQ-230). Runs use the test-only fake provider, whose answer is a JSON edit script of the
+//! agent's copy.
 use super::*;
 use crate::ProjectTrust;
 use crate::agent::{AgentActionIntent, AgentAnswer, AgentRun, AgentRunStatus, ModelRef, ProviderKind};
@@ -15,7 +16,7 @@ use crate::design::requests::{
 };
 use crate::design::views::{DesignViewRequest, DesignViewSource};
 use crate::preferences::InlineChatDefaults;
-use crate::{OwnChangeRefusal, WorkbenchError};
+use crate::{KeptVariation, OwnChangeRefusal, ResultVariation, WorkbenchError};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -102,6 +103,11 @@ impl Fixture {
     /// Sends a design request with one place on the design's button; no agent runs yet.
     /// Returns the discussion and the request message.
     fn send_request(&self, look_again: bool) -> (String, String) {
+        self.send_request_as(DesignAction::Describe, look_again)
+    }
+
+    /// [`Self::send_request`] as `action`.
+    fn send_request_as(&self, action: DesignAction, look_again: bool) -> (String, String) {
         let place = DesignPlaceInput {
             target: DesignPlaceTarget::Element {
                 offset: SOURCE.find("<button").unwrap() as u64,
@@ -155,7 +161,7 @@ impl Fixture {
                     draft_revision: draft.revision,
                     discussion_draft: None,
                     current_place: None,
-                    action: DesignAction::Describe,
+                    action,
                     action_detail: None,
                     view_ids: Vec::new(),
                     submission_id: id(),
@@ -173,7 +179,17 @@ impl Fixture {
 
     /// A design request whose turn ran to its end with the edit `script`.
     fn requested_turn(&self, look_again: bool, script: Value) -> (String, String, AgentRun) {
-        let (conversation_id, message_id) = self.send_request(look_again);
+        self.requested_turn_as(DesignAction::Describe, look_again, script)
+    }
+
+    /// [`Self::requested_turn`] as `action`.
+    fn requested_turn_as(
+        &self,
+        action: DesignAction,
+        look_again: bool,
+        script: Value,
+    ) -> (String, String, AgentRun) {
+        let (conversation_id, message_id) = self.send_request_as(action, look_again);
         let run = self
             .app
             .begin_agent_action(
@@ -218,6 +234,15 @@ impl Fixture {
     }
 
     fn show_after(&self, proposal_id: &str) -> String {
+        self.show_variant(proposal_id, None).unwrap().view_id
+    }
+
+    /// Registers the after view of `proposal_id` showing `variant`.
+    fn show_variant(
+        &self,
+        proposal_id: &str,
+        variant: Option<u8>,
+    ) -> Result<crate::DesignView, WorkbenchError> {
         self.app
             .register_design_view(
                 WINDOW,
@@ -227,14 +252,30 @@ impl Fixture {
                     relative_path: DESIGN.into(),
                     source: DesignViewSource::ProposalAfter {
                         proposal_id: proposal_id.into(),
-                        variant: None,
+                        variant,
                     },
                     replaces: None,
                 },
                 &Cancellation::new(),
             )
+    }
+
+    /// The served copy of the registered view `view`.
+    fn served(&self, view: &crate::DesignView) -> String {
+        match self
+            .app
+            .design_resource(
+                WINDOW,
+                view.url.strip_prefix(ORIGIN).unwrap(),
+                None,
+                &Cancellation::new(),
+            )
             .unwrap()
-            .view_id
+            .body
+        {
+            crate::DesignBody::Document(text) => text,
+            body => panic!("the design is served as a document, not {body:?}"),
+        }
     }
 
     /// A direct edit of the button's text on the saved design.
@@ -349,7 +390,7 @@ fn a_pending_result_is_listed_on_the_screen_it_changes_with_its_other_files() {
     assert_eq!(result.summary.conversation_id, conversation_id);
     assert_eq!(result.other_files, vec!["README.md".to_owned()]);
     assert!(!result.changed_since);
-    assert!(!result.variation);
+    assert_eq!(result.variation, ResultVariation::Ordinary);
     // Place 1 is the button in the agent's version, which is also the changed element.
     let button = blue().find("<button").unwrap() as u32;
     assert_eq!(result.place, ResultPlace::Element { offset: button });
@@ -541,4 +582,151 @@ fn a_decided_result_leaves_the_screen_with_its_state() {
         .unwrap();
     assert!(fixture.results(DESIGN).results.is_empty());
     assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Discarded));
+}
+
+/// The agent's three alternatives of the button (REQ-230.2).
+fn varied() -> String {
+    SOURCE.replace(
+        "<button class=\"pay\">Pay now</button>",
+        "<div data-ps-variants>\n<button class=\"pay\" data-ps-variant=\"1\">Pay</button>\n<button class=\"pay\" data-ps-variant=\"2\">Pay securely</button>\n<button class=\"pay\" data-ps-variant=\"3\">Buy now</button>\n</div>",
+    )
+}
+
+fn write_design(text: &str, more: &[(&str, &str)]) -> Value {
+    let mut writes = vec![json!({"path": DESIGN, "text": text})];
+    writes.extend(more.iter().map(|(path, text)| json!({"path": path, "text": text})));
+    json!({ "write": writes })
+}
+
+/// SCN-554: a variation result shows one alternative per view; Keep this on 2 accepts a re-derived
+/// proposal holding only alternative 2 without markup, and no agent turn runs.
+#[test]
+fn keep_this_accepts_only_the_chosen_alternative_without_another_turn() {
+    let fixture = Fixture::new();
+    let (conversation_id, _, first) =
+        fixture.requested_turn_as(DesignAction::Variations, false, write_design(&varied(), &[]));
+    let result = fixture.results(DESIGN).results.remove(0);
+    assert_eq!(result.variation, ResultVariation::Variations);
+
+    let view = fixture.show_variant(&result.summary.proposal_id, Some(2)).unwrap();
+    let served = fixture.served(&view);
+    assert!(served.contains(">Pay securely</button>"));
+    assert!(!served.contains(">Buy now<") && !served.contains(">Pay</button>"));
+    assert!(!served.contains("data-ps-variant"));
+    fixture.app.end_design_view(WINDOW, &view.view_id);
+    let messages = fixture.message_count(&conversation_id);
+
+    let kept = fixture
+        .app
+        .keep_design_variation(&result.summary.proposal_id, &result.summary.group_digest, 2)
+        .unwrap();
+    let KeptVariation::Kept { proposal_id } = kept else {
+        panic!("a one-file result is kept at once: {kept:?}");
+    };
+    let expected = SOURCE.replace(">Pay now<", ">Pay securely<");
+    assert_eq!(std::fs::read_to_string(fixture.design_file()).unwrap(), expected);
+    let accepted = fixture.app.read_proposal(&proposal_id).unwrap();
+    assert_eq!(accepted.summary.status, ProposalStatus::Accepted);
+    assert_eq!(
+        accepted.summary.predecessor_id.as_deref(),
+        Some(result.summary.proposal_id.as_str())
+    );
+    assert_eq!(
+        fixture.app.list_agent_runs(&conversation_id).unwrap().len(),
+        1,
+        "no agent turn"
+    );
+    assert_eq!(fixture.message_count(&conversation_id), messages, "no message");
+    assert_eq!(fixture.app.agent_run(&first.run_id).unwrap().status, AgentRunStatus::Completed);
+    assert!(fixture.results(DESIGN).results.is_empty());
+    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Kept));
+}
+
+/// Keep this is refused while a turn of the discussion runs, for a stale version and for a
+/// variant other than 1–3; a refusal changes nothing.
+#[test]
+fn keep_this_is_refused_while_the_agent_cooks() {
+    let fixture = Fixture::new();
+    let (conversation_id, message_id, _) =
+        fixture.requested_turn_as(DesignAction::Variations, false, write_design(&varied(), &[]));
+    let result = fixture.results(DESIGN).results.remove(0);
+    let keep = |digest: &str, variant| {
+        fixture
+            .app
+            .keep_design_variation(&result.summary.proposal_id, digest, variant)
+    };
+    assert!(matches!(keep(&result.summary.group_digest, 4), Err(WorkbenchError::InvalidInput(_))));
+    assert!(matches!(keep(&"0".repeat(64), 1), Err(WorkbenchError::Conflict(_))));
+
+    let follow_up = fixture
+        .app
+        .begin_agent_action(
+            &conversation_id,
+            &id(),
+            fixture.app.read_conversation(&conversation_id).unwrap().message_version,
+            &message_id,
+            AgentActionIntent::RequestEdit,
+            None,
+        )
+        .unwrap();
+    let follow_up = await_question(&fixture.app, &follow_up.run_id);
+    assert!(matches!(keep(&result.summary.group_digest, 1), Err(WorkbenchError::Conflict(_))));
+    answer(&fixture.app, follow_up, json!({"write": []}));
+
+    assert_eq!(std::fs::read_to_string(fixture.design_file()).unwrap(), SOURCE);
+    let still = fixture.app.read_proposal(&result.summary.proposal_id).unwrap();
+    assert_eq!(still.summary.status, ProposalStatus::Pending);
+    // Once the turn ended the same result can be kept.
+    assert!(matches!(
+        keep(&result.summary.group_digest, 1).unwrap(),
+        KeptVariation::Kept { .. }
+    ));
+}
+
+/// Keep this on a result that also changes another file publishes the re-derived proposal and
+/// leaves it to the change card (D35); that version is an ordinary result.
+#[test]
+fn keep_this_with_other_files_leaves_the_revision_for_review() {
+    let fixture = Fixture::new();
+    fixture.requested_turn_as(
+        DesignAction::Variations,
+        false,
+        write_design(&varied(), &[("README.md", "# Checkout\nRevised\n")]),
+    );
+    let result = fixture.results(DESIGN).results.remove(0);
+    let kept = fixture
+        .app
+        .keep_design_variation(&result.summary.proposal_id, &result.summary.group_digest, 3)
+        .unwrap();
+    let KeptVariation::Review { proposal_id } = kept else {
+        panic!("a result with other files is reviewed first: {kept:?}");
+    };
+    assert_eq!(std::fs::read_to_string(fixture.design_file()).unwrap(), SOURCE);
+    let shown = fixture.results(DESIGN).results.remove(0);
+    assert_eq!(shown.summary.proposal_id, proposal_id);
+    assert_eq!(shown.variation, ResultVariation::Ordinary);
+    assert_eq!(shown.other_files, vec!["README.md".to_owned()]);
+    let view = fixture.show_variant(&proposal_id, None).unwrap();
+    let served = fixture.served(&view);
+    assert!(served.contains(">Buy now</button>") && !served.contains("data-ps-variant"));
+}
+
+/// SCN-555: a Variations request whose result has no variation markup is an ordinary result that
+/// says "No variations found"; no alternative can be shown or kept.
+#[test]
+fn a_variations_result_without_markup_is_ordinary() {
+    let fixture = Fixture::new();
+    fixture.requested_turn_as(DesignAction::Variations, false, edit(&[]));
+    let result = fixture.results(DESIGN).results.remove(0);
+    assert_eq!(result.variation, ResultVariation::NoVariationsFound);
+    assert!(matches!(
+        fixture.show_variant(&result.summary.proposal_id, Some(1)),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        fixture
+            .app
+            .keep_design_variation(&result.summary.proposal_id, &result.summary.group_digest, 1),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
 }

@@ -47,6 +47,7 @@
 //! every byte the design protocol serves.
 
 use super::source_map::{ProbeScript, SourceMap};
+use super::variations::{self, NO_VARIATIONS_FOUND, VariationShape};
 use crate::collaboration::replica::{self, Authority};
 use crate::design_protocol::{
     self, DesignLink, DesignMessage, FrameMessage, MAXIMUM_BLOCKED_ENTRIES, MAXIMUM_URL_BYTES,
@@ -82,8 +83,6 @@ const NAVIGATION_DESTINATIONS: &[&str] = &[
     "object",
     "fencedframe",
 ];
-const NOT_AVAILABLE_YET: &str =
-    "Variations cannot be shown in this version; this view is not available yet.";
 /// The refusal of an agent copy whose run has no pending look-again check.
 const NOT_LOOKING: &str = "The agent's copy is shown only while Peer Spec looks at its result.";
 
@@ -106,8 +105,8 @@ pub fn design_content_security_policy(design_origin: &str, scripts: bool) -> Str
     )
 }
 
-/// Which bytes a view renders (design §4). A variation (a `variant`) is refused as not available
-/// yet until its task wires it (SPEC-024 T5.7).
+/// Which bytes a view renders (design §4). A `variant` (1–3) shows one alternative of a variation
+/// result (design §19).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -130,7 +129,8 @@ pub enum DesignViewSource {
         variant: Option<u8>,
     },
     /// The agent's private copy of a run's context for the files inside the specification folder,
-    /// live files for the rest; only while the run's look-again check is pending.
+    /// live files for the rest; only while the run's look-again check is pending. `variant` (1–3)
+    /// shows one alternative of a variation result, for the look-again pictures of all three.
     AgentCopy {
         run_id: String,
         #[serde(deserialize_with = "crate::wire::required_option")]
@@ -356,6 +356,9 @@ struct RegisteredView {
     /// The proposal whose after side a [`DesignViewSource::ProposalAfter`] view shows, so own
     /// changes can refuse a file whose result is on screen (D51); `None` for every other view.
     proposal_after: Option<String>,
+    /// The index (0–2) of the alternative a variation view shows; `None` for every other view.
+    /// Registration checked that the design's text holds variations.
+    variant: Option<usize>,
     /// The start tags of `revision`, which frame messages name places by (REQ-189.2).
     places: ViewPlaces,
     scripts: bool,
@@ -559,6 +562,7 @@ struct ViewTarget {
     recorded_files: Arc<[RecordedFile]>,
     specification_folder: Option<SpecPath>,
     agent_copy: Option<Arc<Path>>,
+    variant: Option<usize>,
     scripts: bool,
 }
 
@@ -642,6 +646,7 @@ impl DesignViews {
             recorded_files: Arc::clone(&view.recorded_files),
             specification_folder: view.specification_folder.clone(),
             agent_copy: view.agent_copy.clone(),
+            variant: view.variant,
             scripts: view.scripts,
         })
         .map_err(|_| {
@@ -942,7 +947,9 @@ impl Workbench {
     /// [`WorkbenchError::NotFound`]. An agent-copy view reads the design from the run's private
     /// copy (it may be one the agent added) and is refused as [`WorkbenchError::Unavailable`]
     /// unless the run's look-again check is pending, so the copy is shown to the look-again pass
-    /// only. Variations are refused as [`WorkbenchError::Unavailable`]. Scripts run unless the
+    /// only. A `variant` shows one alternative of the design's variation markup (design §19) and is
+    /// refused as [`WorkbenchError::InvalidInput`] for a number other than 1–3 or a design without
+    /// valid markup ("No variations found"). Scripts run unless the
     /// project is not trusted (D24), for every source alike. Reads the design once and writes
     /// nothing.
     pub fn register_design_view(
@@ -958,13 +965,14 @@ impl Workbench {
                 "Only an HTML file can be shown as a design.".into(),
             ));
         }
-        let proposal = match &request.source {
-            DesignViewSource::AgentCopy {
-                variant: Some(_), ..
+        let variant = match &request.source {
+            DesignViewSource::AgentCopy { variant, .. }
+            | DesignViewSource::ProposalAfter { variant, .. } => {
+                variant.map(variations::variant_index).transpose()?
             }
-            | DesignViewSource::ProposalAfter {
-                variant: Some(_), ..
-            } => return Err(WorkbenchError::Unavailable(NOT_AVAILABLE_YET.into())),
+            _ => None,
+        };
+        let proposal = match &request.source {
             DesignViewSource::ProposalBefore { proposal_id } => {
                 Some((proposal_id, ProposalSide::Before))
             }
@@ -1066,10 +1074,17 @@ impl Workbench {
                 }
                 (text, revision, None)
             }
-            (_, None) => return Err(WorkbenchError::Unavailable(NOT_AVAILABLE_YET.into())),
+            (DesignViewSource::ProposalBefore { .. } | DesignViewSource::ProposalAfter { .. }, None) => {
+                unreachable!("a proposal view names its proposal")
+            }
         };
         let source_map = SourceMap::parse(&text)
             .map_err(|error| WorkbenchError::InvalidInput(error.to_string()))?;
+        if variant.is_some()
+            && !matches!(variations::check(&source_map), VariationShape::Variations(_))
+        {
+            return Err(WorkbenchError::InvalidInput(format!("{NO_VARIATIONS_FOUND}.")));
+        }
         let declared_viewport_width = source_map.declared_viewport_width();
         let places = ViewPlaces::of(&source_map);
         let design = in_root(&in_specification);
@@ -1093,6 +1108,7 @@ impl Workbench {
                 recorded_files: recorded_files.into(),
                 agent_copy,
                 proposal_after,
+                variant,
                 places,
                 scripts: placement.scripts,
                 blocked: Vec::new(),
@@ -1366,9 +1382,16 @@ impl Workbench {
                     } else {
                         None
                     };
-                    Ok(served(DesignBody::Document(
-                        source_map.served_copy(probe.as_ref()),
-                    )))
+                    let document = match (view.variant, variations::check(&source_map)) {
+                        (Some(index), VariationShape::Variations(shown)) => {
+                            shown.served_copy(&source_map, index, probe.as_ref())
+                        }
+                        (Some(_), VariationShape::NotVariations) => {
+                            unreachable!("a variation view's revision was checked at registration")
+                        }
+                        (None, _) => source_map.served_copy(probe.as_ref()),
+                    };
+                    Ok(served(DesignBody::Document(document)))
                 }
                 Ok(_) => Err(refuse(
                     BlockedKind::File,

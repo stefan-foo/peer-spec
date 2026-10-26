@@ -19,6 +19,7 @@
 //! `review` or `agent` depends on it.
 use super::requests::{DesignAction, DesignPlaceTarget, FirstPlace, first_place};
 use super::source_map::{SourceMap, changed_elements};
+use super::variations::{ResultVariation, result_variation};
 use super::views::design_text;
 use crate::agent::AgentChoice;
 use crate::anchors::{AnchorResolution, Region, SourceSnapshot};
@@ -134,8 +135,9 @@ pub struct DesignResult {
     pub place: ResultPlace,
     /// Start-tag offsets to outline in the after view (changed and added elements).
     pub changed_elements: Vec<u32>,
-    /// The request asked for variations (REQ-230; shown one at a time from SPEC-024 T5.7).
-    pub variation: bool,
+    /// How the result shows its request's variations (REQ-230): one alternative at a time, an
+    /// ordinary result, or one that says "No variations found".
+    pub variation: ResultVariation,
     /// A file of the proposal changed after it was made, so Keep opens the change card's
     /// refreshed preview (D54).
     pub changed_since: bool,
@@ -285,9 +287,16 @@ impl Workbench {
             let mut pending = Vec::new();
             for candidate in candidates(&reads, specification_id)? {
                 let (summary, entries) = proposal_record(&reads, &candidate.proposal_id)?;
-                if entry_for(&entries, &screen).is_some() {
+                if let Some(entry) = entry_for(&entries, &screen) {
                     let place = first_place(&reads, &candidate.request_message_id)?;
-                    pending.push((candidate, summary, entries, place));
+                    let variation = result_variation(
+                        &self.core,
+                        &reads,
+                        candidate.action == DesignAction::Variations,
+                        summary.predecessor_id.as_deref(),
+                        entry,
+                    )?;
+                    pending.push((candidate, summary, entries, place, variation));
                 }
             }
             let applied = applied_candidates(&reads, specification_id)?
@@ -304,7 +313,7 @@ impl Workbench {
         };
         let saved = current_digest(&root, &screen, cancellation)?;
         let mut results = Vec::with_capacity(pending.len());
-        for (candidate, summary, entries, place) in pending {
+        for (candidate, summary, entries, place, variation) in pending {
             cancellation.check()?;
             let entry = entry_for(&entries, &screen).ok_or_else(|| {
                 WorkbenchError::RecoveryRequired("A result lost its screen.".into())
@@ -333,7 +342,7 @@ impl Workbench {
                 summary,
                 request_message_id: candidate.request_message_id,
                 place,
-                variation: candidate.action == DesignAction::Variations,
+                variation,
                 changed_since,
             });
         }
@@ -443,18 +452,7 @@ impl Workbench {
                 .ok_or_else(|| {
                     WorkbenchError::NotFound("This design request no longer exists.".into())
                 })?;
-            crate::conversations::deletion::require_live(&reads, &conversation_id)?;
-            if super::look_again::pending_in_conversation(&reads, &conversation_id)? {
-                return Err(super::look_again::looking());
-            }
-            let cooking: bool = reads.query_row(
-                &format!("SELECT {cooking} FROM conversations c WHERE c.id=?1", cooking = *COOKING),
-                [&conversation_id],
-                |row| row.get(0),
-            )?;
-            if cooking {
-                return Err(WorkbenchError::Conflict(STILL_COOKING.into()));
-            }
+            require_settled(&reads, &conversation_id)?;
             let current: Option<String> = reads
                 .query_row(
                     &format!(
@@ -593,8 +591,30 @@ fn cooking_requests(
         .collect::<Result<Vec<_>, _>>()?)
 }
 
+/// Refuses a decision on a result of discussion `conversation_id` that its agent is still cooking,
+/// as Try again and Keep this do: a deleted discussion (its refusal), a pending look-again check
+/// ("looking") and a turn that runs or waits ("still cooking", `Conflict`).
+pub(super) fn require_settled(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<(), WorkbenchError> {
+    crate::conversations::deletion::require_live(connection, conversation_id)?;
+    if super::look_again::pending_in_conversation(connection, conversation_id)? {
+        return Err(super::look_again::looking());
+    }
+    let cooking: bool = connection.query_row(
+        &format!("SELECT {cooking} FROM conversations c WHERE c.id=?1", cooking = *COOKING),
+        [conversation_id],
+        |row| row.get(0),
+    )?;
+    if cooking {
+        return Err(WorkbenchError::Conflict(STILL_COOKING.into()));
+    }
+    Ok(())
+}
+
 /// The content digest of the file at `path` now; `None` when there is none.
-fn current_digest(
+pub(super) fn current_digest(
     root: &std::fs::File,
     path: &SpecPath,
     cancellation: &Cancellation,

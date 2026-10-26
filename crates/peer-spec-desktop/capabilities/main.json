@@ -265,6 +265,7 @@
     "allow-resume-editing-queue",
     "allow-cancel-queued-edit",
     "allow-retry-design-request",
+    "allow-keep-design-variation",
     "allow-retry-editing-job",
     "allow-next-worker-context",
     "allow-revise-queued-edit",
