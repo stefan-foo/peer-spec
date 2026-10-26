@@ -849,3 +849,76 @@ fn a_check_pending_at_close_is_skipped_at_the_next_start() {
     assert_eq!(fixture.app.look_again_check(&turn.run_id).unwrap(), None);
     settle(&fixture.app);
 }
+
+/// REQ-185.1 (SPEC-024 T5.4): while a check is pending, an agent-copy view serves the design and
+/// the specification's other files from the run's private copy, not from disk; it is refused for
+/// a variation, another specification and once the check was answered.
+#[test]
+fn an_agent_copy_view_serves_the_runs_copy_only_while_its_check_is_pending() {
+    use crate::{Cancellation, DesignBody, DesignViewRequest, DesignViewSource};
+    const ORIGIN: &str = "http://peerspec-design.localhost";
+    let fixture = Fixture::new();
+    let (_, run) = fixture.pending_check();
+    let request = |variant: Option<u8>, specification_id: &str| DesignViewRequest {
+        specification_id: specification_id.to_owned(),
+        relative_path: DESIGN.into(),
+        source: DesignViewSource::AgentCopy {
+            run_id: run.run_id.clone(),
+            variant,
+        },
+        replaces: None,
+    };
+    let register = |request| {
+        fixture
+            .app
+            .register_design_view(WINDOW, ORIGIN, request, &Cancellation::new())
+    };
+    let get = |path: &str| {
+        fixture
+            .app
+            .design_resource(WINDOW, path, None, &Cancellation::new())
+            .unwrap()
+            .body
+    };
+
+    let view = register(request(None, &fixture.specification_id)).unwrap();
+    let design_path = view.url.strip_prefix(ORIGIN).unwrap().to_owned();
+    match get(&design_path) {
+        DesignBody::Document(text) => assert!(text.contains("background:blue"), "{text}"),
+        other => panic!("expected the served copy: {other:?}"),
+    }
+    let readme = design_path.replace(DESIGN, "README.md");
+    let copied = fixture.root.join("state");
+    let workspace =
+        crate::agent::workspace::working_directory(&copied, &run.context_id).unwrap();
+    std::fs::write(workspace.join("README.md"), "# In the copy\n").unwrap();
+    match get(&readme) {
+        DesignBody::File { bytes, .. } => assert_eq!(bytes, b"# In the copy\n"),
+        other => panic!("expected the copy's file: {other:?}"),
+    }
+    let on_disk = std::fs::read_to_string(
+        fixture
+            .root
+            .join("project/specs/checkout/designs/checkout.html"),
+    )
+    .unwrap();
+    assert!(!on_disk.contains("background:blue"), "the disk is unchanged");
+
+    assert!(matches!(
+        register(request(Some(1), &fixture.specification_id)),
+        Err(WorkbenchError::Unavailable(_))
+    ));
+    assert!(
+        register(request(None, &id())).is_err(),
+        "another specification shows no agent copy"
+    );
+    fixture
+        .app
+        .skip_look_again(&run.run_id, "the test answered")
+        .unwrap();
+    assert!(matches!(
+        register(request(None, &fixture.specification_id)),
+        Err(WorkbenchError::Unavailable(_))
+    ));
+    settle(&fixture.app);
+}

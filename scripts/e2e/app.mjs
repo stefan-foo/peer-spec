@@ -291,7 +291,10 @@ async function startApp({ executable, dataDirectory, outputDirectory, logPath, p
   }
 }
 
-/** Waits for the main window's page target: the packaged interface without a window route query. */
+/**
+ * Waits for the main window's page target: the packaged interface without a window route query, and
+ * not the look-again pass's capture page (`design-capture.html`), which is another window's.
+ */
 async function waitForMainWindowTarget(child, port, logPath) {
   const deadline = Date.now() + LAUNCH_TIMEOUT_MS;
   for (;;) {
@@ -300,7 +303,7 @@ async function waitForMainWindowTarget(child, port, logPath) {
     }
     try {
       const targets = await fetchJson(port, "/json/list");
-      const main = targets.find((target) => target.type === "page" && /^http:\/\/tauri\.localhost\/[^?]*$/.test(target.url));
+      const main = targets.find((target) => target.type === "page" && /^http:\/\/tauri\.localhost\/[^?]*$/.test(target.url) && !target.url.endsWith("/design-capture.html"));
       if (main !== undefined) return main;
     } catch {
       // The DevTools server is not listening yet.
