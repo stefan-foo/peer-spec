@@ -23,6 +23,9 @@ pub struct ProjectRow {
     pub catalog_generation: u64,
     /// Whether agents and network Git may run for this project's specifications (D39).
     pub trust: ProjectTrust,
+    /// The specification of this project the person chose as its design system (SPEC-024 D56),
+    /// whose `tokens.css`, `components.js` and `gallery.html` other specifications' screens link.
+    pub design_system: Option<String>,
 }
 
 /// The user's answer to "Do you trust the files in this folder?" for one project (D39).

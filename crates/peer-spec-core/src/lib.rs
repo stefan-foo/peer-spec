@@ -79,6 +79,9 @@ pub use design::source_map::ChangedElements;
 pub use design::requests::{
     CaptureResult, CapturedPicture, DesignAction, DesignDraft, DesignDraftInput,
     DesignPictureContent, DesignPlace, DesignPlaceBox, DesignPlaceDetails, DesignPlaceInput,
+pub use design::system::{
+    CanvasComponents, ComponentUsage, DesignComponent, DesignSystem, UsedScreen,
+};
     DesignPlaceTarget, DesignRequestListing, DesignSubmitRequest, DesignViewport, DraftRevision,
     MAXIMUM_PICTURE_EDGE, MAXIMUM_PICTURES, MessageDesignPicture, ShownDesignPlace,
     ShownDesignRequest,

@@ -28,6 +28,7 @@ import {
   renameProject,
   renameSpecification,
   revealProject,
+  setDesignSystem,
   setProjectTrust,
 } from "../../ipc/projects";
 import { useDiscussionActions } from "../discussions/DiscussionsContext";
@@ -534,6 +535,48 @@ export function ProjectSidebar({
     }
   };
 
+  const changeDesignSystem = async (projectId: string, specificationId: string | null) => {
+    try {
+      await setDesignSystem(projectId, specificationId);
+    } catch (error: unknown) {
+      setFailure(`The design system could not be changed: ${describeFailure(error)}`);
+    } finally {
+      catalog.reload();
+    }
+  };
+
+  /**
+   * Use as design system / Stop using as design system (SPEC-024 D56). Use is offered only for a
+   * specification whose documents are listed here and hold a design (D67), which is the selected
+   * one; Stop using is offered on the design system itself. The core refuses one without designs.
+   */
+  const designSystemActions = (specification: SpecificationRow): MenuAction[] => {
+    const project = presentation?.projects.find((candidate) => candidate.id === specification.project_id);
+    if (project === undefined) {
+      return [];
+    }
+    if (project.design_system === specification.id) {
+      return [
+        {
+          label: "Stop using as design system",
+          onSelect: () => void changeDesignSystem(project.id, null),
+        },
+      ];
+    }
+    const holdsDesigns =
+      documents?.specificationId === specification.id &&
+      documents.documents.kind === "loaded" &&
+      documents.documents.entries.some((entry) => entry.kind === "Design");
+    return holdsDesigns
+      ? [
+          {
+            label: "Use as design system",
+            onSelect: () => void changeDesignSystem(project.id, specification.id),
+          },
+        ]
+      : [];
+  };
+
   const specificationActions = (specification: SpecificationRow): MenuAction[] => [
     {
       label: "Rename…",
@@ -543,6 +586,7 @@ export function ProjectSidebar({
     },
     ...(specification.available
       ? [
+          ...designSystemActions(specification),
           // The one way into design for a specification without designs (REQ-187.1, D67).
           {
             label: "Design a screen…",
