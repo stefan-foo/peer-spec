@@ -66,8 +66,10 @@ export interface FrameMessageState {
  * The frame's side of the conversation (SPEC-024 design §6, §24): listens for messages from the
  * design's frame only, has the core check each one (`check_design_message`) in the order they
  * arrived, and acts on the view state that comes back: hover, pick and clear drive the selection,
- * boxes feed the overlay, and keys the design forwarded run the application's own shortcuts. A key
- * or a link is acted on only while the person is acting in the frame ({@link personIsActingIn}).
+ * boxes feed the overlay, and keys the design forwarded run the application's shortcuts, except
+ * those the core drops because a design's script could forge them (keys that write, quit or open a
+ * dialog, D50). A key or a link is acted on only while the person is acting in the frame
+ * ({@link personIsActingIn}).
  * Returns the hover box, what the frame reported about its places, and `[`/`]` as a request to the frame.
  */
 export function useDesignFrameMessages(
