@@ -18,13 +18,14 @@ export type ScreenFrameReport = (
  * frame of the node's size under the frame's rules (`sandbox="allow-scripts"`, or empty when the
  * project is not trusted), at the screen's state (the node's fragment). A screen with neither shows
  * its box only; its caption above names it and its size. The frame takes no pointer input, so
- * dragging over it moves the canvas, except while it is `picking`: the selected screen then holds
- * Select so an element of it can be a new step's start element (REQ-234.1).
+ * dragging over it moves the canvas, except while it is `picking`: it then holds Select, so an
+ * element of it can be a new step's start element (REQ-234.1) or a request's place (REQ-232.5).
  */
 export function ScreenFrame({
   screen,
   live,
   picking = false,
+  focused = false,
   trust,
   picture,
   onFrame,
@@ -33,6 +34,8 @@ export function ScreenFrame({
   screen: DesignScreen;
   live: boolean;
   picking?: boolean;
+  /** The screen is open in focus mode: the others fade (REQ-232.4). */
+  focused?: boolean;
   trust: string | null;
   picture: ShownCanvasPicture | null;
   onFrame: ScreenFrameReport;
@@ -47,6 +50,7 @@ export function ScreenFrame({
       data-node-id={screen.id}
       data-live={live || undefined}
       data-picking={picking || undefined}
+      data-focused={focused || undefined}
       style={{ left: screen.box.x, top: screen.box.y, width: screen.box.width, height: screen.box.height }}
     >
       {shownPicture !== null && (

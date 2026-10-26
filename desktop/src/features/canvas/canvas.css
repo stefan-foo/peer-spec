@@ -757,3 +757,79 @@
 .canvas-arrange[data-busy] .canvas-step-handle {
   opacity: 0.5;
 }
+
+/* Places of a request on the screens (REQ-232.5), drawn at constant size over each screen. */
+.canvas-places {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.canvas-places-screen {
+  position: absolute;
+}
+
+/* A screen pictured for the cache shows no places. */
+.canvas-stage[data-capturing] .canvas-places {
+  visibility: hidden;
+}
+
+/* A request's pictures show the screens with their places, without labels, handles or the dialog. */
+.canvas-body[data-capturing] :is(.canvas-overlay, .canvas-arrange, .design-selection-dialog, .design-tray) {
+  opacity: 0;
+  transition: none;
+}
+
+/* The Area tool takes the pointer above the screens and labels. */
+.canvas-area {
+  position: absolute;
+  inset: 0;
+}
+
+/* An open screen (REQ-232.4): the other screens, their stand-ins and step outlines fade and take no pointer. */
+.canvas-stage[data-focused]
+  :is(.canvas-screen:not([data-focused]), .canvas-stand-in, .canvas-stand-in-caption, .canvas-step-outline) {
+  pointer-events: none;
+  opacity: 0.25;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .canvas-screen,
+  .canvas-stand-in,
+  .canvas-stand-in-caption,
+  .canvas-step-outline {
+    transition: opacity 160ms ease;
+  }
+}
+
+.canvas-focus-back {
+  gap: var(--space-1);
+}
+
+.canvas-focus-title {
+  display: flex;
+  flex: 0 1 auto;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.canvas-focus-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.canvas-focus-file {
+  flex: 0 3 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-text-secondary);
+}

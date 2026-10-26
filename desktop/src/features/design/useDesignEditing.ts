@@ -9,7 +9,7 @@ import type { PanelTarget, PanelValueActions } from "./PropertiesPanel";
 import type { ToolStripActions } from "./ToolStrip";
 import { useDesignEdits } from "./useDesignEdits";
 import type { DesignSelectionControls } from "./useDesignSelection";
-import { elementOffset } from "./designSelection";
+import { elementOf, elementOffset } from "./designSelection";
 
 /** Why Style, Text and Tweaks are off while the design's scripts are (REQ-180.8, D24). */
 const scriptsOffReason = "Scripts are off until you trust this project";
@@ -81,9 +81,9 @@ export function useDesignEditing({
     ownChanges.unavailable ?? (resultShown ? resultShownReason : null) ?? (scriptsOff ? scriptsOffReason : null);
   const editable = ownChanges.available && !scriptsOff && !viewing && !resultShown;
 
-  // Direct edits act on elements; an area has none (REQ-179.8).
+  // Direct edits act on elements; an area or a whole screen has none (REQ-179.8).
   const open = selection.selection;
-  const selected = open === null || open.place.kind === "area" ? null : open.place;
+  const selected = open === null ? null : elementOf(open.place);
   const targets = useMemo(() => {
     const found: EditTarget[] = [];
     if (selected !== null) {

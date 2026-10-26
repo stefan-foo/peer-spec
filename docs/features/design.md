@@ -163,6 +163,14 @@ Screens near the view at a readable size run live, at most 12 at a time; the oth
 
 Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs canvas-view canvas-play`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design_protocol design::pictures`.
 
+### Selecting across screens
+
+**Select** (V) and **Area** (R) at the start of the canvas bar work on the live screens of the canvas's own specification. With Select on, click an element in a screen to open the selection dialog under it; Shift-click elements on other screens to add them to the same request (the tray lists the places, numbered). Click a screen's name above it to select the whole screen ("Whole design · ‹screen›"). With Area on, drag across one or several screens: each screen gets its own region. The quote line names the screen ("Heading “Sign in” · sign-in"), or, for places on several screens, "2 elements on 2 screens" or "Area · sign-in, verify". The request carries one picture per screen (at most 8) with its places drawn, and the agent context names each place's screen and the canvas. While Select is on, clicks in the screens pick places rather than step start elements; turn it off to arrange.
+
+Double-click a screen (or its name, or press Enter on a selected screen, or **Open** in its context menu) to open it: the other screens fade, and the bar shows **‹ Canvas**, the screen's name and file, Select and Area, its state menu and the size control. A size other than the node's shows **Save size to canvas** (an arrangement). Esc or ‹ Canvas returns to the canvas as it was. Style, Text, properties and in-place results are not offered on a canvas screen; open its design file for them.
+
+Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs canvas-select`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests design::canvas`.
+
 ### Arranging a canvas
 
 Arranging changes only the canvas file and is saved at once as your own change, with no agent turn or change card. Click a screen's name above it, or a section's title, to select it (Shift adds or removes); drag it to move the selection. A section takes the screens and other nodes lying wholly inside it along. The square handle at the corner of a single selected screen or section resizes it. Moves and resizes are saved when you let go.

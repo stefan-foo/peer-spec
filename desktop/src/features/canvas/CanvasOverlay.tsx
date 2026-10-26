@@ -1,4 +1,4 @@
-import type { PointerEvent } from "react";
+import type { MouseEvent, PointerEvent } from "react";
 
 import type { CanvasStep, DesignBounds } from "../../generated/bindings";
 import {
@@ -41,7 +41,9 @@ export type OverlayArranging =
       kind: "arrange";
       selectedStep: string | null;
       onNodePointerDown: (event: PointerEvent, id: string) => void;
-      /** A double click on a node's label: name a section. */
+      /** A click on a node's label (also the end of a drag; the caller tells them apart). */
+      onNodeClick: (event: MouseEvent, id: string) => void;
+      /** A double click on a node's label: name a section, or open a screen. */
       onNodeOpen: (id: string) => void;
       onStepPointerDown: (event: PointerEvent, step: string) => void;
       /** A double click on a step: edit its label. */
@@ -139,6 +141,9 @@ export function CanvasOverlay({
             "data-arrange": "arrange",
             onPointerDown: (event: PointerEvent) => {
               arrange.onNodePointerDown(event, id);
+            },
+            onClick: (event: MouseEvent) => {
+              arrange.onNodeClick(event, id);
             },
             onDoubleClick: () => {
               arrange.onNodeOpen(id);

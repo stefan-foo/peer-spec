@@ -148,6 +148,13 @@ export function useCanvasView(stage: RefObject<HTMLDivElement | null>, content: 
   const fit = useCallback(() => {
     if (content !== null) show(content);
   }, [content, show]);
+  /** Moves back to `target`, a transform the view had (leaving an open screen). */
+  const restore = useCallback(
+    (target: StageTransform) => {
+      moveTo(target, true);
+    },
+    [moveTo],
+  );
 
   // The wheel scrolls; with Ctrl or Cmd (a pinch arrives as such a wheel) it zooms around the pointer.
   // The listener is not passive, so the page does not scroll or zoom instead.
@@ -267,6 +274,7 @@ export function useCanvasView(stage: RefObject<HTMLDivElement | null>, content: 
     zoomStep,
     fit,
     show,
+    restore,
     stageHandlers: {
       onPointerDown,
       onPointerMove,

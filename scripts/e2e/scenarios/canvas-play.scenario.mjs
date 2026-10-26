@@ -98,7 +98,7 @@ async function startPlay(window) {
 
 /** Jumps the canvas to a section from the Sections menu. */
 async function showSection(window, label) {
-  await window.click('.canvas-bar .design-bar-text-button[aria-haspopup="menu"]:first-child');
+  await window.click('.canvas-bar .design-bar-text-button[aria-haspopup="menu"]');
   await window.waitForSelector('[role="menu"]');
   await chooseMenuEntry(window, label);
   await pause(window, 600);

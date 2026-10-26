@@ -23,10 +23,14 @@ function sendLabel(to: ComposerRecipient): string {
   }
 }
 
-/** What a chip calls its place: “Area” for an area, else the element's accessible name, its text or its role. */
+/**
+ * What a chip calls its place: “Area” for an area, “Whole design” for a screen, else the element's
+ * accessible name, its text or its role.
+ */
 function chipLabel(place: DesignPlace): string {
   if (place.not_found) return "Not found";
   if (areaRegion(place) !== null) return "Area";
+  if (place.target === "Screen") return "Whole design";
   const name = place.details.name.trim();
   if (name !== "") return name;
   const target = place.target;
@@ -57,15 +61,18 @@ export const lookAgainLabel = "Look again at the result";
 export function Tray({
   draft,
   controls,
-  viewId,
+  viewIds,
   notShown,
   onPosted,
   pictures,
 }: {
   draft: DesignDraft;
   controls: DesignDraftControls;
-  /** The registered view of the design, whose blocked requests and loaded files go with the request. */
-  viewId: string;
+  /**
+   * The registered views of the shown screens of the request's places at the time of the send,
+   * whose blocked requests and loaded files go with the request.
+   */
+  viewIds: () => string[];
   /** Places the design does not draw at the size shown (REQ-179.3). */
   notShown: number;
   onPosted: (receipt: SubmitReceipt) => void;
@@ -112,7 +119,7 @@ export function Tray({
     try {
       await controls.setNote(note);
       const head = await controls.ensure({ preferences: draft.preferences, visibility: draft.visibility });
-      const outcome = await sender.send(head, viewId, pictures);
+      const outcome = await sender.send(head, viewIds(), pictures);
       if (outcome.kind === "committed") {
         onPosted(outcome.receipt);
       } else if (outcome.kind === "refused") {

@@ -85,7 +85,7 @@ const componentsState = (window) =>
 
 /** Jumps the canvas to its Components section from the Sections menu. */
 async function showSection(window, title) {
-  await window.click('.canvas-bar .design-bar-text-button[aria-haspopup="menu"]:first-child');
+  await window.click('.canvas-bar .design-bar-text-button[aria-haspopup="menu"]');
   await window.waitForSelector(MENU);
   await chooseMenuEntry(window, title);
   await pause(window, 800);
