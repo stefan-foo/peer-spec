@@ -34,6 +34,8 @@ export interface ComponentChoice {
 export interface ToolStripActions {
   /** Sends the request. */
   request: StripAction;
+  /** Sends the request as Variations: three alternatives of the selection (REQ-230.1). */
+  variations: StripAction;
   anotherPlace: StripAction;
   /** Opens the properties panel (REQ-180.2); an element's action, absent for an area. */
   style?: StripAction;
@@ -48,11 +50,11 @@ export interface ToolStripActions {
 /**
  * The tool strip at the side of the selection dialog (SPEC-024 REQ-179.8, design §24): a vertical
  * toolbar of the actions the selection has. Today those are the request itself (Describe; the core
- * sends an empty request as Polish, D32), Another place and, for an element, Style, Text and, with
- * a design system, Component; the other actions appear with their increments. Arrow keys move
- * between the actions.
+ * sends an empty request as Polish, D32), Variations (REQ-230), Another place and, for an element,
+ * Style, Text and, with a design system, Component; the other actions appear with their increments.
+ * Arrow keys move between the actions.
  */
-export function ToolStrip({ request, anotherPlace, style, text, component, onComponent }: ToolStripActions) {
+export function ToolStrip({ request, variations, anotherPlace, style, text, component, onComponent }: ToolStripActions) {
   const strip = useRef<HTMLDivElement>(null);
   const componentButton = useRef<HTMLButtonElement>(null);
   const [componentMenu, setComponentMenu] = useState(false);
@@ -106,6 +108,7 @@ export function ToolStrip({ request, anotherPlace, style, text, component, onCom
       onKeyDown={onKeyDown}
     >
       {action(request, <Icon name="agent" size={14} />, "Describe")}
+      {action(variations, <Icon name="variations" size={14} />, "Variations")}
       {action(anotherPlace, <Icon name="add" size={14} />, "Another place")}
       {style !== undefined && action(style, <Icon name="tweaks" size={14} />, "Style")}
       {text !== undefined && action(text, <Icon name="rename" size={14} />, "Text")}

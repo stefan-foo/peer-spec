@@ -11,6 +11,8 @@
 //! - [`review`]: the designs a proposal contains and the elements to outline (REQ-186).
 //! - [`results`]: an agent's pending proposal shown in place on the screens it changes, Try
 //!   again and the requests' states (REQ-229).
+//! - [`variations`]: a result's three alternatives, the one a view shows and Keep this
+//!   (REQ-230).
 //! - [`custom_properties`] and [`edit`]: a design's tokens and the person's direct edits
 //!   (REQ-180), written as own changes.
 //! - [`request_context`] and [`guide`]: what an agent turn receives about a design request.
@@ -42,4 +44,5 @@ pub(crate) mod review;
 )]
 pub(crate) mod source_map;
 pub(crate) mod system;
+pub(crate) mod variations;
 pub(crate) mod views;

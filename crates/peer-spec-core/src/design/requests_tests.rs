@@ -1068,12 +1068,44 @@ fn a_view_that_shows_none_of_the_places_designs_is_refused() {
 #[test]
 fn actions_of_later_increments_are_not_available_yet() {
     let fixture = Fixture::new();
-    let saved = fixture.save(vec![fixture.element("<p", "three ways")], "");
+    let saved = fixture.save(vec![fixture.element("<p", "all states")], "");
     let before = fixture.written();
     let error = fixture
-        .send(fixture.request(&saved, None, None, DesignAction::Variations))
+        .send(fixture.request(&saved, None, None, DesignAction::AddStates))
         .unwrap_err();
     assert!(matches!(error, WorkbenchError::Unavailable(_)), "{error}");
+    assert_eq!(fixture.written(), before);
+}
+
+/// SPEC-024 T5.7 (REQ-230.1): Variations asks for three alternatives of the selection, with the
+/// field's words when there are any, and names no component.
+#[test]
+fn variations_ask_for_three_alternatives_with_the_words() {
+    let fixture = Fixture::new();
+    let saved = fixture.save(vec![fixture.element("<p", "")], "");
+    let receipt = fixture
+        .send(fixture.request(&saved, None, None, DesignAction::Variations))
+        .unwrap();
+    assert_eq!(fixture.body(&receipt.message_id), VARIATIONS_WORDING);
+
+    let saved = fixture.save(vec![fixture.element("<p", "bolder")], "");
+    let receipt = fixture
+        .send(fixture.request(&saved, None, None, DesignAction::Variations))
+        .unwrap();
+    assert_eq!(
+        fixture.body(&receipt.message_id),
+        format!("{VARIATIONS_WORDING}: bolder")
+    );
+
+    let saved = fixture.save(vec![fixture.element("<p", "")], "");
+    let before = fixture.written();
+    let error = fixture
+        .send(DesignSubmitRequest {
+            action_detail: Some("ps-button".into()),
+            ..fixture.request(&saved, None, None, DesignAction::Variations)
+        })
+        .unwrap_err();
+    assert!(matches!(error, WorkbenchError::InvalidInput(_)), "{error}");
     assert_eq!(fixture.written(), before);
 }
 

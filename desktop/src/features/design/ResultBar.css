@@ -8,6 +8,7 @@
   z-index: var(--z-lifted);
   box-sizing: border-box;
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-1);
   align-items: center;
   max-width: calc(100% - 2 * var(--space-3));
@@ -17,6 +18,26 @@
   border: 0.5px solid var(--color-field-border);
   border-radius: var(--radius-large);
   box-shadow: var(--elevation-popover);
+}
+
+/* A variation result's ‹ n / 3 › (REQ-230.3), before Keep this. */
+.design-result-flip {
+  display: inline-flex;
+  align-items: center;
+}
+
+.design-result-flip-count {
+  min-width: 3.2em;
+  font-size: var(--font-size-callout);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* "No variations found" on an ordinary result of a Variations request (REQ-230.2). */
+.design-result-bar-note {
+  padding: 0 var(--space-2) 0 var(--space-1);
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
 }
 
 .design-result-bar-text {

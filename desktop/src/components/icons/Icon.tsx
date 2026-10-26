@@ -86,7 +86,8 @@ const glyphs = {
 /**
  * Meanings Phosphor's vendored set has no glyph for, drawn here as one stroked centre line on a
  * 16-unit grid with round caps and joins. `attach` is the composer's paperclip; `select`, `area`, `shield` and `tweaks`
- * are the design bar's Select and Area tools, blocked-requests mark and Tweaks (SPEC-024).
+ * are the design bar's Select and Area tools, blocked-requests mark and Tweaks, and `variations` the selection
+ * dialog's Variations (SPEC-024).
  */
 const drawn = {
   attach: "M10.6 4.6 5.4 9.8a1.4 1.4 0 0 0 2 2l5.5-5.5a2.8 2.8 0 0 0-4-4L3.4 7.8a4.2 4.2 0 0 0 6 6l4.4-4.4", // paperclip
@@ -95,6 +96,7 @@ const drawn = {
   shield: "M8 1.8 13.2 3.6v4c0 3-2.1 5.3-5.2 6.6C4.9 12.9 2.8 10.6 2.8 7.6v-4Z", // shield
   tweaks:
     "M2.5 5h1.9m3.2 0h5.9M6 3.4a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2ZM2.5 11h5.9m3.2 0h1.9M10 9.4a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Z", // slider.horizontal.3
+  variations: "M2.5 5.5h7.5v8H2.5ZM5.5 2.5h8v8.5", // square.on.square: one of several alternatives
 } as const;
 
 /** The weight of the vendored glyphs once stroked: 24 of their 256 units, i.e. 1.5 of these. */

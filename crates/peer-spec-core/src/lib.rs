@@ -80,6 +80,7 @@ pub use design::results::{
     AppliedResult, CookingRequest, DesignRequestState, DesignResult, DesignResults, ResultPlace,
 };
 pub use design::source_map::ChangedElements;
+pub use design::variations::{KeptVariation, ResultVariation};
 pub use design::system::{
     CanvasComponents, ComponentUsage, DesignComponent, DesignSystem, UsedScreen,
 };

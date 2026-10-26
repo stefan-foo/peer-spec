@@ -94,6 +94,8 @@ export function DesignResultLayer({
   titleOf,
   onChanges,
   onDecided,
+  variant,
+  onVariant,
 }: {
   cooking: readonly CookingRequest[];
   /** A turn of the shown result's discussion runs. */
@@ -108,6 +110,9 @@ export function DesignResultLayer({
   titleOf: (conversationId: string) => string;
   onChanges: (conversationId: string) => void;
   onDecided: () => void;
+  /** The alternative shown of a variation result; `null` for any other result. */
+  variant: number | null;
+  onVariant: (variant: number) => void;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const [barSize, setBarSize] = useState({ width: 0, height: 0 });
@@ -135,6 +140,8 @@ export function DesignResultLayer({
   const barPlace = shown?.place ?? "Screen";
   const anchor = boxOf(barPlace, reports, viewport);
   const room = stage.width - covered;
+  // The bar wraps its controls rather than run under the floating panel.
+  const maxWidth = Math.max(0, room - 2 * margin);
   const barStyle = (): CSSProperties => {
     const maximumLeft = Math.max(margin, room - barSize.width - margin);
     const maximumTop = Math.max(margin, stage.height - barSize.height - margin);
@@ -144,6 +151,7 @@ export function DesignResultLayer({
       return {
         left: Math.min(Math.max(margin, centre), maximumLeft),
         top: Math.min(Math.max(margin, origin.top + margin), maximumTop),
+        maxWidth,
       };
     }
     const at = inStage(anchor);
@@ -152,6 +160,7 @@ export function DesignResultLayer({
     return {
       left: Math.min(Math.max(margin, at.left), maximumLeft),
       top: Math.min(Math.max(margin, top), maximumTop),
+      maxWidth,
     };
   };
 
@@ -174,6 +183,8 @@ export function DesignResultLayer({
           result={shown}
           older={older}
           stillCooking={stillCooking}
+          variant={variant}
+          onVariant={onVariant}
           titleOf={titleOf}
           style={barStyle()}
           barRef={bar}

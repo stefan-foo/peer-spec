@@ -97,6 +97,7 @@ macro_rules! application_commands {
             design::design_review_views,
             design::design_results,
             design::retry_design_request,
+            design::keep_design_variation,
             design::open_canvas,
             canvas::canvas_pictures,
             canvas::picture_screen,
