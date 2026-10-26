@@ -2032,7 +2032,12 @@ fn a_guest_design_request_is_recorded_with_the_picture_it_uploaded() {
         .expect("the guest's request is noted");
     assert_eq!(noted.request, recorded);
     assert_eq!(notes.len(), 2, "the host's own request is noted too");
-    assert_eq!(authority.all_design_notes(), notes);
+    // Notes carry no order: compare them by message.
+    let by_message = |mut notes: Vec<design_notes::DesignNote>| {
+        notes.sort_by_key(|note| note.message.to_string());
+        notes
+    };
+    assert_eq!(by_message(authority.all_design_notes()), by_message(notes));
     // The picture is served to members as an attachment of a disclosed message.
     assert_eq!(authority.attachment_object(&digest), Some(picture));
 }
