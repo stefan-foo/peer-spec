@@ -345,7 +345,7 @@ function imageMarkup(
   const overlay =
     rest === null ? "" : `<span class="attachment-overflow" aria-hidden="true">+${String(rest)}</span>`;
   return (
-    `<span class="attachment-image" aria-label="${label}" title="${title}">` +
+    `<span class="attachment-image${screen === undefined ? "" : " is-screen"}" aria-label="${label}" title="${title}">` +
     `<img data-ps-attachment="${attachment.digest}"${size} alt="">${overlay}</span>`
   );
 }

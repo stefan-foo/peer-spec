@@ -127,8 +127,15 @@ export function useDesignEditing({
   const duplicate = () => {
     if (only !== undefined) void apply({ Duplicate: { element: only.element } }, { reselect: keepsSelection([only.offset]) });
   };
+  // A removed element is gone from the written revision: its selection, outline and mark go too.
+  const closeSelection = selection.cancel;
+  const removeElement = (element: DesignEditElement) => {
+    void apply({ Remove: { element } }).then((written) => {
+      if (written) closeSelection();
+    });
+  };
   const remove = () => {
-    if (only !== undefined) void apply({ Remove: { element: only.element } });
+    if (only !== undefined) removeElement(only.element);
   };
 
   // The text field is open on one element of one revision; another selection closes it.
@@ -164,9 +171,7 @@ export function useDesignEditing({
   /** Removes the selected element from the file (Delete, and More ▸ Remove in the strip). */
   const removeSelected = () => {
     if (selected === null || !editable) return;
-    void apply({
-      Remove: { element: { offset: selected.offset, stand_in: selected.reason === "Own" ? null : selected.reason } },
-    });
+    removeElement({ offset: selected.offset, stand_in: selected.reason === "Own" ? null : selected.reason });
   };
 
   const stripActions: Pick<ToolStripActions, "style" | "text" | "remove"> = {
