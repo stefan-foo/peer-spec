@@ -867,3 +867,57 @@ fn changed_instructions_resume_the_codex_context_and_are_sent_once() {
     establish(&app, &after, &after_capture, &provider).unwrap();
     assert_eq!(update(&after_capture), None);
 }
+
+/// SPEC-031 §5 (D6): the extensions' MCP servers are part of the `-c` overrides the boundary
+/// keeps, so a context bound without them is refused when they appear (and the other way round);
+/// without extension servers the requested boundary is the one before extensions existed.
+#[test]
+fn a_changed_extension_server_set_refuses_the_codex_context() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+    let policy = context_policy(&app, &run);
+    let switch_off = vec![("mcp_servers".to_owned(), "{}".to_owned())];
+    let mut with_tools = switch_off.clone();
+    policy::add_mcp_servers(
+        &mut with_tools,
+        &[crate::agent::extensions::McpServer {
+            name: "peerspec-flow".into(),
+            command: "/extensions/flow/event-demo".into(),
+            args: vec!["mcp".into(), "--root".into(), "/copy".into()],
+        }],
+        false,
+    )
+    .unwrap();
+    let mut unchanged = switch_off.clone();
+    policy::add_mcp_servers(&mut unchanged, &[], false).unwrap();
+    let requested = |overrides: &[(String, String)]| {
+        boundary::requested(&configuration(), &capture.place(), overrides, &policy).unwrap()
+    };
+    assert_eq!(requested(&unchanged), requested(&switch_off));
+    let response = establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
+    let recorded = |overrides: &[(String, String)]| {
+        Boundary::from_response(
+            requested(overrides),
+            &response,
+            &configuration(),
+            &capture.place(),
+            policy::Approvals::Person,
+        )
+        .unwrap()
+    };
+    recorded(&switch_off)
+        .verify_requested(&requested(&switch_off))
+        .unwrap();
+    for (bound, next) in [(&switch_off, &with_tools), (&with_tools, &switch_off)] {
+        let error = recorded(bound)
+            .verify_requested(&requested(next))
+            .unwrap_err();
+        assert!(
+            matches!(error, WorkbenchError::ContextRefused(_)),
+            "{error}"
+        );
+    }
+}

@@ -73,7 +73,9 @@ use crate::agent::{
     AgentQuestion, AgentQuestionOption, AgentQuestionRequest, AgentRun, AgentRunStatus,
     AgentSteeringStatus, Capability, InputSupport, ModelRef, ProviderKind, approvals,
     capture::{Capture, TurnPaths},
-    choice, continuity, instructions,
+    choice, continuity,
+    extensions::{self, McpServer},
+    instructions,
     output::FinalOutput,
     persistence, questions, steering,
     stop::StopCheckpoint,
@@ -146,10 +148,12 @@ pub(in crate::agent) fn turn(
         let version = continuity::policy_version(&reads, &run.context_id)?;
         ContainmentPolicy::for_version(version, state.directory())?
     };
+    let mcp_servers = capture.place().mcp_servers()?;
     let requested = boundary(
         capture.working_directory(),
         &capture.repository.root,
         &policy,
+        &mcp_servers,
     );
     let continuation = continuity::load(&*state.reads()?, run)?;
     if continuation
@@ -180,6 +184,7 @@ pub(in crate::agent) fn turn(
         &folder,
         &policy,
         &settings,
+        &mcp_servers,
     )?;
     let grant = launch.invocation.grant;
     let message_id = uuid::Uuid::new_v4().to_string();
@@ -234,6 +239,7 @@ pub(in crate::agent) fn turn(
         policy: &policy,
         grant,
         tools: turn_tools(grant, web),
+        mcp_servers: &mcp_servers,
         web,
         permission_mode,
         reported_models: &reported_models,
@@ -269,23 +275,27 @@ pub(in crate::agent) fn turn(
 }
 
 /// The context boundary a Claude Code session keeps: resuming it with another contract, policy,
-/// working directory (the workspace), repository or deny list is refused (D20). The grant is not
-/// part of it: a session resumes with another tool set (proven), so the commands setting applies
-/// from the next turn (SPEC-016, changed 2026-10-14).
+/// working directory (the workspace), repository, deny list or set of extension MCP servers is
+/// refused (D20, SPEC-031 §5). A context without extension servers records none, as before
+/// extensions existed. The grant is not part of it: a session resumes with another tool set
+/// (proven), so the commands setting applies from the next turn (SPEC-016, changed 2026-10-14).
 pub(super) fn boundary(
     working_directory: &std::path::Path,
     repository_root: &std::path::Path,
     policy: &ContainmentPolicy,
+    mcp_servers: &[McpServer],
 ) -> Value {
     let read_rules = json!(super::invocation::read_rules(policy));
-    json!({
+    let mut boundary = json!({
         "provider": ProviderKind::ClaudeCode.id(),
         "contract": CONTRACT_VERSION,
         "policy_version": policy.version(),
         "working_directory": working_directory,
         "repository_root": repository_root,
         "settings_digest": crate::files::digest(read_rules.to_string().as_bytes()),
-    })
+    });
+    extensions::add_to_boundary(&mut boundary, mcp_servers);
+    boundary
 }
 
 /// The one user message of a turn: the turn prompt with the skills the message selected (their
@@ -632,6 +642,8 @@ struct Live<'a> {
     grant: Grant<'a>,
     /// The tools the turn named, which `system/init` must report (`invocation::turn_tools`).
     tools: Vec<&'static str>,
+    /// The extensions' MCP servers the turn passed; `system/init` may report only these.
+    mcp_servers: &'a [McpServer],
     /// Whether the turn named the web tools; its commands have the network too.
     web: bool,
     /// The mode the process was started with, which `system/init` must report.
@@ -744,6 +756,7 @@ impl Live<'_> {
                 models: self.reported_models,
                 minimum_version: executable::MINIMUM_VERSION,
                 tools: &self.tools,
+                mcp_servers: self.mcp_servers,
                 permission_mode: self.permission_mode,
             };
             match self.stream.line(&line, &expected)? {
@@ -1390,6 +1403,7 @@ impl Live<'_> {
                 models: &[],
                 minimum_version: executable::MINIMUM_VERSION,
                 tools: &[],
+                mcp_servers: &[],
                 permission_mode: self.permission_mode,
             };
             match self.stream.line(&line, &expected)? {

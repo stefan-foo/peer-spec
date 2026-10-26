@@ -56,19 +56,22 @@ pub async fn choose_program_file<R: Runtime>(
     dialog
         .pick_file()
         .await
-        .map(|file| {
-            file.path()
-                .to_path_buf()
-                .into_os_string()
-                .into_string()
-                .map_err(|_| {
-                    WorkbenchError::InvalidInput(
-                        "The chosen file's path is not valid Unicode, so it cannot be used.".into(),
-                    )
-                })
-        })
+        .map(|file| chosen_file_path(&file))
         .transpose()
         .map_err(failure)
+}
+
+/// The absolute path of a file the user chose in a native dialog.
+pub(super) fn chosen_file_path(file: &rfd::FileHandle) -> Result<String, WorkbenchError> {
+    file.path()
+        .to_path_buf()
+        .into_os_string()
+        .into_string()
+        .map_err(|_| {
+            WorkbenchError::InvalidInput(
+                "The chosen file's path is not valid Unicode, so it cannot be used.".into(),
+            )
+        })
 }
 
 fn chosen_folder(path: PathBuf) -> Result<ChosenFolder, WorkbenchError> {

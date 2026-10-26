@@ -20,12 +20,17 @@ interface Reading {
 
 /**
  * The documents of `specificationId` from the core's inventory (`document_inventory`), read again
- * whenever the catalog or that specification's documents change on the change feed. The previous
+ * whenever the catalog, that specification's documents or the extensions change on the change
+ * feed. The previous
  * list stays while it reloads, and a list of another specification is never shown for this one.
  * With no specification (`null`) nothing is read and the result stays "loading".
  */
 export function useSpecificationDocuments(specificationId: string | null): SpecificationDocuments {
-  const revision = useEntityRevision(entityKeys.catalog, entityKeys.documents(specificationId ?? ""));
+  const revision = useEntityRevision(
+    entityKeys.catalog,
+    entityKeys.documents(specificationId ?? ""),
+    entityKeys.settings("Plugins"),
+  );
   const [reading, setReading] = useState<Reading | null>(null);
   useEffect(() => {
     if (specificationId === null) return;

@@ -64,6 +64,7 @@ pub(in crate::agent) fn execute(
             policy,
             network: false,
             approvals: super::policy::Approvals::Never,
+            mcp_servers: &[],
         },
         &stop,
     )?;

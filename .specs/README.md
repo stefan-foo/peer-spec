@@ -16,7 +16,7 @@ What is waiting on you, in a suggested order. Each line names the decision, not 
 
 | # | Item | What it needs from you |
 |---|---|---|
-| 1 | [SPEC-022](SPEC-022-extensions/requirements.md) Extensions | Decisions settled (D1–D8). Next: design and tasks, then authorize. |
+| 1 | [SPEC-022](SPEC-022-extensions/requirements.md) Extensions | First build done 2026-10-26 (install from file, Extensions settings, sandboxed viewers, program extensions). Next: the signed catalog. |
 | 2 | [SPEC-017](SPEC-017-code-review/proposal.md) GitLab review | First extension. Answer its section 9 decisions after SPEC-022; then requirements. |
 | 3 | [SPEC-020](SPEC-020-agent-conversation-model/requirements.md) T6 | Approve or reject Q1 (merge at apply time, conflict card, retire Agent mode). |
 | 4a | [SPEC-028](SPEC-028-remote-reach-and-mobile/requirements.md) Remote reach and mobile | Answer Q1–Q14 (who runs the relay, Android or iOS first, may the phone accept changes, dependencies); then design and tasks; then authorize I1. |
@@ -64,7 +64,7 @@ full text; answering here is enough, the answers are then recorded there.
 
 | ID | Specification | What it delivers | State |
 |---|---|---|---|
-| [SPEC-022](SPEC-022-extensions/requirements.md) | Extensions | One plugin system: program plugins and view plugins, official catalog and install from file, an Extensions page; only edge features are extensions. | Draft; decisions settled 2026-10-18. |
+| [SPEC-022](SPEC-022-extensions/requirements.md) | Extensions | One plugin system: program plugins and view plugins, official catalog and install from file, an Extensions page; only edge features are extensions. | First build implemented 2026-10-26. |
 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) | Agent providers as plugins | Any ACP agent (OpenCode, Goose, Gemini CLI, local models through them) as a provider; "Less protected" where no OS sandbox exists; registry install from the start. | Draft; decisions settled 2026-10-18. |
 | [SPEC-017](SPEC-017-code-review/proposal.md) | Code review via plugins | Pull and merge request review through code-host plugins, GitLab first. | Proposal; first SPEC-022 extension. |
 | [SPEC-028](SPEC-028-remote-reach-and-mobile/requirements.md) | Remote reach and mobile | A stateless relay that forwards SPEC-009's end-to-end encrypted session, so a paired phone reaches your own computer from anywhere (no account, no stored content, computer must be on); a minimal mobile app to browse and read specifications, write prompts to your agent and see it work; later, shared specifications over the same relay. | Draft proposal 2026-10-22; Q1–Q14 open; no design or tasks yet. |

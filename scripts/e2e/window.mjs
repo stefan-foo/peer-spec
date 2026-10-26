@@ -146,6 +146,16 @@ export class AppWindow {
     return [...this.#consoleErrors];
   }
 
+  /**
+   * Removes and returns the errors so far that match `pattern`: a step that provokes an error on
+   * purpose claims it as its evidence, so it does not fail the scenario.
+   */
+  takeConsoleErrors(pattern) {
+    const taken = this.#consoleErrors.filter((error) => pattern.test(error));
+    this.#consoleErrors = this.#consoleErrors.filter((error) => !pattern.test(error));
+    return taken;
+  }
+
   /** Evaluates `expression` in the main frame (awaiting a promise) and returns its JSON value. */
   async evaluate(expression) {
     return this.#evaluateIn(this.#sessionId, expression);

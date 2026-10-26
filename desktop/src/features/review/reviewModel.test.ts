@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { EntityCache } from "../../app/entityCache";
-import type { ProposalDetail, ProposalPresentation, ProposalStatus } from "../../generated/bindings";
+import type { ModelChange, ProposalDetail, ProposalPresentation, ProposalStatus } from "../../generated/bindings";
 import { CommandError } from "../../ipc/host";
-import { acceptAllLabel, decisionRefusal, decisionRequest } from "./reviewModel";
+import { acceptAllLabel, decisionRefusal, decisionRequest, modelChangesView, sourceNotes } from "./reviewModel";
 import { noRevert } from "./reviewFixtures";
 import { DiscussionReview, type ReviewApi } from "./reviewStore";
 
@@ -31,6 +31,8 @@ function detail(status: ProposalStatus = "Pending", acceptedBlocks = 0): Proposa
     changed_paths: [],
     acceptance_diagnostic: null,
     accepted_block_count: acceptedBlocks,
+    exhausted_fix_attempts: null,
+    model_changes: [],
   };
 }
 
@@ -224,5 +226,67 @@ describe("acceptAllLabel", () => {
     expect(acceptAllLabel(withBlocks(1))).toBe("Accept all");
     expect(acceptAllLabel(withBlocks(5))).toBe("Accept all 5 changes");
     expect(acceptAllLabel(withBlocks(4, 0, 8))).toBe("Accept all 12 changes in 2 files");
+  });
+});
+
+describe("sourceNotes", () => {
+  it("says when the agent used every automatic fix of the validators' problems", () => {
+    expect(sourceNotes(detail()).fixes).toBeNull();
+    const refused = {
+      ...detail(),
+      acceptance_digest: null,
+      acceptance_diagnostic: "Cannot apply this suggestion: Rules check found 1 problem in rules.yaml.",
+      exhausted_fix_attempts: 3,
+    };
+    expect(sourceNotes(refused)).toEqual({
+      accepted: null,
+      warning: "Cannot apply this suggestion: Rules check found 1 problem in rules.yaml.",
+      fixes: "The agent tried 3 times to fix these problems.",
+    });
+  });
+});
+
+describe("modelChangesView", () => {
+  const change = (overrides: Partial<ModelChange>): ModelChange => ({
+    path: "ordering.demo.yaml",
+    group: "Invariants",
+    change: "Added",
+    element: "Order/EntryHandler",
+    id: "total-not-negative",
+    text: "total is never negative",
+    before: null,
+    ...overrides,
+  });
+
+  it("shows nothing when no invariant or rule changes", () => {
+    expect(modelChangesView([])).toBeNull();
+  });
+
+  it("counts each group's changes on one line and lists them under their group", () => {
+    const view = modelChangesView([
+      change({}),
+      change({ group: "Rules", change: "Removed", id: "PriceOrder.unknown-sku", text: "a sku has no price" }),
+      change({ change: "Changed", id: "priced-once", text: "total is set once", before: "total never changes" }),
+    ]);
+    expect(view?.summary).toBe("Invariants: 1 added, 1 changed · Rules: 1 removed");
+    expect(view?.groups.map(({ group, entries }) => [group, entries.map(({ label, before, text }) => [label, before, text])])).toEqual([
+      [
+        "Invariants",
+        [
+          ["Added · Order/EntryHandler · total-not-negative", null, "total is never negative"],
+          ["Changed · Order/EntryHandler · priced-once", "total never changes", "total is set once"],
+        ],
+      ],
+      ["Rules", [["Removed · Order/EntryHandler · PriceOrder.unknown-sku", null, "a sku has no price"]]],
+    ]);
+  });
+
+  it("names the file when the changes are in several files", () => {
+    const view = modelChangesView([change({}), change({ path: "billing.demo.yaml", element: "Invoice" })]);
+    expect(view?.summary).toBe("Invariants: 2 added");
+    expect(view?.groups[0]?.entries.map((entry) => entry.label)).toEqual([
+      "Added · ordering.demo.yaml · Order/EntryHandler · total-not-negative",
+      "Added · billing.demo.yaml · Invoice · total-not-negative",
+    ]);
   });
 });

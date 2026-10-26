@@ -185,6 +185,7 @@ function DiscussionPage({
         path: `discussion:${conversationId}`,
       },
       kind: "Markdown",
+      viewer: null,
     }),
     [owner, conversationId],
   );

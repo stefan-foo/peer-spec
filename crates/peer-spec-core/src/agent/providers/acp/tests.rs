@@ -1176,3 +1176,181 @@ fn a_design_picture_is_named_by_path_for_an_agent_without_images() {
     );
     assert!(prompts(&mixed).is_empty());
 }
+
+/// Posts a follow-up so that the next Ask is a new turn of the same context.
+fn follow_up(provider: &FakeAgent, text: &str) {
+    let draft = provider
+        .app
+        .start_reply_draft(
+            &provider.fixture.conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+    let draft = provider
+        .app
+        .save_draft(&draft.id, draft.revision, &draft.title, text)
+        .unwrap();
+    provider
+        .app
+        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+}
+
+/// Runs one Ask to its end and returns the run.
+fn answered(provider: &FakeAgent) -> crate::agent::AgentRun {
+    let run = provider.ask(AgentActionIntent::Answer);
+    provider.wait(&run.run_id, |run| !run.status.is_active())
+}
+
+/// The params of every frame of `method` the agent received.
+fn params_of(provider: &FakeAgent, method: &str) -> Vec<Value> {
+    provider
+        .frames()
+        .into_iter()
+        .filter(|frame| frame["method"] == method)
+        .map(|frame| frame["params"].clone())
+        .collect()
+}
+
+/// The `session/new` params of the context's turns (in its workspace), after checking that every
+/// other one (model discovery, in a scratch folder) carries no MCP server.
+fn turn_sessions(provider: &FakeAgent) -> Vec<Value> {
+    let (turns, discovery): (Vec<Value>, Vec<Value>) = params_of(provider, "session/new")
+        .into_iter()
+        .partition(|params| {
+            params["cwd"]
+                .as_str()
+                .is_some_and(|cwd| cwd.contains("agent-workspaces"))
+        });
+    assert!(!discovery.is_empty());
+    for params in discovery {
+        assert_eq!(params["mcpServers"], json!([]), "{params}");
+    }
+    turns
+}
+
+/// The text of each prompt the agent received.
+fn prompt_texts(provider: &FakeAgent) -> Vec<String> {
+    params_of(provider, "session/prompt")
+        .iter()
+        .map(|params| params["prompt"][0]["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The boundary the context recorded when it bound its session.
+fn recorded_boundary(provider: &FakeAgent) -> Value {
+    let boundary: String = provider
+        .fixture
+        .database()
+        .query_row(
+            "SELECT boundary FROM agent_continuity WHERE provider_thread_id='oc-session'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    serde_json::from_str(&boundary).unwrap()
+}
+
+/// SPEC-031 no-extension invariant (ACP): without an extension, `session/new` and `session/load`
+/// carry exactly `{cwd, mcpServers: []}` (and the session id), the boundary records no MCP
+/// servers and no turn states extension notes.
+#[test]
+fn without_extensions_acp_sessions_carry_no_mcp_servers() {
+    let provider = FakeAgent::new(script(completed("OpenCode answer.")));
+    assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
+    follow_up(&provider, "Continue.");
+    assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
+    let new = turn_sessions(&provider);
+    assert_eq!(new.len(), 1);
+    let cwd = new[0]["cwd"].clone();
+    assert_eq!(new[0], json!({"cwd": cwd, "mcpServers": []}));
+    assert_eq!(
+        params_of(&provider, "session/load"),
+        [json!({"sessionId": "oc-session", "cwd": cwd, "mcpServers": []})]
+    );
+    assert_eq!(
+        recorded_boundary(&provider)
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [
+            "contract",
+            "denied_reads",
+            "policy_version",
+            "provider",
+            "repository_root",
+            "working_directory"
+        ]
+    );
+    assert!(
+        prompt_texts(&provider)
+            .iter()
+            .all(|text| !text.contains("peerspec_extensions"))
+    );
+}
+
+/// SPEC-031 §5: an extension with agent tools and a note gives every session of the context its
+/// stdio MCP server, rooted in the turn's working directory, and records it in the boundary; the
+/// note is sent on the context's first turn and not repeated while it is unchanged.
+#[test]
+fn an_extension_gives_acp_sessions_its_server_and_note_once() {
+    let provider = FakeAgent::new(script(completed("OpenCode answer.")));
+    let program = crate::plugins::test_support::install_program(
+        &provider.app,
+        &provider.folder,
+        "flow",
+        "Flow",
+        ".demo.yaml",
+    );
+    assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
+    follow_up(&provider, "Continue.");
+    assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
+    let new = turn_sessions(&provider);
+    let cwd = new[0]["cwd"].clone();
+    let servers = json!([{"name": "peerspec-flow", "command": program, "args": ["mcp", "--root", cwd],
+        "env": []}]);
+    assert_eq!(new, [json!({"cwd": cwd, "mcpServers": servers})]);
+    assert_eq!(
+        params_of(&provider, "session/load")[0]["mcpServers"],
+        servers
+    );
+    assert_eq!(
+        recorded_boundary(&provider)["mcp_servers"],
+        json!(["peerspec-flow"])
+    );
+    let prompts = prompt_texts(&provider);
+    assert!(
+        prompts[0].contains(
+            "<peerspec_extensions kind=\"application\">\nInstalled extensions:\nFlow: Flow note.\n</peerspec_extensions>"
+        ),
+        "{}",
+        prompts[0]
+    );
+    assert!(
+        !prompts[1].contains("peerspec_extensions"),
+        "{}",
+        prompts[1]
+    );
+}
+
+/// SPEC-031 §5 (D6): turning on an extension with agent tools during a conversation changes the
+/// context's server set, so its next turn is refused instead of resuming the session.
+#[test]
+fn a_new_extension_server_refuses_the_acp_context() {
+    let provider = FakeAgent::new(script(completed("OpenCode answer.")));
+    assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
+    crate::plugins::test_support::install_program(
+        &provider.app,
+        &provider.folder,
+        "flow",
+        "Flow",
+        ".demo.yaml",
+    );
+    follow_up(&provider, "Continue.");
+    let refused = answered(&provider);
+    assert_eq!(refused.status, AgentRunStatus::Failed);
+    assert!(refused.context_refused, "{:?}", refused.error);
+    assert!(params_of(&provider, "session/load").is_empty());
+}

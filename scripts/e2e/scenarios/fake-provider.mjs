@@ -143,9 +143,9 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
         { emit: { method: "item/completed", params: { threadId: "${/params/threadId}", turnId: "compact-turn", item: { id: "compaction", type: "contextCompaction" } } } },
         { emit: { method: "turn/completed", params: { threadId: "${/params/threadId}", turn: { id: "compact-turn", status: "completed" } } } },
       ] },
-      // A turn whose prompt holds an answer's text answers it at once, never held.
-      ...answers.map(({ contains, finalText: text }) => ({ method: "turn/start", when: [{ pointer: "/params/input/0/text", contains }], steps: [
-        { respond: { turn: { id: "fixture-turn" } } }, ...finishSteps(text),
+      // A turn whose prompt holds an answer's text runs that answer's workspace steps and answers.
+      ...answers.map(({ contains, finalText: text, workspaceSteps: steps = [] }) => ({ method: "turn/start", when: [{ pointer: "/params/input/0/text", contains }], steps: [
+        { respond: { turn: { id: "fixture-turn" } } }, ...steps, ...finishSteps(text),
       ] })),
       { method: "turn/start", steps: [
         { respond: { turn: { id: "fixture-turn" } } },
@@ -206,8 +206,9 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * root, as `${/params/runtimeWorkspaceRoots/2}/<root>/<folder>/<relative path>`.
  * `accountRules` are fake-codex rules matched before all others, for a scenario that scripts the
  * sign-in (`account/read`, `account/login/start`, `account/logout`); see `codexKeyAccount`.
- * `answers` (`[{ contains, finalText }]`) answer a turn whose prompt contains `contains` with
- * `finalText` at once, without `releaseFile`, `workSteps` or `approval`: an ask beside a held turn.
+ * `answers` (`[{ contains, finalText, workspaceSteps }]`) answer a turn whose prompt contains `contains` with
+ * `finalText` after its own `workspaceSteps` (none by default), without `releaseFile`, `workSteps` or `approval`:
+ * an ask beside a held turn, or an automatic fix (its prompt names the attempt) that writes a corrected file.
  */
 export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider", stream = null, accountRules = [], approval = null, approvals = PERSON_APPROVALS, requests = null, localImages = false, answers = [] } = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(targetDirectory(), "debug", "fake-codex.exe");

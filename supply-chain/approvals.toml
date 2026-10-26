@@ -565,3 +565,29 @@ source = "crates.io; direct dependency of peer-spec-core with default features o
 maintenance = "RustCrypto; the standard memory-wiping crate"
 purpose = "Wipes the device key's PKCS#8 bytes, the generated rcgen key pair, the pairing exporter and invitation secrets after use (SPEC-009 ADR-002)"
 approval = "user, SPEC-009 D7, 2026-10-08 (listed in the approved shortlist as an optional direct helper)"
+
+# SPEC-022 D9 (2026-10-25): extension packages and manifests. The user approved the zip and toml
+# crates for the plugin host. Release dates and advisories checked on crates.io and OSV on
+# 2026-10-25.
+
+[[dependency]]
+name = "zip"
+ecosystem = "cargo"
+version = "9.0.1"
+class = "shipped"
+license = "MIT"
+source = "crates.io; direct dependency of peer-spec-core with default features off and feature deflate-flate2-zlib-rs only (no aes-crypto, bzip2, deflate64, lzma, ppmd, time, xz, zstd, zopfli). Brings typed-path 0.12.3 (MIT OR Apache-2.0, released 2026-02-11; 0.12.4 of 2026-10-20 is not yet two weeks old) and, on macOS only, nix 0.31.3 (MIT); crc32fast, flate2, zlib-rs, indexmap and memchr are already locked. 9.0.1 (2026-10-10) is the newest release at least two weeks old; 8.6.0 has RUSTSEC-2026-0367 (SUID bits on extraction), which 9.x fixes and which the core does not reach because it writes entries itself"
+maintenance = "zip-rs organisation (zip2 fork, the maintained successor of the original zip crate); the standard zip reader and writer for Rust; frequent releases; no OSV advisory for 9.0.1"
+purpose = "Reads extension packages (stored and deflated entries) for the plugin host and builds test packages (SPEC-022 D9)"
+approval = "user, SPEC-022 D9, 2026-10-25 (zip and toml crates approved)"
+
+[[dependency]]
+name = "toml"
+ecosystem = "cargo"
+version = "1.1.6+spec-1.1.0"
+class = "shipped"
+license = "MIT OR Apache-2.0"
+source = "crates.io; direct dependency of peer-spec-core with default features off and features parse, serde, std (no display, no preserve_order). Already locked through tauri's build tooling, with toml_parser, toml_datetime, serde_spanned and winnow; no new lock entries. Released 2026-09-10; no OSV advisory"
+maintenance = "toml-rs (epage); the standard TOML crate for Rust, used by Cargo"
+purpose = "Parses extension manifests (`plugin.toml`, SPEC-022 D9)"
+approval = "user, SPEC-022 D9, 2026-10-25 (zip and toml crates approved)"

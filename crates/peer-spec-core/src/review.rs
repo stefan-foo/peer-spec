@@ -275,7 +275,7 @@ impl Workbench {
             )
         };
         let row = crate::specification(&self.core.catalog(), &proposal.summary.specification_id)?;
-        preview::detail(previous, records, self.core.objects(), proposal, &row.path)
+        preview::detail(&self.core, previous, records, proposal, &row.path)
     }
 
     /// The specification and affected entries of a retained proposal in any status, read
@@ -1196,7 +1196,17 @@ fn apply_agent_candidate(
     }
     let row = crate::specification(&core.catalog(), &proposal.summary.specification_id)?;
     require_no_reservation(&*core.reads()?, &row.id)?;
-    let prepared = preview::prepare(previous, core.objects(), &proposal, &row.path);
+    let prepared = preview::prepare_checked(core, previous, &proposal, &row.path);
+    let prepared = match prepared {
+        // A validator's refusal (SPEC-031 §4) is no conflict: the proposal waits for review under
+        // every policy, unchanged.
+        Err(failure) if failure.cause == preview::FailureCause::Validator => {
+            return Ok(AutomaticApplication::LeftForReview(
+                failure.error.to_string(),
+            ));
+        }
+        prepared => prepared.map_err(|failure| failure.error),
+    };
     let mut prepared = match (prepared, policy) {
         // An edit of an affected file is expected under the current policy: the proposal waits
         // for review (REQ-049, design §4.2) and the preview's own error stays primary (F-10).
@@ -1349,9 +1359,16 @@ fn accept_review(
     }
     let row = crate::specification(&core.catalog(), &specification_id)?;
     require_no_reservation(&*core.reads()?, &specification_id)?;
-    let prepared = preview::prepare(previous, core.objects(), &proposal, &row.path);
+    let prepared = preview::prepare_checked(core, previous, &proposal, &row.path);
     // Without a reviewed preview, the preview's own error is the primary error (F-10) and a
     // changed target is reported as such. Retention failures are appended, never substituted.
+    // A validator's refusal (SPEC-031 §4) is no conflict and leaves the proposal as it is.
+    let prepared = match prepared {
+        Err(failure) if failure.cause == preview::FailureCause::Validator => {
+            return Err(failure.error);
+        }
+        prepared => prepared.map_err(|failure| failure.error),
+    };
     let mut prepared = match (prepared, acceptance_digest) {
         (Err(error), None) => {
             return Err(conflict_with_evidence(core, &proposal, &row.path, error));
@@ -1851,7 +1868,53 @@ pub(crate) fn permits_agent_reconciliation(
     };
     let spec = crate::specification(&core.catalog(), &proposal.summary.specification_id)?;
     Ok(
-        preview::prepare_checked(previous, core.objects(), &proposal, &spec.path)
-            .is_err_and(|error| error.reconciliation_eligible),
+        preview::prepare_source(core, previous, &proposal, &spec.path)
+            .is_err_and(|failure| failure.cause == preview::FailureCause::ReconcilableOverlap),
+    )
+}
+
+/// The validators' findings for proposal `id` when an automatic fix may be asked for (SPEC-031
+/// §4a): the proposal is `Pending`, no source operation is recorded for it, no later version of
+/// its discussion revises it, and its preview is refused by validators only, each of which
+/// reported errors. `None` otherwise: the proposal is decided, revised or applicable, another
+/// check refuses it first, or a validator could not check a file (not the agent's fault, D44).
+///
+/// Records come from the read pool; the preview reads files and runs validators with nothing
+/// held, so the writer must not be held by the caller.
+pub(crate) fn validator_findings(
+    core: &CoreState,
+    id: &str,
+) -> Result<Option<Vec<crate::plugins::Findings>>, WorkbenchError> {
+    let (proposal, previous) = {
+        let reads = core.reads()?;
+        let proposal = persistence::load(&reads, id)?;
+        if proposal.summary.status != ProposalStatus::Pending
+            || proposal.summary.operation_status.is_some()
+            || !carried_proposal(&reads, id)?.pending
+        {
+            return Ok(None);
+        }
+        // Without a validator for any of its files, no file needs reading.
+        let claims = core.plugin_claims()?;
+        if !proposal
+            .entries
+            .iter()
+            .any(|entry| claims.validator(&entry.relative_path).is_some())
+        {
+            return Ok(None);
+        }
+        let previous = persistence::operation(&reads, id)?;
+        (proposal, previous)
+    };
+    let spec = crate::specification(&core.catalog(), &proposal.summary.specification_id)?;
+    Ok(
+        match preview::prepare_checked(core, previous, &proposal, &spec.path) {
+            Err(failure) if failure.cause == preview::FailureCause::Validator => failure
+                .refusals
+                .into_iter()
+                .map(|refusal| refusal.findings)
+                .collect(),
+            _ => None,
+        },
     )
 }

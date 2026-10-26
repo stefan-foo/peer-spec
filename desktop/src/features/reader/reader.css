@@ -618,3 +618,13 @@
   height: 0;
   pointer-events: none;
 }
+
+/* An extension's viewer fills the document area (SPEC-022 D9). */
+.plugin-viewer-frame {
+  display: block;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: var(--color-content);
+}

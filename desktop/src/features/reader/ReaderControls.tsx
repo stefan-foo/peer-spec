@@ -1,7 +1,7 @@
 import { type ReactNode, createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 
 import { useAppCommand } from "../../app/appCommands";
-import type { DocumentKind } from "../../generated/bindings";
+import type { DocumentKind, PluginViewer } from "../../generated/bindings";
 import type { PointerMode } from "./commentTarget";
 import { type DocumentKey, type ReaderMode, ReadingPositions, steppedZoom, zoomLimits } from "./readerState";
 
@@ -24,6 +24,8 @@ export interface FindStepRequest {
 export interface ReaderDocument {
   key: DocumentKey;
   kind: DocumentKind;
+  /** The extension viewer that draws it in Read, from the inventory entry; `null` for none. */
+  viewer: PluginViewer | null;
 }
 
 /** What the toolbar, the menu and the reader share about how the shown document is presented. */
@@ -32,7 +34,10 @@ export interface ReaderControls {
   document: ReaderDocument | null;
   /** The presentation of the shown document. */
   mode: ReaderMode;
-  /** Whether the user can switch between Read and Source (only a document that has both). */
+  /**
+   * Whether the user can switch between Read and Source (only a document that has both: Markdown,
+   * and a source file an extension's viewer draws in Read).
+   */
   canSwitchMode: boolean;
   setMode: (mode: ReaderMode) => void;
   /** Magnification of every document view of this window (1 is actual size). */
@@ -42,6 +47,8 @@ export interface ReaderControls {
   zoomIn: () => void;
   zoomOut: () => void;
   zoomActual: () => void;
+  /** Whether the shown document can be searched (not an extension's viewer in Read). */
+  canFind: boolean;
   /**
    * Lets the shown view take the zoom commands (SPEC-024 REQ-232.2: a canvas zooms its stage);
    * `null` gives them back to the reader. The view that set it removes it when it closes.
@@ -102,8 +109,14 @@ export type DocumentReveal = { document: DocumentKey; serial: number } & (
 
 const ReaderControlsContext = createContext<ReaderControls | null>(null);
 
-/** How a kind of document can be presented: its available mode, and whether Read is one of two. */
-function presentationOf(kind: DocumentKind | null): { fixed: ReaderMode | null; canZoom: boolean } {
+/**
+ * How a kind of document can be presented: its available mode, and whether Read is one of two. A
+ * source file drawn by an extension's viewer has both, like Markdown.
+ */
+function presentationOf(
+  kind: DocumentKind | null,
+  drawnByViewer: boolean,
+): { fixed: ReaderMode | null; canZoom: boolean } {
   switch (kind) {
     // A design is rendered in its frame (Read) or shown as its source; Show source in the design button switches.
     case "Markdown":
@@ -113,7 +126,7 @@ function presentationOf(kind: DocumentKind | null): { fixed: ReaderMode | null; 
     case "Canvas":
       return { fixed: null, canZoom: true };
     case "SourceText":
-      return { fixed: "source", canZoom: true };
+      return { fixed: drawnByViewer ? null : "source", canZoom: true };
     case "Image":
       return { fixed: "read", canZoom: true };
     case "Unsupported":
@@ -160,10 +173,13 @@ export function ReaderControlsProvider({
   // The pointer mode with the document it was chosen in.
   const [pointer, setPointer] = useState<{ document: string; mode: PointerMode } | null>(null);
 
-  const presentation = presentationOf(document?.kind ?? null);
+  const drawnByViewer = document !== null && document.viewer !== null;
+  const presentation = presentationOf(document?.kind ?? null, drawnByViewer);
   const mode: ReaderMode =
     presentation.fixed ?? (document === null ? "read" : (modes.get(modeKey(document.key)) ?? "read"));
   const canSwitchMode = document !== null && presentation.fixed === null;
+  // The viewer is a frame the person cannot magnify or search; its source can be.
+  const viewerShown = drawnByViewer && mode === "read";
 
   const setMode = useCallback(
     (next: ReaderMode) => {
@@ -194,7 +210,7 @@ export function ReaderControlsProvider({
     zoomOverride.current = handler;
     setZoomOverridden(handler !== null);
   }, []);
-  const canZoom = presentation.canZoom || zoomOverridden;
+  const canZoom = (presentation.canZoom && !viewerShown) || zoomOverridden;
   const zoomIn = useCallback(() => {
     if (zoomOverride.current !== null) zoomOverride.current("in");
     else if (canZoom) setZoom((current) => steppedZoom(current, 1));
@@ -208,12 +224,13 @@ export function ReaderControlsProvider({
     else if (canZoom) setZoom(zoomLimits.actual);
   }, [canZoom]);
   // A document with text, rendered or as source, can be searched; an image or a file that cannot be
-  // previewed has none.
+  // previewed has none, and neither has an extension's viewer in Read.
   const canFind =
-    document?.kind === "Markdown" ||
-    document?.kind === "SourceText" ||
-    document?.kind === "Design" ||
-    document?.kind === "Canvas";
+    (document?.kind === "Markdown" ||
+      document?.kind === "SourceText" ||
+      document?.kind === "Design" ||
+      document?.kind === "Canvas") &&
+    !viewerShown;
   const findOverrides = useRef(new Set<FindOverride>());
   const addFindOverride = useCallback((handler: FindOverride) => {
     findOverrides.current.add(handler);
@@ -280,6 +297,7 @@ export function ReaderControlsProvider({
       zoomActual,
       setZoomOverride,
       zoomOverridden,
+      canFind,
       find,
       openFind,
       addFindOverride,
@@ -305,6 +323,7 @@ export function ReaderControlsProvider({
       zoomActual,
       setZoomOverride,
       zoomOverridden,
+      canFind,
       find,
       openFind,
       addFindOverride,

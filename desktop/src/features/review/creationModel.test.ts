@@ -86,6 +86,7 @@ describe("creation proposal presentation", () => {
       title: relativePath,
       kind,
       size: 1,
+      viewer: null,
     });
     expect(createdSpecificationDocument([entry("design.md"), entry("requirements.md")])).toBe(
       "requirements.md",

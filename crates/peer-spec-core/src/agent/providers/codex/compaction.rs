@@ -114,6 +114,7 @@ pub(in crate::agent) fn compact_context(
     let policy = ContainmentPolicy::for_version(target.policy_version, state.directory())?;
     let web = settings.codex_web;
     let approvals = policy::Approvals::for_turn(settings.codex_approvals);
+    let mcp_servers = place.mcp_servers()?;
     let opened = opening::open(
         state.provider_cache(),
         &SessionTarget {
@@ -132,6 +133,7 @@ pub(in crate::agent) fn compact_context(
             policy: &policy,
             network: web,
             approvals,
+            mcp_servers: &mcp_servers,
         },
         stop,
     )?;

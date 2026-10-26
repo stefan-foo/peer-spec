@@ -59,7 +59,7 @@ pub const ADD_STATES_WORDING: &str = "Add the empty, loading and error states";
 pub const FILL_CONTENT_WORDING: &str = "Fill this with realistic content";
 pub const CHECK_SIZES_WORDING: &str = "Check this at other sizes";
 
-/// Schema 40 → 41: the design tables and the trigger that removes a message's picture rows with
+/// Schema 41 → 42: the design tables and the trigger that removes a message's picture rows with
 /// it. New tables and a trigger only; no existing row changes. Cut actions and place kinds (D58,
 /// D61, D65) are not in the checks; bringing one back needs an upgrade that widens them.
 const SCHEMA: &str = "
@@ -132,9 +132,9 @@ CREATE TABLE design_checks (
     posted_message_id TEXT
 );";
 
-/// Schema 40 → 41 (design requests): [`SCHEMA`], inside the caller's upgrade transaction. A
-/// schema 40 build refuses the upgraded store.
-pub(crate) fn upgrade_to_41(connection: &Connection) -> Result<(), WorkbenchError> {
+/// Schema 41 → 42 (design requests): [`SCHEMA`], inside the caller's upgrade transaction. A
+/// schema 41 build refuses the upgraded store.
+pub(crate) fn upgrade_to_42(connection: &Connection) -> Result<(), WorkbenchError> {
     connection.execute_batch(SCHEMA)?;
     Ok(())
 }

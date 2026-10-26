@@ -4,7 +4,7 @@ use super::{
     AgentCaptureState, AgentRun, AgentRunStatus, capture, persistence, scheduling::ConflictPolicy,
 };
 use crate::{Cancellation, CoreState, WorkbenchError};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use std::sync::{Arc, mpsc};
 
 pub(super) fn execute(
@@ -22,17 +22,8 @@ pub(super) fn execute(
         {
             return Ok(());
         }
-        let proposal: Option<String> = state
-            .store
-            .connection
-            .query_row(
-                "SELECT proposal_id FROM agent_result_receipts WHERE run_id=?1",
-                [&origin.run_id],
-                |r| r.get::<_, Option<String>>(0),
-            )
-            .optional()?
-            .flatten();
-        let Some(proposal) = proposal else {
+        let Some(proposal) = persistence::run_proposal_id(&state.store.connection, &origin.run_id)?
+        else {
             return Ok(());
         };
         proposal

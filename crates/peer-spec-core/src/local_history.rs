@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-/// The `local_history` table (schema 42). `undoes` links an Undo to the entry it inverts and a
+/// The `local_history` table (schema 43). `undoes` links an Undo to the entry it inverts and a
 /// Redo to its Undo; retention and the store cap drop linked entries together. `before_size` and
 /// `after_size` are the stored objects' sizes when the entry was appended (`NULL` for an absent
 /// side), so the store cap reads no files on each write.

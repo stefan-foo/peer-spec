@@ -203,27 +203,34 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::conversations::upgrade_to_40,
         rebuilds_tables: false,
     },
+    // Automatic fixes of a validator's problems (SPEC-031 D44): a new table of the runs a fix
+    // followed and its attempt; no table is rebuilt. A schema 40 build refuses the upgraded
+    // store.
+    Upgrade {
+        apply: crate::agent::upgrade_to_41,
+        rebuilds_tables: false,
+    },
     // Design drafts and sent design requests (SPEC-024 design §8): their places, the screen and
     // role of each picture, the look-again state of their runs and the trigger that removes a
-    // message's picture rows with it; new tables and a trigger only. A schema 40 build refuses
+    // message's picture rows with it; new tables and a trigger only. A schema 41 build refuses
     // the upgraded store.
     Upgrade {
-        apply: crate::design::requests::upgrade_to_41,
+        apply: crate::design::requests::upgrade_to_42,
         rebuilds_tables: false,
     },
     // Own changes and local history (SPEC-024 §22, §26): the own change operations and local
     // history tables, and `source_reservations` rebuilt so a reservation names a proposal
-    // application or an own change; every reservation is copied unchanged. A schema 41 build
+    // application or an own change; every reservation is copied unchanged. A schema 42 build
     // refuses the upgraded store.
     Upgrade {
-        apply: crate::own_changes::upgrade_to_42,
+        apply: crate::own_changes::upgrade_to_43,
         rebuilds_tables: true,
     },
     // The project's design system (SPEC-024 D56, design §23): a nullable `design_system` column
     // of `projects` naming the chosen specification; every project starts without one. A schema
-    // 42 build refuses the upgraded store.
+    // 43 build refuses the upgraded store.
     Upgrade {
-        apply: upgrade_to_43,
+        apply: upgrade_to_44,
         rebuilds_tables: false,
     },
 ];
@@ -598,10 +605,10 @@ fn upgrade_to_12(connection: &Connection) -> Result<(), WorkbenchError> {
     crate::agent::upgrade_to_12(connection)
 }
 
-/// Schema 42 → 43 (SPEC-024 D56): the specification a project uses as its design system, a
+/// Schema 43 → 44 (SPEC-024 D56): the specification a project uses as its design system, a
 /// project setting beside its trust. No existing row changes; every project has none until the
 /// person chooses "Use as design system".
-fn upgrade_to_43(connection: &Connection) -> Result<(), WorkbenchError> {
+fn upgrade_to_44(connection: &Connection) -> Result<(), WorkbenchError> {
     connection.execute_batch(
         "ALTER TABLE projects ADD COLUMN design_system TEXT REFERENCES specifications(id);",
     )?;

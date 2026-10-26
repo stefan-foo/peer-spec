@@ -85,6 +85,10 @@ pub(super) struct Delivered {
     /// The design guide the context received (REQ-187.2).
     #[serde(default)]
     pub design_guide_digest: Option<String>,
+    /// The extensions' agent notes (SPEC-031 §5). Left out of the record when the context holds
+    /// none, so contexts without extension notes keep their record as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extensions_digest: Option<String>,
 }
 
 /// The stable instructions of every context under containment policy version 3 (SPEC-016

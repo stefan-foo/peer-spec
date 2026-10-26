@@ -71,6 +71,7 @@ export function creationFileItems(files: readonly CreationProposalFile[]): Creat
     title: file.relative_path,
     kind: file.html === null ? "SourceText" : "Markdown",
     size: file.source.length,
+    viewer: null,
   }));
   return switcherSections(entries).flatMap((section) =>
     section.documents.map((document, index) => ({

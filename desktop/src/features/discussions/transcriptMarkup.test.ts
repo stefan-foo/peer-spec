@@ -545,6 +545,18 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(markup).toBe(
       early.replace("Starting…", "Cooking…").replace("The agent is starting", "The agent is cooking"),
     );
+    // An automatic fix of a validator's problems says so instead of cooking (SPEC-031 D44).
+    const fixing = transcriptMarkup([message({})], new Map(), new Map(), false, {
+      working: {
+        runId: "run-1",
+        work: workLineModel("Running", null, 0, "", null, null, { attempt: 2, limit: 3 }),
+      },
+    });
+    expect(fixing).toContain('<span class="discussion-work-label">Fixing problems (attempt 2 of 3)</span>');
+    expect(fixing).toContain(
+      '<span class="visually-hidden" role="status">The agent is fixing problems (attempt 2 of 3)</span>',
+    );
+    expect(fixing).not.toContain("Cooking…");
     const nextWork = {
       ...working,
       work: workLineModel(
