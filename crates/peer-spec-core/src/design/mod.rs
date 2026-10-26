@@ -15,12 +15,14 @@
 //! - [`look_again`]: the look-again pass after an agent changed a requested design (REQ-185).
 //! - [`canvas`]: `.canvas` files arranging designs as screens, and their map for agents
 //!   (REQ-231).
+//! - [`arrange`]: the person's arrangement edits of a canvas, written as own changes (REQ-234).
 //! - [`pictures`]: the cache of canvas screens' pictures, shown for screens that are not live
 //!   (REQ-232.3).
-
-pub(crate) mod canvas;
 //! - [`system`]: the project's design system, its components and tokens, and their use on a
 //!   canvas (REQ-235).
+
+pub(crate) mod arrange;
+pub(crate) mod canvas;
 pub(crate) mod custom_properties;
 pub(crate) mod edit;
 pub(crate) mod guide;
@@ -36,5 +38,5 @@ pub(crate) mod review;
     expect(dead_code, reason = "element accessors are used from SPEC-024 T2.1")
 )]
 pub(crate) mod source_map;
-pub(crate) mod views;
 pub(crate) mod system;
+pub(crate) mod views;
