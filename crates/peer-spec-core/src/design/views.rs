@@ -942,14 +942,18 @@ impl Workbench {
             Some(folder) => folder.join_path(path),
             None => path.clone(),
         };
+        let in_inventory = || match files::inventory_entry(
+            &specification_root,
+            &in_specification,
+            cancellation,
+        )? {
+            Some(_) => Ok(()),
+            None => Err(WorkbenchError::Unavailable(
+                "The design is outside this specification inventory.".into(),
+            )),
+        };
         let read_from_disk = || {
-            if files::inventory_entry(&specification_root, &in_specification, cancellation)?
-                .is_none()
-            {
-                return Err(WorkbenchError::Unavailable(
-                    "The design is outside this specification inventory.".into(),
-                ));
-            }
+            in_inventory()?;
             read_design_text(&specification_root, &in_specification, cancellation)
         };
         let mut recorded_files = Vec::new();
@@ -994,7 +998,7 @@ impl Workbench {
                 }
             }
             (DesignViewSource::HistoryVersion { entry_id, side }, None) => {
-                read_from_disk()?;
+                in_inventory()?;
                 let (_, bytes) = self.history_version(
                     &request.specification_id,
                     in_specification.as_str(),

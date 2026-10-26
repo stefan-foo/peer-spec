@@ -51,9 +51,21 @@ fn a_document_keeps_the_entries_of_its_last_five_changed_days() {
     // Seven changed days, two entries each, with gaps between the days.
     for day in [1, 3, 4, 8, 9, 15, 20] {
         for _ in 0..2 {
-            append_at(connection, &entry("a.md", None, None), &on_day(day)).unwrap();
+            append_at(
+                connection,
+                &state.store.directory,
+                &entry("a.md", None, None),
+                &on_day(day),
+            )
+            .unwrap();
         }
-        append_at(connection, &entry("b.md", None, None), &on_day(day)).unwrap();
+        append_at(
+            connection,
+            &state.store.directory,
+            &entry("b.md", None, None),
+            &on_day(day),
+        )
+        .unwrap();
     }
     for path in ["a.md", "b.md"] {
         assert_eq!(
@@ -85,9 +97,23 @@ fn a_document_keeps_its_newest_hundred_entries() {
     let connection = &state.store.connection;
     let mut ids = Vec::new();
     for _ in 0..120 {
-        ids.push(append_at(connection, &entry("a.md", None, None), &on_day(1)).unwrap());
+        ids.push(
+            append_at(
+                connection,
+                &state.store.directory,
+                &entry("a.md", None, None),
+                &on_day(1),
+            )
+            .unwrap(),
+        );
     }
-    append_at(connection, &entry("b.md", None, None), &on_day(1)).unwrap();
+    append_at(
+        connection,
+        &state.store.directory,
+        &entry("b.md", None, None),
+        &on_day(1),
+    )
+    .unwrap();
     let kept: Vec<i64> = connection
         .prepare("SELECT id FROM local_history WHERE relative_path='a.md' ORDER BY id")
         .unwrap()
@@ -122,7 +148,12 @@ fn the_store_cap_drops_the_oldest_entries_across_documents() {
     // Six entries over two documents, each naming one 1000-byte object.
     for (index, digest) in objects.iter().enumerate() {
         let path = if index % 2 == 0 { "a.md" } else { "b.md" };
-        append(connection, &entry(path, None, Some(digest))).unwrap();
+        append(
+            connection,
+            &state.store.directory,
+            &entry(path, None, Some(digest)),
+        )
+        .unwrap();
     }
     // The newest entry also names the oldest object as its before side.
     connection
@@ -161,6 +192,87 @@ fn the_store_cap_drops_the_oldest_entries_across_documents() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(kept, [Some(objects[4].clone()), Some(objects[5].clone())]);
+}
+
+/// An Undo and the entry it inverts, and a Redo and its Undo, are dropped together by retention
+/// and by the store cap, so `active_undo` never reports an entry undone (or not) wrongly.
+#[test]
+fn linked_undo_entries_are_dropped_together() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let objects: Vec<String> = (0..4u8).map(|n| object(&app, &[n; 1000])).collect();
+    let state = app.writer().unwrap();
+    let connection = &state.store.connection;
+    let directory = &state.store.directory;
+    fn linked<'a>(
+        path: &'a str,
+        kind: HistoryKind,
+        undoes: i64,
+        after: Option<&'a str>,
+    ) -> NewEntry<'a> {
+        NewEntry {
+            kind,
+            undoes: Some(undoes),
+            ..entry(path, None, after)
+        }
+    }
+    // Count retention: the oldest entry is undone by an entry within the newest hundred.
+    let plain = entry("a.md", None, None);
+    let target = append_at(connection, directory, &plain, &on_day(1)).unwrap();
+    for _ in 0..98 {
+        append_at(connection, directory, &plain, &on_day(1)).unwrap();
+    }
+    let undo = append_at(
+        connection,
+        directory,
+        &linked("a.md", HistoryKind::Undo, target, None),
+        &on_day(1),
+    )
+    .unwrap();
+    assert_eq!(active_undo(connection, target).unwrap(), Some(undo));
+    append_at(connection, directory, &plain, &on_day(1)).unwrap();
+    assert_eq!(super::entry(connection, target).unwrap(), None);
+    assert_eq!(super::entry(connection, undo).unwrap(), None);
+    assert_eq!(count(connection, "SELECT COUNT(*) FROM local_history"), 99);
+    connection.execute("DELETE FROM local_history", []).unwrap();
+
+    // Store cap: dropping the oldest entry takes its Undo and that Undo's Redo with it.
+    let first = append(
+        connection,
+        directory,
+        &entry("b.md", None, Some(&objects[0])),
+    )
+    .unwrap();
+    let second = append(
+        connection,
+        directory,
+        &entry("b.md", None, Some(&objects[1])),
+    )
+    .unwrap();
+    let undo = append(
+        connection,
+        directory,
+        &linked("b.md", HistoryKind::Undo, first, Some(&objects[2])),
+    )
+    .unwrap();
+    append(
+        connection,
+        directory,
+        &linked("b.md", HistoryKind::Redo, undo, Some(&objects[3])),
+    )
+    .unwrap();
+    assert_eq!(
+        enforce_store_cap_within(connection, directory, 2500).unwrap(),
+        3
+    );
+    let kept: Vec<i64> = connection
+        .prepare("SELECT id FROM local_history")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(kept, [second]);
 }
 
 #[test]
@@ -271,7 +383,13 @@ fn nothing_is_recorded_for_a_guest_replica() {
             )
         })
         .collect::<Vec<_>>();
-    record_agent_changes(connection, &proposal.summary, &entries).unwrap();
+    record_agent_changes(
+        connection,
+        &state.store.directory,
+        &proposal.summary,
+        &entries,
+    )
+    .unwrap();
     assert_eq!(count(connection, "SELECT COUNT(*) FROM local_history"), 0);
 }
 
