@@ -55,6 +55,13 @@ export interface CanvasModel {
   labels: Map<string, ScreenLabel>;
   steps: CanvasStep[];
   start: string | null;
+  /**
+   * The nodes of the canvas file, which arranging moves, resizes and removes (REQ-234); the
+   * Components section's frames are the interface's own and not among them.
+   */
+  ownNodes: ReadonlySet<string>;
+  /** The canvas file's screen (`file`) nodes, shown or not: where a step can start and end. */
+  screenNodes: ReadonlySet<string>;
   /** The design system's Components section, when the canvas shows one (REQ-235.2). */
   components: ComponentsSection | null;
 }
@@ -92,6 +99,8 @@ export function canvasModel(
     labels: new Map(),
     steps: layout.steps,
     start: layout.start,
+    ownNodes: new Set(layout.nodes.map((node) => node.id)),
+    screenNodes: new Set(layout.nodes.flatMap((node) => ("Screen" in node.kind ? [node.id] : []))),
     components: null,
   };
   for (const node of layout.nodes) {
