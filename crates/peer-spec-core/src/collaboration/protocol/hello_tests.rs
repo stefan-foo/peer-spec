@@ -5,7 +5,7 @@ use crate::collaboration::protocol::frame::{Frame, FrameLimits};
 const LOCAL_HELLO: &str = concat!(
     r#"{"major":1,"min_minor":0,"max_minor":0,"#,
     r#""required":["durable-review","verified-objects","role-enforcement"],"#,
-    r#""optional":["presence","presence-activity","agent-requests","attachments"],"#,
+    r#""optional":["presence","presence-activity","agent-requests","attachments","design"],"#,
     r#""limits":{"control_frame_bytes":262144,"event_batch_events":128,"object_credits":8,"#,
     r#""presence_frame_bytes":8192}}"#
 );
@@ -44,8 +44,8 @@ fn ignores_unknown_optional_fields_and_capabilities() {
             r#""presence_frame_bytes":8192,"future_limit":9"#,
         )
         .replace(
-            r#"["presence","presence-activity","agent-requests","attachments"]"#,
-            r#"["presence","presence-activity","agent-requests","attachments","future-thing"]"#,
+            r#"["presence","presence-activity","agent-requests","attachments","design"]"#,
+            r#"["presence","presence-activity","agent-requests","attachments","design","future-thing"]"#,
         );
     let peer = decode(&later).unwrap();
     let negotiated = negotiate(&Hello::local(), &peer).unwrap();
@@ -53,7 +53,7 @@ fn ignores_unknown_optional_fields_and_capabilities() {
     assert!(negotiated.has(PRESENCE_ACTIVITY));
     assert!(negotiated.has(AGENT_REQUESTS));
     assert!(!negotiated.has("future-thing"));
-    assert_eq!(negotiated.capabilities.len(), 7);
+    assert_eq!(negotiated.capabilities.len(), 8);
 }
 
 #[test]
@@ -82,15 +82,15 @@ fn refuses_malformed_hellos() {
     );
     assert_eq!(
         decode(&LOCAL_HELLO.replace(
-            r#"["presence","presence-activity","agent-requests","attachments"]"#,
-            r#"["presence","presence-activity","agent-requests","attachments","durable-review"]"#
+            r#"["presence","presence-activity","agent-requests","attachments","design"]"#,
+            r#"["presence","presence-activity","agent-requests","attachments","design","durable-review"]"#
         )),
         Err(DecodeError::Inconsistent)
     );
     assert_eq!(
         decode(&LOCAL_HELLO.replace(
-            r#"["presence","presence-activity","agent-requests","attachments"]"#,
-            r#"["Presence","presence-activity","agent-requests","attachments"]"#
+            r#"["presence","presence-activity","agent-requests","attachments","design"]"#,
+            r#"["Presence","presence-activity","agent-requests","attachments","design"]"#
         )),
         Err(DecodeError::Schema)
     );
@@ -111,7 +111,7 @@ fn refuses_malformed_hellos() {
         .collect();
     assert_eq!(
         decode(&LOCAL_HELLO.replace(
-            r#"["presence","presence-activity","agent-requests","attachments"]"#,
+            r#"["presence","presence-activity","agent-requests","attachments","design"]"#,
             &format!("[{}]", names.join(","))
         )),
         Err(DecodeError::TooManyItems {
@@ -261,4 +261,25 @@ fn attachments_are_used_only_when_both_sides_offer_them() {
     assert!(!negotiate(&older, &Hello::local()).unwrap().has(ATTACHMENTS));
     let both = negotiate(&Hello::local(), &Hello::local()).unwrap();
     assert!(both.has(ATTACHMENTS));
+}
+
+#[test]
+fn design_is_used_only_when_both_sides_offer_it() {
+    // A peer without `design` still forms a session; design messages reach it as plain messages.
+    let older = Hello {
+        optional: vec![
+            capability(PRESENCE),
+            capability(PRESENCE_ACTIVITY),
+            capability(AGENT_REQUESTS),
+            capability(ATTACHMENTS),
+        ],
+        ..Hello::local()
+    };
+    assert!(!negotiate(&Hello::local(), &older).unwrap().has(DESIGN));
+    assert!(!negotiate(&older, &Hello::local()).unwrap().has(DESIGN));
+    assert!(
+        negotiate(&Hello::local(), &Hello::local())
+            .unwrap()
+            .has(DESIGN)
+    );
 }

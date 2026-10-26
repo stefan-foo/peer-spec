@@ -20,6 +20,7 @@
 //! - [`lifecycle`]: installation-local capability, ownership, generation fences and teardown;
 //! - [`persistence`]: schema 17 and transaction-scoped trust adapters; schema 19 roles.
 //! - [`attachment_notes`]: the attachments of shared messages on the wire (`attachments`).
+//! - [`design_notes`]: the design requests of shared messages on the wire (`design`).
 //! - [`share`]: the contracts between transport, the host share domain and the guest replica.
 //! - [`hosting`]: the host share domain: Share, access, the event log, commands and schema 21.
 //! - [`replica`]: the guest replica (join, record application, folder, outbox; schema 22;
@@ -37,6 +38,7 @@
 pub(crate) mod activity;
 pub mod attachment_notes;
 pub mod code_context;
+pub mod design_notes;
 pub mod discovery;
 pub mod enrollment;
 pub mod group;

@@ -11,11 +11,15 @@
 //!
 //! A message for an agent carries whose agent it asks (`addressed`, by key pin) and the own
 //! agent's outcomes of other people's messages are reported (`ReportAgentOutcome`), both under
-//! `agent-requests` (SPEC-018 T9); the link removes them for a host without it.
+//! `agent-requests` (SPEC-018 T9); the link removes them for a host without it. A design request
+//! travels in the message's `design` field with the attachments of its pictures
+//! (`design_notes::post_of`, SPEC-024 design §13); the link uploads the pictures before it sends
+//! the command, and refuses the command for a host without `design`.
 //!
 //! An agent edit arrives from the source-write boundary of `review` ([`submit_edit`]) as a
 //! `PublishProposal`; its local proposal stays pending until the host decides.
 use super::binding::{self, Binding, key};
+use crate::collaboration::design_notes;
 use crate::collaboration::identity::KeyPin;
 use crate::collaboration::lifecycle::{
     CollaborationComponent, CollaborationFailure, CollaborationRegistration,
@@ -165,6 +169,10 @@ fn refusal_reason(category: ErrorCategory) -> String {
         ErrorCategory::IncompatibleProtocol => {
             "The host's Peer Spec version does not support this. Ask the host to update.".into()
         }
+        ErrorCategory::ObjectUnavailable => {
+            "A picture of this request did not reach the host. Send it again.".into()
+        }
+        ErrorCategory::IntegrityFailed => "The host refused a picture of this request.".into(),
         // Only after the link stopped resending (`settle_exhausted_resends`).
         transient if transient.is_transient() => {
             "The host could not take the change right now. Try again.".into()
@@ -743,6 +751,7 @@ impl Follow<'_> {
                 message: uuid(&message)?,
                 body,
                 addressed: self.addressed(&message)?,
+                design: design_notes::post_of(self.connection, &message)?,
             })?;
             let mut keys = vec![key::conversation(&conversation.id), key::message(&message)];
             if chosen_title {
@@ -820,6 +829,7 @@ impl Follow<'_> {
             agent,
             addressed,
             replies_to,
+            design: design_notes::post_of(self.connection, message)?,
         })?;
         let sent = self.submit(CommandKind::PostMessage, value, &[key::message(message)])?;
         self.mark_message(message, sent)
@@ -873,6 +883,7 @@ impl Follow<'_> {
                 agent,
                 addressed,
                 replies_to,
+                design: design_notes::post_of(self.connection, &message)?,
             })?;
             if !self.submit(CommandKind::PostMessage, value, &[key::message(&message)])? {
                 self.pass.changed.push(set_message_sync(

@@ -18,13 +18,20 @@ export function DesignButton() {
   const { designMode, enter, done, openInBrowser, historyAvailable, toggleHistory } = useDesignMode();
   const { setMode } = useReaderControls();
   const [menuOpen, setMenuOpen] = useState(false);
-  // Design mode is for who may start discussions on the specification (REQ-178.5).
+  // Design mode is for who may start discussions on the specification (REQ-178.5); a Viewer
+  // sees it disabled with the reason (SCN-580).
   const { canComment } = useDiscussionScope();
   const variant = designMode ? "prominent" : "borderless";
-  if (!canComment && !designMode) return null;
+  const unavailable = !canComment && !designMode;
   return (
     <span className="design-button" data-active={designMode || undefined}>
-      <Button size="small" variant={variant} onClick={designMode ? done : enter}>
+      <Button
+        size="small"
+        variant={variant}
+        disabled={unavailable}
+        title={unavailable ? "Viewers read discussions" : undefined}
+        onClick={designMode ? done : enter}
+      >
         {designMode ? "Done" : "Design mode"}
       </Button>
       <MenuButton

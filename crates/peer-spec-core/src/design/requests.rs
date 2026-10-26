@@ -660,8 +660,9 @@ fn prepare_pictures(
 }
 
 /// Checks picture `number` of `screen_path` as an attachment that must be a PNG or JPEG image
-/// within [`MAXIMUM_PICTURE_EDGE`].
-fn inspect_picture(
+/// within [`MAXIMUM_PICTURE_EDGE`]. The host checks a guest's uploaded picture with it too
+/// (`collaboration::hosting`).
+pub(crate) fn inspect_picture(
     number: usize,
     screen_path: &str,
     bytes: &[u8],
@@ -688,10 +689,12 @@ fn inspect_picture(
 
 /// Attaches the `pictures` of the posted message `message_id` after its own attachments and
 /// records each picture's screen, role and order in `design_pictures`, failed captures with their
-/// reason (D53), inside the submission's transaction. Errors: `Limit` when the message's
-/// attachments would exceed [`crate::attachments::MAX_ATTACHMENTS`] or
-/// [`crate::attachments::MAX_TOTAL_BYTES`]; `Unavailable` for pictures in a discussion whose
-/// attachments cannot be sent ([`crate::attachments::unavailable`]). The objects are installed.
+/// reason (D53), inside the submission's transaction. Pictures are taken in a shared discussion a
+/// guest joined too: the replica's outbox uploads them to the host with the message
+/// (`collaboration::design_notes`), while the dialog's own files stay refused there
+/// ([`crate::attachments::unavailable`]). Errors: `Limit` when the message's attachments would
+/// exceed [`crate::attachments::MAX_ATTACHMENTS`] or [`crate::attachments::MAX_TOTAL_BYTES`]. The
+/// objects are installed.
 fn attach_pictures(
     transaction: &Connection,
     posted: &Submission,
@@ -701,20 +704,6 @@ fn attach_pictures(
         return Ok(());
     }
     let holder = crate::attachments::Holder::Message(&posted.message_id);
-    let captured = pictures
-        .iter()
-        .any(|picture| matches!(picture.content, PreparedContent::Captured { .. }));
-    if captured {
-        let conversation =
-            crate::conversations::required_conversation(transaction, &posted.conversation_id)?;
-        if let Some(reason) = crate::attachments::unavailable(
-            transaction,
-            conversation.specification_id.as_deref(),
-            conversation.visibility,
-        )? {
-            return Err(crate::attachments::attachments_refusal(reason));
-        }
-    }
     let mut next_ordinal = crate::attachments::list(transaction, holder)?.len() as i64;
     let mut attachments = Vec::new();
     for (ordinal, picture) in (1_i64..).zip(pictures) {
@@ -1443,8 +1432,8 @@ impl Workbench {
     /// was picked, `InvalidInput` for Polish with words written, for a view whose design is
     /// none of the places' screens or for a picture that is not a PNG or JPEG of one of them,
     /// `Limit` for an oversized picture or when the pictures and the dialog's attachments exceed
-    /// the message's attachment limits, `Unavailable` for an action not built yet or pictures in
-    /// a discussion that takes no attachments, `NotFound` for an ended view; and every refusal of
+    /// the message's attachment limits, `Unavailable` for an action not built yet, `NotFound` for
+    /// an ended view; and every refusal of
     /// [`Self::submit_and_act`]. No row changes on any refusal; the open selection's design
     /// revision and the pictures may already be installed in the object store, which is
     /// content-addressed and swept of objects nothing references.
@@ -1709,6 +1698,54 @@ fn request_specification(places: &[StoredPlace]) -> Result<String, WorkbenchErro
         ));
     }
     Ok(first.specification_id.clone())
+}
+
+/// Checks a place of a design request another device sent (`collaboration::design_notes`) by the
+/// rules a local place follows: a place on an HTML design, a bounded canvas node, an element
+/// anchor captured for `kind` that names `source_revision`, and valid reported `details`
+/// (`DesignPlaceDetails` JSON). Returns the anchor's evidence digest and the details as
+/// `design_places.details` stores them. The evidence is verified against its retained source when
+/// it is read, as for local places. Errors: `InvalidInput` (or `Limit`) for a place that breaks a
+/// rule.
+pub(crate) fn shared_place(
+    kind: &str,
+    screen_path: &str,
+    screen_node: Option<&str>,
+    source_revision: &str,
+    evidence: &str,
+    details: &str,
+) -> Result<(String, String), WorkbenchError> {
+    let invalid =
+        |what: &str| WorkbenchError::InvalidInput(format!("A shared design place {what}."));
+    if SpecPath::parse(screen_path).is_err()
+        || !matches!(files::kind(screen_path), crate::DocumentKind::Design)
+    {
+        return Err(invalid("is not on an HTML design"));
+    }
+    if let Some(node) = screen_node {
+        bounded_text("A canvas node", node)?;
+    }
+    let anchor: SourceAnchor =
+        serde_json::from_str(evidence).map_err(|_| invalid("has no valid anchor evidence"))?;
+    if anchor.original_revision() != source_revision {
+        return Err(invalid("names another revision than its anchor"));
+    }
+    DesignPlaceTarget::of_anchor(kind, &anchor)
+        .map_err(|_| invalid("does not match its anchor"))?;
+    let details: DesignPlaceDetails =
+        serde_json::from_str(details).map_err(|_| invalid("has no valid details"))?;
+    details.validate()?;
+    Ok((
+        anchor.evidence_digest(),
+        serde_json::to_string(&StoredDetails::of(&details, false))?,
+    ))
+}
+
+/// The reported details of a stored place (`design_places.details`) as another device receives
+/// them: `DesignPlaceDetails` JSON, without this device's relocation state.
+pub(crate) fn shared_details(stored: &str) -> Result<String, WorkbenchError> {
+    let (details, _not_found) = serde_json::from_str::<StoredDetails>(stored)?.split();
+    Ok(serde_json::to_string(&details)?)
 }
 
 /// One entry of `design_requests.blocked`, flat for the agent context.

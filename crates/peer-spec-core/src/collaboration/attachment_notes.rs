@@ -56,7 +56,9 @@ pub struct WireAttachment {
 }
 
 impl WireAttachment {
-    fn valid(&self) -> bool {
+    /// The rules a decoder checks: a sanitized name, a plain media type, a size within the file
+    /// bound and either both pixel sides or neither.
+    pub(crate) fn valid(&self) -> bool {
         attachments::is_sanitized_name(&self.name)
             && (1..=127).contains(&self.media_type.len())
             && self
@@ -69,7 +71,8 @@ impl WireAttachment {
             && self.height.is_none_or(|height| height > 0)
     }
 
-    fn from_record(attachment: &Attachment) -> Option<Self> {
+    /// The wire form of a stored record; `None` for an identity or digest that is not one.
+    pub(crate) fn from_record(attachment: &Attachment) -> Option<Self> {
         Some(Self {
             id: WireUuid::parse(&attachment.id).ok()?,
             name: attachment.name.clone(),
@@ -81,7 +84,7 @@ impl WireAttachment {
         })
     }
 
-    fn into_record(self) -> Attachment {
+    pub(crate) fn into_record(self) -> Attachment {
         Attachment {
             id: self.id.to_string(),
             name: self.name,

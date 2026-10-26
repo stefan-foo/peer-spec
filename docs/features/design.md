@@ -92,6 +92,14 @@ The new `.html` arrives as an added file of an ordinary proposal in the discussi
 
 Focused checks: `node scripts/e2e/run.mjs design-create`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests agent::capture`.
 
+## Shared specifications
+
+In a specification shared with you, designs follow the discussion roles: a Commenter or Editor enters **Design mode**, selects and sends design requests to Chat or to an agent as on their own device; a Viewer sees **Design mode** disabled ("Viewers read discussions"). A guest makes no direct edits: Tweaks and the properties panel are disabled with "Not available for guests", and there is no Undo, Redo or Version history. Files outside the shared specification folder do not load on a guest and are listed as blocked "not shared".
+
+A guest's request travels to the host with its places and pictures: each picture is uploaded to the host first, and the host checks its digest, size and image type before it accepts the message; when the host did not receive a picture or refuses it, the message is refused with the reason and can be sent again. Everyone who joined then sees the request's places and pictures. A member whose Peer Spec does not know design requests (no `design` handshake) sees the plain message with its pictures and cannot send one to such a host.
+
+Focused checks: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- collaboration:: design::`; after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs people-design`.
+
 ## Storage
 
 Design requests are stored in schema 41; a build older than that cannot open the upgraded store.

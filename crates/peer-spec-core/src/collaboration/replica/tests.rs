@@ -2111,3 +2111,42 @@ fn a_guests_shared_discussion_refuses_attachments_and_an_only_me_discussion_take
         .unwrap();
     assert_eq!(private.attachments.len(), 1);
 }
+
+/// The host's design note makes a replica message a design request once the message holds the
+/// attachments its pictures name: a note before them is skipped, the same note again changes
+/// nothing, and a note the design rules refuse leaves the message a plain message with its
+/// attachments.
+#[test]
+fn design_notes_follow_attachment_notes_and_refused_ones_leave_a_plain_message() {
+    use crate::collaboration::design_notes::request_of;
+    use crate::collaboration::test_fixture::{design_note, tiny_png};
+    let mut replica = Replica::new("commenter");
+    replica.joined();
+    let (_, message) = replica.host_discussion();
+    let attachments = attachment_note(message, "screen-1.png", &tiny_png(1));
+    let note = design_note(message, attachments.attachments[0].id);
+    let recorded = || {
+        request_of(&replica.app.core.reads().unwrap(), &message.to_string()).unwrap()
+    };
+
+    replica.sink.design_notes(&[note.clone()]);
+    assert_eq!(recorded(), None, "a note before its attachments is skipped");
+
+    replica.sink.attachment_notes(&[attachments]);
+    replica.sink.design_notes(&[note.clone()]);
+    assert_eq!(recorded(), Some(note.request.clone()));
+    replica.sink.design_notes(&[note.clone()]);
+    assert_eq!(recorded(), Some(note.request.clone()));
+
+    let (conversation, other) = replica.host_discussion();
+    let other_attachments = attachment_note(other, "screen-1.png", &tiny_png(2));
+    let mut refused = design_note(other, other_attachments.attachments[0].id);
+    refused.request.places[0].evidence = "{}".into();
+    replica.sink.attachment_notes(&[other_attachments]);
+    replica.sink.design_notes(&[refused]);
+    assert_eq!(
+        request_of(&replica.app.core.reads().unwrap(), &other.to_string()).unwrap(),
+        None
+    );
+    assert_eq!(message_attachments(&replica, conversation).len(), 1);
+}
