@@ -543,3 +543,82 @@ fn deeply_nested_unclosed_elements_and_stray_end_tags_parse_in_linear_time() {
         started.elapsed()
     );
 }
+
+/// The start tags `changed_elements` reports for `before` → `after`, per side.
+fn changed_tags(before: &str, after: &str) -> (Vec<String>, Vec<String>) {
+    let before_map = SourceMap::parse(before).expect("parses");
+    let after_map = SourceMap::parse(after).expect("parses");
+    let changed = changed_elements(&before_map, &after_map);
+    let tags = |map: &SourceMap<'_>, offsets: &[u32]| {
+        offsets
+            .iter()
+            .map(|offset| {
+                let element = map.element_at(*offset as usize).expect("a start tag");
+                map.source()[element.start_tag()].to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    (
+        tags(&before_map, &changed.before),
+        tags(&after_map, &changed.after),
+    )
+}
+
+const LIST: &str = "<ul id=\"items\">\n  <li id=\"a\">A</li>\n  <li id=\"b\">B</li>\n</ul>\n";
+
+#[test]
+fn an_edit_inside_an_element_outlines_that_element_on_both_sides() {
+    let (before, after) = changed_tags(LIST, &LIST.replace(">B<", ">Bee<"));
+    assert_eq!(before, ["<li id=\"b\">"]);
+    assert_eq!(after, ["<li id=\"b\">"]);
+}
+
+#[test]
+fn an_attribute_change_outlines_its_element_and_not_its_children() {
+    let (before, after) = changed_tags(
+        LIST,
+        &LIST.replace("id=\"items\"", "id=\"items\" class=\"x\""),
+    );
+    assert_eq!(before, ["<ul id=\"items\">"]);
+    assert_eq!(after, ["<ul id=\"items\" class=\"x\">"]);
+}
+
+#[test]
+fn an_inserted_sibling_is_outlined_after_and_nothing_before() {
+    let inserted = LIST.replace(
+        "  <li id=\"b\">B</li>\n",
+        "  <li id=\"b\">B</li>\n  <li id=\"c\">\n    <b>C</b>\n  </li>\n",
+    );
+    let (before, after) = changed_tags(LIST, &inserted);
+    assert!(before.is_empty(), "{before:?}");
+    // The inserted subtree is outlined once, at its top.
+    assert_eq!(after, ["<li id=\"c\">"]);
+}
+
+#[test]
+fn a_removed_element_is_outlined_before_and_nothing_after() {
+    let (before, after) = changed_tags(LIST, &LIST.replace("  <li id=\"a\">A</li>\n", ""));
+    assert_eq!(before, ["<li id=\"a\">"]);
+    assert!(after.is_empty(), "{after:?}");
+}
+
+#[test]
+fn an_added_design_outlines_its_top_level_elements_and_equal_text_none() {
+    let (before, after) = changed_tags("", LIST);
+    assert!(before.is_empty());
+    assert_eq!(after, ["<ul id=\"items\">"]);
+    let (before, after) = changed_tags(LIST, LIST);
+    assert!(before.is_empty() && after.is_empty());
+}
+
+#[test]
+fn changed_elements_are_capped_per_side() {
+    let before: String = (0..300).map(|index| format!("<p>{index}</p>\n")).collect();
+    let after = before.replace("</p>", "!</p>");
+    let before_map = SourceMap::parse(&before).expect("parses");
+    let after_map = SourceMap::parse(&after).expect("parses");
+    let changed = changed_elements(&before_map, &after_map);
+    assert_eq!(changed.before.len(), MAXIMUM_CHANGED_ELEMENTS);
+    assert_eq!(changed.after.len(), MAXIMUM_CHANGED_ELEMENTS);
+    assert!(changed.after.windows(2).all(|pair| pair[0] < pair[1]));
+}

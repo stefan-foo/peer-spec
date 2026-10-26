@@ -8,6 +8,8 @@
 //! shows. The core owns every rule.
 //!
 //! Direct edits (design §25): a design's tokens, and one edit written as the person's own change.
+//!
+//! Rendered review (REQ-186): the designs a proposal contains and the elements to outline.
 
 use peer_spec_core::agent::{ComposerState, DesignComposerRequest, SubmitReceipt};
 use peer_spec_core::conversations::Draft;
@@ -15,8 +17,8 @@ use peer_spec_core::design_protocol::DesignMessage;
 use peer_spec_core::discussions::{DiscussionAnchor, ElementReattachmentRequest};
 use peer_spec_core::{
     CustomProperty, DesignDraft, DesignDraftInput, DesignEdit, DesignPlaceTarget,
-    DesignSubmitRequest, DesignView, DesignViewAccounting, DesignViewRequest, Lane,
-    MAXIMUM_PICTURES, OwnChangeReceipt, ShownDesignRequest, WorkbenchError, WorkbenchFailure,
+    DesignReviewViews, DesignSubmitRequest, DesignView, DesignViewAccounting, DesignViewRequest,
+    Lane, MAXIMUM_PICTURES, OwnChangeReceipt, ShownDesignRequest, WorkbenchError, WorkbenchFailure,
 };
 use tauri::State;
 
@@ -310,6 +312,21 @@ pub async fn design_custom_properties(
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| {
         workbench.design_custom_properties(&specification_id, &relative_path, &expected_revision)
+    })
+    .await
+}
+
+/// The designs a proposal contains with the elements to outline on each side, for the change
+/// card's Rendered display (REQ-186). Each side is then shown by registering a view with a
+/// `ProposalBefore` or `ProposalAfter` source. Reads the proposal's record and retained objects.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn design_review_views(
+    launched: State<'_, LaunchedWorkbench>,
+    proposal_id: String,
+) -> Result<DesignReviewViews, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |cancellation| {
+        workbench.design_review_views(&proposal_id, &cancellation)
     })
     .await
 }

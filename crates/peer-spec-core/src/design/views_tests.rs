@@ -650,11 +650,11 @@ fn a_stale_revision_is_refused_at_registration_and_when_served() {
 }
 
 #[test]
-fn only_live_and_history_views_of_designs_are_available() {
+fn agent_copies_variations_and_unknown_proposals_are_not_available() {
     let fixture = Fixture::new();
     for source in [
         DesignViewSource::ProposalBefore {
-            proposal_id: "p".into(),
+            proposal_id: uuid::Uuid::new_v4().to_string(),
         },
         DesignViewSource::ProposalAfter {
             proposal_id: "p".into(),
