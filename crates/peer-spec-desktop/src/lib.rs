@@ -123,6 +123,7 @@ pub fn run() {
         .manage(exit_deadline::ExitDeadline::default())
         .manage(commands::changes::ChangeFeeds::default())
         .manage(design_capture::DesignCapture::default())
+        .manage(design_capture::LookAgain::default())
         .invoke_handler(commands::with_end_to_end_command_log(
             application_commands!(command_handler),
         ))
@@ -152,6 +153,8 @@ pub fn run() {
         .setup(|app| {
             // D12: the launch, not a view, starts model discovery once the runtime runs.
             app.state::<state::LaunchedWorkbench>().discover_provider();
+            app.state::<design_capture::LookAgain>()
+                .start(app.handle());
             Ok(app_windows::create_main(app)?)
         })
         .build(context)
@@ -159,6 +162,7 @@ pub fn run() {
         .run(|app, event| match event {
             tauri::RunEvent::ExitRequested { .. } => {
                 window_state::on_exit_requested(app);
+                app.state::<design_capture::LookAgain>().stop();
                 // Only once nothing is held: an exit that skipped the core's close (Quit anyway,
                 // a window closed before the quit flow mounted) leaves the workbench's own drop
                 // its full bound to stop workers.

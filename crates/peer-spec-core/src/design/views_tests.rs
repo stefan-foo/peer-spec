@@ -660,8 +660,9 @@ fn agent_copies_variations_and_unknown_proposals_are_not_available() {
             proposal_id: "p".into(),
             variant: Some(2),
         },
+        // A run without a pending look-again check shows no agent copy.
         DesignViewSource::AgentCopy {
-            run_id: "r".into(),
+            run_id: uuid::Uuid::new_v4().to_string(),
             variant: None,
         },
     ] {
