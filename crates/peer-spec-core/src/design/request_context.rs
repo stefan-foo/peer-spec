@@ -5,8 +5,9 @@
 //! Each place carries its screen and revision, the element's landmarks and its full source range
 //! and lines in that revision (REQ-182.4, from the source map of the retained revision), the box,
 //! styles, role and name the frame reported and the person's words. The request's text (with the
-//! tray note) is the triggering message itself. The canvas map joins the entry in a later
-//! increment (SPEC-024 T6.1).
+//! tray note) is the triggering message itself. A request sent from a canvas also carries the
+//! canvas map (REQ-231.5), frozen from the saved specification when the turn's capture is built
+//! ([`DesignRequestContext::freeze_canvas_map`]).
 //!
 //! Pictures (REQ-184, D53) are the message's own attachments: the context freezes which
 //! attachment shows which screen and the screens whose picture could not be taken. The turn copies
@@ -35,6 +36,10 @@ pub(crate) struct DesignRequestContext {
     pub action: DesignAction,
     /// The canvas the request was sent from, relative to the specification.
     pub canvas: Option<String>,
+    /// The text map of `canvas` (REQ-231.5), frozen when the capture is built; `None` off a
+    /// canvas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas_map: Option<String>,
     pub viewport: DesignViewport,
     pub places: Vec<PlaceContext>,
     /// What the frames of the request's screens blocked (REQ-173.5).
@@ -110,6 +115,8 @@ pub(crate) struct MissingPicture {
 struct Entry<'a> {
     action: DesignAction,
     canvas: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    canvas_map: &'a Option<String>,
     viewport: &'a DesignViewport,
     places: &'a [PlaceContext],
     blocked_requests: &'a [StoredBlocked],
@@ -137,11 +144,43 @@ impl DesignRequestContext {
     /// The design guide this turn receives (`peerspec_design_guide`, REQ-187.2): the action's
     /// guide, with the look-again instruction on a look-again turn.
     pub(crate) fn guide(&self) -> String {
-        if self.look_again {
+        let guide = if self.look_again {
             super::guide::look_again_guide(self.action)
         } else {
             super::guide::design_guide(self.action)
+        };
+        if self.canvas.is_some() {
+            super::guide::with_canvas_format(guide)
+        } else {
+            guide
         }
+    }
+
+    /// Freezes the map of the request's canvas from the saved specification rooted at `root`
+    /// (REQ-231.5); nothing for a request off a canvas. A canvas that cannot be read or parsed
+    /// is described as such, so the agent knows the map is missing and why.
+    pub(crate) fn freeze_canvas_map(
+        &mut self,
+        root: &std::fs::File,
+        cancellation: &crate::Cancellation,
+    ) -> Result<(), WorkbenchError> {
+        let Some(canvas) = &self.canvas else {
+            return Ok(());
+        };
+        let map = match crate::spec_path::SpecPath::parse(canvas).and_then(|path| {
+            crate::files::read_verified_with_cancellation(
+                root,
+                &path,
+                crate::files::TEXT_LIMIT,
+                cancellation,
+            )
+        }) {
+            Ok(bytes) => super::canvas::canvas_map_of(canvas, &bytes),
+            Err(error @ WorkbenchError::Cancelled(_)) => return Err(error),
+            Err(error) => format!("Canvas {canvas} could not be read: {error}"),
+        };
+        self.canvas_map = Some(map);
+        Ok(())
     }
 
     /// Whether `attachment_id` is one of the request's pictures.
@@ -177,6 +216,7 @@ impl DesignRequestContext {
         serde_json::to_string(&Entry {
             action: self.action,
             canvas: &self.canvas,
+            canvas_map: &self.canvas_map,
             viewport: &self.viewport,
             places: &self.places,
             blocked_requests: &self.blocked_requests,
@@ -270,6 +310,7 @@ pub(crate) fn request_context(
     Ok(Some(DesignRequestContext {
         action: request.action,
         canvas: request.canvas_path,
+        canvas_map: None,
         viewport: request.viewport,
         places,
         blocked_requests: request.blocked,

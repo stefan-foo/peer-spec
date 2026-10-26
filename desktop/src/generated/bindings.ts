@@ -631,6 +631,104 @@ export type BlockedRequest = {
 	reason: BlockedReason,
 };
 
+/**
+ *  A canvas that parsed, or why it did not: the reader then opens Source with the problem and
+ *  Design is disabled with it (REQ-231.4).
+ */
+export type CanvasContent = ({ Arranged: CanvasLayout }) & { Invalid?: never } | ({ Invalid: CanvasProblem }) & { Arranged?: never };
+
+/**  A canvas of a specification as the interface shows it (REQ-231, REQ-232). */
+export type CanvasDocument = {
+	specification_id: string,
+	relative_path: string,
+	/**  The digest of the bytes read; arrangement edits name it as their expected revision. */
+	revision: string,
+	content: CanvasContent,
+};
+
+/**  The nodes and steps of a parsed canvas. */
+export type CanvasLayout = {
+	/**  In the file's order, which is the drawing order: the first is drawn at the bottom. */
+	nodes: CanvasNode[],
+	steps: CanvasStep[],
+	/**
+	 *  The start screen's node id (`peerspec.start`, else the first screen); `None` without
+	 *  screens.
+	 */
+	start: string | null,
+	/**
+	 *  What the canvas names that cannot be followed but does not stop it from showing: a start
+	 *  that is not a screen, a subpath that is not a fragment.
+	 */
+	problems: string[],
+};
+
+/**  One node with its box in CSS px. */
+export type CanvasNode = {
+	id: string,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+	/**  JSON Canvas colour: a preset `"1"`–`"6"` or a hex colour. */
+	color: string | null,
+	kind: CanvasNodeKind,
+};
+
+/**  What a node is on the canvas. */
+export type CanvasNodeKind = 
+/**  A `group` node. */
+({ Section: {
+	label: string | null,
+} }) & { Placeholder?: never; Screen?: never } | 
+/**  A `file` node: the design shown at the node's size in `state`. */
+({ Screen: {
+	/**  As the node names it, relative to the specification folder. */
+	file: string,
+	/**  The file's name without its extension. */
+	name: string,
+	/**  The subpath's fragment without `#`. */
+	state: string | null,
+	/**  The innermost section holding the screen. */
+	section: string | null,
+	resolution: ScreenResolution,
+} }) & { Placeholder?: never; Section?: never } | 
+/**  Any other node type (text, link, or one JSON Canvas may add), shown as a placeholder. */
+({ Placeholder: {
+	node_type: string,
+} }) & { Screen?: never; Section?: never };
+
+/**
+ *  Why a canvas cannot be shown: the parse error with its position when the JSON reader gave
+ *  one, or a broken rule of the canvas (limits, duplicate ids) without a position (REQ-231.4).
+ */
+export type CanvasProblem = {
+	message: string,
+	/**  From 1. */
+	line: number | null,
+	/**  From 1. */
+	column: number | null,
+};
+
+/**  The side of a node an edge attaches to, as JSON Canvas spells it. */
+export type CanvasSide = "top" | "right" | "bottom" | "left";
+
+/**  One edge as a step. */
+export type CanvasStep = {
+	id: string,
+	from_node: string,
+	from_side: CanvasSide | null,
+	to_node: string,
+	to_side: CanvasSide | null,
+	label: string | null,
+	/**  The CSS selector of the element the step starts from (`peerspec.from`). */
+	start_element: string | null,
+	/**  The selector is structural and may move (design §22). */
+	fragile: boolean,
+	/**  The step's ends the canvas has no node for, drawn as "missing screen". */
+	missing_nodes: string[],
+};
+
 /**  Whether a provider can perform one worker-context maintenance action (REQ-062.3). */
 export type Capability = 
 /**
@@ -2356,7 +2454,9 @@ export type DocumentInventory = {
 /**  Supported presentation kinds; unsupported files remain explicit inventory entries. */
 export type DocumentKind = "Markdown" | "Image" | "Unsupported" | "SourceText" | 
 /**  An HTML design (`.html`, `.htm`): UTF-8 text edited by agents and shown as a design. */
-"Design";
+"Design" | 
+/**  A canvas (`.canvas`, JSON Canvas 1.0) arranging a specification's designs as screens. */
+"Canvas";
 
 /**
  *  Where the person last read one document: the Read view's scroll position as a share of the
@@ -4806,6 +4906,21 @@ export type SandboxState =
 "NotElevated" | 
 /**  This OS needs no setup the provider reports. */
 "NotApplicable";
+
+/**  What a screen's file is in the specification (REQ-231.3). */
+export type ScreenResolution = 
+/**  A design of the specification at `revision`, to register a live view with. */
+({ Design: {
+	revision: string,
+} }) & { Unreadable?: never } | 
+/**  No file of the specification's inventory at that path: "File not found". */
+"NotFound" | 
+/**  A file of the specification that is not an HTML design: "Not a design". */
+"NotADesign" | 
+/**  A design that could not be read (too large, changed while read). */
+({ Unreadable: {
+	reason: string,
+} }) & { Design?: never };
 
 /**
  *  Why the composer cannot send now. Interfaces map each reason to text and, where it applies, to

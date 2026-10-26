@@ -62,6 +62,21 @@ pub(crate) fn look_again_guide(action: DesignAction) -> String {
     format!("{}\n\n{LOOK_AGAIN}", design_guide(action))
 }
 
+/// The canvas format (D39, ADR-007), told on turns whose request involves a canvas.
+const CANVAS_FORMAT: &str = "This request comes from a canvas: a .canvas file in JSON Canvas 1.0 that arranges the specification's screens on one board; canvas_map in the request lists its sections, screens and steps. The format:
+- \"nodes\" are drawn in array order, the first at the bottom. Every node has a unique \"id\", a \"type\" and integer \"x\", \"y\", \"width\" and \"height\" in CSS pixels.
+- A \"group\" node is a section with a \"label\"; the screens inside its box belong to it.
+- A \"file\" node is a screen: \"file\" is an .html design relative to the specification folder, \"width\" and \"height\" are the device size, and an optional \"subpath\" such as \"#payment-failed\" names the state the screen reads from its address's fragment.
+- Other node types (text, link) show as placeholders.
+- \"edges\" are steps: \"id\", \"fromNode\", \"toNode\", optional \"fromSide\" and \"toSide\" (top, right, bottom, left) and \"label\". An edge's \"peerspec\": {\"from\": \"<CSS selector>\"} names the element of the source screen the step starts from; prefer an id selector.
+- The top-level \"peerspec\": {\"version\": 1, \"start\": \"<node id>\"} names the screen Play starts from.
+Change the canvas only when the request asks to add, arrange or connect screens: put a new section before every other node and new screens and steps after the existing ones, and keep every field you do not change, unknown ones included.";
+
+/// `guide` with the canvas format, for a turn whose request involves a canvas (REQ-187.2).
+pub(crate) fn with_canvas_format(guide: String) -> String {
+    format!("{guide}\n\n{CANVAS_FORMAT}")
+}
+
 /// [`GUIDE`], whose opening paragraph describes the places of a request on an existing design;
 /// a new screen has none, so it opens with the frame alone.
 fn guide_for(action: DesignAction) -> String {
@@ -73,3 +88,7 @@ fn guide_for(action: DesignAction) -> String {
 
 /// The opening of the guide for a request that names no place (Design a screen, REQ-187.1).
 const NEW_SCREEN_OPENING: &str = "Peer Spec shows HTML designs as rendered pages in a sandboxed frame, at the size the person chose. The person's message describes a screen that does not exist yet.";
+
+#[cfg(test)]
+#[path = "guide_tests.rs"]
+mod tests;

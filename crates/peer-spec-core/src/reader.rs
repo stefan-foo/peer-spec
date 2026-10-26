@@ -515,7 +515,10 @@ pub(crate) fn render_with_cancellation(
         )
     })?;
     cancellation.check()?;
-    if matches!(kind, DocumentKind::SourceText | DocumentKind::Design) {
+    if matches!(
+        kind,
+        DocumentKind::SourceText | DocumentKind::Design | DocumentKind::Canvas
+    ) {
         if source.contains('\0') {
             return Err(WorkbenchError::InvalidEncoding(
                 "The file contains binary null bytes and cannot be opened as source text.".into(),

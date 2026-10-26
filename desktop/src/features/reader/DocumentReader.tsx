@@ -870,6 +870,7 @@ export function DocumentReader({
   const canFind =
     document.kind === "Markdown" ||
     document.kind === "SourceText" ||
+    document.kind === "Canvas" ||
     (document.kind === "Design" && mode === "source");
   const findShown = find.open && canFind;
   const showsDesign = document.kind === "Design" && mode === "read" && result?.kind === "text";
