@@ -210,6 +210,8 @@ pub enum SettingsArea {
     AgentTalk,
     /// The look-again switch's default for new design requests (SPEC-024 D14).
     DesignLookAgain,
+    /// The installed extensions and whether each is on (`plugins.json`, SPEC-022).
+    Plugins,
 }
 
 /// How a registered operation settled.

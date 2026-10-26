@@ -13,6 +13,7 @@ import type {
   DiscussionAnchor,
   DocumentEntry,
   DocumentSnapshot,
+  DocumentSelection,
   RenderedSelection,
   SpecificationRow,
   SubmitReceipt,
@@ -61,6 +62,7 @@ import { imageMarkup } from "./imageMarkup";
 import { readingRecords } from "./readingRecords";
 import { useReaderControls } from "./ReaderControls";
 import { LazySourceView } from "./LazySourceView";
+import { PluginViewerFrame } from "./PluginViewerFrame";
 import { useDocumentDiscussions } from "./useDocumentDiscussions";
 
 /** The window’s recorded readings as the content surface restores and updates them. */
@@ -118,6 +120,7 @@ export function DocumentReader({
     documentReveal,
     takeDocumentReveal,
     setMode,
+    canFind,
   } = controls;
   const design = useDesignMode();
   const {
@@ -153,7 +156,8 @@ export function DocumentReader({
   const [sourceTarget, setSourceTarget] = useState<FindTarget | null>(null);
   const { cache } = useWorkbenchData();
   // The document is read again when it may have changed: a `DocumentChanged` notice for it, a scan
-  // after a change on disk (`CatalogChanged`), missed notices (`Resync`) or a manual refresh.
+  // after a change on disk (`CatalogChanged`), missed notices (`Resync`), an extension turned on or
+  // off (`SettingsChanged` for Plugins) or a manual refresh.
   const [reloads, setReloads] = useState(0);
   useEffect(() => {
     const reload = () => {
@@ -161,9 +165,12 @@ export function DocumentReader({
     };
     const unsubscribeCatalog = cache.subscribe(entityKeys.catalog, reload);
     const unsubscribeDocument = cache.subscribe(entityKeys.document(specification.id, path), reload);
+    // Turning an extension on or off changes how this document is drawn, not its revision.
+    const unsubscribePlugins = cache.subscribe(entityKeys.settings("Plugins"), reload);
     return () => {
       unsubscribeCatalog();
       unsubscribeDocument();
+      unsubscribePlugins();
     };
   }, [cache, specification.id, path]);
 
@@ -566,6 +573,62 @@ export function DocumentReader({
     },
     [shownRevision, specification.id, path, insertInOpenComposer],
   );
+  // Extension selections already name UTF-16 offsets of the saved source. They never use the
+  // renderer's span map; the core validates their revision and creates the same source anchors.
+  const viewerSelectionGeneration = useRef(0);
+  useEffect(
+    () => () => {
+      // Navigation, permission changes and unmounting invalidate pending presentation actions.
+      viewerSelectionGeneration.current += 1;
+    },
+    [specification.id, path, shownRevision, canComment, reattaching],
+  );
+  const referenceViewerSelection = useCallback(
+    async (selection: DocumentSelection) => {
+      if (shownRevision === null || !canComment || reattaching !== null || openId === null) {
+        throw new Error("Open a discussion or draft before referencing this element in chat.");
+      }
+      const generation = viewerSelectionGeneration.current;
+      const candidate = await passageReference(specification.id, path, shownRevision, selection);
+      if (viewerSelectionGeneration.current !== generation) {
+        throw new Error("The document or its permissions changed. Select the element again.");
+      }
+      await insertInOpenComposer(insertionForReference(candidate));
+    },
+    [shownRevision, canComment, reattaching, openId, specification.id, path, insertInOpenComposer],
+  );
+  const refineViewerSelection = useCallback(
+    async (selection: DocumentSelection) => {
+      if (shownRevision === null || !canComment || reattaching !== null) {
+        throw new Error("This document cannot start an agent draft right now.");
+      }
+      const generation = viewerSelectionGeneration.current;
+      const requireCurrent = () => {
+        if (viewerSelectionGeneration.current !== generation) {
+          throw new Error("The document or its permissions changed. Select the element again.");
+        }
+      };
+      const draft = await startInlineDiscussionDraft(
+        specification.id,
+        crypto.randomUUID(),
+        path,
+        shownRevision,
+        selection,
+      );
+      requireCurrent();
+      const preferences = { ...draft.composer_preferences, to: { kind: "own_agent" } as const };
+      if (!sameRecipient(preferences.to, draft.composer_preferences.to)) {
+        await saveComposerPreferences(draft.id, preferences);
+        requireCurrent();
+      }
+      const anchor = await readDraftAnchor(draft.id);
+      requireCurrent();
+      beginInlineDraft({ ...draft, composer_preferences: preferences }, anchor);
+      setPointedDraft(null);
+      openDraft(draft.id);
+    },
+    [shownRevision, canComment, reattaching, specification.id, path, beginInlineDraft, openDraft],
+  );
   // One repair request per saved diagram; another click focuses its retained draft or discussion.
   const repairDrafts = useRef(new Map<string, string>());
   const repairStarting = useRef(false);
@@ -872,13 +935,16 @@ export function DocumentReader({
     );
   }
   const showsSurface = document.kind === "Markdown" || document.kind === "Image";
+  // An enabled extension that claims the file's suffix draws it in Read; Source is the file's text.
+  // The inventory entry offers Read; the frame follows the snapshot just read, so an entry not yet
+  // refreshed after the extension was turned off never draws a frame the core now refuses.
+  const viewerSnapshot =
+    result?.kind === "text" && result.snapshot.viewer !== null && mode === "read" ? result.snapshot : null;
   const showsSource = mode === "source" && result?.kind === "text";
   // A rendered design or canvas is not searched by the find bar: only its source is.
-  const canFind =
-    document.kind === "Markdown" ||
-    document.kind === "SourceText" ||
-    ((document.kind === "Design" || document.kind === "Canvas") && mode === "source");
-  const findShown = find.open && canFind;
+  const findsShownDocument =
+    canFind && ((document.kind !== "Design" && document.kind !== "Canvas") || mode === "source");
+  const findShown = find.open && findsShownDocument;
   const showsDesign = document.kind === "Design" && mode === "read" && result?.kind === "text";
   const showsCanvas = document.kind === "Canvas" && mode === "read" && result?.kind === "text";
 
@@ -1061,6 +1127,19 @@ export function DocumentReader({
             revision={result.snapshot.revision}
             onShowSource={showSource}
             onOpenDocument={onOpenDocument}
+          />
+        )}
+        {viewerSnapshot?.viewer != null && (
+          <PluginViewerFrame
+            key={`${viewerSnapshot.viewer.plugin_id}/${viewerSnapshot.viewer.entry}`}
+            specificationId={specification.id}
+            viewer={viewerSnapshot.viewer}
+            title={document.title}
+            document={{ path, source: viewerSnapshot.source, revision: viewerSnapshot.revision }}
+            onReference={
+              canComment && reattaching === null && openId !== null ? referenceViewerSelection : undefined
+            }
+            onRefine={canComment && reattaching === null ? refineViewerSelection : undefined}
           />
         )}
         {showsSource && (

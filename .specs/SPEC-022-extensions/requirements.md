@@ -42,6 +42,7 @@ similar are a future idea; only the kind is reserved).
 | D6 | Codex and Claude Code stay built in, not extensions. |
 | D8 | (Q1–Q5 answered) The catalog uses the same release origin and signing key as app updates (SPEC-013); file install until then. One `plugin.toml` manifest (id, name, kind, publisher, version, protocol version, entry point per OS or script) in a zip per OS for program plugins and one zip for view plugins. An unsupported protocol version is refused at start with the reason, offering a catalog update if one exists; updates are checked with app updates and installed only on Update. Enable and disable are global, not per project, at first. |
 | D7 | View plugins are reserved as a kind, but their rendering API is not specified now; the C4 viewer is a future idea. |
+| D9 | **First increment** (user, 2026-10-25): the plugin host with install from a zip file, the Extensions page (one row per extension with a switch; uninstall in a row menu) and one contribution point, a *viewer* that claims a file suffix and draws the file in a sandboxed frame. Enable and disable stay global (D8). The manifest is `plugin.toml`; the `zip` and `toml` crates are approved for it. Program plugins, validators, agent tools and the catalog come later. Research: [evidence/research.md](evidence/research.md). |
 
 ### Open questions
 

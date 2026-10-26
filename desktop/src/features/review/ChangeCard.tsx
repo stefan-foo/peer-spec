@@ -1,4 +1,4 @@
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useMemo, useState } from "react";
 
 import { Button, Icon, SegmentedControl } from "../../components";
 import type { DesignReviewScreen, DesignReviewViews, ProposalPresentation } from "../../generated/bindings";
@@ -7,7 +7,9 @@ import { SizeControl } from "../design/SizeControl";
 import { mayBeDesign, useDesignReviewScreens } from "../design/useDesignReviewScreens";
 import { type ChangeCardFile, type ChangeCardModel, changeCardLines, hasLines } from "./changeCardModel";
 import { DecisionButtons } from "./DecisionButtons";
+import { ModelChangesButton } from "./ModelChanges";
 import { ProposalDiffBlock } from "./ProposalDiff";
+import { modelChangesView } from "./reviewModel";
 import type { DiscussionReview } from "./reviewStore";
 import { WholeFileText } from "./WholeFileText";
 
@@ -23,7 +25,8 @@ export interface ChangeCardFold {
  * state ("Held: large change", "Accepted"). A change of one file shows that file's lines directly
  * under the header, since the title already names it; otherwise every changed file is a row with its
  * own "+n −m", and a click expands that file's lines directly under its row, in a box that scrolls
- * on its own, so a large change is never cut short. One action row follows: Accept, Reject, Refresh
+ * on its own, so a large change is never cut short. A change of invariants or rules adds one line
+ * that lists them in a popover (SPEC-031 D45). One action row follows: Accept, Reject, Refresh
  * only while the core's decisions say the preview is stale, and Open in review; an accepted change
  * offers Revert instead.
  *
@@ -64,6 +67,10 @@ export function ChangeCard({
   const [only] = model.files;
   const single = model.files.length === 1 ? (only ?? null) : null;
   const heading = <ChangeCardHeading model={model} kind={single?.label ?? null} />;
+  const modelChanges = useMemo(
+    () => modelChangesView(presentation.detail.model_changes),
+    [presentation.detail.model_changes],
+  );
   if (fold?.folded === true) {
     return (
       <button
@@ -136,6 +143,7 @@ export function ChangeCard({
       {designs.failure !== null && (
         <p className="proposal-caption">Couldn’t show the designs rendered: {designs.failure}</p>
       )}
+      {modelChanges !== null && <ModelChangesButton view={modelChanges} />}
       {presentation.may_decide || summary.status !== "Pending" ? (
         <DecisionButtons
           presentation={presentation}

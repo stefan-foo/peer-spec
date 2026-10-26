@@ -1,5 +1,5 @@
 import { formatBytes } from "../../components/formatBytes";
-import type { AgentModel, Attachment, Message, MessageSync, PersonRef } from "../../generated/bindings";
+import type { AgentModel, Attachment, Message, MessageSync, PersonRef, RunCorrection } from "../../generated/bindings";
 import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
@@ -124,16 +124,22 @@ function failureMarkup(failure: string, actions: readonly RunFailureAction[]): s
   );
 }
 
+/** What an automatic fix fixes: "problems (attempt 1 of 3)". */
+function fixedProblems(correction: RunCorrection): string {
+  return `problems (attempt ${String(correction.attempt)} of ${String(correction.limit)})`;
+}
+
 /**
  * A running turn's disclosure below its name, "Starting…" while the provider starts the turn and
- * "Cooking…" after; no clock is invented before a step has begun.
+ * "Cooking…" after, or what an automatic fix does ("Fixing problems (attempt 1 of 3)"); no clock is
+ * invented before a step has begun.
  */
-function runningSummary(startedAt: number | null, starting: boolean): string {
+function runningSummary(startedAt: number | null, starting: boolean, fixing: RunCorrection | null): string {
   const clock =
     startedAt === null
       ? ""
       : ` <time class="discussion-work-clock" datetime="${new Date(startedAt).toISOString()}" aria-hidden="true"></time>`;
-  const label = starting ? "Starting…" : "Cooking…";
+  const label = starting ? "Starting…" : fixing === null ? "Cooking…" : `Fixing ${fixedProblems(fixing)}`;
   return `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${label}</span>${clock}</span></p>`;
 }
 
@@ -155,8 +161,13 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
   if (!model.visible) return "";
   const failed = model.failure !== null;
   const stopped = model.stopped !== null;
+  const doing = model.starting
+    ? "The agent is starting"
+    : model.fixing === null
+      ? "The agent is cooking"
+      : `The agent is fixing ${fixedProblems(model.fixing)}`;
   const status = model.active
-    ? `<span class="visually-hidden" role="status">${model.starting ? "The agent is starting" : "The agent is cooking"}</span>`
+    ? `<span class="visually-hidden" role="status">${doing}</span>`
     : failed
       ? '<span class="visually-hidden" role="status">The agent’s turn failed</span>'
       : stopped
@@ -165,7 +176,7 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
   // A settled turn's own line: "Failed" for a failure, "Stopped after 41s" for a stop.
   const settledLabel = failed ? model.summary : model.stopped;
   const summary = model.active
-    ? runningSummary(model.startedAt, model.starting)
+    ? runningSummary(model.startedAt, model.starting, model.fixing)
     : settledLabel !== null
       ? `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${escapeText(settledLabel)}</span></span></p>`
       : "";

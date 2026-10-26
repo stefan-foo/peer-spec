@@ -20,11 +20,13 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 similar.workspace = true
+toml.workspace = true
 unicode-casefold.workspace = true
 unicode-normalization.workspace = true
 ureq.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+zip.workspace = true
 # TypeScript type derives on interface DTOs for the desktop host (SPEC-008 C4, D27). Off by
 # default; enabling it does not change the serde format.
 specta = { workspace = true, optional = true }
@@ -52,6 +54,15 @@ doc = false
 [[bin]]
 name = "fake-opencode"
 path = "../../tools/fake-opencode/main.rs"
+test = false
+doc = false
+bench = false
+
+# Scripted stand-in for an extension's program (SPEC-031 §2), found the same way by
+# `test_support::fake_provider`; nothing ships it.
+[[bin]]
+name = "fake-plugin"
+path = "../../tools/fake-plugin/main.rs"
 test = false
 doc = false
 bench = false

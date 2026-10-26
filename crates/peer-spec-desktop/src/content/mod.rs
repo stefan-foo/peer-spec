@@ -18,12 +18,15 @@
 //! to `check_frame_message` (`commands::content`), which validates it in the core.
 //!
 //! Designs (SPEC-024) have a third protocol of their own, [`design`], with its own origin, policy
-//! and messages, so the renderer's packaged-scripts-only frame is unaffected (ADR-005).
+//! and messages, so the renderer's packaged-scripts-only frame is unaffected (ADR-005). Extension
+//! viewers are served the same way from their own protocol ([`plugin`], SPEC-022).
 //!
 //! All protocols answer application windows only ([`crate::app_windows::is_application_window`]).
 
 mod asset_url;
 mod design;
+mod plugin;
+mod url;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -41,20 +44,24 @@ use asset_url::{
     AssetRequest, AssetRoute, AttachmentRequest, CANVAS_PICTURE_ROUTE, CanvasPictureRequest,
 };
 pub(crate) use design::{DESIGN_SCHEME, serve_design};
+#[cfg(target_os = "macos")]
+pub(crate) use plugin::is_plugin_viewer_navigation;
+pub(crate) use plugin::{PLUGIN_SCHEME, serve_plugin};
 
 /// Scheme of the renderer protocol.
 pub(crate) const RENDERER_SCHEME: &str = "peerspec-renderer";
 /// Scheme of the asset protocol.
 pub(crate) const ASSET_SCHEME: &str = "peerspec-asset";
 
-/// The origins the runtime gives the two schemes (Tauri's custom-scheme URL format): CEF serves a
-/// custom scheme as `http://<scheme>.localhost` (D29, recorded by P5), the system WebKit on macOS as
-/// `<scheme>://localhost`. `tauri.conf.json` names both renderer origins and both design origins
-/// for the window's frames.
+/// The origins the runtime gives the content schemes (Tauri's custom-scheme URL format): CEF
+/// serves a custom scheme as `http://<scheme>.localhost` (D29, recorded by P5), the system WebKit
+/// on macOS as `<scheme>://localhost`. `tauri.conf.json` names both renderer, both design and both
+/// extension origins for the window's frames.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod origins {
     pub(crate) const RENDERER: &str = "http://peerspec-renderer.localhost";
     pub(crate) const ASSET: &str = "http://peerspec-asset.localhost";
+    pub(crate) const PLUGIN: &str = "http://peerspec-plugin.localhost";
 
     /// The origin of any custom scheme, in the same format.
     pub(crate) fn of_scheme(scheme: &str) -> String {
@@ -65,6 +72,7 @@ mod origins {
 mod origins {
     pub(crate) const RENDERER: &str = "peerspec-renderer://localhost";
     pub(crate) const ASSET: &str = "peerspec-asset://localhost";
+    pub(crate) const PLUGIN: &str = "peerspec-plugin://localhost";
 
     /// The origin of any custom scheme, in the same format.
     pub(crate) fn of_scheme(scheme: &str) -> String {
@@ -77,8 +85,9 @@ pub(crate) fn origin_of(scheme: &str) -> String {
     origins::of_scheme(scheme)
 }
 
-/// Completes the application windows' `frame-src` (D24): `tauri.conf.json` names the renderer and
-/// design origins, and this adds the Isolation pattern's frame, whose scheme Tauri generates per build.
+/// Completes the application windows' `frame-src` (D24): `tauri.conf.json` names the renderer,
+/// design and extension origins, and this adds the Isolation pattern's frame, whose scheme Tauri
+/// generates per build.
 /// Tauri adds that origin to `default-src` only, which an explicit `frame-src` overrides for
 /// frames, so without this the isolation frame, and with it every IPC message, is refused.
 ///
@@ -194,7 +203,22 @@ fn host_definitions() -> String {
     )
 }
 
+/// A response of the content frame's protocols, under [`content_security_policy`].
 fn response(
+    status: StatusCode,
+    content_type: &str,
+    body: Cow<'static, [u8]>,
+) -> Response<Cow<'static, [u8]>> {
+    response_under(&content_security_policy(), status, content_type, body)
+}
+
+fn refusal(status: StatusCode, reason: &str) -> Response<Cow<'static, [u8]>> {
+    refusal_under(&content_security_policy(), status, reason)
+}
+
+/// A content response under `policy`: never sniffed and never cached.
+fn response_under(
+    policy: &str,
     status: StatusCode,
     content_type: &str,
     body: Cow<'static, [u8]>,
@@ -202,15 +226,17 @@ fn response(
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, content_type)
-        .header(header::CONTENT_SECURITY_POLICY, content_security_policy())
+        .header(header::CONTENT_SECURITY_POLICY, policy)
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(header::CACHE_CONTROL, "no-store")
         .body(body)
         .expect("static headers are valid")
 }
 
-fn refusal(status: StatusCode, reason: &str) -> Response<Cow<'static, [u8]>> {
-    response(
+/// A plain-text refusal under `policy`.
+fn refusal_under(policy: &str, status: StatusCode, reason: &str) -> Response<Cow<'static, [u8]>> {
+    response_under(
+        policy,
         status,
         "text/plain; charset=utf-8",
         Cow::Owned(reason.as_bytes().to_vec()),
@@ -587,9 +613,10 @@ mod tests {
     }
 
     /// The main window's policies keep every other source at `'self'` and allow frames only from
-    /// the renderer and design origins and, once completed at startup, the isolation frame.
+    /// the renderer, design and extension origins and, once completed at startup, the isolation
+    /// frame.
     #[test]
-    fn the_window_policy_allows_frames_only_from_the_renderer_designs_and_the_isolation_frame() {
+    fn the_window_policy_allows_frames_only_from_the_content_origins_and_the_isolation_frame() {
         use tauri::utils::config::Csp;
 
         let config: serde_json::Value =
@@ -600,7 +627,9 @@ mod tests {
             assert_eq!(policy["default-src"], "'self'", "{name}");
             assert_eq!(
                 policy["frame-src"],
-                "http://peerspec-renderer.localhost peerspec-renderer://localhost http://peerspec-design.localhost peerspec-design://localhost",
+                "http://peerspec-renderer.localhost peerspec-renderer://localhost \
+                 http://peerspec-design.localhost peerspec-design://localhost \
+                 http://peerspec-plugin.localhost peerspec-plugin://localhost",
                 "{name}"
             );
             assert_eq!(policy["object-src"], "'none'", "{name}");
@@ -617,6 +646,8 @@ mod tests {
                     "peerspec-renderer://localhost",
                     "http://peerspec-design.localhost",
                     "peerspec-design://localhost",
+                    "http://peerspec-plugin.localhost",
+                    "peerspec-plugin://localhost",
                     isolation.as_str()
                 ],
                 "{name}"

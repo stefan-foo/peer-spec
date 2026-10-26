@@ -714,6 +714,16 @@ impl Workbench {
         phase: &WorkerPhase,
     ) -> Result<(), WorkbenchError> {
         let side_ask = super::asks::is_ask(&*self.core.reads()?, run_id)?;
+        // An automatic fix of a validator's problems comes first (SPEC-031 D44; never after an
+        // ask, which is no Request edit); a waiting follow-up preempts it, and a fix that starts
+        // holds the turn, so the follow-ups wait for it below. A fix that cannot start leaves the
+        // proposal for review.
+        if let Err(error) = self.start_validator_correction(run_id, stopped) {
+            crate::diagnostics_log::warning(
+                "agent.corrections",
+                format_args!("no automatic fix followed run {run_id} ({})", error.code()),
+            );
+        }
         if !side_ask && self.settle_lane(run_id, stopped, phase, Lane::Turn)? == Settled::Held {
             return Ok(());
         }

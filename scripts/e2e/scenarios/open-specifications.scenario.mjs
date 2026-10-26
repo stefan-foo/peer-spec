@@ -58,6 +58,18 @@ async function openFromProjectPage(window, id, cell) {
   await window.waitForSelector("main.home .home-table-open");
   const rows = await window.evaluate(`[...document.querySelectorAll("main.home .home-table-open")].map((row) => row.textContent)`);
   if (rows.length !== 3) throw new StepFailure(`The project page lists ${JSON.stringify(rows)}; expected three specifications.`);
+  // A row's hit area must not cover the composer, heading, table header or page background.
+  for (const selector of ["main.home h1", "main.home textarea", "main.home .home-table th", "main.home"]) {
+    const point = await window.evaluate(`(() => {
+      const element = document.querySelector(${JSON.stringify(selector)});
+      const rect = element.getBoundingClientRect();
+      return { x: rect.left + 4, y: rect.top + 4 };
+    })()`);
+    await window.clickAt(point.x, point.y);
+    if (!(await window.evaluate(`document.querySelector("main.home .home-table") !== null`))) {
+      throw new StepFailure(`Clicking ${selector} outside the specification rows opened a specification.`);
+    }
+  }
   // A click anywhere in the row opens it: the name, or the row's other cells.
   const point = await window.evaluate(`(() => {
     const button = [...document.querySelectorAll("main.home .home-table-open")].find((candidate) => candidate.textContent === ${JSON.stringify(id)});

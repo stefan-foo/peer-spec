@@ -33,8 +33,8 @@ use crate::WorkbenchError;
 use crate::agent::providers::process::ProviderProcess;
 use crate::agent::providers::program_identity::{ProgramDigests, ProgramIdentity};
 use crate::agent::{
-    AgentConfiguration, capture::SessionPlace, continuity, persistence::ProviderSettings,
-    policy::ContainmentPolicy, stop::StopCheckpoint, unavailable,
+    AgentConfiguration, capture::SessionPlace, continuity, extensions::McpServer,
+    persistence::ProviderSettings, policy::ContainmentPolicy, stop::StopCheckpoint, unavailable,
 };
 use crate::execution::recover_lock;
 use serde_json::{Value, json};
@@ -52,8 +52,9 @@ pub(in crate::agent) const CAPACITY: usize = 3;
 
 /// What a process was started with, apart from the session and the model (which a running
 /// process changes with `set_model`). A turn whose identity differs restarts the process with
-/// `--resume`: another grant, deny rules, added folders, web access, effort, instructions, working
-/// directory or Claude Code program (its path, size, time and contents, so an update counts).
+/// `--resume`: another grant, deny rules, added folders, web access, effort, instructions, the
+/// extensions' MCP servers, working directory or Claude Code program (its path, size, time and
+/// contents, so an update counts).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::agent) struct LaunchIdentity {
     pub program: ProgramIdentity,
@@ -71,7 +72,8 @@ pub(in crate::agent) struct SessionLaunch<'a> {
 
 impl<'a> SessionLaunch<'a> {
     /// Builds the launch of `session` with `configuration` at `place`, in the context's `folder`,
-    /// under `policy`, and verifies that the invocation keeps Peer Spec's protected paths.
+    /// under `policy`, with the place's `mcp_servers` ([`SessionPlace::mcp_servers`]), and verifies
+    /// that the invocation keeps Peer Spec's protected paths.
     ///
     /// Errors: a protected path the invocation would expose, the program's identity.
     #[allow(clippy::too_many_arguments)]
@@ -84,6 +86,7 @@ impl<'a> SessionLaunch<'a> {
         folder: &'a TurnFolder,
         policy: &'a ContainmentPolicy,
         settings: &ProviderSettings,
+        mcp_servers: &'a [McpServer],
     ) -> Result<Self, WorkbenchError> {
         let invocation = Invocation {
             executable,
@@ -104,6 +107,7 @@ impl<'a> SessionLaunch<'a> {
             ),
             web: settings.claude_web,
             permission_mode: PermissionMode::for_turn(settings.claude_approvals),
+            mcp_servers,
         };
         invocation.verify_protected()?;
         let identity = LaunchIdentity {

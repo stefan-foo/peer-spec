@@ -387,6 +387,12 @@ export type AgentRun = {
 	 *  failure is recorded.
 	 */
 	context_refused?: boolean,
+	/**
+	 *  The automatic fix this run makes because validators found problems in the change of the
+	 *  turn before it (SPEC-031 D44), frozen at admission; `None` for every other run and in
+	 *  snapshots written before automatic fixes.
+	 */
+	correction?: RunCorrection | null,
 };
 
 /**
@@ -2729,6 +2735,11 @@ export type DocumentEntry = {
 	title: string,
 	kind: DocumentKind,
 	size: number,
+	/**
+	 *  The extension viewer that draws this file when an enabled extension claims its suffix
+	 *  (`kind` is then source text); `None` for every other file.
+	 */
+	viewer: PluginViewer | null,
 };
 
 /**
@@ -2774,6 +2785,11 @@ export type DocumentSnapshot = {
 	revision: string,
 	outline: OutlineEntry[],
 	source_spans: SourceSpan[],
+	/**
+	 *  The extension viewer that draws this file when an enabled extension claims its suffix
+	 *  (the file is then read as source text); `None` for every other file.
+	 */
+	viewer: PluginViewer | null,
 };
 
 /**  A shared persisted composer identity. The revision is a compare-and-set token. */
@@ -3375,6 +3391,37 @@ export type InstallState =
 } }) & { TooOld?: never };
 
 /**
+ *  One installed extension as the Extensions page lists it.
+ * 
+ *  When its folder is missing or invalid, `problem` says so, `name` is the id, `version` and
+ *  `publisher` are empty, `viewers` and `validators` are empty and `program` and `agent_tools`
+ *  are false: nothing of the folder is used.
+ */
+export type InstalledPlugin = {
+	id: string,
+	name: string,
+	version: string,
+	publisher: string,
+	description: string | null,
+	viewers: string[],
+	/**  Whether it is a program extension: it runs a program on this computer. */
+	program: boolean,
+	/**  Whether its program gives agents tools. */
+	agent_tools: boolean,
+	/**  The file suffixes its program validates in proposals. */
+	validators: string[],
+	/**  The checksum of the package it was installed from. */
+	checksum: string,
+	/**  Whether it is turned on. An enabled extension with a `problem` is still not used. */
+	enabled: boolean,
+	/**
+	 *  Why it is not used (missing files, no program for this computer) or a suffix conflict
+	 *  that keeps it off; `None` when nothing is wrong.
+	 */
+	problem: string | null,
+};
+
+/**
  *  An integration that runs outside the command sandbox (T0.9): MCP servers are child
  *  processes started without the sandbox; the others are hosted or remote.
  */
@@ -3811,6 +3858,29 @@ export type MessagePage = {
  */
 export type MessageSync = "Committed" | "Pending" | "Rejected";
 
+/**
+ *  One invariant or rule a proposal adds, changes or removes in one file, as its validator
+ *  reported it (SPEC-031 §4b). Shown in review; it never decides whether a proposal can be
+ *  accepted.
+ */
+export type ModelChange = {
+	/**  The specification-relative path of the file. */
+	path: string,
+	/**  A plain label the program chose, such as "Invariants" or "Rules". */
+	group: string,
+	change: ModelChangeKind,
+	/**  The id of the element that owns the invariant or rule. */
+	element: string,
+	id: string,
+	/**  The new sentence, or the removed one; cut to 500 characters. */
+	text: string,
+	/**  The old sentence, present exactly for [`ModelChangeKind::Changed`]; cut to 500 characters. */
+	before: string | null,
+};
+
+/**  How a proposal changes one invariant or rule. */
+export type ModelChangeKind = "Added" | "Changed" | "Removed";
+
 /**  An auxiliary action either follows Discussions at admission or keeps its explicit selection. */
 export type ModelDefault = { kind: "inherit" } | { kind: "explicit"; selection: InlineChatDefaults };
 
@@ -4129,6 +4199,40 @@ export type PlaceReason =
  */
 "BrowserAdded";
 
+/**  What an extension package would install, read from the package without installing it. */
+export type PluginPackagePreview = {
+	id: string,
+	name: string,
+	version: string,
+	publisher: string,
+	description: string | null,
+	/**  The file suffixes its viewers claim, such as `.hello.json`. */
+	viewers: string[],
+	/**  Whether it is a program extension: it runs a program on this computer. */
+	program: boolean,
+	/**  Whether its program gives agents tools. */
+	agent_tools: boolean,
+	/**  The file suffixes its program validates in proposals. */
+	validators: string[],
+	/**
+	 *  The SHA-256 of the package file in lowercase hex; [`Workbench::install_plugin`] requires
+	 *  the same value.
+	 */
+	checksum: string,
+	/**  The version of the same extension that is installed now, if its files are readable. */
+	installed_version: string | null,
+};
+
+/**  The extension viewer that draws a document, carried by [`crate::DocumentSnapshot::viewer`]. */
+export type PluginViewer = {
+	plugin_id: string,
+	plugin_name: string,
+	/**  The viewer page, a path inside the extension's folder. */
+	entry: string,
+	/**  Whether the viewer may ask its program ([`Workbench::plugin_request`]). */
+	requests: boolean,
+};
+
 /**  One present person. */
 export type PresencePerson = {
 	/**
@@ -4339,6 +4443,17 @@ export type ProposalDetail = {
 	changed_paths: string[],
 	acceptance_diagnostic: string | null,
 	accepted_block_count: number,
+	/**
+	 *  How many times the agent tried to fix the problems validators find in this suggestion,
+	 *  set only once it has used every automatic fix and they still refuse it (SPEC-031 D44).
+	 */
+	exhausted_fix_attempts: number | null,
+	/**
+	 *  The invariants and rules this suggestion adds, changes or removes, as the validators of
+	 *  its files report them (SPEC-031 D45). Set only for a pending suggestion whose preview ran
+	 *  its validators, whether they accept it or not; empty otherwise.
+	 */
+	model_changes: ModelChange[],
 };
 
 /**  Exact terminator retained separately from a proposal row's source text. */
@@ -5202,6 +5317,14 @@ export type RunContainmentView = {
 	weakest_label: Enforcement | null,
 } & RunContainment;
 
+/**  Which automatic fix a run makes ("Fixing problems (attempt 2 of 3)", SPEC-031 D44). */
+export type RunCorrection = {
+	/**  1 for the first fix after the person's own turn. */
+	attempt: number,
+	/**  The most automatic fixes one message of the person gets. */
+	limit: number,
+};
+
 /**  Provider-reported work metadata: reasoning summaries and streamed thinking, but no raw reasoning, tool output or file contents. */
 export type RunWorkStep = {
 	kind: RunWorkStepKind,
@@ -5399,7 +5522,9 @@ export type SettingsArea =
 /**  "Let others talk to my agent" and its per-person overrides (SPEC-018 REQ-115.4). */
 "AgentTalk" | 
 /**  The look-again switch's default for new design requests (SPEC-024 D14). */
-"DesignLookAgain";
+"DesignLookAgain" | 
+/**  The installed extensions and whether each is on (`plugins.json`, SPEC-022). */
+"Plugins";
 
 /**  The choices of a new Share. */
 export type ShareOptions = {

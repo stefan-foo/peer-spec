@@ -216,4 +216,5 @@ Focused checks: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- collabora
 
 ## Storage
 
-Design requests are stored in schema 41; a build older than that cannot open the upgraded store.
+Design requests are stored from schema 42, own changes and local history from schema 43 and the project's design
+system from schema 44; a build older than that cannot open the upgraded store.

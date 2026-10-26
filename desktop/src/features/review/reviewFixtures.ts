@@ -14,8 +14,8 @@ export const noRevert: Pick<ReviewApi, "revertibility" | "revert"> = {
 
 /** Core-shaped evidence for review UI tests; no provider, placement or decisions are simulated in production. */
 export const reviewDocuments: DocumentEntry[] = [
-  { relative_path: "requirements.md", title: "Requirements", kind: "Markdown", size: 100 },
-  { relative_path: "design.md", title: "Design", kind: "Markdown", size: 100 },
+  { relative_path: "requirements.md", title: "Requirements", kind: "Markdown", size: 100, viewer: null },
+  { relative_path: "design.md", title: "Design", kind: "Markdown", size: 100, viewer: null },
 ];
 
 export function reviewPresentation(
@@ -65,6 +65,8 @@ export function reviewPresentation(
       changed_paths: [],
       acceptance_diagnostic: null,
       accepted_block_count: 0,
+      exhausted_fix_attempts: null,
+      model_changes: [],
     },
     decisions: {
       accept_all: "Available",

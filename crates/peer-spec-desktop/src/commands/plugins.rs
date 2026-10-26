@@ -1,0 +1,122 @@
+//! Extensions (SPEC-022, SPEC-031): the package dialog, and installing, listing, turning on or
+//! off and uninstalling extensions in the core, and forwarding a viewer's requests to its
+//! program. The viewer files themselves are served by [`crate::content`]'s extension protocol,
+//! not through a command.
+
+use peer_spec_core::{InstalledPlugin, Lane, PluginPackagePreview, WorkbenchFailure};
+use tauri::{Runtime, State, WebviewWindow};
+
+use super::folders::chosen_file_path;
+use super::{failure, submit, workbench};
+use crate::state::LaunchedWorkbench;
+
+/// Shows the native file dialog, attached to the calling window, for an extension package
+/// (`.zip`), and returns the chosen file's absolute path, or `None` when the user cancelled.
+/// `title` names the dialog. Reads nothing in the file: `inspect_plugin_package` checks it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn choose_plugin_package<R: Runtime>(
+    window: WebviewWindow<R>,
+    title: Option<String>,
+) -> Result<Option<String>, WorkbenchFailure> {
+    rfd::AsyncFileDialog::new()
+        .set_title(title.as_deref().unwrap_or("Choose an extension"))
+        .set_parent(&window)
+        .add_filter("Peer Spec extension", &["zip"])
+        .pick_file()
+        .await
+        .map(|file| chosen_file_path(&file))
+        .transpose()
+        .map_err(failure)
+}
+
+/// What the package at `path` would install, read and checked without installing anything.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn inspect_plugin_package(
+    launched: State<'_, LaunchedWorkbench>,
+    path: String,
+) -> Result<PluginPackagePreview, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.inspect_plugin_package(&path)
+    })
+    .await
+}
+
+/// Installs the package at `path` when its checksum is still `checksum`, the value the preview
+/// showed; replaces an installed version of the same extension.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn install_plugin(
+    launched: State<'_, LaunchedWorkbench>,
+    path: String,
+    checksum: String,
+) -> Result<InstalledPlugin, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.install_plugin(&path, &checksum)
+    })
+    .await
+}
+
+/// The installed extensions, each with whether it is on and why it is not used, if it is not.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_plugins(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<Vec<InstalledPlugin>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.plugins()).await
+}
+
+/// Turns extension `plugin_id` on or off and returns its new state.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_plugin_enabled(
+    launched: State<'_, LaunchedWorkbench>,
+    plugin_id: String,
+    enabled: bool,
+) -> Result<InstalledPlugin, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.set_plugin_enabled(&plugin_id, enabled)
+    })
+    .await
+}
+
+/// Asks the program of extension `plugin_id` to answer `method` with `params` for its viewer of
+/// document `path` (in specification `specification_id`) at `revision`, on the external lane.
+/// The core reads the document, checks the revision and the viewer, and runs the program once.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn plugin_request(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    plugin_id: String,
+    path: String,
+    revision: String,
+    method: String,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |cancellation| {
+        workbench.plugin_request(
+            &specification_id,
+            &plugin_id,
+            &path,
+            &revision,
+            &method,
+            &params,
+            &cancellation,
+        )
+    })
+    .await
+}
+
+/// Removes extension `plugin_id` and its files.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn uninstall_plugin(
+    launched: State<'_, LaunchedWorkbench>,
+    plugin_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.uninstall_plugin(&plugin_id)
+    })
+    .await
+}

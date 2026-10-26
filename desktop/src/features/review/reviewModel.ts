@@ -1,6 +1,8 @@
 import type {
   DecisionAvailability,
   DecisionBlocker,
+  ModelChange,
+  ModelChangeKind,
   ProposalDetail,
   ProposalPresentation,
   ProposalRow,
@@ -8,6 +10,7 @@ import type {
   ProposalSummary,
   Revertibility,
 } from "../../generated/bindings";
+import { pluralize } from "../../components/pluralize";
 import type { DisplayedProposal } from "../../ipc/review";
 import { entryChangeCounts } from "./reviewEntries";
 
@@ -224,10 +227,15 @@ export function mergedRows(pages: readonly ProposalRow[], latest: ProposalRow | 
 }
 
 /**
- * The source notes of a suggestion: how many blocks were accepted, and a warning about affected
- * files that changed since it was made (the core's diagnostic when it gives one).
+ * The source notes of a suggestion: how many blocks were accepted, a warning about affected files
+ * that changed since it was made (the core's diagnostic when it gives one), and that the agent used
+ * every automatic fix of the validators' problems (`fixes`, SPEC-031 D44).
  */
-export function sourceNotes(detail: ProposalDetail): { accepted: string | null; warning: string | null } {
+export function sourceNotes(detail: ProposalDetail): {
+  accepted: string | null;
+  warning: string | null;
+  fixes: string | null;
+} {
   const count = detail.accepted_block_count;
   const accepted =
     count > 0 ? `${String(count)} ${count === 1 ? "block accepted" : "blocks accepted"}` : null;
@@ -236,7 +244,63 @@ export function sourceNotes(detail: ProposalDetail): { accepted: string | null; 
     (detail.changed_paths.length > 0
       ? `Changed since this suggestion: ${detail.changed_paths.join(", ")}. The diff shows non-conflicting changes at their current lines.`
       : null);
-  return { accepted, warning };
+  const attempts = detail.exhausted_fix_attempts;
+  const fixes =
+    attempts === null
+      ? null
+      : `The agent tried ${pluralize(attempts, "time")} to fix these problems.`;
+  return { accepted, warning, fixes };
+}
+
+const modelChangeKinds: readonly ModelChangeKind[] = ["Added", "Changed", "Removed"];
+
+/** One invariant or rule a suggestion changes, as its popover lists it. */
+export interface ModelChangeEntry {
+  key: string;
+  /** "Added · Order/EntryHandler · total-not-negative", with the file when there are several. */
+  label: string;
+  /** The old sentence of a changed one, shown before the new one. */
+  before: string | null;
+  text: string;
+}
+
+/** The invariant and rule changes of a suggestion, each group with its entries (SPEC-031 D45). */
+export interface ModelChangesView {
+  /** One line: "Invariants: 1 added, 1 changed · Rules: 1 removed". */
+  summary: string;
+  groups: { group: string; entries: ModelChangeEntry[] }[];
+}
+
+/**
+ * The validators' model changes of a suggestion, grouped in the order the groups first appear, or
+ * `null` when there are none (the card then shows nothing).
+ */
+export function modelChangesView(changes: readonly ModelChange[]): ModelChangesView | null {
+  if (changes.length === 0) return null;
+  const severalFiles = new Set(changes.map((change) => change.path)).size > 1;
+  const groups = new Map<string, ModelChange[]>();
+  for (const change of changes) groups.set(change.group, [...(groups.get(change.group) ?? []), change]);
+  const summary = [...groups]
+    .map(([group, members]) => {
+      const counts = modelChangeKinds
+        .map((kind) => [kind, members.filter((member) => member.change === kind).length] as const)
+        .filter(([, count]) => count > 0)
+        .map(([kind, count]) => `${String(count)} ${kind.toLowerCase()}`);
+      return `${group}: ${counts.join(", ")}`;
+    })
+    .join(" · ");
+  return {
+    summary,
+    groups: [...groups].map(([group, members]) => ({
+      group,
+      entries: members.map((change, index) => ({
+        key: `${change.path}|${change.element}|${change.id}|${String(index)}`,
+        label: [change.change, ...(severalFiles ? [change.path] : []), change.element, change.id].join(" · "),
+        before: change.change === "Changed" ? change.before : null,
+        text: change.text,
+      })),
+    })),
+  };
 }
 
 /** The exact bytes of a current file as text, or `null` when they are not UTF-8. */

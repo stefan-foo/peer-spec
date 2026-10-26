@@ -8,8 +8,8 @@ import { Searchable } from "./Searchable";
 export interface SettingsRowProps {
   /** The visible label at the start of the row. */
   label: string;
-  /** A concise description where the design calls for one. */
-  description?: string;
+  /** A concise description where the design calls for one; a node for lines that need their own styling. */
+  description?: ReactNode;
   /** Additional setting names or choices that reveal this row in search. */
   searchTerms?: readonly string[];
   /** A short state tag after the label, such as "Not sandboxed". */

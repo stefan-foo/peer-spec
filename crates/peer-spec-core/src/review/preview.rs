@@ -3,8 +3,9 @@
 //! operation and detail records) read beforehand, so no lock or connection is held here.
 use super::{persistence, relocation, types::*};
 use crate::platform;
+use crate::plugins::{ActiveProgram, Claims, ModelChange, Refusal, Validation, Verdict};
 use crate::spec_path::SpecPath;
-use crate::{Cancellation, WorkbenchError, files, storage::ObjectStore};
+use crate::{Cancellation, CoreState, WorkbenchError, files, storage::ObjectStore};
 use std::{fs::File, path::Path};
 
 /// A transient application plan contains only affected files and their recalculated replacements.
@@ -16,26 +17,39 @@ pub(super) struct PreparedPreview {
     pub remaining: Vec<Entry>,
     pub accepted_block_count: u64,
     pub automatic_run_id: Option<String>,
+    /// The invariants and rules the validated files change, in entry order (SPEC-031 §4b).
+    pub model_changes: Vec<ModelChange>,
 }
 
-pub(super) fn prepare(
-    previous: Option<SourceOperation>,
-    objects: &ObjectStore,
-    proposal: &Proposal,
-    root_path: &str,
-) -> Result<PreparedPreview, WorkbenchError> {
-    prepare_checked(previous, objects, proposal, root_path).map_err(|failure| failure.error)
-}
 /// Typed preparation failure never treats file authority or resource bounds as a model-retry trigger.
 pub(super) struct PreviewFailure {
     pub error: WorkbenchError,
-    pub reconciliation_eligible: bool,
+    pub cause: FailureCause,
+    /// With [`FailureCause::Validator`], every validated file's refusal in entry order (the
+    /// error's message is the first one's); empty for any other cause.
+    pub refusals: Vec<Refusal>,
+    /// With [`FailureCause::Validator`], the invariants and rules the validated files change, in
+    /// entry order; empty for any other cause.
+    pub model_changes: Vec<ModelChange>,
+}
+/// Why a preview could not be prepared, which decides what each caller does with the proposal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FailureCause {
+    /// The current files, retained objects or resource bounds do not allow this application.
+    Source,
+    /// The relocated change no longer matches its lines; an opted-in agent may reconcile it.
+    ReconcilableOverlap,
+    /// An active extension's validator refused a proposed file (SPEC-031 §4). The proposal is
+    /// not conflicted; it waits for review and is never reconciled.
+    Validator,
 }
 impl From<WorkbenchError> for PreviewFailure {
     fn from(error: WorkbenchError) -> Self {
         Self {
             error,
-            reconciliation_eligible: false,
+            cause: FailureCause::Source,
+            refusals: Vec::new(),
+            model_changes: Vec::new(),
         }
     }
 }
@@ -44,14 +58,90 @@ impl From<serde_json::Error> for PreviewFailure {
         WorkbenchError::from(error).into()
     }
 }
+/// What a validator checks of one proposed file.
+struct Checked {
+    /// The current text, `None` for a new file.
+    base: Option<String>,
+    /// The text acceptance would write.
+    proposed: String,
+    /// The digest of `proposed`'s bytes, which keys the kept answer.
+    digest: String,
+}
+
+/// One validated file of a preview: its validator, its path and what the validator checks, or
+/// the refusal of a file it cannot check.
+type Validated<'a> = (&'a ActiveProgram, &'a str, Result<Checked, Refusal>);
+
+/// Queues `relative` for its validator when an active extension validates its name. `proposed`
+/// is the bytes acceptance would write, `digest` their digest and `base` the current text
+/// (`None` for a new file). Deny by default: a validator cannot check text that is not UTF-8.
+fn claim<'a>(
+    validated: &mut Vec<Validated<'a>>,
+    claims: Option<&'a Claims>,
+    relative: &'a str,
+    base: Option<String>,
+    proposed: Vec<u8>,
+    digest: &str,
+) {
+    let Some(validator) = claims.and_then(|claims| claims.validator(relative)) else {
+        return;
+    };
+    let checked = String::from_utf8(proposed)
+        .map(|proposed| Checked {
+            base,
+            proposed,
+            digest: digest.to_owned(),
+        })
+        .map_err(|_| {
+            Refusal::unchecked(format!(
+                "{} cannot check {relative}: it is not valid UTF-8.",
+                validator.name
+            ))
+        });
+    validated.push((validator, relative, checked));
+}
+
 /// `previous` is the proposal's latest source operation, read by the caller.
+///
+/// After the affected files are checked, each `Modified` or `Added` file whose name an active
+/// extension validates is checked by its validator with the text acceptance would write
+/// ([`CoreState::validate_proposed`]); any refusal is a [`FailureCause::Validator`] failure that
+/// carries every file's refusal, so there is no acceptance digest and neither a person nor
+/// auto-accept can apply it.
 pub(super) fn prepare_checked(
+    core: &CoreState,
     previous: Option<SourceOperation>,
-    objects: &ObjectStore,
     proposal: &Proposal,
     root_path: &str,
 ) -> Result<PreparedPreview, PreviewFailure> {
+    prepare(core, previous, proposal, root_path, true)
+}
+
+/// [`prepare_checked`] without the validators, for answers that cannot depend on them: whether
+/// the current files allow the application, or how they conflict with it.
+pub(super) fn prepare_source(
+    core: &CoreState,
+    previous: Option<SourceOperation>,
+    proposal: &Proposal,
+    root_path: &str,
+) -> Result<PreparedPreview, PreviewFailure> {
+    prepare(core, previous, proposal, root_path, false)
+}
+
+/// [`prepare_checked`], running the validators only when `validate` is set.
+fn prepare(
+    core: &CoreState,
+    previous: Option<SourceOperation>,
+    proposal: &Proposal,
+    root_path: &str,
+    validate: bool,
+) -> Result<PreparedPreview, PreviewFailure> {
+    let objects = core.objects();
     let directory = objects.directory();
+    let claims = validate.then(|| core.plugin_claims()).transpose()?;
+    let claims = claims.as_deref();
+    // Each validated file in entry order.
+    let mut validated: Vec<Validated<'_>> = Vec::new();
     let remaining = previous
         .as_ref()
         .filter(|op| op.status == SourceOperationStatus::Applied)
@@ -69,7 +159,17 @@ pub(super) fn prepare_checked(
             EntryKind::Added => {
                 // The bytes to install are retained; the target's absence is checked with every
                 // other target by `target_inventory` below.
-                persistence::object(directory, replacement.after()?)?;
+                // Retained objects are verified against their digest when read.
+                let added_digest = replacement.after()?;
+                let added = persistence::object(directory, added_digest)?;
+                claim(
+                    &mut validated,
+                    claims,
+                    &replacement.relative_path,
+                    None,
+                    added,
+                    added_digest,
+                );
                 application.entries.push(replacement.clone());
                 continue;
             }
@@ -106,7 +206,13 @@ pub(super) fn prepare_checked(
                     "{}: {}",
                     replacement.relative_path, error.message
                 )),
-                reconciliation_eligible: error.eligible,
+                cause: if error.eligible {
+                    FailureCause::ReconcilableOverlap
+                } else {
+                    FailureCause::Source
+                },
+                refusals: Vec::new(),
+                model_changes: Vec::new(),
             })?;
         if digest != before_digest {
             changed_paths.push(replacement.relative_path.clone());
@@ -120,6 +226,14 @@ pub(super) fn prepare_checked(
             identity: current.identity,
             size: current_source.len(),
         });
+        claim(
+            &mut validated,
+            claims,
+            &replacement.relative_path,
+            Some(current_source),
+            after.into_bytes(),
+            &after_digest,
+        );
         application.entries.push(Entry::modified(
             replacement.relative_path.clone(),
             digest,
@@ -131,6 +245,35 @@ pub(super) fn prepare_checked(
             "An affected file changed while preparing the review. Refresh the suggestion.".into(),
         )
         .into());
+    }
+    // Every validated file is checked, so automatic fixes see all problems at once (§4a).
+    let mut refusals = Vec::new();
+    let mut model_changes = Vec::new();
+    for (validator, relative_path, checked) in validated {
+        match checked {
+            Ok(checked) => {
+                let Validation { verdict, changes } = core.validate_proposed(
+                    validator,
+                    relative_path,
+                    checked.base.as_deref(),
+                    &checked.proposed,
+                    &checked.digest,
+                );
+                model_changes.extend(changes);
+                if let Verdict::Refused(refusal) = verdict {
+                    refusals.push(refusal);
+                }
+            }
+            Err(refusal) => refusals.push(refusal),
+        }
+    }
+    if let Some(first) = refusals.first() {
+        return Err(PreviewFailure {
+            error: WorkbenchError::Conflict(first.message.clone()),
+            cause: FailureCause::Validator,
+            refusals,
+            model_changes,
+        });
     }
     let digest = acceptance_digest(
         &proposal.summary.group_digest,
@@ -145,6 +288,7 @@ pub(super) fn prepare_checked(
         accepted_block_count: previous.as_ref().map_or(0, |op| op.accepted_block_count),
         remaining: Vec::new(),
         automatic_run_id: None,
+        model_changes,
     })
 }
 
@@ -398,15 +542,16 @@ pub(super) fn target_inventory(
 }
 
 /// Previews a retained proposal against current source. `previous` and `records` were read for
-/// this proposal before the call.
+/// this proposal before the call; only a validator's refusal reads more, through the read pool:
+/// whether the agent used up its automatic fixes.
 pub(super) fn detail(
+    core: &CoreState,
     previous: Option<SourceOperation>,
     records: persistence::DetailRecords,
-    objects: &ObjectStore,
     proposal: Proposal,
     root_path: &str,
 ) -> Result<ProposalDetail, WorkbenchError> {
-    let directory = objects.directory();
+    let directory = core.objects().directory();
     if !matches!(
         proposal.summary.status,
         ProposalStatus::Pending | ProposalStatus::Conflicted
@@ -414,14 +559,27 @@ pub(super) fn detail(
     {
         return persistence::detail(directory, proposal, records);
     }
-    match prepare(previous.clone(), objects, &proposal, root_path) {
+    match prepare_checked(core, previous.clone(), &proposal, root_path) {
         Ok(preview) => {
             let mut detail = persistence::detail(directory, preview.proposal, records)?;
             detail.acceptance_digest = Some(preview.digest);
             detail.changed_paths = preview.changed_paths;
+            detail.model_changes = preview.model_changes;
             Ok(detail)
         }
-        Err(error) => {
+        Err(failure) => {
+            // The agent used every automatic fix and the validators still refuse (SPEC-031 D44).
+            let exhausted = match (failure.cause, proposal.summary.origin.run_id()) {
+                (FailureCause::Validator, Some(run_id)) => {
+                    crate::agent::exhausted_fix_attempts(&*core.reads()?, run_id)?
+                }
+                _ => None,
+            };
+            let reason = match (failure.cause, failure.error) {
+                // A validator's message is written for people as it stands (SPEC-031 §4).
+                (FailureCause::Validator, WorkbenchError::Conflict(message)) => message,
+                (_, error) => error.to_string(),
+            };
             let mut pending = proposal;
             if let Some(previous) = previous
                 && previous.status == SourceOperationStatus::Applied
@@ -430,7 +588,9 @@ pub(super) fn detail(
                 pending.entries = remaining;
             }
             let mut detail = persistence::detail(directory, pending, records)?;
-            detail.acceptance_diagnostic = Some(format!("Cannot apply this suggestion: {error}"));
+            detail.acceptance_diagnostic = Some(format!("Cannot apply this suggestion: {reason}"));
+            detail.exhausted_fix_attempts = exhausted;
+            detail.model_changes = failure.model_changes;
             Ok(detail)
         }
     }

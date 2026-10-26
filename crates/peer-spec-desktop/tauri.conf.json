@@ -19,7 +19,7 @@
       },
       "csp": {
         "default-src": "'self'",
-        "frame-src": "http://peerspec-renderer.localhost peerspec-renderer://localhost http://peerspec-design.localhost peerspec-design://localhost",
+        "frame-src": "http://peerspec-renderer.localhost peerspec-renderer://localhost http://peerspec-design.localhost peerspec-design://localhost http://peerspec-plugin.localhost peerspec-plugin://localhost",
         "script-src": "'self'",
         "style-src": "'self' 'sha256-YEercZJImS+vUX2bz7vkQ0aA4rtBIPLuCEWz+yraQ/g='",
         "img-src": "'self' blob: http://peerspec-asset.localhost peerspec-asset://localhost",
@@ -31,7 +31,7 @@
       },
       "devCsp": {
         "default-src": "'self'",
-        "frame-src": "http://peerspec-renderer.localhost peerspec-renderer://localhost http://peerspec-design.localhost peerspec-design://localhost",
+        "frame-src": "http://peerspec-renderer.localhost peerspec-renderer://localhost http://peerspec-design.localhost peerspec-design://localhost http://peerspec-plugin.localhost peerspec-plugin://localhost",
         "script-src": "'self' 'unsafe-inline' http://127.0.0.1:5173",
         "style-src": "'self' 'unsafe-inline' http://127.0.0.1:5173",
         "img-src": "'self' blob: http://peerspec-asset.localhost peerspec-asset://localhost http://127.0.0.1:5173",

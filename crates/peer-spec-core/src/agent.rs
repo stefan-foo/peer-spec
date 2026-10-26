@@ -12,7 +12,9 @@ mod choice;
 mod compaction;
 mod composer;
 mod continuity;
+mod corrections;
 pub(crate) mod cost;
+mod extensions;
 mod follow_ups;
 pub mod instructions;
 mod launch_discovery;
@@ -59,6 +61,7 @@ pub use compaction::{CompactCommand, CompactUnavailableReason, CompactionOutcome
 pub use composer::{
     ComposerSelection, ComposerState, DesignComposerRequest, EditingAction, SendUnavailableReason,
 };
+pub(crate) use corrections::{exhausted_fix_attempts, upgrade_to_41};
 pub use cost::{ContextCost, CostTotal, ProviderCost};
 pub use follow_ups::{
     FollowUp, FollowUpAsked, FollowUpDelivery, FollowUpHoldReason, FollowUpList, FollowUpMode,
@@ -459,6 +462,8 @@ struct CapturedRequest<'a> {
 struct TurnPreparation {
     context: Result<capture::AdmissionContext, WorkbenchError>,
     choice: Result<choice::PreparedChoice, WorkbenchError>,
+    /// Set for an automatic fix (`corrections`), applied to the frozen input at admission.
+    correction: Option<corrections::Correction>,
 }
 impl TurnPreparation {
     fn prepare(
@@ -471,7 +476,11 @@ impl TurnPreparation {
             .ok()
             .map(|context| context.working_directory().to_owned());
         let choice = choice::PreparedChoice::prepare(core, explicit, working_directory.as_deref());
-        Self { context, choice }
+        Self {
+            context,
+            choice,
+            correction: None,
+        }
     }
 }
 
@@ -1307,7 +1316,14 @@ impl Workbench {
                 }
                 input
             }
-            (None, Some(TurnPreparation { context, choice })) => {
+            (
+                None,
+                Some(TurnPreparation {
+                    context,
+                    choice,
+                    correction,
+                }),
+            ) => {
                 let saved = crate::conversations::preferences::for_conversation(
                     transaction,
                     conversation_id,
@@ -1324,7 +1340,7 @@ impl Workbench {
                         &configuration.model,
                     )?;
                 }
-                capture::freeze_prepared(
+                let mut frozen = capture::freeze_prepared(
                     state,
                     conversation_id,
                     expected_message_version,
@@ -1333,7 +1349,9 @@ impl Workbench {
                     action_request,
                     context,
                     !side_ask,
-                )?
+                )?;
+                frozen.correct(correction);
+                frozen
             }
             (None, None) => {
                 return Err(WorkbenchError::RecoveryRequired(
@@ -1416,6 +1434,7 @@ impl Workbench {
             workspace_notes: Vec::new(),
             trailer_issue: None,
             context_refused: false,
+            correction: frozen.correction(),
             status: AgentRunStatus::Preparing,
             requested_model: configuration.model.clone(),
             requested_reasoning_effort: configuration.reasoning_effort.clone(),
@@ -2154,6 +2173,8 @@ fn prepare_run(
             &checkpoint,
         )?;
         let mut capture = capture;
+        // The turn's provider session gets the extensions active now (SPEC-031 §5).
+        capture.extensions = extensions::AgentExtensions::read(&state)?;
         // A project discussion's folder starts every turn from its Pending creation (D2).
         capture.new_specification = pending_creation
             .map(|pending| {

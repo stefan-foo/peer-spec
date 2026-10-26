@@ -483,12 +483,16 @@ impl Workbench {
         };
         let directory = data.join(DIRECTORY).join(uuid::Uuid::new_v4().to_string());
         let (capture, scratch) = capture::session_folders(&directory)?;
+        // The session resumes with the extensions its next turn would get, so a changed set is
+        // refused like that turn (SPEC-031 §5).
+        let extensions = super::extensions::AgentExtensions::read(&self.core)?;
         let place = SessionPlace {
             repository: &repository,
             capture: &capture,
             scratch: &scratch,
             workspace: workspace.as_deref(),
             new_specification: new_specification.as_deref(),
+            extensions: &extensions,
         };
         let outcome = match provider {
             ProviderKind::Codex => {

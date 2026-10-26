@@ -102,6 +102,7 @@ impl ProposalFixture {
             workspace_notes: Vec::new(),
             trailer_issue: None,
             context_refused: false,
+            correction: None,
             status: AgentRunStatus::Completed,
             requested_model: crate::agent::ModelRef::codex("fixture"),
             requested_reasoning_effort: "high".into(),

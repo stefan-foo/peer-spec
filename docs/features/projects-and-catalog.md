@@ -64,6 +64,8 @@ Projects → … → Sort projects → Manual order enables drag-and-drop orderi
 
 The project tree shows currently available specifications. Missing roots and specs reconcile quietly after filesystem changes; retained records are available from Projects → … → Specification Archive. Returning folders reuse history only when their filesystem identity verifies. Recreated folders appear separately, preserving the old history in the archive. The archive retains existing discussions and captured history, not uncaptured source files; bulk archive deletion is not yet implemented.
 
+**Visible specifications…** lists one choice per project-relative path, using the current source's name when archived records share that path. Retained and saved paths without current source say **Source unavailable in this checkout**. Choosing them preserves visibility for when their files return, such as after switching to the branch that contains them; it does not restore source files or put unavailable specifications in the navigator. Focused regression: from `desktop/`, `npx vitest run src/features/projects/VisibleSpecificationsDialog.test.ts`.
+
 The core file-event source checks configured watch roots every second and re-arms a returning root even when no catalog update or watched ancestor announces it. A failed watch registration is reported once per outage and retried. Focused core check: `./scripts/test-core.sh -p peer-spec-core watch::` (on Windows, use the MSVC and reviewed SQLite core-test wrapper).
 
 ## Sort projects and specifications
@@ -83,3 +85,9 @@ The navigator is quiet. A project header is its name, a **⋯** menu on hover, f
 Specification names follow folder renames until you choose **Rename…** from the specification row’s menu. A saved name stays fixed across disk renames and restart; a title supplied during creation is also manual. A store from before the schema 11 baseline is refused unmodified and can be archived with **Start fresh**; see [Settings and storage](settings-and-storage.md#data-directory).
 
 Choosing a specification (in the navigator, on a project page or in the switcher) opens the document last read in it; one not read before opens at `design.md`, else `requirements.md`, else its first Markdown document, so a configuration file that sorts first is not shown (end-to-end: `node scripts/e2e/run.mjs open-specifications`). The desktop navigator keeps the current specification selected while any of its documents is open, with a persistent accent edge on its row. Focused selection and title-bar switcher checks: in `desktop/`, run `npm test -- src/features/projects/CatalogTree.test.ts src/app/SpecificationSwitcher.test.ts`. The switcher opens below its specification button and follows the button when the window resizes.
+
+On a project page, clicking a specification's name or any other cell opens that row's
+specification. The name button also supports keyboard activation. Clicks on the composer,
+headings or page background stay outside these row controls, including on macOS WebKit.
+Focused regression: from `desktop/`, `npx vitest run src/features/home/SpecificationList.test.ts`;
+real-window coverage: `node scripts/e2e/run.mjs open-specifications` (Windows).

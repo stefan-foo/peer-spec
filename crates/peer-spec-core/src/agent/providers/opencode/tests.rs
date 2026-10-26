@@ -231,7 +231,7 @@ fn real_opencode_metadata() {
     let executable = resolve(&program).expect("OpenCode native program is installed");
     let cancellation = Cancellation::new();
     let mut client = start(&executable, &directory, &cancellation).unwrap();
-    let session = client.new_session(&directory, &cancellation).unwrap();
+    let session = client.new_session(&directory, &[], &cancellation).unwrap();
     let models = client
         .models(&session, preferred_efforts, &cancellation)
         .unwrap();
@@ -595,4 +595,75 @@ fn real_opencode_full_access_and_steer() {
         app.wait_for_agents_to_stop(Duration::from_secs(10))
             .unwrap()
     );
+}
+
+/// The arguments and environment of OpenCode's ACP launch with the extensions' `servers`.
+fn acp_launch(
+    scratch: &Path,
+    servers: &[crate::agent::extensions::McpServer],
+) -> (
+    Vec<String>,
+    std::collections::BTreeMap<String, Option<String>>,
+) {
+    let command = super::invocation::command(Path::new("opencode"), scratch, servers).unwrap();
+    let arguments = command
+        .get_args()
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
+    let environment = command
+        .get_envs()
+        .map(|(name, value)| {
+            (
+                name.to_string_lossy().into_owned(),
+                value.map(|value| value.to_string_lossy().into_owned()),
+            )
+        })
+        .collect();
+    (arguments, environment)
+}
+
+/// SPEC-031 no-extension invariant (OpenCode over ACP): without an extension the launch's
+/// arguments and permissions are exactly the ones before extensions existed; an extension with
+/// agent tools only allows its server's tools (`peerspec-<id>_*`) and changes nothing else.
+#[test]
+fn opencode_acp_launch_allows_only_the_extension_tools_it_is_given() {
+    let scratch = std::env::temp_dir().join(format!("peer-oc-launch-{}", uuid::Uuid::new_v4()));
+    let (arguments, environment) = acp_launch(&scratch, &[]);
+    assert_eq!(
+        arguments,
+        ["acp", "--pure", "--hostname", "127.0.0.1", "--port", "0"]
+    );
+    let permissions = r#"{"*":"deny","bash":"ask","codesearch":"ask","edit":"ask","external_directory":"ask","glob":"ask","grep":"ask","read":"ask","webfetch":"ask","websearch":"ask"}"#;
+    assert_eq!(
+        environment["OPENCODE_PERMISSION"].as_deref(),
+        Some(permissions)
+    );
+    let content: serde_json::Value =
+        serde_json::from_str(environment["OPENCODE_CONFIG_CONTENT"].as_deref().unwrap()).unwrap();
+    assert!(content.get("mcp").is_none(), "{content}");
+    assert_eq!(
+        content["permission"],
+        serde_json::from_str::<serde_json::Value>(permissions).unwrap()
+    );
+    let server = crate::agent::extensions::McpServer {
+        name: "peerspec-flow".into(),
+        command: "/extensions/flow/event-demo".into(),
+        args: vec!["mcp".into(), "--root".into(), "/copy".into()],
+    };
+    let (with_arguments, with_environment) = acp_launch(&scratch, &[server]);
+    assert_eq!(with_arguments, arguments);
+    let mut allowed: serde_json::Value = serde_json::from_str(permissions).unwrap();
+    allowed["peerspec-flow_*"] = json!("allow");
+    let with_permissions: serde_json::Value =
+        serde_json::from_str(with_environment["OPENCODE_PERMISSION"].as_deref().unwrap()).unwrap();
+    assert_eq!(with_permissions, allowed);
+    let with_content: serde_json::Value = serde_json::from_str(
+        with_environment["OPENCODE_CONFIG_CONTENT"]
+            .as_deref()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(with_content["permission"], allowed);
+    assert_eq!(with_content["agent"]["peer-spec"]["permission"], allowed);
+    std::fs::remove_dir_all(scratch).unwrap();
 }
