@@ -116,6 +116,7 @@ fn types() -> Types {
         .register::<FrameMessage>()
         .register::<peer_spec_core::DesignViewRequest>()
         .register::<peer_spec_core::DesignView>()
+        .register::<peer_spec_core::DesignReviewViews>()
         .register::<peer_spec_core::design_protocol::DesignMessage>()
         .register::<peer_spec_core::DesignViewAccounting>()
         .register::<crate::design_capture::DesignPictureClip>()

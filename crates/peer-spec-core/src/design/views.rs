@@ -15,6 +15,10 @@
 //!   still have the view's revision. The frame URL places the root below eight virtual folders
 //!   ([`ROOT_PADDING_NAME`]), so a relative reference that climbs above the root still names this
 //!   view and is listed as outside the project (or "not shared" on a guest) instead of being lost.
+//! - **Sources.** A view shows the file on disk, a local history version, or one side of a
+//!   proposal (REQ-186.3): a proposal view serves the proposal's recorded bytes of that side for
+//!   the files it contains and the files on disk for the rest. Every source follows the same
+//!   reach, trust and navigation rules.
 //! - **Trust (D24).** In a project not marked trusted the view runs no scripts: its policy has
 //!   `script-src 'none'`, the probe is not inserted and the probe path is refused. A trusted
 //!   project's designs run their scripts (the hostile-design proof, T1.4, D25). Trust is read
@@ -35,7 +39,7 @@
 //! writes nothing to the project or the store (REQ-173.7).
 //!
 //! Dependency direction: uses `files`, `spec_path`, `projects` (trust), `collaboration::replica`
-//! (guest scope), [`super::source_map`] (the served copy) and `design_protocol` (messages); the
+//! (guest scope), `review` (a proposal's entries and retained objects), `local_history`, [`super::source_map`] (the served copy) and `design_protocol` (messages); the
 //! host calls it for every byte the design protocol serves.
 
 use super::source_map::{ProbeScript, SourceMap};
@@ -74,7 +78,8 @@ const NAVIGATION_DESTINATIONS: &[&str] = &[
     "object",
     "fencedframe",
 ];
-const NOT_AVAILABLE_YET: &str = "Designs can only be shown from the file on disk or from local history in this version; this view is not available yet.";
+const NOT_AVAILABLE_YET: &str =
+    "Agent copies and variations cannot be shown in this version; this view is not available yet.";
 
 /// The policy a design protocol response carries (design §4, REQ-173.2), naming `design_origin`,
 /// the engine's design protocol origin, because `'self'` differs between engines for opaque
@@ -95,9 +100,9 @@ pub fn design_content_security_policy(design_origin: &str, scripts: bool) -> Str
     )
 }
 
-/// Which bytes a view renders (design §4). [`DesignViewSource::Live`] and
-/// [`DesignViewSource::HistoryVersion`] are served so far; the others are refused as not available
-/// yet until their tasks wire them (SPEC-024 T5.1, T5.3, T5.7).
+/// Which bytes a view renders (design §4). [`DesignViewSource::AgentCopy`] and a variation
+/// ([`DesignViewSource::ProposalAfter`] with a `variant`) are refused as not available yet until
+/// their tasks wire them (SPEC-024 T5.3, T5.7).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -106,10 +111,13 @@ pub enum DesignViewSource {
     Live {
         expected_revision: String,
     },
+    /// The proposal's recorded bytes before it, for the files it contains; live files for the
+    /// rest, the design itself included when the proposal does not change it (REQ-186.3).
     ProposalBefore {
         proposal_id: String,
     },
-    /// `variant` (1–3) serves a variation result with only that alternative.
+    /// The proposal's recorded bytes after it, for the files it contains; live files for the
+    /// rest. `variant` (1–3) serves a variation result with only that alternative.
     ProposalAfter {
         proposal_id: String,
         #[serde(deserialize_with = "crate::wire::required_option")]
@@ -329,9 +337,13 @@ struct RegisteredView {
     specification_folder: Option<SpecPath>,
     design: SpecPath,
     revision: String,
-    /// The text of a [`DesignViewSource::HistoryVersion`] view's design, read once at registration
-    /// so the version stays whole if local history drops it meanwhile; `None` for a live view.
-    history_text: Option<Arc<str>>,
+    /// The design's text when it comes from retained bytes (a local history version or one side
+    /// of a proposal that contains the design), read once at registration so the version stays
+    /// whole if local history drops it meanwhile; `None` when the design is read from disk.
+    recorded_text: Option<Arc<str>>,
+    /// The files a proposal view serves from the proposal's side instead of disk; empty for
+    /// every other view.
+    recorded_files: Arc<[RecordedFile]>,
     /// The start tags of `revision`, which frame messages name places by (REQ-189.2).
     places: ViewPlaces,
     scripts: bool,
@@ -376,6 +388,39 @@ impl ViewPlaces {
             .binary_search_by_key(&offset, |place| place.offset)
             .ok()
             .map(|index| &self.0[index])
+    }
+}
+
+/// One file of a proposal view's side (REQ-186.3): its path relative to the view's root and the
+/// retained object holding its bytes on that side, `None` where the file does not exist on that
+/// side (an added file before the proposal, a deleted one after it).
+#[derive(Debug)]
+struct RecordedFile {
+    path: SpecPath,
+    digest: Option<String>,
+}
+
+/// Which side of a proposal a proposal view shows.
+#[derive(Clone, Copy, Debug)]
+enum ProposalSide {
+    Before,
+    After,
+}
+
+impl ProposalSide {
+    /// The entry's object on this side; `None` where the file does not exist on it.
+    fn digest(self, entry: crate::review::Entry) -> Option<String> {
+        match self {
+            Self::Before => entry.before_digest,
+            Self::After => entry.after_digest,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Before => "before",
+            Self::After => "after",
+        }
     }
 }
 
@@ -497,8 +542,9 @@ struct ViewTarget {
     outside: BlockedReason,
     design: SpecPath,
     revision: String,
-    /// The design's text for a history view, which no file on disk has any more.
-    history_text: Option<Arc<str>>,
+    /// The design's text from retained bytes, which no file on disk may have.
+    recorded_text: Option<Arc<str>>,
+    recorded_files: Arc<[RecordedFile]>,
     scripts: bool,
 }
 
@@ -578,7 +624,8 @@ impl DesignViews {
             outside: view.outside.clone(),
             design: view.design.clone(),
             revision: view.revision.clone(),
-            history_text: view.history_text.clone(),
+            recorded_text: view.recorded_text.clone(),
+            recorded_files: Arc::clone(&view.recorded_files),
             scripts: view.scripts,
         })
         .map_err(|_| {
@@ -792,7 +839,7 @@ fn read_design_text(
 }
 
 /// A design's text and revision from its bytes, which must be UTF-8 text without null bytes.
-fn design_text(bytes: Vec<u8>) -> Result<(String, String), WorkbenchError> {
+pub(super) fn design_text(bytes: Vec<u8>) -> Result<(String, String), WorkbenchError> {
     if bytes.contains(&0) {
         return Err(WorkbenchError::InvalidEncoding(
             "Binary null bytes cannot be shown as a design.".into(),
@@ -850,13 +897,19 @@ impl Workbench {
     /// Registers a view of a design for the frames of `window` (design §4). `design_origin` is the
     /// engine's design protocol origin, which the returned URL starts with.
     ///
-    /// [`DesignViewSource::Live`] and [`DesignViewSource::HistoryVersion`] are available: the
-    /// design must be a `.html`/`.htm` file of the specification's inventory. A live view needs
-    /// the saved bytes to still have `expected_revision` ([`WorkbenchError::Conflict`]
-    /// otherwise); a history view shows one side of a kept entry of this design and is refused
-    /// as `NoLongerInHistory` or `VersionMissing` when the entry or its bytes are gone, and its
-    /// other files are the live ones. Scripts run unless the project is not trusted (D24). Reads
-    /// the design once and writes nothing.
+    /// The design must be a `.html`/`.htm` path of the specification. A live view needs the file
+    /// in the specification's inventory with the saved bytes still at `expected_revision`
+    /// ([`WorkbenchError::Conflict`] otherwise). A history view shows one side of a kept entry of
+    /// this design (the file must still be in the inventory) and is refused as
+    /// `NoLongerInHistory` or `VersionMissing` when the entry or its bytes are gone; its other
+    /// files are the live ones. A proposal view (REQ-186.3) shows one side of a retained proposal
+    /// of this specification, in any status: files the proposal contains are served from its
+    /// recorded bytes of that side, the rest from disk; a design the proposal does not contain is
+    /// read from disk like a live view at its current revision, and a design that does not exist
+    /// on the side shown (an added design before, a deleted one after) is refused as
+    /// [`WorkbenchError::NotFound`]. Agent copies and variations are refused as
+    /// [`WorkbenchError::Unavailable`]. Scripts run unless the project is not trusted (D24), for
+    /// every source alike. Reads the design once and writes nothing.
     pub fn register_design_view(
         &self,
         window: &str,
@@ -864,27 +917,84 @@ impl Workbench {
         request: DesignViewRequest,
         cancellation: &Cancellation,
     ) -> Result<DesignView, WorkbenchError> {
-        if !matches!(
-            request.source,
-            DesignViewSource::Live { .. } | DesignViewSource::HistoryVersion { .. }
-        ) {
-            return Err(WorkbenchError::Unavailable(NOT_AVAILABLE_YET.into()));
-        }
         let in_specification = SpecPath::parse(&request.relative_path)?;
         if !matches!(files::kind(in_specification.as_str()), DocumentKind::Design) {
             return Err(WorkbenchError::InvalidInput(
                 "Only an HTML file can be shown as a design.".into(),
             ));
         }
+        let proposal = match &request.source {
+            DesignViewSource::AgentCopy { .. }
+            | DesignViewSource::ProposalAfter {
+                variant: Some(_), ..
+            } => return Err(WorkbenchError::Unavailable(NOT_AVAILABLE_YET.into())),
+            DesignViewSource::ProposalBefore { proposal_id } => {
+                Some((proposal_id, ProposalSide::Before))
+            }
+            DesignViewSource::ProposalAfter { proposal_id, .. } => {
+                Some((proposal_id, ProposalSide::After))
+            }
+            DesignViewSource::Live { .. } | DesignViewSource::HistoryVersion { .. } => None,
+        };
         let placement = self.design_placement(&request.specification_id)?;
         let specification_root = self.core.specification_root(&request.specification_id)?;
-        if files::inventory_entry(&specification_root, &in_specification, cancellation)?.is_none() {
-            return Err(WorkbenchError::Unavailable(
-                "The design is outside this specification inventory.".into(),
-            ));
-        }
-        let (text, revision, history_text) = match &request.source {
-            DesignViewSource::HistoryVersion { entry_id, side } => {
+        let in_root = |path: &SpecPath| match &placement.specification_folder {
+            Some(folder) => folder.join_path(path),
+            None => path.clone(),
+        };
+        let read_from_disk = || {
+            if files::inventory_entry(&specification_root, &in_specification, cancellation)?
+                .is_none()
+            {
+                return Err(WorkbenchError::Unavailable(
+                    "The design is outside this specification inventory.".into(),
+                ));
+            }
+            read_design_text(&specification_root, &in_specification, cancellation)
+        };
+        let mut recorded_files = Vec::new();
+        let (text, revision, recorded_text) = match (&request.source, proposal) {
+            (_, Some((proposal_id, side))) => {
+                let (specification_id, entries) = self.proposal_entries(proposal_id)?;
+                if specification_id != request.specification_id {
+                    return Err(WorkbenchError::InvalidInput(
+                        "The proposal belongs to another specification.".into(),
+                    ));
+                }
+                let case = files::name_case(&specification_root)?;
+                let mut design_digest = None;
+                for entry in entries {
+                    let path = SpecPath::parse(&entry.relative_path)?;
+                    let digest = side.digest(entry);
+                    if path.same_entry(&in_specification, case) {
+                        design_digest = Some(digest.clone());
+                    }
+                    recorded_files.push(RecordedFile {
+                        path: in_root(&path),
+                        digest,
+                    });
+                }
+                match design_digest {
+                    Some(Some(digest)) => {
+                        let bytes = crate::review::read_object(self.core.directory(), &digest)?;
+                        let (text, revision) = design_text(bytes)?;
+                        let recorded = Arc::<str>::from(text.as_str());
+                        (text, revision, Some(recorded))
+                    }
+                    Some(None) => {
+                        return Err(WorkbenchError::NotFound(format!(
+                            "The design does not exist {} this proposal.",
+                            side.name()
+                        )));
+                    }
+                    None => {
+                        let (text, revision) = read_from_disk()?;
+                        (text, revision, None)
+                    }
+                }
+            }
+            (DesignViewSource::HistoryVersion { entry_id, side }, None) => {
+                read_from_disk()?;
                 let (_, bytes) = self.history_version(
                     &request.specification_id,
                     in_specification.as_str(),
@@ -892,12 +1002,11 @@ impl Workbench {
                     *side,
                 )?;
                 let (text, revision) = design_text(bytes)?;
-                let history_text = Arc::<str>::from(text.as_str());
-                (text, revision, Some(history_text))
+                let recorded = Arc::<str>::from(text.as_str());
+                (text, revision, Some(recorded))
             }
-            DesignViewSource::Live { expected_revision } => {
-                let (text, revision) =
-                    read_design_text(&specification_root, &in_specification, cancellation)?;
+            (DesignViewSource::Live { expected_revision }, None) => {
+                let (text, revision) = read_from_disk()?;
                 if &revision != expected_revision {
                     return Err(WorkbenchError::Conflict(
                         "The design changed after it was read. Reload it.".into(),
@@ -905,16 +1014,13 @@ impl Workbench {
                 }
                 (text, revision, None)
             }
-            _ => return Err(WorkbenchError::Unavailable(NOT_AVAILABLE_YET.into())),
+            (_, None) => return Err(WorkbenchError::Unavailable(NOT_AVAILABLE_YET.into())),
         };
         let source_map = SourceMap::parse(&text)
             .map_err(|error| WorkbenchError::InvalidInput(error.to_string()))?;
         let declared_viewport_width = source_map.declared_viewport_width();
         let places = ViewPlaces::of(&source_map);
-        let design = match &placement.specification_folder {
-            Some(folder) => folder.join_path(&in_specification),
-            None => in_specification,
-        };
+        let design = in_root(&in_specification);
         let view_id = new_view_id()?;
         let url = format!("{design_origin}{}", view_path(&view_id, &design));
         self.core.design_views().insert(
@@ -927,7 +1033,8 @@ impl Workbench {
                 specification_folder: placement.specification_folder,
                 design,
                 revision: revision.clone(),
-                history_text,
+                recorded_text,
+                recorded_files: recorded_files.into(),
                 places,
                 scripts: placement.scripts,
                 blocked: Vec::new(),
@@ -1180,7 +1287,7 @@ impl Workbench {
         let case = files::name_case(&root).map_err(unavailable)?;
         let served = |body| DesignServed { scripts, body };
         if path.same_entry(&view.design, case) {
-            let read = match &view.history_text {
+            let read = match &view.recorded_text {
                 Some(text) => Ok((text.to_string(), view.revision.clone())),
                 None => read_design_text(&root, &path, cancellation),
             };
@@ -1227,16 +1334,32 @@ impl Workbench {
             });
             return Ok(served(DesignBody::NoContent));
         }
-        match files::read_verified_file_with_cancellation(
-            &root,
-            &path,
-            files::ASSET_LIMIT,
-            cancellation,
-        ) {
-            Ok(verified) => {
+        // A file a proposal view's proposal contains comes from its recorded side (REQ-186.3).
+        let recorded = view
+            .recorded_files
+            .iter()
+            .find(|recorded| path.same_entry(&recorded.path, case));
+        let read = match recorded {
+            Some(RecordedFile {
+                digest: Some(digest),
+                ..
+            }) => crate::review::read_object(self.core.directory(), digest),
+            Some(RecordedFile { digest: None, .. }) => Err(WorkbenchError::NotFound(
+                "The file does not exist on this side of the proposal.".into(),
+            )),
+            None => files::read_verified_file_with_cancellation(
+                &root,
+                &path,
+                files::ASSET_LIMIT,
+                cancellation,
+            )
+            .map(|verified| verified.bytes),
+        };
+        match read {
+            Ok(bytes) => {
                 views.update(view_id, |registered| registered.record_loaded(&path));
                 Ok(served(DesignBody::File {
-                    bytes: verified.bytes,
+                    bytes,
                     media_type: media_type(&path),
                 }))
             }

@@ -91,6 +91,7 @@
     "allow-local-history-size",
     "allow-apply-design-edit",
     "allow-design-custom-properties",
+    "allow-design-review-views",
     "allow-undo-own-change",
     "allow-redo-own-change",
     "allow-storage-usage",
