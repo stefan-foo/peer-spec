@@ -33,6 +33,7 @@ import { elementOf } from "../design/designSelection";
 import { personIsActingIn } from "../design/useDesignFrameMessages";
 import { CookingMarker, ResultBar } from "../design/ResultBar";
 import { SelectionDialog } from "../design/SelectionDialog";
+import type { StripAction } from "../design/ToolStrip";
 import { Tray } from "../design/Tray";
 import { TweaksPopover } from "../design/TweaksPopover";
 import { resultShownReason } from "../design/useDesignEditing";
@@ -827,6 +828,36 @@ function CanvasView({
     }
   };
 
+  // More ▸ Link to screen… (T5.8): a step from the selected element, as the round handle starts one.
+  const linkPlace = requestSelection.selection;
+  const linkElement = linkPlace === null ? null : elementOf(linkPlace.place);
+  const linkNode = linkPlace?.place.input.screen_node ?? null;
+  const linkUnavailable =
+    arrangeUnavailable ??
+    (linkElement === null
+      ? "Select an element to start the step from"
+      : linkNode === null || model?.screenNodes.has(linkNode) !== true
+        ? "Only from a screen of this canvas"
+        : null);
+  const linkToScreen: StripAction = {
+    disabled: !arrange.available || arrange.busy || linkUnavailable !== null,
+    unavailable: linkUnavailable,
+    onClick: () => {
+      const anchor = canvasSelection.anchor;
+      if (linkElement === null || linkNode === null || anchor === null) return;
+      const start = {
+        revision: linkElement.input.source_revision,
+        element: { offset: linkElement.offset, stand_in: linkElement.reason === "Own" ? null : linkElement.reason },
+      };
+      // The screens give up Select (a selected screen holds it too), so the step line can follow
+      // the pointer over them.
+      requestSelection.cancel();
+      canvasSelection.setTool(null);
+      arrange.clearSelection();
+      arrange.linkFrom(linkNode, start, { x: anchor.right, y: (anchor.top + anchor.bottom) / 2 });
+    },
+  };
+
   const scale = transform.scale;
   const failure = arrange.failure ?? history.failure;
   const tools = canComment ? { activeTool: elementTool, onToggleTool: canvasSelection.toggleTool } : null;
@@ -1116,6 +1147,7 @@ function CanvasView({
             pictures={canvasSelection.pictures}
             designSystem={null}
             componentRequest={null}
+            linkToScreen={linkToScreen}
           />
         )}
         {canvasSelection.trayShown && draftControls.draft !== null && (
