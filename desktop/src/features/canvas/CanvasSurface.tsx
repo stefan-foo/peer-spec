@@ -18,17 +18,28 @@ import type {
   SpecificationRow,
 } from "../../generated/bindings";
 import { postToDesignFrame } from "../../ipc/design";
+import { useDesignMode } from "../design/DesignMode";
+import { TweaksPopover } from "../design/TweaksPopover";
 import { useProjectTrust } from "../design/useProjectTrust";
 import { useReaderControls } from "../reader/ReaderControls";
 import { CanvasBar } from "./CanvasBar";
-import { boundsOf, liveScreens } from "./canvasGeometry";
-import { type CanvasModel, type CanvasSection, canvasModel, stepSelectors } from "./canvasModel";
+import { type Box, boundsOf, liveScreens } from "./canvasGeometry";
+import {
+  type CanvasModel,
+  type CanvasSection,
+  canvasModel,
+  liveCandidates,
+  stepSelectors,
+} from "./canvasModel";
 import { CanvasOverlay, type StepStarts } from "./CanvasOverlay";
 import { playStart } from "./canvasPlay";
+import { galleryFile } from "./componentsSection";
 import { PlayOverlay } from "./PlayOverlay";
 import { ScreenFrame } from "./ScreenFrame";
+import { TokensFrame } from "./TokensFrame";
 import { useCanvasDocument } from "./useCanvasDocument";
 import { useCanvasPictures } from "./useCanvasPictures";
+import { useCanvasTweaks } from "./useCanvasTweaks";
 import { useCanvasView } from "./useCanvasView";
 import { type LiveFrames, useScreenMessages } from "./useScreenMessages";
 
@@ -58,26 +69,35 @@ export function canvasProblemText(problem: CanvasProblem): string {
  * their start elements are. A canvas that does not parse shows its problem with Open as source,
  * and the first time a revision is found invalid the reader switches to Source (REQ-231.4).
  * Play (REQ-233) covers the canvas with one screen at a time; while it shows, no screen of the
- * canvas runs live. Nothing is written but the picture cache.
+ * canvas runs live. When the screens link the project's design system, its Components section
+ * follows the canvas's own nodes (REQ-235.2) and Tweaks edits its tokens (REQ-180.5), the only
+ * write; otherwise nothing is written but the picture cache.
  */
 export function CanvasSurface({
   specification,
   path,
   revision,
   onShowSource,
+  onOpenDocument,
 }: {
   specification: SpecificationRow;
   path: string;
   /** The canvas's saved revision; a new one reads the canvas again. */
   revision: string;
   onShowSource: () => void;
+  /** Opens a document, here the design system's gallery for Edit component. */
+  onOpenDocument: (specificationId: string, path: string) => void;
 }) {
   const specificationId = specification.id;
   const reading = useCanvasDocument(specificationId, path, revision);
   const canvas = reading.kind === "loaded" ? reading.canvas : null;
   const layout = canvas !== null && "Arranged" in canvas.content ? (canvas.content.Arranged ?? null) : null;
   const problem = canvas !== null && "Invalid" in canvas.content ? (canvas.content.Invalid ?? null) : null;
-  const model = useMemo(() => (layout === null ? null : canvasModel(layout)), [layout]);
+  const components = canvas?.components ?? null;
+  const model = useMemo(
+    () => (layout === null ? null : canvasModel(layout, specificationId, components)),
+    [layout, specificationId, components],
+  );
 
   // An invalid canvas opens in Source, once per revision: coming back to Read shows the problem.
   const invalidKey =
@@ -114,7 +134,15 @@ export function CanvasSurface({
       path={path}
       model={model}
       problems={layout?.problems ?? noProblems}
+      onOpenDocument={onOpenDocument}
     />
+  );
+}
+
+/** Whether canvas point `point` lies in `box`. */
+function inside(point: { x: number; y: number }, box: Box): boolean {
+  return (
+    point.x >= box.x && point.x <= box.x + box.width && point.y >= box.y && point.y <= box.y + box.height
   );
 }
 
@@ -128,11 +156,13 @@ function CanvasView({
   path,
   model,
   problems,
+  onOpenDocument,
 }: {
   specification: SpecificationRow;
   path: string;
   model: CanvasModel | null;
   problems: string[];
+  onOpenDocument: (specificationId: string, path: string) => void;
 }) {
   const specificationId = specification.id;
   const { known, trust } = useProjectTrust(specification.project_id);
@@ -171,17 +201,29 @@ function CanvasView({
     },
     [playUnavailable],
   );
-  // The context menu of a screen: Play from here.
-  const [screenMenu, setScreenMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  // The context menu of a screen (Play from here) or of a component's frame (Edit component).
+  const [screenMenu, setScreenMenu] = useState<{
+    id: string;
+    x: number;
+    y: number;
+    component: string | null;
+  } | null>(null);
   const screenMenuAnchor = useRef<HTMLSpanElement>(null);
 
+  const candidates = useMemo(() => (model === null ? noScreens : liveCandidates(model)), [model]);
   const live = useMemo(
     () =>
       model === null || room === null || settled === null || playing !== null
         ? new Set<string>()
-        : liveScreens(model.screens, settled, room),
-    [model, room, settled, playing],
+        : liveScreens(candidates, settled, room),
+    [model, candidates, room, settled, playing],
   );
+  const designSystem = model?.components?.designSystem ?? null;
+  // A change of the design system's files changes how every screen linking them looks: they run again.
+  const systemRevision =
+    designSystem === null
+      ? ""
+      : `${designSystem.tokens_revision ?? ""}:${designSystem.components_revision ?? ""}`;
 
   // The live screens' frames and views, which the messages and the pictures read.
   const frames = useRef<LiveFrames>(new Map());
@@ -190,9 +232,11 @@ function CanvasView({
     else frames.current.set(id, { frame, view: shown });
   }, []);
   const scripts = trust === "Trusted";
+  const tweaks = useCanvasTweaks({ designSystem, frames, scripts: trust === "Trusted" });
+  const tweaksAnchor = useRef<HTMLSpanElement>(null);
+  const { editComponent } = useDesignMode();
   const pictures = useCanvasPictures({
-    specificationId,
-    screens: model?.screens ?? noScreens,
+    screens: candidates,
     scripts,
     known,
     stage,
@@ -276,16 +320,26 @@ function CanvasView({
     const y = event.clientY - rect.top;
     const point = { x: (x - transform.x) / transform.scale, y: (y - transform.y) / transform.scale };
     // The topmost screen under the pointer: the last one drawn.
-    const hit = [...model.screens]
-      .reverse()
-      .find(
-        ({ box }) =>
-          point.x >= box.x &&
-          point.x <= box.x + box.width &&
-          point.y >= box.y &&
-          point.y <= box.y + box.height,
-      );
-    setScreenMenu(hit === undefined ? null : { id: hit.id, x, y });
+    const hit = [...model.screens].reverse().find(({ box }) => inside(point, box));
+    if (hit !== undefined) {
+      setScreenMenu({ id: hit.id, x, y, component: null });
+      return;
+    }
+    const frame = model.components?.screens.find(({ box }) => inside(point, box));
+    const component = frame === undefined ? undefined : model.components?.componentOf.get(frame.id);
+    setScreenMenu(frame === undefined || component === undefined ? null : { id: frame.id, x, y, component });
+  };
+  /** Edit component from its frame (REQ-235.3): the gallery opens in design mode with it selected. */
+  const editFromFrame = (tag: string) => {
+    const component = designSystem?.components.find((candidate) => candidate.tag === tag) ?? null;
+    if (designSystem === null || component === null || component.gallery_offset === null) return;
+    editComponent({
+      specificationId: designSystem.specification_id,
+      path: galleryFile,
+      offset: component.gallery_offset,
+      tag,
+    });
+    onOpenDocument(designSystem.specification_id, galleryFile);
   };
 
   const scale = transform.scale;
@@ -302,7 +356,14 @@ function CanvasView({
         onPlay={() => {
           play(firstScreen);
         }}
+        tweaks={designSystem === null ? null : tweaks}
+        tweaksAnchor={tweaksAnchor}
       />
+      {tweaks.failure !== null && (
+        <InlineNotice title="Couldn’t change the design system" onDismiss={tweaks.dismissFailure}>
+          {tweaks.failure}
+        </InlineNotice>
+      )}
       {known && trust === "Untrusted" && (
         <div className="design-note" role="status">
           <span>Scripts are off until you trust this project</span>
@@ -379,11 +440,13 @@ function CanvasView({
                 }}
               />
             ))}
+            {model.components?.tokens != null && (
+              <TokensFrame frame={model.components.tokens} previews={tweaks.previews} />
+            )}
             {known &&
-              model.screens.map((screen) => (
+              candidates.map((screen) => (
                 <ScreenFrame
-                  key={screen.id}
-                  specificationId={specificationId}
+                  key={`${screen.id}\u0000${systemRevision}`}
                   screen={screen}
                   live={live.has(screen.id)}
                   trust={trust}
@@ -407,17 +470,28 @@ function CanvasView({
       </div>
       {screenMenu !== null && (
         <MenuPopup
-          label="Screen"
-          actions={[
-            {
-              label: "Play from here",
-              disabled: playUnavailable !== null,
-              title: playUnavailable ?? undefined,
-              onSelect: () => {
-                play(screenMenu.id);
-              },
-            },
-          ]}
+          label={screenMenu.component === null ? "Screen" : "Component"}
+          actions={
+            screenMenu.component === null
+              ? [
+                  {
+                    label: "Play from here",
+                    disabled: playUnavailable !== null,
+                    title: playUnavailable ?? undefined,
+                    onSelect: () => {
+                      play(screenMenu.id);
+                    },
+                  },
+                ]
+              : [
+                  {
+                    label: `Edit ${screenMenu.component}…`,
+                    onSelect: () => {
+                      if (screenMenu.component !== null) editFromFrame(screenMenu.component);
+                    },
+                  },
+                ]
+          }
           anchor={screenMenuAnchor}
           align="start"
           onDismiss={() => {
@@ -431,13 +505,23 @@ function CanvasView({
       )}
       {playing !== null && model !== null && (
         <PlayOverlay
-          specificationId={specificationId}
           model={model}
           trust={trust}
           start={playing}
           onClose={() => {
             setPlaying(null);
           }}
+        />
+      )}
+      {tweaks.open && (
+        <TweaksPopover
+          anchor={tweaksAnchor}
+          tokens={tweaks.tokens}
+          disabled={tweaks.busy}
+          onPreview={tweaks.onPreview}
+          onRevert={tweaks.onRevert}
+          onApply={tweaks.onApply}
+          onClose={tweaks.close}
         />
       )}
     </div>

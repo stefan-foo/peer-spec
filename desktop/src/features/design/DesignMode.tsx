@@ -69,6 +69,26 @@ export interface DesignMode {
    * specification, else Fit width. A rendered review starts at it (REQ-186.1).
    */
   sizeFor: (specificationId: string, path: string, declaredWidth: number | null) => DesignSize;
+  /**
+   * Edit component (REQ-235.3, D52): the next time the design system's gallery `edit` names is
+   * shown, design mode starts on it and its design surface selects the component's element with
+   * the request dialog open. The caller opens the gallery.
+   */
+  editComponent: (edit: ComponentEdit) => void;
+  /** The component edit waiting for the shown design to select it, or `null`. */
+  componentEdit: ComponentEdit | null;
+  /** The shown design selected the component (or gave up): the edit is no longer waiting. */
+  takeComponentEdit: () => void;
+}
+
+/** A component to select in the design system's gallery for Edit component (REQ-235.3). */
+export interface ComponentEdit {
+  specificationId: string;
+  path: string;
+  /** The gallery element's place (`data-ps-at`). */
+  offset: number;
+  /** The component's tag, which the request names. */
+  tag: string;
 }
 
 const DesignModeContext = createContext<DesignMode | null>(null);
@@ -99,11 +119,16 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
   const [sidePanel, setSidePanel] = useState<{ key: string; kind: SidePanel } | null>(null);
   const [undoStacks, setUndoStacks] = useState<ReadonlyMap<string, UndoStack>>(new Map());
 
+  // Edit component waits for the gallery to be shown, and starts design mode on it.
+  const [pendingEdit, setPendingEdit] = useState<{ key: string; edit: ComponentEdit } | null>(null);
+
   // Another document, or this one's source, ends design mode for good: coming back does not restore it.
   const [shownScope, setShownScope] = useState(shown);
   if (shownScope !== shown) {
     setShownScope(shown);
-    setActive(null);
+    setActive(shown !== null && pendingEdit?.key === shown ? { key: shown, fullScreen: false } : null);
+    // Another design shown instead of the gallery: the edit no longer waits.
+    if (shown !== null && pendingEdit !== null && pendingEdit.key !== shown) setPendingEdit(null);
     setSidePanel(null);
   }
 
@@ -224,6 +249,20 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const editComponent = useCallback(
+    (edit: ComponentEdit) => {
+      const key = keyOf(edit);
+      setPendingEdit({ key, edit });
+      // Already shown: design mode starts here.
+      if (key === shown) setActive({ key, fullScreen: false });
+    },
+    [shown],
+  );
+  const componentEdit = pendingEdit !== null && pendingEdit.key === shown && designMode ? pendingEdit.edit : null;
+  const takeComponentEdit = useCallback(() => {
+    setPendingEdit(null);
+  }, []);
+
   const value = useMemo<DesignMode>(
     () => ({
       available: shown !== null,
@@ -250,8 +289,14 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
       dismissOpenInBrowserFailure,
       declareViewportWidth,
       sizeFor,
+      editComponent,
+      componentEdit,
+      takeComponentEdit,
     }),
     [
+      editComponent,
+      componentEdit,
+      takeComponentEdit,
       shown,
       designMode,
       fullScreen,

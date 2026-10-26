@@ -1077,6 +1077,89 @@ fn actions_of_later_increments_are_not_available_yet() {
     assert_eq!(fixture.written(), before);
 }
 
+/// SPEC-024 T7.2 (REQ-235.3, D52): with `specs/brand` as the design system, Use here sends a
+/// request on the screen naming a registered component (its own words when the field is empty),
+/// and Edit is refused outside the design system's specification, without words and for a
+/// component the system does not register; the agent context names the component.
+#[test]
+fn component_actions_name_a_component_of_the_design_system() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.project.join("specs/brand/components.js"),
+        "customElements.define(\"ps-button\", class extends HTMLElement {});\n",
+    )
+    .unwrap();
+    let project_id = fixture
+        .app
+        .list_catalog()
+        .unwrap()
+        .projects
+        .into_iter()
+        .find(|project| {
+            project
+                .specifications
+                .iter()
+                .any(|specification| specification.id == fixture.brand_id)
+        })
+        .unwrap()
+        .id;
+    let component = |action, detail: Option<&str>, words: &str| {
+        let saved = fixture.save(vec![fixture.element("<button", words)], "");
+        DesignSubmitRequest {
+            action_detail: detail.map(str::to_owned),
+            ..fixture.request(&saved, None, None, action)
+        }
+    };
+
+    // Without a design system no component action is sent.
+    let before = fixture.written();
+    let error = fixture
+        .send(component(DesignAction::ComponentUse, Some("ps-button"), ""))
+        .unwrap_err();
+    assert!(matches!(error, WorkbenchError::InvalidInput(_)), "{error}");
+    assert_eq!(fixture.written(), before);
+
+    fixture
+        .app
+        .set_design_system(&project_id, Some(&fixture.brand_id), &Cancellation::new())
+        .unwrap();
+    for (action, detail, words) in [
+        // Edit belongs to the design system's specification (D52).
+        (DesignAction::ComponentEdit, Some("ps-button"), "Rounder"),
+        // A component the system does not register, and none at all.
+        (DesignAction::ComponentUse, Some("ps-card"), ""),
+        (DesignAction::ComponentUse, Some("Button"), ""),
+        (DesignAction::ComponentUse, None, ""),
+        // Only a component action names one.
+        (DesignAction::Describe, Some("ps-button"), "Bigger"),
+    ] {
+        let before = fixture.written();
+        let error = fixture.send(component(action, detail, words)).unwrap_err();
+        assert!(
+            matches!(error, WorkbenchError::InvalidInput(_)),
+            "{action:?} {detail:?}: {error}"
+        );
+        assert_eq!(fixture.written(), before, "{action:?} {detail:?}");
+    }
+
+    let receipt = fixture
+        .send(component(DesignAction::ComponentUse, Some("ps-button"), ""))
+        .unwrap();
+    assert_eq!(fixture.body(&receipt.message_id), "Use ps-button here");
+    let context = {
+        let state = fixture.app.writer().unwrap();
+        crate::design::request_context::request_context(
+            &state.store.connection,
+            &state.store.directory,
+            &receipt.message_id,
+        )
+        .unwrap()
+        .unwrap()
+    };
+    assert_eq!(context.action, DesignAction::ComponentUse);
+    assert_eq!(context.component.as_deref(), Some("ps-button"));
+}
+
 /// SPEC-024 T2.7: Design a screen sends only to your own agent as an editing request, and a
 /// posted screen request is a placeless `NewScreen` request that lists as no design discussion.
 #[test]

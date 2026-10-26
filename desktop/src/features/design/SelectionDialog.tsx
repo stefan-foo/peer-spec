@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { Icon, IconButton } from "../../components";
-import type { SubmitReceipt } from "../../generated/bindings";
+import type { DesignComponent, DesignSystem, SubmitReceipt } from "../../generated/bindings";
 import { designComposerState, sendDesignRequest } from "../../ipc/design";
 import { Composer } from "../composer/Composer";
 import { useComposerRegistry, useComposerSnapshot } from "../composer/ComposerSessions";
@@ -11,7 +11,7 @@ import { sendAdvice } from "../composer/composerAdvice";
 import type { PictureSending } from "./designPictures";
 import { type DialogPlacement, dialogMargin, dialogPosition, maximumPlaces, standInReason } from "./designSelection";
 import { Starters } from "./Starters";
-import { ToolStrip, type ToolStripActions } from "./ToolStrip";
+import { type ComponentActions, type ComponentChoice, ToolStrip, type ToolStripActions } from "./ToolStrip";
 import type { DesignDraftControls } from "./useDesignDraft";
 import type { DesignSelection } from "./useDesignSelection";
 
@@ -23,6 +23,22 @@ const dialogWidth = 700;
 const composerWidth = 500;
 /** Below this stage width the strip goes under the composer. */
 const narrowBelow = 700;
+
+/** A component action the request is sent as (REQ-235.3), naming its component. */
+export interface ComponentRequest {
+  action: "ComponentEdit" | "ComponentUse";
+  component: string;
+}
+
+/**
+ * The project's design system as the dialog offers it (REQ-235.3, D67): Component in the strip
+ * lists its components; Edit of a component in another specification goes to its gallery.
+ */
+export interface DialogDesignSystem {
+  system: DesignSystem;
+  /** Opens the design system's gallery with `component` selected (Edit outside its specification). */
+  onEdit: (component: DesignComponent) => void;
+}
 
 /**
  * The selection dialog (SPEC-024 REQ-179.6, design §24): the comment box of comment anywhere under
@@ -50,6 +66,8 @@ export function SelectionDialog({
   onPosted,
   edits,
   pictures,
+  designSystem,
+  componentRequest,
 }: {
   selection: DesignSelection;
   /** The design's name in the quote line. */
@@ -69,6 +87,10 @@ export function SelectionDialog({
   edits: Pick<ToolStripActions, "style" | "text">;
   /** Takes the request's pictures as it is sent (REQ-183). */
   pictures: PictureSending;
+  /** The project's design system with components, or `null` (no Component in the strip). */
+  designSystem: DialogDesignSystem | null;
+  /** What Send sends this selection as when Edit component opened it, else `null` (Describe). */
+  componentRequest: ComponentRequest | null;
 }) {
   const { place, draft } = selection;
   const registry = useComposerRegistry();
@@ -100,10 +122,12 @@ export function SelectionDialog({
   }, [anchor.left, anchor.top, anchor.right, anchor.bottom, stage.width, stage.height, reservedBottom, narrow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // What the design sending reads is the latest at the time of the send, not at the render that made it.
-  const latest = useRef({ controls, place, viewId, session, pictures });
+  const latest = useRef({ controls, place, viewId, session, pictures, componentRequest });
   useLayoutEffect(() => {
-    latest.current = { controls, place, viewId, session, pictures };
+    latest.current = { controls, place, viewId, session, pictures, componentRequest };
   });
+  // A strip action sends the field's words as that action (D37); Send uses the dialog's own.
+  const sendingAs = useRef<ComponentRequest | null>(null);
   const design = useMemo<DesignSending>(
     () => ({
       composerState: (draftId) =>
@@ -115,6 +139,7 @@ export function SelectionDialog({
         }),
       submit: async (request, discussionDraft) => {
         const { controls: draftControls, place: sent, viewId: view, session: composer, pictures: take } = latest.current;
+        const component = sendingAs.current ?? latest.current.componentRequest;
         const choices = composerChoices(composer.getSnapshot());
         const saved = await draftControls.ensure(choices);
         return take((clips) =>
@@ -125,8 +150,8 @@ export function SelectionDialog({
           discussion_draft: discussionDraft,
           current_place: sent.input,
           // The core sends an empty Describe as Polish (D32).
-          action: "Describe",
-          action_detail: null,
+          action: component?.action ?? "Describe",
+          action_detail: component?.component ?? null,
           view_ids: [view],
           submission_id: request.submission_id,
           content_digest: request.content_digest,
@@ -178,8 +203,28 @@ export function SelectionDialog({
 
   const element = place.kind === "area" ? null : place;
   const reason = element === null ? null : standInReason(element.reason);
-  // Style and Text edit an element; an area has none (REQ-179.8).
-  const elementActions = element === null ? {} : edits;
+  const component =
+    element === null || designSystem === null || designSystem.system.components.length === 0
+      ? undefined
+      : componentActions(designSystem.system, element.tag, specificationId, advice.canSend ? null : advice.help);
+  // Style, Text and Component act on an element; an area has none (REQ-179.8).
+  const elementActions = element === null ? {} : { ...edits, component };
+  /**
+   * Edit sends at once in the design system's own specification, else opens its gallery with the
+   * component selected; Use here sends at once on this screen (D37, D52).
+   */
+  const chooseComponent = (choice: ComponentChoice) => {
+    const chosen = designSystem?.system.components.find((candidate) => candidate.tag === choice.tag);
+    if (designSystem === null || chosen === undefined) return;
+    if (choice.kind === "edit" && designSystem.system.specification_id !== specificationId) {
+      designSystem.onEdit(chosen);
+      return;
+    }
+    sendingAs.current = { action: choice.kind === "edit" ? "ComponentEdit" : "ComponentUse", component: chosen.tag };
+    void session.submit().finally(() => {
+      sendingAs.current = null;
+    });
+  };
   const stripped = (
     <ToolStrip
       request={{
@@ -195,6 +240,7 @@ export function SelectionDialog({
         onClick: onAnotherPlace,
       }}
       {...elementActions}
+      onComponent={chooseComponent}
     />
   );
 
@@ -236,7 +282,11 @@ export function SelectionDialog({
         <Composer
           draft={draft}
           presentation="inline"
-          placeholder={`Comment, or ask the agent about this ${element === null ? "area" : "element"}…`}
+          placeholder={
+            componentRequest?.action === "ComponentEdit"
+              ? `What should change in ${componentRequest.component}?`
+              : `Comment, or ask the agent about this ${element === null ? "area" : "element"}…`
+          }
           focusRequest={snapshot.loaded && !selection.restored ? 1 + starterTicks : starterTicks}
           design={design}
           lookAgain={lookAgain}
@@ -255,6 +305,27 @@ export function SelectionDialog({
       {stripped}
     </div>
   );
+}
+
+/**
+ * Component in the strip for an element with tag `tag` (REQ-235.3, D52): Edit when the tag is a
+ * component of the design system (outside its specification only when its gallery shows it, since
+ * Edit selects it there) and Use here for each component. `unavailable` is why nothing can be
+ * sent now.
+ */
+function componentActions(
+  system: DesignSystem,
+  tag: string,
+  specificationId: string,
+  unavailable: string | null,
+): ComponentActions {
+  const instance = system.components.find((candidate) => candidate.tag === tag) ?? null;
+  const inSystem = system.specification_id === specificationId;
+  return {
+    edit: instance === null || (!inSystem && instance.gallery_offset === null) ? null : instance.tag,
+    use: system.components.map((candidate) => candidate.tag),
+    unavailable,
+  };
 }
 
 /** The recipient and visibility a new design draft starts with: what the dialog's composer shows. */

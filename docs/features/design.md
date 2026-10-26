@@ -141,6 +141,19 @@ Screens near the view at a readable size run live, at most 12 at a time; the oth
 
 Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs canvas-view canvas-play`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design_protocol design::pictures`.
 
+## Design system
+
+A project can name one specification as its **design system**: the specification holds `tokens.css` (custom properties on `:root`), `components.js` (custom elements registered with `customElements.define("‹name›", …)`) and `gallery.html` (each component once, as the element whose `id` is its name). **Use as design system** in the ⋯ menu of the selected specification sets it (offered only for a specification with designs); **Stop using as design system** in the design system's own menu clears it. Without a design system nothing of this shows.
+
+Screens of other specifications link the files by relative path (for example `../../ds/tokens.css`). A canvas whose screens link them shows a **Components** section after its own nodes (it is the app's, never written to the canvas): one live frame per component at its gallery state, labelled "used on ‹n› screens" (screens of the specification's canvases whose source uses it), and a **Tokens** frame with each token's swatch or length. **Sections** jumps to it, and **Edit ‹component›…** in a component frame's context menu opens it for editing. A guest whose screens link a design system outside the shared specification sees "Design system not shared".
+
+- **Tweaks** in the canvas bar lists the design system's tokens. A change previews in every live screen and is written to `tokens.css` as your own change of the design system's specification on release or Enter; the canvas's screens then run again with the new value.
+- **Component** in the selection dialog's tool strip offers **Edit ‹component›** on an element that is a shared component and **Use ‹component› here** for each component. Edit opens the design system's gallery in design mode with the component selected; what you send there is a request on the design system's specification. Use here sends a request on the screen at once, with the field's words if any. A request holds places of one specification only ("Send these separately").
+
+Not built yet: Turn into component, the "Screens using it" tab of a design-system change card, Start a design system and Add ▸ Component… (D61).
+
+Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs design-system`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::system design::requests::tests::component_actions`.
+
 ## Shared specifications
 
 In a specification shared with you, designs follow the discussion roles: a Commenter or Editor enters **Design mode**, selects and sends design requests to Chat or to an agent as on their own device; a Viewer sees **Design mode** disabled ("Viewers read discussions"). A guest makes no direct edits: Tweaks and the properties panel are disabled with "Not available for guests", and there is no Undo, Redo or Version history. Files outside the shared specification folder do not load on a guest and are listed as blocked "not shared".

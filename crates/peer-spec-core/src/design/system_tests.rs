@@ -222,6 +222,11 @@ fn the_design_system_lists_components_gallery_fragments_and_tokens() {
         .unwrap();
     assert_eq!(system.specification_id, fixture.system);
     assert_eq!(system.title, "system");
+    // The place of the gallery element holding `attribute`: its start tag's `<`.
+    let offset_of = |attribute: &str| {
+        let at = GALLERY.find(attribute).unwrap();
+        u32::try_from(GALLERY[..at].rfind('<').unwrap()).unwrap()
+    };
     assert_eq!(
         system.gallery_revision,
         Some(files::digest(GALLERY.as_bytes()))
@@ -235,15 +240,18 @@ fn the_design_system_lists_components_gallery_fragments_and_tokens() {
         [
             DesignComponent {
                 tag: "ps-button".into(),
-                gallery_fragment: Some("ps-button".into())
+                gallery_fragment: Some("ps-button".into()),
+                gallery_offset: Some(offset_of(&format!("id=\"ps-button\""))),
             },
             DesignComponent {
                 tag: "ps-card".into(),
-                gallery_fragment: Some("ps-card".into())
+                gallery_fragment: Some("ps-card".into()),
+                gallery_offset: Some(offset_of(&format!("id=\"ps-card\""))),
             },
             DesignComponent {
                 tag: "ps-badge".into(),
-                gallery_fragment: None
+                gallery_fragment: None,
+                gallery_offset: None,
             },
         ]
     );

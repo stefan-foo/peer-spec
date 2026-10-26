@@ -3344,6 +3344,7 @@ Later.
         let mut frozen = request_edit_input(&fixture, &app);
         frozen.manifest.design_request = Some(DesignRequestContext {
             action: DesignAction::Polish,
+            component: None,
             canvas: None,
             canvas_map: None,
             viewport: DesignViewport {
@@ -3415,6 +3416,7 @@ Later.
         let mut screen = request_edit_input(&fixture, &app);
         screen.manifest.design_request = Some(DesignRequestContext {
             action: DesignAction::NewScreen,
+            component: None,
             canvas: None,
             canvas_map: None,
             viewport: DesignViewport {
@@ -3470,6 +3472,7 @@ Later.
         let mut frozen = request_edit_input(&fixture, &app);
         frozen.manifest.design_request = Some(DesignRequestContext {
             action: DesignAction::Describe,
+            component: None,
             canvas: Some("app.canvas".into()),
             canvas_map: None,
             viewport: DesignViewport {

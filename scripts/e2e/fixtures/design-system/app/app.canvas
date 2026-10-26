@@ -1,0 +1,42 @@
+{
+  "edges": [
+    {
+      "fromNode": "home",
+      "fromSide": "right",
+      "id": "step-profile",
+      "label": "Profile",
+      "toNode": "profile",
+      "toSide": "left"
+    }
+  ],
+  "nodes": [
+    {
+      "color": "5",
+      "height": 1012,
+      "id": "section-app",
+      "label": "App",
+      "type": "group",
+      "width": 1086,
+      "x": 0,
+      "y": 0
+    },
+    {
+      "file": "screens/home.html",
+      "height": 852,
+      "id": "home",
+      "type": "file",
+      "width": 393,
+      "x": 80,
+      "y": 80
+    },
+    {
+      "file": "screens/profile.html",
+      "height": 852,
+      "id": "profile",
+      "type": "file",
+      "width": 393,
+      "x": 613,
+      "y": 80
+    }
+  ]
+}

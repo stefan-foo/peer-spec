@@ -1786,9 +1786,9 @@ export type DefaultModels = {
 };
 
 /**
- *  What a design request asks of the agent (REQ-181.1). Describe and Polish are available; the
- *  others arrive with their increments (SPEC-024 T5.7, T5.8, T6.6, T7.2) and are refused until
- *  then. Stored by variant name in `design_requests.action`.
+ *  What a design request asks of the agent (REQ-181.1). Describe, Polish and the component
+ *  actions (naming a component of the design system) are available; the others arrive with their
+ *  increments (SPEC-024 T5.7, T5.8, T6.6) and are refused until then. Stored by variant name in `design_requests.action`.
  */
 export type DesignAction = 
 /**

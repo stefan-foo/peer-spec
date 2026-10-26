@@ -55,7 +55,6 @@ function wholly(frame: DOMRect, stage: HTMLElement): boolean {
  * not be taken is not tried again for that key. Only the picture cache is written.
  */
 export function useCanvasPictures({
-  specificationId,
   screens,
   scripts,
   known,
@@ -64,7 +63,6 @@ export function useCanvasPictures({
   settled,
   dragging,
 }: {
-  specificationId: string;
   screens: DesignScreen[];
   /** Whether the project's screens run scripts (part of a picture's key). */
   scripts: boolean;
@@ -77,8 +75,8 @@ export function useCanvasPictures({
   dragging: boolean;
 }) {
   const keys = useMemo(
-    () => screens.map((screen) => ({ screen, key: pictureKey(specificationId, screen, scripts) })),
-    [screens, specificationId, scripts],
+    () => screens.map((screen) => ({ screen, key: pictureKey(screen, scripts) })),
+    [screens, scripts],
   );
   const [pictures, setPictures] = useState<ReadonlyMap<string, ShownCanvasPicture>>(new Map());
   // The live views whose design has rendered, by node id.
@@ -171,8 +169,8 @@ export function useCanvasPictures({
 
   const pictureOf = useCallback(
     (screen: DesignScreen): ShownCanvasPicture | null =>
-      pictures.get(pictureKeyText(pictureKey(specificationId, screen, scripts))) ?? null,
-    [pictures, specificationId, scripts],
+      pictures.get(pictureKeyText(pictureKey(screen, scripts))) ?? null,
+    [pictures, scripts],
   );
   return { pictureOf, markRendered };
 }
