@@ -1,14 +1,15 @@
-import { type ReactElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { DesignMessage, DesignReviewScreen, DesignView } from "../../generated/bindings";
-import { type DesignFrameCommand, checkDesignMessage, postToDesignFrame } from "../../ipc/design";
-import { describeFailure } from "../../ipc/host";
+import type { DesignReviewScreen, DesignView } from "../../generated/bindings";
+import { type DesignFrameCommand, postToDesignFrame } from "../../ipc/design";
 import { markDesignFrame } from "../reader/contentFrame";
 import { useDesignSizeFor } from "./DesignMode";
 import { maximumPlaces } from "./designSelection";
 import { type DesignLayout, type DesignSize, type Room, layoutIn } from "./designSizes";
-import { type PlaceMark, type PlaceReports, PlaceOverlay } from "./PlaceOverlay";
+import { type PlaceMark, type PlaceReports, PlaceOverlay, reportsOf } from "./PlaceOverlay";
+import { type FrameArrival, useCheckedFrameMessages } from "./useCheckedFrameMessages";
 import { type ReviewSide, useReviewView } from "./useReviewView";
+import { useRoom } from "./useRoom";
 
 import "./design.css";
 import "./RenderedReview.css";
@@ -101,21 +102,7 @@ export function RenderedReview({
 
   // The room the panes share.
   const container = useRef<HTMLDivElement>(null);
-  const [room, setRoom] = useState<Room | null>(null);
-  useLayoutEffect(() => {
-    const element = container.current;
-    if (element === null) return;
-    const measure = () => {
-      const { width, height } = element.getBoundingClientRect();
-      setRoom({ width, height });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
+  const room = useRoom(container);
   const labelled = sides.length > 1;
   const pane: Room | null =
     room === null
@@ -271,14 +258,7 @@ function useReviewFrameMessages({
   changed: Record<ReviewSide, number[]>;
   setReports: (update: (current: Record<ReviewSide, PlaceReports>) => Record<ReviewSide, PlaceReports>) => void;
 }): string | null {
-  const [failure, setFailure] = useState<string | null>(null);
   const position = useRef({ x: 0, y: 0 });
-  // The core's verdicts are applied in the order the messages arrived.
-  const queue = useRef<Promise<void>>(Promise.resolve());
-  const latest = useRef({ views, changed });
-  useLayoutEffect(() => {
-    latest.current = { views, changed };
-  });
 
   const post = useCallback(
     (side: ReviewSide, command: DesignFrameCommand) => {
@@ -288,15 +268,19 @@ function useReviewFrameMessages({
     [frames],
   );
 
-  useEffect(() => {
-    const apply = (side: ReviewSide, message: DesignMessage) => {
+  const { failure } = useCheckedFrameMessages<FrameArrival & { side: ReviewSide }>({
+    arrive: (source) => {
+      const side = (["before", "after"] as const).find((candidate) => frames.current[candidate]?.contentWindow === source);
+      const viewId = side === undefined ? undefined : views[side]?.view_id;
+      return side === undefined || viewId === undefined ? null : { key: side, viewId, toolActive: false, side };
+    },
+    isCurrent: (arrival) => views[arrival.side]?.view_id === arrival.viewId,
+    apply: ({ side }, message) => {
       if ("Ready" in message) {
-        post(side, { name: "setPlaces", payload: { offsets: latest.current.changed[side] } });
+        post(side, { name: "setPlaces", payload: { offsets: changed[side] } });
         post(side, { name: "scrollTo", payload: position.current });
       } else if ("Boxes" in message) {
-        const places: PlaceReports = new Map(
-          message.Boxes.places.map((place) => [place.offset, { bounds: place.bounds, visible: place.visible, styles: place.styles }]),
-        );
+        const places = reportsOf(message.Boxes.places);
         setReports((current) => ({ ...current, [side]: places }));
       } else if ("Scroll" in message) {
         const { x, y } = message.Scroll;
@@ -305,29 +289,8 @@ function useReviewFrameMessages({
         post(otherSide(side), { name: "scrollTo", payload: { x, y } });
       }
       // Everything else a review frame posts (keys, links, blocked requests) is not acted on here.
-    };
-    const onMessage = (event: MessageEvent) => {
-      if (event.source === null) return;
-      const side = (["before", "after"] as const).find((candidate) => frames.current[candidate]?.contentWindow === event.source);
-      if (side === undefined) return;
-      const viewId = latest.current.views[side]?.view_id;
-      if (viewId === undefined) return;
-      queue.current = queue.current.then(async () => {
-        try {
-          const message = await checkDesignMessage(viewId, event.data, false);
-          if (latest.current.views[side]?.view_id === viewId) apply(side, message);
-        } catch (error: unknown) {
-          // A message the core could not check is not acted on.
-          if (latest.current.views[side]?.view_id === viewId) {
-            setFailure(`A message from the design could not be checked: ${describeFailure(error)}`);
-          }
-        }
-      });
-    };
-    window.addEventListener("message", onMessage);
-    return () => {
-      window.removeEventListener("message", onMessage);
-    };
-  }, [frames, post, setReports]);
+    },
+    failureText: "A message from the design could not be checked",
+  });
   return failure;
 }

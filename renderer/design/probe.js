@@ -61,13 +61,21 @@
     postToHost({ [versionKey]: version, kind: "message", name, payload }, hostOrigin);
   }
 
-  /** `text` cut to at most `limit` UTF-8 bytes. */
+  /** `text` cut to at most `limit` UTF-8 bytes at a code point, so a surrogate pair is never split. */
   function bounded(text, limit) {
-    let value = String(text);
-    while (encoder.encode(value).length > limit) {
-      value = value.slice(0, Math.floor(Math.min(value.length - 1, limit) * 0.9));
+    const value = String(text);
+    if (encoder.encode(value).length <= limit) return value;
+    let bytes = 0;
+    let end = 0;
+    for (const character of value) {
+      // A lone surrogate is encoded as U+FFFD, three bytes.
+      const point = character.codePointAt(0);
+      const width = point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+      if (bytes + width > limit) break;
+      bytes += width;
+      end += character.length;
     }
-    return value;
+    return value.slice(0, end);
   }
 
   /** `text` with whitespace collapsed, cut to at most `limit` characters. */
@@ -147,10 +155,21 @@
     const root = element.getRootNode();
     return root instanceof ShadowRoot ? root.host : null;
   }
+  // How many elements of the document carry each offset looked up since the document last
+  // changed; the document's observer below forgets them on every change.
+  const offsetCounts = new Map();
+  function offsetCount(value) {
+    let count = offsetCounts.get(value);
+    if (count === undefined) {
+      count = selectAll.call(document, `[${offsetAttribute}="${value}"]`).length;
+      offsetCounts.set(value, count);
+    }
+    return count;
+  }
   function offsetOf(element) {
     const value = getAttribute.call(element, offsetAttribute);
     if (value === null || !/^\d+$/.test(value)) return null;
-    return selectAll.call(document, `[${offsetAttribute}="${value}"]`).length === 1 ? Number(value) : null;
+    return offsetCount(value) === 1 ? Number(value) : null;
   }
   /** The place of `element` and why it is there, or null when it is the background or has none. */
   function placeOf(element) {
@@ -335,7 +354,10 @@
     scrollScheduled = true;
     nextFrame(reportScroll);
   }, { passive: true });
-  new Observer(scheduleLayoutReports).observe(document, {
+  new Observer(() => {
+    offsetCounts.clear();
+    scheduleLayoutReports();
+  }).observe(document, {
     subtree: true, childList: true, attributes: true, characterData: true,
   });
 
@@ -551,10 +573,11 @@
     previews.clear();
   }
 
-  // The host's messages: only from the parent window, in the protocol's envelope.
+  // The host's messages: only those the browser delivered (a design's script can dispatch a
+  // `message` event naming the parent as its source), from the parent window, in the protocol's envelope.
   listen.call(window, "message", event => {
     const data = event.data;
-    if (event.source !== host || data === null || typeof data !== "object" || data[versionKey] !== version
+    if (!event.isTrusted || event.source !== host || data === null || typeof data !== "object" || data[versionKey] !== version
       || data.kind !== "message" || data.payload === null || typeof data.payload !== "object") return;
     const payload = data.payload;
     switch (data.name) {

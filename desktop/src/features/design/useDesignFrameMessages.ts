@@ -1,12 +1,12 @@
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { runForwardedShortcut } from "../../app/appCommands";
 import { focusNextRegion } from "../../app/regionCycle";
-import type { DesignLink, DesignMessage, DesignView, PlaceBounds } from "../../generated/bindings";
-import { type DesignTool, checkDesignMessage, postToDesignFrame } from "../../ipc/design";
-import { describeFailure } from "../../ipc/host";
+import type { DesignLink, DesignMessage, DesignView } from "../../generated/bindings";
+import { type DesignTool, postToDesignFrame } from "../../ipc/design";
 import { type DrawnBox, drawnBox, elementOf } from "./designSelection";
-import type { PlaceReports } from "./PlaceOverlay";
+import { type PlaceReports, reportsOf } from "./PlaceOverlay";
+import { type FrameArrival, useCheckedFrameMessages } from "./useCheckedFrameMessages";
 import type { DesignSelectionControls } from "./useDesignSelection";
 
 /** The keys of the tools that arrive with later increments (Play). */
@@ -16,13 +16,6 @@ const futureToolKeys: ReadonlySet<string> = new Set(["p", "Enter"]);
 export function relativeDirection(key: string): "parent" | "child" | null {
   if (key === "[") return "parent";
   return key === "]" ? "child" : null;
-}
-
-/** What the frame reported about its places, by the offset of each. */
-function reportsOf(places: readonly PlaceBounds[]): PlaceReports {
-  return new Map(
-    places.map((place) => [place.offset, { bounds: place.bounds, visible: place.visible, styles: place.styles }]),
-  );
 }
 
 /**
@@ -79,14 +72,11 @@ export function useDesignFrameMessages(
 ) {
   const [hover, setHover] = useState<DrawnBox | null>(null);
   const [reports, setReports] = useState<PlaceReports>(new Map());
-  const [failure, setFailure] = useState<string | null>(null);
   // What a message is acted on with is the latest at the time it is acted on.
   const latest = useRef(state);
   useLayoutEffect(() => {
     latest.current = state;
   });
-  // The core's verdicts are applied in the order the messages arrived, not the order they resolve.
-  const queue = useRef<Promise<void>>(Promise.resolve());
 
   /** `[` or `]`: asks the frame for the parent or first child of the selected element. */
   const moveSelection = useCallback(
@@ -102,8 +92,7 @@ export function useDesignFrameMessages(
     [frame],
   );
 
-  useEffect(() => {
-    const apply = (message: DesignMessage, acting: boolean) => {
+  const apply = (message: DesignMessage, acting: boolean) => {
       const now = latest.current;
       if ("Ready" in message) {
         // A newly loaded design (another revision, say after Remove) has not reported a hover yet.
@@ -156,31 +145,23 @@ export function useDesignFrameMessages(
       // Dropped and rejected messages, and keys nobody pressed, are acted on by nobody.
     };
 
-    const onMessage = (event: MessageEvent) => {
+  const { failure, dismissFailure } = useCheckedFrameMessages<FrameArrival & { acting: boolean }>({
+    arrive: (source) => {
       const viewId = shown.current?.view.view_id;
-      if (viewId === undefined || event.source === null || event.source !== frame.current?.contentWindow) return;
-      const toolActive = latest.current.tool !== "none";
-      const acting = personIsActingIn(frame.current);
-      queue.current = queue.current.then(async () => {
-        try {
-          const message = await checkDesignMessage(viewId, event.data, toolActive);
-          if (shown.current?.view.view_id === viewId) apply(message, acting);
-        } catch (error: unknown) {
-          if (shown.current?.view.view_id === viewId) {
-            setFailure(`A message from the design could not be checked: ${describeFailure(error)}`);
-          }
-        }
-      });
-    };
-    window.addEventListener("message", onMessage);
-    return () => {
-      window.removeEventListener("message", onMessage);
-    };
-  }, [frame, shown, moveSelection]);
-
-  const dismissFailure = useCallback(() => {
-    setFailure(null);
-  }, []);
+      if (viewId === undefined || source !== frame.current?.contentWindow) return null;
+      return {
+        key: viewId,
+        viewId,
+        toolActive: latest.current.tool !== "none",
+        acting: personIsActingIn(frame.current),
+      };
+    },
+    isCurrent: (arrival) => shown.current?.view.view_id === arrival.viewId,
+    apply: (arrival, message) => {
+      apply(message, arrival.acting);
+    },
+    failureText: "A message from the design could not be checked",
+  });
 
   return { hover, reports, moveSelection, failure, dismissFailure };
 }

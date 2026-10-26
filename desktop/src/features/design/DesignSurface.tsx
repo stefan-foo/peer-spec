@@ -1,6 +1,7 @@
 import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useAppCommand } from "../../app/appCommands";
+import { inTextField } from "../../app/textFields";
 import { Button, InlineNotice } from "../../components";
 import type { DesignLink, OwnChangeReceipt, ShownDesignRequest, SpecificationRow } from "../../generated/bindings";
 import { type DesignTool, designRequestPlaces, postToDesignFrame } from "../../ipc/design";
@@ -21,7 +22,7 @@ import { useDesignMode } from "./DesignMode";
 import { type PictureSending, pictureClip, withControlsHidden } from "./designPictures";
 import { DesignResultLayer, useShownResult } from "./DesignResultLayer";
 import { areaRegion, drawnBox, elementOffset, maximumPlaces, regionBox } from "./designSelection";
-import { type DesignLayout, type Room, layoutIn } from "./designSizes";
+import { type DesignLayout, layoutIn } from "./designSizes";
 import { placeMarks } from "./placeMarks";
 import { type MarkPosition, PlaceOverlay } from "./PlaceOverlay";
 import { PropertiesPanel } from "./PropertiesPanel";
@@ -39,6 +40,7 @@ import { relativeDirection, useDesignFrameMessages } from "./useDesignFrameMessa
 import { useDesignSelection } from "./useDesignSelection";
 import { useDesignView } from "./useDesignView";
 import { useProjectTrust } from "./useProjectTrust";
+import { useRoom } from "./useRoom";
 import { useStagePlacement } from "./useStagePlacement";
 import { useVersionHistory } from "./useVersionHistory";
 import { useComponentEdit } from "./useComponentEdit";
@@ -100,7 +102,6 @@ export function DesignSurface({
     openInBrowserFailure,
     dismissOpenInBrowserFailure,
   } = useDesignMode();
-  const [room, setRoom] = useState<Room | null>(null);
   const [linkPopover, setLinkPopover] = useState<LinkPopover | null>(null);
   const [trustFailure, setTrustFailure] = useState<string | null>(null);
   const [linkFailure, setLinkFailure] = useState<string | null>(null);
@@ -176,24 +177,8 @@ export function DesignSurface({
     [specificationId, onOpenDocument],
   );
 
-  // The room the design is shown in.
-  useLayoutEffect(() => {
-    const element = stage.current;
-    if (element === null) return;
-    const measure = () => {
-      const { width, height } = element.getBoundingClientRect();
-      const style = getComputedStyle(element);
-      const horizontal = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
-      const vertical = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-      setRoom({ width: Math.max(0, width - horizontal), height: Math.max(0, height - vertical) });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
-  }, [size.kind, designMode, fullScreen]);
+  // The room the design is shown in: the stage's padding changes with the size kind and the modes.
+  const room = useRoom(stage, { insidePadding: true, remeasureOn: `${size.kind}|${String(designMode)}|${String(fullScreen)}` });
 
   const layout: DesignLayout | null = room === null ? null : layoutIn(size, room);
   const scale = layout?.scale ?? 1;
@@ -258,15 +243,20 @@ export function DesignSurface({
   const openIsDesignRequest =
     openId !== null && (discussionAnchors.summaries.get(openId)?.design_request ?? null) !== null;
   const [openRequest, setOpenRequest] = useState<{ id: string; shown: ShownDesignRequest } | null>(null);
+  const [requestPlacesFailure, setRequestPlacesFailure] = useState<string | null>(null);
   useEffect(() => {
     if (openId === null || !openIsDesignRequest) return;
     let active = true;
     designRequestPlaces(openId).then(
       (shown) => {
-        if (active) setOpenRequest(shown === null ? null : { id: openId, shown });
+        if (!active) return;
+        setRequestPlacesFailure(null);
+        setOpenRequest(shown === null ? null : { id: openId, shown });
       },
-      () => {
-        if (active) setOpenRequest(null);
+      (error: unknown) => {
+        if (!active) return;
+        setRequestPlacesFailure(describeFailure(error));
+        setOpenRequest(null);
       },
     );
     return () => {
@@ -423,8 +413,7 @@ export function DesignSurface({
     if (
       event.defaultPrevented ||
       event.nativeEvent.isComposing ||
-      (target instanceof Element &&
-        target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']"))
+      inTextField(target)
     ) {
       return;
     }
@@ -582,6 +571,16 @@ export function DesignSurface({
           }}
         >
           {trustFailure}
+        </InlineNotice>
+      )}
+      {requestPlacesFailure !== null && (
+        <InlineNotice
+          title="Couldn’t show the request’s places"
+          onDismiss={() => {
+            setRequestPlacesFailure(null);
+          }}
+        >
+          {requestPlacesFailure}
         </InlineNotice>
       )}
       {linkFailure !== null && (
