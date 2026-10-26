@@ -36,13 +36,11 @@ type StepStarts = ReadonlyMap<string, DesignBounds | null>;
  * screen. Esc or Close leaves Play and gives the focus back. View only: Play writes nothing.
  */
 export function PlayOverlay({
-  specificationId,
   model,
   trust,
   start,
   onClose,
 }: {
-  specificationId: string;
   model: CanvasModel;
   trust: string | null;
   /** The screen Play starts on, which Restart returns to. */
@@ -193,7 +191,6 @@ export function PlayOverlay({
           {scale !== null && box !== null && screen !== null && (
             <PlayScreen
               key={screen.id}
-              specificationId={specificationId}
               model={model}
               screen={screen}
               trust={trust}
@@ -250,7 +247,6 @@ export function PlayOverlay({
  * a miss outlines the start elements for {@link outlineDuration} (no fade under Reduce Motion).
  */
 function PlayScreen({
-  specificationId,
   model,
   screen,
   trust,
@@ -259,7 +255,6 @@ function PlayScreen({
   onReport,
   onEscape,
 }: {
-  specificationId: string;
   model: CanvasModel;
   screen: DesignScreen;
   trust: string | null;
@@ -321,13 +316,7 @@ function PlayScreen({
       style={{ width: width * scale, height: height * scale }}
     >
       <div className="canvas-play-frame" style={{ width, height, transform: `scale(${String(scale)})` }}>
-        <LiveScreen
-          specificationId={specificationId}
-          screen={screen}
-          trust={trust}
-          onFrame={onFrame}
-          onLoaded={noLoad}
-        />
+        <LiveScreen screen={screen} trust={trust} onFrame={onFrame} onLoaded={noLoad} />
       </div>
       {miss !== null && (
         <div key={miss} className="canvas-play-outlines" aria-hidden="true">

@@ -41,6 +41,7 @@ import { useDesignView } from "./useDesignView";
 import { useProjectTrust } from "./useProjectTrust";
 import { useStagePlacement } from "./useStagePlacement";
 import { useVersionHistory } from "./useVersionHistory";
+import { useComponentEdit } from "./useComponentEdit";
 
 import "./design.css";
 
@@ -354,10 +355,25 @@ export function DesignSurface({
     openProperties,
   });
   const { edits } = editing;
+  // The design system's Component actions, and Edit component arriving on its gallery (REQ-235.3).
+  const components = useComponentEdit({
+    projectId,
+    specificationId,
+    path,
+    frame,
+    selectedOffset,
+    onOpenDocument,
+  });
   useLayoutEffect(() => {
     restoredRef.current = edits.restored;
     startTextRef.current = editing.startText;
-    frameReady.current = { ready: edits.frameReady, restoredPick: edits.restoredPick };
+    frameReady.current = {
+      ready: () => {
+        edits.frameReady();
+        components.frameReady();
+      },
+      restoredPick: edits.restoredPick,
+    };
   });
   // An area is drawn only at the size it was drawn at.
   const notShown = keptHere.filter((place) => {
@@ -693,6 +709,8 @@ export function DesignSurface({
             }}
             onPosted={selection.posted}
             pictures={pictures}
+            designSystem={components.designSystem}
+            componentRequest={components.componentRequest}
           />
         )}
         {editing.textOpen && selectedElement?.text != null && selectedArea !== null && layout !== null && (

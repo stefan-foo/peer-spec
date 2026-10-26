@@ -177,7 +177,7 @@ export function CanvasOverlay({
             {label.start && <span className="canvas-start-badge">Start</span>}
             <span className="canvas-screen-name">{label.name}</span>
             {label.state !== null && <span className="canvas-screen-detail">{label.state}</span>}
-            <span className="canvas-screen-detail">{label.size}</span>
+            <span className="canvas-screen-detail">{label.detail}</span>
           </span>
         );
       })}

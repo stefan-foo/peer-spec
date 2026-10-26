@@ -31,6 +31,8 @@ export type SelectionKind = ElementKind | "area";
 export interface PickedPlace {
   /** The start tag of the place in the revision on screen. */
   offset: number;
+  /** The place's tag name in the source (lowercase): a custom element names a component (REQ-235.3). */
+  tag: string;
   /** The place as the request sends it; its words are the dialog's field. */
   input: DesignPlaceInput;
   kind: ElementKind;
@@ -104,6 +106,7 @@ export function pickedPlace(
   const label = labelOf(pick);
   return {
     offset: pick.offset,
+    tag: pick.tag,
     input: {
       target: { Element: { offset: pick.offset, stand_in: standInOf(pick) } },
       specification_id: specificationId,
