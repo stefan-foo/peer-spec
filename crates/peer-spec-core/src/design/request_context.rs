@@ -34,6 +34,10 @@ const ACCESSIBILITY_SOURCE: &str = "Peer Spec";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignRequestContext {
     pub action: DesignAction,
+    /// The design system's component a component action names (REQ-235.3). Captures frozen
+    /// before component actions existed have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
     /// The canvas the request was sent from, relative to the specification.
     pub canvas: Option<String>,
     /// The text map of `canvas` (REQ-231.5), frozen when the capture is built; `None` off a
@@ -114,6 +118,8 @@ pub(crate) struct MissingPicture {
 #[derive(Serialize)]
 struct Entry<'a> {
     action: DesignAction,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    component: &'a Option<String>,
     canvas: &'a Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     canvas_map: &'a Option<String>,
@@ -215,6 +221,7 @@ impl DesignRequestContext {
             .collect();
         serde_json::to_string(&Entry {
             action: self.action,
+            component: &self.component,
             canvas: &self.canvas,
             canvas_map: &self.canvas_map,
             viewport: &self.viewport,
@@ -309,6 +316,7 @@ pub(crate) fn request_context(
     let (pictures, missing_pictures) = message_pictures(connection, message_id)?;
     Ok(Some(DesignRequestContext {
         action: request.action,
+        component: request.component,
         canvas: request.canvas_path,
         canvas_map: None,
         viewport: request.viewport,

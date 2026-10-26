@@ -447,6 +447,7 @@ fn a_canvas_request_freezes_the_canvas_map() {
     let root = files::open_root(&fixture.root.join("spec"), None).unwrap();
     let context = |canvas: Option<&str>| DesignRequestContext {
         action: DesignAction::Describe,
+        component: None,
         canvas: canvas.map(str::to_owned),
         canvas_map: None,
         viewport: DesignViewport {

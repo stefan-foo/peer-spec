@@ -1068,6 +1068,7 @@ export function DocumentReader({
             path={path}
             revision={result.snapshot.revision}
             onShowSource={showSource}
+            onOpenDocument={onOpenDocument}
           />
         )}
         {showsSource && (

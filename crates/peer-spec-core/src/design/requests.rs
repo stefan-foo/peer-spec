@@ -151,9 +151,9 @@ pub(crate) fn forget_discussion(
     Ok(())
 }
 
-/// What a design request asks of the agent (REQ-181.1). Describe and Polish are available; the
-/// others arrive with their increments (SPEC-024 T5.7, T5.8, T6.6, T7.2) and are refused until
-/// then. Stored by variant name in `design_requests.action`.
+/// What a design request asks of the agent (REQ-181.1). Describe, Polish and the component
+/// actions (naming a component of the design system) are available; the others arrive with their
+/// increments (SPEC-024 T5.7, T5.8, T6.6) and are refused until then. Stored by variant name in `design_requests.action`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DesignAction {
@@ -1532,19 +1532,26 @@ impl Workbench {
         };
         action.validate()?;
         crate::conversations::valid_id(&request.draft_id)?;
-        if !matches!(
-            request.action,
-            DesignAction::Describe | DesignAction::Polish
-        ) {
-            return Err(WorkbenchError::Unavailable(format!(
-                "The {} action is not available yet.",
-                request.action.as_str()
-            )));
-        }
-        if request.action_detail.is_some() {
-            return Err(WorkbenchError::InvalidInput(
-                "Only a component action names a component.".into(),
-            ));
+        match (request.action, request.action_detail.as_deref()) {
+            (DesignAction::Describe | DesignAction::Polish, None) => {}
+            (DesignAction::Describe | DesignAction::Polish, Some(_)) => {
+                return Err(WorkbenchError::InvalidInput(
+                    "Only a component action names a component.".into(),
+                ));
+            }
+            (DesignAction::ComponentEdit | DesignAction::ComponentUse, Some(component))
+                if super::system::is_custom_element_name(component) => {}
+            (DesignAction::ComponentEdit | DesignAction::ComponentUse, _) => {
+                return Err(WorkbenchError::InvalidInput(
+                    "A component action names a component of the design system.".into(),
+                ));
+            }
+            (action, _) => {
+                return Err(WorkbenchError::Unavailable(format!(
+                    "The {} action is not available yet.",
+                    action.as_str()
+                )));
+            }
         }
         if request.view_ids.len() > MAXIMUM_VIEWS {
             return Err(WorkbenchError::Limit(
@@ -1593,6 +1600,7 @@ impl Workbench {
             });
         }
         let specification_id = request_specification(&places)?;
+        self.check_component_action(&request, &specification_id)?;
         let accounting = request
             .view_ids
             .iter()
@@ -1629,6 +1637,41 @@ impl Workbench {
             pictures,
         };
         self.submit_built(action, &owner, &mut built)
+    }
+
+    /// Refuses a component action (REQ-235.3, D52) unless its component is one the project's
+    /// design system registers and, for Edit, the request's places are in the design system's
+    /// specification. Other actions pass. Reads the design system's files.
+    fn check_component_action(
+        &self,
+        request: &DesignSubmitRequest,
+        specification_id: &str,
+    ) -> Result<(), WorkbenchError> {
+        let Some(component) = request.action_detail.as_deref() else {
+            return Ok(());
+        };
+        let Some(system) = super::system::chosen(&self.core, specification_id)? else {
+            return Err(WorkbenchError::InvalidInput(
+                "This project has no design system.".into(),
+            ));
+        };
+        if request.action == DesignAction::ComponentEdit && system != specification_id {
+            return Err(WorkbenchError::InvalidInput(
+                "A component is edited in the design system's specification.".into(),
+            ));
+        }
+        let registered =
+            super::system::read_design_system(&self.core, &system, &Cancellation::new())?
+                .components
+                .iter()
+                .any(|known| known.tag == component);
+        if registered {
+            Ok(())
+        } else {
+            Err(WorkbenchError::InvalidInput(format!(
+                "The design system has no component {component}."
+            )))
+        }
     }
 
     /// The places of the design request that started `conversation_id`, each located in its
@@ -2007,6 +2050,22 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
                 (POLISH_WORDING.to_owned(), DesignAction::Polish)
             }
             (Some(message), DesignAction::Describe) => (message, DesignAction::Describe),
+            // Use here says what it asks by itself (D37); Edit needs the change in words.
+            (None, DesignAction::ComponentUse) => {
+                let component = self.request.action_detail.as_deref().ok_or_else(|| {
+                    WorkbenchError::InvalidInput("Use here names a component.".into())
+                })?;
+                (format!("Use {component} here"), DesignAction::ComponentUse)
+            }
+            (None, DesignAction::ComponentEdit) => {
+                return Err(WorkbenchError::InvalidInput(
+                    "Say what to change in the component.".into(),
+                ));
+            }
+            (
+                Some(message),
+                action @ (DesignAction::ComponentEdit | DesignAction::ComponentUse),
+            ) => (message, action),
             (None, _) => {
                 return Err(WorkbenchError::InvalidInput(
                     "Say what to change, or send the empty request as Polish.".into(),
@@ -2216,6 +2275,8 @@ fn materialise(
 /// ([`super::request_context`]); `None` for a message without one.
 pub(crate) struct StoredRequest {
     pub action: DesignAction,
+    /// The component a component action names (`action_detail`).
+    pub component: Option<String>,
     pub canvas_path: Option<String>,
     pub viewport: DesignViewport,
     pub blocked: Vec<StoredBlocked>,
@@ -2239,9 +2300,9 @@ pub(crate) fn stored_request(
     connection: &Connection,
     message_id: &str,
 ) -> Result<Option<StoredRequest>, WorkbenchError> {
-    let Some((action, canvas_path, width, height, name, blocked)) = connection
+    let Some((action, canvas_path, width, height, name, blocked, component)) = connection
         .query_row(
-            "SELECT action,canvas_path,viewport_width,viewport_height,size_name,blocked
+            "SELECT action,canvas_path,viewport_width,viewport_height,size_name,blocked,action_detail
              FROM design_requests WHERE message_id=?1",
             [message_id],
             |row| {
@@ -2252,6 +2313,7 @@ pub(crate) fn stored_request(
                     row.get(3)?,
                     row.get(4)?,
                     row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(6)?,
                 ))
             },
         )
@@ -2273,6 +2335,7 @@ pub(crate) fn stored_request(
         .collect();
     Ok(Some(StoredRequest {
         action: DesignAction::from_stored(&action)?,
+        component,
         canvas_path,
         viewport: DesignViewport {
             width,

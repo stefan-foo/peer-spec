@@ -21,7 +21,6 @@ export type ScreenFrameReport = (
  * input, so dragging over it moves the canvas.
  */
 export function ScreenFrame({
-  specificationId,
   screen,
   live,
   trust,
@@ -29,7 +28,6 @@ export function ScreenFrame({
   onFrame,
   onLoaded,
 }: {
-  specificationId: string;
   screen: DesignScreen;
   live: boolean;
   trust: string | null;
@@ -59,15 +57,7 @@ export function ScreenFrame({
           }}
         />
       )}
-      {live && (
-        <LiveScreen
-          specificationId={specificationId}
-          screen={screen}
-          trust={trust}
-          onFrame={onFrame}
-          onLoaded={onLoaded}
-        />
-      )}
+      {live && <LiveScreen screen={screen} trust={trust} onFrame={onFrame} onLoaded={onLoaded} />}
     </div>
   );
 }
@@ -77,20 +67,18 @@ export function ScreenFrame({
  * screen runs live on the canvas, or while Play shows it.
  */
 export function LiveScreen({
-  specificationId,
   screen,
   trust,
   onFrame,
   onLoaded,
 }: {
-  specificationId: string;
   screen: DesignScreen;
   trust: string | null;
   onFrame: ScreenFrameReport;
   onLoaded: (id: string) => void;
 }) {
   const { view, failure, frameLoaded } = useScreenView({
-    specificationId,
+    specificationId: screen.specificationId,
     path: screen.file,
     revision: screen.revision,
     trust,

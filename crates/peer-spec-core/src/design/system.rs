@@ -23,7 +23,7 @@ use crate::{
     Cancellation, CoreState, DocumentKind, Workbench, WorkbenchError, files, local_history,
 };
 use serde::Serialize;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::path::Path;
 
@@ -78,6 +78,9 @@ pub struct DesignComponent {
     /// The fragment (without `#`) of the gallery state showing the component; `None` when the
     /// gallery has no element with that `id`.
     pub gallery_fragment: Option<String>,
+    /// The place (`data-ps-at`) of the gallery's element with that `id` in `gallery_revision`,
+    /// which Edit component selects (REQ-235.3); `None` with no fragment.
+    pub gallery_offset: Option<u32>,
 }
 
 /// The design system as a canvas shows it (REQ-235.2), present when the open canvas's screens
@@ -188,16 +191,20 @@ pub(crate) fn read_design_system(
     let gallery = read_text(&root, GALLERY_FILE, cancellation)?;
     let ids = match &gallery {
         Some(gallery) => element_ids(&gallery.text)?,
-        None => HashSet::new(),
+        None => HashMap::new(),
     };
     let components = script
         .as_ref()
         .map(|script| registered_components(&script.text))
         .unwrap_or_default()
         .into_iter()
-        .map(|tag| DesignComponent {
-            gallery_fragment: ids.contains(tag.as_str()).then(|| tag.clone()),
-            tag,
+        .map(|tag| {
+            let offset = ids.get(tag.as_str()).copied();
+            DesignComponent {
+                gallery_fragment: offset.map(|_| tag.clone()),
+                gallery_offset: offset,
+                tag,
+            }
         })
         .collect();
     let token_source = TokenSource::DesignSystem {
@@ -255,17 +262,26 @@ fn read_text(
     Ok(Some(TextFile { text, revision }))
 }
 
-/// The `id` values of the HTML elements of `gallery`.
-fn element_ids(gallery: &str) -> Result<HashSet<&str>, WorkbenchError> {
+/// The `id` values of the HTML elements of `gallery`, each with the place of the first element
+/// carrying it.
+fn element_ids(gallery: &str) -> Result<HashMap<&str, u32>, WorkbenchError> {
     let map =
         SourceMap::parse(gallery).map_err(|error| WorkbenchError::Limit(error.to_string()))?;
-    Ok(map
+    let mut ids = HashMap::new();
+    for element in map
         .elements()
         .iter()
         .filter(|element| element.namespace() == Namespace::Html)
-        .filter_map(|element| map.attribute_value(element, "id"))
-        .filter(|id| !id.is_empty())
-        .collect())
+    {
+        let Some(id) = map.attribute_value(element, "id").filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        // The gallery is a design below the text limit, so its offsets fit in `u32`.
+        let offset = u32::try_from(element.offset())
+            .map_err(|_| WorkbenchError::Limit("The design system's gallery is too large.".into()))?;
+        ids.entry(id).or_insert(offset);
+    }
+    Ok(ids)
 }
 
 /// The custom element names `script` registers, found by a bounded text scan for
@@ -305,7 +321,7 @@ pub(crate) fn registered_components(script: &str) -> Vec<String> {
 
 /// Whether `name` is a valid custom element name in its ASCII form: a lowercase letter first, a
 /// hyphen somewhere, then lowercase letters, digits, `-`, `.` and `_`, and not a reserved name.
-fn is_custom_element_name(name: &str) -> bool {
+pub(crate) fn is_custom_element_name(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_lowercase())
         && name.contains('-')
         && name

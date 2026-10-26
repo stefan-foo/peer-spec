@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 import { Icon, IconButton, type MenuAction, MenuPopup } from "../../components";
 import { zoomLabel } from "../reader/readerState";
 import { canvasZoomLimits } from "./canvasGeometry";
 import type { CanvasSection } from "./canvasModel";
+import type { CanvasTweaks } from "./useCanvasTweaks";
 
 /** The canvas bar drops its Fit button (Fit stays in the zoom menu) below this width, in CSS pixels. */
 const compactBarBelow = 360;
@@ -12,8 +13,9 @@ const compactBarBelow = 360;
 const zoomPresets = [0.25, 0.5, 1, 2] as const;
 
 /**
- * The canvas bar (SPEC-024 REQ-232.2, REQ-233.1), shaped like the design bar (D66): jump-to-section
- * and Play (P; disabled with its reason) at its start, and at its end zoom out, the zoom level (a menu with Fit and preset levels), zoom in and
+ * The canvas bar (SPEC-024 REQ-232.2, REQ-233.1), shaped like the design bar (D66): jump-to-section,
+ * Play (P; disabled with its reason) and, when the canvas shows the design system, Tweaks of its
+ * tokens (REQ-180.5) at its start, and at its end zoom out, the zoom level (a menu with Fit and preset levels), zoom in and
  * Fit. A narrow bar leaves Fit to the zoom menu, so nothing is clipped.
  */
 export function CanvasBar({
@@ -25,6 +27,8 @@ export function CanvasBar({
   onFit,
   playUnavailable,
   onPlay,
+  tweaks,
+  tweaksAnchor,
 }: {
   sections: CanvasSection[];
   scale: number;
@@ -35,6 +39,10 @@ export function CanvasBar({
   /** Why Play cannot start, or `null` when it can. */
   playUnavailable: string | null;
   onPlay: () => void;
+  /** Tweaks of the design system's tokens; `null` while the canvas shows no design system (D67). */
+  tweaks: CanvasTweaks | null;
+  /** Where the Tweaks popover is anchored: around the Tweaks button. */
+  tweaksAnchor: RefObject<HTMLSpanElement | null>;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const sectionsButton = useRef<HTMLButtonElement>(null);
@@ -105,6 +113,20 @@ export function CanvasBar({
       >
         Play
       </button>
+      {tweaks !== null && (
+        <span ref={tweaksAnchor} className="design-bar-anchor">
+          <IconButton
+            size="small"
+            label="Tweaks"
+            icon={<Icon name="tweaks" size={14} />}
+            aria-pressed={tweaks.open}
+            aria-haspopup="dialog"
+            disabled={tweaks.unavailable !== null}
+            unavailable={tweaks.unavailable}
+            onClick={tweaks.toggle}
+          />
+        </span>
+      )}
       <div className="design-bar-end">
         <IconButton
           size="small"
