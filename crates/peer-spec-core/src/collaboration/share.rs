@@ -15,6 +15,7 @@
 //! Pins are lowercase-hex key pins as text ([`KeyPin`](super::identity::KeyPin) `Display`/`parse`);
 //! every integer stays below 2^53.
 use super::attachment_notes::AttachmentNote;
+use super::design_notes::{DesignNote, DesignPost};
 use super::identity::KeyPin;
 use super::protocol::command::{CommandEnvelope, CommandKind, Receipt};
 use super::protocol::control::ErrorCategory;
@@ -85,6 +86,15 @@ pub trait SessionAuthority: Send + Sync {
     /// not referenced by such a message (no existence disclosure). Served only to members that
     /// negotiated `attachments`, up to [`MAX_ATTACHMENT_OBJECT_BYTES`](super::protocol::replication::MAX_ATTACHMENT_OBJECT_BYTES).
     fn attachment_object(&self, digest: &Sha256Digest) -> Option<Vec<u8>>;
+    /// The design requests of the messages that `records` post (`design`): sent after the
+    /// batch's attachment notes, only to members that negotiated `design` and `attachments`.
+    fn design_notes(&self, records: &[EventRecord]) -> Vec<DesignNote>;
+    /// Every disclosed message's design request, sent once when a capable member resumes.
+    fn all_design_notes(&self) -> Vec<DesignNote>;
+    /// A design picture `member` uploaded (`design`). Returns whether it was kept: bytes that
+    /// match `digest` and are a PNG or JPEG design picture are installed and remembered for that
+    /// member's next command that references them; anything else is refused and stores nothing.
+    fn upload(&self, member: WireUuid, digest: &Sha256Digest, bytes: &[u8]) -> bool;
 }
 
 /// Where a guest replica reconnects: everything the link needs after an app restart.
@@ -302,6 +312,14 @@ pub trait ReplicaSink: Send + Sync {
     /// The host answered a request for `digest` as unavailable (unknown, not shared with this
     /// member, or above its size bound), or the fetched bytes were refused.
     fn object_unavailable(&self, digest: &Sha256Digest);
+    /// The host's design requests of shared messages (`design`): each note makes the request of
+    /// a message the replica holds the note's; a note on a message (or attachments) not applied
+    /// yet is dropped, because the batch that carries the message is followed by its notes again.
+    fn design_notes(&self, notes: &[DesignNote]);
+    /// The bytes of a design picture an outgoing command references
+    /// ([`super::design_notes::uploads_of`]), for its upload; `None` when this device no longer
+    /// holds them.
+    fn upload_bytes(&self, digest: &Sha256Digest) -> Option<Vec<u8>>;
 }
 
 // ---- Event bodies (host → guests) ----
@@ -497,6 +515,10 @@ pub struct CreateDiscussionInput {
     /// The agent the first message was sent to (`agent-requests` only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub addressed: Option<WireAddressed>,
+    /// The design request the first message carries (`design` only; [`for_host`] refuses the
+    /// command for a host without it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design: Option<DesignPost>,
 }
 
 /// `PostMessage` (Commenter): a human message, or the author's own agent's answer.
@@ -515,6 +537,10 @@ pub struct PostMessageInput {
     /// The message the author's agent's answer replies to (SPEC-020 D11); only with `agent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replies_to: Option<WireUuid>,
+    /// The design request a human message carries (`design` only; [`for_host`] refuses the
+    /// command for a host without it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design: Option<DesignPost>,
 }
 
 /// `CorrectOwnMessage` (Commenter, own human messages only).
@@ -693,16 +719,33 @@ pub struct ReportAgentOutcomeInput {
     pub outcome: AgentOutcome,
 }
 
-/// `command` as sent to a host that did (`agent_requests`) or did not negotiate
-/// `agent-requests`. Without it a message's `addressed` field is removed (its strict decoder
-/// would refuse it) and a `ReportAgentOutcome` is not sent at all (`None`).
-pub fn for_host(command: &CommandEnvelope, agent_requests: bool) -> Option<CommandEnvelope> {
-    if agent_requests {
+/// The optional capabilities a host negotiated that decide what a guest's command may carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostCapabilities {
+    /// `agent-requests`.
+    pub agent_requests: bool,
+    /// `design`.
+    pub design: bool,
+}
+
+/// `command` as sent to a host with `capabilities`; `None` when it cannot be sent at all.
+/// Without `agent-requests` a message's `addressed` field is removed (its strict decoder would
+/// refuse it) and a `ReportAgentOutcome` is not sent. Without `design` a message that carries a
+/// design request is not sent: its pictures and places would be lost, so it is refused instead.
+pub fn for_host(command: &CommandEnvelope, capabilities: HostCapabilities) -> Option<CommandEnvelope> {
+    let message = matches!(
+        command.kind,
+        CommandKind::PostMessage | CommandKind::CreateDiscussion
+    );
+    if message && !capabilities.design && command.input.contains_key("design") {
+        return None;
+    }
+    if capabilities.agent_requests {
         return Some(command.clone());
     }
     match command.kind {
         CommandKind::ReportAgentOutcome => None,
-        CommandKind::PostMessage | CommandKind::CreateDiscussion => {
+        _ if message => {
             let mut stripped = command.clone();
             stripped.input.remove("addressed");
             Some(stripped)

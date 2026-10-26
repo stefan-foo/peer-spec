@@ -26,6 +26,7 @@
 //! Dependency direction: uses `transport`, `tls`, `identity`, `pairing`, `invitation`, `trust`,
 //! `enrollment`, `group`, `share` (the replica contract) and the codec.
 use super::attachment_notes::AttachmentNotes;
+use super::design_notes::{DesignNotes, uploads_of};
 use super::enrollment::{
     Admission, AdmissionResult, AdmissionState, DenyReason, DisplayName, PairCodeShown, PairDenied,
     PairOffer, PairRequest, PairReveal,
@@ -48,17 +49,18 @@ use super::protocol::events::{EventBatch, EventRecord};
 use super::protocol::frame::{
     CHUNK_SIZE, ConnectionPath, Frame, FrameKind, FrameLimits, ObjectChunk,
 };
-use super::protocol::hello::{AGENT_REQUESTS, ATTACHMENTS, Hello, PRESENCE_ACTIVITY};
+use super::protocol::hello::{AGENT_REQUESTS, ATTACHMENTS, DESIGN, Hello, PRESENCE_ACTIVITY};
 use super::protocol::presence::{
     PresenceState, PresenceUpdate, presence_file, presence_repository,
 };
 use super::protocol::replication::{
-    MAX_OBJECT_BYTES, MAX_OBJECT_REQUEST_DIGESTS, ObjectReply, ObjectRequest, Resume,
+    MAX_OBJECT_BYTES, MAX_OBJECT_REQUEST_DIGESTS, MAX_UPLOAD_BYTES, ObjectReply, ObjectRequest,
+    ObjectUpload, Resume, UploadReply,
 };
 use super::protocol::scalar::{Sha256Digest, WireUuid};
 use super::share::{
-    ActivityRecord, AgentNotes, LinkState, LinkTarget, ReplicaFailure, ReplicaSink,
-    RepositoryState, TypingLease, for_host,
+    ActivityRecord, AgentNotes, HostCapabilities, LinkState, LinkTarget, ReplicaFailure,
+    ReplicaSink, RepositoryState, TypingLease, for_host,
 };
 use super::tls::{self, HostKeyExpectation, PinRefusal};
 use super::transport::{self, FramedConnection, OwnedFrame, PREFACE_DEADLINE, TransportError};
@@ -843,7 +845,11 @@ impl From<CollaborationGateError> for LinkError {
 ///   again under the same operation after 1, 2, 5 and then 15 seconds, until the
 ///   [`MAX_TRANSIENT_ANSWERS`]th such answer goes to [`ReplicaSink::resends_exhausted`];
 /// - objects: [`ReplicaSink::missing_objects`] are fetched, at most
-///   [`MAX_OBJECT_REQUEST_DIGESTS`] per request, into [`ReplicaSink::store_object`];
+///   [`MAX_OBJECT_REQUEST_DIGESTS`] per request, into [`ReplicaSink::store_object`]; with
+///   `design`, the pictures an outgoing command references ([`uploads_of`]) are uploaded first,
+///   and the control path holds that command until the host kept every one of them in this
+///   group (a refused picture settles the command as refused, `IntegrityFailed`); a command with
+///   a design request is refused (`IncompatibleProtocol`) by a host without `design`;
 /// - presence: [`Self::set_presence`] (and the code context, agent activity and typing) is sent
 ///   at most every 250 ms and the host's states go to [`ReplicaSink::presence`]; activity and
 ///   typing only when the host negotiated `presence-activity`.
@@ -1267,6 +1273,7 @@ impl LinkWorker {
     /// Serves one group until a path ends; returns how and since when it was connected.
     fn serve(&self, paths: GroupPaths) -> (GroupEnd, Option<Instant>) {
         let group_end = AtomicBool::new(false);
+        let uploads = Mutex::new(GroupUploads::default());
         let GroupPaths {
             control,
             objects,
@@ -1276,7 +1283,7 @@ impl LinkWorker {
             let objects = thread::Builder::new()
                 .name("peerspec-lan-objects".into())
                 .spawn_scoped(scope, || {
-                    let end = self.serve_objects(objects, &group_end);
+                    let end = self.serve_objects(objects, &group_end, &uploads);
                     group_end.store(true, Ordering::SeqCst);
                     end
                 });
@@ -1288,7 +1295,7 @@ impl LinkWorker {
                     end
                 });
             let (control_end, connected) = if objects.is_ok() && presence.is_ok() {
-                self.serve_control(control, &group_end)
+                self.serve_control(control, &group_end, &uploads)
             } else {
                 (GroupEnd::Retry, None)
             };
@@ -1338,6 +1345,7 @@ impl LinkWorker {
         &self,
         mut connection: GuestConnection,
         group_end: &AtomicBool,
+        uploads: &Mutex<GroupUploads>,
     ) -> (GroupEnd, Option<Instant>) {
         let resume = Resume::from_applied(self.sink.last_applied());
         if Self::send(&mut connection, &resume).is_err() {
@@ -1346,7 +1354,7 @@ impl LinkWorker {
         let connected = Instant::now();
         self.sink.link_state(LinkState::Connected);
         let end = self
-            .control_loop(&mut connection, group_end)
+            .control_loop(&mut connection, group_end, uploads)
             .err()
             .unwrap_or(GroupEnd::Retry);
         (end, Some(connected))
@@ -1356,9 +1364,13 @@ impl LinkWorker {
         &self,
         connection: &mut GuestConnection,
         group_end: &AtomicBool,
+        uploads: &Mutex<GroupUploads>,
     ) -> Result<(), GroupEnd> {
         let negotiated = connection.negotiated().limits;
-        let agent_requests = connection.negotiated().has(AGENT_REQUESTS);
+        let capabilities = HostCapabilities {
+            agent_requests: connection.negotiated().has(AGENT_REQUESTS),
+            design: connection.negotiated().has(DESIGN),
+        };
         let mut sent: HashSet<WireUuid> = HashSet::new();
         let mut resends = TransientResends::default();
         let mut flush_outbox = true;
@@ -1376,31 +1388,34 @@ impl LinkWorker {
                 sent.retain(|op| outgoing.iter().any(|command| command.op == *op));
                 resends.retain_queued(&outgoing);
                 for command in &outgoing {
-                    if !sent.insert(command.op) {
+                    if sent.contains(&command.op) {
                         continue;
                     }
-                    // A host without `agent-requests` never sees their fields or commands.
-                    let Some(command) = for_host(command, agent_requests) else {
-                        self.sink.receipt(&Receipt {
-                            op: command.op,
-                            state: super::protocol::command::ReceiptState::Failed,
-                            through_seq: None,
-                            result: None,
-                            failure: Some(ErrorCategory::IncompatibleProtocol),
-                        });
+                    // A host without an optional capability never sees its fields or commands.
+                    let Some(command) = for_host(command, capabilities) else {
+                        sent.insert(command.op);
+                        self.sink.receipt(&failed(command.op, ErrorCategory::IncompatibleProtocol));
                         continue;
                     };
+                    // A design request waits until the host kept each of its pictures.
+                    match lock(uploads).state(&uploads_of(&command)) {
+                        UploadState::Waiting => continue,
+                        UploadState::Refused => {
+                            sent.insert(command.op);
+                            self.sink.receipt(&failed(command.op, ErrorCategory::IntegrityFailed));
+                            continue;
+                        }
+                        UploadState::Kept => {
+                            sent.insert(command.op);
+                        }
+                    }
                     match connection.send(&command, Instant::now() + LINK_SEND_DEADLINE) {
                         Ok(()) => last_sent = Instant::now(),
                         // Never sent: the command itself is outside the protocol bounds, so
                         // the outcome is certain without the host.
-                        Err(TransportError::Encode(_)) => self.sink.receipt(&Receipt {
-                            op: command.op,
-                            state: super::protocol::command::ReceiptState::Failed,
-                            through_seq: None,
-                            result: None,
-                            failure: Some(ErrorCategory::LimitExceeded),
-                        }),
+                        Err(TransportError::Encode(_)) => self
+                            .sink
+                            .receipt(&failed(command.op, ErrorCategory::LimitExceeded)),
                         Err(_) => return Err(GroupEnd::Retry),
                     }
                 }
@@ -1477,6 +1492,11 @@ impl LinkWorker {
                 self.sink.attachment_notes(&notes.notes);
                 Ok(())
             }
+            FrameKind::DesignNotes => {
+                let notes: DesignNotes = frame.decode().map_err(|_| GroupEnd::Retry)?;
+                self.sink.design_notes(&notes.notes);
+                Ok(())
+            }
             FrameKind::Heartbeat => Ok(()),
             FrameKind::Error => match frame.decode::<ErrorMessage>() {
                 Ok(error) if ends_link(error.category) => Err(GroupEnd::Ended(error.category)),
@@ -1486,8 +1506,13 @@ impl LinkWorker {
         }
     }
 
-    fn serve_objects(&self, mut connection: GuestConnection, group_end: &AtomicBool) -> GroupEnd {
-        self.objects_loop(&mut connection, group_end)
+    fn serve_objects(
+        &self,
+        mut connection: GuestConnection,
+        group_end: &AtomicBool,
+        uploads: &Mutex<GroupUploads>,
+    ) -> GroupEnd {
+        self.objects_loop(&mut connection, group_end, uploads)
             .err()
             .unwrap_or(GroupEnd::Retry)
     }
@@ -1496,16 +1521,21 @@ impl LinkWorker {
         &self,
         connection: &mut GuestConnection,
         group_end: &AtomicBool,
+        uploads: &Mutex<GroupUploads>,
     ) -> Result<(), GroupEnd> {
         let mut unavailable: HashSet<Sha256Digest> = HashSet::new();
         let mut pending = true;
         let mut last_sent = Instant::now();
+        let design = connection.negotiated().has(DESIGN);
         loop {
             self.check(group_end)?;
             if self.shared().objects_wake.swap(false, Ordering::SeqCst) {
                 // New records may make an unavailable object available.
                 unavailable.clear();
                 pending = true;
+            }
+            if pending && design && self.upload_pictures(connection, group_end, uploads)? {
+                last_sent = Instant::now();
             }
             if pending {
                 let mut wanted: Vec<_> = self
@@ -1558,6 +1588,45 @@ impl LinkWorker {
                 _ => return Err(GroupEnd::Retry),
             }
         }
+    }
+
+    /// Uploads the pictures that outgoing commands reference and the host has not answered in
+    /// this group yet, and records each answer; wakes the control path when any was answered.
+    /// A picture this device no longer holds is recorded as refused without asking the host.
+    /// Returns whether anything was sent.
+    fn upload_pictures(
+        &self,
+        connection: &mut GuestConnection,
+        group_end: &AtomicBool,
+        uploads: &Mutex<GroupUploads>,
+    ) -> Result<bool, GroupEnd> {
+        let mut wanted: Vec<Sha256Digest> = self
+            .sink
+            .outgoing()
+            .iter()
+            .flat_map(uploads_of)
+            .filter(|digest| !lock(uploads).answered(digest))
+            .collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        let mut sent = false;
+        for digest in wanted {
+            self.check(group_end)?;
+            let kept = match self
+                .sink
+                .upload_bytes(&digest)
+                .filter(|bytes| (1..=MAX_UPLOAD_BYTES).contains(&(bytes.len() as u64)))
+            {
+                Some(bytes) => {
+                    sent = true;
+                    upload_object(connection, digest, &bytes)?
+                }
+                None => false,
+            };
+            lock(uploads).record(digest, kept);
+            self.shared().outbox_wake.store(true, Ordering::SeqCst);
+        }
+        Ok(sent)
     }
 
     fn serve_presence(&self, mut connection: GuestConnection, group_end: &AtomicBool) -> GroupEnd {
@@ -1616,6 +1685,107 @@ impl LinkWorker {
             }
         }
     }
+}
+
+/// A group's uploads of design pictures (`design`): the host's answers on this group's object
+/// path. The control path holds a command until each picture it references was kept; a new
+/// group starts empty and uploads again, since the host keeps uploads in memory only.
+#[derive(Debug, Default)]
+struct GroupUploads {
+    kept: HashSet<Sha256Digest>,
+    refused: HashSet<Sha256Digest>,
+}
+
+/// Whether a command's pictures may go to the host ([`GroupUploads::state`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UploadState {
+    /// Every picture was kept (or the command has none): send it.
+    Kept,
+    /// A picture has no answer yet: hold the command.
+    Waiting,
+    /// The host refused a picture: the command cannot succeed.
+    Refused,
+}
+
+impl GroupUploads {
+    fn answered(&self, digest: &Sha256Digest) -> bool {
+        self.kept.contains(digest) || self.refused.contains(digest)
+    }
+
+    fn record(&mut self, digest: Sha256Digest, kept: bool) {
+        if kept {
+            self.kept.insert(digest);
+        } else {
+            self.refused.insert(digest);
+        }
+    }
+
+    /// What the pictures `digests` of one command allow.
+    fn state(&self, digests: &[Sha256Digest]) -> UploadState {
+        if digests.iter().any(|digest| self.refused.contains(digest)) {
+            UploadState::Refused
+        } else if digests.iter().all(|digest| self.kept.contains(digest)) {
+            UploadState::Kept
+        } else {
+            UploadState::Waiting
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A refused command's receipt, settled by the guest itself when the outcome is certain without
+/// the host.
+fn failed(op: WireUuid, category: ErrorCategory) -> Receipt {
+    Receipt {
+        op,
+        state: super::protocol::command::ReceiptState::Failed,
+        through_seq: None,
+        result: None,
+        failure: Some(category),
+    }
+}
+
+/// Offers `bytes` as the object `digest`, sends its chunks and receives the host's answer:
+/// whether it kept them.
+fn upload_object(
+    connection: &mut GuestConnection,
+    digest: Sha256Digest,
+    bytes: &[u8],
+) -> Result<bool, GroupEnd> {
+    LinkWorker::send(
+        connection,
+        &ObjectUpload {
+            object: digest,
+            size: bytes.len() as u64,
+        },
+    )?;
+    let limits = FrameLimits::negotiated(ConnectionPath::Objects, connection.negotiated());
+    let mut out = Vec::new();
+    for (index, data) in bytes.chunks(CHUNK_SIZE).enumerate() {
+        out.clear();
+        ObjectChunk {
+            object: digest,
+            // At most MAX_UPLOAD_BYTES / CHUNK_SIZE chunks.
+            index: u32::try_from(index).map_err(|_| GroupEnd::Retry)?,
+            data,
+        }
+        .encode(&limits, &mut out)
+        .map_err(|_| GroupEnd::Retry)?;
+        connection
+            .send_encoded(&out, Instant::now() + LINK_SEND_DEADLINE)
+            .map_err(|_| GroupEnd::Retry)?;
+    }
+    let frame = connection
+        .receive(Instant::now() + OBJECT_STEP)
+        .map_err(|_| GroupEnd::Retry)?;
+    let reply: UploadReply = frame.decode().map_err(|_| GroupEnd::Retry)?;
+    if reply.object != digest {
+        return Err(GroupEnd::Retry);
+    }
+    Ok(reply.accepted)
 }
 
 /// Receives the host's reply for `digest` and, when available, its chunks in order.

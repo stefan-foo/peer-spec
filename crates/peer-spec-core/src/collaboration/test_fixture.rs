@@ -1,4 +1,5 @@
 use super::attachment_notes::AttachmentNote;
+use super::design_notes::DesignNote;
 use super::host::CommitNotifier;
 use super::identity::KeyPin;
 use super::protocol::command::{CommandEnvelope, Receipt, ReceiptState};
@@ -75,6 +76,12 @@ pub(super) struct FakeAuthority {
     attachment_objects: Mutex<HashMap<Sha256Digest, Vec<u8>>>,
     /// The commands received, as decoded (to check what a guest sent).
     commands: Mutex<Vec<CommandEnvelope>>,
+    /// The design notes sent after every delivered batch and on resume (`design`).
+    design_notes: Mutex<Vec<DesignNote>>,
+    /// The uploads received, by member, and whether each is kept.
+    uploads: Mutex<Vec<(WireUuid, Sha256Digest, Vec<u8>)>>,
+    /// Uploads refused regardless of their bytes.
+    refuse_uploads: std::sync::atomic::AtomicBool,
 }
 
 impl FakeAuthority {
@@ -94,7 +101,23 @@ impl FakeAuthority {
             attachment_notes: Mutex::new(Vec::new()),
             attachment_objects: Mutex::new(HashMap::new()),
             commands: Mutex::new(Vec::new()),
+            design_notes: Mutex::new(Vec::new()),
+            uploads: Mutex::new(Vec::new()),
+            refuse_uploads: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    pub(super) fn set_design_notes(&self, notes: Vec<DesignNote>) {
+        *self.design_notes.lock().unwrap() = notes;
+    }
+
+    /// The uploads kept so far, in arrival order.
+    pub(super) fn uploads(&self) -> Vec<(WireUuid, Sha256Digest, Vec<u8>)> {
+        self.uploads.lock().unwrap().clone()
+    }
+
+    pub(super) fn refuse_uploads(&self) {
+        self.refuse_uploads.store(true, Ordering::SeqCst);
     }
 
     pub(super) fn set_notes(&self, notes: Vec<AgentNote>) {
@@ -249,6 +272,105 @@ impl SessionAuthority for FakeAuthority {
     fn attachment_object(&self, digest: &Sha256Digest) -> Option<Vec<u8>> {
         self.attachment_objects.lock().unwrap().get(digest).cloned()
     }
+
+    fn design_notes(&self, _records: &[EventRecord]) -> Vec<DesignNote> {
+        self.design_notes.lock().unwrap().clone()
+    }
+
+    fn all_design_notes(&self) -> Vec<DesignNote> {
+        self.design_notes.lock().unwrap().clone()
+    }
+
+    /// Keeps bytes that match their digest, unless told to refuse every upload.
+    fn upload(&self, member: WireUuid, digest: &Sha256Digest, bytes: &[u8]) -> bool {
+        if self.refuse_uploads.load(Ordering::SeqCst) || sha256(bytes) != *digest {
+            return false;
+        }
+        self.uploads
+            .lock()
+            .unwrap()
+            .push((member, *digest, bytes.to_vec()));
+        true
+    }
+}
+
+/// A design note that the design rules accept: one element place on the button of a small
+/// design, with its real anchor evidence and details, and one picture held by `attachment`.
+pub(super) fn design_note(message: WireUuid, attachment: WireUuid) -> DesignNote {
+    use crate::anchors::{ElementPlace, SourceAnchor, SourceSnapshot, revision_digest};
+    use crate::collaboration::design_notes::{
+        WireDesignAction, WireDesignPicture, WireDesignPlace, WireDesignRequest, WirePictureRole,
+        WirePlaceKind,
+    };
+    let source = "<!doctype html><main><button>Pay now</button></main>";
+    let revision = revision_digest(source.as_bytes());
+    let snapshot = SourceSnapshot::verified(
+        "designs/checkout.html",
+        &revision,
+        source.as_bytes(),
+        "7:11".into(),
+    )
+    .unwrap();
+    let anchor = SourceAnchor::capture_element(
+        &snapshot,
+        ElementPlace::Element {
+            offset: source.find("<button").unwrap() as u64,
+            stand_in: None,
+        },
+    )
+    .unwrap();
+    // In the canonical form a host sends: the details as `DesignPlaceDetails` serializes them.
+    let details = crate::design::requests::DesignPlaceDetails {
+        bounds: Some(crate::design::requests::DesignPlaceBox {
+            x: -2.5,
+            y: 410.25,
+            width: 108.0,
+            height: 64.0,
+        }),
+        viewport: crate::design::requests::DesignViewport {
+            width: 393,
+            height: 852,
+            name: None,
+        },
+        styles: std::collections::BTreeMap::from([(
+            "color".to_owned(),
+            "rgb(17, 24, 39)".to_owned(),
+        )]),
+        role: "button".into(),
+        name: "Pay now".into(),
+    };
+    DesignNote {
+        message,
+        request: WireDesignRequest {
+            relative_path: "designs/checkout.html".into(),
+            canvas_path: None,
+            action: WireDesignAction::Describe,
+            action_detail: None,
+            viewport_width: 393,
+            viewport_height: 852,
+            size_name: None,
+            look_again: true,
+            blocked: Vec::new(),
+            places: vec![WireDesignPlace {
+                number: 1,
+                kind: WirePlaceKind::Element,
+                screen_path: "designs/checkout.html".into(),
+                screen_node: None,
+                source_revision: revision,
+                evidence: anchor.encode().unwrap(),
+                words: "Bigger".into(),
+                details: serde_json::to_string(&details).unwrap(),
+            }],
+            pictures: vec![WireDesignPicture {
+                ordinal: 1,
+                role: WirePictureRole::Request,
+                screen_path: "designs/checkout.html".into(),
+                variant: None,
+                attachment: Some(attachment),
+                no_picture_reason: None,
+            }],
+        },
+    }
 }
 
 /// A minimal PNG header the core accepts as a 2 × 2 image.
@@ -284,7 +406,10 @@ pub(super) struct FakeSink {
     presence: Mutex<Vec<PresenceEntry>>,
     notes: Mutex<Vec<AgentNote>>,
     attachment_notes: Mutex<Vec<AttachmentNote>>,
+    design_notes: Mutex<Vec<DesignNote>>,
     unavailable: Mutex<Vec<Sha256Digest>>,
+    /// Pictures an outgoing command may reference, by digest.
+    pictures: Mutex<HashMap<Sha256Digest, Vec<u8>>>,
     pub(super) checkpoint_replays: AtomicUsize,
 }
 
@@ -335,6 +460,17 @@ impl FakeSink {
     /// The digests the host answered as unavailable.
     pub(super) fn unavailable(&self) -> Vec<Sha256Digest> {
         self.unavailable.lock().unwrap().clone()
+    }
+
+    pub(super) fn design_notes(&self) -> Vec<DesignNote> {
+        self.design_notes.lock().unwrap().clone()
+    }
+
+    /// Holds `bytes` for an upload; returns their digest.
+    pub(super) fn add_picture(&self, bytes: Vec<u8>) -> Sha256Digest {
+        let digest = sha256(&bytes);
+        self.pictures.lock().unwrap().insert(digest, bytes);
+        digest
     }
 }
 
@@ -425,5 +561,13 @@ impl ReplicaSink for FakeSink {
 
     fn object_unavailable(&self, digest: &Sha256Digest) {
         self.unavailable.lock().unwrap().push(*digest);
+    }
+
+    fn design_notes(&self, notes: &[DesignNote]) {
+        self.design_notes.lock().unwrap().extend_from_slice(notes);
+    }
+
+    fn upload_bytes(&self, digest: &Sha256Digest) -> Option<Vec<u8>> {
+        self.pictures.lock().unwrap().get(digest).cloned()
     }
 }
