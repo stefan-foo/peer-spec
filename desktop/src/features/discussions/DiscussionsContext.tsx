@@ -470,7 +470,13 @@ function DiscussionsStateProvider({
         } else if (openSpecification !== undefined) {
           // The composer is made once the window shows that specification (the effect below).
           pendingScreen.current = { target, from: specificationId };
-          openSpecification(target);
+          try {
+            openSpecification(target);
+          } catch (error) {
+            // Not opened: no composer may appear later when that specification is shown.
+            pendingScreen.current = null;
+            throw error;
+          }
         }
       },
       dismissCreationFailure: () => {
