@@ -1,7 +1,9 @@
 # Peer Spec extension SDK
 
 An extension adds a viewer for files with a given suffix (for example `.hello.json`). Peer Spec draws such a file in
-your viewer instead of as source text. The SDK is plain files; there is no npm package yet and nothing to install.
+your viewer instead of as source text. A program extension also ships a program for each system it supports: its
+viewer can ask the program questions, the program can check proposed files before they are accepted, and it can give
+agents tools. The SDK is plain files; there is no npm package yet and nothing to install.
 
 - `viewer.js` — copy it into your extension next to your viewer page.
 - `viewer.d.ts` — TypeScript types for `PeerSpecViewer` and the messages.
@@ -20,7 +22,7 @@ name = "Hello viewer"
 version = "1.0.0"              # major.minor.patch, each part at most 9 digits, no leading zeros
 publisher = "Peer Spec examples"
 description = "Draws .hello.json files as cards."   # optional
-kind = "view"                  # the only kind supported now
+kind = "view"                  # "view", or "program" for an extension with a program (see below)
 
 [[contributes.viewers]]
 suffix = ".hello.json"         # see the rules below; matched case-insensitively against file names
@@ -37,7 +39,57 @@ Rules (the packager checks the same ones Peer Spec checks when it installs):
   suffix wins.
 - `entry` is a path inside the package ending in `.html` that exists there.
 - Unknown keys and contribution points are refused. `plugin.toml` is UTF-8 text of at most 64 KiB. The packager reads
-  only strings and integers (no arrays, booleans or other tables).
+  only strings, integers, `true` and `false` (no arrays or inline tables).
+
+### Program extensions
+
+```toml
+kind = "program"
+
+[program]                      # one package path per system it supports; at least one
+windows-x86_64 = "bin/windows-x86_64/hello-viewer.exe"
+macos-aarch64 = "bin/macos-aarch64/hello-viewer"
+linux-x86_64 = "bin/linux-x86_64/hello-viewer"
+
+[[contributes.viewers]]
+suffix = ".hello.json"
+entry = "viewer/viewer.html"
+requests = true                # optional, default false: the viewer may call PeerSpecViewer.request
+
+[[contributes.validators]]     # Accept waits until the program finds no error in a proposed file
+suffix = ".hello.json"          # must also be claimed by one of this extension's viewers
+
+[contributes.agent_tools]      # empty: the program serves MCP tools to agents (`<program> mcp --root <dir>`)
+
+[contributes.agent_notes]
+text = "This project uses the example viewer (*.hello.json)."   # 1 to 1,000 characters, one line of plain text
+```
+
+- `[program]`, `requests = true`, `validators`, `agent_tools` and `agent_notes` need `kind = "program"`. A program
+  extension needs `[program]`; viewers are optional.
+- The program for the computer that installs the package must be in it. A package without a program for that computer
+  installs, but is listed with "This extension has no program for this computer." and is never used. On macOS and
+  Linux, Peer Spec makes the program executable when it installs it.
+- The program answers one request per run: `<program> request` reads one JSON object on stdin,
+  `{"version": 1, "method", "params", "document": {"path", "source"}}` (`document` only when the request is about a
+  file), and writes one JSON object on stdout, `{"result": ...}` or `{"error": {"message": "..."}}`, with exit status 0.
+  It runs in a new empty folder (also its `TEMP`, `TMP` and `TMPDIR`) that is removed afterwards, with only `PATH`,
+  `SystemRoot`, `HOME`, `USERPROFILE` and `LANG` from the environment. Requests are at most 8 MiB, answers at most
+  8 MiB, stderr is kept (64 KiB) for the log only, and each run has 10 seconds. Anything else is reported as
+  "<name> did not answer".
+- A validator gets method `validate` with the proposed text as `document` and `params: {"base": <current text or
+  null>}`, and answers `{"problems": [{"severity": "error" | "warning", "message", "element"?, "line"?, "column"?}]}`.
+  Any error, or a program that does not answer, blocks accepting the proposal; warnings do not. When the errors are
+  in an agent's proposal, Peer Spec sends them back to that agent to fix, up to three times per message of the
+  person; a program that does not answer is not retried.
+- A validator may also answer `changes`, the invariants and rules the proposed text adds, changes or removes compared
+  with `base`: `[{"group", "change": "added" | "changed" | "removed", "element", "id", "text", "before"?}]`. `group`
+  is a plain label such as `"Invariants"` or `"Rules"`, `element` the id of the element that owns the sentence, `text`
+  the new sentence (the removed one for `removed`) and `before` the old one, present exactly for `changed`. Leave it
+  out or empty for a new file or when nothing changed. Review shows these changes on the suggestion; they never decide
+  whether it can be accepted. At most 200 entries; `text` and `before` longer than 500 characters are cut. A
+  malformed `changes` list (more entries, a missing or extra `before`, an unknown `change`) makes the whole answer
+  malformed: the proposal cannot be accepted, as when the program does not answer.
 
 Package limits: zip at most 32 MiB, at most 2,000 files, at most 64 MiB uncompressed; no symlinks. File names are
 UTF-8 and use `/` between parts: no empty, `.` or `..` part, no leading `/`, and no `\` or `:` anywhere. Two names
@@ -64,6 +116,21 @@ PeerSpecViewer.onLoad(({ document, appearance }) => {
 Messages from any window other than the parent, with another type or another version, are ignored. A callback
 registered after a load already arrived is called at once with the latest one. The load payload is the only input; the
 viewer cannot edit or save the file.
+
+### Requests
+
+A viewer of a program extension with `requests = true` can ask its program about the document shown:
+
+```js
+const answer = await PeerSpecViewer.request("simulate", { start: { scenario: "Happy path" } });
+```
+
+`viewer.js` posts `{type: "peer-spec/request", id, method, params}`; Peer Spec runs the program's `request` with that
+method, the params and the document's saved text, and answers `{type: "peer-spec/response", id, result}` or
+`{type: "peer-spec/response", id, error: {message}}`. The promise resolves with `result` or rejects with an `Error`
+carrying the message. `method` matches `^[a-z][a-z0-9_.-]{0,63}$`, `params` is JSON of at most 1 MiB, and at most four
+requests wait at once; more are refused at once. A request made while the file changes is refused; ask again after the
+next load.
 
 ### peer-spec.css
 

@@ -556,6 +556,8 @@ pub(super) fn detail(
         changed_paths: Vec::new(),
         acceptance_diagnostic: None,
         accepted_block_count,
+        exhausted_fix_attempts: None,
+        model_changes: Vec::new(),
     })
 }
 

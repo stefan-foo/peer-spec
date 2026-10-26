@@ -286,6 +286,13 @@ pub struct ProposalDetail {
     pub changed_paths: Vec<String>,
     pub acceptance_diagnostic: Option<String>,
     pub accepted_block_count: u64,
+    /// How many times the agent tried to fix the problems validators find in this suggestion,
+    /// set only once it has used every automatic fix and they still refuse it (SPEC-031 D44).
+    pub exhausted_fix_attempts: Option<u32>,
+    /// The invariants and rules this suggestion adds, changes or removes, as the validators of
+    /// its files report them (SPEC-031 D45). Set only for a pending suggestion whose preview ran
+    /// its validators, whether they accept it or not; empty otherwise.
+    pub model_changes: Vec<crate::plugins::ModelChange>,
 }
 
 /// First stable conflict observation retains raw bytes, including invalid UTF-8 or an absent file.

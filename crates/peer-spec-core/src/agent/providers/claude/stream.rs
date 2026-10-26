@@ -22,6 +22,7 @@
 use super::invocation::PermissionMode;
 use super::usage::{self, RequestUsage};
 use crate::WorkbenchError;
+use crate::agent::extensions::McpServer;
 use crate::agent::limits::LimitBucket;
 use crate::agent::usage::{SessionCost, UsageReport};
 use crate::agent::work_steps::{DETAIL_LIMIT, RunWorkStepKind as Kind, StepUpdate, bounded};
@@ -118,6 +119,10 @@ pub(super) struct Expected<'a> {
     pub minimum_version: &'a str,
     /// The exact tools the turn names (`invocation::turn_tools`).
     pub tools: &'a [&'a str],
+    /// The extensions' MCP servers the turn passed (`--mcp-config`): the only servers
+    /// `system/init` may report, each connected, and the only source of tools besides `tools`
+    /// (`mcp__<server>__<tool>`).
+    pub mcp_servers: &'a [McpServer],
     /// The permission mode the turn passed.
     pub permission_mode: PermissionMode,
 }
@@ -531,7 +536,9 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
 /// Verifies the session-start report against the invocation contract, the turn's grant and the
 /// admitted model (REQ-065.5, REQ-066.3, REQ-069.2, SPEC-016 DD-08): the permission mode and
 /// exactly the turn's tools, so Bash without the commands setting, a web tool with web access off
-/// or a missing edit tool refuses the turn. A report outside the contract refuses the turn and names what was found.
+/// or a missing edit tool refuses the turn. MCP servers other than the extensions' the turn passed,
+/// one of those not connected, or a tool of any other server refuses it too (SPEC-031 §5). A
+/// report outside the contract refuses the turn and names what was found.
 pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init, WorkbenchError> {
     let refuse = |what: String| {
         Err(unavailable(&format!(
@@ -564,10 +571,18 @@ pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init
         .as_array()
         .map(|tools| tools.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
+    let extension_tool = |tool: &str| {
+        expected.mcp_servers.iter().any(|server| {
+            tool.strip_prefix("mcp__")
+                .and_then(|rest| rest.strip_prefix(server.name.as_str()))
+                .and_then(|rest| rest.strip_prefix("__"))
+                .is_some_and(|name| !name.is_empty())
+        })
+    };
     let extra: Vec<&str> = tools
         .iter()
         .copied()
-        .filter(|tool| !expected.tools.contains(tool))
+        .filter(|tool| !expected.tools.contains(tool) && !extension_tool(tool))
         .collect();
     if !extra.is_empty() {
         return refuse(format!("extra tools {}", extra.join(", ")));
@@ -581,10 +596,31 @@ pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init
     if !missing.is_empty() {
         return refuse(format!("missing tools {}", missing.join(", ")));
     }
-    let servers = value["mcp_servers"].as_array().map_or(0, Vec::len);
-    if servers != 0 || !value["mcp_servers"].is_array() {
+    let Some(servers) = value["mcp_servers"].as_array() else {
+        return refuse("0 MCP server(s), for example from managed settings".into());
+    };
+    let foreign = servers
+        .iter()
+        .filter(|server| {
+            !expected
+                .mcp_servers
+                .iter()
+                .any(|own| server["name"].as_str() == Some(own.name.as_str()))
+        })
+        .count();
+    if foreign != 0 {
         return refuse(format!(
-            "{servers} MCP server(s), for example from managed settings"
+            "{foreign} MCP server(s), for example from managed settings"
+        ));
+    }
+    if let Some(server) = servers
+        .iter()
+        .find(|server| server["status"] != "connected")
+    {
+        return refuse(format!(
+            "the extension's MCP server {} is {}",
+            server["name"].as_str().unwrap_or_default(),
+            server["status"].as_str().unwrap_or("not connected")
         ));
     }
     // Claude Code reports its built-in plugins (`path: builtin`); they add no tool here, because
@@ -681,6 +717,7 @@ mod tests {
             models: &["claude-haiku-5-5"],
             minimum_version: "2.1.293",
             tools: &["Read", "Grep", "Glob"],
+            mcp_servers: &[],
             permission_mode: PermissionMode::Default,
         }
     }
@@ -1140,5 +1177,112 @@ mod tests {
         };
         assert_eq!(steps[0].label, "draft.md");
         assert_eq!(steps[0].detail, None);
+    }
+
+    /// SPEC-031 §5: with an extension's server passed, `system/init` may report exactly that
+    /// server, connected, and its `mcp__<server>__<tool>` tools besides the turn's own; another
+    /// server, a tool of another server or a server that did not connect still refuses the turn.
+    /// Without extension servers, the extension's server is as foreign as any other.
+    #[test]
+    fn init_accepts_exactly_the_extension_servers_and_their_tools() {
+        let servers = [McpServer {
+            name: "peerspec-flow".into(),
+            command: "/extensions/flow/event-demo".into(),
+            args: vec!["mcp".into(), "--root".into(), "/copy".into()],
+        }];
+        let with_servers = Expected {
+            mcp_servers: &servers,
+            ..expected()
+        };
+        let mut report = init();
+        report["mcp_servers"] = json!([{"name": "peerspec-flow", "status": "connected"}]);
+        report["tools"] = json!(["Glob", "Grep", "Read", "mcp__peerspec-flow__flow_read"]);
+        verify_init(&report, &with_servers).unwrap();
+        let error = verify_init(&report, &expected()).unwrap_err().to_string();
+        assert!(
+            error.contains("extra tools mcp__peerspec-flow__flow_read"),
+            "{error}"
+        );
+        for (pointer, value, named) in [
+            (
+                "/mcp_servers",
+                json!([{"name": "peerspec-flow", "status": "connected"},
+                    {"name": "managed", "status": "connected"}]),
+                "1 MCP server(s)",
+            ),
+            (
+                "/mcp_servers",
+                json!([{"name": "peerspec-flow", "status": "failed"}]),
+                "peerspec-flow is failed",
+            ),
+            (
+                "/tools",
+                json!(["Glob", "Grep", "Read", "mcp__managed__read"]),
+                "extra tools mcp__managed__read",
+            ),
+            (
+                "/tools",
+                json!(["Glob", "Grep", "Read", "mcp__peerspec-flowx__read"]),
+                "extra tools mcp__peerspec-flowx__read",
+            ),
+            (
+                "/tools",
+                json!(["Glob", "Grep", "Read", "mcp__peerspec-flow__"]),
+                "extra tools mcp__peerspec-flow__",
+            ),
+        ] {
+            let mut changed = report.clone();
+            *changed.pointer_mut(pointer).unwrap() = value;
+            let error = verify_init(&changed, &with_servers)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(named), "{pointer}: {error}");
+        }
+    }
+
+    /// SPEC-031 §5 (D6): the context boundary records the extension servers only when there are
+    /// any, so a context bound without them keeps its boundary and a changed set refuses it.
+    #[test]
+    fn the_claude_code_boundary_holds_the_extension_servers_only_when_there_are_any() {
+        let policy = crate::agent::policy::ContainmentPolicy {
+            denied_reads: vec![std::path::PathBuf::from("/home/a/.ssh")],
+        };
+        let boundary = |servers: &[McpServer]| {
+            super::super::turn::boundary(
+                std::path::Path::new("/copy"),
+                std::path::Path::new("/repo"),
+                &policy,
+                servers,
+            )
+        };
+        let without = boundary(&[]);
+        assert_eq!(
+            without
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            [
+                "contract",
+                "policy_version",
+                "provider",
+                "repository_root",
+                "settings_digest",
+                "working_directory"
+            ]
+        );
+        let server = |name: &str| McpServer {
+            name: name.into(),
+            command: "/extensions/x".into(),
+            args: vec!["mcp".into(), "--root".into(), "/copy".into()],
+        };
+        let one = boundary(&[server("peerspec-flow")]);
+        assert_eq!(one["mcp_servers"], json!(["peerspec-flow"]));
+        assert_ne!(one, without);
+        assert_ne!(
+            boundary(&[server("peerspec-flow"), server("peerspec-other")]),
+            one
+        );
     }
 }

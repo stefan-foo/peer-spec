@@ -3,27 +3,33 @@
 // then uninstall it. The native file dialog cannot be driven, so only the `choose_plugin_package`
 // request is answered by the page; every other command is the real one.
 
-import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { REPOSITORY } from "../app.mjs";
 import { StepFailure } from "../window.mjs";
+import {
+  answerPackageDialog,
+  closeSettings,
+  DIALOG,
+  openExtensions,
+  PAGE,
+  runPackager,
+  switchSelector,
+  VIEW,
+  VIEWER_FRAME,
+} from "./extension-steps.mjs";
 import { addFixtureProject, FIXTURE_SPECIFICATION, openFixtureDocument } from "./fixture-project.mjs";
 
 export const name = "extensions";
 export const description =
   "Settings > Extensions: empty at first; Install from file… shows the not-verified confirmation and installs the packaged hello-viewer sample; its .hello.json document opens in the sandboxed viewer frame and the viewer draws it; the toolbar's Read | Source control checks Read, Source shows the file's text without the frame and Read brings the viewer back; turning the extension off shows the source text; Uninstall… confirms and returns to the empty state; light and dark screenshots";
 
-const VIEW = ".settings-view";
-const PAGE = `${VIEW} .settings-page-scroll[aria-label="Extensions"]`;
 const EMPTY = `${PAGE} p.extension-empty[role="status"]`;
 const ROW = `${PAGE} .extension-row[data-extension-id="hello-viewer"]`;
 // The row is `display: contents` (it has no box), so the harness waits for its switch.
-const SWITCH = `${ROW} button[role="switch"][aria-label="Turn on Hello viewer"]`;
+const SWITCH = switchSelector(ROW, "Hello viewer");
 const MENU_BUTTON = `${ROW} button[aria-label="Actions for Hello viewer"]`;
-const DIALOG = "dialog[open]";
-const VIEWER_FRAME = "iframe.plugin-viewer-frame";
 const READ_RADIO = ".document-bar [role=radio]:nth-child(1)";
 const SOURCE_RADIO = ".document-bar [role=radio]:nth-child(2)";
 const FIND_BAR = ".document-reader .find-bar";
@@ -51,12 +57,10 @@ async function expectPresentation(window, mode) {
 /** Packages the sample extension into the run directory with the SDK's own tool. */
 function packageSample(runDirectory) {
   const archive = join(runDirectory, "hello-viewer-1.0.0.zip");
-  const result = spawnSync(
-    process.execPath,
+  runPackager(
     [join(REPOSITORY, "sdk", "plugins", "package.mjs"), join(REPOSITORY, "examples", "plugins", "hello-viewer"), archive],
-    { encoding: "utf8" },
+    "Packaging the sample",
   );
-  if (result.status !== 0) throw new StepFailure(`Packaging the sample failed: ${result.stderr.trim()}`);
   return archive;
 }
 
@@ -65,40 +69,6 @@ function addHelloDocument(app) {
   const folder = join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION);
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, DOCUMENT_NAME), DOCUMENT_TEXT);
-}
-
-/**
- * Makes the page's file dialog answer `archive`. The interface locks `window.__TAURI_INTERNALS__`
- * (its `invoke` cannot be replaced) and CDP request interception does not see the host's `ipc`
- * scheme, so the page's `fetch` answers the one `choose_plugin_package` request itself, in the
- * shape the host does (JSON with the `Tauri-Response: ok` header); every other command goes on.
- */
-function answerPackageDialog(window, archive) {
-  return window.evaluate(`(() => {
-    const real = window.fetch.bind(window);
-    window.fetch = (input, init) => {
-      const url = typeof input === "string" ? input : input.url;
-      if (url.endsWith("/choose_plugin_package")) {
-        return Promise.resolve(new Response(JSON.stringify(${JSON.stringify(archive)}), {
-          headers: { "Content-Type": "application/json", "Tauri-Response": "ok" },
-        }));
-      }
-      return real(input, init);
-    };
-  })()`);
-}
-
-async function openExtensions(window) {
-  await window.focusApplicationPage();
-  await window.press(",", { ctrl: true });
-  await window.waitForSelector(VIEW);
-  await window.clickByName("Extensions", { role: "option" });
-  await window.waitForSelector(PAGE);
-}
-
-async function closeSettings(window) {
-  await window.press("Escape");
-  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}) === null`));
 }
 
 /** Clicks the button named `label` inside the open dialog. */

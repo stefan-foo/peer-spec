@@ -5,6 +5,7 @@ pub mod anchors;
 mod application_job;
 pub mod attachments;
 mod base64;
+mod bounded_process;
 mod cancellation;
 mod catalog;
 mod catalog_view;

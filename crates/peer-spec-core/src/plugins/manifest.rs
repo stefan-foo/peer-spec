@@ -1,8 +1,11 @@
-//! The `plugin.toml` manifest of an extension (SPEC-022 design, "Package and manifest").
+//! The `plugin.toml` manifest of an extension (SPEC-022 design, "Package and manifest"; SPEC-031
+//! design §1).
 //!
 //! Parsing refuses rather than guesses: an unknown key or contribution point is named, a schema
-//! version other than 1 is named, and only the `view` kind is accepted. The checks here cover the
-//! manifest text alone; whether each viewer's entry exists is the package's check
+//! version other than 1 is named, and only the `view` and `program` kinds are accepted. A
+//! program-only key (`[program]`, a viewer's `requests`, validators, agent tools and agent notes)
+//! without `kind = "program"` is refused naming the key. The checks here cover the manifest text
+//! alone; whether each viewer's entry and this computer's program exist is the package's check
 //! ([`super::package`]). Depends only on the error type and `toml`.
 use crate::WorkbenchError;
 use crate::spec_path::SpecPath;
@@ -18,7 +21,10 @@ pub(crate) const MANIFEST_NAME: &str = "plugin.toml";
 pub(crate) const BUILT_IN_SUFFIXES: [&str; 7] =
     [".md", ".markdown", ".png", ".jpg", ".jpeg", ".gif", ".webp"];
 
-const TOP_LEVEL_KEYS: [&str; 8] = [
+/// The systems a `[program]` table names, each `<std::env::consts::OS>-<ARCH>`.
+pub(crate) const PROGRAM_SYSTEMS: [&str; 3] = ["windows-x86_64", "macos-aarch64", "linux-x86_64"];
+
+const TOP_LEVEL_KEYS: [&str; 9] = [
     "schema_version",
     "id",
     "name",
@@ -26,18 +32,26 @@ const TOP_LEVEL_KEYS: [&str; 8] = [
     "publisher",
     "description",
     "kind",
+    "program",
     "contributes",
 ];
-const CONTRIBUTION_POINTS: [&str; 1] = ["viewers"];
-const VIEWER_KEYS: [&str; 2] = ["suffix", "entry"];
+const CONTRIBUTION_POINTS: [&str; 4] = ["viewers", "validators", "agent_tools", "agent_notes"];
+const VIEWER_KEYS: [&str; 3] = ["suffix", "entry", "requests"];
+const VALIDATOR_KEYS: [&str; 1] = ["suffix"];
+/// `[contributes.agent_tools]` is an empty table.
+const AGENT_TOOL_KEYS: [&str; 0] = [];
+const AGENT_NOTE_KEYS: [&str; 1] = ["text"];
 const TEXT_LIMIT: usize = 128;
 const DESCRIPTION_LIMIT: usize = 1024;
+const AGENT_NOTE_LIMIT: usize = 1000;
 const SUFFIX_LIMIT: usize = 64;
 
-/// A validated manifest of a view extension.
+/// A validated manifest of a view or program extension.
 ///
 /// Invariant: `id` matches `^[a-z0-9][a-z0-9-]{0,63}$`, `version` is `major.minor.patch` without
-/// leading zeros, there is at least one viewer, and no two viewers claim the same suffix.
+/// leading zeros and no two viewers claim the same suffix. A view extension (`program` is `None`)
+/// has at least one viewer and no viewer requests, validators, agent tools or agent note. Each
+/// validator suffix is claimed by one of the extension's own viewers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Manifest {
     pub id: String,
@@ -46,6 +60,14 @@ pub(crate) struct Manifest {
     pub publisher: String,
     pub description: Option<String>,
     pub viewers: Vec<ViewerContribution>,
+    /// The `[program]` table of a program extension; `None` for a view extension.
+    pub program: Option<ProgramContribution>,
+    /// The suffixes its `[[contributes.validators]]` check, in manifest order.
+    pub validators: Vec<String>,
+    /// Whether `[contributes.agent_tools]` is present: its program serves MCP tools to agents.
+    pub agent_tools: bool,
+    /// The text of `[contributes.agent_notes]`.
+    pub agent_note: Option<String>,
 }
 
 impl Manifest {
@@ -53,17 +75,50 @@ impl Manifest {
     pub(crate) fn suffixes(&self) -> impl Iterator<Item = &str> {
         self.viewers.iter().map(|viewer| viewer.suffix.as_str())
     }
+
+    /// The package-relative path of this computer's program, when this is a program extension
+    /// that has one.
+    pub(crate) fn current_program(&self) -> Option<&str> {
+        self.program.as_ref()?.for_system(&current_system())
+    }
 }
 
 /// One `[[contributes.viewers]]` entry: files whose name ends with `suffix` are drawn by the
 /// package's `entry` page.
 ///
 /// Invariant: `suffix` starts with `.`, is lowercase and is not built in; `entry` is a normalized
-/// package-relative path ending in `.html`.
+/// package-relative path ending in `.html`; `requests` is true only in a program extension.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ViewerContribution {
     pub suffix: String,
     pub entry: String,
+    /// Whether the viewer may ask its program through the app (`peer-spec/request`).
+    pub requests: bool,
+}
+
+/// The `[program]` table: one package-relative program path per system it supports.
+///
+/// Invariant: at least one entry; each system is one of [`PROGRAM_SYSTEMS`] and appears once;
+/// each path passes the package entry-name rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProgramContribution {
+    pub programs: Vec<(String, String)>,
+}
+
+impl ProgramContribution {
+    /// The program path for `system` (such as `windows-x86_64`), if the table names one.
+    pub(crate) fn for_system(&self, system: &str) -> Option<&str> {
+        self.programs
+            .iter()
+            .find(|(name, _)| name == system)
+            .map(|(_, path)| path.as_str())
+    }
+}
+
+/// This computer's `[program]` key, `<std::env::consts::OS>-<std::env::consts::ARCH>`, such as
+/// `windows-x86_64`.
+pub(crate) fn current_system() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
 #[derive(Deserialize)]
@@ -75,6 +130,7 @@ struct RawManifest {
     publisher: String,
     description: Option<String>,
     kind: String,
+    program: Option<toml::Table>,
     #[serde(default)]
     contributes: RawContributes,
 }
@@ -84,6 +140,10 @@ struct RawManifest {
 struct RawContributes {
     #[serde(default)]
     viewers: Vec<RawViewer>,
+    #[serde(default)]
+    validators: Vec<RawValidator>,
+    agent_tools: Option<RawAgentTools>,
+    agent_notes: Option<RawAgentNotes>,
 }
 
 #[derive(Deserialize)]
@@ -91,6 +151,25 @@ struct RawContributes {
 struct RawViewer {
     suffix: String,
     entry: String,
+    #[serde(default)]
+    requests: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawValidator {
+    suffix: String,
+}
+
+/// `[contributes.agent_tools]` is an empty table: the program lists its tools itself over MCP.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAgentTools {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAgentNotes {
+    text: String,
 }
 
 /// Parses and validates `plugin.toml` text.
@@ -122,33 +201,44 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
                 return Err(invalid(&format!("Unknown contribution point `{point}`.")));
             }
         }
-        if let Some(toml::Value::Array(viewers)) = points.get("viewers") {
-            for viewer in viewers {
-                if let toml::Value::Table(viewer) = viewer {
-                    for key in viewer.keys() {
-                        if !VIEWER_KEYS.contains(&key.as_str()) {
-                            return Err(invalid(&format!(
-                                "Unknown key `{key}` in contributes.viewers."
-                            )));
-                        }
+        for (point, keys) in [
+            ("viewers", VIEWER_KEYS.as_slice()),
+            ("validators", VALIDATOR_KEYS.as_slice()),
+        ] {
+            if let Some(toml::Value::Array(entries)) = points.get(point) {
+                for entry in entries {
+                    if let toml::Value::Table(entry) = entry {
+                        require_known_keys(entry, keys, &format!("contributes.{point}"))?;
                     }
                 }
             }
         }
+        for (point, keys) in [
+            ("agent_tools", AGENT_TOOL_KEYS.as_slice()),
+            ("agent_notes", AGENT_NOTE_KEYS.as_slice()),
+        ] {
+            if let Some(toml::Value::Table(entries)) = points.get(point) {
+                require_known_keys(entries, keys, &format!("contributes.{point}"))?;
+            }
+        }
+    }
+    if let Some(toml::Value::Table(program)) = table.get("program") {
+        require_known_keys(program, &PROGRAM_SYSTEMS, "program")?;
     }
     // Checked above; the typed form holds only what the version-1 schema describes.
     table.remove("schema_version");
     let raw: RawManifest = table
         .try_into()
         .map_err(|error: toml::de::Error| invalid(error.message()))?;
-    match raw.kind.as_str() {
-        "view" => {}
-        "program" => {
-            return Err(invalid(
-                "Program extensions are not supported yet; only view extensions can be installed.",
-            ));
-        }
+    let is_program = match raw.kind.as_str() {
+        "view" => false,
+        "program" => true,
         other => return Err(invalid(&format!("Unknown extension kind `{other}`."))),
+    };
+    if !is_program && let Some(key) = program_only_key(&raw) {
+        return Err(invalid(&format!(
+            "`{key}` needs kind = \"program\"; a view extension has no program."
+        )));
     }
     require_id(&raw.id)?;
     require_version(&raw.version)?;
@@ -158,11 +248,20 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
         .description
         .map(|description| require_text("description", description, DESCRIPTION_LIMIT))
         .transpose()?;
-    if raw.contributes.viewers.is_empty() {
+    if !is_program && raw.contributes.viewers.is_empty() {
         return Err(invalid(
             "A view extension needs at least one [[contributes.viewers]] entry.",
         ));
     }
+    let program = match raw.program {
+        Some(program) => Some(require_program(program)?),
+        None if is_program => {
+            return Err(invalid(
+                "A program extension needs a [program] table naming its program.",
+            ));
+        }
+        None => None,
+    };
     let mut viewers: Vec<ViewerContribution> = Vec::new();
     for viewer in raw.contributes.viewers {
         require_suffix(&viewer.suffix)?;
@@ -175,8 +274,33 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
         viewers.push(ViewerContribution {
             suffix: viewer.suffix,
             entry: require_entry(&viewer.entry)?,
+            requests: viewer.requests,
         });
     }
+    let mut validators: Vec<String> = Vec::new();
+    for validator in raw.contributes.validators {
+        if !viewers
+            .iter()
+            .any(|viewer| viewer.suffix == validator.suffix)
+        {
+            return Err(invalid(&format!(
+                "The suffix `{}` in contributes.validators is not claimed by a viewer of this extension.",
+                validator.suffix
+            )));
+        }
+        if validators.contains(&validator.suffix) {
+            return Err(invalid(&format!(
+                "The suffix {} is validated twice.",
+                validator.suffix
+            )));
+        }
+        validators.push(validator.suffix);
+    }
+    let agent_note = raw
+        .contributes
+        .agent_notes
+        .map(|note| require_text("contributes.agent_notes.text", note.text, AGENT_NOTE_LIMIT))
+        .transpose()?;
     Ok(Manifest {
         id: raw.id,
         name,
@@ -184,7 +308,59 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
         publisher,
         description,
         viewers,
+        program,
+        validators,
+        agent_tools: raw.contributes.agent_tools.is_some(),
+        agent_note,
     })
+}
+
+/// The first key of `raw` that only a program extension may have, as the manifest names it.
+fn program_only_key(raw: &RawManifest) -> Option<&'static str> {
+    if raw.program.is_some() {
+        Some("program")
+    } else if raw.contributes.viewers.iter().any(|viewer| viewer.requests) {
+        Some("requests")
+    } else if !raw.contributes.validators.is_empty() {
+        Some("contributes.validators")
+    } else if raw.contributes.agent_tools.is_some() {
+        Some("contributes.agent_tools")
+    } else if raw.contributes.agent_notes.is_some() {
+        Some("contributes.agent_notes")
+    } else {
+        None
+    }
+}
+
+/// Refuses a key of `table` (at `place` in the manifest) that is not one of `known`.
+fn require_known_keys(
+    table: &toml::Table,
+    known: &[&str],
+    place: &str,
+) -> Result<(), WorkbenchError> {
+    match table.keys().find(|key| !known.contains(&key.as_str())) {
+        Some(key) => Err(invalid(&format!("Unknown key `{key}` in {place}."))),
+        None => Ok(()),
+    }
+}
+
+/// Checks the `[program]` table, whose keys were checked against [`PROGRAM_SYSTEMS`]: at least one
+/// program, each a path string that passes the package entry-name rule.
+fn require_program(table: toml::Table) -> Result<ProgramContribution, WorkbenchError> {
+    let mut programs = Vec::with_capacity(table.len());
+    for (system, path) in table {
+        let toml::Value::String(path) = path else {
+            return Err(invalid(&format!("program.{system} must be a path string.")));
+        };
+        super::package::require_entry_name(&path)?;
+        programs.push((system, path));
+    }
+    if programs.is_empty() {
+        return Err(invalid(
+            "[program] needs a program for at least one of windows-x86_64, macos-aarch64 and linux-x86_64.",
+        ));
+    }
+    Ok(ProgramContribution { programs })
 }
 
 /// Refuses an extension id outside `^[a-z0-9][a-z0-9-]{0,63}$`.

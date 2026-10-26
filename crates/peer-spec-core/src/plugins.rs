@@ -1,15 +1,20 @@
-//! Extensions (SPEC-022, first increment D9): view extensions installed from a zip package, kept
-//! in `<data>/plugins/<id>/` and recorded in the personal settings file `<data>/plugins.json`.
+//! Extensions (SPEC-022, first increment D9; SPEC-031): view and program extensions installed
+//! from a zip package, kept in `<data>/plugins/<id>/` and recorded in the personal settings file
+//! `<data>/plugins.json`.
 //!
-//! An installed extension is *active* when it is enabled, its folder is valid and none of its
-//! suffixes is already claimed by another active extension. Only active extensions claim file
-//! suffixes (`Claims`, kept in [`ClaimsCache`] until a registry write) and serve files
-//! ([`Workbench::plugin_asset`]). Nothing here starts a
-//! program or reaches the network; installing only unpacks files.
+//! An installed extension is *active* when it is enabled, its folder is valid, a program
+//! extension has a program for this computer, and none of its suffixes is already claimed by
+//! another active extension. Only active extensions claim file suffixes, validate proposed files
+//! and give agents tools and notes (`Claims`, kept in [`ClaimsCache`] until a registry write) and
+//! serve files ([`Workbench::plugin_asset`]). Installing only unpacks files; an active program
+//! extension's program runs only for a request of its viewer ([`Workbench::plugin_request`]),
+//! a validation of a proposed file (`validation`) or an agent run, never to render a view.
 //!
 //! Submodules: `manifest` (the `plugin.toml` rules), `package` (zip checks, limits and
-//! extraction) and `registry` (`plugins.json` and installed folders). Depends on `files` for
-//! handle-relative reads and on the writer section for registry writes and their change notices.
+//! extraction), `registry` (`plugins.json` and installed folders), `program` (one-shot program
+//! requests) and `validation` (the review gate and its cache). Depends on `files` for
+//! handle-relative reads, on `bounded_process` for programs and on the writer section for
+//! registry writes and their change notices.
 use crate::spec_path::SpecPath;
 use crate::{
     Cancellation, CoreState, DocumentKind, SettingsArea, Workbench, WorkbenchError, WriterSection,
@@ -24,7 +29,17 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 mod manifest;
 mod package;
+mod program;
 mod registry;
+#[cfg(test)]
+pub(crate) mod test_support;
+mod validation;
+
+pub(crate) use validation::{Findings, Refusal, Validation, ValidationCache, Verdict};
+pub use validation::{ModelChange, ModelChangeKind};
+
+/// The problem of a program extension whose package has no program for this computer.
+const NO_PROGRAM: &str = "This extension has no program for this computer.";
 
 /// What an extension package would install, read from the package without installing it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -38,6 +53,12 @@ pub struct PluginPackagePreview {
     pub description: Option<String>,
     /// The file suffixes its viewers claim, such as `.hello.json`.
     pub viewers: Vec<String>,
+    /// Whether it is a program extension: it runs a program on this computer.
+    pub program: bool,
+    /// Whether its program gives agents tools.
+    pub agent_tools: bool,
+    /// The file suffixes its program validates in proposals.
+    pub validators: Vec<String>,
     /// The SHA-256 of the package file in lowercase hex; [`Workbench::install_plugin`] requires
     /// the same value.
     pub checksum: String,
@@ -48,7 +69,8 @@ pub struct PluginPackagePreview {
 /// One installed extension as the Extensions page lists it.
 ///
 /// When its folder is missing or invalid, `problem` says so, `name` is the id, `version` and
-/// `publisher` are empty and `viewers` is empty: nothing of the folder is used.
+/// `publisher` are empty, `viewers` and `validators` are empty and `program` and `agent_tools`
+/// are false: nothing of the folder is used.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -59,11 +81,18 @@ pub struct InstalledPlugin {
     pub publisher: String,
     pub description: Option<String>,
     pub viewers: Vec<String>,
+    /// Whether it is a program extension: it runs a program on this computer.
+    pub program: bool,
+    /// Whether its program gives agents tools.
+    pub agent_tools: bool,
+    /// The file suffixes its program validates in proposals.
+    pub validators: Vec<String>,
     /// The checksum of the package it was installed from.
     pub checksum: String,
     /// Whether it is turned on. An enabled extension with a `problem` is still not used.
     pub enabled: bool,
-    /// Why it is not used, or a suffix conflict that keeps it off; `None` when nothing is wrong.
+    /// Why it is not used (missing files, no program for this computer) or a suffix conflict
+    /// that keeps it off; `None` when nothing is wrong.
     pub problem: Option<String>,
 }
 
@@ -75,6 +104,24 @@ pub struct PluginViewer {
     pub plugin_name: String,
     /// The viewer page, a path inside the extension's folder.
     pub entry: String,
+    /// Whether the viewer may ask its program ([`Workbench::plugin_request`]).
+    pub requests: bool,
+}
+
+/// An active program extension, as viewer requests, validation and agent runs use it
+/// (SPEC-031 §1, §5). Part of a [`Claims`] snapshot: valid until the next registry write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ActiveProgram {
+    pub id: String,
+    pub name: String,
+    /// The checksum of the package it was installed from; it changes with every install.
+    pub checksum: String,
+    /// The absolute path of this computer's program in the installed folder.
+    pub program: PathBuf,
+    /// Whether its program serves agent tools over MCP (`<program> mcp --root <dir>`).
+    pub agent_tools: bool,
+    /// The note added to agent turns, plain text of 1 to 1,000 characters.
+    pub agent_note: Option<String>,
 }
 
 /// A file of an active extension, served to the viewer frame.
@@ -85,26 +132,32 @@ pub struct PluginAsset {
     pub mime: String,
 }
 
-/// What the active extensions claim: their viewers by suffix, longest first, and their ids.
+/// What the active extensions claim: their viewers and validators by suffix, longest first,
+/// their ids, and their programs.
 ///
 /// A value read from the registry and installed folders at one moment. [`ClaimsCache`] keeps the
 /// latest one until a registry change replaces it.
 pub(crate) struct Claims {
     viewers: Vec<(String, PluginViewer)>,
+    /// `(suffix, extension id)` of each validator.
+    validators: Vec<(String, String)>,
     active: Vec<String>,
+    /// Sorted by id.
+    programs: Vec<ActiveProgram>,
 }
 
 impl Claims {
     /// Reads the claims of the extensions installed in `directory`.
     fn read(directory: &Path) -> Result<Self, WorkbenchError> {
-        let active: Vec<Manifest> = evaluate(directory, &registry::load(directory)?, None)
-            .into_iter()
-            .filter(Evaluated::active)
-            .filter_map(|evaluated| evaluated.manifest.ok())
-            .collect();
+        let active: Vec<(RegistryEntry, Manifest)> =
+            evaluate(directory, &registry::load(directory)?, None)
+                .into_iter()
+                .filter(Evaluated::active)
+                .filter_map(|evaluated| Some((evaluated.entry, evaluated.manifest.ok()?)))
+                .collect();
         let mut viewers: Vec<(String, PluginViewer)> = active
             .iter()
-            .flat_map(|manifest| {
+            .flat_map(|(_, manifest)| {
                 manifest.viewers.iter().map(|viewer| {
                     (
                         viewer.suffix.clone(),
@@ -112,15 +165,50 @@ impl Claims {
                             plugin_id: manifest.id.clone(),
                             plugin_name: manifest.name.clone(),
                             entry: viewer.entry.clone(),
+                            requests: viewer.requests,
                         },
                     )
                 })
             })
             .collect();
-        viewers.sort_by(|(left, _), (right, _)| right.len().cmp(&left.len()).then(left.cmp(right)));
+        viewers.sort_by(|(left, _), (right, _)| longest_first(left, right));
+        let mut validators: Vec<(String, String)> = active
+            .iter()
+            .flat_map(|(_, manifest)| {
+                manifest
+                    .validators
+                    .iter()
+                    .map(|suffix| (suffix.clone(), manifest.id.clone()))
+            })
+            .collect();
+        validators.sort_by(|(left, _), (right, _)| longest_first(left, right));
+        // An active program extension has a program for this computer (see `unusable`).
+        let mut programs: Vec<ActiveProgram> = active
+            .iter()
+            .filter_map(|(entry, manifest)| {
+                let program = manifest.current_program()?;
+                Some(ActiveProgram {
+                    id: manifest.id.clone(),
+                    name: manifest.name.clone(),
+                    checksum: entry.checksum.clone(),
+                    program: program.split('/').fold(
+                        registry::installed_folder(directory, &manifest.id),
+                        |path, part| path.join(part),
+                    ),
+                    agent_tools: manifest.agent_tools,
+                    agent_note: manifest.agent_note.clone(),
+                })
+            })
+            .collect();
+        programs.sort_by(|left, right| left.id.cmp(&right.id));
         Ok(Self {
             viewers,
-            active: active.into_iter().map(|manifest| manifest.id).collect(),
+            validators,
+            active: active
+                .into_iter()
+                .map(|(_, manifest)| manifest.id)
+                .collect(),
+            programs,
         })
     }
 
@@ -137,6 +225,33 @@ impl Claims {
             .map(|(_, viewer)| viewer)
     }
 
+    /// The program extension that validates `relative`'s file name (case-insensitively; the
+    /// longest validated suffix wins), if any.
+    pub(crate) fn validator(&self, relative: &str) -> Option<&ActiveProgram> {
+        if self.validators.is_empty() {
+            return None;
+        }
+        let name = relative.rsplit('/').next()?.to_lowercase();
+        let (_, id) = self
+            .validators
+            .iter()
+            .find(|(suffix, _)| name.ends_with(suffix.as_str()))?;
+        self.program(id)
+    }
+
+    /// Every active program extension, sorted by id: its id, name, absolute program path,
+    /// whether it gives agents tools, and its agent note. Agent runs read this snapshot once
+    /// per launch; it changes only with a registry write (install, turning on or off,
+    /// uninstall), which also publishes `SettingsChanged { area: Plugins }`.
+    pub(crate) fn programs(&self) -> &[ActiveProgram] {
+        &self.programs
+    }
+
+    /// The active program extension `plugin_id`, if it is one.
+    pub(crate) fn program(&self, plugin_id: &str) -> Option<&ActiveProgram> {
+        self.programs.iter().find(|program| program.id == plugin_id)
+    }
+
     /// The document kind of `relative`: source text when an extension claims it, else the
     /// built-in kind.
     pub(crate) fn kind(&self, relative: &str) -> DocumentKind {
@@ -147,10 +262,15 @@ impl Claims {
         }
     }
 
-    /// Whether extension `plugin_id` is active (enabled, valid and without a conflict).
+    /// Whether extension `plugin_id` is active (enabled, valid and without a problem).
     fn is_active(&self, plugin_id: &str) -> bool {
         self.active.iter().any(|id| id == plugin_id)
     }
+}
+
+/// Orders suffixes longest first, then by text, so the first match is the longest.
+fn longest_first(left: &str, right: &str) -> std::cmp::Ordering {
+    right.len().cmp(&left.len()).then(left.cmp(right))
 }
 
 /// The latest [`Claims`] of the data directory, shared by inventories, document reads, the watch
@@ -209,17 +329,18 @@ impl CoreState {
     }
 }
 
-/// One registry entry with its installed manifest (or the problem reading it) and the suffix
-/// conflict that keeps it from being used.
+/// One registry entry with its installed manifest (or the problem reading it) and the problem
+/// that keeps a readable one from being used: no program for this computer, or a suffix
+/// conflict.
 struct Evaluated {
     entry: RegistryEntry,
     manifest: Result<Manifest, String>,
-    conflict: Option<String>,
+    problem: Option<String>,
 }
 
 impl Evaluated {
     fn active(&self) -> bool {
-        self.entry.enabled && self.manifest.is_ok() && self.conflict.is_none()
+        self.entry.enabled && self.manifest.is_ok() && self.problem.is_none()
     }
 
     fn sort_key(&self) -> (String, String) {
@@ -234,6 +355,9 @@ impl Evaluated {
         match self.manifest {
             Ok(manifest) => InstalledPlugin {
                 viewers: manifest.suffixes().map(str::to_owned).collect(),
+                program: manifest.program.is_some(),
+                agent_tools: manifest.agent_tools,
+                validators: manifest.validators,
                 id: self.entry.id,
                 name: manifest.name,
                 version: manifest.version,
@@ -241,7 +365,7 @@ impl Evaluated {
                 description: manifest.description,
                 checksum: self.entry.checksum,
                 enabled: self.entry.enabled,
-                problem: self.conflict,
+                problem: self.problem,
             },
             Err(problem) => InstalledPlugin {
                 name: self.entry.id.clone(),
@@ -250,6 +374,9 @@ impl Evaluated {
                 publisher: String::new(),
                 description: None,
                 viewers: Vec::new(),
+                program: false,
+                agent_tools: false,
+                validators: Vec::new(),
                 checksum: self.entry.checksum,
                 enabled: self.entry.enabled,
                 problem: Some(problem),
@@ -259,9 +386,10 @@ impl Evaluated {
 }
 
 /// Reads every installed manifest of `registry`, except the entry `excluded` names, and decides
-/// which extensions are active, sorted by name. Enabled extensions claim their suffixes in name
-/// order; a later one whose suffix is taken, and a disabled one whose suffix an active one claims,
-/// gets that conflict.
+/// which extensions are active, sorted by name. One that cannot be used on this computer gets
+/// that problem and claims nothing. Enabled extensions claim their suffixes in name order; a
+/// later one whose suffix is taken, and a disabled one whose suffix an active one claims, gets
+/// that conflict.
 fn evaluate(directory: &Path, registry: &Registry, excluded: Option<&str>) -> Vec<Evaluated> {
     let mut evaluated: Vec<Evaluated> = registry
         .plugins
@@ -270,7 +398,7 @@ fn evaluate(directory: &Path, registry: &Registry, excluded: Option<&str>) -> Ve
         .map(|entry| Evaluated {
             manifest: registry::installed_manifest(directory, &entry.id),
             entry: entry.clone(),
-            conflict: None,
+            problem: None,
         })
         .collect();
     evaluated.sort_by_key(Evaluated::sort_key);
@@ -283,13 +411,20 @@ fn evaluate(directory: &Path, registry: &Registry, excluded: Option<&str>) -> Ve
             let Ok(manifest) = &item.manifest else {
                 continue;
             };
-            item.conflict = conflict(manifest, &claimed);
-            if enabled_pass && item.conflict.is_none() {
+            item.problem = unusable(manifest).or_else(|| conflict(manifest, &claimed));
+            if enabled_pass && item.problem.is_none() {
                 claimed.extend(claimed_by(manifest));
             }
         }
     }
     evaluated
+}
+
+/// Why `manifest` cannot be used on this computer whatever the other extensions claim: a program
+/// extension without a program for it.
+fn unusable(manifest: &Manifest) -> Option<String> {
+    (manifest.program.is_some() && manifest.current_program().is_none())
+        .then(|| NO_PROGRAM.to_owned())
 }
 
 /// The `(suffix, extension name)` pairs `manifest` claims while it is active.
@@ -362,6 +497,9 @@ impl Workbench {
             .map(|installed| installed.version);
         Ok(PluginPackagePreview {
             viewers: manifest.suffixes().map(str::to_owned).collect(),
+            program: manifest.program.is_some(),
+            agent_tools: manifest.agent_tools,
+            validators: manifest.validators,
             id: manifest.id,
             name: manifest.name,
             version: manifest.version,
@@ -377,10 +515,10 @@ impl Workbench {
     /// The package is read and checked again; when its checksum is no longer `checksum` (the
     /// value [`Self::inspect_plugin_package`] showed) nothing is installed and the error is
     /// [`WorkbenchError::Conflict`]. The files are unpacked into a staging folder under
-    /// `<data>/plugins/` and then moved into place. The extension is on afterwards unless an
-    /// active extension already claims one of its suffixes (then it stays off with that problem)
-    /// or it replaces a version that was turned off (then it stays off).
-    /// Publishes `SettingsChanged { area: Plugins }`.
+    /// `<data>/plugins/` and then moved into place. The extension is on afterwards unless it
+    /// has no program for this computer or an active extension already claims one of its
+    /// suffixes (then it stays off with that problem), or it replaces a version that was turned
+    /// off (then it stays off). Publishes `SettingsChanged { area: Plugins }`.
     pub fn install_plugin(
         &self,
         path: &str,
@@ -402,12 +540,16 @@ impl Workbench {
         let state = self.writer()?;
         let mut saved = registry::load(directory)?;
         let manifest = package.manifest;
-        let problem = conflict(
-            &manifest,
-            &claimed_by_others(directory, &saved, &manifest.id),
-        );
+        let problem = unusable(&manifest).or_else(|| {
+            conflict(
+                &manifest,
+                &claimed_by_others(directory, &saved, &manifest.id),
+            )
+        });
         // A replaced version that was turned off stays off; the update is not a choice to use it.
-        let kept_off = saved.entry(&manifest.id).is_some_and(|entry| !entry.enabled);
+        let kept_off = saved
+            .entry(&manifest.id)
+            .is_some_and(|entry| !entry.enabled);
         let entry = RegistryEntry {
             id: manifest.id.clone(),
             enabled: problem.is_none() && !kept_off,
@@ -444,7 +586,7 @@ impl Workbench {
         Ok(Evaluated {
             entry,
             manifest: Ok(manifest),
-            conflict: problem,
+            problem,
         }
         .into_installed())
     }
@@ -460,9 +602,10 @@ impl Workbench {
     }
 
     /// Turns extension `plugin_id` on or off (globally, D8). Enabling refuses with
-    /// [`WorkbenchError::Conflict`] when its files are missing or invalid, or when an active
-    /// extension already claims one of its suffixes (the message names it). An unknown id is
-    /// [`WorkbenchError::NotFound`]. Publishes `SettingsChanged { area: Plugins }`.
+    /// [`WorkbenchError::Conflict`] when its files are missing or invalid, when it has no program
+    /// for this computer, or when an active extension already claims one of its suffixes (the
+    /// message names it). An unknown id is [`WorkbenchError::NotFound`]. Publishes
+    /// `SettingsChanged { area: Plugins }`.
     pub fn set_plugin_enabled(
         &self,
         plugin_id: &str,
@@ -479,25 +622,28 @@ impl Workbench {
         // The others' activity does not depend on this extension when it claims last, so one
         // evaluation of them decides both the refusal and the saved state.
         let manifest = registry::installed_manifest(directory, plugin_id);
-        let problem = manifest.as_ref().ok().and_then(|manifest| {
+        let not_here = manifest.as_ref().ok().and_then(unusable);
+        let taken = manifest.as_ref().ok().and_then(|manifest| {
             conflict(manifest, &claimed_by_others(directory, &saved, plugin_id))
         });
         if enabled {
-            match (&manifest, &problem) {
-                (Err(problem), _) => return Err(WorkbenchError::Conflict(problem.clone())),
-                (Ok(_), Some(conflict)) => {
+            match (&manifest, &not_here, &taken) {
+                (Err(problem), _, _) | (Ok(_), Some(problem), _) => {
+                    return Err(WorkbenchError::Conflict(problem.clone()));
+                }
+                (Ok(_), None, Some(taken)) => {
                     return Err(WorkbenchError::Conflict(format!(
-                        "{conflict} Turn it off first."
+                        "{taken} Turn it off first."
                     )));
                 }
-                (Ok(_), None) => {}
+                (Ok(_), None, None) => {}
             }
         }
         save_registry(&self.core, &state, &saved)?;
         Ok(Evaluated {
             entry,
             manifest,
-            conflict: problem,
+            problem: not_here.or(taken),
         }
         .into_installed())
     }
@@ -512,13 +658,36 @@ impl Workbench {
         if saved.entry(plugin_id).is_none() {
             return Err(not_installed(plugin_id));
         }
-        match std::fs::remove_dir_all(registry::installed_folder(directory, plugin_id)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+        // The folder is moved aside first, so a file in use (a running program, on Windows)
+        // refuses the whole removal instead of leaving a half-deleted folder.
+        let removed = WorkFolder::reserve(&registry::plugins_folder(directory), "removed");
+        let removed = match std::fs::rename(
+            registry::installed_folder(directory, plugin_id),
+            &removed.path,
+        ) {
+            Ok(()) => Some(removed),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                removed.disarm();
+                None
+            }
+            Err(error) => {
+                removed.disarm();
+                return Err(error.into());
+            }
+        };
         saved.plugins.retain(|entry| entry.id != plugin_id);
-        save_registry(&self.core, &state, &saved)
+        if let Err(error) = save_registry(&self.core, &state, &saved) {
+            return Err(match removed {
+                Some(removed) => restore(
+                    &registry::installed_folder(directory, plugin_id),
+                    Some(removed),
+                    error,
+                ),
+                None => error,
+            });
+        }
+        // `removed` drops here and deletes the files.
+        Ok(())
     }
 
     /// The file `path` (relative, `/`-separated) of extension `plugin_id`, for its viewer frame.
@@ -557,6 +726,99 @@ impl Workbench {
             mime: mime(path).into(),
         })
     }
+
+    /// Asks the program of extension `plugin_id`, for its viewer of document `path` in
+    /// specification `specification_id`, to answer `method` with `params` (SPEC-031 §3). The
+    /// core reads the document itself and sends its saved text with the request; runs the
+    /// program once, bounded by its limits and `cancellation`. Call it on the external lane.
+    ///
+    /// Errors: [`WorkbenchError::InvalidInput`] for a method outside
+    /// `^[a-z][a-z0-9_.-]{0,63}$`, for a viewer that does not make requests, and for the error the
+    /// program answered (its message); [`WorkbenchError::Limit`] for `params` over 1 MiB of
+    /// JSON; [`WorkbenchError::Conflict`] when the document's revision is no longer `revision` or
+    /// extension `plugin_id` no longer draws it; [`WorkbenchError::Unavailable`] when the program
+    /// did not answer; the errors of reading the document.
+    pub fn plugin_request(
+        &self,
+        specification_id: &str,
+        plugin_id: &str,
+        path: &str,
+        revision: &str,
+        method: &str,
+        params: &serde_json::Value,
+        cancellation: &Cancellation,
+    ) -> Result<serde_json::Value, WorkbenchError> {
+        require_method(method)?;
+        if serde_json::to_vec(params)?.len() > REQUEST_PARAMS_LIMIT {
+            return Err(WorkbenchError::Limit(format!(
+                "The request parameters are larger than {} MiB.",
+                REQUEST_PARAMS_LIMIT / 1024 / 1024
+            )));
+        }
+        let document =
+            self.read_document_with_cancellation(specification_id, path, cancellation)?;
+        let viewer = document
+            .viewer
+            .as_ref()
+            .filter(|viewer| viewer.plugin_id == plugin_id)
+            .ok_or_else(|| {
+                WorkbenchError::Conflict(format!(
+                    "{path} is no longer shown by the extension {plugin_id}."
+                ))
+            })?;
+        if !viewer.requests {
+            return Err(WorkbenchError::InvalidInput(format!(
+                "The viewer of {} does not make requests.",
+                viewer.plugin_name
+            )));
+        }
+        if document.revision != revision {
+            return Err(WorkbenchError::Conflict(format!(
+                "{path} changed. The viewer asks again with the new text."
+            )));
+        }
+        let claims = self.core.plugin_claims()?;
+        let program = claims.program(plugin_id).ok_or_else(|| {
+            WorkbenchError::Conflict(format!(
+                "{path} is no longer shown by the extension {plugin_id}."
+            ))
+        })?;
+        match program::request(
+            self.core.directory(),
+            program,
+            method,
+            params,
+            Some(program::RequestDocument {
+                path,
+                source: &document.source,
+            }),
+            cancellation,
+        )? {
+            program::Answer::Result(result) => Ok(result),
+            program::Answer::Error(message) => Err(WorkbenchError::InvalidInput(message)),
+        }
+    }
+}
+
+/// The largest `params` of a viewer request, as JSON bytes.
+const REQUEST_PARAMS_LIMIT: usize = 1024 * 1024;
+
+/// Refuses a viewer request method outside `^[a-z][a-z0-9_.-]{0,63}$`.
+fn require_method(method: &str) -> Result<(), WorkbenchError> {
+    let mut characters = method.chars();
+    let valid = characters
+        .next()
+        .is_some_and(|first| first.is_ascii_lowercase())
+        && method.len() <= 64
+        && characters
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-'));
+    if valid {
+        Ok(())
+    } else {
+        Err(WorkbenchError::InvalidInput(format!(
+            "The request method `{method}` is not valid: use 1 to 64 lowercase letters, digits, dots, hyphens and underscores, starting with a letter."
+        )))
+    }
 }
 
 fn not_installed(plugin_id: &str) -> WorkbenchError {
@@ -585,8 +847,9 @@ fn restore(target: &Path, replaced: Option<WorkFolder>, error: WorkbenchError) -
     }
 }
 
-/// A uniquely named folder under `<data>/plugins/` (`.<purpose>-<uuid>`, never a valid id) that
-/// is removed with its contents when dropped, unless disarmed.
+/// A uniquely named folder, under `<data>/plugins/` (`.<purpose>-<uuid>`, never a valid id) or
+/// a program's run folder (`<data>/plugin-runs/<uuid>`), that is removed with its contents when
+/// dropped, unless disarmed.
 ///
 /// Drop cannot report a failed removal; it is logged, and the leftover is never used because no
 /// registry entry names it.
@@ -598,17 +861,25 @@ struct WorkFolder {
 impl WorkFolder {
     /// Creates the folder.
     fn create(plugins: &Path, purpose: &str) -> Result<Self, WorkbenchError> {
-        let folder = Self::reserve(plugins, purpose);
-        std::fs::create_dir(&folder.path)?;
-        Ok(folder)
+        Self::create_at(Self::name(plugins, purpose))
+    }
+
+    /// Creates the new folder `path`, whose parent exists.
+    fn create_at(path: PathBuf) -> Result<Self, WorkbenchError> {
+        std::fs::create_dir(&path)?;
+        Ok(Self { path, armed: true })
     }
 
     /// Names a folder that does not exist yet, for a rename into it.
     fn reserve(plugins: &Path, purpose: &str) -> Self {
         Self {
-            path: plugins.join(format!(".{purpose}-{}", uuid::Uuid::new_v4())),
+            path: Self::name(plugins, purpose),
             armed: true,
         }
+    }
+
+    fn name(plugins: &Path, purpose: &str) -> PathBuf {
+        plugins.join(format!(".{purpose}-{}", uuid::Uuid::new_v4()))
     }
 
     fn disarm(mut self) {

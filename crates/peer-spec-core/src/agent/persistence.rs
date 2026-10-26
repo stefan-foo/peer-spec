@@ -766,6 +766,23 @@ pub(crate) fn load(connection: &Connection, id: &str) -> Result<Option<AgentRun>
         .map(|value| serde_json::from_str(&value).map_err(Into::into))
         .transpose()
 }
+
+/// The proposal run `run_id` published, from its result receipt; `None` while no result was
+/// committed or when the result published none.
+pub(super) fn run_proposal_id(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    Ok(connection
+        .query_row(
+            "SELECT proposal_id FROM agent_result_receipts WHERE run_id=?1",
+            [run_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
+}
+
 /// Snapshot keys the run's typed value does not carry: the work steps, the context usage
 /// (SPEC-012 D4) and why its session takes no steered messages (SPEC-016 DD-13a). The turn records
 /// them; [`save`] keeps whichever exist when it rewrites the run.

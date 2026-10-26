@@ -678,6 +678,135 @@ button.change-card-header:focus-visible,
   color: var(--diff-remove-text);
 }
 
+/* The invariant and rule changes of a suggestion (SPEC-031 D45): one quiet line on the card that
+   opens a native popover, and a collapsed disclosure in the review dialog. */
+.model-changes-line {
+  align-self: flex-start;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  font: inherit;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+  background: none;
+  border: 0;
+}
+
+.model-changes-line:hover,
+.model-changes-line[aria-expanded="true"] {
+  color: var(--color-text);
+}
+
+.model-changes-line:focus-visible,
+.model-changes-disclosure > summary:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+/* A native top-layer popover, placed by useAnchoredOverlay in window coordinates. */
+.model-changes-popover {
+  position: fixed;
+  inset: auto;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: var(--size-popover-width);
+  max-width: calc(100vw - 16px);
+  max-height: min(360px, calc(100vh - 32px));
+  margin: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+  font-size: var(--font-size-callout);
+  line-height: var(--line-height-prose);
+  color: var(--color-text);
+  user-select: text;
+  background: var(--color-popover);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-popover);
+}
+
+.model-changes-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.model-changes-list section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.model-changes-group {
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--font-weight-medium);
+}
+
+.model-changes-list ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.model-changes-disclosure {
+  font-size: var(--font-size-callout);
+}
+
+.model-changes-disclosure > summary {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  min-width: 0;
+  color: var(--color-text-secondary);
+  list-style: none;
+  cursor: default;
+}
+
+.model-changes-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.model-changes-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-changes-chevron {
+  display: inline-flex;
+  flex: none;
+  transition: transform var(--dur-fast) var(--ease-move);
+}
+
+.model-changes-disclosure[open] > summary .model-changes-chevron {
+  transform: rotate(90deg);
+}
+
+.model-changes-disclosure > .model-changes-list {
+  max-height: 160px;
+  padding-block-start: var(--space-2);
+  padding-inline-start: calc(12px + var(--space-1));
+  overflow-y: auto;
+}
+
+@media (forced-colors: active) {
+  .model-changes-popover {
+    border: 1px solid CanvasText;
+  }
+}
+
 /* An expanded file scrolls on its own: a large change never stretches the transcript. */
 .change-card .proposal-diff,
 .change-card-lines {

@@ -810,7 +810,7 @@ describe("reader extension viewer", () => {
     relative_path: "card.hello.json",
     source: '{"hello":"world"}',
     html: "",
-    viewer: { plugin_id: "hello-viewer", plugin_name: "Hello viewer", entry: "viewer.html" },
+    viewer: { plugin_id: "hello-viewer", plugin_name: "Hello viewer", entry: "viewer.html", requests: false },
   };
   const element = () =>
     h(

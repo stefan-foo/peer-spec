@@ -35,8 +35,12 @@ fn a_valid_manifest_parses() {
         vec![ViewerContribution {
             suffix: ".hello.json".into(),
             entry: "viewer.html".into(),
+            requests: false,
         }]
     );
+    assert_eq!(manifest.program, None);
+    assert!(manifest.validators.is_empty() && !manifest.agent_tools);
+    assert_eq!(manifest.agent_note, None);
 }
 
 #[test]
@@ -44,12 +48,9 @@ fn unknown_keys_and_contribution_points_are_named() {
     let message = refusal(&VALID.replace("kind = \"view\"", "kind = \"view\"\nhomepage = \"x\""));
     assert!(message.contains("`homepage`"), "{message}");
     let message = refusal(&format!(
-        "{VALID}\n[[contributes.validators]]\nsuffix = \".x\"\n"
+        "{VALID}\n[[contributes.themes]]\nsuffix = \".x\"\n"
     ));
-    assert!(
-        message.contains("contribution point `validators`"),
-        "{message}"
-    );
+    assert!(message.contains("contribution point `themes`"), "{message}");
     let message = refusal(&VALID.replace(
         "entry = \"viewer.html\"",
         "entry = \"viewer.html\"\nicon = \"i.png\"",
@@ -73,14 +74,166 @@ fn another_schema_version_is_refused_with_the_version_named() {
 }
 
 #[test]
-fn only_the_view_kind_is_accepted() {
+fn only_the_view_and_program_kinds_are_accepted() {
     let message = refusal(&VALID.replace("kind = \"view\"", "kind = \"program\""));
-    assert!(
-        message.contains("Program extensions are not supported yet"),
-        "{message}"
-    );
+    assert!(message.contains("needs a [program] table"), "{message}");
     let message = refusal(&VALID.replace("kind = \"view\"", "kind = \"theme\""));
     assert!(message.contains("`theme`"), "{message}");
+}
+
+const PROGRAM: &str = r#"
+schema_version = 1
+id = "event-demo"
+name = "Event demo viewer"
+version = "0.1.0"
+publisher = "Peer Spec"
+kind = "program"
+
+[program]
+windows-x86_64 = "bin/windows-x86_64/event-demo.exe"
+linux-x86_64 = "bin/linux-x86_64/event-demo"
+
+[[contributes.viewers]]
+suffix = ".demo.yaml"
+entry = "viewer/viewer.html"
+requests = true
+
+[[contributes.validators]]
+suffix = ".demo.yaml"
+
+[contributes.agent_tools]
+
+[contributes.agent_notes]
+text = "This project uses Event demo viewer (*.demo.yaml)."
+"#;
+
+#[test]
+fn a_program_manifest_parses_with_every_contribution() {
+    let manifest = parse(PROGRAM).unwrap();
+    let program = manifest.program.as_ref().unwrap();
+    assert_eq!(
+        program.for_system("linux-x86_64"),
+        Some("bin/linux-x86_64/event-demo")
+    );
+    assert_eq!(program.for_system("macos-aarch64"), None);
+    assert_eq!(
+        manifest.current_program(),
+        program.for_system(&current_system())
+    );
+    assert!(manifest.viewers[0].requests);
+    assert_eq!(manifest.validators, vec![".demo.yaml".to_owned()]);
+    assert!(manifest.agent_tools);
+    assert_eq!(
+        manifest.agent_note.as_deref(),
+        Some("This project uses Event demo viewer (*.demo.yaml).")
+    );
+    // Only the program is required: an extension can give agents tools without a viewer.
+    let tools_only = PROGRAM
+        .split("[[contributes.viewers]]")
+        .next()
+        .unwrap()
+        .to_owned()
+        + "[contributes.agent_tools]\n";
+    let manifest = parse(&tools_only).unwrap();
+    assert!(manifest.viewers.is_empty() && manifest.agent_tools);
+}
+
+#[test]
+fn program_only_keys_need_the_program_kind_and_are_named() {
+    for (addition, key) in [
+        ("[program]\nlinux-x86_64 = \"bin/x\"\n", "`program`"),
+        (
+            "[[contributes.validators]]\nsuffix = \".hello.json\"\n",
+            "`contributes.validators`",
+        ),
+        ("[contributes.agent_tools]\n", "`contributes.agent_tools`"),
+        (
+            "[contributes.agent_notes]\ntext = \"Note\"\n",
+            "`contributes.agent_notes`",
+        ),
+    ] {
+        let message = refusal(&format!("{VALID}\n{addition}"));
+        assert!(
+            message.contains(key) && message.contains("needs kind = \"program\""),
+            "{key}: {message}"
+        );
+    }
+    let message = refusal(&VALID.replace(
+        "entry = \"viewer.html\"",
+        "entry = \"viewer.html\"\nrequests = true",
+    ));
+    assert!(message.contains("`requests` needs kind"), "{message}");
+    // `requests = false` is the default and allowed in a view extension.
+    parse(&VALID.replace(
+        "entry = \"viewer.html\"",
+        "entry = \"viewer.html\"\nrequests = false",
+    ))
+    .unwrap();
+}
+
+#[test]
+fn program_tables_and_contributions_refuse_what_they_do_not_describe() {
+    let message = refusal(&PROGRAM.replace(
+        "linux-x86_64 = \"bin/linux-x86_64/event-demo\"",
+        "freebsd-x86_64 = \"bin/x\"",
+    ));
+    assert!(message.contains("`freebsd-x86_64` in program"), "{message}");
+    let empty = PROGRAM
+        .replace(
+            "windows-x86_64 = \"bin/windows-x86_64/event-demo.exe\"\n",
+            "",
+        )
+        .replace("linux-x86_64 = \"bin/linux-x86_64/event-demo\"\n", "");
+    assert!(refusal(&empty).contains("at least one of"));
+    let message = refusal(&PROGRAM.replace("\"bin/linux-x86_64/event-demo\"", "\"../event-demo\""));
+    assert!(message.contains("is refused"), "{message}");
+    for (from, to, named) in [
+        (
+            "[contributes.agent_tools]",
+            "[contributes.agent_tools]\nall = true",
+            "`all` in contributes.agent_tools",
+        ),
+        (
+            "[[contributes.validators]]\nsuffix = \".demo.yaml\"",
+            "[[contributes.validators]]\nsuffix = \".demo.yaml\"\nstrict = true",
+            "`strict` in contributes.validators",
+        ),
+        (
+            "text = \"This project",
+            "format = \"md\"\ntext = \"This project",
+            "`format` in contributes.agent_notes",
+        ),
+    ] {
+        let message = refusal(&PROGRAM.replace(from, to));
+        assert!(message.contains(named), "{named}: {message}");
+    }
+}
+
+#[test]
+fn validators_need_their_own_viewer_and_notes_are_short_plain_text() {
+    let message = refusal(&PROGRAM.replace(
+        "[[contributes.validators]]\nsuffix = \".demo.yaml\"",
+        "[[contributes.validators]]\nsuffix = \".other.yaml\"",
+    ));
+    assert!(
+        message.contains("`.other.yaml` in contributes.validators is not claimed"),
+        "{message}"
+    );
+    let twice = PROGRAM.replace(
+        "[contributes.agent_tools]",
+        "[[contributes.validators]]\nsuffix = \".demo.yaml\"\n\n[contributes.agent_tools]",
+    );
+    assert!(refusal(&twice).contains("validated twice"));
+    let note = |text: &str| {
+        PROGRAM.replace(
+            "\"This project uses Event demo viewer (*.demo.yaml).\"",
+            &format!("\"{text}\""),
+        )
+    };
+    parse(&note(&"n".repeat(1000))).unwrap();
+    assert!(refusal(&note(&"n".repeat(1001))).contains("longer than 1000"));
+    assert!(refusal(&note(" ")).contains("is empty"));
+    assert!(refusal(&note("one\\ntwo")).contains("control characters"));
 }
 
 #[test]

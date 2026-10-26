@@ -13,8 +13,9 @@ import {
 import type { ProposalPresentation, ProposalStatus } from "../../generated/bindings";
 import { passageId } from "./inlineReviewModel";
 import { entryLabel, reviewEntries } from "./reviewEntries";
-import { decodeCurrentFile, fileCount, isDecided, proposalStateLabel } from "./reviewModel";
+import { decodeCurrentFile, fileCount, isDecided, modelChangesView, proposalStateLabel } from "./reviewModel";
 import { DecisionButtons } from "./DecisionButtons";
+import { ModelChangesDisclosure } from "./ModelChanges";
 import { useReviewNavigation } from "./ReviewNavigation";
 import type { DiscussionReview, ReviewView } from "./reviewStore";
 import { SuggestionNotices } from "./SuggestionCard";
@@ -132,6 +133,7 @@ function ReviewContent({
   const { detail } = presentation;
   const { summary } = detail;
   const entries = reviewEntries(detail);
+  const modelChanges = modelChangesView(detail.model_changes);
   const paths = entries.map((entry) => entry.path);
   const [selection, setSelection] = useState<{ proposalId: string; path: string; display: Display }>({
     proposalId: summary.proposal_id,
@@ -191,6 +193,7 @@ function ReviewContent({
       <p className="proposal-review-rationale" title={summary.rationale}>
         {summary.rationale}
       </p>
+      {modelChanges !== null && <ModelChangesDisclosure view={modelChanges} />}
       <div className="proposal-review-selectors">
         {paths.length > 0 && (
           <PopUpButton

@@ -2,7 +2,8 @@
 //! environment, but gets an empty configuration directory, no project configuration, no external
 //! plugins, skills, MCP servers, formatters or language servers.
 use crate::WorkbenchError;
-use serde_json::json;
+use crate::agent::extensions::McpServer;
+use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Command;
 
@@ -13,11 +14,23 @@ pub(super) const AGENT: &str = "peer-spec";
 /// Starts only the verified ACP contract, with an explicit primary agent whose tools always ask.
 /// A refused permission (the person's Deny, or a request Peer Spec refuses itself) lets the agent
 /// continue without it (`continue_loop_on_deny`): OpenCode otherwise ends the turn with no answer.
-pub(super) fn command(executable: &Path, scratch: &Path) -> Result<Command, WorkbenchError> {
+/// The extensions' `mcp_servers`, which the turn's session gets (`session/new`, `session/load`),
+/// have their read-only tools allowed (`<server>_*`, OpenCode's MCP tool names; SPEC-031 §5);
+/// without any the permissions are the same as before extensions existed.
+pub(super) fn command(
+    executable: &Path,
+    scratch: &Path,
+    mcp_servers: &[McpServer],
+) -> Result<Command, WorkbenchError> {
     let config = scratch.join("opencode-config");
     std::fs::create_dir_all(&config)?;
-    let permissions = json!({"*":"deny", "read":"ask", "glob":"ask", "grep":"ask", "edit":"ask",
+    let mut permissions = json!({"*":"deny", "read":"ask", "glob":"ask", "grep":"ask", "edit":"ask",
         "bash":"ask", "external_directory":"ask", "webfetch":"ask", "websearch":"ask", "codesearch":"ask"});
+    if let Value::Object(rules) = &mut permissions {
+        for server in mcp_servers {
+            rules.insert(format!("{}_*", server.name), json!("allow"));
+        }
+    }
     let content = json!({"$schema":"https://opencode.ai/config.json", "autoupdate":false, "share":"disabled",
         "lsp":false,"formatter":false,"permission":permissions,"experimental":{"continue_loop_on_deny":true},
         "default_agent":AGENT, "agent":{(AGENT):{"mode":"primary","description":"Peer Spec's controlled authoring session","permission":permissions}}});
