@@ -29,6 +29,8 @@
 //!   leaf lock, never held across provider work or while publishing).
 //! - the [`ClaimsCache`] keeps the installed extensions' claims between registry writes
 //!   (SPEC-022; a leaf lock, never held while reading files).
+//! - the [`ValidationCache`] keeps extension validators' answers for the app session (SPEC-031;
+//!   a leaf lock, never held while a program runs).
 //!
 //! Closing (`Workbench::close`, T4.6): [`CoreState::close`] takes the writer state out of its
 //! mutex, closes the read pool, checkpoints the log and drops the store, which releases the
@@ -61,7 +63,7 @@ use crate::change_feed::{ChangeFeed, ChangeKind, SettingsArea};
 use crate::diagnostics_log::Attachment;
 use crate::instrumentation::{Histogram, HistogramSnapshot};
 use crate::operations::OperationRegistry;
-use crate::plugins::ClaimsCache;
+use crate::plugins::{ClaimsCache, ValidationCache};
 use crate::recovery::RecoveryRegistry;
 use crate::watch::ProjectWatchSet;
 use crate::{CatalogSnapshot, Workbench, WorkbenchError, conversations, creation, storage};
@@ -109,6 +111,8 @@ pub(crate) struct CoreState {
     provider_limits: ProviderLimitsStore,
     /// The active extensions' claims, kept between registry writes (SPEC-022).
     plugin_claims: ClaimsCache,
+    /// Extension validators' answers for proposed files (SPEC-031).
+    plugin_validations: ValidationCache,
     writer_hold: Histogram,
     directory: PathBuf,
     /// Writer sections and read connections handed out, for tests that prove a path reads
@@ -245,6 +249,7 @@ impl CoreState {
             opencode_servers: OpenCodeServers::default(),
             provider_limits: ProviderLimitsStore::default(),
             plugin_claims: ClaimsCache::default(),
+            plugin_validations: ValidationCache::default(),
             writer_hold: Histogram::new(),
             directory,
             #[cfg(test)]
@@ -407,6 +412,12 @@ impl CoreState {
     /// The kept claims of the installed extensions; [`CoreState::plugin_claims`] reads through it.
     pub(crate) fn plugin_claims_cache(&self) -> &ClaimsCache {
         &self.plugin_claims
+    }
+
+    /// The kept answers of extension validators; [`CoreState::validate_proposed`] reads through
+    /// it.
+    pub(crate) fn plugin_validations(&self) -> &ValidationCache {
+        &self.plugin_validations
     }
 
     /// The held data directory.

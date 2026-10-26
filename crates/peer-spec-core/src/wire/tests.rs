@@ -795,12 +795,16 @@ fn extension_types_have_a_pinned_shape() {
             version: "1.0.0".into(),
             publisher: "Peer Spec examples".into(),
             description: None,
-            viewers: vec![".hello.json".into()],
+            viewers: vec![".demo.yaml".into()],
+            program: true,
+            agent_tools: true,
+            validators: vec![".demo.yaml".into()],
             checksum: "c".into(),
             installed_version: None,
         },
         json!({"id": "hello-viewer", "name": "Hello viewer", "version": "1.0.0",
-            "publisher": "Peer Spec examples", "description": null, "viewers": [".hello.json"],
+            "publisher": "Peer Spec examples", "description": null, "viewers": [".demo.yaml"],
+            "program": true, "agent_tools": true, "validators": [".demo.yaml"],
             "checksum": "c", "installed_version": null}),
     );
     pinned(
@@ -811,12 +815,16 @@ fn extension_types_have_a_pinned_shape() {
             publisher: "Peer Spec examples".into(),
             description: Some("Cards".into()),
             viewers: vec![".hello.json".into()],
+            program: false,
+            agent_tools: false,
+            validators: Vec::new(),
             checksum: "c".into(),
             enabled: false,
             problem: Some("Other already opens .hello.json files.".into()),
         },
         json!({"id": "hello-viewer", "name": "Hello viewer", "version": "1.0.0",
             "publisher": "Peer Spec examples", "description": "Cards", "viewers": [".hello.json"],
+            "program": false, "agent_tools": false, "validators": [],
             "checksum": "c", "enabled": false,
             "problem": "Other already opens .hello.json files."}),
     );
@@ -825,8 +833,10 @@ fn extension_types_have_a_pinned_shape() {
             plugin_id: "hello-viewer".into(),
             plugin_name: "Hello viewer".into(),
             entry: "viewer.html".into(),
+            requests: true,
         },
-        json!({"plugin_id": "hello-viewer", "plugin_name": "Hello viewer", "entry": "viewer.html"}),
+        json!({"plugin_id": "hello-viewer", "plugin_name": "Hello viewer", "entry": "viewer.html",
+            "requests": true}),
     );
     pinned(
         crate::DocumentEntry {
@@ -838,12 +848,13 @@ fn extension_types_have_a_pinned_shape() {
                 plugin_id: "hello-viewer".into(),
                 plugin_name: "Hello viewer".into(),
                 entry: "viewer.html".into(),
+                requests: false,
             }),
         },
         json!({"relative_path": "cards/card.hello.json", "title": "card.hello.json",
             "kind": "SourceText", "size": 10,
             "viewer": {"plugin_id": "hello-viewer", "plugin_name": "Hello viewer",
-                "entry": "viewer.html"}}),
+                "entry": "viewer.html", "requests": false}}),
     );
     pinned(
         crate::DocumentEntry {

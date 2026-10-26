@@ -75,7 +75,14 @@ pub(in crate::agent) fn compact_context(
     )?;
     let reported_models = models.reported_ids(&configuration.model.model_id);
     let policy = ContainmentPolicy::for_version(target.policy_version, state.directory())?;
-    if target.boundary != turn::boundary(place.working_directory(), &place.repository.root, &policy)
+    let mcp_servers = place.mcp_servers()?;
+    if target.boundary
+        != turn::boundary(
+            place.working_directory(),
+            &place.repository.root,
+            &policy,
+            &mcp_servers,
+        )
     {
         return Err(continuity::refused());
     }
@@ -89,6 +96,7 @@ pub(in crate::agent) fn compact_context(
         &folder,
         &policy,
         &settings,
+        &mcp_servers,
     )?;
     let (grant, web, permission_mode) = (
         launch.invocation.grant,
@@ -121,6 +129,7 @@ pub(in crate::agent) fn compact_context(
         models: &reported_models,
         minimum_version: executable::MINIMUM_VERSION,
         tools: &tools,
+        mcp_servers: &mcp_servers,
         permission_mode,
     };
     let outcome = wait(live, &expected, model_request.as_deref(), stop)?;

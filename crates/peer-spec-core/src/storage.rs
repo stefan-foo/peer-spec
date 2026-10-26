@@ -203,6 +203,13 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::conversations::upgrade_to_40,
         rebuilds_tables: false,
     },
+    // Automatic fixes of a validator's problems (SPEC-031 D44): a new table of the runs a fix
+    // followed and its attempt; no table is rebuilt. A schema 40 build refuses the upgraded
+    // store.
+    Upgrade {
+        apply: crate::agent::upgrade_to_41,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

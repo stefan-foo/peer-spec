@@ -30,12 +30,35 @@ export interface PeerSpecLoadMessage {
   appearance: PeerSpecAppearance;
 }
 
+/** Frame to host: a question for the extension's program (needs `requests = true`). */
+export interface PeerSpecRequestMessage {
+  type: "peer-spec/request";
+  /** At most 64 characters; the response carries it back. */
+  id: string;
+  /** Matches `^[a-z][a-z0-9_.-]{0,63}$`. */
+  method: string;
+  /** JSON, at most 1 MiB. */
+  params: unknown;
+}
+
+/** Host to frame: the program's result, or why there is none. */
+export type PeerSpecResponseMessage =
+  | { type: "peer-spec/response"; id: string; result: unknown }
+  | { type: "peer-spec/response"; id: string; error: { message: string } };
+
 export interface PeerSpecViewerApi {
   /**
    * Registers a callback for every load message. A callback registered after a
    * load already arrived is called at once with the latest load.
    */
   onLoad(callback: (load: PeerSpecViewerLoad) => void): void;
+
+  /**
+   * Asks the extension's program to answer `method` with `params` about the
+   * document shown. Resolves with the program's result; rejects with an `Error`
+   * whose message says why there is none. At most 4 requests wait at once.
+   */
+  request<Result = unknown>(method: string, params?: unknown): Promise<Result>;
 }
 
 declare global {

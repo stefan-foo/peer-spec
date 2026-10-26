@@ -45,6 +45,7 @@ export function SuggestionNotices({
       )}
       {notes.accepted !== null && <p className="proposal-caption">{notes.accepted}</p>}
       {notes.warning !== null && <InlineNotice severity="warning">{notes.warning}</InlineNotice>}
+      {notes.fixes !== null && <InlineNotice severity="warning">{notes.fixes}</InlineNotice>}
       {diagnostic !== null && <InlineNotice severity="warning">{diagnostic}</InlineNotice>}
       {acceptUnavailable !== null && (
         <InlineNotice severity="warning" title="Accepting was refused">

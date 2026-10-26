@@ -1,7 +1,10 @@
 //! Frozen admission owns discussion/configuration values; source copying never borrows workbench state.
 use super::{
-    AgentAction, AgentActionIntent, AgentCaptureState, AgentConfiguration, providers::EditingMeans,
-    repository::RepositoryContext, review_comments,
+    AgentAction, AgentActionIntent, AgentCaptureState, AgentConfiguration,
+    extensions::{AgentExtensions, McpServer},
+    providers::EditingMeans,
+    repository::RepositoryContext,
+    review_comments,
 };
 use crate::conversations::DiscussionOwner;
 use crate::platform::{self, AccessMode, FileCreation};
@@ -39,6 +42,9 @@ pub(super) struct Capture {
     /// equal to the Pending creation before the turn and writable by the provider; `None` in a
     /// specification discussion.
     pub new_specification: Option<PathBuf>,
+    /// The active extensions' agent notes and tools, read once when the run's capture was
+    /// prepared (SPEC-031 §5); empty when none contributes either.
+    pub extensions: AgentExtensions,
     /// What the context holds once this turn is acknowledged, set when
     /// [`Self::write_turn_context`] decided what the turn states.
     delivered: std::sync::OnceLock<super::continuity::Delivered>,
@@ -230,6 +236,9 @@ struct TurnDelivery {
     /// Whether the turn gives the review-comments note in full; otherwise only the turn's
     /// snapshot path.
     review_note: bool,
+    /// Whether the turn sends the extensions' agent notes (`peerspec_extensions`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    extensions: bool,
 }
 
 /// A project discussion's run (SPEC-014 §4.3) has no specification: `specification_id` is `None`,
@@ -264,6 +273,9 @@ pub(super) struct Manifest {
     worker_options: Option<super::scheduling::EditingOptions>,
     #[serde(default)]
     reconciliation: Option<ReconciliationEvidence>,
+    /// The automatic fix this turn makes (SPEC-031 §4a); its prompt is `rendered_prompt`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    correction: Option<super::corrections::CorrectionEvidence>,
     #[serde(default)]
     compact_worker_context: bool,
     #[serde(default)]
@@ -516,6 +528,27 @@ impl FrozenInput {
         Ok(())
     }
 
+    /// Makes this admission an automatic fix when `correction` is set (SPEC-031 §4a): the turn
+    /// is still the person's trigger message's, but the agent gets the correction's prompt
+    /// instead of that message, and the capture keeps its evidence.
+    pub(super) fn correct(&mut self, correction: Option<super::corrections::Correction>) {
+        let Some(correction) = correction else {
+            return;
+        };
+        self.manifest.prompt_input = None;
+        self.manifest.rendered_prompt = Some(correction.prompt);
+        self.manifest.correction = Some(correction.evidence);
+    }
+
+    /// The automatic fix this admission makes, for its run's snapshot. Read from the frozen
+    /// input, so a queued fix still names it when it is dispatched.
+    pub(super) fn correction(&self) -> Option<super::RunCorrection> {
+        self.manifest
+            .correction
+            .as_ref()
+            .map(|correction| correction.run)
+    }
+
     pub(super) fn worker_context_action(
         &mut self,
         action: Option<&str>,
@@ -620,6 +653,8 @@ impl FrozenInput {
             repository,
         )?);
         self.manifest.rendered_prompt = None;
+        // The person's own instruction replaces an automatic fix's request.
+        self.manifest.correction = None;
         self.submitted_at = Some(store.connection.query_row(
             "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')",
             [],
@@ -1156,6 +1191,7 @@ pub(super) fn freeze_prepared(
             conflict_policy,
             worker_options: None,
             reconciliation: None,
+            correction: None,
             compact_worker_context: false,
             editing_generation,
             worker_checkpoint: Vec::new(),
@@ -1475,6 +1511,7 @@ pub(super) fn build(
         repository,
         workspace: working_directory,
         new_specification: None,
+        extensions: AgentExtensions::default(),
         delivered: std::sync::OnceLock::new(),
     })
 }
@@ -1502,8 +1539,9 @@ pub(super) fn session_folders(root: &Path) -> Result<(PathBuf, PathBuf), Workben
 
 /// Where a provider session of an agent context runs: the repository, the folders the provider
 /// reads (`capture`) and writes (`scratch`, the context's workspace or `new-specification`
-/// folder). A turn takes it from its capture ([`Capture::place`]); Compact now derives it for the
-/// context without a run (`compaction`), with a capture and scratch of its own.
+/// folder), and the extensions whose agent tools it gets. A turn takes it from its capture
+/// ([`Capture::place`]); Compact now derives it for the context without a run (`compaction`), with
+/// a capture and scratch of its own.
 #[derive(Clone, Copy)]
 pub(super) struct SessionPlace<'a> {
     pub repository: &'a RepositoryContext,
@@ -1511,6 +1549,7 @@ pub(super) struct SessionPlace<'a> {
     pub scratch: &'a Path,
     pub workspace: Option<&'a Path>,
     pub new_specification: Option<&'a Path>,
+    pub extensions: &'a AgentExtensions,
 }
 
 impl<'a> SessionPlace<'a> {
@@ -1518,6 +1557,12 @@ impl<'a> SessionPlace<'a> {
     /// repository context's working directory (a project discussion's repository root).
     pub(super) fn working_directory(&self) -> &'a Path {
         self.workspace.unwrap_or(&self.repository.working_directory)
+    }
+
+    /// The extensions' MCP servers of a session here, rooted in its working directory (SPEC-031
+    /// §5); empty without an active extension that has agent tools.
+    pub(super) fn mcp_servers(&self) -> Result<Vec<McpServer>, WorkbenchError> {
+        self.extensions.servers(self.working_directory())
     }
 }
 
@@ -1530,6 +1575,7 @@ impl Capture {
             scratch: &self.scratch,
             workspace: self.workspace.as_deref(),
             new_specification: self.new_specification.as_deref(),
+            extensions: &self.extensions,
         }
     }
 
@@ -1556,10 +1602,10 @@ impl Capture {
 
     /// Separates application context from untrusted, unseen discussion and source grounding
     /// (SPEC-020 REQ-132.2): changed stable instructions (`peerspec_instructions`), the per-turn
-    /// context (`peerspec_action`), a project discussion's context, the repository instructions
-    /// and the review-comment lookup as [`Self::write_turn_context`] decided, then the untrusted
-    /// entries. `means` is how the turn's agent can change its workspace; a turn without a
-    /// workspace never states it. `paths` are the scratch and turn context the provider reaches
+    /// context (`peerspec_action`), a project discussion's context, the repository instructions,
+    /// the review-comment lookup and the extensions' agent notes (`peerspec_extensions`, SPEC-031
+    /// §5) as [`Self::write_turn_context`] decided, then the untrusted entries. `means` is how the
+    /// turn's agent can change its workspace; a turn without a workspace never states it. `paths` are the scratch and turn context the provider reaches
     /// when they are not the run's own (a Claude Code context's stable folder, SPEC-026 D10);
     /// `None` states the run's scratch and its capture's turn context.
     pub fn additional_context(
@@ -1676,6 +1722,17 @@ impl Capture {
                 serde_json::json!({"kind":"application", "value": value}),
             );
         }
+        if delivery.extensions {
+            let note = self.extensions.note().ok_or_else(|| {
+                WorkbenchError::RecoveryRequired(
+                    "The turn context sends extension notes that its capture does not hold.".into(),
+                )
+            })?;
+            context.insert(
+                "peerspec_extensions".into(),
+                serde_json::json!({"kind":"application","value":note}),
+            );
+        }
         let attachments = paths
             .as_ref()
             .map_or(own_attachments.as_path(), |paths| paths.attachments);
@@ -1705,7 +1762,8 @@ impl Capture {
     /// what the context does not hold (SPEC-026 D7, D8): every posted version the agent may read
     /// that it has not received, except its own answers; the stable instructions only when they
     /// changed; the constant paths, the web access, the selected passage and the review-comments
-    /// note only when they changed or were never given. The people line is worded from the whole
+    /// note only when they changed or were never given; the extensions' agent notes when their
+    /// text differs from what the context holds. The people line is worded from the whole
     /// capture. In a workspace the repository's instruction files (read outside `denied_reads`)
     /// are recorded for the turn: in full on a context's first turn and whenever they differ from
     /// the instructions the context holds; otherwise as a reference (SPEC-020 decision 3). `web`
@@ -1767,6 +1825,10 @@ impl Capture {
             .as_ref()
             .map(|passage| files::digest(passage.as_bytes()));
         let review_note = manifest.review_comments.is_some() && !held.review_note;
+        let extensions_digest = self
+            .extensions
+            .note()
+            .map(|note| files::digest(note.as_bytes()));
         manifest.delivery = Some(TurnDelivery {
             instructions: if !continuing {
                 super::instructions::AgentInstructionsDelivery::Initial
@@ -1779,6 +1841,7 @@ impl Capture {
             web: (held.web != Some(web)).then_some(web),
             inline_passage: inline_digest.is_some() && held.inline_digest != inline_digest,
             review_note,
+            extensions: extensions_digest.is_some() && held.extensions_digest != extensions_digest,
         });
         let delivered = super::continuity::Delivered {
             instructions_digest: Some(instructions_digest),
@@ -1787,6 +1850,7 @@ impl Capture {
             inline_digest,
             review_note: review_note || held.review_note,
             web: Some(web),
+            extensions_digest,
         };
         write_captured(
             &self.directory.join("turn-context.json"),

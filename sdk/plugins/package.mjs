@@ -29,7 +29,15 @@ const SUFFIX_PATTERN = /^\.[a-z0-9._-]+$/;
 const CONTROL_CHARACTER = /\p{Cc}/u;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const TOP_LEVEL_KEYS = ["schema_version", "id", "name", "version", "publisher", "description", "kind"];
-const VIEWER_KEYS = ["suffix", "entry"];
+const VIEWER_KEYS = ["suffix", "entry", "requests"];
+const VALIDATOR_KEYS = ["suffix"];
+const AGENT_NOTE_KEYS = ["text"];
+const MAX_AGENT_NOTE_CHARACTERS = 1000;
+// The [program] keys, each `<os>-<arch>` as the core names this computer (std::env::consts).
+const PROGRAM_SYSTEMS = ["windows-x86_64", "macos-aarch64", "linux-x86_64"];
+// [[contributes.<point>]] arrays and [contributes.<point>] tables.
+const ARRAY_POINTS = ["viewers", "validators"];
+const TABLE_POINTS = ["agent_tools", "agent_notes"];
 
 class PackageError extends Error {
   constructor(problems) {
@@ -42,9 +50,11 @@ class PackageError extends Error {
 // plugin.toml: the subset the manifest uses.
 
 /**
- * Parses top-level `key = "string"` / `key = 123` pairs and `[[contributes.<point>]]` array-of-tables headers.
- * Comments (`#`) and blank lines are skipped. Anything else is refused with its line number.
- * Returns `{ top, tables }` where `tables` is a list of `{ point, line, values }`.
+ * Parses top-level `key = "string"` / `key = 123` / `key = true` pairs, `[[contributes.<point>]]` array-of-tables
+ * headers and the `[program]` and `[contributes.<point>]` table headers. Comments (`#`) and blank lines are skipped.
+ * Anything else is refused with its line number. Returns `{ top, tables }` where `tables` is a list of
+ * `{ name, array, line, values }`: `name` is the header (`program` or `contributes.<point>`), `array` whether it was
+ * written `[[...]]`.
  */
 export function parseManifest(text) {
   const problems = [];
@@ -56,20 +66,33 @@ export function parseManifest(text) {
     const lineNumber = index + 1;
     const line = raw.trim();
     if (line === "" || line.startsWith("#")) return;
-    const header = /^\[\[([A-Za-z0-9_.-]+)\]\]\s*(#.*)?$/.exec(line);
+    const header = /^(\[\[?)([A-Za-z0-9_.-]+)(\]\]?)\s*(#.*)?$/.exec(line);
     if (header) {
-      const parts = header[1].split(".");
-      if (parts.length !== 2 || parts[0] !== "contributes") {
-        problems.push(`plugin.toml line ${lineNumber}: unknown table [[${header[1]}]]`);
+      const array = header[1] === "[[";
+      if (array !== (header[3] === "]]")) {
+        problems.push(`plugin.toml line ${lineNumber}: unbalanced table header`);
         current = null;
         return;
       }
-      current = { point: parts[1], line: lineNumber, values: new Map() };
+      const name = header[2];
+      const parts = name.split(".");
+      const known = name === "program" || (parts.length === 2 && parts[0] === "contributes");
+      if (!known) {
+        problems.push(`plugin.toml line ${lineNumber}: unknown table ${header[1]}${name}${header[3]}`);
+        current = null;
+        return;
+      }
+      if (!array && tables.some((table) => !table.array && table.name === name)) {
+        problems.push(`plugin.toml line ${lineNumber}: the table [${name}] appears twice`);
+        current = null;
+        return;
+      }
+      current = { name, array, line: lineNumber, values: new Map() };
       tables.push(current);
       return;
     }
     if (line.startsWith("[")) {
-      problems.push(`plugin.toml line ${lineNumber}: only [[contributes.viewers]] tables are supported`);
+      problems.push(`plugin.toml line ${lineNumber}: unsupported table header`);
       return;
     }
     const pair = /^([A-Za-z0-9_-]+)\s*=\s*(.*)$/.exec(line);
@@ -131,7 +154,9 @@ function parseValue(rest, lineNumber, problems) {
   }
   const integer = /^(\d+)\s*(#.*)?$/.exec(text);
   if (integer) return Number(integer[1]);
-  problems.push(`plugin.toml line ${lineNumber}: only strings and integers are supported`);
+  const boolean = /^(true|false)\s*(#.*)?$/.exec(text);
+  if (boolean) return boolean[1] === "true";
+  problems.push(`plugin.toml line ${lineNumber}: only strings, integers and true or false are supported`);
   return undefined;
 }
 
@@ -218,24 +243,89 @@ export function validateManifest(parsed, packagePaths) {
     }
   }
   const kind = requireString("kind");
-  if (kind === "program") problems.push('kind "program" is not supported yet');
-  else if (kind !== null && kind !== "view") problems.push(`kind "${kind}" is not supported (only "view")`);
+  if (kind !== null && kind !== "view" && kind !== "program") {
+    problems.push(`kind "${kind}" is not supported (only "view" or "program")`);
+  }
+  const isProgram = kind === "program";
+
+  // Each table in its place: [program], [[contributes.viewers]], [[contributes.validators]],
+  // [contributes.agent_tools] and [contributes.agent_notes].
+  const unknownKeys = (table, known, place) => {
+    for (const key of table.values.keys()) {
+      if (!known.includes(key)) problems.push(`unknown key "${key}" in ${place} (line ${table.line})`);
+    }
+  };
+  const viewerTables = [];
+  const validatorTables = [];
+  let programTable = null;
+  let agentTools = null;
+  let agentNotes = null;
+  for (const table of tables) {
+    if (table.name === "program") {
+      if (table.array) problems.push(`program must be a [program] table (line ${table.line})`);
+      else programTable = table;
+      continue;
+    }
+    const point = table.name.slice("contributes.".length);
+    if (ARRAY_POINTS.includes(point)) {
+      if (!table.array) problems.push(`contributes.${point} must be written [[contributes.${point}]] (line ${table.line})`);
+      else (point === "viewers" ? viewerTables : validatorTables).push(table);
+    } else if (TABLE_POINTS.includes(point)) {
+      if (table.array) problems.push(`contributes.${point} must be written [contributes.${point}] (line ${table.line})`);
+      else if (point === "agent_tools") agentTools = table;
+      else agentNotes = table;
+    } else {
+      problems.push(`unknown contribution point "contributes.${point}" (line ${table.line})`);
+    }
+  }
+  if (kind !== null && !isProgram) {
+    const programOnly =
+      programTable !== null
+        ? "program"
+        : viewerTables.some((table) => table.values.get("requests") === true)
+          ? "requests"
+          : validatorTables.length > 0
+            ? "contributes.validators"
+            : agentTools !== null
+              ? "contributes.agent_tools"
+              : agentNotes !== null
+                ? "contributes.agent_notes"
+                : null;
+    if (programOnly !== null) problems.push(`"${programOnly}" needs kind = "program"; a view extension has no program`);
+  }
+
+  let program = null;
+  if (programTable !== null) {
+    unknownKeys(programTable, PROGRAM_SYSTEMS, "[program]");
+    const programs = [...programTable.values].filter(([system]) => PROGRAM_SYSTEMS.includes(system));
+    if (programs.length === 0 && programTable.values.size === 0) {
+      problems.push(`[program] needs a program for at least one of ${PROGRAM_SYSTEMS.join(", ")}`);
+    }
+    for (const [system, path] of programs) {
+      if (typeof path !== "string") {
+        problems.push(`program.${system} must be a path string`);
+        continue;
+      }
+      const badPath = pathProblem(path);
+      if (badPath) problems.push(`program.${system} "${path}" ${badPath}`);
+    }
+    program = Object.fromEntries(programs);
+  } else if (isProgram) {
+    problems.push("a program extension needs a [program] table naming its program");
+  }
 
   const viewers = [];
   const seenSuffixes = new Set();
-  for (const table of tables) {
-    if (table.point !== "viewers") {
-      problems.push(`unknown contribution point "contributes.${table.point}" (line ${table.line})`);
-      continue;
-    }
-    for (const key of table.values.keys()) {
-      if (!VIEWER_KEYS.includes(key)) problems.push(`unknown key "${key}" in [[contributes.viewers]] (line ${table.line})`);
-    }
+  for (const table of viewerTables) {
+    unknownKeys(table, VIEWER_KEYS, "[[contributes.viewers]]");
     const suffix = table.values.get("suffix");
     const entry = table.values.get("entry");
     if (typeof suffix !== "string" || typeof entry !== "string") {
       problems.push(`[[contributes.viewers]] (line ${table.line}) needs string "suffix" and "entry"`);
       continue;
+    }
+    if (table.values.has("requests") && typeof table.values.get("requests") !== "boolean") {
+      problems.push(`"requests" in [[contributes.viewers]] (line ${table.line}) must be true or false`);
     }
     if (!SUFFIX_PATTERN.test(suffix) || suffix.length > MAX_SUFFIX_LENGTH || suffix.endsWith(".")) {
       problems.push(
@@ -252,13 +342,57 @@ export function validateManifest(parsed, packagePaths) {
     if (badPath) problems.push(`entry "${entry}" ${badPath}`);
     else if (!entry.toLowerCase().endsWith(".html")) problems.push(`entry "${entry}" must be an .html file`);
     else if (!packagePaths.includes(entry)) problems.push(`entry "${entry}" does not exist in the package`);
-    viewers.push({ suffix, entry });
+    viewers.push({ suffix, entry, requests: table.values.get("requests") === true });
   }
-  if (viewers.length === 0 && problems.length === 0) {
+  if (!isProgram && viewers.length === 0 && problems.length === 0) {
     problems.push('a "view" extension needs at least one [[contributes.viewers]] table');
   }
+
+  const validators = [];
+  for (const table of validatorTables) {
+    unknownKeys(table, VALIDATOR_KEYS, "[[contributes.validators]]");
+    const suffix = table.values.get("suffix");
+    if (typeof suffix !== "string") {
+      problems.push(`[[contributes.validators]] (line ${table.line}) needs a string "suffix"`);
+    } else if (!viewers.some((viewer) => viewer.suffix === suffix)) {
+      problems.push(`validator suffix "${suffix}" is not claimed by a viewer of this extension`);
+    } else if (validators.includes(suffix)) {
+      problems.push(`suffix "${suffix}" is validated twice`);
+    } else {
+      validators.push(suffix);
+    }
+  }
+  if (agentTools !== null) unknownKeys(agentTools, [], "[contributes.agent_tools]");
+  let agentNote = null;
+  if (agentNotes !== null) {
+    unknownKeys(agentNotes, AGENT_NOTE_KEYS, "[contributes.agent_notes]");
+    const text = agentNotes.values.get("text");
+    if (typeof text !== "string" || text.trim() === "") {
+      problems.push('[contributes.agent_notes] needs a non-empty string "text"');
+    } else {
+      const problem = textProblem("contributes.agent_notes.text", text, MAX_AGENT_NOTE_CHARACTERS);
+      if (problem) problems.push(problem);
+      else agentNote = text;
+    }
+  }
+
+  // Like the core, only this computer's program must be in the package; another system's is checked when the package
+  // is installed there.
+  const system = currentSystem();
+  if (program !== null && typeof program[system] === "string" && !pathProblem(program[system])) {
+    if (!packagePaths.includes(program[system])) {
+      problems.push(`the program ${program[system]} for this computer (${system}) does not exist in the package`);
+    }
+  }
   if (problems.length > 0) throw new PackageError(problems);
-  return { id, name, version, publisher, viewers };
+  return { id, name, version, publisher, viewers, program, validators, agentTools: agentTools !== null, agentNote };
+}
+
+/** This computer's [program] key as the core names it (`std::env::consts::OS`-`ARCH`), such as `windows-x86_64`. */
+export function currentSystem() {
+  const os = { win32: "windows", darwin: "macos" }[process.platform] ?? process.platform;
+  const arch = { x64: "x86_64", arm64: "aarch64" }[process.arch] ?? process.arch;
+  return `${os}-${arch}`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -398,6 +532,12 @@ function packageFolder(folderArgument, outArgument) {
     throw new PackageError(["plugin.toml cannot be read as UTF-8 text"]);
   }
   const manifest = validateManifest(parseManifest(manifestText), files.map((f) => f.name));
+  // Another system's program is checked only when the package is installed there, as the core does.
+  for (const [system, path] of Object.entries(manifest.program ?? {})) {
+    if (system !== currentSystem() && !files.some((f) => f.name === path)) {
+      console.warn(`warning: ${path} (the program for ${system}) is not in the package, so ${system} refuses to install it`);
+    }
+  }
 
   const output = resolve(outArgument ?? join(folder, "..", `${manifest.id}-${manifest.version}.zip`));
   if (output === folder || output.startsWith(folder + sep)) {

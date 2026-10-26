@@ -8,7 +8,10 @@
  *   2. accepts {type: "peer-spec/load", version: 1, document, appearance} only
  *      from the parent window, and calls the onLoad callbacks with
  *      {document: {path, source, revision}, appearance};
- *   3. sets document.documentElement.dataset.appearance to "light" or "dark".
+ *   3. sets document.documentElement.dataset.appearance to "light" or "dark";
+ *   4. sends PeerSpecViewer.request(method, params) as {type: "peer-spec/request",
+ *      id, method, params} and settles its promise with the parent's
+ *      {type: "peer-spec/response", id, result} or {..., error: {message}}.
  * Every other message is ignored. The host sends a load message again for each
  * new revision or appearance, so callbacks must be able to redraw.
  */
@@ -17,6 +20,9 @@
 
   var callbacks = [];
   var latest = null;
+  // Requests waiting for their response, by id.
+  var pending = {};
+  var nextRequestId = 1;
 
   function isLoad(data) {
     return (
@@ -30,8 +36,30 @@
     );
   }
 
+  function isResponse(data) {
+    return (
+      data !== null &&
+      typeof data === "object" &&
+      data.type === "peer-spec/response" &&
+      typeof data.id === "string" &&
+      Object.prototype.hasOwnProperty.call(pending, data.id)
+    );
+  }
+
   window.addEventListener("message", function (event) {
-    if (event.source !== window.parent || !isLoad(event.data)) return;
+    if (event.source !== window.parent) return;
+    if (isResponse(event.data)) {
+      var waiting = pending[event.data.id];
+      delete pending[event.data.id];
+      var error = event.data.error;
+      if (error !== null && typeof error === "object") {
+        waiting.reject(new Error(typeof error.message === "string" ? error.message : "The request failed."));
+      } else {
+        waiting.resolve(event.data.result);
+      }
+      return;
+    }
+    if (!isLoad(event.data)) return;
     latest = { document: event.data.document, appearance: event.data.appearance };
     document.documentElement.dataset.appearance = latest.appearance;
     callbacks.forEach(function (callback) {
@@ -48,6 +76,24 @@
       if (typeof callback !== "function") throw new TypeError("onLoad needs a function");
       callbacks.push(callback);
       if (latest !== null) callback(latest);
+    },
+
+    /**
+     * Asks the extension's program to answer `method` (lowercase letters,
+     * digits, ".", "-" and "_") with `params` (JSON, at most 1 MiB) about
+     * the document shown. Needs `requests = true` on the viewer in plugin.toml.
+     * Resolves with the program's result; rejects with an Error whose message
+     * says why there is none. At most 4 requests wait at once.
+     */
+    request: function (method, params) {
+      return new Promise(function (resolve, reject) {
+        var id = String(nextRequestId++);
+        pending[id] = { resolve: resolve, reject: reject };
+        window.parent.postMessage(
+          { type: "peer-spec/request", id: id, method: method, params: params === undefined ? null : params },
+          "*",
+        );
+      });
     },
   };
 

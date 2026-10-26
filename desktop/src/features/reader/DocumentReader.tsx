@@ -1015,6 +1015,7 @@ export function DocumentReader({
         {viewerSnapshot?.viewer != null && (
           <PluginViewerFrame
             key={`${viewerSnapshot.viewer.plugin_id}/${viewerSnapshot.viewer.entry}`}
+            specificationId={specification.id}
             viewer={viewerSnapshot.viewer}
             title={document.title}
             document={{ path, source: viewerSnapshot.source, revision: viewerSnapshot.revision }}

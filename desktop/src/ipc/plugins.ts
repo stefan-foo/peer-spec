@@ -41,6 +41,29 @@ export function uninstallPlugin(pluginId: string): Promise<null> {
 }
 
 /**
+ * `plugin_request`: asks the program of extension `pluginId` to answer `method` with `params` for
+ * its viewer of `path` at `revision`. The core refuses a stale revision or a document that
+ * extension no longer draws; the result is the program's JSON.
+ */
+export function pluginRequest(
+  specificationId: string,
+  pluginId: string,
+  path: string,
+  revision: string,
+  method: string,
+  params: unknown,
+): Promise<unknown> {
+  return call("plugin_request", {
+    specification_id: specificationId,
+    plugin_id: pluginId,
+    path,
+    revision,
+    method,
+    params,
+  });
+}
+
+/**
  * The page of an extension's viewer, on the host's `peerspec-plugin` protocol. The runtime decides
  * the URL form, so it is not written here; each path segment is encoded.
  */

@@ -193,6 +193,7 @@ impl Workbench {
         let TurnPreparation {
             context: admission,
             choice,
+            correction,
         } = preparation;
         if let Some(run) = persistence::load(tx, run_id)? {
             let identity = capture::identity(state, &run)?;
@@ -337,6 +338,7 @@ impl Workbench {
         )?;
         frozen.prepare_queued(mode, selected_options.clone())?;
         frozen.queue_dependency(requires);
+        frozen.correct(correction);
         let input = serde_json::to_string(&frozen)?;
         for (old, _, _) in &waiting {
             tx.execute("UPDATE editing_jobs SET state='Skipped',version=version+1,diagnostic='Superseded by an updated queued session' WHERE id=?1", [old])?;
@@ -372,6 +374,7 @@ impl Workbench {
             workspace_notes: Vec::new(),
             trailer_issue: None,
             context_refused: false,
+            correction: frozen.correction(),
             status: AgentRunStatus::Queued,
             requested_model: frozen.configuration.model.clone(),
             requested_reasoning_effort: frozen.configuration.reasoning_effort.clone(),

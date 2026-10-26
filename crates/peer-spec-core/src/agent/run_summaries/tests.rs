@@ -23,6 +23,7 @@ fn insert_run(
         workspace_notes: Vec::new(),
         trailer_issue: None,
         context_refused: false,
+        correction: None,
         status,
         requested_model: crate::agent::ModelRef::codex("fixture"),
         requested_reasoning_effort: "high".into(),

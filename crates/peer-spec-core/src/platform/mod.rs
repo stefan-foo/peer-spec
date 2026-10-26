@@ -377,6 +377,8 @@ impl AccessMode {
     pub(crate) const SHARED_FILE: Self = Self(0o644);
     /// An ordinary user folder: owner writes, everyone lists and enters (`0o755`).
     pub(crate) const SHARED_DIRECTORY: Self = Self(0o755);
+    /// An installed program: owner writes, everyone reads and runs it (`0o755`).
+    pub(crate) const SHARED_EXECUTABLE: Self = Self(0o755);
 
     /// Whether only the owner has any access.
     #[cfg_attr(

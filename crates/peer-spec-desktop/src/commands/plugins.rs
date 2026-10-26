@@ -1,6 +1,7 @@
-//! Extensions (SPEC-022): the package dialog, and installing, listing, turning on or off and
-//! uninstalling extensions in the core. The viewer files themselves are served by
-//! [`crate::content`]'s extension protocol, not through a command.
+//! Extensions (SPEC-022, SPEC-031): the package dialog, and installing, listing, turning on or
+//! off and uninstalling extensions in the core, and forwarding a viewer's requests to its
+//! program. The viewer files themselves are served by [`crate::content`]'s extension protocol,
+//! not through a command.
 
 use peer_spec_core::{InstalledPlugin, Lane, PluginPackagePreview, WorkbenchFailure};
 use tauri::{Runtime, State, WebviewWindow};
@@ -75,6 +76,34 @@ pub async fn set_plugin_enabled(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.set_plugin_enabled(&plugin_id, enabled)
+    })
+    .await
+}
+
+/// Asks the program of extension `plugin_id` to answer `method` with `params` for its viewer of
+/// document `path` (in specification `specification_id`) at `revision`, on the external lane.
+/// The core reads the document, checks the revision and the viewer, and runs the program once.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn plugin_request(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    plugin_id: String,
+    path: String,
+    revision: String,
+    method: String,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |cancellation| {
+        workbench.plugin_request(
+            &specification_id,
+            &plugin_id,
+            &path,
+            &revision,
+            &method,
+            &params,
+            &cancellation,
+        )
     })
     .await
 }

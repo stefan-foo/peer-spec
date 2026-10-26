@@ -1,6 +1,6 @@
 # Peer Spec
 
-A desktop application for writing and reviewing implementation specifications together with local coding agents (Codex, Claude Code). It adds project navigation, discussions anchored in the text, agent-authored proposals you accept or reject, and checked source history on top of the specification files in your own folders. Several people can share one specification over the LAN.
+A desktop application for writing and reviewing implementation specifications together with local coding agents (Codex, Claude Code, OpenCode). It adds project navigation, discussions anchored in the text, agent-authored proposals you accept or reject, and checked source history on top of the specification files in your own folders. Several people can share one specification over the LAN.
 
 ## Status
 
@@ -10,7 +10,9 @@ Every specification, with what it delivers and its verified status, is listed in
 
 ## Features
 
-User-facing behavior is documented by area in [docs/features](docs/features/README.md): projects and catalog, reader, discussions, agent and proposals, collaboration, repositories, settings and storage, installation and upgrade. Each section names its focused validation command.
+User-facing behavior is documented by area in [docs/features](docs/features/README.md): projects and catalog, reader, discussions, agent and proposals, collaboration, repositories, settings and storage, extensions, installation and upgrade. Each section names its focused validation command.
+
+Extensions add file viewers and, as program extensions, a program that checks proposed files and gives agents tools. They are installed from a package file in Settings > Extensions; the SDK is in [`sdk/plugins`](sdk/plugins/README.md).
 
 ## Build and run (Windows)
 

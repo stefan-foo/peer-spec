@@ -65,6 +65,8 @@ export function reviewPresentation(
       changed_paths: [],
       acceptance_diagnostic: null,
       accepted_block_count: 0,
+      exhausted_fix_attempts: null,
+      model_changes: [],
     },
     decisions: {
       accept_all: "Available",
