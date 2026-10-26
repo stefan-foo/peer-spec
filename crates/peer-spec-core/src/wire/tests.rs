@@ -106,6 +106,12 @@ fn change_notices_have_a_pinned_shape() {
         },
         json!({"DiscussionGroupChanged": {"project_id": null, "specification_id": "s"}}),
     );
+    pinned(
+        ChangeKind::LookAgainRequested { run_id: "r".into() },
+        json!({"LookAgainRequested": {"run_id": "r"}}),
+    );
+    // Peer Spec's own messages (SPEC-024 look-again) name the app as their author.
+    pinned(Actor::PeerSpec, json!("PeerSpec"));
 }
 
 #[test]

@@ -691,7 +691,7 @@ impl Workbench {
     /// follow-up, and any other outcome holds every waiting one; `stopped` says the worker was
     /// told to stop, so a run that completed anyway counts as stopped. A failure is logged with
     /// its code only; the follow-ups then stay as stored and are held at the next start.
-    pub(super) fn settle_follow_ups(&self, run_id: &str, stopped: bool, phase: &WorkerPhase) {
+    pub(crate) fn settle_follow_ups(&self, run_id: &str, stopped: bool, phase: &WorkerPhase) {
         if let Err(error) = self.deliver_or_hold(run_id, stopped, phase) {
             crate::diagnostics_log::warning(
                 "agent.follow_ups",
@@ -928,8 +928,8 @@ impl Workbench {
     }
 
     /// Whether the discussion has its own turn that follow-ups wait for, other than `except`: a
-    /// run of the discussion's turn ([`super::DISCUSSION_TURN`]) in progress, or the worker of one
-    /// that has not settled the follow-ups yet. Lock order: the caller holds the writer; the
+    /// pending look-again check, a run of the discussion's turn ([`super::DISCUSSION_TURN`]) in
+    /// progress, or the worker of one that has not settled the follow-ups yet. Lock order: the caller holds the writer; the
     /// lifecycle map is taken last and released before reading which worker runs count.
     fn has_turn(
         &self,
@@ -937,6 +937,12 @@ impl Workbench {
         conversation_id: &str,
         except: Option<&str>,
     ) -> Result<bool, WorkbenchError> {
+        // A pending look-again check of any run of the discussion holds it like its turn: the
+        // check's end (its look-again turn's end, or the settlement after a skip) delivers them
+        // (SPEC-024 §10).
+        if crate::design::look_again::pending_in_conversation(connection, conversation_id)? {
+            return Ok(true);
+        }
         let running: bool = connection.query_row(
             &format!(
                 "SELECT EXISTS(SELECT 1 FROM agent_runs r WHERE r.conversation_id=?1 AND r.id IS NOT ?2
