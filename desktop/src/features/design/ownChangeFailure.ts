@@ -1,8 +1,8 @@
 import { describeFailure, failureCode } from "../../ipc/host";
 
 /**
- * What a person reads when the core refused an own change of a design (SPEC-024 REQ-180.7,
- * REQ-239.2), by the refusal's stable code; any other failure (a disk error) reads as the core
+ * What a person reads when the core refused an own change of a design or a canvas (SPEC-024
+ * REQ-180.7, REQ-234.3, REQ-239.2), by the refusal's stable code; any other failure (a disk error) reads as the core
  * reported it.
  */
 const refusals: Readonly<Record<string, string>> = {
@@ -14,6 +14,9 @@ const refusals: Readonly<Record<string, string>> = {
   result_shown: "Keep or discard the result first",
   changed_since: "Changed since; use Version history",
   no_longer_in_history: "No longer in history",
+  // Arranging a canvas (REQ-234.3).
+  canvas_changed: "The canvas changed; try again",
+  proposal_pending: "Keep or discard the agent’s change first",
 };
 
 /** A failed own change: the message to show, and whether the design changed on disk meanwhile. */

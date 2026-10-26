@@ -131,7 +131,7 @@ Focused checks: `node scripts/e2e/run.mjs design-create design-review`; `pwsh sc
 
 ## Canvases
 
-A `.canvas` file (JSON Canvas 1.0) in a specification shows its screens side by side: sections, screens at their positions and sizes, each with its name, state and size above it (**Start** on the start screen), and steps as arrows with their labels. The **Documents** pop-up lists canvases in the **Designs** group. A canvas opens view only; **Source** shows its file.
+A `.canvas` file (JSON Canvas 1.0) in a specification shows its screens side by side: sections, screens at their positions and sizes, each with its name, state and size above it (**Start** on the start screen), and steps as arrows with their labels. The **Documents** pop-up lists canvases in the **Designs** group. A canvas opens in Read; **Source** shows its file.
 
 Drag anywhere on the canvas (or hold Space and drag) to move around, scroll with the wheel or the arrow keys, and zoom with Ctrl+wheel (Cmd on macOS), a pinch, + and −, Ctrl++ and Ctrl+− or the canvas bar, from 6 % to 200 %. The bar's zoom menu and **Fit** (Shift+1) show the whole canvas; **Sections** jumps to a section. Labels and arrows keep their size at every zoom.
 
@@ -140,6 +140,16 @@ Screens near the view at a readable size run live, at most 12 at a time; the oth
 **Play** (canvas bar, or P with the canvas focused) shows the start screen (else the first screen) on a dark background at the largest size that fits, never above its own size, live at its state. Click an element a step starts from to go to the step's target; a click anywhere else briefly outlines the elements that start a step. Steps without an element to click (none named, or not found on the screen) are buttons under the screen. The bar names the screens of the shown screen's section (click one to go there), with **Back**, **Restart** (back to the screen Play started on) and **Close**. **Play from here** in a screen's context menu starts at that screen. Esc or Close leaves Play. Play needs a trusted project (scripts on) and writes nothing; while it shows, no other screen runs live.
 
 Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs canvas-view canvas-play`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design_protocol design::pictures`.
+
+### Arranging a canvas
+
+Arranging changes only the canvas file and is saved at once as your own change, with no agent turn or change card. Click a screen's name above it, or a section's title, to select it (Shift adds or removes); drag it to move the selection. A section takes the screens and other nodes lying wholly inside it along. The square handle at the corner of a single selected screen or section resizes it. Moves and resizes are saved when you let go.
+
+A selected screen shows a round handle at its right: drag it onto another screen to add a step. While a selected screen runs live (at a readable size, in a trusted project), click an element in it first and the handle moves to that element, so the step starts there: the canvas names it by its `id`, else its `data-id`, else by its place in the page, and a step started that way reads "Start element may move". Right-click a step (or double-click it) for **Edit label…** and **Remove step**, a screen for **Play from here**, **Set as start** and **Remove from canvas**, and a section (or double-click its title) for **Rename section…** and **Remove section**. Delete or Backspace removes the selection and Esc clears it; dragging empty space still moves the view.
+
+**Undo** and **Redo** in the canvas bar (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y; Cmd+Z and Cmd+Shift+Z on macOS) walk back and forth through your arrangements and canvas Tweaks. **Version history…** in the bar's ⋯ menu (or Ctrl+Shift+H) lists the canvas's kept versions; choosing one asks "Restore the version from ‹time›?" with **Restore this version**, which writes it as a new change (a canvas version is not drawn before you restore it). When the canvas changed on disk since it was shown, a gesture is refused with "The canvas changed; try again" and the canvas is read again; while an agent's proposal that changes the canvas waits for review, arranging is refused with "Keep or discard the agent's change first". In a specification shared with you as a guest, the labels say "Not available for guests" and there is no Undo, Redo or Version history.
+
+Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs canvas-arrange`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::arrange design::canvas own_changes`.
 
 ## Design system
 
