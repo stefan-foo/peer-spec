@@ -264,9 +264,12 @@ function ReviewContent({
         )}
       </div>
       <div className="proposal-review-content">
+        {designs.failure !== null && (
+          <p className="proposal-caption">Couldn’t show the designs rendered: {designs.failure}</p>
+        )}
         {display === "rendered" && screen !== null && (
           <RenderedReview
-            key={screen.relative_path}
+            key={`${summary.proposal_id}:${screen.relative_path}`}
             proposalId={summary.proposal_id}
             specificationId={designSpecificationId}
             screen={screen}

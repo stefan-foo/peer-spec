@@ -6,6 +6,7 @@ import { CanvasSurface } from "../canvas/CanvasSurface";
 import { DesignSurface } from "../design/DesignSurface";
 import { useDesignMode } from "../design/DesignMode";
 import { useOpenDocument } from "../../app/OpenDocuments";
+import { inTextField } from "../../app/textFields";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { InlineNotice, LoadingStatus } from "../../components";
 import type {
@@ -897,12 +898,7 @@ export function DocumentReader({
           !event.altKey &&
           event.key.toLowerCase() === "z" &&
           !event.nativeEvent.isComposing &&
-          !(
-            target instanceof Element &&
-            target.closest(
-              "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']",
-            )
-          )
+          !inTextField(target)
         ) {
           event.preventDefault();
           review.undo();
@@ -914,10 +910,7 @@ export function DocumentReader({
           event.defaultPrevented ||
           event.altKey ||
           event.nativeEvent.isComposing ||
-          (target instanceof Element &&
-            target.closest(
-              "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']",
-            ))
+          inTextField(target)
         )
           return;
         if (event.ctrlKey || event.metaKey || event.shiftKey) return;
