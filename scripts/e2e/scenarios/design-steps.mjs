@@ -236,6 +236,13 @@ export const dialogState = (window) =>
         const name = dialog.querySelector(".composer-to-chip .composer-chip-name");
         return name !== null && getComputedStyle(name).display !== "none" ? name.textContent : null;
       })(),
+      // What the pill shows of the recipient now, whichever of the name and its short form is displayed.
+      toShown: (() => {
+        const shown = [".composer-chip-name", ".composer-to-initial"]
+          .map((selector) => dialog.querySelector(".composer-to-chip " + selector))
+          .find((element) => element !== null && getComputedStyle(element).display !== "none");
+        return shown === undefined ? null : shown.textContent;
+      })(),
       reason: dialog.querySelector(".design-selection-reason")?.textContent ?? null,
       starters: [...dialog.querySelectorAll(".design-starters button")].map((button) => button.textContent),
       value: field?.value ?? null,

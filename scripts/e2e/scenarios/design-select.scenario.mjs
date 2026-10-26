@@ -176,7 +176,8 @@ export async function run(app) {
       await window.screenshot(`08-sweep-${String(width)}-failed`);
       throw new StepFailure(`${error.message} ${JSON.stringify(await layoutProblems(window))}`);
     });
-    check((await dialogState(window)).to !== null, `At ${String(width)} px the send pill shows only an initial for To.`);
+    const shownTo = (await dialogState(window)).toShown;
+    check(shownTo !== null && shownTo.length > 1, `At ${String(width)} px the send pill shows ${JSON.stringify(shownTo)} for To.`);
     await window.screenshot(`08-sweep-${String(width)}`);
   }
   await window.emulateViewport(null);
