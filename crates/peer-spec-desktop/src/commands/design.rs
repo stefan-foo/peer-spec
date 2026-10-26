@@ -10,13 +10,15 @@
 //! Direct edits (design §25): a design's tokens, and one edit written as the person's own change.
 //!
 //! Rendered review (REQ-186): the designs a proposal contains and the elements to outline.
+//!
+//! Canvases (REQ-231): a canvas with its screens resolved to the specification's designs.
 
 use peer_spec_core::agent::{ComposerState, DesignComposerRequest, SubmitReceipt};
 use peer_spec_core::conversations::Draft;
 use peer_spec_core::design_protocol::DesignMessage;
 use peer_spec_core::discussions::{DiscussionAnchor, ElementReattachmentRequest};
 use peer_spec_core::{
-    CustomProperty, DesignDraft, DesignDraftInput, DesignEdit, DesignPlaceTarget,
+    CanvasDocument, CustomProperty, DesignDraft, DesignDraftInput, DesignEdit, DesignPlaceTarget,
     DesignReviewViews, DesignSubmitRequest, DesignView, DesignViewAccounting, DesignViewRequest,
     Lane, MAXIMUM_PICTURES, OwnChangeReceipt, ShownDesignRequest, WorkbenchError, WorkbenchFailure,
 };
@@ -312,6 +314,22 @@ pub async fn design_custom_properties(
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| {
         workbench.design_custom_properties(&specification_id, &relative_path, &expected_revision)
+    })
+    .await
+}
+
+/// The canvas `relative_path` with its nodes, steps and start, each screen resolved to a design
+/// of the specification and its revision; a canvas that does not parse comes with its problem and
+/// position (REQ-231.4). Reads the canvas and its screens only.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn open_canvas(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    relative_path: String,
+) -> Result<CanvasDocument, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |cancellation| {
+        workbench.open_canvas(&specification_id, &relative_path, &cancellation)
     })
     .await
 }

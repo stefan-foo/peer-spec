@@ -65,6 +65,10 @@ pub use change_feed::{
 pub use collaboration::hosting::{
     GeneralAccess, ShareOptions, SharePerson, ShareRequest, ShareState, ShareStatus,
 };
+pub use design::canvas::{
+    CanvasContent, CanvasDocument, CanvasLayout, CanvasNode, CanvasNodeKind, CanvasProblem,
+    CanvasSide, CanvasStep, ScreenResolution,
+};
 pub use design::custom_properties::{CustomProperty, CustomPropertyKind, TokenSource};
 pub use design::edit::{DesignEdit, DesignEditElement, StyleProperty};
 pub use design::look_again::{LOOK_AGAIN_TIMEOUT, LookAgainCheck, LookAgainScreen};
@@ -668,11 +672,12 @@ impl Workbench {
         )?;
         if matches!(
             files::kind(relative_path),
-            DocumentKind::SourceText | DocumentKind::Design
+            DocumentKind::SourceText | DocumentKind::Design | DocumentKind::Canvas
         ) && verified.bytes.contains(&0)
         {
             return Err(WorkbenchError::InvalidEncoding(
-                "Binary null bytes cannot be used as configuration or design source text.".into(),
+                "Binary null bytes cannot be used as configuration, design or canvas source text."
+                    .into(),
             ));
         }
         let revision = files::digest(&verified.bytes);

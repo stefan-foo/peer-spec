@@ -96,7 +96,9 @@ function presentationOf(kind: DocumentKind | null): { fixed: ReaderMode | null; 
     case "Markdown":
     case "Design":
       return { fixed: null, canZoom: true };
+    // A canvas shows its source until the canvas surface reads it (SPEC-024 T6.2).
     case "SourceText":
+    case "Canvas":
       return { fixed: "source", canZoom: true };
     case "Image":
       return { fixed: "read", canZoom: true };
@@ -185,7 +187,10 @@ export function ReaderControlsProvider({
   // A document with text, rendered or as source, can be searched; an image or a file that cannot be
   // previewed has none.
   const canFind =
-    document?.kind === "Markdown" || document?.kind === "SourceText" || document?.kind === "Design";
+    document?.kind === "Markdown" ||
+    document?.kind === "SourceText" ||
+    document?.kind === "Design" ||
+    document?.kind === "Canvas";
   const findOverrides = useRef(new Set<FindOverride>());
   const addFindOverride = useCallback((handler: FindOverride) => {
     findOverrides.current.add(handler);

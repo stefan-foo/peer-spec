@@ -13,7 +13,10 @@
 //!   (REQ-180), written as own changes.
 //! - [`request_context`] and [`guide`]: what an agent turn receives about a design request.
 //! - [`look_again`]: the look-again pass after an agent changed a requested design (REQ-185).
+//! - [`canvas`]: `.canvas` files arranging designs as screens, and their map for agents
+//!   (REQ-231).
 
+pub(crate) mod canvas;
 pub(crate) mod custom_properties;
 pub(crate) mod edit;
 pub(crate) mod guide;

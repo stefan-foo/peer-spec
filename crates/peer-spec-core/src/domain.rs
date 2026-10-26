@@ -64,13 +64,19 @@ pub enum DocumentKind {
     SourceText,
     /// An HTML design (`.html`, `.htm`): UTF-8 text edited by agents and shown as a design.
     Design,
+    /// A canvas (`.canvas`, JSON Canvas 1.0) arranging a specification's designs as screens.
+    Canvas,
 }
 
 impl DocumentKind {
     /// Whether the file is UTF-8 text that is read, anchored, derived into proposals and edited
-    /// as bytes: Markdown, source text and designs. Images and unsupported files are not.
+    /// as bytes: Markdown, source text, designs and canvases. Images and unsupported files are
+    /// not.
     pub fn is_text(self) -> bool {
-        matches!(self, Self::Markdown | Self::SourceText | Self::Design)
+        matches!(
+            self,
+            Self::Markdown | Self::SourceText | Self::Design | Self::Canvas
+        )
     }
 }
 
