@@ -223,8 +223,6 @@ export async function run(app) {
   const verify = await centreOf(window, '.canvas-screen[data-node-id="verify"]');
   await drag(window, handle, verify);
   const steppedText = await waitForWrite(window, file, resizedText, "the step to be written").catch(async (error) => {
-    // Known intermittent failure (also before T6.6): the press on the handle reaches the sign-in frame
-    // element, which the picking click left holding the pointer, so the canvas pans instead.
     await window.screenshot("failed-step");
     throw error;
   });
