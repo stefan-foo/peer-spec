@@ -54,6 +54,10 @@ pub const POLISH_WORDING: &str =
     "Polish this: keep the content and behaviour, use the design's own tokens";
 /// What a Variations request asks (REQ-230.1), followed by the field's words when there are any.
 pub const VARIATIONS_WORDING: &str = "Show three variations of this";
+/// What the strip's More actions ask (D37), each followed by the field's words when there are any.
+pub const ADD_STATES_WORDING: &str = "Add the empty, loading and error states";
+pub const FILL_CONTENT_WORDING: &str = "Fill this with realistic content";
+pub const CHECK_SIZES_WORDING: &str = "Check this at other sizes";
 
 /// Schema 40 → 41: the design tables and the trigger that removes a message's picture rows with
 /// it. New tables and a trigger only; no existing row changes. Cut actions and place kinds (D58,
@@ -153,9 +157,10 @@ pub(crate) fn forget_discussion(
     Ok(())
 }
 
-/// What a design request asks of the agent (REQ-181.1). Describe, Polish, Variations and the
-/// component actions (naming a component of the design system) are available; the others arrive
-/// with their increments (SPEC-024 T5.8, T6.6) and are refused until then. Stored by variant name in `design_requests.action`.
+/// What a design request asks of the agent (REQ-181.1): exactly the actions of design §8, stored
+/// by variant name in `design_requests.action` and named so in the agent context. The selection
+/// dialog sends all but `NewScreen`, which only Design a screen sends (REQ-187.1); the component
+/// actions name a component of the design system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DesignAction {
@@ -164,16 +169,37 @@ pub enum DesignAction {
     Describe,
     /// Polish the selection (D32); only a request with nothing written.
     Polish,
+    /// Three alternatives of the selection (REQ-230).
     Variations,
     ComponentEdit,
     ComponentUse,
+    /// More ▸ Add states: the empty, loading and error states (D37).
     AddStates,
+    /// More ▸ Fill with realistic content (D37).
     FillContent,
+    /// More ▸ Check at other sizes (D37).
     CheckSizes,
+    /// Design a screen: a placeless request for a new design (REQ-187.1).
     NewScreen,
 }
 
 impl DesignAction {
+    /// What a strip action asks by itself (D37), posted as the message when nothing is written
+    /// and before the words otherwise; `None` for actions the words alone express.
+    fn wording(self) -> Option<&'static str> {
+        match self {
+            Self::Variations => Some(VARIATIONS_WORDING),
+            Self::AddStates => Some(ADD_STATES_WORDING),
+            Self::FillContent => Some(FILL_CONTENT_WORDING),
+            Self::CheckSizes => Some(CHECK_SIZES_WORDING),
+            Self::Describe
+            | Self::Polish
+            | Self::ComponentEdit
+            | Self::ComponentUse
+            | Self::NewScreen => None,
+        }
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             Self::Describe => "Describe",
@@ -1535,8 +1561,24 @@ impl Workbench {
         action.validate()?;
         crate::conversations::valid_id(&request.draft_id)?;
         match (request.action, request.action_detail.as_deref()) {
-            (DesignAction::Describe | DesignAction::Polish | DesignAction::Variations, None) => {}
-            (DesignAction::Describe | DesignAction::Polish | DesignAction::Variations, Some(_)) => {
+            (
+                DesignAction::Describe
+                | DesignAction::Polish
+                | DesignAction::Variations
+                | DesignAction::AddStates
+                | DesignAction::FillContent
+                | DesignAction::CheckSizes,
+                None,
+            ) => {}
+            (
+                DesignAction::Describe
+                | DesignAction::Polish
+                | DesignAction::Variations
+                | DesignAction::AddStates
+                | DesignAction::FillContent
+                | DesignAction::CheckSizes,
+                Some(_),
+            ) => {
                 return Err(WorkbenchError::InvalidInput(
                     "Only a component action names a component.".into(),
                 ));
@@ -1548,11 +1590,10 @@ impl Workbench {
                     "A component action names a component of the design system.".into(),
                 ));
             }
-            (action, _) => {
-                return Err(WorkbenchError::Unavailable(format!(
-                    "The {} action is not available yet.",
-                    action.as_str()
-                )));
+            (DesignAction::NewScreen, _) => {
+                return Err(WorkbenchError::InvalidInput(
+                    "A new screen is requested with Design a screen.".into(),
+                ));
             }
         }
         if request.view_ids.len() > MAXIMUM_VIEWS {
@@ -2044,30 +2085,28 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
             return Err(WorkbenchError::Limit("A place's words allow 4 KiB.".into()));
         }
         // The core owns D32: nothing written is a Polish request, whatever the interface sent.
+        let action = self.request.action;
         let (body, action) = match (
             request_message(&self.places, &self.row.body),
-            self.request.action,
+            action,
+            action.wording(),
         ) {
-            (None, DesignAction::Polish | DesignAction::Describe) => {
+            (None, DesignAction::Polish | DesignAction::Describe, _) => {
                 (POLISH_WORDING.to_owned(), DesignAction::Polish)
             }
-            (Some(message), DesignAction::Describe) => (message, DesignAction::Describe),
-            // Three alternatives of the selection, with the field's words when written (REQ-230.1).
-            (None, DesignAction::Variations) => {
-                (VARIATIONS_WORDING.to_owned(), DesignAction::Variations)
-            }
-            (Some(message), DesignAction::Variations) => (
-                format!("{VARIATIONS_WORDING}: {message}"),
-                DesignAction::Variations,
-            ),
+            (Some(message), DesignAction::Describe, _) => (message, DesignAction::Describe),
+            // Variations (REQ-230.1) and the More actions (D37) say what they ask, followed by the
+            // field's words when written.
+            (None, action, Some(wording)) => (wording.to_owned(), action),
+            (Some(message), action, Some(wording)) => (format!("{wording}: {message}"), action),
             // Use here says what it asks by itself (D37); Edit needs the change in words.
-            (None, DesignAction::ComponentUse) => {
+            (None, DesignAction::ComponentUse, _) => {
                 let component = self.request.action_detail.as_deref().ok_or_else(|| {
                     WorkbenchError::InvalidInput("Use here names a component.".into())
                 })?;
                 (format!("Use {component} here"), DesignAction::ComponentUse)
             }
-            (None, DesignAction::ComponentEdit) => {
+            (None, DesignAction::ComponentEdit, _) => {
                 return Err(WorkbenchError::InvalidInput(
                     "Say what to change in the component.".into(),
                 ));
@@ -2075,13 +2114,14 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
             (
                 Some(message),
                 action @ (DesignAction::ComponentEdit | DesignAction::ComponentUse),
+                _,
             ) => (message, action),
-            (None, _) => {
+            (None, _, _) => {
                 return Err(WorkbenchError::InvalidInput(
                     "Say what to change, or send the empty request as Polish.".into(),
                 ));
             }
-            (Some(_), _) => {
+            (Some(_), _, _) => {
                 return Err(WorkbenchError::InvalidInput(
                     "Polish is sent with nothing written.".into(),
                 ));

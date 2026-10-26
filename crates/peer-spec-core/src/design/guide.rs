@@ -2,7 +2,9 @@
 //! Peer Spec shows. It is application context (`peerspec_design_guide`), sent with the turns that
 //! act on a design request, look-again turns ([`look_again_guide`]), Design a screen and Add,
 //! and is not a prompt template a person edits. Each action adds its own instruction.
-use super::requests::{DesignAction, POLISH_WORDING};
+use super::requests::{
+    ADD_STATES_WORDING, CHECK_SIZES_WORDING, DesignAction, FILL_CONTENT_WORDING, POLISH_WORDING,
+};
 
 /// What every design turn is told: the shape of a design file and the limits of the frame that
 /// shows it (REQ-173.2, D4).
@@ -36,15 +38,15 @@ pub(crate) fn design_guide(action: DesignAction) -> String {
         DesignAction::ComponentUse => {
             "This request: use the named component of the design system at the place.".to_owned()
         }
-        DesignAction::AddStates => {
-            "This request: add the missing states of the screen, each opened from its fragment.".to_owned()
-        }
-        DesignAction::FillContent => {
-            "This request: replace placeholder content with realistic fixture content.".to_owned()
-        }
-        DesignAction::CheckSizes => {
-            "This request: make the screen work at phone, tablet and desktop widths.".to_owned()
-        }
+        DesignAction::AddStates => format!(
+            "This request: \"{ADD_STATES_WORDING}\". Add to the screen of each place an empty, a loading and an error state that it does not show yet, each opened from its fragment (#empty, #loading, #error) as above, with the content those states really have (an empty list's message and its action, a loading skeleton, an error that says what failed and how to retry). Keep the screen as it is when no fragment is given. When the request comes from a canvas, also add each new state as a screen of the same file with the fragment as its subpath, beside the screen."
+        ),
+        DesignAction::FillContent => format!(
+            "This request: \"{FILL_CONTENT_WORDING}\". Replace placeholder text, lorem ipsum, repeated items and empty images at the selected places with realistic fixture content written in the page: plausible names, prices, dates and lengths of text in the design's language, varied from item to item, including a long and a short case. Keep the layout and styles."
+        ),
+        DesignAction::CheckSizes => format!(
+            "This request: \"{CHECK_SIZES_WORDING}\". Besides the request's size, the screen should work at 360 × 780 (small phone), 820 × 1180 (tablet) and 1440 × 900 (desktop) CSS pixels. Fix what breaks at those sizes (overflow and horizontal scrolling, clipped or overlapping text, touch targets under 44 pixels, lines too long to read) with fluid widths and media queries, and keep the screen unchanged at the request's size where it already works."
+        ),
         DesignAction::NewScreen => {
             "This request: write the screen the person describes as one new .html file, in a designs/ folder of the specification unless the person names another place. Change no other file.".to_owned()
         }

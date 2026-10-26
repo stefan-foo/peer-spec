@@ -60,7 +60,7 @@ Focused checks: `node scripts/e2e/run.mjs design-select design-request design-fo
 
 ## Areas
 
-**Area** (R) lets you drag a rectangle over any part of the design; the design does not see the drag. Releasing selects the area, drawn with a dashed edge above the design (never into it), and opens the selection dialog on it: "Area · select.html", three starters for an area, and a strip with the request and **Another place** (Style and Text edit elements only). Holding **Shift** while you release keeps the open selection as a place first, as Shift-click does. The request's picture shows the area as drawn. An area is anchored to the whole design with its region, so it stays attached when the design changes; it is drawn again only at the size it was drawn at, and counts as "not shown at this size" otherwise.
+**Area** (R) lets you drag a rectangle over any part of the design; the design does not see the drag. Releasing selects the area, drawn with a dashed edge above the design (never into it), and opens the selection dialog on it: "Area · select.html", three starters for an area, and a strip with the request, **Variations**, **Another place** and **More** (Style, Text and Remove edit elements only). Holding **Shift** while you release keeps the open selection as a place first, as Shift-click does. The request's picture shows the area as drawn. An area is anchored to the whole design with its region, so it stays attached when the design changes; it is drawn again only at the size it was drawn at, and counts as "not shown at this size" otherwise.
 
 Focused checks: `node scripts/e2e/run.mjs design-area`; core rules with `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests anchors::`.
 
@@ -106,6 +106,20 @@ Focused checks: `node scripts/e2e/run.mjs design-result`; `pwsh scripts/test-cor
 The result then shows one alternative at a time in place. The result bar starts with **‹ 1 / 3 ›** to flip between them (the frame shows only the chosen one, without the markers), followed by **Keep this**, **Discard**, **Try again** and **Changes**. Keep this keeps the alternative shown: Peer Spec rewrites the agent's copy to that alternative without the wrapper and markers, makes the change again from it and accepts it, with no further agent turn. When the change also touches other files, or a file changed since, the change card opens for review first. Keep this is off while the agent still cooks the request. If the agent wrote no valid variation markup, the result is an ordinary one and its bar says "No variations found".
 
 Focused checks: `node scripts/e2e/run.mjs design-variations`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::variations design::results design::look_again design::views`.
+
+## More actions
+
+**More** at the end of the tool strip holds the less frequent actions. Its requests send at once, with the field's words after their own wording when you wrote any:
+
+- **Add states** ("Add the empty, loading and error states"): the agent adds the states the screen does not show yet, each opened from its address's fragment (`#empty`, `#loading`, `#error`); on a canvas it also adds each state as a screen of the same file.
+- **Fill with realistic content** ("Fill this with realistic content"): placeholder text and repeated items at the selection become plausible fixture content, with long and short cases.
+- **Check at other sizes** ("Check this at other sizes"): besides the request's size the agent checks a small phone (360 × 780), a tablet (820 × 1180) and a desktop (1440 × 900) and fixes what breaks. Look again still pictures the request's size only.
+- **Link to screen…** is for canvases, where it starts a step from the selection as the round handle does; on a single design it is disabled ("Only on a canvas").
+- **Remove** (elements only) takes the element out of the file, as the Delete key does.
+
+Not built yet: Link to screen… on a canvas, which comes with the selection dialog on canvas screens (T6.3).
+
+Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs design-actions`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests design::guide design::request_context`.
 
 ## Direct edits
 

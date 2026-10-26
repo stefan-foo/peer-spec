@@ -11,7 +11,14 @@ import { sendAdvice } from "../composer/composerAdvice";
 import type { PictureSending } from "./designPictures";
 import { type DialogPlacement, dialogMargin, dialogPosition, maximumPlaces, standInReason } from "./designSelection";
 import { Starters } from "./Starters";
-import { type ComponentActions, type ComponentChoice, ToolStrip, type ToolStripActions } from "./ToolStrip";
+import {
+  type ComponentActions,
+  type ComponentChoice,
+  type MoreRequest,
+  type StripAction,
+  ToolStrip,
+  type ToolStripActions,
+} from "./ToolStrip";
 import type { DesignDraftControls } from "./useDesignDraft";
 import type { DesignSelection } from "./useDesignSelection";
 
@@ -30,8 +37,14 @@ export interface ComponentRequest {
   component: string;
 }
 
-/** What a strip action sends the field's words as (D37): a component action or Variations (REQ-230.1). */
-type StripRequest = ComponentRequest | { action: "Variations"; component: null };
+/**
+ * What a strip action sends the field's words as (D37): a component action, Variations (REQ-230.1)
+ * or a request of the More menu.
+ */
+type StripRequest = ComponentRequest | { action: "Variations" | MoreRequest; component: null };
+
+/** Link to screen off a canvas: there is no other screen to link to (REQ-179.8). */
+const linkOffCanvas: StripAction = { disabled: true, unavailable: "Only on a canvas", onClick: () => undefined };
 
 /**
  * The project's design system as the dialog offers it (REQ-235.3, D67): Component in the strip
@@ -68,6 +81,7 @@ export function SelectionDialog({
   onSelectParent,
   onPosted,
   edits,
+  linkToScreen = linkOffCanvas,
   pictures,
   designSystem,
   componentRequest,
@@ -87,7 +101,12 @@ export function SelectionDialog({
   onSelectParent: () => void;
   onPosted: (receipt: SubmitReceipt) => void;
   /** Style and Text of the tool strip (REQ-180.1, REQ-180.2). */
-  edits: Pick<ToolStripActions, "style" | "text">;
+  edits: Pick<ToolStripActions, "style" | "text" | "remove">;
+  /**
+   * More ▸ Link to screen: on a canvas, starts a step from the selection as the round handle does
+   * (REQ-234); off a canvas it is disabled ("Only on a canvas").
+   */
+  linkToScreen?: StripAction;
   /** Takes the request's pictures as it is sent (REQ-183). */
   pictures: PictureSending;
   /** The project's design system with components, or `null` (no Component in the strip). */
@@ -255,6 +274,13 @@ export function SelectionDialog({
       }}
       {...elementActions}
       onComponent={chooseComponent}
+      more={{
+        unavailable: advice.canSend ? null : advice.help,
+        onRequest: (action) => {
+          sendAs({ action, component: null });
+        },
+        linkToScreen,
+      }}
     />
   );
 

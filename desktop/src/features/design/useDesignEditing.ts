@@ -161,9 +161,18 @@ export function useDesignEditing({
     [selected, apply],
   );
 
-  const stripActions: Pick<ToolStripActions, "style" | "text"> = {
+  /** Removes the selected element from the file (Delete, and More ▸ Remove in the strip). */
+  const removeSelected = () => {
+    if (selected === null || !editable) return;
+    void apply({
+      Remove: { element: { offset: selected.offset, stand_in: selected.reason === "Own" ? null : selected.reason } },
+    });
+  };
+
+  const stripActions: Pick<ToolStripActions, "style" | "text" | "remove"> = {
     style: { disabled: !editable, unavailable, onClick: openProperties },
     text: { disabled: !editable || textUnavailable !== null || busy, unavailable: textUnavailable, onClick: startText },
+    remove: { disabled: !editable || busy, unavailable, onClick: removeSelected },
   };
 
   // Tweaks: a popover under its button in the design bar, closed when design mode ends.
@@ -229,9 +238,7 @@ export function useDesignEditing({
     }
     if (!event.ctrlKey && !event.metaKey && !event.shiftKey && (key === "delete" || key === "backspace")) {
       if (selected === null || !editable) return false;
-      void apply({
-        Remove: { element: { offset: selected.offset, stand_in: selected.reason === "Own" ? null : selected.reason } },
-      });
+      removeSelected();
       return true;
     }
     return false;
