@@ -26,8 +26,18 @@ export function relativeDirection(key: string): "parent" | "child" | null {
  * treated as having no gesture.
  */
 export function personIsActingIn(frame: HTMLIFrameElement | null): boolean {
+  return frame !== null && document.activeElement === frame && personJustActed();
+}
+
+/**
+ * Whether a key press or click of the person is recent (a transient user activation, which a click
+ * in a frame gives this window too). A design's script cannot give itself one. Clicks in a frame
+ * holding a tool keep the focus where it was (the probe prevents the default of the press), so a
+ * click's message is checked with this rather than {@link personIsActingIn}.
+ */
+export function personJustActed(): boolean {
   const activation = (navigator as { userActivation?: { isActive: boolean } }).userActivation;
-  return frame !== null && document.activeElement === frame && activation?.isActive === true;
+  return activation?.isActive === true;
 }
 
 /** What the handler needs of the surface, as it is at the time of a message. */

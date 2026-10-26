@@ -120,7 +120,18 @@ async function openScreen(window, id) {
   for (const tool of [SELECT, AREA]) {
     if (await pressed(window, tool)) await window.click(tool);
   }
-  const label = await centreOf(window, `.canvas-screen-label[data-node-id="${id}"]`);
+  // The canvas is read again after a write (Link to screen…): the label is drawn once the new canvas shows.
+  const label = await window
+    .waitUntil(`${id}'s label`, () => centreOf(window, `.canvas-screen-label[data-node-id="${id}"]`), { timeout: 10_000 })
+    .catch(async (error) => {
+      await window.screenshot(`failed-label-${id}`);
+      const state = await window.evaluate(`({
+        labels: [...document.querySelectorAll(".canvas-screen-label")].map((label) => label.dataset.nodeId),
+        loading: document.querySelector(".canvas-stage .loading-status") !== null,
+        world: document.querySelector(".canvas-world")?.style.transform ?? null,
+      })`);
+      throw new StepFailure(`${error.message} ${JSON.stringify(state)}`);
+    });
   for (const clickCount of [1, 2]) {
     await window.send("Input.dispatchMouseEvent", { type: "mousePressed", ...label, button: "left", buttons: 1, clickCount });
     await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...label, button: "left", buttons: 0, clickCount });
