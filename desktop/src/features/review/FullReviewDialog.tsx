@@ -10,7 +10,10 @@ import {
   PopUpButton,
   SegmentedControl,
 } from "../../components";
-import type { ProposalPresentation, ProposalStatus } from "../../generated/bindings";
+import type { DesignReviewScreen, ProposalPresentation, ProposalStatus } from "../../generated/bindings";
+import { RenderedReview, useReviewSize } from "../design/RenderedReview";
+import { SizeControl } from "../design/SizeControl";
+import { mayBeDesign, useDesignReviewScreens } from "../design/useDesignReviewScreens";
 import { passageId } from "./inlineReviewModel";
 import { entryLabel, reviewEntries } from "./reviewEntries";
 import { decodeCurrentFile, fileCount, isDecided, proposalStateLabel } from "./reviewModel";
@@ -21,8 +24,11 @@ import { SuggestionNotices } from "./SuggestionCard";
 import { SuggestionFile } from "./SuggestionFile";
 import { SuggestionFailure, SuggestionUnavailable } from "./SuggestionStatus";
 
-/** What the content area shows; the source a decision sends never depends on it. */
-type Display = "changes" | "before" | "after" | "current";
+/**
+ * What the content area shows; the source a decision sends never depends on it. A design file
+ * also offers its rendered before and after (SPEC-024 REQ-186), shown first.
+ */
+type Display = "rendered" | "changes" | "before" | "after" | "current";
 
 const statusIcons: Readonly<Record<ProposalStatus, IconName>> = {
   Pending: "unavailable",
@@ -45,7 +51,9 @@ const shownIdentityCharacters = 8;
  * reconciliation's successor and the short identity; the rationale; a file pop-up, the view
  * (Changes, Before, After, Current when the core retained a current file) and zoom; the content;
  * the notes; and, while undecided, Reject, Refresh and Accept all. It cannot close while a decision
- * is in flight. Selection returns to the first file and Changes when the suggestion changes.
+ * is in flight. Selection returns to the first file and its first view when the suggestion changes.
+ * For a design file the view adds Rendered (side by side, with its size instead of zoom); Changes is
+ * its source with the per-block decisions.
  */
 export function FullReviewDialog({
   proposalId,
@@ -133,18 +141,22 @@ function ReviewContent({
   const { summary } = detail;
   const entries = reviewEntries(detail);
   const paths = entries.map((entry) => entry.path);
-  const [selection, setSelection] = useState<{ proposalId: string; path: string; display: Display }>({
+  const designs = useDesignReviewScreens(summary.proposal_id, paths.some(mayBeDesign));
+  const designSpecificationId = designs.views?.specification_id ?? summary.specification_id;
+  // Rendered when the file is a design, else Changes: the first view of a file.
+  const [selection, setSelection] = useState<{ proposalId: string; path: string; display: Display | null }>({
     proposalId: summary.proposal_id,
     path: paths[0] ?? "",
-    display: "changes",
+    display: null,
   });
   const [fontSize, setFontSize] = useState(defaultFontSize);
   // Another suggestion, or a file that is no longer part of it, starts again at the first file.
   const current =
     selection.proposalId === summary.proposal_id && paths.includes(selection.path)
       ? selection
-      : { proposalId: summary.proposal_id, path: paths[0] ?? "", display: "changes" as const };
+      : { proposalId: summary.proposal_id, path: paths[0] ?? "", display: null };
   const entry = entries.find((candidate) => candidate.path === current.path);
+  const renderedSize = useReviewSize(designSpecificationId, current.path);
   const file = entry?.file;
   const currentFile = detail.current_files.find((candidate) => candidate.relative_path === current.path);
   // A side the file lacks (an added file's before, a deleted file's after) has no view.
@@ -166,15 +178,24 @@ function ReviewContent({
           onClose();
         }
       : null;
+  const screen: DesignReviewScreen | null =
+    entry === undefined || designs.views === null
+      ? null
+      : (designs.views.screens.find(
+          (candidate) => candidate.relative_path === entry.path && candidate.kind === entry.kind,
+        ) ?? null);
   const segments: { value: Display; label: string }[] = [
+    ...(screen === null ? [] : [{ value: "rendered" as const, label: "Rendered" }]),
     { value: "changes", label: "Changes" },
     ...(file?.before_source == null ? [] : [{ value: "before" as const, label: "Before" }]),
     ...(file?.after_source == null ? [] : [{ value: "after" as const, label: "After" }]),
     ...(currentFile === undefined ? [] : [{ value: "current" as const, label: "Current" }]),
   ];
   const display: Display = segments.some((segment) => segment.value === current.display)
-    ? current.display
-    : "changes";
+    ? (current.display ?? "changes")
+    : screen !== null
+      ? "rendered"
+      : "changes";
 
   return (
     <>
@@ -198,7 +219,7 @@ function ReviewContent({
             options={entries.map((candidate) => ({ value: candidate.path, label: entryLabel(candidate) }))}
             value={current.path}
             onChange={(path) => {
-              setSelection({ ...current, path });
+              setSelection({ ...current, path, display: null });
             }}
           />
         )}
@@ -217,24 +238,41 @@ function ReviewContent({
             In document
           </Button>
         )}
-        <IconButton
-          label="Zoom out"
-          icon={<Icon name="zoomOut" size={14} />}
-          disabled={fontSize <= minimumFontSize}
-          onClick={() => {
-            setFontSize((size) => Math.max(minimumFontSize, size - 1));
-          }}
-        />
-        <IconButton
-          label="Zoom in"
-          icon={<Icon name="zoomIn" size={14} />}
-          disabled={fontSize >= maximumFontSize}
-          onClick={() => {
-            setFontSize((size) => Math.min(maximumFontSize, size + 1));
-          }}
-        />
+        {display === "rendered" ? (
+          <SizeControl size={renderedSize.size} scale={1} compact onChange={renderedSize.setSize} />
+        ) : (
+          <>
+            <IconButton
+              label="Zoom out"
+              icon={<Icon name="zoomOut" size={14} />}
+              disabled={fontSize <= minimumFontSize}
+              onClick={() => {
+                setFontSize((size) => Math.max(minimumFontSize, size - 1));
+              }}
+            />
+            <IconButton
+              label="Zoom in"
+              icon={<Icon name="zoomIn" size={14} />}
+              disabled={fontSize >= maximumFontSize}
+              onClick={() => {
+                setFontSize((size) => Math.min(maximumFontSize, size + 1));
+              }}
+            />
+          </>
+        )}
       </div>
       <div className="proposal-review-content">
+        {display === "rendered" && screen !== null && (
+          <RenderedReview
+            key={screen.relative_path}
+            proposalId={summary.proposal_id}
+            specificationId={designSpecificationId}
+            screen={screen}
+            size={renderedSize.size}
+            compact={false}
+            onDeclaredWidth={renderedSize.declare}
+          />
+        )}
         {entry !== undefined && display === "changes" && (
           <SuggestionFile
             entry={entry}

@@ -588,6 +588,27 @@ exists is closed once the acceptance is applied. The Activity changes view lists
 suggestion that started from changes of one that was rejected meanwhile says “May still contain
 changes from the rejected suggestion”.
 
+### Rendered review of design changes (desktop)
+
+A change to a design (an `.html` file of the specification, SPEC-024 REQ-186) is shown **Rendered**
+first. In the change card the design's lines offer **Rendered** and **Source**: Rendered shows the
+design before and after the change side by side at thumbnail size, at most as tall as a file's lines;
+Source shows the lines as for any file. In **Open in review** the view adds **Rendered** before
+Changes, Before and After, with the same panes filling the dialog. Both sides show the same size:
+the size the design opens at in the reader (the one chosen for it, else the width its viewport meta
+declares, else the size last used in its specification, else Fit width, which lays the design out
+at least 960 px wide) and the size menu beside it changes it for that review. Scrolling either side
+scrolls the other to the same place. Changed elements are outlined: green in the after view (changed
+and added elements), red in the before view (changed and removed ones), at most 24 per side. A new
+design shows only its after side and a deleted one only its before side. Each side is a design frame
+under the design view's rules, rendering the proposal's recorded bytes for the files it contains and
+the project's current files for the rest; in a project that is not trusted no script runs, so there
+are no outlines and no scroll sync. Accept, Reject, Revert and the per-block **Accept** (in Changes)
+work as for any file.
+
+Focused validation: `node scripts/e2e/run.mjs design-review design-create` (after
+`pwsh scripts/run-desktop.ps1 -BuildOnly`); `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design_protocol design::review`.
+
 A run's result lists what its agent copy left out under **Not included in the suggestion**: files the
 core did not collect, with the reason (links, non-text files, files over 2 MiB, never-collected
 folders, unusable names), files discarded before the turn (“Not kept: changed in the agent’s copy

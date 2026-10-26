@@ -9,10 +9,11 @@
   // `blocked` (loads the frame's policy refused), `key` (Esc, F6, F11, Ctrl/Cmd shortcuts the
   // frame does not keep, and tool keys while a tool is active), `link` (a link it kept from
   // navigating the frame) and, with Select, `hover`, `pick` and `clear`; `boxes` follow the places
-  // the host set. The design's own scripts can post the same messages, so the host validates every
+  // the host set; `scroll` follows the document's scroll position once the host sent `scrollTo`
+  // (rendered review). The design's own scripts can post the same messages, so the host validates every
   // one in the core (`check_design_message`) and never acts on anything but view state. It takes
-  // `setTool`, `setPlaces`, `selectRelative`, `select`, `measure`, `preview`, `applyTweaks` and
-  // `revertPreviews` from its parent window only, checked against the protocol's limits. Previews
+  // `setTool`, `setPlaces`, `selectRelative`, `select`, `measure`, `preview`, `applyTweaks`,
+  // `revertPreviews` and `scrollTo` from its parent window only, checked against the protocol's limits. Previews
   // are inline styles shown while a value is being changed; the core writes the file, and the
   // reload that follows replaces them.
   "use strict";
@@ -27,6 +28,7 @@
   const then = Promise.prototype.then;
   const microtask = window.queueMicrotask.bind(window);
   const nextFrame = window.requestAnimationFrame.bind(window);
+  const scrollWindow = window.scrollTo.bind(window);
   const getAttribute = Element.prototype.getAttribute;
   const rectOf = Element.prototype.getBoundingClientRect;
   const selectAll = Document.prototype.querySelectorAll;
@@ -284,6 +286,28 @@
   listen.call(window, "resize", scheduleLayoutReports);
   // Scroll events of inner scrollers do not bubble but pass the window while capturing.
   listen.call(window, "scroll", scheduleLayoutReports, { capture: true, passive: true });
+
+  // Scroll (rendered review, REQ-186.1): the document's position, once the host asked for it with
+  // `scrollTo`, at most once per frame. The position a `scrollTo` set is not reported back, so two
+  // sides that follow each other do not echo.
+  let scrollFollowed = false;
+  let scrollReported = null;
+  let scrollScheduled = false;
+  function scrollPosition() {
+    return { x: coordinate(window.scrollX), y: coordinate(window.scrollY) };
+  }
+  function reportScroll() {
+    scrollScheduled = false;
+    const position = scrollPosition();
+    if (scrollReported !== null && position.x === scrollReported.x && position.y === scrollReported.y) return;
+    scrollReported = position;
+    send("scroll", position);
+  }
+  listen.call(window, "scroll", event => {
+    if (!scrollFollowed || scrollScheduled || (event.target !== document && event.target !== window)) return;
+    scrollScheduled = true;
+    nextFrame(reportScroll);
+  }, { passive: true });
   new Observer(scheduleLayoutReports).observe(document, {
     subtree: true, childList: true, attributes: true, characterData: true,
   });
@@ -537,6 +561,15 @@
         restore(stylePreviews);
         restore(tweakPreviews);
         break;
+      case "scrollTo": {
+        const finite = value => typeof value === "number" && Number.isFinite(value)
+          && Math.abs(value) <= limits.maximumGeometryMagnitude;
+        if (!finite(payload.x) || !finite(payload.y)) return;
+        scrollFollowed = true;
+        scrollWindow({ left: payload.x, top: payload.y, behavior: "instant" });
+        scrollReported = scrollPosition();
+        break;
+      }
     }
   }, true);
 })

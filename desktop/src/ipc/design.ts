@@ -56,7 +56,9 @@ export type DesignTool = "none" | "select" | "play" | "inert";
  * `setPlaces` takes at most `limits.maximumPlaces` offsets, which the frame answers with `Boxes` by offset;
  * `selectRelative` asks for the parent or first child of the element at `offset`, which the frame
  * answers with a `Pick` like a click;
- * `measure` asks for `Ready` and `Boxes` now.
+ * `measure` asks for `Ready` and `Boxes` now;
+ * `scrollTo` scrolls the document to a position in CSS pixels, after which the frame reports `Scroll`
+ * (rendered review).
  */
 export type DesignFrameCommand =
   | { name: "setTool"; payload: { tool: DesignTool } }
@@ -66,7 +68,8 @@ export type DesignFrameCommand =
   | { name: "measure"; payload: Record<string, never> }
   | { name: "preview"; payload: { previews: StylePreview[] } }
   | { name: "applyTweaks"; payload: { tweaks: { name: string; value: string }[] } }
-  | { name: "revertPreviews"; payload: Record<string, never> };
+  | { name: "revertPreviews"; payload: Record<string, never> }
+  | { name: "scrollTo"; payload: { x: number; y: number } };
 
 /**
  * One previewed value (`preview`): the CSS `property` of the properties panel (`font-family`,
