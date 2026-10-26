@@ -156,17 +156,17 @@ export function PluginViewerFrame({
   }, []);
 
   const { path, source, revision } = document;
+  // Only availability reaches the viewer; new callback identities must not resend the load.
+  const canReference = onReference !== undefined;
+  const canRefine = onRefine !== undefined;
   useEffect(() => {
     if (readySignals === 0) return;
     // The frame has an opaque origin, so "*" is the only target origin that reaches it.
     frameRef.current?.contentWindow?.postMessage(
-      viewerLoadMessage({ path, source, revision }, appearance, {
-        reference: onReference !== undefined,
-        refine: onRefine !== undefined,
-      }),
+      viewerLoadMessage({ path, source, revision }, appearance, { reference: canReference, refine: canRefine }),
       "*",
     );
-  }, [readySignals, path, source, revision, appearance, onReference, onRefine]);
+  }, [readySignals, path, source, revision, appearance, canReference, canRefine]);
 
   return (
     <iframe
