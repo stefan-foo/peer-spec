@@ -441,6 +441,7 @@ export function DiscussionThread({
       selectedId === null ||
       message === undefined ||
       message.author === "LocalHuman" ||
+      message.author === "PeerSpec" ||
       !message.person.is_self
     )
       return;

@@ -76,6 +76,18 @@ When you send a design request, Peer Spec takes a picture of each screen the req
 
 Focused checks: `node scripts/e2e/run.mjs design-screenshot`; core rules with `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests attachments::`; host capture rules with `pwsh scripts/test-core.ps1 -p peer-spec-desktop -- design_capture`.
 
+## Look again
+
+When your agent changes a screen of a design request (or a file the screen loaded when you sent it), Peer Spec looks at the result once before you review it: it renders the agent's copy of each changed screen at the request's size, posts a message from **Peer Spec** with the pictures ("How it looks at ‹w› × ‹h›"), and starts one more turn of the same agent so it can compare and fix what is wrong. That turn revises the same change card (a new one if you decided the first meanwhile) and never triggers another look. Queued follow-ups of the discussion wait until it is done.
+
+- The switch is on by default. Turn it off in the tray (**Look again**) or in the selection dialog's model menu (**Look again at the result**); both show only when the request goes to your agent. The choice is remembered on this device for your next requests; a request already sent keeps its own.
+- The rendering happens in an off-screen window, also while the main window is minimised or covered. If opening that window moves the focus, Peer Spec gives it back to the window you were in at once. At most 4 screens are looked at.
+- When it cannot look (the design did not finish loading in time, the capture failed, more than 4 checks waiting, or 30 seconds passed), the discussion says "Couldn't look at the result: ‹reason›" and no extra turn starts. Stopping the run cancels it, and a look that was pending when the app closed is reported on the next start with "Peer Spec closed before it could look".
+- Peer Spec's messages read "Peer Spec" in a quieter style, with the pictures as tiles; they cannot be edited and stay on this device.
+- macOS: looking again is not available yet; the discussion says so and no extra turn starts.
+
+Focused checks: `node scripts/e2e/run.mjs design-look-again` (runs with production painting; keep the display awake); `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::look_again design::views`; `pwsh scripts/test-core.ps1 -p peer-spec-desktop -- design_capture app_windows`.
+
 ## Direct edits
 
 In design mode you can change a design yourself. The tool strip beside the selection dialog has **Style**, which opens the properties panel (Ctrl+\, Cmd+\ on macOS), and **Text**, which edits the selected element's words in place (Enter or leaving the field applies, Esc cancels). The panel shows the selected elements' computed values in four sections: Text (font, size, weight, line height, colour), Fill (background), Layout (padding, margin, gap) and Corners (radius), and applies a value to every selected element at once. A value previews in the design while you step or pick it and is written when you finish. Where the design declares custom properties of the right kind (`--*` in a top-level `:root` or `html` rule), a row's token menu chooses one and writes `var(--name)`; a row with no matching token shows **None**. **Duplicate** and **Remove** (also the Delete key) work on a single selected element. **Tweaks** in the design bar lists the design's custom properties (colours and lengths) so one change restyles everything that uses it; a token declared outside the specification is read only.

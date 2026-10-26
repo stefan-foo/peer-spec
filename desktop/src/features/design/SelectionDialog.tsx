@@ -31,7 +31,8 @@ const narrowBelow = 700;
  * Enter sends. The tool strip sits at its side (below it in a narrow design); the starters show
  * while the field is empty. The composer is the unposted inline discussion on the element; with
  * `design` its Send posts the design request: the kept places, the note and this selection as
- * the last place. Escape closes the dialog and keeps unsent words with the element. On an area
+ * the last place. For your own agent, the model menu holds the request's look-again switch (D14).
+ * Escape closes the dialog and keeps unsent words with the element. On an area
  * (REQ-236) the quote line reads “Area · ‹design›”, and the strip has no element actions and the
  * line no parent control.
  */
@@ -151,6 +152,17 @@ export function SelectionDialog({
     session.requestState();
   }, [session, keptKey]);
 
+  const { lookAgain: lookingAgain, setLookAgain } = controls;
+  const lookAgain = useMemo(
+    () => ({
+      on: lookingAgain,
+      onChange: (on: boolean) => {
+        void setLookAgain(on);
+      },
+    }),
+    [lookingAgain, setLookAgain],
+  );
+
   const empty = snapshot.projection.text.trim() === "" && snapshot.draft.attachments.length === 0;
   const advice = sendAdvice({ snapshot, discoveringModels: false, modelName: "The selected model" });
   const places = controls.draft?.places.length ?? 0;
@@ -227,6 +239,7 @@ export function SelectionDialog({
           placeholder={`Comment, or ask the agent about this ${element === null ? "area" : "element"}…`}
           focusRequest={snapshot.loaded && !selection.restored ? 1 + starterTicks : starterTicks}
           design={design}
+          lookAgain={lookAgain}
           onPosted={onPosted}
         />
         {empty && (
