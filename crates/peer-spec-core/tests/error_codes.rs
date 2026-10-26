@@ -72,6 +72,8 @@ fn every_error_variant_has_its_stable_code() {
         (OwnChangeRefusal::StandIn, "stand_in"),
         (OwnChangeRefusal::HoldsMoreThanText, "holds_more_than_text"),
         (OwnChangeRefusal::TokenOutside, "token_outside"),
+        (OwnChangeRefusal::CanvasChanged, "canvas_changed"),
+        (OwnChangeRefusal::ProposalPending, "proposal_pending"),
     ];
     for (refusal, code) in own_changes {
         let error = WorkbenchError::OwnChangeRefused {

@@ -65,6 +65,7 @@ pub use change_feed::{
 pub use collaboration::hosting::{
     GeneralAccess, ShareOptions, SharePerson, ShareRequest, ShareState, ShareStatus,
 };
+pub use design::arrange::{ArrangeEdit, MAXIMUM_ARRANGE_EDITS, StepStart};
 pub use design::canvas::{
     CanvasContent, CanvasDocument, CanvasLayout, CanvasNode, CanvasNodeKind, CanvasProblem,
     CanvasSide, CanvasStep, ScreenResolution,
@@ -76,12 +77,12 @@ pub use design::pictures::{CanvasPicture, PICTURE_CACHE_LIMIT, ScreenPictureKey}
 pub use design::request_context::PictureRole;
 pub use design::review::{DesignReviewScreen, DesignReviewViews};
 pub use design::source_map::ChangedElements;
-pub use design::requests::{
-    CaptureResult, CapturedPicture, DesignAction, DesignDraft, DesignDraftInput,
-    DesignPictureContent, DesignPlace, DesignPlaceBox, DesignPlaceDetails, DesignPlaceInput,
 pub use design::system::{
     CanvasComponents, ComponentUsage, DesignComponent, DesignSystem, UsedScreen,
 };
+pub use design::requests::{
+    CaptureResult, CapturedPicture, DesignAction, DesignDraft, DesignDraftInput,
+    DesignPictureContent, DesignPlace, DesignPlaceBox, DesignPlaceDetails, DesignPlaceInput,
     DesignPlaceTarget, DesignRequestListing, DesignSubmitRequest, DesignViewport, DraftRevision,
     MAXIMUM_PICTURE_EDGE, MAXIMUM_PICTURES, MessageDesignPicture, ShownDesignPlace,
     ShownDesignRequest,

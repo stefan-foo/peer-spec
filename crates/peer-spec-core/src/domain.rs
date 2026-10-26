@@ -353,6 +353,12 @@ pub enum OwnChangeRefusal {
     HoldsMoreThanText,
     /// A token is declared in a file outside the specification and the design system (REQ-180.7).
     TokenOutside,
+    /// An arrangement edit: the canvas file is not at the revision it was arranged from
+    /// (REQ-234.3); the interface reloads the canvas.
+    CanvasChanged,
+    /// An arrangement edit while an agent proposal that changes the canvas file waits for review
+    /// (REQ-234.3): writing the canvas back rewrites the whole file.
+    ProposalPending,
 }
 
 impl OwnChangeRefusal {
@@ -369,6 +375,8 @@ impl OwnChangeRefusal {
             Self::StandIn => "stand_in",
             Self::HoldsMoreThanText => "holds_more_than_text",
             Self::TokenOutside => "token_outside",
+            Self::CanvasChanged => "canvas_changed",
+            Self::ProposalPending => "proposal_pending",
         }
     }
 
@@ -385,6 +393,8 @@ impl OwnChangeRefusal {
             Self::StandIn => "Made by the design's script; ask the agent",
             Self::HoldsMoreThanText => "Holds more than text; ask the agent",
             Self::TokenOutside => "Defined outside this specification",
+            Self::CanvasChanged => "The canvas changed; try again",
+            Self::ProposalPending => "Keep or discard the agent's change first",
         }
     }
 }

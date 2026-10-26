@@ -3,8 +3,14 @@
 //! ([`canvas_pictures`]) and, once a live screen has rendered and lies wholly in view, has the host
 //! capture it from the window ([`picture_screen`]) through the same capture as a design request's
 //! pictures. The core keeps the pictures in its cache folder; the asset protocol serves them.
+//!
+//! Arranging a canvas (SPEC-024 REQ-234, design §22): [`arrange_canvas`] forwards a batch of
+//! arrangement edits to the core, which writes them as the person's own change.
 
-use peer_spec_core::{CanvasPicture, CaptureResult, Lane, ScreenPictureKey, WorkbenchError, WorkbenchFailure};
+use peer_spec_core::{
+    ArrangeEdit, CanvasPicture, CaptureResult, Lane, OwnChangeReceipt, ScreenPictureKey,
+    WorkbenchError, WorkbenchFailure,
+};
 use serde::Serialize;
 use tauri::State;
 
@@ -32,6 +38,25 @@ impl From<CanvasPicture> for ShownCanvasPicture {
             height: picture.height,
         }
     }
+}
+
+/// Applies `edits` in order to the canvas `relative_path` shown at `expected_revision` and writes
+/// them at once as one own change of the person (REQ-234, D40). The core refuses a stale canvas
+/// (`canvas_changed`), a canvas an agent proposal waiting for review changes (`proposal_pending`)
+/// and a guest (`not_for_guests`), among the other own-change refusals, with nothing written.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn arrange_canvas(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    relative_path: String,
+    expected_revision: String,
+    edits: Vec<ArrangeEdit>,
+) -> Result<OwnChangeReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.arrange_canvas(&specification_id, &relative_path, &expected_revision, &edits)
+    })
+    .await
 }
 
 /// The kept picture of each screen of `screens`, in order, or `null` for one that has none yet.
