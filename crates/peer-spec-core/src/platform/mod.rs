@@ -27,7 +27,12 @@
 //!   name rules), `fs`, `access` (owner-only DACLs behind [`AccessMode`]), `metadata` (including
 //!   per-directory case sensitivity), `identity` (`windows-v1` from `FILE_ID_INFO`), `paths`
 //!   (verbatim-prefix removal), `volume`, `process` (Job objects behind [`ProcessTree`], Git for
-//!   Windows install locations) and the test-only `fixtures`.
+//!   Windows install locations), `programs` (Codex locations), `browser` (the default web
+//!   browser's registered command) and the test-only `fixtures`.
+//! - `linux/`: so far only `browser` (the default web browser from `xdg-settings`).
+//!
+//! The default web browser (SPEC-024 D27) is resolved in `windows/browser` and `linux/browser`;
+//! macOS resolves it in the desktop host (Launch Services), so the core reports it unavailable.
 //!
 //! Absolute paths. Every absolute path the core persists, compares or hands to Git or a provider
 //! comes from [`canonicalize`] (or, for a path another program printed, [`reported_path`]), which
@@ -39,6 +44,8 @@
 //! (`flock` on Apple targets, `LockFileEx` on Windows), so no lock primitive lives here.
 
 mod facts;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(unix)]
@@ -84,6 +91,25 @@ pub(crate) use windows::{
     set_access_mode, set_file_access_mode, set_modified_time, sync_directory, sync_directory_path,
     unblock_child_exit_signal, user_folders,
 };
+
+/// The default web browser for Open in browser (SPEC-024 D27). macOS resolves it in the host
+/// through Launch Services (design §14), so its module reports it unavailable here.
+#[cfg(target_os = "linux")]
+pub(crate) use linux::open_in_default_web_browser;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::open_in_default_web_browser;
+#[cfg(windows)]
+pub(crate) use windows::open_in_default_web_browser;
+
+/// What [`open_in_default_web_browser`] did with a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebBrowserLaunch {
+    /// The default web browser was started with the file.
+    Started,
+    /// No default web browser is set, or its registration names no command line; the caller
+    /// opens the file with its `.html` association instead.
+    NoneRegistered,
+}
 
 /// Symbolic links, for tests that build link fixtures. Since the enforcement probe (T1.24)
 /// replaced the SPEC-007 proof, no product code creates links.

@@ -264,13 +264,44 @@ fn entry_label(location: Option<&str>, name: &str) -> String {
         None => name.to_owned(),
     }
 }
+/// Names the inventory and every walk skip, besides operating-system metadata and the prefixes
+/// of [`SKIPPED_PREFIXES`].
+const SKIPPED_NAMES: &[&str] = &[
+    ".git",
+    ".build",
+    ".peer-spec",
+    "node_modules",
+    "DerivedData",
+];
+/// Prefixes of the core's own temporary entries.
+const SKIPPED_PREFIXES: &[&str] = &[".peer-spec-create-", ".peer-spec-apply-"];
 pub(crate) fn skipped(name: &str) -> bool {
-    matches!(
-        name,
-        ".git" | ".build" | ".peer-spec" | "node_modules" | "DerivedData"
-    ) || platform::is_os_metadata(name)
-        || name.starts_with(".peer-spec-create-")
-        || name.starts_with(".peer-spec-apply-")
+    SKIPPED_NAMES.contains(&name)
+        || platform::is_os_metadata(name)
+        || SKIPPED_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+}
+/// [`skipped`] for a name a request spells, compared without regard to ASCII case, since on a
+/// case-insensitive volume `.GIT` opens `.git` (the design protocol, SPEC-024 D18).
+pub(crate) fn skipped_ignoring_case(name: &str) -> bool {
+    let lowercase = name.to_ascii_lowercase();
+    skipped(name)
+        || platform::is_os_metadata(&lowercase)
+        || SKIPPED_NAMES
+            .iter()
+            .any(|skipped| name.eq_ignore_ascii_case(skipped))
+        || SKIPPED_PREFIXES
+            .iter()
+            .any(|prefix| lowercase.starts_with(prefix))
+}
+/// Whether `path` names a CSS stylesheet: not a document kind, but text a design's token edit
+/// writes (SPEC-024 design §25).
+pub(crate) fn is_stylesheet(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("css"))
 }
 pub(crate) fn kind(path: &str) -> DocumentKind {
     let path = Path::new(path);
@@ -292,6 +323,8 @@ pub(crate) fn kind(path: &str) -> DocumentKind {
         Some("md" | "markdown") => DocumentKind::Markdown,
         Some("png" | "jpg" | "jpeg" | "gif" | "webp") => DocumentKind::Image,
         Some("config" | "json" | "yaml" | "yml") => DocumentKind::SourceText,
+        Some("html" | "htm") => DocumentKind::Design,
+        Some("canvas") => DocumentKind::Canvas,
         _ => DocumentKind::Unsupported,
     }
 }

@@ -33,7 +33,7 @@ mod disclosure;
 mod log;
 mod runtime;
 
-pub(crate) use self::disclosure::{local_message, wire_id};
+pub(crate) use self::disclosure::{local_message_of, wire_id};
 
 use self::authority::{Access, ShareAuthority, ensure_member, wall_clock_ms};
 use self::log::SessionView;

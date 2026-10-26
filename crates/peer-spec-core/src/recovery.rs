@@ -1,7 +1,7 @@
 //! Recovery blockers: what needs a user decision after a failed or interrupted operation
 //! (REQ-049.2–049.4, design §4.2–4.3).
 //!
-//! Startup recovers each source operation, creation journal, agent run and editing-queue
+//! Startup recovers each source operation, own change, creation journal, agent run and editing-queue
 //! activation independently; one failure becomes a blocker for its specification, project or
 //! discussion and never prevents the workbench from opening. Blockers come from two places:
 //!
@@ -18,7 +18,7 @@
 //! Dependency direction: depends on `review`, `creation` and the core state; nothing depends on
 //! it except the workbench entry points.
 use crate::review::{SourceRecoveryAction, SourceRecoveryKind};
-use crate::{Workbench, WorkbenchError, creation, execution::recover_lock, review};
+use crate::{Workbench, WorkbenchError, creation, execution::recover_lock, own_changes, review};
 use std::sync::Mutex;
 
 /// What a blocker is attached to.
@@ -43,7 +43,8 @@ pub enum RecoveryScope {
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum RecoveryBlockerKind {
-    /// A proposal application holds its specification's source reservation.
+    /// A proposal application, or a person's own change (`proposal_id` is then `None`), holds
+    /// its specification's source reservation.
     SourceOperation {
         operation_id: String,
         proposal_id: Option<String>,
@@ -223,10 +224,11 @@ impl Workbench {
     /// activations. Reads committed records through the read pool; touches no file.
     pub fn recovery_blockers(&self) -> Result<Vec<RecoveryBlocker>, WorkbenchError> {
         let session = self.core.recovery().snapshot();
-        let (sources, creations) = {
+        let (sources, own_changes, creations) = {
             let reads = self.core.reads()?;
             (
                 review::source_blockers(&reads, &session.operations)?,
+                own_changes::blockers(&reads, &session.operations)?,
                 creation::blockers(&reads)?,
             )
         };
@@ -243,6 +245,27 @@ impl Workbench {
                     recovery: source.kind,
                 },
                 diagnostic: source.diagnostic,
+            });
+        }
+        // An own change holds the source reservation like an acceptance and takes the same
+        // actions through `resolve_source_operation`; it has no proposal.
+        for own_change in own_changes {
+            blockers.push(RecoveryBlocker {
+                scope: RecoveryScope::Specification {
+                    specification_id: own_change.specification_id,
+                },
+                actions: own_change
+                    .kind
+                    .actions()
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+                kind: RecoveryBlockerKind::SourceOperation {
+                    operation_id: own_change.operation_id,
+                    proposal_id: None,
+                    recovery: own_change.kind,
+                },
+                diagnostic: own_change.diagnostic,
             });
         }
         for creation in creations {

@@ -25,18 +25,21 @@ pub(crate) mod agent_runs;
 pub(crate) mod agent_settings;
 pub(crate) mod app;
 pub(crate) mod attachments;
+pub(crate) mod canvas;
 pub(crate) mod catalog;
 pub(crate) mod changes;
 pub(crate) mod clipboard;
 pub(crate) mod collaboration;
 pub(crate) mod composer;
 pub(crate) mod content;
+pub(crate) mod design;
 pub(crate) mod diagnostics;
 pub(crate) mod discussions;
 pub(crate) mod documents;
 pub(crate) mod editing;
 pub(crate) mod editing_activity;
 pub(crate) mod folders;
+pub(crate) mod history;
 pub(crate) mod locations;
 pub(crate) mod operations;
 pub(crate) mod plugins;
@@ -57,6 +60,32 @@ pub(crate) mod window_selection;
 // `application_commands!` and `COMMANDS`, the list of every application command, shared with
 // `build.rs`.
 include!("names.rs");
+
+/// What the end-to-end command log writes before a command's name (`scripts/e2e/` reads it).
+const END_TO_END_COMMAND_PREFIX: &str = "peer-spec e2e command: ";
+
+/// Wraps the application's invoke handler with the end-to-end command log.
+///
+/// In a debug build driven by the end-to-end harness (`web_engine::driven_by_end_to_end_harness`)
+/// every application command that reaches this handler, that is, one that passed Tauri's invoke
+/// key, Isolation decryption and capability checks, is written to standard error as
+/// [`END_TO_END_COMMAND_PREFIX`] and its name, so a scenario can show from the app's log that a
+/// frame invoked no command (SPEC-024 T1.4). Names only, never arguments. In any other build or
+/// process the handler runs unchanged.
+pub(crate) fn with_end_to_end_command_log<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    #[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
+    let logged = crate::web_engine::driven_by_end_to_end_harness();
+    #[cfg(not(all(debug_assertions, any(target_os = "windows", target_os = "linux"))))]
+    let logged = false;
+    move |invoke| {
+        if logged {
+            eprintln!("{END_TO_END_COMMAND_PREFIX}{}", invoke.message.command());
+        }
+        handler(invoke)
+    }
+}
 
 /// The open workbench, shared so a lane job can own it, or the failure that refused it at launch.
 fn workbench(launched: &LaunchedWorkbench) -> Result<Arc<Workbench>, WorkbenchFailure> {

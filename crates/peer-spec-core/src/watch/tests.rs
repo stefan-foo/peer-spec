@@ -157,6 +157,7 @@ fn row(id: &str, path: &str, roots: &[&str]) -> ProjectRow {
         warnings: Vec::new(),
         catalog_generation: 1,
         trust: crate::ProjectTrust::Trusted,
+        design_system: None,
     }
 }
 

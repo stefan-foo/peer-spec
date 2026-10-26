@@ -1,0 +1,936 @@
+/*
+ * Designs (SPEC-024 T1.5): the split Design button in the document bar, the design surface (the
+ * design bar, the stage with the scaled frame, the floating bar of full screen) and the popovers
+ * of the design bar. Tokens only; densities follow the app-canvas proposal (a 36 px bar, 24 px controls).
+ */
+
+/* The split Design / Done button: the main action and its menu read as one control. */
+.design-button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  overflow: clip;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-medium);
+}
+
+.design-button[data-active] {
+  border-color: var(--color-accent);
+}
+
+.design-button > .ps-button {
+  border-radius: 0;
+}
+
+.design-button .ps-menu-button > .ps-button {
+  border-radius: 0;
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+}
+
+.design-surface {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  outline: none;
+  background: var(--color-content);
+}
+
+/* The design bar (REQ-178.1): under the document bar, in the reader column. */
+.design-bar {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: flex-start;
+  height: var(--size-document-bar-height);
+  padding: 0 var(--space-3) 0 var(--space-3-5);
+  overflow: clip;
+  user-select: none;
+  background: var(--color-content);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+/* The size, full screen and blocked requests keep to the end of the bar, after the tools. */
+/* A bar control a popover is anchored to (Tweaks). */
+.design-bar-anchor {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.design-bar-end {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  margin-inline-start: auto;
+}
+
+/* A text control of the design bar: the size, the blocked requests. */
+.design-bar-text-button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--space-2-5);
+  align-items: center;
+  height: var(--size-control-height);
+  padding: 0 var(--space-3);
+  margin: 0;
+  font: inherit;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  cursor: default;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-medium);
+}
+
+.design-blocked-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.design-bar-text-button:hover,
+.design-bar-text-button[aria-expanded="true"] {
+  color: var(--color-text);
+  background: var(--color-borderless-hover);
+}
+
+.design-bar-text-button:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -1px;
+}
+
+.design-size-dimensions {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+
+.design-size-scale {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-tertiary);
+}
+
+/* The quiet note of a design that runs no scripts. */
+.design-note {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-2) var(--space-3-5);
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+/* The room the design is shown in. A fixed size sits centred on the window colour. */
+.design-stage {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: var(--space-5);
+  overflow: hidden;
+  background: var(--color-window);
+}
+
+.design-stage[data-fit] {
+  padding: 0;
+  background: var(--color-content);
+}
+
+.design-frame-box {
+  position: relative;
+  flex: 0 0 auto;
+  overflow: hidden;
+  color-scheme: light;
+  background: Canvas;
+}
+
+.design-stage:not([data-fit]) .design-frame-box {
+  outline: 1px solid var(--color-separator);
+}
+
+.design-frame {
+  display: block;
+  border: 0;
+  transform-origin: 0 0;
+  /* A design is drawn as in a browser: light, whatever the app's appearance. */
+  color-scheme: light;
+  background: Canvas;
+}
+
+.design-link-anchor {
+  position: absolute;
+  top: var(--space-3);
+  left: 50%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+/* Full screen: the design tools stay in a small bar over the stage. */
+.design-floating-bar {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  z-index: var(--z-floating);
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-1) var(--space-2);
+  user-select: none;
+  background: var(--color-popover);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-popover);
+}
+
+/* Popovers of the design bar (blocked requests, Custom size, a clicked link). */
+.design-popover {
+  position: fixed;
+  inset: auto;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  max-width: min(480px, calc(100vw - 16px));
+  max-height: calc(100vh - 32px);
+  padding: var(--space-3) var(--space-4);
+  margin: 0;
+  overflow-y: auto;
+  font-size: var(--font-size-callout);
+  color: var(--color-text);
+  user-select: text;
+  background: var(--color-popover);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-popover);
+}
+
+.design-popover:focus,
+.design-link-anchor:focus {
+  outline: none;
+}
+
+.design-blocked-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.design-blocked-entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-3);
+}
+
+.design-blocked-kind {
+  font-weight: var(--font-weight-semibold);
+}
+
+.design-blocked-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.design-blocked-reason {
+  grid-column: 2;
+  color: var(--color-text-tertiary);
+}
+
+.design-popover-note {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-tertiary);
+}
+
+.design-link-target {
+  margin: 0 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.design-custom-size {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-end;
+}
+
+.design-custom-size label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--color-text-secondary);
+}
+
+.design-custom-size input {
+  box-sizing: border-box;
+  width: 72px;
+  height: var(--size-control-height);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-field);
+  border: 1px solid var(--color-field-border);
+  border-radius: var(--radius-small);
+}
+
+/*
+ * The places of the design, drawn by the application above its frame (PlaceOverlay): the element
+ * under the pointer, the selection, kept places, the open discussion's numbers and the markers of
+ * other discussions. Only a badge takes the pointer.
+ */
+.design-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.design-mark {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.design-mark[data-kind="hover"] {
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
+  border: 1px solid var(--color-accent);
+}
+
+.design-mark[data-kind="selection"] {
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  border: 2px solid var(--color-accent);
+}
+
+.design-mark[data-kind="kept"] {
+  border: 2px solid var(--color-accent);
+}
+
+.design-mark[data-kind="discussion"] {
+  border: 1.5px dashed var(--color-accent);
+}
+
+/* An area (REQ-236) is drawn with a dashed edge, so it reads as a region and not an element. */
+.design-mark[data-area]:is([data-kind="selection"], [data-kind="kept"], [data-kind="drawing"]) {
+  border-style: dashed;
+}
+
+.design-mark[data-kind="drawing"] {
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  border: 1.5px dashed var(--color-accent);
+}
+
+/* The Area tool's layer takes the pointer above the frame (AreaLayer); the overlay's badges stay above it. */
+.design-area-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.design-badge {
+  position: absolute;
+  top: -8px;
+  left: -8px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 var(--space-2);
+  margin: 0;
+  font: inherit;
+  font-size: var(--font-size-mini);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--color-accent-text);
+  cursor: default;
+  background: var(--color-accent);
+  border: 1px solid var(--color-content);
+  border-radius: var(--radius-pill);
+  pointer-events: none;
+}
+
+button.design-badge {
+  pointer-events: auto;
+}
+
+.design-badge[data-kind="discussion"] {
+  color: var(--color-accent);
+  background: var(--color-content);
+  border-color: var(--color-accent);
+}
+
+/* Another discussion of the design begins here: a quiet dot at the element's corner. */
+.design-badge[data-kind="marker"] {
+  top: -6px;
+  right: -6px;
+  left: auto;
+  min-width: 12px;
+  height: 12px;
+  padding: 0;
+}
+
+.design-badge:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+/*
+ * The selection dialog: the comment box of comment anywhere (its look is reader.css's), the tool
+ * strip at its side, below it in a narrow design.
+ */
+.comment-composer.design-selection-dialog {
+  z-index: var(--z-lifted);
+  display: flex;
+  gap: var(--space-3);
+  align-items: stretch;
+  max-height: calc(100% - 2 * var(--space-3));
+}
+
+.design-selection-main {
+  display: grid;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+}
+
+.comment-composer.design-selection-dialog[data-narrow] {
+  flex-direction: column;
+}
+
+/* The element's name gives way before the design's. */
+.design-selection-dialog .comment-composer-target {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+}
+
+.design-selection-reason {
+  flex: none;
+  color: var(--color-text-tertiary);
+}
+
+/* The parent control ends the quote line. */
+.design-selection-parent {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+.design-tool-strip {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 128px;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 1px solid var(--color-separator);
+}
+
+.design-tool-strip > .ps-button {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.design-selection-dialog[data-narrow] .design-tool-strip {
+  flex-direction: row;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding-inline-start: 0;
+  padding-top: var(--space-2);
+  border-inline-start: 0;
+  border-top: 1px solid var(--color-separator);
+}
+
+.design-selection-dialog[data-narrow] .design-tool-strip > .ps-button {
+  width: auto;
+}
+
+.design-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/*
+ * While the host takes a request's pictures (designPictures.ts), the controls floating over the design are not
+ * drawn, so the picture shows the design and its places. Opacity keeps their layout and the field's focus.
+ */
+.design-stage[data-capturing] :is(.design-selection-dialog, .design-tray, .design-text-field) {
+  opacity: 0;
+  transition: none;
+}
+
+/* The tray of kept places, at the bottom of the design. */
+.design-tray {
+  position: absolute;
+  bottom: var(--space-4);
+  left: calc((100% - var(--design-covered, 0px)) / 2);
+  z-index: var(--z-lifted);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: min(760px, calc(100% - var(--design-covered, 0px) - 2 * var(--space-4)));
+  padding: var(--space-3);
+  background: var(--color-popover);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-popover);
+  transform: translateX(-50%);
+}
+
+.design-tray-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  max-height: 56px;
+  overflow-y: auto;
+}
+
+.design-chip {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  max-width: 220px;
+  height: var(--size-control-height);
+  padding: 0 var(--space-1) 0 var(--space-3);
+  font-size: var(--font-size-callout);
+  background: var(--color-accent-soft);
+  border-radius: var(--radius-pill);
+}
+
+.design-chip[data-not-found] {
+  color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
+}
+
+.design-chip-number {
+  flex: none;
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.design-chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.design-tray-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.design-tray-note {
+  box-sizing: border-box;
+  flex: 1 1 120px;
+  min-width: 0;
+  height: var(--size-control-height);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  font-size: var(--font-size-callout);
+  color: var(--color-text);
+  background: var(--color-field);
+  border: 1px solid var(--color-field-border);
+  border-radius: var(--radius-small);
+}
+
+.design-tray-note:focus {
+  border-color: var(--color-accent);
+  outline: none;
+}
+
+.design-tray-caption {
+  flex: none;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+}
+
+/* The look-again switch with its short label (your agent only). */
+.design-tray-look-again {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+@media (forced-colors: active) {
+  .design-popover,
+  .design-floating-bar,
+  .design-tray {
+    border: 1px solid CanvasText;
+  }
+
+  .design-mark[data-kind] {
+    border-color: Highlight;
+  }
+}
+
+/*
+ * Version history (SPEC-024 T3.4, REQ-240): the strip that names a shown version and the panel that
+ * lists the kept versions. The panel floats at the stage's right edge, left of the floating
+ * Discussions panel, and the design makes room for it while it is open.
+ */
+.version-bar {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-document-bar-height);
+  padding: 0 var(--space-3) 0 var(--space-3-5);
+  background: var(--color-accent-soft);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+/* The text and the buttons keep to the start: the floating Discussions panel may lie over the bar's end. */
+.version-bar-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * The side panel slot (design §25, §26): the properties panel or Version history, left of the floating
+ * Discussions panel. The surface computes its width and place (`sidePanel.ts`); docked, the design
+ * keeps clear of it, otherwise (a narrow stage) it lies over the design.
+ */
+.design-stage[data-side-panel="docked"] {
+  padding-inline-end: calc(var(--side-panel-end) + var(--side-panel-width) + var(--space-5));
+}
+
+.design-side-panel {
+  position: absolute;
+  inset-block: var(--space-3);
+  inset-inline-end: var(--side-panel-end, var(--space-3));
+  z-index: var(--z-floating);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: var(--side-panel-width, 280px);
+  font-size: var(--font-size-callout);
+  background: var(--color-popover);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-popover);
+}
+
+.version-header,
+.design-side-panel-header {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.version-title,
+.design-side-panel-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-semibold);
+}
+
+.version-body,
+.design-side-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-2);
+  overflow-y: auto;
+}
+
+.version-empty {
+  margin: var(--space-3) var(--space-2);
+  color: var(--color-text-tertiary);
+}
+
+/* The properties panel is as tall as its rows; Version history keeps the slot's full height for its list. */
+.properties-panel {
+  inset-block-end: auto;
+  max-height: calc(100% - 2 * var(--space-3));
+}
+
+.design-side-panel-empty {
+  margin: auto;
+  color: var(--color-text-tertiary);
+}
+
+.design-side-panel-footer {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  padding: var(--space-2-5) var(--space-3);
+  border-top: 1px solid var(--color-separator);
+}
+
+.properties-count {
+  margin-inline-start: var(--space-3);
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-secondary);
+}
+
+.properties-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2) var(--space-3);
+}
+
+.properties-section + .properties-section {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-separator);
+}
+
+.properties-section-title {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-tertiary);
+}
+
+.design-property {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.design-property-label {
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.design-property-value,
+.tweaks-value {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+/* The token pop-up comes first, as wide in every row, and gives way to the free value but keeps room for "None". */
+.design-property-value > .ps-popup {
+  flex: 0 1 100px;
+  width: 100px;
+  min-width: 56px;
+}
+
+.design-property-value > .ps-popup:last-child {
+  flex: 1 1 auto;
+  max-width: none;
+}
+
+.design-value-text {
+  box-sizing: border-box;
+  flex: 1 1 0;
+  width: 0;
+  /* Room for a hex colour such as #2f6fed; the token pop-up gives way first. */
+  min-width: 62px;
+  height: var(--size-control-height-small);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow-inset);
+}
+
+.design-value-text::placeholder {
+  color: var(--color-text-tertiary);
+}
+
+.design-value-text:disabled {
+  color: var(--color-text-disabled);
+}
+
+.design-value-text:focus-visible,
+.design-colour-well:focus-visible,
+.design-length-slider:focus-visible,
+.design-text-field:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.design-colour-well {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  width: 24px;
+  height: var(--size-control-height-small);
+  padding: 2px;
+  cursor: default;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.design-colour-well::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.design-colour-well::-webkit-color-swatch {
+  border: 0.5px solid var(--color-separator);
+  border-radius: var(--radius-small);
+}
+
+.design-length-slider {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 64px;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
+.tweaks-list {
+  display: grid;
+  grid-template-columns: max-content minmax(200px, 1fr);
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+}
+
+.tweaks-row {
+  display: contents;
+}
+
+.tweaks-name {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.tweaks-value > .design-value-text {
+  flex: 0 1 88px;
+}
+
+/*
+ * The app's field over a design element (Text): sized like the element and opaque over it. The design
+ * is drawn light whatever the app's appearance, so the field is too.
+ */
+.design-text-field {
+  position: absolute;
+  z-index: var(--z-lifted);
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0 var(--space-1);
+  margin: 0;
+  font-family: inherit;
+  color: CanvasText;
+  color-scheme: light;
+  background: Canvas;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-small);
+  box-shadow: var(--elevation-popover);
+}
+
+.version-day-label {
+  margin: var(--space-3) var(--space-2) var(--space-1);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-tertiary);
+}
+
+.version-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.version-nested {
+  padding-inline-start: var(--space-4);
+}
+
+.version-item {
+  position: relative;
+}
+
+.version-row {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-2-5);
+  font: inherit;
+  color: var(--color-text);
+  text-align: start;
+  cursor: default;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-medium);
+}
+
+.version-row:hover:not(:disabled) {
+  background: var(--color-row-hover);
+}
+
+.version-row[aria-pressed="true"] {
+  background: var(--color-accent-soft);
+}
+
+.version-row:focus-visible,
+.version-link:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -1px;
+}
+
+.version-row:disabled {
+  color: var(--color-text-disabled);
+}
+
+.version-who {
+  font-weight: var(--font-weight-semibold);
+}
+
+.version-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-tertiary);
+}
+
+.version-summary {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  color: var(--color-text-secondary);
+}
+
+.version-link {
+  padding: 0 var(--space-2-5) var(--space-2);
+  font: inherit;
+  color: var(--color-link);
+  cursor: default;
+  background: transparent;
+  border: 0;
+}

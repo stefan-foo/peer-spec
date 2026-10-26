@@ -50,6 +50,7 @@ fn project(id: &str, specifications: Vec<SpecificationRow>) -> ProjectRow {
         warnings: Vec::new(),
         catalog_generation: 1,
         trust: crate::ProjectTrust::Trusted,
+        design_system: None,
     }
 }
 

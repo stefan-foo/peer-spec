@@ -106,6 +106,12 @@ fn change_notices_have_a_pinned_shape() {
         },
         json!({"DiscussionGroupChanged": {"project_id": null, "specification_id": "s"}}),
     );
+    pinned(
+        ChangeKind::LookAgainRequested { run_id: "r".into() },
+        json!({"LookAgainRequested": {"run_id": "r"}}),
+    );
+    // Peer Spec's own messages (SPEC-024 look-again) name the app as their author.
+    pinned(Actor::PeerSpec, json!("PeerSpec"));
 }
 
 #[test]
@@ -449,6 +455,11 @@ fn discussion_inputs_round_trip() {
                     pin: Some("a".repeat(64)),
                 }),
                 attention: Some(DiscussionAttention::RunFailed),
+                design_request: Some(crate::design::requests::DesignRequestListing {
+                    places: 3,
+                    whole_design: false,
+                    state: Some(crate::design::results::DesignRequestState::Ready),
+                }),
                 group: Some(DiscussionGroup::NeedsInput),
             }],
             next_cursor: None,
@@ -461,7 +472,8 @@ fn discussion_inputs_round_trip() {
             "preview": {"author": {"Provider": {"provider": "codex", "model": "m"}},
                 "person": {"id": "self", "label": "", "is_self": true, "pin": null}, "text": "Done"},
             "starter": {"id": "p1", "label": "Ana", "is_self": false, "pin": "a".repeat(64)},
-            "attention": "RunFailed", "group": "NeedsInput"}], "next_cursor": null, "has_more": false}),
+            "attention": "RunFailed", "group": "NeedsInput",
+            "design_request": {"places": 3, "whole_design": false, "state": "Ready"}}], "next_cursor": null, "has_more": false}),
     );
 }
 
@@ -566,6 +578,7 @@ fn inbox_types_have_pinned_wire_shapes() {
                 preview: None,
                 starter: None,
                 attention: None,
+                design_request: None,
                 group: Some(DiscussionGroup::Recent),
             },
             project_id: Some("p".into()),
@@ -578,7 +591,7 @@ fn inbox_types_have_pinned_wire_shapes() {
             "read_message_version": 1, "resolved": false, "latest_message_ordinal": 3,
             "is_unread": false, "has_unread_agent_reply": false,
             "last_activity_at": "2026-10-08T08:15:00.000Z", "preview": null, "starter": null, "attention": null,
-            "group": "Recent"},
+            "group": "Recent", "design_request": null},
             "project_id": "p", "project_title": "Peer", "specification_id": null,
             "specification_title": null}),
     );
@@ -777,6 +790,45 @@ fn attachments_have_a_pinned_shape_with_explicit_null_sizes() {
         },
         json!({"id": "b", "name": "notes.md", "media_type": "text/plain", "bytes": 7,
             "width": null, "height": null, "digest": digest}),
+    );
+}
+
+#[test]
+fn element_anchor_landmarks_have_a_pinned_shape() {
+    use crate::anchors::{
+        AnchorKind, ElementLandmarks, ElementScope, Region, StandIn, StandInReason,
+    };
+    pinned(AnchorKind::Element, json!("Element"));
+    pinned(
+        ElementLandmarks {
+            scope: ElementScope::WholeDesign,
+            tag: "html".into(),
+            id: None,
+            classes: vec!["dark".into()],
+            path: vec![],
+            text_excerpt: "Pay".into(),
+            stand_in: None,
+            region: Some(Region {
+                x: 1.5,
+                y: 0.0,
+                width: 20.0,
+                height: 10.0,
+                viewport_width: 393,
+                viewport_height: 852,
+            }),
+        },
+        json!({"scope": "WholeDesign", "tag": "html", "id": null, "classes": ["dark"],
+            "path": [], "text_excerpt": "Pay", "stand_in": null,
+            "region": {"x": 1.5, "y": 0.0, "width": 20.0, "height": 10.0,
+                "viewport_width": 393, "viewport_height": 852}}),
+    );
+    pinned(
+        StandIn {
+            reason: StandInReason::BrowserAdded,
+            path: vec!["html".into(), "tbody".into()],
+            text_excerpt: String::new(),
+        },
+        json!({"reason": "BrowserAdded", "path": ["html", "tbody"], "text_excerpt": ""}),
     );
 }
 

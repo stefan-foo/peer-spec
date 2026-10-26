@@ -9,11 +9,12 @@ use crate::spec_path::SpecPath;
 use crate::{Cancellation, WorkbenchError, files};
 use std::fs::File;
 
-const CONTAINER: &str = ".peer-spec";
+/// The specification-level folder holding every operation's private staging folder.
+pub(super) const CONTAINER: &str = ".peer-spec";
 
 /// The staging directory's specification-relative path, as journaled.
-pub(super) fn relative_path(operation: &SourceOperation) -> String {
-    format!("{CONTAINER}/{}", operation.id)
+pub(super) fn relative_path(operation_id: &str) -> String {
+    format!("{CONTAINER}/{operation_id}")
 }
 
 /// The original slot of the `index`-th exchange inside the staging directory, where the
@@ -27,12 +28,12 @@ pub(super) fn original_name(index: usize) -> String {
 pub(super) fn create(
     journal: Journal<'_>,
     root: &File,
-    operation: &SourceOperation,
+    operation_id: &str,
 ) -> Result<File, WorkbenchError> {
-    let name = operation_name(operation)?;
-    let path = relative_path(operation);
+    let name = operation_name(operation_id)?;
+    let path = relative_path(operation_id);
     journal.record(
-        &operation.id,
+        operation_id,
         StepKind::StagingIntent,
         Some(&path),
         &Observation::default(),
@@ -48,11 +49,11 @@ pub(super) fn create(
     platform::sync_directory(root)?;
     // A validated UUID is one component below the no-follow container descriptor.
     platform::create_child_directory(&container, name.as_ref(), AccessMode::OWNER_ONLY_DIRECTORY)?;
-    let directory = files::open_child(&container, &operation.id, true)?;
+    let directory = files::open_child(&container, operation_id, true)?;
     platform::sync_directory(&directory)?;
     platform::sync_directory(&container)?;
     journal.record(
-        &operation.id,
+        operation_id,
         StepKind::StagingCreated,
         Some(&path),
         &Observation::identity(files::identity(&directory)?),
@@ -64,13 +65,13 @@ pub(super) fn create(
 /// recorded. A missing directory or one whose identity was not recorded is an error.
 pub(super) fn directory(
     root: &File,
-    operation: &SourceOperation,
+    operation_id: &str,
     steps: &Steps,
 ) -> Result<File, WorkbenchError> {
-    find_directory(root, operation, steps)?.ok_or_else(|| {
+    find_directory(root, operation_id, steps)?.ok_or_else(|| {
         WorkbenchError::RecoveryRequired(format!(
             "The private staging directory {} is missing.",
-            relative_path(operation)
+            relative_path(operation_id)
         ))
     })
 }
@@ -79,10 +80,10 @@ pub(super) fn directory(
 /// without that row the directory cannot be attributed and is refused.
 pub(super) fn find_directory(
     root: &File,
-    operation: &SourceOperation,
+    operation_id: &str,
     steps: &Steps,
 ) -> Result<Option<File>, WorkbenchError> {
-    let Some(directory) = open_existing(root, operation)? else {
+    let Some(directory) = open_existing(root, operation_id)? else {
         return Ok(None);
     };
     let recorded = steps
@@ -96,16 +97,16 @@ pub(super) fn find_directory(
     if recorded != files::identity(&directory)? {
         return Err(WorkbenchError::Conflict(format!(
             "The private staging directory {} changed; its contents are retained.",
-            relative_path(operation)
+            relative_path(operation_id)
         )));
     }
     Ok(Some(directory))
 }
 
-fn open_existing(root: &File, operation: &SourceOperation) -> Result<Option<File>, WorkbenchError> {
-    operation_name(operation)?;
+fn open_existing(root: &File, operation_id: &str) -> Result<Option<File>, WorkbenchError> {
+    operation_name(operation_id)?;
     let mut directory = root.try_clone()?;
-    for name in [CONTAINER, &operation.id] {
+    for name in [CONTAINER, operation_id] {
         directory = match files::open_child(&directory, name, true) {
             Ok(directory) => directory,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -116,11 +117,11 @@ fn open_existing(root: &File, operation: &SourceOperation) -> Result<Option<File
 }
 
 /// The operation's staging directory name: its ID, which must be a UUID.
-fn operation_name(operation: &SourceOperation) -> Result<&str, WorkbenchError> {
-    uuid::Uuid::parse_str(&operation.id).map_err(|_| {
+fn operation_name(operation_id: &str) -> Result<&str, WorkbenchError> {
+    uuid::Uuid::parse_str(operation_id).map_err(|_| {
         WorkbenchError::RecoveryRequired("Invalid source operation identity.".into())
     })?;
-    Ok(operation.id.as_str())
+    Ok(operation_id)
 }
 
 /// Whether a settled operation still has to remove its staging: it settled `Applied`, `Failed` or
@@ -163,7 +164,7 @@ pub(super) fn cleanup(
                     &store.directory,
                     &operation.id,
                     StepKind::Settled,
-                    Some(&relative_path(operation)),
+                    Some(&relative_path(&operation.id)),
                     &Observation::outcome(outcome),
                 )?;
                 transaction.commit()?;

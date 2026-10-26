@@ -636,6 +636,45 @@ fn sweep_waits_for_active_source_operations() {
     assert!(!object_digests(&fixture.root.join("state")).contains(&digest));
 }
 
+/// SPEC-024 §8: a design place, drafted or sent, keeps the design revision and the anchor
+/// evidence it names; once no place names them they are swept.
+#[test]
+fn sweep_keeps_the_objects_design_places_name() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let data = fixture.root.join("state");
+    let [revision, evidence] = [&b"<main>design</main>"[..], b"anchored element"].map(|bytes| {
+        let digest = crate::files::digest(bytes);
+        app.core.objects().install(&digest, bytes).unwrap();
+        digest
+    });
+    fixture
+        .database()
+        .execute(
+            "INSERT INTO design_places(owner_kind,owner_id,number,kind,specification_id,
+                screen_path,source_revision,evidence,evidence_digest,words,details)
+             VALUES('Draft','draft',1,'Element',?1,'home.html',?2,?3,'d','','{}')",
+            rusqlite::params![
+                fixture.specification_id,
+                revision,
+                format!(r#"{{"revision":"{evidence}"}}"#)
+            ],
+        )
+        .unwrap();
+    app.clear_storage(&Cancellation::new(), Duration::ZERO)
+        .unwrap();
+    let kept = object_digests(&data);
+    assert!(kept.contains(&revision) && kept.contains(&evidence));
+    fixture
+        .database()
+        .execute("DELETE FROM design_places", [])
+        .unwrap();
+    app.clear_storage(&Cancellation::new(), Duration::ZERO)
+        .unwrap();
+    let kept = object_digests(&data);
+    assert!(!kept.contains(&revision) && !kept.contains(&evidence));
+}
+
 /// SCN-178: ten thousand stored objects, most unreferenced: measurement succeeds, cleanup removes
 /// the unreferenced ones and every object a proposal references remains readable.
 #[test]

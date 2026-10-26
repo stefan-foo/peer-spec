@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Checkout</title>
+  <style>
+    body { margin: 24px; font: 16px system-ui, sans-serif; }
+    .row { display: flex; gap: 16px; }
+    #side { width: 160px; padding: 12px; background: #e8eefc; }
+    button { padding: 8px 16px; }
+    @media (max-width: 600px) { #side { display: none; } }
+  </style>
+</head>
+<body>
+  <h1 id="title">Checkout</h1>
+  <div class="row">
+    <div id="side">Order summary</div>
+    <div id="main">
+      <p id="total">Total €128.40</p>
+      <button id="pay" type="button">Pay</button>
+      <button id="back" type="button">Back</button>
+      <div id="slot"></div>
+      <ul id="list"></ul>
+      <template id="tpl"><li class="clone">Clone</li></template>
+    </div>
+  </div>
+  <script>
+    var made = document.createElement("button");
+    made.id = "made";
+    made.textContent = "Made by script";
+    document.getElementById("slot").appendChild(made);
+    var template = document.getElementById("tpl");
+    for (var index = 0; index < 2; index += 1) {
+      document.getElementById("list").appendChild(template.content.cloneNode(true));
+    }
+  </script>
+</body>
+</html>

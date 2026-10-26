@@ -8,6 +8,11 @@
 //! one [`ObjectReply`], followed for an available object by its chunks
 //! ([`super::frame::ObjectChunk`]) with indices `0..ceil(size / CHUNK_SIZE)`.
 //!
+//! With `design`, the object path also carries a guest's design pictures to the host: the guest
+//! sends an [`ObjectUpload`] followed by the object's chunks, and the host answers with one
+//! [`UploadReply`] after checking the bytes (SPEC-024 design §13). The guest uploads one
+//! command's pictures just before it sends that command, and only after the host kept each.
+//!
 //! Dependency direction: uses `scalar`, `strict_json` and `frame`.
 use super::frame::FrameKind;
 use super::scalar::{Sequence, Sha256Digest};
@@ -28,6 +33,10 @@ pub const MAX_OBJECT_BYTES: u64 = 16 * 1024 * 1024;
 /// ([`crate::attachments::MAX_FILE_BYTES`]). Source objects stay within [`MAX_OBJECT_BYTES`]; the
 /// host serves no object above that to a peer without the capability.
 pub const MAX_ATTACHMENT_OBJECT_BYTES: u64 = 20 * 1024 * 1024;
+
+/// Largest object a guest uploads (`design` only): a design picture is an image attachment, so at
+/// most the attachment image bound (`attachments::MAX_IMAGE_BYTES`, kept equal by a test).
+pub const MAX_UPLOAD_BYTES: u64 = 3 * 1024 * 1024 + 768 * 1024;
 
 /// The guest's position in the host's event log, sent once as the first control message after
 /// attach. Both fields are absent before the guest applied any record. The host answers a record
@@ -135,6 +144,60 @@ impl ControlMessage for ObjectReply {
             Ok(())
         }
     }
+}
+
+/// A guest's offer of one object (`design` only): exactly `size` bytes follow as chunks of
+/// `object`, indices `0..ceil(size / CHUNK_SIZE)`. The host answers with an [`UploadReply`].
+// Provisional until P0 freezes the field tables (SPEC-009 D5): field names and order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectUpload {
+    pub object: Sha256Digest,
+    /// 1 to [`MAX_UPLOAD_BYTES`].
+    pub size: u64,
+}
+
+impl ControlMessage for ObjectUpload {
+    const KIND: FrameKind = FrameKind::ObjectUpload;
+
+    fn check(&self) -> Result<(), DecodeError> {
+        if (1..=MAX_UPLOAD_BYTES).contains(&self.size) {
+            Ok(())
+        } else {
+            Err(DecodeError::NumberOutOfRange)
+        }
+    }
+}
+
+wire_names! {
+    /// What the host did with an [`ObjectUpload`].
+    // Provisional until P0 freezes the field tables (SPEC-009 D5).
+    pub enum UploadOutcome {
+        /// The bytes matched their digest and are a design picture: the host holds them for the
+        /// member's next command that references them.
+        Kept,
+        /// Not a picture the host takes (or the member may not post): a command that references
+        /// it cannot succeed.
+        Refused,
+        /// The member already holds a request's worth of pictures no command has used; nothing is
+        /// kept. The guest reconnects, which forgets them, and uploads again.
+        Busy,
+    }
+}
+
+/// The host's answer to an [`ObjectUpload`]. A command that references a picture the member did
+/// not upload in its current connection group, or whose upload a command already used, is
+/// refused.
+// Provisional until P0 freezes the field tables (SPEC-009 D5): field names and order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UploadReply {
+    pub object: Sha256Digest,
+    pub outcome: UploadOutcome,
+}
+
+impl ControlMessage for UploadReply {
+    const KIND: FrameKind = FrameKind::UploadReply;
 }
 
 #[cfg(test)]

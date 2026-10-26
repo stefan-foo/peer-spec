@@ -87,6 +87,25 @@ describe("switcher sections", () => {
     expect(switcherSections(conventional, "nothing like this")).toEqual([]);
   });
 
+  it("lists designs and canvases in their own group before other files, and has none for a specification without designs", () => {
+    const withDesigns = [
+      ...conventional,
+      entry("designs/settings.html", "Design"),
+      entry("app.canvas", "Canvas"),
+    ];
+    expect(switcherSections(withDesigns).map((section) => section.heading)).toEqual([
+      null,
+      "adrs/",
+      "Designs",
+      "Other files",
+    ]);
+    expect(switcherSections(withDesigns)[2]?.documents.map((doc) => doc.path)).toEqual([
+      "designs/settings.html",
+      "app.canvas",
+    ]);
+    expect(switcherSections(conventional).some((section) => section.heading === "Designs")).toBe(false);
+  });
+
   it("has no sections for a specification without documents", () => {
     expect(switcherSections([])).toEqual([]);
   });

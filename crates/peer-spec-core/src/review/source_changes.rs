@@ -88,7 +88,7 @@ pub(super) enum Application {
     Failed(WorkbenchError),
 }
 
-fn parent(root: &File, relative: &str) -> Result<(File, String), WorkbenchError> {
+pub(super) fn parent(root: &File, relative: &str) -> Result<(File, String), WorkbenchError> {
     let path = SpecPath::parse(relative)?;
     let parent = match path.parent() {
         Some(folder) => files::open_relative(root, &folder, true)?,
@@ -236,7 +236,7 @@ fn case_partner<'a>(operation: &'a SourceOperation, exchange: &Exchange) -> Opti
 
 /// Fails unless `name` is absent from `parent` or is the file `allowed` (the other half of a
 /// case-only rename, which the same name opens on a case-insensitive folder).
-fn require_absent_except(
+pub(super) fn require_absent_except(
     parent: &File,
     name: &str,
     allowed: Option<&str>,
@@ -467,7 +467,7 @@ fn apply_prepared(
     root_path: &str,
     operation: &SourceOperation,
 ) -> Result<(), WorkbenchError> {
-    let staging = staging::create(journal, root, operation)?;
+    let staging = staging::create(journal, root, &operation.id)?;
     for (exchange, replacement) in operation
         .exchanges
         .iter()
@@ -530,7 +530,7 @@ fn apply_prepared(
         .zip(&operation.application.entries)
         .enumerate()
     {
-        let staging = staging::directory(root, operation, &steps)?;
+        let staging = staging::directory(root, &operation.id, &steps)?;
         files::open_root(Path::new(root_path), Some(&proposal.root_identity))?;
         match exchange.kind {
             EntryKind::Modified => {}
@@ -541,7 +541,13 @@ fn apply_prepared(
                 require_file(&parent, &name, &before.identity, before_digest)?;
                 let original = staging::original_name(index);
                 move_original(
-                    journal, operation, exchange, &parent, &name, &staging, &original,
+                    journal,
+                    &operation.id,
+                    exchange,
+                    &parent,
+                    &name,
+                    &staging,
+                    &original,
                 )?;
                 // The moved original is retained until settlement removes the staging folder.
                 require_file(&staging, &original, &before.identity, before_digest)?;
@@ -558,7 +564,7 @@ fn apply_prepared(
                 let staged = staged_identity(&steps, exchange)?;
                 let after_digest = replacement.after()?;
                 require_file(&staging, exchange.stage()?, &staged, after_digest)?;
-                install(journal, operation, exchange, &parent, &name, &staging)?;
+                install(journal, &operation.id, exchange, &parent, &name, &staging)?;
                 require_file(&parent, &name, &staged, after_digest)?;
                 continue;
             }
@@ -579,7 +585,7 @@ fn apply_prepared(
             SourceReplacement::Exchange => {
                 swap(
                     journal,
-                    operation,
+                    &operation.id,
                     exchange,
                     &parent,
                     &name,
@@ -593,9 +599,15 @@ fn apply_prepared(
             SourceReplacement::MoveAsideThenInstall => {
                 let original = staging::original_name(index);
                 move_original(
-                    journal, operation, exchange, &parent, &name, &staging, &original,
+                    journal,
+                    &operation.id,
+                    exchange,
+                    &parent,
+                    &name,
+                    &staging,
+                    &original,
                 )?;
-                install(journal, operation, exchange, &parent, &name, &staging)?;
+                install(journal, &operation.id, exchange, &parent, &name, &staging)?;
                 // The moved original is retained; never unlink or blindly move it back.
                 require_file(&staging, &original, &before.identity, before_digest)?;
             }
@@ -616,9 +628,9 @@ fn apply_prepared(
 
 /// Journals `intent` (`SwapIntent` or `RevertIntent`), exchanges the target with its stage entry,
 /// makes both directories durable and journals the matching completion with both identities.
-fn swap(
+pub(super) fn swap(
     journal: Journal<'_>,
-    operation: &SourceOperation,
+    operation_id: &str,
     exchange: &Exchange,
     parent: &File,
     name: &str,
@@ -626,7 +638,7 @@ fn swap(
     intent: StepKind,
 ) -> Result<(), WorkbenchError> {
     journal.record(
-        &operation.id,
+        operation_id,
         intent,
         Some(&exchange.relative_path),
         &Observation::default(),
@@ -638,7 +650,7 @@ fn swap(
     let target = files::identity(&files::open_child(parent, name, false)?)?;
     let displaced = files::identity(&files::open_child(staging, stage, false)?)?;
     journal.record(
-        &operation.id,
+        operation_id,
         if intent == StepKind::SwapIntent {
             StepKind::Swapped
         } else {
@@ -657,9 +669,9 @@ fn swap(
 /// original slot, moves the target into that slot without replacing, and journals `OriginalMoved`
 /// with the moved file's identity. A sharing violation that outlasts the platform's retries means
 /// nothing moved and is a typed conflict.
-fn move_original(
+pub(super) fn move_original(
     journal: Journal<'_>,
-    operation: &SourceOperation,
+    operation_id: &str,
     exchange: &Exchange,
     parent: &File,
     name: &str,
@@ -667,7 +679,7 @@ fn move_original(
     original: &str,
 ) -> Result<(), WorkbenchError> {
     journal.record(
-        &operation.id,
+        operation_id,
         StepKind::OriginalMoveIntent,
         Some(&exchange.relative_path),
         &Observation {
@@ -692,7 +704,7 @@ fn move_original(
     platform::sync_directory(staging)?;
     let moved = files::identity(&files::open_child(staging, original, false)?)?;
     journal.record(
-        &operation.id,
+        operation_id,
         StepKind::OriginalMoved,
         Some(&exchange.relative_path),
         &Observation::identity(moved),
@@ -703,16 +715,16 @@ fn move_original(
 /// `InstallIntent`, moves the stage to the target name without replacing, and journals
 /// `Installed` with the installed identity. An entry that appeared at the target name in between
 /// is kept, and the install fails as a conflict.
-fn install(
+pub(super) fn install(
     journal: Journal<'_>,
-    operation: &SourceOperation,
+    operation_id: &str,
     exchange: &Exchange,
     parent: &File,
     name: &str,
     staging: &File,
 ) -> Result<(), WorkbenchError> {
     journal.record(
-        &operation.id,
+        operation_id,
         StepKind::InstallIntent,
         Some(&exchange.relative_path),
         &Observation::default(),
@@ -741,7 +753,7 @@ fn install(
     platform::inherit_access(parent, name.as_ref())?;
     let installed = files::identity(&files::open_child(parent, name, false)?)?;
     journal.record(
-        &operation.id,
+        operation_id,
         StepKind::Installed,
         Some(&exchange.relative_path),
         &Observation::identity(installed),
@@ -758,9 +770,9 @@ fn install(
     clippy::too_many_arguments,
     reason = "one explicit step over the held directories"
 )]
-fn restore_original(
+pub(super) fn restore_original(
     journal: Journal<'_>,
-    operation: &SourceOperation,
+    operation_id: &str,
     exchange: &Exchange,
     parent: &File,
     name: &str,
@@ -769,7 +781,7 @@ fn restore_original(
     installed: bool,
 ) -> Result<(), WorkbenchError> {
     journal.record(
-        &operation.id,
+        operation_id,
         StepKind::RevertIntent,
         Some(&exchange.relative_path),
         &Observation::default(),
@@ -794,7 +806,7 @@ fn restore_original(
         .map(|stage| files::identity(&files::open_child(staging, stage, false)?))
         .transpose()?;
     journal.record(
-        &operation.id,
+        operation_id,
         StepKind::Reverted,
         Some(&exchange.relative_path),
         &Observation {
@@ -848,7 +860,10 @@ fn planned_entry<'a>(
         })
 }
 
-fn staged_identity(steps: &Steps, exchange: &Exchange) -> Result<String, WorkbenchError> {
+pub(super) fn staged_identity(
+    steps: &Steps,
+    exchange: &Exchange,
+) -> Result<String, WorkbenchError> {
     steps
         .last(StepKind::Staged, Some(&exchange.relative_path))
         .and_then(|step| step.observed.identity.clone())
@@ -883,7 +898,7 @@ enum Observed {
 
 /// Where one file's change stands, observed from the private staging directory.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ExchangeState {
+pub(super) enum ExchangeState {
     /// The target was not changed: the stage name still holds the staged file (`Modified`,
     /// `Added`), or the original slot is empty (`Deleted`).
     NotExchanged,
@@ -899,7 +914,7 @@ enum ExchangeState {
 /// That is `SwapIntent` (or `OriginalMoveIntent` on the move-aside path) for a `Modified` file,
 /// `InstallIntent` for an `Added` file and `OriginalMoveIntent` for a `Deleted` file; creating a
 /// missing folder changes no file (REQ-104.5).
-fn replacement_attempted(steps: &Steps, exchange: &Exchange) -> bool {
+pub(super) fn replacement_attempted(steps: &Steps, exchange: &Exchange) -> bool {
     let intent = match (exchange.kind, platform::SOURCE_REPLACEMENT) {
         (EntryKind::Modified, SourceReplacement::Exchange) => StepKind::SwapIntent,
         (EntryKind::Modified, SourceReplacement::MoveAsideThenInstall)
@@ -910,7 +925,7 @@ fn replacement_attempted(steps: &Steps, exchange: &Exchange) -> bool {
 }
 
 /// The state of an attempted change, or `NotExchanged` for one never attempted (A4 end states).
-fn replacement_state(
+pub(super) fn replacement_state(
     staging: &File,
     exchange: &Exchange,
     steps: &Steps,
@@ -961,7 +976,7 @@ fn staged_present(
 
 /// The staging entry that holds a `Modified` file's original once it is installed: the stage name
 /// after an exchange, or the journaled original slot on the move-aside path.
-fn original_entry(exchange: &Exchange, steps: &Steps) -> Result<String, WorkbenchError> {
+pub(super) fn original_entry(exchange: &Exchange, steps: &Steps) -> Result<String, WorkbenchError> {
     match platform::SOURCE_REPLACEMENT {
         SourceReplacement::Exchange => Ok(exchange.stage()?.to_owned()),
         SourceReplacement::MoveAsideThenInstall => original_slot(steps, exchange),
@@ -969,7 +984,7 @@ fn original_entry(exchange: &Exchange, steps: &Steps) -> Result<String, Workbenc
 }
 
 /// The original slot journaled by the last `OriginalMoveIntent` of `exchange`.
-fn original_slot(steps: &Steps, exchange: &Exchange) -> Result<String, WorkbenchError> {
+pub(super) fn original_slot(steps: &Steps, exchange: &Exchange) -> Result<String, WorkbenchError> {
     steps
         .last(StepKind::OriginalMoveIntent, Some(&exchange.relative_path))
         .and_then(|step| step.observed.original_name.clone())
@@ -1004,12 +1019,12 @@ fn observe(
             ));
         }
     };
-    let staging = match staging::find_directory(&root, operation, steps) {
+    let staging = match staging::find_directory(&root, &operation.id, steps) {
         Ok(Some(staging)) => staging,
         Ok(None) => {
             return Observed::Unobservable(format!(
                 "The private staging directory {} was removed.",
-                staging::relative_path(operation)
+                staging::relative_path(&operation.id)
             ));
         }
         Err(error) => {
@@ -1132,7 +1147,7 @@ fn move_aside_state(
 }
 
 /// Opens an existing ordinary file of the staging directory, or `None` when the name is absent.
-fn ordinary_entry(staging: &File, name: &str) -> Result<Option<File>, WorkbenchError> {
+pub(super) fn ordinary_entry(staging: &File, name: &str) -> Result<Option<File>, WorkbenchError> {
     let entry = match files::open_child(staging, name, false) {
         Ok(entry) => entry,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -1209,8 +1224,9 @@ fn verify_installed(
 }
 
 /// Settles `Applied` in one immediate transaction: `Verified` rows, `SettleIntent`, the
-/// operation, the proposal decision, the producing context's workspace mark (SPEC-016 DD-04) and
-/// the reservation release commit together. `note` is kept as the operation's diagnostic (for
+/// operation, the proposal decision, the producing context's workspace mark (SPEC-016 DD-04), the
+/// local history entries of the applied files and the reservation release commit together; the
+/// local history store cap is applied after the commit. `note` is kept as the operation's diagnostic (for
 /// example files that changed after installation). `resolved` is the recovery action that
 /// completed the operation, if one did.
 fn finalize(
@@ -1249,7 +1265,7 @@ fn finalize(
         &store.directory,
         &operation.id,
         StepKind::SettleIntent,
-        Some(&staging::relative_path(operation)),
+        Some(&staging::relative_path(&operation.id)),
         &Observation::outcome("Applied"),
     )?;
     operation.status = SourceOperationStatus::Applied;
@@ -1296,6 +1312,14 @@ fn finalize(
         },
     };
     crate::agent::workspace::note_decision(&transaction, proposal_id, &decision)?;
+    // Every acceptance path (Accept, per-block, Keep, auto-approve, queued applications, reverts,
+    // accepted peer publications and recovery's Complete) settles here (SPEC-024 §26).
+    crate::local_history::record_agent_changes(
+        &transaction,
+        &store.directory,
+        &proposal.summary,
+        &operation.application.entries,
+    )?;
     transaction.execute(
         "DELETE FROM source_reservations WHERE specification_id=?1 AND operation_id=?2",
         params![operation.specification_id, operation.id],
@@ -1305,6 +1329,7 @@ fn finalize(
         &store.directory,
         &[StepKind::Verified, StepKind::SettleIntent],
     );
+    crate::own_changes::limit_store(store);
     Ok(())
 }
 
@@ -1323,7 +1348,7 @@ fn settle(
         rusqlite::TransactionBehavior::Immediate,
     )?;
     let outcome = staging::outcome_name(status);
-    let path = staging::relative_path(operation);
+    let path = staging::relative_path(&operation.id);
     crate::journal::record(
         &transaction,
         &store.directory,
@@ -1592,7 +1617,7 @@ fn publish_outcome(
 }
 
 /// Publishes `RecoveryChanged`, the editing revision and the queue wake-up of a specification.
-pub(super) fn publish_recovery(
+pub(crate) fn publish_recovery(
     state: &WriterSection<'_>,
     specification_id: &str,
 ) -> Result<(), WorkbenchError> {
@@ -1649,9 +1674,10 @@ pub(super) fn recover_at_startup(
 }
 
 fn reservations(store: &Store) -> Result<Vec<(String, String)>, WorkbenchError> {
-    let mut query = store
-        .connection
-        .prepare("SELECT specification_id,operation_id FROM source_reservations ORDER BY rowid")?;
+    let mut query = store.connection.prepare(
+        "SELECT specification_id,operation_id FROM source_reservations
+             WHERE operation_id IS NOT NULL ORDER BY rowid",
+    )?;
     let rows = query
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
@@ -1856,7 +1882,7 @@ fn complete(
 ) -> Result<(), WorkbenchError> {
     let root = journal.root(&operation.specification_id)?;
     let steps = journal.steps(&operation.id)?;
-    let staging = staging::directory(&root, operation, &steps)?;
+    let staging = staging::directory(&root, &operation.id, &steps)?;
     let mut pending = Vec::new();
     for (index, exchange) in operation.exchanges.iter().enumerate() {
         let state = replacement_state(&staging, exchange, &steps)?;
@@ -1941,15 +1967,21 @@ fn complete(
         match (exchange.kind, target) {
             (EntryKind::Added, _) => {
                 let (parent, name) = ensure_parent(journal, operation, &root, exchange)?;
-                install(journal, operation, exchange, &parent, &name, &staging)?;
+                install(journal, &operation.id, exchange, &parent, &name, &staging)?;
             }
             (EntryKind::Deleted, Some((parent, name))) => move_original(
-                journal, operation, exchange, parent, name, &staging, &original,
+                journal,
+                &operation.id,
+                exchange,
+                parent,
+                name,
+                &staging,
+                &original,
             )?,
             (EntryKind::Modified, Some((parent, name))) => match platform::SOURCE_REPLACEMENT {
                 SourceReplacement::Exchange => swap(
                     journal,
-                    operation,
+                    &operation.id,
                     exchange,
                     parent,
                     name,
@@ -1959,10 +1991,16 @@ fn complete(
                 SourceReplacement::MoveAsideThenInstall => {
                     if !moved_aside {
                         move_original(
-                            journal, operation, exchange, parent, name, &staging, &original,
+                            journal,
+                            &operation.id,
+                            exchange,
+                            parent,
+                            name,
+                            &staging,
+                            &original,
                         )?;
                     }
-                    install(journal, operation, exchange, parent, name, &staging)?;
+                    install(journal, &operation.id, exchange, parent, name, &staging)?;
                 }
             },
             (EntryKind::Deleted | EntryKind::Modified, None) => {
@@ -2003,7 +2041,7 @@ fn complete(
 fn revert(journal: Journal<'_>, operation: &mut SourceOperation) -> Result<(), WorkbenchError> {
     let root = journal.root(&operation.specification_id)?;
     let steps = journal.steps(&operation.id)?;
-    let staging = staging::directory(&root, operation, &steps)?;
+    let staging = staging::directory(&root, &operation.id, &steps)?;
     let mut changed = Vec::new();
     for exchange in &operation.exchanges {
         let state = replacement_state(&staging, exchange, &steps)?;
@@ -2051,7 +2089,7 @@ fn revert(journal: Journal<'_>, operation: &mut SourceOperation) -> Result<(), W
         match (exchange.kind, platform::SOURCE_REPLACEMENT) {
             (EntryKind::Modified, SourceReplacement::Exchange) => swap(
                 journal,
-                operation,
+                &operation.id,
                 exchange,
                 parent,
                 name,
@@ -2060,7 +2098,7 @@ fn revert(journal: Journal<'_>, operation: &mut SourceOperation) -> Result<(), W
             )?,
             (EntryKind::Modified, SourceReplacement::MoveAsideThenInstall) => restore_original(
                 journal,
-                operation,
+                &operation.id,
                 exchange,
                 parent,
                 name,
@@ -2069,11 +2107,18 @@ fn revert(journal: Journal<'_>, operation: &mut SourceOperation) -> Result<(), W
                 *state == ExchangeState::Exchanged,
             )?,
             (EntryKind::Added, _) => restore_original(
-                journal, operation, exchange, parent, name, &staging, None, true,
+                journal,
+                &operation.id,
+                exchange,
+                parent,
+                name,
+                &staging,
+                None,
+                true,
             )?,
             (EntryKind::Deleted, _) => restore_original(
                 journal,
-                operation,
+                &operation.id,
                 exchange,
                 parent,
                 name,

@@ -21,24 +21,31 @@ async function loadScenarios() {
   return scenarios;
 }
 
-/** Runs one scenario in its own app launch; returns the failure messages (empty when it passed). */
+/**
+ * Runs one scenario in its own app launch; returns the failure messages (empty when it passed). A
+ * scenario that exports `productionPainting = true` runs with the window painting as in production
+ * (`launchApp`). A scenario's `expectedConsoleErrors` (`{ pattern, reason }` entries) explain the
+ * console errors it causes on purpose, for that scenario only.
+ */
 async function runScenario(scenario) {
+  const explain = (error) =>
+    knownConsoleError(error) ?? scenario.expectedConsoleErrors?.find((expected) => expected.pattern.test(error));
   const output = join(OUTPUT_DIRECTORY, scenario.name);
   rmSync(output, { recursive: true, force: true });
   const failures = [];
   let app = null;
   try {
-    app = await launchApp(scenario.name, output);
+    app = await launchApp(scenario.name, output, { productionPainting: scenario.productionPainting === true });
     await scenario.run(app);
   } catch (error) {
     failures.push(error.stack ?? String(error));
   }
   if (app !== null) {
     const errors = app.consoleErrors;
-    for (const error of errors.filter((candidate) => knownConsoleError(candidate) !== undefined)) {
-      console.log(`    known console error (${knownConsoleError(error).reason}): ${error.slice(0, 160)}…`);
+    for (const error of errors.filter((candidate) => explain(candidate) !== undefined)) {
+      console.log(`    known console error (${explain(error).reason}): ${error.slice(0, 160)}…`);
     }
-    const unexpected = errors.filter((candidate) => knownConsoleError(candidate) === undefined);
+    const unexpected = errors.filter((candidate) => explain(candidate) === undefined);
     if (unexpected.length > 0) failures.push(`Console errors:\n  ${unexpected.join("\n  ")}`);
     try {
       await app.quit();

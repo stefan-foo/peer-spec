@@ -38,6 +38,7 @@ const project: ProjectRow = {
   warnings: [],
   catalog_generation: 1,
   trust: "Trusted",
+  design_system: null,
 };
 const currentPath = ".specs/SPEC-901-infra";
 const missingPath = ".specs/SPEC-902-update-display-labels";

@@ -3,7 +3,8 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist/", "src/generated/"] },
+  // public/ holds plain browser scripts served as they are, outside the TypeScript project.
+  { ignores: ["dist/", "src/generated/", "public/"] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {

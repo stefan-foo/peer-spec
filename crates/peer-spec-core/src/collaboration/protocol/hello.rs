@@ -66,6 +66,11 @@ pub const AGENT_REQUESTS: &str = "agent-requests";
 /// objects over the object path, up to the attachment size bound. Without it the other side
 /// sees message text only and is never sent an object above `MAX_OBJECT_BYTES`.
 pub const ATTACHMENTS: &str = "attachments";
+/// Design requests of shared messages (optional; SPEC-024 design §13): the `design` field of
+/// `CreateDiscussion` / `PostMessage`, a guest's picture uploads on the object path and the host's
+/// `DesignNotes`. Without it a design message reaches the other side as a plain message with its
+/// attachments, and a guest's design request is refused before it is sent.
+pub const DESIGN: &str = "design";
 
 /// A capability name: 1 to 64 bytes of `[a-z0-9-]`.
 // Provisional until P0 freezes the field tables (SPEC-009 D5): the names above and their syntax.
@@ -195,7 +200,13 @@ impl Hello {
             min_minor: 0,
             max_minor: PROTOCOL_MINOR,
             required: names(&[DURABLE_REVIEW, VERIFIED_OBJECTS, ROLE_ENFORCEMENT]),
-            optional: names(&[PRESENCE, PRESENCE_ACTIVITY, AGENT_REQUESTS, ATTACHMENTS]),
+            optional: names(&[
+                PRESENCE,
+                PRESENCE_ACTIVITY,
+                AGENT_REQUESTS,
+                ATTACHMENTS,
+                DESIGN,
+            ]),
             limits: ReceiveLimits::PROTOCOL,
         }
     }

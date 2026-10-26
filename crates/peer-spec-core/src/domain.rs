@@ -23,6 +23,9 @@ pub struct ProjectRow {
     pub catalog_generation: u64,
     /// Whether agents and network Git may run for this project's specifications (D39).
     pub trust: ProjectTrust,
+    /// The specification of this project the person chose as its design system (SPEC-024 D56),
+    /// whose `tokens.css`, `components.js` and `gallery.html` other specifications' screens link.
+    pub design_system: Option<String>,
 }
 
 /// The user's answer to "Do you trust the files in this folder?" for one project (D39).
@@ -62,6 +65,22 @@ pub enum DocumentKind {
     Image,
     Unsupported,
     SourceText,
+    /// An HTML design (`.html`, `.htm`): UTF-8 text edited by agents and shown as a design.
+    Design,
+    /// A canvas (`.canvas`, JSON Canvas 1.0) arranging a specification's designs as screens.
+    Canvas,
+}
+
+impl DocumentKind {
+    /// Whether the file is UTF-8 text that is read, anchored, derived into proposals and edited
+    /// as bytes: Markdown, source text, designs and canvases. Images and unsupported files are
+    /// not.
+    pub fn is_text(self) -> bool {
+        matches!(
+            self,
+            Self::Markdown | Self::SourceText | Self::Design | Self::Canvas
+        )
+    }
 }
 
 /// A regular file in the bounded specification inventory.
@@ -301,6 +320,89 @@ pub enum WorkbenchError {
     /// containment policy version this build does not run. The turn did not start; only starting
     /// a new agent context ([`crate::Workbench::reset_agent_context`]) lets the discussion go on.
     ContextRefused(String),
+    /// A design request holds places of more than one specification (SPEC-024 D52): send them
+    /// separately. Nothing was written.
+    MixedSpecifications(String),
+    /// A person's own change (SPEC-024 ADR-008: a direct edit, tweak, arrangement, undo, redo or
+    /// restore) was refused for the typed reason; the file and local history are unchanged.
+    /// `detail` is for people.
+    OwnChangeRefused {
+        refusal: OwnChangeRefusal,
+        detail: String,
+    },
+}
+
+/// Why an own change was refused (SPEC-024 design §22, §26). Each reason has its own code
+/// ([`OwnChangeRefusal::code`]) so the interface can disable a control with the reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum OwnChangeRefusal {
+    /// The file is not at the revision the change was made from.
+    DocumentChanged,
+    /// An agent's result for the file is shown on this device (D51): keep or discard it first.
+    ResultShown,
+    /// The path is not a text file inside the specification's folder.
+    OutsideSpecification,
+    /// Undo or redo: the file is no longer at the revision the change left it at.
+    ChangedSince,
+    /// Undo, redo or restore: the entry was dropped from local history or cleared.
+    NoLongerInHistory,
+    /// Restore: the version's bytes are no longer stored.
+    VersionMissing,
+    /// The specification is shared to this device as a guest, who makes no own changes (D60).
+    NotForGuests,
+    /// A direct edit named an element without a place of its own in the file (REQ-179.4): its
+    /// nearest source element stands in for it, so the edit goes to the agent instead.
+    StandIn,
+    /// A Text edit named an element that holds markup, or a `script`, `style`, `title` or
+    /// `textarea` element (REQ-180.1).
+    HoldsMoreThanText,
+    /// A token is declared in a file outside the specification and the design system (REQ-180.7).
+    TokenOutside,
+    /// An arrangement edit: the canvas file is not at the revision it was arranged from
+    /// (REQ-234.3); the interface reloads the canvas.
+    CanvasChanged,
+    /// An arrangement edit while an agent proposal that changes the canvas file waits for review
+    /// (REQ-234.3): writing the canvas back rewrites the whole file.
+    ProposalPending,
+}
+
+impl OwnChangeRefusal {
+    /// The stable code of a refusal of this kind; see [`WorkbenchError::code`].
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::DocumentChanged => "document_changed",
+            Self::ResultShown => "result_shown",
+            Self::OutsideSpecification => "outside_specification",
+            Self::ChangedSince => "changed_since",
+            Self::NoLongerInHistory => "no_longer_in_history",
+            Self::VersionMissing => "version_missing",
+            Self::NotForGuests => "not_for_guests",
+            Self::StandIn => "stand_in",
+            Self::HoldsMoreThanText => "holds_more_than_text",
+            Self::TokenOutside => "token_outside",
+            Self::CanvasChanged => "canvas_changed",
+            Self::ProposalPending => "proposal_pending",
+        }
+    }
+
+    /// What a person reads; the interface shows it as the reason a control is disabled.
+    fn title(self) -> &'static str {
+        match self {
+            Self::DocumentChanged => "The file changed since it was shown",
+            Self::ResultShown => "Keep or discard the result first",
+            Self::OutsideSpecification => "Not a file of this specification",
+            Self::ChangedSince => "Changed since; use Version history",
+            Self::NoLongerInHistory => "No longer in history",
+            Self::VersionMissing => "This version is no longer stored",
+            Self::NotForGuests => "Not available for guests",
+            Self::StandIn => "Made by the design's script; ask the agent",
+            Self::HoldsMoreThanText => "Holds more than text; ask the agent",
+            Self::TokenOutside => "Defined outside this specification",
+            Self::CanvasChanged => "The canvas changed; try again",
+            Self::ProposalPending => "Keep or discard the agent's change first",
+        }
+    }
 }
 
 /// How a Git command failed. `Other` is the explicit unclassified case, used when Git's
@@ -359,6 +461,8 @@ impl WorkbenchError {
     /// | `provider_setup_required` | [`Self::ProviderSetupRequired`] |
     /// | `shared_discussion_required` | [`Self::SharedDiscussionRequired`] |
     /// | `context_refused` | [`Self::ContextRefused`] |
+    /// | `mixed_specifications` | [`Self::MixedSpecifications`] |
+    /// | `document_changed`, `result_shown`, `outside_specification`, `changed_since`, `no_longer_in_history`, `version_missing`, `not_for_guests` | [`Self::OwnChangeRefused`] by [`OwnChangeRefusal`] |
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => "invalid_input",
@@ -382,6 +486,8 @@ impl WorkbenchError {
             Self::ProviderSetupRequired(_) => "provider_setup_required",
             Self::SharedDiscussionRequired(_) => "shared_discussion_required",
             Self::ContextRefused(_) => "context_refused",
+            Self::MixedSpecifications(_) => "mixed_specifications",
+            Self::OwnChangeRefused { refusal, .. } => refusal.code(),
         }
     }
 }
@@ -418,6 +524,11 @@ impl WorkbenchError {
             Self::ProviderSetupRequired(s) => Self::ProviderSetupRequired(append(s)),
             Self::SharedDiscussionRequired(s) => Self::SharedDiscussionRequired(append(s)),
             Self::ContextRefused(s) => Self::ContextRefused(append(s)),
+            Self::MixedSpecifications(s) => Self::MixedSpecifications(append(s)),
+            Self::OwnChangeRefused { refusal, detail } => Self::OwnChangeRefused {
+                refusal,
+                detail: append(detail),
+            },
         }
     }
 }
@@ -457,6 +568,8 @@ impl std::fmt::Display for WorkbenchError {
             Self::ProviderSetupRequired(s) => ("Provider setup required", s),
             Self::SharedDiscussionRequired(s) => ("Shared discussion required", s),
             Self::ContextRefused(s) => ("Agent context cannot continue", s),
+            Self::MixedSpecifications(s) => ("Send these separately", s),
+            Self::OwnChangeRefused { refusal, detail } => (refusal.title(), detail),
         };
         write!(f, "{kind}: {detail}")
     }

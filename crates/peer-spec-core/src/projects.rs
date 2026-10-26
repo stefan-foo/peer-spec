@@ -341,6 +341,71 @@ impl Workbench {
         Ok((*state.catalog()).clone())
     }
 
+    /// Chooses the project's design system (SPEC-024 D56, "Use as design system"), or with
+    /// `None` stops using one ("Stop using as design system"). The specification must be one of
+    /// the project's own, available, and hold at least one design (D67). The setting is
+    /// published with the catalog (`CatalogChanged`), so views showing the design system read it
+    /// again; no file changes and the lifecycle generation is unchanged.
+    ///
+    /// Errors: `InvalidInput` for a specification of another project, a guest's replica or one
+    /// without designs; `Unavailable` when the project is no longer opened, the specification
+    /// left the project meanwhile, or it is not available; `Cancelled`.
+    pub fn set_design_system(
+        &self,
+        project_id: &str,
+        specification_id: Option<&str>,
+        cancellation: &Cancellation,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        if let Some(specification_id) = specification_id {
+            let project = crate::project(&self.core.catalog(), project_id)?;
+            if !project
+                .specifications
+                .iter()
+                .any(|specification| specification.id == specification_id)
+            {
+                return Err(WorkbenchError::InvalidInput(
+                    "The design system must be a specification of this project.".into(),
+                ));
+            }
+            crate::design::system::require_holds_designs(
+                &self.core,
+                specification_id,
+                cancellation,
+            )?;
+        }
+        cancellation.check()?;
+        let mut state = self.writer()?;
+        let opened: bool = state.store.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND opened=1)",
+            [project_id],
+            |row| row.get(0),
+        )?;
+        if !opened {
+            return Err(WorkbenchError::Unavailable(
+                "The project is no longer opened.".into(),
+            ));
+        }
+        // The specification is checked again under the writer: it still belongs to the project.
+        if let Some(specification_id) = specification_id {
+            let belongs: bool = state.store.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM specifications WHERE id=?1 AND project_id=?2)",
+                params![specification_id, project_id],
+                |row| row.get(0),
+            )?;
+            if !belongs {
+                return Err(WorkbenchError::Unavailable(
+                    "The specification is no longer in this project.".into(),
+                ));
+            }
+        }
+        state.store.connection.execute(
+            "UPDATE projects SET design_system=?1 WHERE id=?2",
+            params![specification_id, project_id],
+        )?;
+        state.publish_catalog()?;
+        Ok((*state.catalog()).clone())
+    }
+
     /// Hides the project and its children while preserving all records and files.
     /// A stale command, unfinished creation or running Git checkout refuses removal; native callers
     /// first settle their drafts. Running scans of the project are cancelled first.

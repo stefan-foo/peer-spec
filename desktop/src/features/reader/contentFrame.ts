@@ -54,9 +54,20 @@ const liveFrames = new Set<() => Window | null>();
  */
 const openedFrames = new WeakSet<MessageEventSource>();
 
+/**
+ * The windows of design frames. A design frame posts its own protocol to this window, which the
+ * design surface checks with the core; the document channels leave those envelopes alone.
+ */
+const designFrames = new WeakSet<MessageEventSource>();
+
+/** Records `frame` as a design frame, whose envelopes no document channel judges. */
+export function markDesignFrame(frame: Window): void {
+  designFrames.add(frame);
+}
+
 function isContentFrame(source: MessageEventSource | null): boolean {
   if (source === null) return false;
-  if (openedFrames.has(source)) return true;
+  if (openedFrames.has(source) || designFrames.has(source)) return true;
   for (const frame of liveFrames) {
     if (frame() === source) return true;
   }

@@ -39,6 +39,7 @@ const summary = (id: string, title: string): DiscussionSummary => ({
   // A question waiting for the person gives the row a status line.
   attention: "Question",
   group: "NeedsInput",
+  design_request: null,
 });
 
 const replyDraft = (id: string, conversationId: string): Draft => ({
@@ -154,6 +155,7 @@ const composerState: ComposerState = {
   attachments_unavailable: null,
   image_input: "Supported",
   compact_command: "CompactsNow",
+  send_without_text: false,
   agents: [],
 };
 
@@ -162,6 +164,7 @@ function typingSession(): ComposerSession {
   const never = () => Promise.reject(new Error("not used in this test"));
   const api: ComposerApi = {
     submitAndAct: never,
+    submitDesignScreen: never,
     submissionReceipt: never,
     queueFollowUp: never,
     editFollowUp: never,

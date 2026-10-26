@@ -48,6 +48,7 @@ const project: ProjectRow = {
   warnings: [],
   catalog_generation: 3,
   trust: "Trusted",
+  design_system: null,
 };
 
 const head = "a".repeat(40);

@@ -64,6 +64,7 @@ const row = (
     starter: null,
     attention,
     group,
+    design_request: null,
   },
 });
 const question = row("Question thread", "NeedsInput", "Question", true);

@@ -46,7 +46,9 @@
 //!   heartbeat after 2 seconds without other control output.
 //! - Objects: [`ObjectRequest`]s are answered per digest with an [`ObjectReply`] and the object's
 //!   chunks from [`SessionAuthority::object`]; to members that negotiated `attachments` also
-//!   from [`SessionAuthority::attachment_object`], up to the larger attachment bound.
+//!   from [`SessionAuthority::attachment_object`], up to the larger attachment bound. A member
+//!   that negotiated `design` may upload a design picture ([`ObjectUpload`] and its chunks),
+//!   answered with an [`UploadReply`] once [`SessionAuthority::upload`] kept or refused it.
 //! - Presence: a member's [`PresenceUpdate`]s (open file and code context, D16) are accepted at
 //!   most every 200 ms; one that arrives sooner is kept as the member's pending latest update and
 //!   accepted once the interval allows (protocol §6). Every presence worker sends the whole
@@ -77,6 +79,7 @@
 //! Dependency direction: uses `transport`, `tls`, `identity`, `pairing`, `invitation`, `trust`,
 //! `enrollment`, `group`, `share` (the authority contract) and the codec.
 use super::attachment_notes::{AttachmentNote, AttachmentNotes, MAX_ATTACHMENT_NOTES};
+use super::design_notes::{DesignNote, DesignNotes, MAX_DESIGN_NOTES};
 use super::enrollment::{
     Admission, AdmissionResult, AdmissionState, DenyReason, DisplayName, PairCodeShown, PairDenied,
     PairOffer, PairRequest, PairReveal, PairState, PairStatus,
@@ -95,15 +98,18 @@ use super::protocol::ControlMessage;
 use super::protocol::command::{CommandEnvelope, Receipt, ReceiptState};
 use super::protocol::control::{ErrorCategory, ErrorMessage, Heartbeat, Retry};
 use super::protocol::events::{EventBatch, EventRecord};
-use super::protocol::frame::{CHUNK_SIZE, ConnectionPath, FrameKind, FrameLimits, ObjectChunk};
+use super::protocol::frame::{
+    CHUNK_SIZE, ConnectionPath, Frame, FrameKind, FrameLimits, ObjectChunk,
+};
 use super::protocol::hello::{
-    AGENT_REQUESTS, ATTACHMENTS, Hello, PRESENCE_ACTIVITY, ReceiveLimits,
+    AGENT_REQUESTS, ATTACHMENTS, DESIGN, Hello, PRESENCE_ACTIVITY, ReceiveLimits,
 };
 use super::protocol::presence::{
     PresenceState, PresenceUpdate, presence_file, presence_repository,
 };
 use super::protocol::replication::{
-    MAX_ATTACHMENT_OBJECT_BYTES, MAX_OBJECT_BYTES, ObjectReply, ObjectRequest, Resume,
+    MAX_ATTACHMENT_OBJECT_BYTES, MAX_OBJECT_BYTES, ObjectReply, ObjectRequest, ObjectUpload,
+    Resume, UploadOutcome, UploadReply,
 };
 use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use super::share::{
@@ -1603,6 +1609,8 @@ impl Shared {
                 if let Some(old) = old {
                     state.end_group(member, old, self);
                 }
+                // Pictures uploaded in an earlier group wait for no command any more.
+                self.authority.group_started(member);
                 let mut tag = [0; 32];
                 tag.copy_from_slice(hmac::sign(&self.group_key, &token.0).as_ref());
                 if let Some(record) = state.members.get_mut(&member) {
@@ -2528,6 +2536,7 @@ impl Worker {
                     // Outcomes may have changed while the member was away.
                     self.send_agent_notes(path, |authority| authority.agent_outcomes())?;
                     self.send_attachment_notes(path, |authority| authority.all_attachment_notes())?;
+                    self.send_design_notes(path, |authority| authority.all_design_notes())?;
                 }
                 (FrameKind::Command, Some(position)) => {
                     let command: CommandEnvelope = Self::decode(path, &frame)?;
@@ -2642,6 +2651,7 @@ impl Worker {
             path.connection.send_encoded(&frames, deadline())?;
             self.send_agent_notes(path, |authority| authority.agent_notes(&records))?;
             self.send_attachment_notes(path, |authority| authority.attachment_notes(&records))?;
+            self.send_design_notes(path, |authority| authority.design_notes(&records))?;
             sent = true;
             delivery.after = Some(last);
             self.shared.record_delivered(path.member, last);
@@ -2697,23 +2707,122 @@ impl Worker {
         })
     }
 
-    /// The object path: each request is answered per digest with a reply and the object's chunks.
+    /// Sends the design notes `read` yields (`design`) to a control path that also negotiated
+    /// `attachments`, since a note names its pictures' attachments: one note per message, and a
+    /// note too large for the negotiated control bound is not sent (the member sees the plain
+    /// message with its attachments) rather than ending the path.
+    fn send_design_notes(
+        &self,
+        path: &mut PathConnection,
+        read: impl FnOnce(&dyn SessionAuthority) -> Vec<DesignNote>,
+    ) -> Result<(), WorkerEnd> {
+        let negotiated = path.connection.negotiated();
+        if !negotiated.has(DESIGN) || !negotiated.has(ATTACHMENTS) {
+            return Ok(());
+        }
+        let limits = FrameLimits::negotiated(ConnectionPath::Control, negotiated);
+        let notes = read(self.shared.authority.as_ref());
+        let mut out = Vec::new();
+        for chunk in notes.chunks(MAX_DESIGN_NOTES) {
+            out.clear();
+            let message = DesignNotes {
+                notes: chunk.to_vec(),
+            };
+            if message.encode(&limits, &mut out).is_err() {
+                crate::diagnostics_log::warning(
+                    "lan.host",
+                    format_args!("A design request is too large to share its places."),
+                );
+                continue;
+            }
+            path.connection.send_encoded(&out, deadline())?;
+        }
+        Ok(())
+    }
+
+    /// The object path: each request is answered per digest with a reply and the object's
+    /// chunks; with `design`, an upload is received and answered.
     fn serve_objects(&self, path: &mut PathConnection) -> Result<(), WorkerEnd> {
         let limits = FrameLimits::negotiated(ConnectionPath::Objects, path.connection.negotiated());
+        let uploads = path.connection.negotiated().has(DESIGN);
         loop {
             let Some(frame) = self.next_frame(path, POLL_SLICE)? else {
                 continue;
             };
-            if frame.kind != FrameKind::ObjectRequest {
-                send_error(&mut path.connection, ErrorCategory::InvalidFrame);
-                return Err(WorkerEnd::Protocol);
-            }
-            let request: ObjectRequest = Self::decode(path, &frame)?;
-            self.current_role(path, None)?;
-            for digest in request.digests {
-                self.send_object(path, &limits, digest)?;
+            match frame.kind {
+                FrameKind::ObjectRequest => {
+                    let request: ObjectRequest = Self::decode(path, &frame)?;
+                    self.current_role(path, None)?;
+                    for digest in request.digests {
+                        self.send_object(path, &limits, digest)?;
+                    }
+                }
+                FrameKind::ObjectUpload if uploads => {
+                    let upload: ObjectUpload = Self::decode(path, &frame)?;
+                    self.receive_upload(path, upload)?;
+                }
+                _ => {
+                    send_error(&mut path.connection, ErrorCategory::InvalidFrame);
+                    return Err(WorkerEnd::Protocol);
+                }
             }
         }
+    }
+
+    /// Receives the chunks of `upload` in order and answers with an [`UploadReply`]: the outcome
+    /// of [`SessionAuthority::upload`] when the member may post (Commenter or above), which is
+    /// checked before any chunk is read; otherwise the chunks are read and dropped unbuffered and
+    /// the upload is refused. Chunks that do not continue the upload end the path with
+    /// `InvalidFrame`.
+    fn receive_upload(
+        &self,
+        path: &mut PathConnection,
+        upload: ObjectUpload,
+    ) -> Result<(), WorkerEnd> {
+        let may_post = self.current_role(path, None)?.role >= MemberRole::Commenter;
+        // At most MAX_UPLOAD_BYTES, checked when the offer was decoded.
+        let size = usize::try_from(upload.size).map_err(|_| WorkerEnd::Protocol)?;
+        let mut bytes = Vec::with_capacity(if may_post { size } else { 0 });
+        for index in 0..size.div_ceil(CHUNK_SIZE) {
+            let frame = loop {
+                if let Some(frame) = self.next_frame(path, POLL_SLICE)? {
+                    break frame;
+                }
+            };
+            let expected = (size - index * CHUNK_SIZE).min(CHUNK_SIZE);
+            let chunk = ObjectChunk::decode(Frame {
+                kind: frame.kind,
+                payload: &frame.payload,
+            })
+            .ok()
+            .filter(|chunk| {
+                chunk.object == upload.object
+                    && usize::try_from(chunk.index).ok() == Some(index)
+                    && chunk.data.len() == expected
+            });
+            let Some(chunk) = chunk else {
+                send_error(&mut path.connection, ErrorCategory::InvalidFrame);
+                return Err(WorkerEnd::Protocol);
+            };
+            if may_post {
+                bytes.extend_from_slice(chunk.data);
+            }
+        }
+        let outcome = if may_post {
+            self.shared
+                .authority
+                .upload(path.member, &upload.object, &bytes)
+        } else {
+            UploadOutcome::Refused
+        };
+        path.connection.send(
+            &UploadReply {
+                object: upload.object,
+                outcome,
+            },
+            deadline(),
+        )?;
+        Ok(())
     }
 
     fn send_object(

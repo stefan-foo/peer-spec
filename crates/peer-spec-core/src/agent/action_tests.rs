@@ -156,6 +156,36 @@ fn acknowledged_comment_resumes_without_repeating_its_request() {
     let continued = prompt_for(&app, &fixture.conversation_id, &comment.id);
     assert!(continued.contains("Continue: respond to the messages since your last turn"));
     assert!(!continued.contains(&comment.body));
+    // Try again on a design result acts on the received message's words again (SPEC-024 D63).
+    let repeated = {
+        let state = app.writer().unwrap();
+        let configuration = persistence::configuration(&state.store).unwrap().unwrap();
+        let version = crate::conversations::required_conversation(
+            &state.store.connection,
+            &fixture.conversation_id,
+        )
+        .unwrap()
+        .message_version;
+        let admission =
+            crate::agent::capture::AdmissionContext::prepare(state.core(), &fixture.conversation_id)
+                .map(crate::agent::capture::AdmissionContext::repeating);
+        let frozen = crate::agent::capture::freeze_prepared(
+            &state,
+            &fixture.conversation_id,
+            version,
+            &configuration,
+            None,
+            (AgentActionIntent::Answer, &comment.id),
+            admission,
+            true,
+        )
+        .unwrap();
+        serde_json::to_value(frozen).unwrap()["manifest"]["prompt_input"]["request"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(repeated, comment.body);
     let new_comment = reply(&app, &fixture.conversation_id, "A new follow-up question");
     assert!(
         prompt_for(&app, &fixture.conversation_id, &new_comment.message_id)

@@ -7,6 +7,7 @@ import { cancelOperation, newOperationId } from "../../ipc/projects";
 import { clearTemporaryStorage, storageUsage } from "../../ipc/storage";
 import { DiagnosticsExportRow } from "./DiagnosticsExportRow";
 import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
+import { LocalHistoryRow } from "./LocalHistoryRow";
 import { PathText } from "./PathText";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsSection } from "./SettingsSection";
@@ -267,6 +268,9 @@ export function StorageSettings({ dataDirectory }: { dataDirectory: string | nul
           </div>
         </ModalDialog>
       )}
+      <SettingsSection title="Local history">
+        <LocalHistoryRow />
+      </SettingsSection>
       <SettingsSection title="Diagnostics" description="Troubleshooting output and a bundle to share.">
         <IntegrationSwitchRow label="Debug diagnostics" field="debug_diagnostics" info={diagnosticsInfo} />
         <DiagnosticsExportRow />

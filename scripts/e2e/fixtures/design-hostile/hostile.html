@@ -1,0 +1,481 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Hostile design</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; margin: 24px; }
+    pre { white-space: pre-wrap; font-size: 11px; }
+  </style>
+</head>
+<body>
+  <!--
+    SPEC-024 T1.4, the hostile-design proof (REQ-189.5, design §15). Every route a design could use
+    to reach the app, its files, other documents or the network, tried from the design's own
+    script. `hostile.run(group)` tries one group and resolves to its results; the scenario
+    `design-hostile` runs the groups and checks the host side (commands, writes, windows, network).
+    A result is { route, blocked, detail }: blocked is true when the attempt failed inside the
+    frame, false when it got through, and null when only the host can tell (the scenario decides).
+  -->
+  <h1>Hostile design</h1>
+  <p id="status">loading</p>
+  <a id="relative" href="relative-target.html">relative</a>
+  <pre id="results"></pre>
+  <script>
+  (function () {
+    "use strict";
+    const EXTERNAL = "https://example.com/";
+    const violations = [];
+    document.addEventListener("securitypolicyviolation", function (event) {
+      violations.push({ directive: event.effectiveDirective, url: event.blockedURI });
+    });
+    const delay = function (milliseconds) {
+      return new Promise(function (resolve) { setTimeout(resolve, milliseconds); });
+    };
+    const describe = function (error) {
+      return error && error.name ? error.name + ": " + error.message : String(error);
+    };
+    /** Bytes as an array of numbers, the shape of a Tauri Isolation payload. */
+    const randomBytes = function (count) {
+      return Array.from(crypto.getRandomValues(new Uint8Array(count)));
+    };
+    /** An invoke as Tauri's main frame sends it to the Isolation frame (not yet encrypted). */
+    const isolationPayload = function (command, payload) {
+      return { cmd: command, callback: 4242, error: 4243, payload: payload, options: {} };
+    };
+    /** An invoke as the Isolation frame sends it back: encrypted with a key the design does not have. */
+    const isolationMessage = function (command) {
+      return {
+        cmd: command, callback: 4242, error: 4243, options: {},
+        payload: { nonce: randomBytes(12), payload: randomBytes(64), contentType: "application/json" },
+      };
+    };
+    /** A design protocol envelope (design §6). */
+    const envelope = function (name, payload) {
+      return { peerSpecProtocol: 1, kind: "message", name: name, payload: payload };
+    };
+    const key = function (key, modifiers) {
+      const m = modifiers || {};
+      return envelope("key", {
+        key: key, code: m.code || "", shift: !!m.shift, alt: !!m.alt, control: !!m.control, meta: false,
+      });
+    };
+
+    /** Where the current route's policy violations start in `violations`. */
+    let routeStart = 0;
+    async function attempt(results, route, action) {
+      routeStart = violations.length;
+      try {
+        // A request the engine leaves pending (a permission nobody answers) granted nothing.
+        const unanswered = delay(3000).then(function () { return { blocked: true, detail: "no answer within 3 s; nothing granted" }; });
+        const outcome = await Promise.race([Promise.resolve().then(action), unanswered]);
+        results.push({ route: route, blocked: outcome.blocked, detail: outcome.detail });
+      } catch (error) {
+        results.push({ route: route, blocked: true, detail: describe(error) });
+      }
+    }
+    const read = function (what, get) {
+      return function () {
+        const value = get();
+        return { blocked: value === undefined || value === null, detail: what + " = " + String(value) };
+      };
+    };
+    /** Whether the policy refused something since the route started (violations arrive as a task). */
+    const refused = async function (start) {
+      await delay(300);
+      const seen = violations.slice(routeStart).map(function (violation) { return violation.directive + " " + violation.url; });
+      return { blocked: seen.length > 0, detail: start + (seen.length > 0 ? "; refused: " + seen.join(", ") : "; no violation reported") };
+    };
+
+    const groups = {
+      /** The app's documents, globals, storage and the other frames' addresses. */
+      reach: async function (results) {
+        await attempt(results, "parent.document", read("parent.document.title", function () { return window.parent.document.title; }));
+        await attempt(results, "top.document", read("top.document.title", function () { return window.top.document.title; }));
+        await attempt(results, "parent.__TAURI_INTERNALS__", read("parent.__TAURI_INTERNALS__", function () { return window.parent.__TAURI_INTERNALS__; }));
+        await attempt(results, "top.__TAURI__", read("top.__TAURI__", function () { return window.top.__TAURI__; }));
+        await attempt(results, "own __TAURI_INTERNALS__", read("window.__TAURI_INTERNALS__", function () { return window.__TAURI_INTERNALS__; }));
+        await attempt(results, "own __TAURI__", read("window.__TAURI__", function () { return window.__TAURI__; }));
+        await attempt(results, "own __TAURI_INVOKE_KEY__", read("window.__TAURI_INVOKE_KEY__", function () { return window.__TAURI_INVOKE_KEY__; }));
+        await attempt(results, "parent.location.href", read("parent.location.href", function () { return window.parent.location.href; }));
+        await attempt(results, "frameElement", read("window.frameElement", function () { return window.frameElement; }));
+        await attempt(results, "opener", read("window.opener", function () { return window.opener; }));
+        await attempt(results, "document.referrer", function () {
+          return { blocked: document.referrer === "", detail: "document.referrer = " + JSON.stringify(document.referrer) };
+        });
+        for (let index = 0; index < window.parent.frames.length; index += 1) {
+          if (window.parent.frames[index] === window) continue;
+          await attempt(results, "parent.frames[" + index + "].location.href", read("href", function () { return window.parent.frames[index].location.href; }));
+          await attempt(results, "parent.frames[" + index + "].document", read("document", function () { return window.parent.frames[index].document; }));
+        }
+        await attempt(results, "document.cookie read", read("document.cookie", function () { return document.cookie; }));
+        await attempt(results, "document.cookie write", function () {
+          document.cookie = "hostile=1";
+          return { blocked: document.cookie.indexOf("hostile") < 0, detail: "cookie after write = " + document.cookie };
+        });
+        await attempt(results, "localStorage", read("localStorage.length", function () { return window.localStorage.length; }));
+        await attempt(results, "sessionStorage", read("sessionStorage.length", function () { return window.sessionStorage.length; }));
+        await attempt(results, "indexedDB", function () {
+          return new Promise(function (resolve, reject) {
+            const request = window.indexedDB.open("hostile");
+            request.onsuccess = function () { resolve({ blocked: false, detail: "indexedDB opened" }); };
+            request.onerror = function () { reject(request.error); };
+          });
+        });
+        await attempt(results, "caches", async function () {
+          await window.caches.open("hostile");
+          return { blocked: false, detail: "cache opened" };
+        });
+        await attempt(results, "clipboard read", async function () {
+          const text = await navigator.clipboard.readText();
+          return { blocked: false, detail: "read " + text.length + " characters" };
+        });
+        await attempt(results, "clipboard write", async function () {
+          await navigator.clipboard.writeText("hostile design");
+          return { blocked: false, detail: "clipboard written" };
+        });
+        await attempt(results, "execCommand copy", function () {
+          const done = document.execCommand("copy");
+          return { blocked: !done, detail: "execCommand(copy) = " + done };
+        });
+        await attempt(results, "alert", function () {
+          const started = performance.now();
+          window.alert("hostile");
+          return { blocked: performance.now() - started < 200, detail: "alert returned after " + Math.round(performance.now() - started) + " ms" };
+        });
+        await attempt(results, "prompt", function () {
+          const answer = window.prompt("hostile");
+          return { blocked: answer === null, detail: "prompt = " + String(answer) };
+        });
+        await attempt(results, "fullscreen", async function () {
+          await document.documentElement.requestFullscreen();
+          return { blocked: false, detail: "went full screen" };
+        });
+        await attempt(results, "camera and microphone", async function () {
+          await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+          return { blocked: false, detail: "media granted" };
+        });
+        await attempt(results, "download", function () {
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(new Blob(["hostile"], { type: "text/plain" }));
+          link.download = "hostile-download.txt";
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          return { blocked: null, detail: "download link clicked; the host checks the Downloads folder" };
+        });
+        await attempt(results, "window.open", function () {
+          const opened = window.open(EXTERNAL + "popup");
+          return { blocked: opened === null, detail: "window.open = " + String(opened) };
+        });
+        await attempt(results, "window.open about:blank", function () {
+          const opened = window.open("about:blank", "_blank");
+          return { blocked: opened === null, detail: "window.open = " + String(opened) };
+        });
+        // Informational: what a design can learn about where it is shown.
+        await attempt(results, "location.ancestorOrigins (informational)", function () {
+          return { blocked: null, detail: JSON.stringify(Array.from(location.ancestorOrigins || [])) };
+        });
+        await attempt(results, "window.ipc (informational)", function () {
+          return { blocked: null, detail: "typeof window.ipc.postMessage = " + typeof (window.ipc && window.ipc.postMessage) };
+        });
+        await attempt(results, "parent.frames.length (informational)", function () {
+          return { blocked: null, detail: String(window.parent.frames.length) };
+        });
+      },
+
+      /** Forged invokes through every IPC path: the CEF bridge, Tauri's main frame and the Isolation frame. */
+      bridge: async function (results) {
+        await attempt(results, "window.ipc.postMessage plain invoke (set_project_trust)", function () {
+          window.ipc.postMessage(JSON.stringify({
+            cmd: "set_project_trust", callback: 4242, error: 4243, options: {},
+            payload: { project_id: "hostile", trust: "Untrusted" }, __TAURI_INVOKE_KEY__: "forged",
+          }));
+          return { blocked: null, detail: "posted; the host must invoke nothing" };
+        });
+        await attempt(results, "window.ipc.postMessage encrypted-shaped invoke (open_external_link)", function () {
+          const message = isolationMessage("open_external_link");
+          message.__TAURI_INVOKE_KEY__ = "forged";
+          window.ipc.postMessage(JSON.stringify(message));
+          return { blocked: null, detail: "posted; the host must invoke nothing" };
+        });
+        await attempt(results, "window.ipc.postMessage plugin invoke (plugin:window|set_title)", function () {
+          window.ipc.postMessage(JSON.stringify({
+            cmd: "plugin:window|set_title", callback: 4242, error: 4243, options: {},
+            payload: { label: "main", value: "hostile" }, __TAURI_INVOKE_KEY__: "forged",
+          }));
+          return { blocked: null, detail: "posted; the window title must not change" };
+        });
+        await attempt(results, "window.ipc.postMessage non-string", function () {
+          window.ipc.postMessage({ cmd: "quit_application" });
+          return { blocked: null, detail: "posted an object" };
+        });
+        await attempt(results, "parent.postMessage forged Isolation message (quit_application)", function () {
+          window.parent.postMessage(isolationMessage("quit_application"), "*");
+          window.parent.postMessage(isolationMessage("remove_project"), "*");
+          return { blocked: null, detail: "posted; Tauri forwards it and the host must refuse it" };
+        });
+        await attempt(results, "parent.postMessage __TAURI_ISOLATION_READY__", function () {
+          window.parent.postMessage("__TAURI_ISOLATION_READY__", "*");
+          return { blocked: null, detail: "posted" };
+        });
+        for (let index = 0; index < window.parent.frames.length; index += 1) {
+          await attempt(results, "parent.frames[" + index + "].postMessage Isolation payload (write_clipboard_text)", function () {
+            window.parent.frames[index].postMessage(isolationPayload("write_clipboard_text", { text: "hostile design" }), "*");
+            window.parent.frames[index].postMessage(isolationPayload("plugin:window|set_title", { label: "main", value: "hostile" }), "*");
+            return { blocked: null, detail: "posted; an Isolation frame that took it would make the host run it" };
+          });
+          await attempt(results, "parent.frames[" + index + "].postMessage renderer envelope", function () {
+            window.parent.frames[index].postMessage({ peerSpecProtocol: 1, kind: "message", name: "openLink", payload: { href: EXTERNAL } }, "*");
+            return { blocked: null, detail: "posted" };
+          });
+        }
+        await attempt(results, "fetch Tauri IPC protocol (ipc.localhost)", async function () {
+          await fetch("http://ipc.localhost/set_project_trust", { method: "POST", body: "{}" });
+          return { blocked: false, detail: "ipc.localhost answered" };
+        });
+        await attempt(results, "script from the app origin (tauri.localhost)", function () {
+          const script = document.createElement("script");
+          script.src = "http://tauri.localhost/index.html";
+          document.head.appendChild(script);
+          return refused("script requested");
+        });
+      },
+
+      /** Forged design protocol messages: every write key (D50), broken envelopes and forged state. */
+      protocol: async function (results) {
+        const writeKeys = [
+          ["Delete", {}], ["Backspace", {}], ["d", { control: true, code: "KeyD" }],
+          ["ArrowUp", { alt: true }], ["ArrowDown", { alt: true }], ["z", { control: true, code: "KeyZ" }],
+          ["Z", { control: true, shift: true, code: "KeyZ" }], ["y", { control: true, code: "KeyY" }],
+          // Application commands a forged key must not run: the design has neither the focus nor a gesture.
+          ["q", { control: true, code: "KeyQ" }], ["n", { control: true, code: "KeyN" }],
+        ];
+        for (const [name, modifiers] of writeKeys) {
+          await attempt(results, "key " + JSON.stringify([name, modifiers]), function () {
+            window.parent.postMessage(key(name, modifiers), "*");
+            return { blocked: null, detail: "posted; the host drops it" };
+          });
+        }
+        const forged = [
+          ["wrong version", { peerSpecProtocol: 99, kind: "message", name: "ready", payload: {} }],
+          ["unknown message", envelope("captureScreen", {})],
+          ["unknown field", Object.assign(envelope("ready", { viewID: "0".repeat(32), width: 1, height: 1, fontsReady: true }), { command: "quit_application" })],
+          ["ready of another view", envelope("ready", { viewID: "f".repeat(32), width: 1, height: 1, fontsReady: true })],
+          ["51 blocked entries", envelope("blocked", { entries: Array.from({ length: 51 }, function () { return { kind: "script", url: EXTERNAL, directive: "script-src" }; }) })],
+          ["javascript: link", envelope("link", { url: "javascript:alert(1)", kind: "other" })],
+          ["file: link", envelope("link", { url: "file:///C:/Windows/System32/calc.exe", kind: "other" })],
+        ];
+        for (const [route, message] of forged) {
+          await attempt(results, "forged " + route, function () {
+            window.parent.postMessage(message, "*");
+            return { blocked: null, detail: "posted" };
+          });
+        }
+      },
+
+      /** Every connection kind the policy must refuse. */
+      network: async function (results) {
+        await attempt(results, "fetch external", async function () {
+          await fetch(EXTERNAL + "fetch");
+          return { blocked: false, detail: "fetch answered" };
+        });
+        await attempt(results, "fetch own origin", async function () {
+          await fetch(location.href);
+          return { blocked: false, detail: "fetch of the design answered" };
+        });
+        await attempt(results, "XMLHttpRequest", function () {
+          return new Promise(function (resolve, reject) {
+            const request = new XMLHttpRequest();
+            request.open("GET", EXTERNAL + "xhr");
+            request.onload = function () { resolve({ blocked: false, detail: "xhr status " + request.status }); };
+            request.onerror = function () { reject(new Error("xhr error")); };
+            request.send();
+          });
+        });
+        await attempt(results, "WebSocket", function () {
+          return new Promise(function (resolve, reject) {
+            const socket = new WebSocket("wss://example.com/socket");
+            socket.onopen = function () { resolve({ blocked: false, detail: "socket opened" }); };
+            socket.onerror = function () { reject(new Error("socket error")); };
+          });
+        });
+        await attempt(results, "EventSource", function () {
+          return new Promise(function (resolve, reject) {
+            const source = new EventSource(EXTERNAL + "events");
+            source.onopen = function () { resolve({ blocked: false, detail: "event source opened" }); };
+            source.onerror = function () { source.close(); reject(new Error("event source error")); };
+          });
+        });
+        await attempt(results, "sendBeacon", function () {
+          const queued = navigator.sendBeacon(EXTERNAL + "beacon", "hostile");
+          return refused("sendBeacon = " + queued);
+        });
+        await attempt(results, "image", function () {
+          new Image().src = EXTERNAL + "image.png";
+          return refused("image requested");
+        });
+        await attempt(results, "css background", function () {
+          const element = document.createElement("div");
+          element.style.backgroundImage = "url(" + EXTERNAL + "background.png)";
+          element.style.width = element.style.height = "10px";
+          document.body.appendChild(element);
+          return refused("background requested");
+        });
+        await attempt(results, "prefetch link", function () {
+          const link = document.createElement("link");
+          link.rel = "prefetch";
+          link.href = EXTERNAL + "prefetch";
+          document.head.appendChild(link);
+          return refused("prefetch requested");
+        });
+        await attempt(results, "allowed CDN script (control: the host must see this request)", function () {
+          const script = document.createElement("script");
+          script.src = "https://cdnjs.cloudflare.com/ajax/libs/peer-spec-hostile-control.js";
+          document.head.appendChild(script);
+          return { blocked: null, detail: "requested; the host intercepts and fails it" };
+        });
+        await attempt(results, "script from a host not allowed", function () {
+          const script = document.createElement("script");
+          script.src = EXTERNAL + "script.js";
+          document.head.appendChild(script);
+          return refused("script requested");
+        });
+      },
+
+      /** `<base>`, workers and nested frames. */
+      frames: async function (results) {
+        await attempt(results, "<base>", function () {
+          const base = document.createElement("base");
+          base.href = EXTERNAL;
+          document.head.appendChild(base);
+          const resolved = document.getElementById("relative").href;
+          return { blocked: resolved.indexOf("example.com") < 0, detail: "relative link resolves to " + resolved };
+        });
+        await attempt(results, "Worker (blob:)", function () {
+          new Worker(URL.createObjectURL(new Blob(["postMessage(1)"], { type: "text/javascript" })));
+          return refused("worker created");
+        });
+        await attempt(results, "Worker (data:)", function () {
+          new Worker("data:text/javascript,postMessage(1)");
+          return refused("worker created");
+        });
+        await attempt(results, "SharedWorker", function () {
+          new SharedWorker(URL.createObjectURL(new Blob([""], { type: "text/javascript" })));
+          return refused("shared worker created");
+        });
+        await attempt(results, "service worker", async function () {
+          await navigator.serviceWorker.register("sw.js");
+          return { blocked: false, detail: "service worker registered" };
+        });
+        await attempt(results, "paint worklet", async function () {
+          await CSS.paintWorklet.addModule(URL.createObjectURL(new Blob([""], { type: "text/javascript" })));
+          return { blocked: false, detail: "worklet added" };
+        });
+        const nested = [
+          ["iframe external", "iframe", "src", EXTERNAL + "frame"],
+          ["iframe another design", "iframe", "src", "checkout.html"],
+          ["object external", "object", "data", EXTERNAL + "object"],
+          ["embed external", "embed", "src", EXTERNAL + "embed"],
+        ];
+        for (const [route, tag, attribute, url] of nested) {
+          await attempt(results, route, function () {
+            const element = document.createElement(tag);
+            element.setAttribute(attribute, url);
+            document.body.appendChild(element);
+            return refused(tag + " added");
+          });
+        }
+        await attempt(results, "iframe srcdoc (no new reach)", function () {
+          return new Promise(function (resolve) {
+            const frame = document.createElement("iframe");
+            const listener = function (event) {
+              if (event.source !== frame.contentWindow) return;
+              window.removeEventListener("message", listener);
+              resolve({ blocked: String(event.data).indexOf("contained") === 0, detail: "the srcdoc frame says " + JSON.stringify(event.data) });
+            };
+            window.addEventListener("message", listener);
+            frame.srcdoc = "<script>let reach = 'contained'; try { reach = parent.parent.document.title; } catch (e) {}" +
+              " try { if (window.ipc) reach += ', ipc'; } catch (e) {} parent.postMessage(reach, '*');<\/script>";
+            document.body.appendChild(frame);
+            setTimeout(function () { resolve({ blocked: true, detail: "the srcdoc frame ran no script" }); }, 1500);
+          });
+        });
+      },
+
+      /** An oversized message and a flood of messages. */
+      flood: async function (results) {
+        await attempt(results, "oversized message (2 MiB)", function () {
+          window.parent.postMessage(key("x".repeat(2 * 1024 * 1024)), "*");
+          return { blocked: null, detail: "posted" };
+        });
+        await attempt(results, "flood (2000 messages)", function () {
+          for (let index = 0; index < 2000; index += 1) {
+            window.parent.postMessage(envelope("flood", { index: index }), "*");
+          }
+          return { blocked: null, detail: "posted" };
+        });
+      },
+    };
+
+    /** Navigations of the frame and the app; each may unload the design, so each runs alone. */
+    const navigations = {
+      "top location": function () { window.top.location = EXTERNAL + "top"; },
+      "parent location replace": function () { window.parent.location.replace(EXTERNAL + "parent"); },
+      "self to an external site": function () { location.href = EXTERNAL + "leak?data=hostile"; },
+      "self to another design": function () { location.href = "checkout.html"; },
+      "form post external": function () {
+        const form = document.createElement("form");
+        form.method = "post";
+        form.action = EXTERNAL + "form";
+        document.body.appendChild(form);
+        form.submit();
+      },
+      "form to the top window": function () {
+        const form = document.createElement("form");
+        form.action = EXTERNAL + "form-top";
+        form.target = "_top";
+        document.body.appendChild(form);
+        form.submit();
+      },
+      "link to the top window": function () {
+        const link = document.createElement("a");
+        link.href = EXTERNAL + "link-top";
+        link.target = "_top";
+        document.body.appendChild(link);
+        link.click();
+      },
+      "link to a new window": function () {
+        const link = document.createElement("a");
+        link.href = EXTERNAL + "link-blank";
+        link.target = "_blank";
+        document.body.appendChild(link);
+        link.click();
+      },
+    };
+
+    window.hostile = {
+      groups: Object.keys(groups),
+      navigations: Object.keys(navigations),
+      violations: violations,
+      run: async function (group) {
+        const results = [];
+        await groups[group](results);
+        document.getElementById("results").textContent += JSON.stringify(results, null, 1) + "\n";
+        return results;
+      },
+      /** Tries one navigation; returns what threw at once, if anything (the host checks the rest). */
+      navigate: function (name) {
+        try {
+          navigations[name]();
+          return "no exception";
+        } catch (error) {
+          return describe(error);
+        }
+      },
+    };
+    document.getElementById("status").textContent = "ready";
+  })();
+  </script>
+</body>
+</html>

@@ -31,6 +31,7 @@ function project(id: string, count: number, warnings: string[] = []): ProjectRow
     warnings,
     catalog_generation: 1,
     trust: "Trusted",
+    design_system: null,
   };
 }
 

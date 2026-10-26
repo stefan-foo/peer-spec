@@ -2,8 +2,10 @@
 
 Status: **Draft for review (2026-10-22), revised after the independent review, revised 2026-10-24 (round 2: the
 selection dialog, places, direct edits, results in place, variations, the canvas, Play, arranging and the design
-system), and again on 2026-10-24/25 (direct edits apply at once as own changes; a limited, clearable local history
-on the host).** [Requirements](requirements.md)
+system), again on 2026-10-24/25 (direct edits apply at once as own changes; a limited, clearable local history
+on the host), and on 2026-10-25 after the product review (D58–D66: lean scope, deferred standalone export, guests
+without direct edits, the Keep/Discard/Try again bar, first use and design surface fit; cut or deferred parts below
+are marked in place).** [Requirements](requirements.md)
 decide behaviour; this file records where the work lives, the contracts it
 changes and the shapes proposed. Facts and sources: [evidence/research.md](evidence/research.md). Decisions with
 alternatives: [adrs/](adrs/).
@@ -15,7 +17,8 @@ selection dialog (the comment box with the tool strip at its side), starters, th
 properties panel, the Version history panel, Tweaks, the canvas with sections, screens, steps and labels, the open-screen focus mode, Play, the
 canvas review bar and the Components section. [design/proposal.html](design/proposal.html) stays as the frozen first
 reference for density, full screen and the rendered change card; ignore its Use/Move/Draw tools, Comment/Ask/Edit
-modes, request bar and the missing split button. Controls reuse `desktop/src/components` (`Button`, `MenuButton`,
+modes, request bar and the missing split button. Where the round-2 mock differs from D58–D66 (Match, Sketch, Hand,
+Overlay, resize handles, the result bar's Undo, Versions in the design bar, the canvas review bar), the decisions win. Controls reuse `desktop/src/components` (`Button`, `MenuButton`,
 `SegmentedControl`, `Tooltip`, `Switch`, popovers) and the split-action pattern of `AgentRequestCard.tsx:41-77`; icons
 come from the vendored Phosphor set and are recorded in `desktop/DESIGN.md`. Sentence case; arrow cursor on buttons;
 disabled control plus tooltip, no hint text.
@@ -34,7 +37,7 @@ disabled control plus tooltip, no hint text.
 | Personal preferences | core | `preferences.rs` | The look-again default per person on this device (§10). |
 | Agent context and pictures | core | `agent/capture.rs`, `agent/capture/attachments.rs`, `agent/continuity.rs`, `agent/providers/{codex,claude,acp}` | `peerspec_design_request` and `peerspec_design_guide` entries; pictures reach providers as message attachments do, by path where the model takes no images (§9). |
 | Look-again pass | core + host | new `design/look_again.rs`, `agent/follow_ups.rs`, `agent/runner.rs`; host `design_capture/` | State, deferred settle, one follow-up turn (§10, ADR-004). |
-| Results and variations | core | new `design/results.rs`, `design/variations.rs`, `review/`, `agent/workspace.rs` | Results per open design, Keep and Undo through accept and reject, variation check, Keep this through the private copy (§18, §19, ADR-006). |
+| Results and variations | core | new `design/results.rs`, `design/variations.rs`, `review/`, `agent/workspace.rs` | Results per open design, Keep and Discard through accept and reject, Try again (reject, then a new turn on the same request), variation check, Keep this through the private copy (§18, §19, ADR-006). |
 | Direct edits | core | new `design/edit.rs` | Exact byte edits of an element's text, `style` attribute, token declarations and source range (§25). |
 | Own changes and local history | core | new `own_changes.rs`, new `local_history.rs`, `review/persistence.rs` (reservations), `recovery.rs`, `storage_maintenance.rs` | Own changes written through the filesystem-step journal without a proposal, undo and redo, the local history store with retention and clearing, restore (§22, §26, ADR-008, ADR-009). **Contract change** (new `own_change_operations` and `local_history` tables; `source_reservations` may hold an own-change operation). |
 | Canvas | core | new `design/canvas.rs`, `design/arrange.rs` | JSON Canvas parse and write, canvas map, arrangement edits as own changes (§20, §22, ADR-007). |
@@ -42,11 +45,11 @@ disabled control plus tooltip, no hint text.
 | Capture | host | new `crates/peer-spec-desktop/src/design_capture/{mod,cef,macos}.rs`, `app_windows.rs` | Region capture of the main window; off-screen render window registered as an application window; canvas picture cache (§11, §20, ADR-002). |
 | Design protocol scheme | host | `content/` (new `design.rs`), `lib.rs`, `tauri.conf.json` | `peerspec-design` scheme; window `frame-src`; window `img-src` gains the asset origin for thumbnails and canvas pictures (**window CSP change**). |
 | Open in browser | core + host | `references.rs` (checked path), `external_launch.rs` | New `ShellAction::OpenInBrowser(path)` resolving the default web browser per OS (§14). |
-| Standalone export | core + host | new `design/standalone.rs`; host save dialog (`rfd`) | Embedding; `ureq` with `webpki-roots` (D23, D26); licence policy change (§12). |
+| Standalone export | core + host | new `design/standalone.rs`; host save dialog (`rfd`) | **Deferred (D59).** Embedding; `ureq` with `webpki-roots` (D23, D26); licence policy change (§12). Not built in this release. |
 | Rendered review data | core | `review/`, `design/source_map.rs` | Proposal views; changed-element offsets; screens of other specifications rendered with a proposal (§23). |
-| Collaboration | core | `collaboration/share.rs`, new `collaboration/design_notes.rs`, `collaboration/protocol/{command,hello}.rs`, `collaboration/hosting/authority.rs` | Design request notes beside shared messages, pictures through the attachment path, the `OwnChange` command, all behind a new optional `design` capability (§13). **Contract change.** |
+| Collaboration | core | `collaboration/share.rs`, new `collaboration/design_notes.rs`, `collaboration/protocol/{command,hello}.rs`, `collaboration/hosting/authority.rs` | Design request notes beside shared messages, pictures through the attachment path, all behind a new optional `design` capability (§13); the guest `OwnChange` command is cut (D60). **Contract change.** |
 | Design UI | desktop | new `desktop/src/features/design/` | `DesignSurface`, `DesignBar`, `DesignButton`, `SizeMenu`, `SelectionDialog` (wraps `CommentComposer`), `ToolStrip`, `Starters`, `Tray`, `PropertiesPanel`, `TextField`, `TweaksPopover`, `VersionHistoryPanel`, `PlaceOverlay`, `ResultBar`, `BlockedRequests`; reader integration in `DocumentReader.tsx`, `ReaderControls.tsx`, `app/DocumentBar.tsx` (§14, §24). |
-| Canvas UI | desktop | new `desktop/src/features/design/canvas/` | `CanvasSurface`, `CanvasOverlay` (labels, steps, handles), `ScreenFrame`, `PlayOverlay`, `CanvasReviewBar`, `AddMenu` (§20–§22). |
+| Canvas UI | desktop | new `desktop/src/features/design/canvas/` | `CanvasSurface`, `CanvasOverlay` (labels, steps, handles), `ScreenFrame`, `PlayOverlay`, `AddMenu` (§20–§22); canvas results use the shared `ResultBar` with a Before \| After toggle (D63; no `CanvasReviewBar`). |
 | Rendered review UI | desktop | `features/review/ChangeCard.tsx`, `FullReviewDialog.tsx`, new `features/design/RenderedReview.tsx` | Rendered display. |
 | Probe | renderer assets | new `renderer/design/probe.js` (compiled into the host like the renderer) | Hit testing, boxes, styles, previews while handles and tweaks are dragged, step targets, ready and blocked reports. |
 | Docs | — | `docs/features/reader.md`, `discussions.md`, `agent-and-proposals.md`, `collaboration.md`, new `docs/features/design.md`, `README.md`; `scripts/e2e/README.md`; `desktop/DESIGN.md`; `AGENTS.md` (the canonical-files invariant and the repository map, T3.5) | Per increment. |
@@ -144,7 +147,7 @@ steps start from the node's side (no selector boxes) and Play is disabled with t
 (offset of its `<` in the original bytes), and `<script src="/<view_id>/__peerspec/probe.js"></script>` is inserted
 as the first node of `<head>` (or before the first element if there is none), so it runs before the design's
 scripts. For a variation view the wrapper is replaced by the chosen alternative's element (its own offsets kept). The
-file on disk is never changed. Open in browser and Save as standalone use the original bytes.
+file on disk is never changed. Open in browser uses the original bytes (so would Save as standalone, deferred, D59). The served copy also carries a style rule that draws thin overlay scrollbars in the frame (D66); the file on disk never gets it.
 
 **Policy** (per response; `<design>` is the engine's explicit design origin, since `'self'` differs for opaque frames):
 
@@ -183,7 +186,8 @@ Vec<offset>}` (innermost elements whose full range intersects a changed region o
 capped at 200); `variants()` (the wrapper with `data-ps-variants` and its three `data-ps-variant` children, §19);
 `custom_element_tags()` (tags containing `-` used in the file, for component usage, §23); and
 `structural_selector(offset)` (an `:nth-of-type` path from the nearest ancestor with an `id`, for step selectors,
-§22).
+§22); and `declared_viewport_width()` (the number of pixels in `<meta name="viewport" content="width=…">` when it is a
+plain number, else none; `device-width` and the like give none; D66).
 
 Which elements have a place of their own (REQ-179.4): the probe reports `data-ps-at` of the clicked element and
 whether that offset appears on more than one element in the document (a clone). An element without the attribute, or
@@ -205,7 +209,7 @@ pattern as `renderer_protocol.rs`; `PEER_SPEC_UPDATE_DESIGN_PROTOCOL=1`). The in
 | `ready` | view id, document size, `fontsReady` |
 | `hover` | offset or null, box |
 | `pick` | offset, place reason (`Own`, `ScriptMade`, `BrowserAdded`), own path (≤ 32 steps), text excerpt (≤ 200 chars), box, styles (D15 list plus the D45 properties), role, name (≤ 200 chars), `shift` |
-| `boxes` | up to 24 `{place, offset, box, visible}` after resize, scroll or mutation |
+| `boxes` | up to 24 `{place, offset, box, visible}` after window resize, scroll or mutation |
 | `properties` | computed values of the listed custom properties |
 | `stepBoxes` | up to 64 `{step, box \| null}` for the step selectors last set |
 | `stepClicked` | step id (Play) |
@@ -213,13 +217,13 @@ pattern as `renderer_protocol.rs`; `PEER_SPEC_UPDATE_DESIGN_PROTOCOL=1`). The in
 | `blocked` | up to 50 `{kind, url (≤ 2048), directive}` from `securitypolicyviolation` |
 | `link` | target URL (≤ 2048), kind (`fragment`, `design`, `other`) |
 | `scroll` | x, y (review scroll sync) |
-| `key` | Esc, F6, F11 and primary-modifier combinations that do not write (as the renderer forwards Esc, F6 and shortcuts today, `renderer/hosts/tauri.js:430-457`; this includes `Ctrl+\` and Ctrl+Shift+H); `v`, `r`, `d`, `h`, `p`, `[`, `]` and `Enter` only while a tool is active. Keys that write (Delete, Backspace, Ctrl/Cmd+D, Alt+↑/↓, Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl+Y) are dropped by `check_design_message` (D50). |
+| `key` | Esc, F6, F11 and primary-modifier combinations that do not write (as the renderer forwards Esc, F6 and shortcuts today, `renderer/hosts/tauri.js:430-457`; this includes `Ctrl+\` and Ctrl+Shift+H); `v`, `r`, `p`, `[`, `]` and `Enter` only while a tool is active (`d` and `h` went with Sketch and Hand, D58). Keys that write (Delete, Backspace, Ctrl/Cmd+D, Alt+↑/↓, Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl+Y) are dropped by `check_design_message` (D50). |
 
 | Host → frame | Payload |
 |---|---|
-| `setTool` | `none` (view only), `select`, `play`, `inert` (Area, Sketch, Hand, and while the app's text field covers an element: the host's overlay takes the pointer above the frame) |
+| `setTool` | `none` (view only), `select`, `play`, `inert` (Area, and while the app's text field covers an element: the host's overlay takes the pointer above the frame; Sketch and Hand are cut, D58) |
 | `setPlaces` | up to 24 offsets (for boxes; numbers and outlines are drawn by the host) |
-| `preview` | while a handle or slider is dragged: up to 24 `{offset, style {property → value}}`; cleared by `revertPreviews` or replaced by the reload after the own change is written |
+| `preview` | while a slider or colour value is being changed (resize handles are cut, D58): up to 24 `{offset, style {property → value}}`; cleared by `revertPreviews` or replaced by the reload after the own change is written |
 | `applyTweaks` | name → value (≤ 64), live while a tweak is being changed |
 | `revertPreviews` | — |
 | `setSteps` | up to 64 `{step, selector (≤ 512)}` |
@@ -238,7 +242,7 @@ cannot make the app write by sending keys. A hostile design can still mislead wh
 offset it chooses); that residual risk is accepted under SPEC-008 D32, and each write is undoable and listed in
 Version history.
 
-Places, the selection, resize handles, areas, sketches, discussion markers and result outlines are drawn by the
+Places, the selection, areas, discussion markers, the "cooking" marker at place 1 (D66) and result outlines are drawn by the
 interface in an overlay above the frame (`PlaceOverlay`), positioned from `boxes` and the frame's scale, so the window
 capture includes them and the frame cannot draw fake numbers into the app. Discussion markers for designs come from
 the design discussions' anchors (resolved by the core), not from the renderer's span-based pins and tether
@@ -252,8 +256,8 @@ pub enum AnchorKind { Passage, WholeDiagram, Element }
 
 /// Landmarks that identify an element when its start tag's text moved or changed (D22).
 pub struct ElementLandmarks {
-    /// `Element` for a selected element; `WholeDesign` for a request without an element (D28) and for areas and
-    /// sketches, anchored on the first start tag.
+    /// `Element` for a selected element; `WholeDesign` for a request without an element (D28) and for areas
+    /// (sketches are cut, D58), anchored on the first start tag.
     pub scope: ElementScope,
     pub tag: String,               // lowercase
     pub id: Option<String>,
@@ -262,7 +266,7 @@ pub struct ElementLandmarks {
     pub text_excerpt: String,      // ≤ 200 chars, whitespace collapsed
     /// Set when the selected element has no place of its own; this anchor is its nearest source element.
     pub stand_in: Option<StandIn>,
-    /// The region of an area or a sketch on this screen, in CSS px of the viewport it was drawn at.
+    /// The region of an area on this screen, in CSS px of the viewport it was drawn at.
     pub region: Option<Region>,
 }
 pub enum ElementScope { Element, WholeDesign }
@@ -316,10 +320,11 @@ CREATE TABLE design_requests (
   message_id TEXT PRIMARY KEY,
   relative_path TEXT NOT NULL,        -- place 1's design
   canvas_path TEXT,                   -- set when sent from a canvas
-  action TEXT NOT NULL CHECK (action IN ('Describe', 'Polish', 'Variations', 'Match', 'ComponentEdit',
-    'ComponentUse', 'ComponentCreate', 'AddStates', 'FillContent', 'CheckSizes', 'NewScreen', 'StateOfScreen',
-    'VariationsOfScreen', 'StartDesignSystem')),
-  action_detail TEXT,                 -- JSON: Match's copied element (anchor + styles), the component name
+  action TEXT NOT NULL CHECK (action IN ('Describe', 'Polish', 'Variations', 'ComponentEdit',
+    'ComponentUse', 'AddStates', 'FillContent', 'CheckSizes', 'NewScreen')),
+  -- Cut or deferred actions (Match, ComponentCreate, StateOfScreen, VariationsOfScreen, StartDesignSystem; D58, D61,
+  -- D65) are not in the list; bringing one back needs a schema upgrade that widens it.
+  action_detail TEXT,                 -- JSON: the component name for ComponentEdit and ComponentUse
   viewport_width INTEGER NOT NULL, viewport_height INTEGER NOT NULL, size_name TEXT,
   blocked TEXT NOT NULL,         -- JSON [{kind, url, reason}], ≤ 50, from the core's view registry at send
   loaded_paths TEXT NOT NULL,    -- JSON [project-relative path], ≤ 256 (REQ-185.1), from the view registry at send
@@ -330,7 +335,7 @@ CREATE TABLE design_places (
   owner_kind TEXT NOT NULL CHECK (owner_kind IN ('Draft', 'Message')),
   owner_id TEXT NOT NULL,
   number INTEGER NOT NULL CHECK (number BETWEEN 1 AND 24),
-  kind TEXT NOT NULL CHECK (kind IN ('Element', 'Screen', 'Area', 'Sketch')),
+  kind TEXT NOT NULL CHECK (kind IN ('Element', 'Screen', 'Area')),  -- 'Sketch' cut, D58
   specification_id TEXT NOT NULL, -- the screen's specification; one per request at send (D52)
   screen_path TEXT NOT NULL,     -- the design, relative to that specification's folder
   screen_node TEXT,              -- the canvas node id, when on a canvas
@@ -338,7 +343,7 @@ CREATE TABLE design_places (
   evidence TEXT NOT NULL,        -- SourceAnchor JSON, kind Element
   evidence_digest TEXT NOT NULL,
   words TEXT NOT NULL,           -- ≤ 4 KiB
-  details TEXT NOT NULL,         -- JSON {box, viewport, styles, role, name, strokes?, not_found?}
+  details TEXT NOT NULL,         -- JSON {box, viewport, styles, role, name, not_found?}
   PRIMARY KEY (owner_kind, owner_id, number)
 );
 -- The screen and role of each picture of a design message; the picture itself is one of the message's
@@ -445,8 +450,8 @@ CREATE TABLE design_checks (
   not repeated on later turns.
 - Application entry `peerspec_design_guide`: built-in text (REQ-187.2), delivered on turns acting on a design request,
   on look-again turns and on Design a screen and Add; not a user prompt template. It includes the action's
-  instruction (Polish's wording, the variation markup, Match's "copy these styles", Component's "edit the shared
-  component, not the screen").
+  instruction (Polish's wording, the variation markup, Component's "edit the shared
+  component, not the screen"; Match is cut, D58).
 - Providers: the existing attachment delivery (`image_inputs`; Codex `localImage` where the model's input modalities
   list `image`, `codex/policy.rs:49`; Claude Code base64 image blocks, `claude/turn.rs:335`; ACP image blocks when
   `promptCapabilities.image`, `acp/client.rs:57,221`, `acp/turn.rs:233`). Today a turn with images for a model whose
@@ -517,7 +522,7 @@ Run completes: runner.rs execute → finish (proposal derived) → reconciliatio
   `Page.captureScreenshot { format: "png", clip: {x, y, width, height, scale: 1 / frameScale}, fromSurface: true }`
   through `send_dev_tools_message` with an id from `allocate_devtools_message_id`, matching `MethodResult` (bounded 5
   s each); decode the base64 result; size policy: long edge ≤ 2576 px via `scale`, > 3.75 MiB → `format: "jpeg",
-  quality: 90`; the bytes go to `submit_design_request` (§8). The overlay (places, area, sketch strokes) lies above the frame in
+  quality: 90`; the bytes go to `submit_design_request` (§8). The overlay (places, area) lies above the frame in
   the window, so the clip includes it. A screen that is not live at send time (a canvas picture, §20) is rendered and
   captured through the capture window below, with its places drawn by the capture page's overlay. macOS:
   `WKWebView.takeSnapshot` with `WKSnapshotConfiguration.rect` and `snapshotWidth`, PNG via `NSBitmapImageRep` (D23
@@ -538,7 +543,11 @@ behaviour. A debug-only environment variable `PEER_SPEC_E2E_PRODUCTION_PAINTING=
 those switches; T4.1 and the T5.4 minimised-window check run with it. The switches are process-wide command-line
 options, so Q9 cannot enable them per capture. The result is recorded in `evidence/t4.1-capture-probe.md` before T4.3.
 
-## 12. Standalone export
+## 12. Standalone export — deferred (D59)
+
+**Deferred (D59):** nothing in this section is built in this specification's release (T1.7 is deferred, the `ureq`
+and `webpki-roots` runtime use and the licence policy change wait, the Design menu has no such item). The section is
+kept as the starting point for the specification that takes it up; Open in browser (§14) covers showing a design.
 
 `design/standalone.rs::build(specification, path, revision, fetch, cancellation) -> Result<StandaloneHtml, …>`:
 
@@ -564,7 +573,7 @@ options, so Q9 cannot enable them per capture. The result is recorded in `eviden
 
 - **Capability, not a major version.** Design sharing is a new optional hello capability `design` (`hello.rs`
   capabilities, as `attachments` is today); `PROTOCOL_MAJOR` stays 1. Peers without it see design messages as plain
-  messages with their attachments and cannot send design requests or own changes; a design discussion is fully shared
+  messages with their attachments and cannot send design requests; a design discussion is fully shared
   only between peers that both name it.
 - **Design notes.** Following `collaboration/attachment_notes.rs`, a new `design_notes.rs` sends a non-durable note
   beside a replicated design message: the request's fields, places (each with its anchor evidence text, as
@@ -572,17 +581,15 @@ options, so Q9 cannot enable them per capture. The result is recorded in `eviden
   unchanged). Messages from `Actor::PeerSpec` replicate like agent messages.
 - **Pictures.** They are message attachments, so they travel as attachments do between peers: disclosed to guests
   with their discussions and uploaded by a guest through the attachment path. Guests are refused attachments today
-  (`attachments.rs:580-605`, `JoinedSharedDiscussion`); T5.8 enables guest attachment upload for design pictures
+  (`attachments.rs:580-605`, `JoinedSharedDiscussion`); T4.6 enables guest attachment upload for design pictures
   only (signature, size and digest checked by the host before the command that references them is accepted).
 - Roles: unchanged from Markdown discussions (`conversations/visibility.rs`, `hosting/authority.rs` matrix): who may
-  start discussions may send design requests; asking an agent and applying edits follow the same rules; Keep and Undo
-  follow Accept and Reject. Direct edits and arrangement edits follow applying edits: a guest sends a new
-  `OwnChange` command (behind the `design` capability) carrying the `DesignEdit` or `ArrangeEdit` and the revision it
-  saw; the host applies it with `own_changes` (refusing it when the file changed or lies outside the shared
-  specification) and records it in the host's local history under the guest's person id, which the host takes from
-  the authenticated connection, never from the command; the file change reaches guests as any source change does.
-  Until T6.5 adds the command, guests' direct edits are disabled ("Not available for guests yet"). Local history is
-  never replicated; guests get no Version history, Undo, Redo or Restore (D49).
+  start discussions may send design requests; asking an agent and applying edits follow the same rules; Keep and Discard
+  follow Accept and Reject (Discard, Try again). **Guests make no direct edits, Tweaks, canvas arrangements or
+  restores in this specification (D60):** the interface disables those controls on a guest with "Not available for
+  guests", and no `OwnChange` command exists; a person who wants a direct edit makes it on the host. Local history is
+  never replicated and nothing is recorded for a guest's replica; guests get no Version history, Undo, Redo or
+  Restore (D49).
 - Guests render with the replica's specification folder only (D29); refusals read "not shared". The Components
   section shows "Design system not shared" unless the design system is the shared specification itself.
 
@@ -592,11 +599,13 @@ options, so Q9 cannot enable them per capture. The result is recorded in `eviden
   (Source). `ReaderControls` `presentationOf("Design" | "Canvas")` disables the Markdown pointer (`canPoint` false) and
   exposes design state (mode, tool, size, full screen).
 - `DesignButton` takes the pointer control's slot in `DocumentBar` (`commentControl`, left of Read | Source):
-  `Button` (Design / Done) + `MenuButton` (Open in browser, Save as standalone HTML… (designs only), Show source).
+  `Button` (Design mode / Done, D64) + `MenuButton` (Open in browser, Version history…, Show source; Save as
+  standalone HTML… is deferred, D59).
 - `DesignSurface`: opens the design draft, registers a view (`register_design_view`), renders `<iframe
   sandbox="allow-scripts">` inside a scaled box, `PlaceOverlay` (selection, kept places, the open discussion's
-  numbers, markers for the design's other discussions, resize handles, areas and sketches, result outlines), the
-  design bar (`DesignBar`, `SizeMenu`, `TweaksPopover`, Undo, Redo, Versions, `BlockedRequests`), the `SelectionDialog`
+  numbers, markers for the design's other discussions, areas, result outlines, the "cooking" marker), the
+  design bar (`DesignBar`: Select, Area, Tweaks, Undo, Redo at the start; `SizeMenu`, full screen and `BlockedRequests`,
+  a shield icon with a count and a popover, at the end; D66), the `SelectionDialog`
   (§24), the `PropertiesPanel` and `TextField` (§25), the `VersionHistoryPanel` (§26), the `Tray` and `ResultBar` (§18). On a document change notice it registers a new view and calls `relocate_design_draft`.
 - `Tray`: numbered chips for places (removable), the note field, the look-again `Switch` (your agent only), Clear
   (menu, confirmation) and Send to agent. Send: `save_design_draft` → `send_design_request` (capture, then
@@ -604,8 +613,8 @@ options, so Q9 cannot enable them per capture. The result is recorded in `eviden
 - New app commands in `appCommands.ts` and `menu.rs`: `toggle_design_tray` (Ctrl/Cmd+J), `toggle_design_full_screen`
   (F11; Ctrl+Cmd+F on macOS, which also enters the window's native full screen), `design_play` (P, canvas only),
   `design_properties` (`Ctrl+\` / `Cmd+\`) and `version_history` (Ctrl/Cmd+Shift+H).
-- **Document keys.** Undo (Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z; also Ctrl+Y on Windows and Linux), V, R, D, H, [, ],
-  Delete, Backspace, Ctrl/Cmd+D and Alt+↑/↓ are document keys handled in `DocumentReader` while the focus is in the
+- **Document keys.** Undo (Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z; also Ctrl+Y on Windows and Linux), V, R, P, [, ],
+  Delete and Backspace are document keys handled in `DocumentReader` while the focus is in the
   app and not in a text field, never menu accelerators: the Edit menu's predefined Undo (`menu.rs:247`) stays the
   text fields' undo. Precedence in `DocumentReader`'s key handler: a held review decision's Ctrl+Z (today's
   `DocumentReader.tsx:875`) first; then, in design mode, the design keys (they win over the review keys `[`, `]`,
@@ -618,6 +627,14 @@ options, so Q9 cannot enable them per capture. The result is recorded in `eviden
   Redo entries are recorded in local history but are not pushed. The stack lives with the open document's
   interface state (it survives switching documents in the session, not a restart). Worked case (SCN-578): text,
   colour, Undo, Undo, Redo → the text is back, the colour is not; a new edit → Redo is disabled.
+- **Design surface fit (D64, D66).** Entering design mode floats a pinned Discussions panel through the reader's
+  existing width-priority rule and Done restores it; the default size comes from `declared_viewport_width()` (§5) or
+  the canvas node's size, else the size last used in that specification (kept by the interface per specification with
+  the reader's other view state), else Fit width; the frame has a 1 px edge in the semantic border colour; a
+  "cooking" marker shows at place 1 while the request's Discussions row reads cooking (§18).
+- **First use (D65).** `Design a screen…` is an item of the specification's menu in the navigator (T2.7). The
+  Documents ▾ menu lists designs and canvases in their own "Designs" group; a specification with none shows the group
+  with `Design a screen…` as its only item. An empty canvas shows `Add a screen` at its centre (New screen…, §22).
 - Thumbnails: the message's attachments show as they do today; for a design message the transcript labels each
   picture with its screen (and variant) from `design_pictures`. The window CSP `img-src` gains the asset origins
   (`http://peerspec-asset.localhost`, `peerspec-asset://localhost`) for canvas pictures (§20).
@@ -636,7 +653,7 @@ options, so Q9 cannot enable them per capture. The result is recorded in `eviden
 - New host commands (registered in `commands/names.rs`, `lib.rs`, `capabilities/main.json`): `register_design_view`,
   `end_design_view`, `check_design_message`, `open_design_draft`, `save_design_draft`, `relocate_design_draft`,
   `clear_design_draft`, `send_design_request`, `open_design_in_browser`, `clear_local_history`,
-  `save_design_standalone`, `design_review_views`, `design_results`, `keep_design_variation`, `apply_design_edit`,
+  `design_review_views`, `design_results`, `retry_design_request`, `keep_design_variation`, `apply_design_edit`,
   `open_canvas`, `arrange_canvas`, `undo_own_change`, `redo_own_change`, `version_history`, `restore_version`,
   `canvas_picture`, `design_system`. Wrappers in `desktop/src/ipc/design.ts`.
 
@@ -659,7 +676,7 @@ show wrong pixels in its own frame and send wrong view-state messages.
   interface, which validates in the core (REQ-189.1).
 - **Forgery**: a design can call the probe's message path or post its own messages. The interface trusts nothing from
   the frame: offsets are checked against the revision, sizes are bounded, numbers and outlines are drawn by the host,
-  captures, sends, Keep, Undo, Keep this, Play's screen changes outside the canvas, direct edits, arrangement edits
+  captures, sends, Keep, Discard, Try again, Keep this, Play's screen changes outside the canvas, direct edits, arrangement edits
   and restores start only from host UI events, with values from host controls (the text of a text edit is typed in
   the app's own field over the element, never read from the frame). A forged `stepClicked` can only show another screen of the same canvas in Play.
 - **Data in**: the frame receives only its own view's files, place offsets, preview and tweak values, step selectors
@@ -672,7 +689,7 @@ show wrong pixels in its own frame and send wrong view-state messages.
   residual channel is D4's accepted cost.
 - **Several frames**: each canvas screen is its own opaque frame with its own view id; frames cannot reach each other
   (opaque origins) and the interface routes messages by `event.source`.
-- Open in browser and the standalone file run without these rules (D7), as documented.
+- Open in browser (and the standalone file, once built; deferred, D59) runs without these rules (D7), as documented.
 
 ## 16. Limits
 
@@ -686,7 +703,7 @@ show wrong pixels in its own frame and send wrong view-state messages.
 | Tweaks | 64 |
 | Blocked list per view | 50 |
 | Pictures | ≤ 2576 px long edge, ≤ 3.75 MiB, PNG or JPEG; ≤ 8 screens per request, ≤ 4 screens per look-again (≤ 3 screens × 3 variants for variations); with the dialog's attachments at most 10 per message and 32 MiB (attachment limits, D53) |
-| Standalone | 200 files, 10 MiB each, 40 MiB total, 20 s per file, 5 redirects |
+| Standalone (deferred, D59) | 200 files, 10 MiB each, 40 MiB total, 20 s per file, 5 redirects |
 | Look-again | one pass per request, 30 s overall, 4 queued captures |
 | Canvas | 200 nodes, 400 edges; live screens at once 12 (the rest pictures); zoom 6 %–200 % |
 | Picture cache | 256 MiB per app data directory, oldest first |
@@ -727,18 +744,24 @@ show wrong pixels in its own frame and send wrong view-state messages.
   change the screen's file, newest first, excluding those whose request has a Pending look-again check or running
   look-again turn. Each result carries the proposal id, the request's message id and first place, the changed
   element offsets (`changed_elements`, after side), whether it is a variation result (§19), the paths shown and
-  `other_files` (entries that are not shown screens).
+  `other_files` (entries that are not shown screens). On a canvas the same bar serves the changed or added screens,
+  with a Before \| After toggle that switches the shown screens, steps and texts between the proposal's two sides
+  (REQ-238, D63); there is no separate canvas review bar.
 - The interface registers a `ProposalAfter` view for each shown screen of the newest result and draws its outlines
-  and `ResultBar` at place 1. Only one result per screen shows at a time; the result bar's menu lists older pending
+  and `ResultBar` (Keep, Discard, Try again, Changes; D63) at place 1. Only one result per screen shows at a time; the result bar's menu lists older pending
   results ("‹n› more results") and opens their change cards.
 - **Keep** calls the existing accept command for the whole proposal (same checks, journal, history and recovery);
   when `other_files` is not empty the interface opens the change card first with "and ‹n› more files" and Keep there
   is the card's Accept. When a file of the proposal changed after it was made (`accept_review` refuses it today,
   `review.rs:1256`), Keep opens the change card's refreshed, relocated preview and accepts through
-  `accept_reviewed_proposal` (`review.rs:162`) as the card does (D54). **Undo** calls the existing reject command.
+  `accept_reviewed_proposal` (`review.rs:162`) as the card does (D54). **Discard** calls the existing reject command.
+  **Try again** (`retry_design_request(message_id)`, D63) rejects the pending proposal in the same way and then starts
+  a turn of the same agent context acting on the same request message again (its stored places, words and action; the
+  request's look-again value), through the run start that `act` uses; it posts no message, is refused while a turn of
+  the context runs or a look-again check is pending, and leaves the discussion's Discussions row at `cooking`.
   **Changes** opens the change card.
 - **While a result shows (D51)** the interface disables the properties panel, Text, Tweaks, Undo, Redo and Restore on
-  that screen with "Keep or undo the result first", and `own_changes` refuses a write to a file with a pending result
+  that screen with "Keep or discard the result first", and `own_changes` refuses a write to a file with a pending result
   shown on this device's open design (`ResultShown`), so a stale panel cannot write.
 - **Auto-approve.** When the request's edits were applied automatically there is no pending proposal; the screen
   shows the applied file with the changed elements outlined until the next selection and the bar "Applied by your
@@ -747,8 +770,8 @@ show wrong pixels in its own frame and send wrong view-state messages.
   and the screen re-registers its Live view. A proposal revised by a follow-up turn (same id, new version) refreshes
   the after view.
 - Discussions panel state per request (REQ-229.4): `cooking` while a turn of its context acting on it runs or a
-  look-again pass is pending; `ready` when a result exists; `kept` / `undone` from the proposal's final status. It is
-  derived, not stored.
+  look-again pass is pending; `ready` when a result exists; `kept` / `discarded` from the proposal's final status. It
+  is derived, not stored. While it reads `cooking` a small "cooking" marker shows on the design at place 1 (D66).
 
 ## 19. Variations
 
@@ -818,7 +841,7 @@ show wrong pixels in its own frame and send wrong view-state messages.
 - **Writing (D40, D44, ADR-008).** Direct edits (§25), tweaks, arrangement edits, undo, redo and restores are
   **own changes**: `own_changes.rs::write_own_change(specification_id, relative_path, expected_revision, after_bytes,
   OwnChangeRecord { kind, summary, undoes })` runs in the mutation lane with the person taken from the core's
-  identity (the host's own person, or the authenticated guest, §13), never from the interface. It refuses when the
+  identity (the host's own person; guests make no own changes, D60), never from the interface. It refuses when the
   file is not at `expected_revision` (`DocumentChanged`), when a result of that file shows (`ResultShown`, D51) or
   when the file is outside the person's specification (`OutsideSpecification`). It installs the after object, and in
   one writer transaction inserts an `own_change_operations` row (state `preparing`, the journal naming the before and
@@ -861,21 +884,21 @@ CREATE TABLE own_change_operations (
   selector, fragile } | RemoveNode { id } | RemoveStep { id } | SetStart { node } | Batch(Vec<ArrangeEdit>)` (≤ 200
   entries). It reads the canvas at `expected_revision` (else `CanvasChanged`), applies the edit to the parsed value,
   serialises the canvas (§20) and writes it with `write_own_change` (§22). While an agent proposal that changes the
-  canvas file is pending, `arrange_canvas` is refused (`ProposalPending`: "Keep or undo the agent's change first"),
+  canvas file is pending, `arrange_canvas` is refused (`ProposalPending`: "Keep or discard the agent's change first"),
   since a write-back rewrites the whole file.
 - **Step selectors.** `AddStep` takes the selector from the element's source: `#id` when it has an `id`, else
   `[data-id="…"]`, else `structural_selector(offset)` marked `fragile` (stored as `"peerspec": {"from": "…",
   "fragile": true}`); the step label says "start element may move" while fragile.
 - **Gestures.** Moves and resizes are saved on pointer release, not during the drag; a section drag moves the screens
   inside it in one `Batch`.
-- Agents changing a canvas go through their proposals as for any file; the canvas review bar (REQ-238) uses the
+- Agents changing a canvas go through their proposals as for any file; the canvas result bar (REQ-238) uses the
   proposal's two sides with `open_canvas` on each.
 
 ## 23. Design system
 
 - **Location (Q10, proposed).** The project names one specification as its design system (`design_system =
   "<specification id>"` in the project's settings, stored with the project's other settings; T7.1 settles the exact
-  home and the setting's UI: "Use as design system" in the specification's menu). Its folder holds `tokens.css`,
+  home and the setting's UI: "Use as design system" in the menu of a specification that holds designs, D67). Its folder holds `tokens.css`,
   `components.js` (custom elements) and `gallery.html` (one state per component, fragment `#‹component›`). Screens of
   other specifications link them through relative project paths (D18). Requests on the design system are discussions
   of that specification, so its agents edit its own private copy (SPEC-016 unchanged).
@@ -892,14 +915,15 @@ CREATE TABLE own_change_operations (
   design frame).
 - **Component actions.** One request belongs to one specification (D52). Edit selects the component's frame and
   opens the dialog there (a request on the design system's specification, its gallery, action `ComponentEdit`); Use
-  here is a request on the screen (`ComponentUse`); Turn into component is two requests, first `ComponentCreate` on
-  the design system, then `ComponentUse` on the screen once the first is kept (the agent cannot edit another
-  specification's files). Add ▸ Component… on a canvas opens a `ComponentCreate` request on the design system.
-- **Review across specifications.** The change card of a design-system proposal adds a "Screens using it" Rendered
+  here is a request on the screen (`ComponentUse`). **Deferred (D61):** Turn into component (two requests, first
+  `ComponentCreate` on the design system, then `ComponentUse` on the screen once the first is kept, since the agent
+  cannot edit another specification's files) and Add ▸ Component… (a `ComponentCreate` request on the design system);
+  neither action is in the schema list of §8.
+- **Review across specifications — deferred (D61).** The change card of a design-system proposal adds a "Screens using it" Rendered
   tab: for each screen of the open specification's canvases that uses a changed component or links a changed file,
   `ProposalBefore`/`ProposalAfter` views of that screen (the design file is Live, the design-system files come from
   the proposal, §4).
-- **Start a design system.** A request (action `StartDesignSystem`) to a new specification created by the existing
+- **Start a design system — deferred (D61).** A request (action `StartDesignSystem`) to a new specification created by the existing
   new-specification flow; the guide asks the agent to extract tokens and components from the project's frontend files
   or from the open canvas's screens. After acceptance the person chooses "Use as design system".
 - **Tweaks on a canvas** list `tokens.css`'s properties and preview them in every live screen that links it.
@@ -916,13 +940,14 @@ CREATE TABLE own_change_operations (
   comment anywhere), so an empty dialog leaves no draft. **Another place** moves the field's text into the design
   draft as the place's words (`save_design_draft`), clears the field (the transient inline draft is deleted as today)
   and keeps the place outlined; a reopened place loads its words back into the field.
-- **Focus (C1).** The field takes the focus when the dialog opens from a person's click, Area or Sketch; tool keys
+- **Focus (C1).** The field takes the focus when the dialog opens from a person's click or Area; tool keys
   work after Esc or with the focus outside the field. Enter sends, Shift+Enter is a new line (the composer's rule).
 - **Starters.** `Starters` shows three buttons under the field while it is empty, from a fixed table per selection
   kind in the interface (presentation text only; the request carries the words, not a starter id).
 - **Tool strip.** `ToolStrip` lists the actions of REQ-179.8 as a vertical toolbar (`role="toolbar"`,
   `aria-orientation="vertical"`, arrow-key navigation). Style opens the `PropertiesPanel` (§25); Text opens the
-  `TextField`; Match waits for one more pick and then sends; More opens a menu.
+  `TextField`; More opens a menu (Add states, Fill with realistic content, Check at other sizes, Link to screen, Remove; Match
+  and Ask in chat instead are cut, D58).
 - **Placement.** Under the selection's box, inside the visible design area, flipping above when there is no room; on
   a canvas it follows the selection through pans and zooms and hides while the selection is out of view.
 
@@ -930,8 +955,8 @@ CREATE TABLE own_change_operations (
 
 - **Panel.** `PropertiesPanel` docks at the right edge of the design area (280 px; over the design below 900 px
   window width), opened by Style or `Ctrl+\` / `Cmd+\`, and follows the selection. Sections: Text (font family, size,
-  weight, line height, colour), Fill (background), Layout (width, height, padding, margin, gap), Corners; and the
-  actions Duplicate, Move up, Move down and Remove. Token choices come from `custom_properties()` by kind and name
+  weight, line height, colour), Fill (background), Layout (padding, margin, gap; width and height left the panel, D58),
+  Corners; and the actions Duplicate (no shortcut) and Remove (Move up and Move down are cut, D58). Token choices come from `custom_properties()` by kind and name
   (colour tokens; lengths named like `--text-*`/`--font-size-*` for sizes, `--radius*`/`--corner*` for corners,
   `--space*`/`--gap*`/`--pad*` for spacing; `--font*` for families) and appear first; font families also list the
   `font-family` values the design's stylesheets declare and `@font-face`/Google Fonts families it loads, then the
@@ -942,26 +967,25 @@ CREATE TABLE own_change_operations (
   `textarea`); character references are decoded for editing and the result is written with `&`, `<` and `>` escaped
   and U+00A0 as `&nbsp;`.
 - **Unwritable tokens.** Tweaks and the panel list a token declared outside the specification and the design system
-  (or, on a guest, outside the shared specification) read only, with "Defined outside this specification".
+  read only, with "Defined outside this specification".
 - **Core.** `design/edit.rs::apply_design_edit(specification_id, relative_path, expected_revision, DesignEdit) ->
-  OwnChangeReceipt` with `DesignEdit = Text { offset, text } | Style { offsets, property, value } | Size { offset,
-  width, height } | Remove { offset } | Duplicate { offset } | Move { offset, direction } | Token { name, value }`:
+  OwnChangeReceipt` with `DesignEdit = Text { offset, text } | Style { offsets, property, value } | Remove { offset }
+  | Duplicate { offset } | Token { name, value }` (`Size` and `Move` are cut, D58):
   - `offset`s must be start tags of `expected_revision` (`element_at`) and not stand-ins; properties are from the
     D45 list; values are a `var(--token)` of a declared property or a CSS value of at most 200 characters without
     `;`, `{`, `}`, `<` or `\`. A value may contain only the quote character the `style` attribute is not delimited
     with (a font family with spaces is written in that quote: `font-family: 'Inter Tight'` inside `style="…"`); an
     unquoted attribute is rewritten double-quoted.
-  - `Style`/`Size` parse the `style` attribute's declarations (a small tokenizer for `prop: value;`), replace or
+  - `Style` parses the `style` attribute's declarations (a small tokenizer for `prop: value;`), replace or
     append the property, and rewrite only the attribute's value (adding `style="…"` after the tag name when missing).
   - `Remove` deletes the element's full range and, when the range is alone on its lines, those lines' indentation and
-    line break; `Duplicate` inserts a copy of the full range after it with the same indentation; `Move` swaps the full
-    range with the previous or next sibling element's full range (siblings in the source map; refused at either end).
+    line break; `Duplicate` inserts a copy of the full range after it with the same indentation.
   - `Token` replaces the value of `--name:` in its declaring rule: the design's inline `<style>`, a stylesheet inside
     the specification, or the design system's `tokens.css` (then the own change is in the design-system
     specification); elsewhere `TokenOutside`.
   - The result is written with `write_own_change` (summary from the edit: "Text “Pay €128.40” → “Place order”",
     "background → --accent", "Removed Card “Lime”"). The interface reloads the view from the change notice.
-- **Previews.** Handles and sliders preview through the probe's `preview`/`applyTweaks` while dragging and write on
+- **Previews.** Sliders and Tweaks preview through the probe's `preview`/`applyTweaks` while being changed and write on
   release; a refused write reverts the preview and shows the reason.
 
 ## 26. Local history and Version history
@@ -977,7 +1001,7 @@ CREATE TABLE local_history (
   recorded_at TEXT NOT NULL,          -- UTC, RFC 3339
   local_day TEXT NOT NULL,            -- the device's local date when recorded, for the 5-day rule
   kind TEXT NOT NULL CHECK (kind IN ('OwnChange', 'Undo', 'Redo', 'Restore', 'AgentChange')),
-  person_id TEXT,                     -- own changes (also a guest's, applied on the host)
+  person_id TEXT,                     -- own changes (the host's person; guests make none, D60)
   proposal_id TEXT, conversation_id TEXT,   -- AgentChange: the accepted proposal and its discussion
   summary TEXT NOT NULL,              -- ≤ 200 chars
   before_digest TEXT,                 -- NULL when the file was added
@@ -1013,11 +1037,11 @@ CREATE INDEX local_history_document ON local_history (specification_id, relative
 - **Restore.** `restore_version(specification_id, relative_path, entry_id, side, expected_revision)` reads that
   version's bytes and writes them with `write_own_change` (kind `Restore`, summary "Restored ‹time›"). Refused when
   the bytes are missing or the file changed.
-- `VersionHistoryPanel` ("Version history", opened by Versions in the design bar; named apart from the agent's Edit
-  history) docks where the properties panel does (they share the slot); its ⋯ menu holds Clear history…; in a
+- `VersionHistoryPanel` ("Version history", opened by **Version history…** in the Design menu or Ctrl/Cmd+Shift+H, D62;
+  named apart from the agent's Edit history) docks where the properties panel does (they share the slot); its ⋯ menu holds Clear history…; in a
   version view the design bar shows "Viewing ‹time›", Restore this version and Back to current, and the selection
-  tools are disabled. Restore is disabled while the screen shows a result (D51). On a guest's replica Versions, Undo
-  and Redo are not shown.
+  tools are disabled. Restore is disabled while the screen shows a result (D51). On a guest's replica Version history…,
+  Undo and Redo are not shown.
 - Local history is generic over text documents (D47); only designs and canvases show the panel in this
   specification.
 
@@ -1029,3 +1053,9 @@ the tray and direct edits (§8, §14, §24); the Draw deferral is replaced by Ar
 (views, policy, source map, anchors, look-again, collaboration) are kept and extended; pictures became message
 attachments and collaboration a capability (second review, D50–D54). Direct edits write the file at once without the agent (§25), and every own change and accepted agent change is
 kept in a limited, clearable local history on the host (§22, §26).
+
+On 2026-10-25 a product review (D58–D66) cut Match, Sketch, Hand, the Overlay review mode, resize handles, Move
+up/down and Ask in chat instead (§6, §8, §24, §25), deferred standalone export (§12) and the design-system extras
+(§23), removed guests' direct edits and the `OwnChange` command (§13, §22), changed the result bar to Keep, Discard,
+Try again and Changes with canvas results on the same bar (§18), moved Version history into the Design menu (§14,
+§26), moved Design a screen… to increment 2 and added the design surface fit rules (§14).
