@@ -39,6 +39,8 @@ use tauri::{Manager as _, Runtime, UriSchemeContext, UriSchemeResponder, Url};
 use crate::app_windows::is_application_window;
 use crate::state::LaunchedWorkbench;
 use asset_url::{AssetRequest, AssetRoute, AttachmentRequest};
+#[cfg(target_os = "macos")]
+pub(crate) use plugin::is_plugin_viewer_navigation;
 pub(crate) use plugin::{PLUGIN_SCHEME, serve_plugin};
 
 /// Scheme of the renderer protocol.
