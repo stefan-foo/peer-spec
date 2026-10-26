@@ -88,7 +88,11 @@ describe("switcher sections", () => {
   });
 
   it("lists designs and canvases in their own group before other files, and has none for a specification without designs", () => {
-    const withDesigns = [...conventional, entry("designs/settings.html", "Design"), entry("app.canvas", "Canvas")];
+    const withDesigns = [
+      ...conventional,
+      entry("designs/settings.html", "Design"),
+      entry("app.canvas", "Canvas"),
+    ];
     expect(switcherSections(withDesigns).map((section) => section.heading)).toEqual([
       null,
       "adrs/",

@@ -10,7 +10,13 @@ import {
 } from "react";
 
 import { ValueStore, useStoreValue } from "../../app/valueStore";
-import type { DiscussionAnchor, DiscussionOwner, Draft, ScreenOnCanvas, SubmitReceipt } from "../../generated/bindings";
+import type {
+  DiscussionAnchor,
+  DiscussionOwner,
+  Draft,
+  ScreenOnCanvas,
+  SubmitReceipt,
+} from "../../generated/bindings";
 import { ownerKey, projectOwner, specificationOwner, startNewDiscussion } from "../../ipc/composer";
 import { canComment } from "../collaboration/collaborationModel";
 import { useSharing } from "../collaboration/useSharing";
@@ -314,7 +320,9 @@ function DiscussionsStateProvider({
 
   // The specification a Design a screen request waits to start in, until the window shows it (or
   // shows another one, which ends the wait), and the specification that was shown when it began.
-  const pendingScreen = useRef<{ target: string; from: string | null; canvas: ScreenOnCanvas | null } | null>(null);
+  const pendingScreen = useRef<{ target: string; from: string | null; canvas: ScreenOnCanvas | null } | null>(
+    null,
+  );
   const { add: addDraft, remove: removeDraft, posted, replyDraft } = drafts;
   const { reload: reloadAnchors } = anchors;
   const actions = useMemo<DiscussionActions>(() => {

@@ -1,6 +1,7 @@
 # SPEC-024 — Design canvas for HTML documents
 
-Status: **Draft for review (2026-10-22), revised 2026-10-24 (round 2). Authorized for implementation 2026-10-25.** Revised again 2026-10-25 after a
+Status: **Implemented 2026-10-26 (Windows; see [evidence/progress.md](evidence/progress.md) for deferred items and
+known gaps).** History: **Draft for review (2026-10-22), revised 2026-10-24 (round 2). Authorized for implementation 2026-10-25.** Revised again 2026-10-25 after a
 second independent review (D50–D54), and once more on 2026-10-25 after a product review that cut scope and settled
 first use (D58–D66; the owner delegated those choices). Decisions D1–D13
 come from the [proposal](proposal.md) (2026-10-18 and 2026-10-21); D14–D29 were recorded with the user on

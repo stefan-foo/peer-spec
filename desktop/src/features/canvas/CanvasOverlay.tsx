@@ -61,7 +61,12 @@ interface DrawnStep {
   missing: boolean;
 }
 
-function drawStep(step: CanvasStep, model: CanvasModel, transform: StageTransform, starts: StepStarts): DrawnStep | null {
+function drawStep(
+  step: CanvasStep,
+  model: CanvasModel,
+  transform: StageTransform,
+  starts: StepStarts,
+): DrawnStep | null {
   const from = model.boxes.get(step.from_node);
   const to = model.boxes.get(step.to_node);
   if (from === undefined && to === undefined) return null;
@@ -70,10 +75,21 @@ function drawStep(step: CanvasStep, model: CanvasModel, transform: StageTransfor
     const known = onScreen((from ?? to) as Box, transform);
     const side = (from === undefined ? step.to_side : step.from_side) ?? "right";
     const start = sidePoint(known, side);
-    const reach = { top: { x: 0, y: -1 }, right: { x: 1, y: 0 }, bottom: { x: 0, y: 1 }, left: { x: -1, y: 0 } }[side];
+    const reach = {
+      top: { x: 0, y: -1 },
+      right: { x: 1, y: 0 },
+      bottom: { x: 0, y: 1 },
+      left: { x: -1, y: 0 },
+    }[side];
     const end = { x: start.x + reach.x * missingStub, y: start.y + reach.y * missingStub };
     const opposite = { top: "bottom", right: "left", bottom: "top", left: "right" } as const;
-    return { step, curve: stepCurve(start, side, end, opposite[side]), outline: null, notFound: null, missing: true };
+    return {
+      step,
+      curve: stepCurve(start, side, end, opposite[side]),
+      outline: null,
+      notFound: null,
+      missing: true,
+    };
   }
   const fromShown = onScreen(from, transform);
   const toShown = onScreen(to, transform);
@@ -183,13 +199,16 @@ export function CanvasOverlay({
             )}
             <path className="canvas-step-path" d={curve.path} />
             <path className="canvas-step-arrow" d={curve.arrow} />
-            {arrange !== null && <path className="canvas-step-hit" d={curve.path} {...stepHandlers(step.id)} />}
+            {arrange !== null && (
+              <path className="canvas-step-hit" d={curve.path} {...stepHandlers(step.id)} />
+            )}
           </g>
         ))}
       </svg>
       {steps.map(({ step, curve, notFound, missing }) => {
         const label = missing ? "Missing screen" : step.label;
-        const labelled = label !== null && label.length > 0 && (missing || curve.length >= minimumLabelledStep);
+        const labelled =
+          label !== null && label.length > 0 && (missing || curve.length >= minimumLabelledStep);
         const mayMove = step.fragile && !missing && notFound === null && curve.length >= minimumLabelledStep;
         return (
           <span key={step.id}>
@@ -199,7 +218,9 @@ export function CanvasOverlay({
                 data-step-id={step.id}
                 data-missing={missing || undefined}
                 data-selected={arrange?.selectedStep === step.id || undefined}
-                style={{ transform: `translate(${String(curve.middle.x)}px, ${String(curve.middle.y)}px) translate(-50%, -50%)` }}
+                style={{
+                  transform: `translate(${String(curve.middle.x)}px, ${String(curve.middle.y)}px) translate(-50%, -50%)`,
+                }}
                 {...stepHandlers(step.id)}
               >
                 {label}
@@ -220,7 +241,9 @@ export function CanvasOverlay({
               <span
                 className="canvas-step-not-found"
                 data-step-id={step.id}
-                style={{ transform: `translate(${String(notFound.x)}px, ${String(notFound.y)}px) translate(-50%, 6px)` }}
+                style={{
+                  transform: `translate(${String(notFound.x)}px, ${String(notFound.y)}px) translate(-50%, 6px)`,
+                }}
               >
                 Start element not found
               </span>
@@ -230,14 +253,22 @@ export function CanvasOverlay({
       })}
       {model.sections.map((section) => {
         const shown = onScreen(section.box, transform);
-        if (section.label === null || section.label.length === 0 || !visible({ ...shown, y: shown.y - 24 }, room)) return null;
+        if (
+          section.label === null ||
+          section.label.length === 0 ||
+          !visible({ ...shown, y: shown.y - 24 }, room)
+        )
+          return null;
         return (
           <span
             key={section.id}
             className="canvas-section-title"
             data-node-id={section.id}
             data-color={section.color ?? undefined}
-            style={{ transform: `translate(${String(shown.x)}px, ${String(shown.y)}px) translateY(-100%)`, maxWidth: Math.max(shown.width, 120) }}
+            style={{
+              transform: `translate(${String(shown.x)}px, ${String(shown.y)}px) translateY(-100%)`,
+              maxWidth: Math.max(shown.width, 120),
+            }}
             {...nodeHandlers(section.id)}
           >
             {section.label}
@@ -254,7 +285,10 @@ export function CanvasOverlay({
             key={id}
             className="canvas-screen-label"
             data-node-id={id}
-            style={{ transform: `translate(${String(shown.x)}px, ${String(shown.y)}px) translateY(-100%)`, maxWidth: shown.width }}
+            style={{
+              transform: `translate(${String(shown.x)}px, ${String(shown.y)}px) translateY(-100%)`,
+              maxWidth: shown.width,
+            }}
             {...nodeHandlers(id)}
           >
             {label.start && <span className="canvas-start-badge">Start</span>}

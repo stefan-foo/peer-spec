@@ -139,7 +139,9 @@ export function CanvasBar({
 
   return (
     <div ref={bar} className="design-bar canvas-bar">
-      {tools !== null && <CanvasToolButtons activeTool={tools.activeTool} onToggleTool={tools.onToggleTool} />}
+      {tools !== null && (
+        <CanvasToolButtons activeTool={tools.activeTool} onToggleTool={tools.onToggleTool} />
+      )}
       <button
         ref={addButton}
         type="button"

@@ -6,7 +6,9 @@ import { ListRow } from "../../components/SelectableList";
 /** The file name of `path`, and the folder it is in ("" at the specification's top). */
 function parts(path: string): { name: string; folder: string } {
   const slash = path.lastIndexOf("/");
-  return slash < 0 ? { name: path, folder: "" } : { name: path.slice(slash + 1), folder: path.slice(0, slash + 1) };
+  return slash < 0
+    ? { name: path, folder: "" }
+    : { name: path.slice(slash + 1), folder: path.slice(0, slash + 1) };
 }
 
 /**
@@ -29,7 +31,12 @@ export function ExistingScreenDialog({
     if (chosen !== undefined) onAdd(chosen);
   };
   return (
-    <ModalDialog title="Add an existing screen" onCancel={onCancel} dismissOnOutsidePress className="canvas-existing-dialog">
+    <ModalDialog
+      title="Add an existing screen"
+      onCancel={onCancel}
+      dismissOnOutsidePress
+      className="canvas-existing-dialog"
+    >
       <form
         className="dialog-form"
         onSubmit={(event) => {
