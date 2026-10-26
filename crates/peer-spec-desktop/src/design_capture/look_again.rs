@@ -14,8 +14,9 @@
 //!   core's `check_design_message`, as a design frame's does; a project not marked trusted runs no
 //!   probe, and its frame's `load` counts instead.
 //! - **The window.** Created when a check needs it and closed once no check is left: shown
-//!   inactive (Chromium focuses its new browser view anyway, so the window whose page had the focus
-//!   gets it back), undecorated, without a taskbar entry and beyond every monitor, because Chromium stops
+//!   inactive (Chromium focuses its new browser view anyway: on Windows the window is made
+//!   unactivatable before it is shown, `no_activate`; on Linux the window whose page had the focus gets it back),
+//!   undecorated, without a taskbar entry and beyond every monitor, because Chromium stops
 //!   painting a hidden or minimised window but keeps painting one that is merely off-screen
 //!   (evidence `t4.1-capture-probe.md`). The window has no capability, so its pages can call no
 //!   command.
@@ -250,13 +251,13 @@ fn reason_of(error: &WorkbenchError) -> String {
 }
 
 /// How long reading one window's focus may take.
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 const FOCUS_READ_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Whether the page of `window` has the focus. The runtime's window focus cannot tell under CEF
 /// (the browser view, not the window, holds the input focus), so the page answers itself; a page
 /// that cannot be asked counts as not focused.
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 fn page_focused(capture: &DesignCapture, window: &tauri::WebviewWindow) -> bool {
     let answer = super::cef::Engine::observe(window.as_ref(), &capture.replies, &capture.observed)
         .and_then(|engine| {
@@ -279,7 +280,7 @@ fn page_focused(capture: &DesignCapture, window: &tauri::WebviewWindow) -> bool 
 }
 
 /// The application window whose page has the focus now, if one has.
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 fn focused_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     let capture = app.state::<DesignCapture>();
     app.webview_windows()
@@ -292,7 +293,7 @@ fn focused_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
 /// activating the window alone leaves the input focus where Chromium put it. A window minimised
 /// meanwhile stays minimised (focusing it would restore it); one whose state cannot be read is
 /// left alone.
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 fn give_focus_back(app: &AppHandle, focused: &tauri::WebviewWindow) {
     if !matches!(focused.is_minimized(), Ok(false))
         || page_focused(&app.state::<DesignCapture>(), focused)
@@ -325,6 +326,7 @@ impl CaptureWindow {
         let unavailable = |detail: &dyn std::fmt::Display| {
             format!("the window that renders it could not be opened ({detail})")
         };
+        #[cfg(target_os = "linux")]
         let focused = focused_window(app);
         let window =
             crate::app_windows::open_design_capture(app).map_err(|error| unavailable(&error))?;
@@ -341,8 +343,10 @@ impl CaptureWindow {
             };
             page.wait_for_page().map(|()| page)
         });
-        // Chromium focuses a new browser view, which activates its window although the window was
-        // shown inactive; the window the person was in gets the focus back once the page exists.
+        // Linux: Chromium focuses a new browser view, which activates its window although the
+        // window was shown inactive; the window the person was in gets the focus back once the
+        // page exists.
+        #[cfg(target_os = "linux")]
         if let Some(focused) = focused {
             give_focus_back(app, &focused);
         }

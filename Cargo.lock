@@ -3843,6 +3843,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-runtime-cef",
  "tauri-runtime-wry",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

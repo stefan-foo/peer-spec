@@ -19,6 +19,8 @@
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod cef;
 mod look_again;
+#[cfg(target_os = "windows")]
+pub(crate) mod no_activate;
 
 pub(crate) use look_again::LookAgain;
 
