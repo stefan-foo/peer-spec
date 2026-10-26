@@ -20,7 +20,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-/// The `local_history` table (schema 42).
+/// The `local_history` table (schema 42). `undoes` links an Undo to the entry it inverts and a
+/// Redo to its Undo; retention and the store cap drop linked entries together. `before_size` and
+/// `after_size` are the stored objects' sizes when the entry was appended (`NULL` for an absent
+/// side), so the store cap reads no files on each write.
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE local_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -35,7 +38,9 @@ CREATE TABLE local_history (
     summary TEXT NOT NULL CHECK (length(summary) <= 200),
     before_digest TEXT,
     after_digest TEXT,
-    undoes INTEGER
+    undoes INTEGER,
+    before_size INTEGER,
+    after_size INTEGER
 );
 CREATE INDEX local_history_document ON local_history (specification_id, relative_path, id);";
 
@@ -117,14 +122,20 @@ pub(crate) struct RecordedAt {
 }
 
 /// Appends `entry` inside the caller's open transaction and applies the document's retention.
-/// Returns the new entry's id. A summary longer than [`SUMMARY_LIMIT`] characters is refused.
-pub(crate) fn append(connection: &Connection, entry: &NewEntry<'_>) -> Result<i64, WorkbenchError> {
-    append_at(connection, entry, &RecordedAt::default())
+/// `directory` is the data directory, whose object store gives the sides' sizes. Returns the new
+/// entry's id. A summary longer than [`SUMMARY_LIMIT`] characters is refused.
+pub(crate) fn append(
+    connection: &Connection,
+    directory: &Path,
+    entry: &NewEntry<'_>,
+) -> Result<i64, WorkbenchError> {
+    append_at(connection, directory, entry, &RecordedAt::default())
 }
 
 /// [`append`] at an explicit time (tests and the debug clock override).
 pub(crate) fn append_at(
     connection: &Connection,
+    directory: &Path,
     entry: &NewEntry<'_>,
     recorded: &RecordedAt,
 ) -> Result<i64, WorkbenchError> {
@@ -133,11 +144,21 @@ pub(crate) fn append_at(
             "A version summary has at most {SUMMARY_LIMIT} characters."
         )));
     }
+    let size = |digest: Option<&str>| -> Result<Option<i64>, WorkbenchError> {
+        digest
+            .map(|digest| {
+                i64::try_from(object_size(directory, digest)?).map_err(|_| {
+                    WorkbenchError::Limit("A stored version is too large to record.".into())
+                })
+            })
+            .transpose()
+    };
     let id = connection.query_row(
         "INSERT INTO local_history(specification_id,relative_path,recorded_at,local_day,kind,
-             person_id,proposal_id,conversation_id,summary,before_digest,after_digest,undoes)
+             person_id,proposal_id,conversation_id,summary,before_digest,after_digest,undoes,
+             before_size,after_size)
          VALUES(?1,?2,COALESCE(?3,strftime('%Y-%m-%dT%H:%M:%SZ','now')),
-             COALESCE(?4,date('now','localtime')),?5,?6,?7,?8,?9,?10,?11,?12)
+             COALESCE(?4,date('now','localtime')),?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
          RETURNING id",
         params![
             entry.specification_id,
@@ -151,7 +172,9 @@ pub(crate) fn append_at(
             entry.summary,
             entry.before_digest,
             entry.after_digest,
-            entry.undoes
+            entry.undoes,
+            size(entry.before_digest)?,
+            size(entry.after_digest)?
         ],
         |row| row.get(0),
     )?;
@@ -159,18 +182,28 @@ pub(crate) fn append_at(
     Ok(id)
 }
 
-/// Deletes the document's entries outside the days and count limits (D48).
+/// Deletes the document's entries outside the days and count limits (D48), together with every
+/// entry linked to one of them by `undoes` (an Undo and the entry it inverts, a Redo and its
+/// Undo), so an undone entry never stays without its Undo or the other way round.
 fn retain_document(
     connection: &Connection,
     specification_id: &str,
     relative_path: &str,
 ) -> Result<(), WorkbenchError> {
     connection.execute(
-        "DELETE FROM local_history WHERE specification_id=?1 AND relative_path=?2 AND (
-             local_day NOT IN (SELECT DISTINCT local_day FROM local_history
-                 WHERE specification_id=?1 AND relative_path=?2 ORDER BY local_day DESC LIMIT ?3)
-             OR id NOT IN (SELECT id FROM local_history
-                 WHERE specification_id=?1 AND relative_path=?2 ORDER BY id DESC LIMIT ?4))",
+        "WITH RECURSIVE dropped(id) AS (
+             SELECT id FROM local_history WHERE specification_id=?1 AND relative_path=?2 AND (
+                 local_day NOT IN (SELECT DISTINCT local_day FROM local_history
+                     WHERE specification_id=?1 AND relative_path=?2
+                     ORDER BY local_day DESC LIMIT ?3)
+                 OR id NOT IN (SELECT id FROM local_history
+                     WHERE specification_id=?1 AND relative_path=?2 ORDER BY id DESC LIMIT ?4))
+             UNION
+             SELECT h.id FROM local_history h JOIN dropped d ON h.undoes=d.id
+             UNION
+             SELECT h.undoes FROM local_history h JOIN dropped d ON h.id=d.id
+                 WHERE h.undoes IS NOT NULL)
+         DELETE FROM local_history WHERE id IN (SELECT id FROM dropped)",
         params![
             specification_id,
             relative_path,
@@ -207,6 +240,7 @@ pub(crate) fn is_guest_replica(
 /// the new path with the old one in its summary. Nothing is recorded on a guest's replica.
 pub(crate) fn record_agent_changes(
     connection: &Connection,
+    directory: &Path,
     summary: &ProposalSummary,
     entries: &[Entry],
 ) -> Result<(), WorkbenchError> {
@@ -239,6 +273,7 @@ pub(crate) fn record_agent_changes(
         };
         append(
             connection,
+            directory,
             &NewEntry {
                 specification_id: &summary.specification_id,
                 relative_path: &entry.relative_path,
@@ -270,6 +305,9 @@ pub(crate) fn enforce_store_cap(
 }
 
 /// [`enforce_store_cap`] with an explicit cap (tests use small ones).
+///
+/// Sizes come from the entries' recorded sizes, so a write within the cap reads no file; only an
+/// entry appended without them (a store seeded outside [`append`]) has its objects measured.
 pub(crate) fn enforce_store_cap_within(
     connection: &Connection,
     directory: &Path,
@@ -277,58 +315,87 @@ pub(crate) fn enforce_store_cap_within(
 ) -> Result<usize, WorkbenchError> {
     let transaction =
         rusqlite::Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    // Every object history names, shared or not, bounds what it keeps alone.
+    let (named, unmeasured): (i64, i64) = transaction.query_row(
+        "SELECT COALESCE(SUM(size),0),COUNT(*)-COUNT(size) FROM (
+             SELECT MAX(size) AS size FROM (
+                 SELECT before_digest AS digest,before_size AS size FROM local_history
+                 UNION ALL SELECT after_digest,after_size FROM local_history)
+             WHERE digest IS NOT NULL GROUP BY digest)",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if unmeasured == 0 && u64::try_from(named).is_ok_and(|named| named <= cap) {
+        return Ok(0);
+    }
     let rows = transaction
-        .prepare("SELECT id,before_digest,after_digest FROM local_history ORDER BY id")?
+        .prepare(
+            "SELECT id,undoes,before_digest,before_size,after_digest,after_size
+             FROM local_history ORDER BY id",
+        )?
         .query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                [
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
+            Ok(CapRow {
+                id: row.get(0)?,
+                undoes: row.get(1)?,
+                sides: [
+                    side(row.get(2)?, row.get(3)?),
+                    side(row.get(4)?, row.get(5)?),
                 ],
-            ))
+            })
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let mut sizes = HashMap::new();
-    for digest in rows
-        .iter()
-        .flat_map(|(_, digests)| digests.iter().flatten())
-    {
-        if !sizes.contains_key(digest) {
-            sizes.insert(digest.clone(), object_size(directory, digest)?);
-        }
+    let mut sizes: HashMap<&str, u64> = HashMap::new();
+    let mut references: HashMap<&str, usize> = HashMap::new();
+    for (digest, size) in rows.iter().flat_map(|row| row.sides.iter().flatten()) {
+        let size = match size {
+            Some(size) => *size,
+            None => object_size(directory, digest)?,
+        };
+        let known = sizes.entry(digest.as_str()).or_default();
+        *known = (*known).max(size);
+        *references.entry(digest.as_str()).or_default() += 1;
     }
-    // Every object history names, shared or not, bounds what it keeps alone.
     if sizes.values().sum::<u64>() <= cap {
         return Ok(0);
     }
     let shared = crate::storage_maintenance::referenced_outside_local_history(&transaction)?;
-    let mut references: HashMap<&str, usize> = HashMap::new();
-    for digest in rows
-        .iter()
-        .flat_map(|(_, digests)| digests.iter().flatten())
-    {
-        *references.entry(digest.as_str()).or_default() += 1;
-    }
     let mut total: u64 = sizes
         .iter()
-        .filter(|(digest, _)| !shared.contains(*digest))
+        .filter(|(digest, _)| !shared.contains(**digest))
         .map(|(_, size)| size)
         .sum();
-    let mut dropped = Vec::new();
-    for (id, digests) in &rows {
+    let index: HashMap<i64, &CapRow> = rows.iter().map(|row| (row.id, row)).collect();
+    let mut inverted_by: HashMap<i64, Vec<i64>> = HashMap::new();
+    for row in &rows {
+        if let Some(target) = row.undoes {
+            inverted_by.entry(target).or_default().push(row.id);
+        }
+    }
+    let mut dropped = HashSet::new();
+    for row in &rows {
         if total <= cap {
             break;
         }
-        dropped.push(*id);
-        for digest in digests.iter().flatten() {
-            let count = references.get_mut(digest.as_str()).ok_or_else(|| {
-                WorkbenchError::RecoveryRequired("Local history counts differ.".into())
-            })?;
-            *count -= 1;
-            if *count == 0 && !shared.contains(digest) {
-                total -= sizes[digest];
+        // The entry goes with every entry `undoes` links it to (D48 retention keeps them whole).
+        let mut pending = vec![row.id];
+        while let Some(id) = pending.pop() {
+            let Some(linked) = index.get(&id) else {
+                continue;
+            };
+            if !dropped.insert(id) {
+                continue;
             }
+            for (digest, _) in linked.sides.iter().flatten() {
+                let count = references.get_mut(digest.as_str()).ok_or_else(|| {
+                    WorkbenchError::RecoveryRequired("Local history counts differ.".into())
+                })?;
+                *count -= 1;
+                if *count == 0 && !shared.contains(digest) {
+                    total -= sizes[digest.as_str()];
+                }
+            }
+            pending.extend(linked.undoes);
+            pending.extend(inverted_by.get(&id).into_iter().flatten());
         }
     }
     let mut delete = transaction.prepare("DELETE FROM local_history WHERE id=?1")?;
@@ -338,6 +405,18 @@ pub(crate) fn enforce_store_cap_within(
     drop(delete);
     transaction.commit()?;
     Ok(dropped.len())
+}
+
+/// One entry as the store cap sees it: its link and each side's digest with its recorded size.
+struct CapRow {
+    id: i64,
+    undoes: Option<i64>,
+    sides: [Option<(String, Option<u64>)>; 2],
+}
+
+/// A side of an entry: `None` when the file was absent; a negative size is not recorded.
+fn side(digest: Option<String>, size: Option<i64>) -> Option<(String, Option<u64>)> {
+    digest.map(|digest| (digest, size.and_then(|size| u64::try_from(size).ok())))
 }
 
 /// Applies every document's retention and the store cap (start-up maintenance, design §26).
