@@ -808,6 +808,65 @@ fn resolve_screen(
     }
 }
 
+/// The screen files a canvas's text names (its `file` nodes with a path inside the specification
+/// folder); empty for text that does not parse.
+pub(crate) fn screen_files(text: &str) -> HashSet<SpecPath> {
+    Canvas::parse(text)
+        .map(|canvas| {
+            canvas
+                .nodes
+                .iter()
+                .filter(|node| node.kind == NodeKind::File)
+                .filter_map(|node| SpecPath::parse(node.file.as_deref()?).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The canvas `text` of `specification_id` (rooted at `root`) as one side of a proposal shows it
+/// (REQ-238.2): a screen whose file the proposal records on that side (`recorded`: the file and
+/// its digest there, `None` where the side has no such file) resolves to those bytes, the design
+/// system's gallery and every other file to the saved specification. No Components section: the
+/// canvas shows the saved one beside either side.
+///
+/// Errors: `Cancelled`, and those of reading the saved screens.
+pub(crate) fn side_content(
+    core: &CoreState,
+    specification_id: &str,
+    root: &std::fs::File,
+    text: &str,
+    recorded: &[(SpecPath, Option<String>)],
+    cancellation: &Cancellation,
+) -> Result<CanvasContent, WorkbenchError> {
+    let canvas = match Canvas::parse(text) {
+        Ok(canvas) => canvas,
+        Err(problem) => return Ok(CanvasContent::Invalid(problem)),
+    };
+    let system = CanvasDesignSystem::open(core, specification_id)?;
+    let layout = canvas.layout(|file| {
+        let side = SpecPath::parse(file)
+            .ok()
+            .and_then(|path| recorded.iter().find(|(recorded, _)| *recorded == path));
+        match side {
+            Some((path, Some(digest))) => Ok(
+                if matches!(files::kind(path.as_str()), DocumentKind::Design) {
+                    ScreenResolution::Design {
+                        revision: digest.clone(),
+                    }
+                } else {
+                    ScreenResolution::NotADesign
+                },
+            ),
+            Some((_, None)) => Ok(ScreenResolution::NotFound),
+            None => match system.gallery_screen(core, specification_id, file, cancellation)? {
+                Some(gallery) => Ok(gallery),
+                None => resolve_screen(root, file, cancellation),
+            },
+        }
+    })?;
+    Ok(CanvasContent::Arranged(layout))
+}
+
 impl Workbench {
     /// Opens the canvas `relative_path` of a specification (design §20): its nodes and steps with
     /// each screen resolved to a design of the specification and its revision, and the start

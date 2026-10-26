@@ -449,6 +449,7 @@ fn a_canvas_request_freezes_the_canvas_map() {
         action: DesignAction::Describe,
         component: None,
         canvas: canvas.map(str::to_owned),
+        beside: None,
         canvas_map: None,
         viewport: DesignViewport {
             width: 393,

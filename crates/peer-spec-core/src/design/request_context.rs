@@ -40,6 +40,9 @@ pub(crate) struct DesignRequestContext {
     pub component: Option<String>,
     /// The canvas the request was sent from, relative to the specification.
     pub canvas: Option<String>,
+    /// The canvas node a new screen goes beside or into (Add ▸ New screen…, REQ-237.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<String>,
     /// The text map of `canvas` (REQ-231.5), frozen when the capture is built; `None` off a
     /// canvas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -122,6 +125,8 @@ struct Entry<'a> {
     component: &'a Option<String>,
     canvas: &'a Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    beside: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     canvas_map: &'a Option<String>,
     viewport: &'a DesignViewport,
     places: &'a [PlaceContext],
@@ -148,18 +153,27 @@ struct ImageEntry<'a> {
 
 impl DesignRequestContext {
     /// The design guide this turn receives (`peerspec_design_guide`, REQ-187.2): the action's
-    /// guide, with the look-again instruction on a look-again turn.
+    /// guide, with the look-again instruction on a look-again turn, the canvas format for a
+    /// request from a canvas and, for a new screen sent from one, where its node goes.
     pub(crate) fn guide(&self) -> String {
         let guide = if self.look_again {
             super::guide::look_again_guide(self.action)
         } else {
             super::guide::design_guide(self.action)
         };
-        if self.canvas.is_some() {
-            super::guide::with_canvas_format(guide)
-        } else {
-            guide
+        match (&self.canvas, self.action) {
+            (Some(_), DesignAction::NewScreen) => {
+                super::guide::new_screen_on_canvas(super::guide::with_canvas_format(guide))
+            }
+            (Some(_), _) => super::guide::with_canvas_format(guide),
+            (None, _) => guide,
         }
+    }
+
+    /// Whether the turn receives the `peerspec_design_request` entry: every request but a new
+    /// screen asked off a canvas, which names no place and no canvas (Design a screen).
+    pub(crate) fn has_entry(&self) -> bool {
+        self.action != DesignAction::NewScreen || self.canvas.is_some()
     }
 
     /// Freezes the map of the request's canvas from the saved specification rooted at `root`
@@ -223,6 +237,7 @@ impl DesignRequestContext {
             action: self.action,
             component: &self.component,
             canvas: &self.canvas,
+            beside: &self.beside,
             canvas_map: &self.canvas_map,
             viewport: &self.viewport,
             places: &self.places,
@@ -318,6 +333,7 @@ pub(crate) fn request_context(
         action: request.action,
         component: request.component,
         canvas: request.canvas_path,
+        beside: request.beside,
         canvas_map: None,
         viewport: request.viewport,
         places,

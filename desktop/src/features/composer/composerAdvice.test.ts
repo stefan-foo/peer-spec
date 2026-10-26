@@ -69,6 +69,7 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     to: ownAgent,
     answerOnly: false,
     designScreen: false,
+    screenCanvas: null,
     toNotice: null,
     agents: [],
     model: null,

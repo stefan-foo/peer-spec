@@ -77,7 +77,8 @@ pub use design::pictures::{CanvasPicture, PICTURE_CACHE_LIMIT, ScreenPictureKey}
 pub use design::request_context::PictureRole;
 pub use design::review::{DesignReviewScreen, DesignReviewViews};
 pub use design::results::{
-    AppliedResult, CookingRequest, DesignRequestState, DesignResult, DesignResults, ResultPlace,
+    AppliedResult, CanvasResult, CanvasResultScreen, CookingRequest, DesignRequestState,
+    DesignResult, DesignResults, ResultPlace,
 };
 pub use design::source_map::ChangedElements;
 pub use design::variations::{KeptVariation, ResultVariation};
@@ -88,7 +89,7 @@ pub use design::requests::{
     CaptureResult, CapturedPicture, DesignAction, DesignDraft, DesignDraftInput,
     DesignPictureContent, DesignPlace, DesignPlaceBox, DesignPlaceDetails, DesignPlaceInput,
     DesignPlaceTarget, DesignRequestListing, DesignSubmitRequest, DesignViewport, DraftRevision,
-    MAXIMUM_PICTURE_EDGE, MAXIMUM_PICTURES, MessageDesignPicture, ShownDesignPlace,
+    MAXIMUM_PICTURE_EDGE, MAXIMUM_PICTURES, MessageDesignPicture, ScreenOnCanvas, ShownDesignPlace,
     ShownDesignRequest,
 };
 pub use design::views::{

@@ -119,6 +119,7 @@ fn types() -> Types {
         .register::<peer_spec_core::DesignView>()
         .register::<peer_spec_core::DesignReviewViews>()
         .register::<peer_spec_core::DesignResults>()
+        .register::<peer_spec_core::ScreenOnCanvas>()
         .register::<peer_spec_core::KeptVariation>()
         .register::<peer_spec_core::CanvasDocument>()
         .register::<peer_spec_core::ScreenPictureKey>()

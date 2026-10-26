@@ -32,6 +32,11 @@ export interface DesignScreen {
   name: string;
   state: string | null;
   revision: string;
+  /**
+   * The agent's proposal whose after side the screen shows (a canvas result with After chosen,
+   * REQ-238.2); absent for the saved design.
+   */
+  proposal?: string;
 }
 
 /** A screen that cannot be shown, or a node type the canvas view does not draw, with why. */

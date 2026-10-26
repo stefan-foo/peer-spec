@@ -17,6 +17,7 @@
 //! [`super::look_again`] uses too), [`super::requests`] (stored requests and places),
 //! [`super::views`] (which proposals are on screen) and [`super::source_map`]; nothing in
 //! `review` or `agent` depends on it.
+use super::canvas::CanvasContent;
 use super::requests::{DesignAction, DesignPlaceTarget, FirstPlace, first_place};
 use super::source_map::{SourceMap, changed_elements};
 use super::variations::{ResultVariation, result_variation};
@@ -141,8 +142,39 @@ pub struct DesignResult {
     /// A file of the proposal changed after it was made, so Keep opens the change card's
     /// refreshed preview (D54).
     pub changed_since: bool,
-    /// The proposal's other files (specification-relative), which Keep reviews first (D35).
+    /// The proposal's other files (specification-relative), which Keep reviews first (D35). On a
+    /// canvas, the files that are neither the canvas nor a screen of it on either side.
     pub other_files: Vec<String>,
+    /// What the result changes on a canvas (REQ-238); `None` for a result on a design.
+    pub canvas: Option<CanvasResult>,
+}
+
+/// A result shown on a canvas (REQ-238, D63): the canvas on the proposal's after side and the
+/// screens it changes or adds, which the canvas outlines ("Changed", dashed "New") and shows from
+/// the proposal's after side while After is chosen.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CanvasResult {
+    /// The canvas as the proposal leaves it, its screens resolved to the proposal's after side;
+    /// `None` when the proposal does not change the canvas file.
+    pub after: Option<CanvasContent>,
+    /// The files of the canvas's screens (on either side) that the proposal changes.
+    pub screens: Vec<CanvasResultScreen>,
+}
+
+/// One screen file a canvas result changes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CanvasResultScreen {
+    /// Specification-relative, as the proposal records it.
+    pub file: String,
+    /// The proposal adds the file ("New"); otherwise it changes it ("Changed").
+    pub added: bool,
+    /// The file's revision on the after side, which its screens show while After is chosen;
+    /// `None` when the proposal deletes it.
+    pub revision: Option<String>,
 }
 
 /// The agent's edits of a request applied automatically to this screen (REQ-229.6): the newest
@@ -264,11 +296,13 @@ fn changed_after(core: &CoreState, entry: &Entry) -> Result<Vec<u32>, WorkbenchE
 impl Workbench {
     /// The agent results of design `relative_path` of `specification_id` (design §18): the
     /// pending results newest first, the edits applied automatically and still on disk, and the
-    /// requests on this screen whose agent is cooking. Reads the store, retained objects and the
-    /// proposals' files; writes nothing. Checks `cancellation` before each result.
+    /// requests on this screen whose agent is cooking. For a canvas, the results across its
+    /// screens and the canvas file (REQ-238, [`Self::canvas_results`]). Reads the store, retained
+    /// objects and the proposals' files; writes nothing. Checks `cancellation` before each result.
     ///
-    /// Errors: `InvalidInput` for a path that is not a design; `NotFound`/`Unavailable` for an
-    /// unknown specification; `RecoveryRequired` for retained evidence that fails verification.
+    /// Errors: `InvalidInput` for a path that is neither a design nor a canvas;
+    /// `NotFound`/`Unavailable` for an unknown specification or a canvas outside its inventory;
+    /// `RecoveryRequired` for retained evidence that fails verification.
     pub fn design_results(
         &self,
         specification_id: &str,
@@ -276,10 +310,16 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<DesignResults, WorkbenchError> {
         let screen = SpecPath::parse(relative_path)?;
-        if !matches!(files::kind(screen.as_str()), DocumentKind::Design) {
-            return Err(WorkbenchError::InvalidInput(
-                "Only an HTML file shows agent results.".into(),
-            ));
+        match files::kind(screen.as_str()) {
+            DocumentKind::Design => {}
+            DocumentKind::Canvas => {
+                return self.canvas_results(specification_id, relative_path, cancellation);
+            }
+            _ => {
+                return Err(WorkbenchError::InvalidInput(
+                    "Only an HTML file or a canvas shows agent results.".into(),
+                ));
+            }
         }
         let root = self.core.specification_root(specification_id)?;
         let (pending, applied, cooking) = {
@@ -305,7 +345,7 @@ impl Workbench {
                 .collect::<Result<Vec<_>, _>>()?;
             let cooking = cooking_requests(&reads, specification_id)?
                 .into_iter()
-                .map(|(conversation_id, message_id)| {
+                .map(|(conversation_id, message_id, _)| {
                     Ok((conversation_id, first_place(&reads, &message_id)?))
                 })
                 .collect::<Result<Vec<_>, WorkbenchError>>()?;
@@ -323,15 +363,7 @@ impl Workbench {
                 (Some(after), Some(place)) => self.place_in(&place, &screen, after)?,
                 _ => ResultPlace::Screen,
             };
-            let mut changed_since = summary.status == ProposalStatus::Conflicted;
-            for other in &entries {
-                if changed_since {
-                    break;
-                }
-                let path = SpecPath::parse(&other.relative_path)?;
-                let current = current_digest(&root, &path, cancellation)?;
-                changed_since = current != other.before_digest;
-            }
+            let changed_since = changed_since(&root, &summary, &entries, cancellation)?;
             results.push(DesignResult {
                 changed_elements: changed_after(&self.core, entry)?,
                 other_files: entries
@@ -344,6 +376,7 @@ impl Workbench {
                 place,
                 variation,
                 changed_since,
+                canvas: None,
             });
         }
         let applied = applied
@@ -380,6 +413,117 @@ impl Workbench {
             results,
             applied,
             cooking: cooking_here,
+        })
+    }
+
+    /// [`Self::design_results`] of the canvas `relative_path` (REQ-238, D63): the pending results
+    /// whose proposal changes the canvas file or a file a screen of it names (on the saved canvas
+    /// or on the proposal's after side), newest first, each with the canvas on its after side and
+    /// the screens it changes or adds; their other files are those that are neither. Results on a
+    /// canvas have no place or element outlines and show no variations. The cooking requests are
+    /// those sent from this canvas, at the screen as a whole; nothing applied automatically is
+    /// shown on a canvas.
+    fn canvas_results(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+        cancellation: &Cancellation,
+    ) -> Result<DesignResults, WorkbenchError> {
+        let (root, saved) =
+            super::canvas::read_canvas(&self.core, specification_id, relative_path, cancellation)?;
+        let canvas = saved.path;
+        let saved_screens = super::canvas::screen_files(&saved.text);
+        let (pending, cooking) = {
+            let reads = self.core.reads()?;
+            let pending = candidates(&reads, specification_id)?
+                .into_iter()
+                .map(|candidate| {
+                    let (summary, entries) = proposal_record(&reads, &candidate.proposal_id)?;
+                    Ok((candidate, summary, entries))
+                })
+                .collect::<Result<Vec<_>, WorkbenchError>>()?;
+            (pending, cooking_requests(&reads, specification_id)?)
+        };
+        let mut results = Vec::new();
+        for (candidate, summary, entries) in pending {
+            cancellation.check()?;
+            let canvas_entry = entry_for(&entries, &canvas);
+            let after_text = canvas_entry
+                .and_then(|entry| entry.after_digest.as_deref())
+                .map(|digest| {
+                    read_object(self.core.directory(), digest)
+                        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                })
+                .transpose()?;
+            let after_screens = after_text
+                .as_deref()
+                .map(super::canvas::screen_files)
+                .unwrap_or_default();
+            let mut screens = Vec::new();
+            let mut recorded = Vec::new();
+            let mut other_files = Vec::new();
+            for entry in &entries {
+                let path = SpecPath::parse(&entry.relative_path)?;
+                if path == canvas {
+                    continue;
+                }
+                if saved_screens.contains(&path) || after_screens.contains(&path) {
+                    screens.push(CanvasResultScreen {
+                        file: entry.relative_path.clone(),
+                        added: entry.before_digest.is_none(),
+                        revision: entry.after_digest.clone(),
+                    });
+                    recorded.push((path, entry.after_digest.clone()));
+                } else {
+                    other_files.push(entry.relative_path.clone());
+                }
+            }
+            if canvas_entry.is_none() && screens.is_empty() {
+                continue;
+            }
+            // A proposal that deletes the canvas cannot be shown on it: Keep reviews it first.
+            if canvas_entry.is_some_and(|entry| entry.after_digest.is_none()) {
+                other_files.push(canvas.as_str().to_owned());
+            }
+            let after = after_text
+                .map(|text| {
+                    super::canvas::side_content(
+                        &self.core,
+                        specification_id,
+                        &root,
+                        &text,
+                        &recorded,
+                        cancellation,
+                    )
+                })
+                .transpose()?;
+            results.push(DesignResult {
+                changed_since: changed_since(&root, &summary, &entries, cancellation)?,
+                summary,
+                request_message_id: candidate.request_message_id,
+                place: ResultPlace::Screen,
+                changed_elements: Vec::new(),
+                variation: ResultVariation::Ordinary,
+                other_files,
+                canvas: Some(CanvasResult { after, screens }),
+            });
+        }
+        let cooking = cooking
+            .into_iter()
+            .filter(|(_, _, sent_from)| {
+                sent_from
+                    .as_deref()
+                    .is_some_and(|path| SpecPath::parse(path).is_ok_and(|path| path == canvas))
+            })
+            .map(|(conversation_id, _, _)| CookingRequest {
+                conversation_id,
+                place: ResultPlace::Screen,
+            })
+            .collect();
+        Ok(DesignResults {
+            results,
+            applied: None,
+            cooking,
         })
     }
 
@@ -570,15 +714,18 @@ fn applied_candidates(
 }
 
 /// The discussions of `specification_id` with a design request whose agent is cooking, with
-/// that request's message.
+/// that request's message and the canvas it was sent from.
 fn cooking_requests(
     connection: &Connection,
     specification_id: &str,
-) -> Result<Vec<(String, String)>, WorkbenchError> {
+) -> Result<Vec<(String, String, Option<String>)>, WorkbenchError> {
     let mut query = connection.prepare(&format!(
         "SELECT c.id,(SELECT fr.message_id FROM design_requests fr JOIN messages fm
                        ON fm.id=fr.message_id WHERE fm.conversation_id=c.id
-                       ORDER BY fm.ordinal LIMIT 1) AS request
+                       ORDER BY fm.ordinal LIMIT 1) AS request,
+                (SELECT cr.canvas_path FROM design_requests cr JOIN messages cm
+                  ON cm.id=cr.message_id WHERE cm.conversation_id=c.id
+                  ORDER BY cm.ordinal LIMIT 1)
          FROM conversations c
          WHERE c.specification_id=?1
          AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)
@@ -587,8 +734,30 @@ fn cooking_requests(
         cooking = *COOKING
     ))?;
     Ok(query
-        .query_map([specification_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([specification_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
         .collect::<Result<Vec<_>, _>>()?)
+}
+
+/// Whether a file of the proposal changed after it was made (D54): it is conflicted, or a file's
+/// saved digest is no longer the proposal's before side.
+fn changed_since(
+    root: &std::fs::File,
+    summary: &ProposalSummary,
+    entries: &[Entry],
+    cancellation: &Cancellation,
+) -> Result<bool, WorkbenchError> {
+    if summary.status == ProposalStatus::Conflicted {
+        return Ok(true);
+    }
+    for entry in entries {
+        let path = SpecPath::parse(&entry.relative_path)?;
+        if current_digest(root, &path, cancellation)? != entry.before_digest {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Refuses a decision on a result of discussion `conversation_id` that its agent is still cooking,

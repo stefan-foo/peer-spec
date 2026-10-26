@@ -89,6 +89,7 @@ export function LiveScreen({
     specificationId: screen.specificationId,
     path: screen.file,
     revision: screen.revision,
+    proposal: screen.proposal ?? null,
     trust,
   });
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);

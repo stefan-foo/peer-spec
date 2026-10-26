@@ -31,12 +31,18 @@ import { AreaLayer } from "../design/AreaLayer";
 import { useDesignMode } from "../design/DesignMode";
 import { elementOf } from "../design/designSelection";
 import { personIsActingIn } from "../design/useDesignFrameMessages";
+import { CookingMarker, ResultBar } from "../design/ResultBar";
 import { SelectionDialog } from "../design/SelectionDialog";
 import { Tray } from "../design/Tray";
 import { TweaksPopover } from "../design/TweaksPopover";
+import { resultShownReason } from "../design/useDesignEditing";
 import { useProjectTrust } from "../design/useProjectTrust";
 import { VersionHistoryPanel } from "../design/VersionHistoryPanel";
-import { useDiscussionActions, useDiscussionScope } from "../discussions/DiscussionsContext";
+import {
+  useDiscussionActions,
+  useDiscussionAnchors,
+  useDiscussionScope,
+} from "../discussions/DiscussionsContext";
 import { useReaderControls } from "../reader/ReaderControls";
 import { ArrangeLayer } from "./ArrangeLayer";
 import { dragThreshold, inside, nodeAt } from "./canvasArrange";
@@ -53,17 +59,21 @@ import {
   stepSelectors,
 } from "./canvasModel";
 import { CanvasOverlay, type OverlayArranging, type StepStarts } from "./CanvasOverlay";
+import { CanvasResultMarks } from "./CanvasResultMarks";
 import { CanvasVersionBar } from "./CanvasVersionBar";
+import { ExistingScreenDialog } from "./ExistingScreenDialog";
 import { playStart } from "./canvasPlay";
 import { galleryFile } from "./componentsSection";
 import { PlayOverlay } from "./PlayOverlay";
 import { ScreenFrame } from "./ScreenFrame";
 import { TokensFrame } from "./TokensFrame";
+import { useCanvasAdd } from "./useCanvasAdd";
 import { useCanvasArrange } from "./useCanvasArrange";
 import { useCanvasDocument } from "./useCanvasDocument";
 import { useCanvasFocus } from "./useCanvasFocus";
 import { useCanvasHistory } from "./useCanvasHistory";
 import { useCanvasPictures } from "./useCanvasPictures";
+import { type CanvasResult, useCanvasResult } from "./useCanvasResult";
 import { useCanvasSelection } from "./useCanvasSelection";
 import { useCanvasTweaks } from "./useCanvasTweaks";
 import { useCanvasView } from "./useCanvasView";
@@ -125,10 +135,12 @@ export function CanvasSurface({
   const layout = canvas !== null && "Arranged" in canvas.content ? (canvas.content.Arranged ?? null) : null;
   const problem = canvas !== null && "Invalid" in canvas.content ? (canvas.content.Invalid ?? null) : null;
   const components = canvas?.components ?? null;
-  const model = useMemo(
+  const savedModel = useMemo(
     () => (layout === null ? null : canvasModel(layout, specificationId, components)),
     [layout, specificationId, components],
   );
+  // The agent's pending result on this canvas, and the side of it the canvas shows (REQ-238).
+  const result = useCanvasResult({ specificationId, path, revision, components, model: savedModel });
 
   // An invalid canvas opens in Source, once per revision: coming back to Read shows the problem.
   const invalidKey =
@@ -164,7 +176,8 @@ export function CanvasSurface({
       specification={specification}
       path={path}
       canvasRevision={layout === null ? null : (canvas?.revision ?? null)}
-      model={model}
+      model={result.model}
+      result={result}
       problems={layout?.problems ?? noProblems}
       onOpenDocument={onOpenDocument}
     />
@@ -211,6 +224,7 @@ function CanvasView({
   path,
   canvasRevision,
   model,
+  result,
   problems,
   onOpenDocument,
 }: {
@@ -218,7 +232,9 @@ function CanvasView({
   path: string;
   /** The revision of the canvas `model` was read from, which arranging expects. */
   canvasRevision: string | null;
+  /** The canvas as shown: the saved one, or the side of the agent's result chosen. */
   model: CanvasModel | null;
+  result: CanvasResult;
   problems: string[];
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
@@ -299,6 +315,9 @@ function CanvasView({
   // Own changes: the canvas's undo stack and Version history, and arranging (none for a guest, D60).
   const { editComponent, ownChanges } = useDesignMode();
   const history = useCanvasHistory({ specificationId, path, revision: canvasRevision });
+  // While the agent's result changes the canvas file, arranging waits for Keep or Discard (D51).
+  const resultHoldsCanvas = result.shown !== null && result.changesCanvas;
+  const arrangeUnavailable = ownChanges.unavailable ?? (resultHoldsCanvas ? resultShownReason : null);
   const arrange = useCanvasArrange({
     specificationId,
     path,
@@ -306,7 +325,7 @@ function CanvasView({
     model,
     transform,
     stage,
-    available: ownChanges.available,
+    available: ownChanges.available && !resultHoldsCanvas,
     pickable,
     record: history.record,
   });
@@ -334,6 +353,7 @@ function CanvasView({
   const [menu, setMenu] = useState<CanvasMenu | null>(null);
   const menuAnchor = useRef<HTMLSpanElement>(null);
   const [labelEdit, setLabelEdit] = useState<LabelEdit | null>(null);
+  const resultBar = useRef<HTMLDivElement>(null);
 
   const designSystem = model?.components?.designSystem ?? null;
   // A change of the design system's files changes how every screen linking them looks: they run again.
@@ -471,7 +491,22 @@ function CanvasView({
     },
     [show],
   );
-  const arrangeUnavailable = ownChanges.unavailable;
+  const add = useCanvasAdd({
+    specificationId,
+    path,
+    model,
+    arrange,
+    arrangeUnavailable,
+    canAsk: canComment,
+    transform,
+    room,
+    show,
+  });
+  const { summaries } = useDiscussionAnchors();
+  const titleOf = useCallback(
+    (conversationId: string) => summaries.get(conversationId)?.title ?? "Earlier result",
+    [summaries],
+  );
   const editLabel = useCallback(
     (kind: LabelEdit["kind"], id: string) => {
       if (!arrange.available || model === null) return;
@@ -840,6 +875,7 @@ function CanvasView({
         }}
         tweaks={designSystem === null ? null : tweaks}
         tweaksAnchor={tweaksAnchor}
+        add={add.bar}
         history={
           history.undoControl === null || history.redoControl === null
             ? null
@@ -869,6 +905,9 @@ function CanvasView({
         >
           {failure}
         </InlineNotice>
+      )}
+      {result.failure !== null && (
+        <InlineNotice title="Couldn’t read your agent’s results">{result.failure}</InlineNotice>
       )}
       {tweaks.failure !== null && (
         <InlineNotice title="Couldn’t change the design system" onDismiss={tweaks.dismissFailure}>
@@ -926,7 +965,22 @@ function CanvasView({
         >
           {shown === null && <LoadingStatus>Loading canvas…</LoadingStatus>}
           {shown !== null && shown.boxes.size === 0 && (
-            <p className="empty-state canvas-empty">This canvas is empty</p>
+            // REQ-187.4: an empty canvas offers its first screen at its centre. The press stays
+            // with the button rather than starting a drag of the canvas.
+            <div
+              className="canvas-empty"
+              onPointerDown={(event) => {
+                event.stopPropagation();
+              }}
+            >
+              <Button
+                disabled={add.newScreenUnavailable !== null}
+                title={add.newScreenUnavailable ?? undefined}
+                onClick={add.newScreen}
+              >
+                Add a screen
+              </Button>
+            </div>
           )}
           {shown !== null && (
             <div
@@ -1006,6 +1060,9 @@ function CanvasView({
               room={room}
             />
           )}
+          {shown !== null && result.marks.size > 0 && (
+            <CanvasResultMarks model={shown} marks={result.marks} transform={transform} />
+          )}
           {shown !== null && room !== null && arrange.available && (
             <ArrangeLayer model={shown} transform={transform} room={room} arrange={arrange} />
           )}
@@ -1072,6 +1129,23 @@ function CanvasView({
             pictures={canvasSelection.pictures}
           />
         )}
+        {result.shown !== null && (
+          <ResultBar
+            key={result.shown.summary.proposal_id}
+            result={result.shown}
+            older={result.older}
+            stillCooking={result.stillCooking}
+            variant={null}
+            onVariant={noVariant}
+            titleOf={titleOf}
+            style={resultBarStyle}
+            barRef={resultBar}
+            onChanges={openDiscussion}
+            onDecided={result.refresh}
+            sides={{ side: result.side, onSide: result.setSide }}
+          />
+        )}
+        {result.cooking && <CookingMarker style={cookingStyle} />}
         {history.historyOpen && (
           <VersionHistoryPanel
             documentName={path}
@@ -1100,6 +1174,9 @@ function CanvasView({
             stage.current?.focus({ preventScroll: true });
           }}
         />
+      )}
+      {add.choosing && (
+        <ExistingScreenDialog designs={add.designs} onAdd={add.addExisting} onCancel={add.cancelChoosing} />
       )}
       {labelEdit !== null && (
         <CanvasLabelDialog
@@ -1152,6 +1229,12 @@ const menuLabels: Readonly<Record<CanvasMenu["kind"], string>> = {
   step: "Step",
   canvas: "Canvas",
 };
+
+/** A canvas result's bar, at the top of the canvas and centred on it (REQ-238.1). */
+const resultBarStyle: CSSProperties = { top: 8, left: 0, right: 0, marginInline: "auto", width: "fit-content" };
+/** The "Cooking" marker of a request sent from the canvas, where its result will show. */
+const cookingStyle: CSSProperties = { ...resultBarStyle, top: 20 };
+const noVariant = (): void => undefined;
 
 const noScreens: never[] = [];
 const noSteps: CanvasStep[] = [];

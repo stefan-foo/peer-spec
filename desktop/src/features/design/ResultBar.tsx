@@ -1,6 +1,14 @@
 import { type CSSProperties, type Ref, useState } from "react";
 
-import { Button, Icon, IconButton, InlineNotice, MenuButton, type MenuAction } from "../../components";
+import {
+  Button,
+  Icon,
+  IconButton,
+  InlineNotice,
+  MenuButton,
+  type MenuAction,
+  SegmentedControl,
+} from "../../components";
 import type { AppliedResult, DesignResult } from "../../generated/bindings";
 import { FullReviewDialog } from "../review/FullReviewDialog";
 import { RevertButton } from "../review/RevertButton";
@@ -20,6 +28,12 @@ function keepReason(result: DesignResult): string | null {
   if (result.other_files.length > 0) return `Also changes ${moreFiles(result.other_files.length)}`;
   return null;
 }
+
+/** The sides a canvas result shows (REQ-238.2). */
+const resultSides = [
+  { value: "before", label: "Before" },
+  { value: "after", label: "After" },
+] as const;
 
 /** How many alternatives a variation result holds (REQ-230.1). */
 export const variationCount = 3;
@@ -61,6 +75,7 @@ export function ResultBar({
   barRef,
   onChanges,
   onDecided,
+  sides = null,
 }: {
   result: DesignResult;
   /** The screen's other pending results, newest first. */
@@ -79,6 +94,8 @@ export function ResultBar({
   onChanges: (conversationId: string) => void;
   /** A decision was made here: the results are read again. */
   onDecided: () => void;
+  /** The Before | After toggle of a result on a canvas (REQ-238, D63); `null` on a design. */
+  sides?: { side: "before" | "after"; onSide: (side: "before" | "after") => void } | null;
 }) {
   const decisions = useResultDecisions(result, onDecided, onChanges);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -101,6 +118,15 @@ export function ResultBar({
         aria-label="Your agent’s result"
         style={style}
       >
+        {sides !== null && (
+          <SegmentedControl
+            label="Show"
+            size="small"
+            segments={resultSides}
+            value={sides.side}
+            onChange={sides.onSide}
+          />
+        )}
         {variant !== null && <VariationFlip variant={variant} onVariant={onVariant} />}
         {result.variation === "NoVariationsFound" && (
           <span className="design-result-bar-note">No variations found</span>
