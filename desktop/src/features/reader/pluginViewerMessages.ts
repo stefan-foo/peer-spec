@@ -1,3 +1,5 @@
+import type { DocumentSelection } from "../../generated/bindings";
+
 /** The document an extension viewer is asked to draw. */
 export interface ViewerDocument {
   path: string;
@@ -11,6 +13,20 @@ export interface ViewerLoadMessage {
   version: 1;
   document: ViewerDocument;
   appearance: "light" | "dark";
+  capabilities: ViewerCapabilities;
+}
+
+/** Source actions currently available in the containing reader. */
+export interface ViewerCapabilities {
+  reference: boolean;
+  refine: boolean;
+}
+
+/** A source-bound action initiated from an extension viewer. */
+export interface ViewerSelectionRequest {
+  id: string;
+  action: "reference" | "refine";
+  selection: DocumentSelection;
 }
 
 /** A viewer's question for its extension's program (SPEC-031 §3). */
@@ -44,8 +60,58 @@ export function isViewerReady(data: unknown): boolean {
 export function viewerLoadMessage(
   document: ViewerDocument,
   appearance: ViewerLoadMessage["appearance"],
+  capabilities: ViewerCapabilities = { reference: false, refine: false },
 ): ViewerLoadMessage {
-  return { type: "peer-spec/load", version: 1, document, appearance };
+  return { type: "peer-spec/load", version: 1, document, appearance, capabilities };
+}
+
+/**
+ * Reads a viewer action against the exact source it was shown. The frame cannot supply another
+ * document or invented source text; the core checks this revision again when creating the anchor.
+ */
+export function readViewerSelection(
+  data: unknown,
+  document: ViewerDocument,
+): ViewerSelectionRequest | ViewerResponseMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { type, id, action, path, revision, selection } = data as Record<string, unknown>;
+  if (
+    type !== "peer-spec/selection" ||
+    typeof id !== "string" ||
+    id === "" ||
+    id.length > maxRequestIdLength
+  ) {
+    return null;
+  }
+  if (action !== "reference" && action !== "refine") {
+    return viewerErrorResponse(id, "This viewer action is not supported.");
+  }
+  if (path !== document.path || revision !== document.revision) {
+    return viewerErrorResponse(id, "The document changed. Select the element again in the current model.");
+  }
+  if (typeof selection !== "object" || selection === null) {
+    return viewerErrorResponse(id, "Select a nonempty passage of the displayed document.");
+  }
+  const { start_utf16: start, end_utf16: end } = selection as Record<string, unknown>;
+  const splitsSurrogate = (offset: number): boolean => {
+    const before = document.source.charCodeAt(offset - 1);
+    const after = document.source.charCodeAt(offset);
+    return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+  };
+  if (
+    typeof start !== "number" ||
+    typeof end !== "number" ||
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    start < 0 ||
+    end <= start ||
+    end > document.source.length ||
+    splitsSurrogate(start) ||
+    splitsSurrogate(end)
+  ) {
+    return viewerErrorResponse(id, "Select a nonempty passage of the displayed document.");
+  }
+  return { id, action, selection: { start_utf16: start, end_utf16: end, kind: "Text" } };
 }
 
 /**

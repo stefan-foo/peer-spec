@@ -102,7 +102,7 @@ The viewer page runs in a sandboxed frame and talks to Peer Spec only through `p
 you:
 
 1. The frame posts `{type: "peer-spec/ready"}` to its parent when `viewer.js` starts.
-2. Peer Spec answers with `{type: "peer-spec/load", version: 1, document: {path, source, revision}, appearance}`,
+2. Peer Spec answers with `{type: "peer-spec/load", version: 1, document: {path, source, revision}, appearance, capabilities}`,
    where `appearance` is `"light"` or `"dark"`, and sends it again whenever the file's revision or the appearance
    changes.
 
@@ -131,6 +131,29 @@ method, the params and the document's saved text, and answers `{type: "peer-spec
 carrying the message. `method` matches `^[a-z][a-z0-9_.-]{0,63}$`, `params` is JSON of at most 1 MiB, and at most four
 requests wait at once; more are refused at once. A request made while the file changes is refused; ask again after the
 next load.
+
+### Referencing source in chat
+
+Viewers can offer source actions for a selected element. The load callback also receives
+`capabilities: {reference, refine}`; use these booleans to enable the corresponding controls. They can change while
+the document revision stays the same. An older host omitting them makes both false.
+
+```js
+// Offsets are JavaScript string indices in document.source; the end is exclusive.
+await PeerSpecViewer.reference({ start_utf16: start, end_utf16: end });
+await PeerSpecViewer.refine({ start_utf16: start, end_utf16: end });
+```
+
+`reference` adds the core's passage-reference chip to the open chat composer. Open a discussion or draft first.
+Passage references retain the core's 4 KB quote limit; an oversized selection returns an explicit error.
+`refine` opens an unsent draft addressed to the user's agent and anchored to that source passage. It does not send a
+message, start an agent or save edits to the document. Both promises reject with an actionable error when unavailable.
+
+The SDK posts `{type: "peer-spec/selection", id, action: "reference" | "refine", path, revision, selection}` and waits
+for the normal `peer-spec/response`. The host accepts only its own viewer frame, the currently displayed path and
+revision, and a nonempty in-bounds UTF-16 range that does not split a surrogate pair. The core validates the source
+revision again before creating a reference or draft. The viewer supplies no quoted text or destination path. These
+actions do not require program requests or grant the frame access to the parent window.
 
 ### peer-spec.css
 
