@@ -891,8 +891,15 @@ mod tests {
         )
         .unwrap();
         let directory = files::open_root(&root, None).unwrap();
-        let read =
-            |name: &str| render_with_cancellation(&directory, "spec", name, &Cancellation::new());
+        let read = |name: &str| {
+            render_with_cancellation(
+                &directory,
+                "spec",
+                name,
+                crate::DocumentKind::Design,
+                &Cancellation::new(),
+            )
+        };
         let snapshot = read("page.html").unwrap();
         assert_eq!(snapshot.source, page);
         assert_eq!(snapshot.revision, files::digest(page.as_bytes()));
