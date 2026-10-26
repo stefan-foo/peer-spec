@@ -191,6 +191,31 @@ export async function pickElement(window, selector, description, done, { shift =
   }
 }
 
+/** The Area tool in the design bar (SPEC-024 T4.7). */
+export const AREA_TOOL = `${DESIGN_BAR} button[aria-label="Area"]`;
+
+/**
+ * Drags with the real mouse over the design from `from` to `to`, points in the design's CSS pixels
+ * (its viewport), in a few steps, as the Area tool is used.
+ */
+export async function dragOverDesign(window, from, to, { shift = false } = {}) {
+  const frame = await window.evaluate(`(() => {
+    const iframe = document.querySelector(${JSON.stringify(DESIGN_FRAME)});
+    const rect = iframe.getBoundingClientRect();
+    return { x: rect.left, y: rect.top, scale: rect.width / iframe.offsetWidth };
+  })()`);
+  const at = (point) => ({ x: frame.x + point.x * frame.scale, y: frame.y + point.y * frame.scale });
+  const modifiers = shift ? 8 : 0;
+  const start = at(from);
+  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...start, modifiers });
+  await window.send("Input.dispatchMouseEvent", { type: "mousePressed", ...start, button: "left", buttons: 1, clickCount: 1, modifiers });
+  for (const step of [0.25, 0.5, 0.75, 1]) {
+    const point = at({ x: from.x + (to.x - from.x) * step, y: from.y + (to.y - from.y) * step });
+    await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point, button: "left", buttons: 1, modifiers });
+  }
+  await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at(to), button: "left", buttons: 0, clickCount: 1, modifiers });
+}
+
 /** The chips of the tray: number, label and title. */
 export const trayChips = (window) =>
   window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${TRAY} .design-chip`)})].map((chip) => ({

@@ -73,14 +73,16 @@ export function useDesignEditing({
   const unavailable = ownChanges.unavailable ?? (scriptsOff ? scriptsOffReason : null);
   const editable = ownChanges.available && !scriptsOff && !viewing;
 
-  const selected = selection.selection;
+  // Direct edits act on elements; an area has none (REQ-179.8).
+  const open = selection.selection;
+  const selected = open === null || open.place.kind === "area" ? null : open.place;
   const targets = useMemo(() => {
     const found: EditTarget[] = [];
     if (selected !== null) {
       found.push({
-        offset: selected.place.offset,
-        styles: reports.get(selected.place.offset)?.styles ?? selected.place.styles,
-        element: { offset: selected.place.offset, stand_in: selected.place.reason === "Own" ? null : selected.place.reason },
+        offset: selected.offset,
+        styles: reports.get(selected.offset)?.styles ?? selected.styles,
+        element: { offset: selected.offset, stand_in: selected.reason === "Own" ? null : selected.reason },
       });
     }
     for (const place of keptHere) {
@@ -96,7 +98,7 @@ export function useDesignEditing({
   }, [selected, keptHere, reports, revision]);
 
   // The open selection is selected again after an edit that keeps its offset: no target before it moved.
-  const selectedOffset = selected?.place.offset ?? null;
+  const selectedOffset = selected?.offset ?? null;
   const keepsSelection = (offsets: readonly number[]) =>
     selectedOffset !== null && offsets.every((offset) => offset >= selectedOffset) ? selectedOffset : undefined;
 
@@ -128,14 +130,14 @@ export function useDesignEditing({
     unavailable ??
     (selected === null
       ? null
-      : selected.place.reason !== "Own"
+      : selected.reason !== "Own"
         ? "Made by the design’s script; ask the agent"
-        : selected.place.text === null
+        : selected.text === null
           ? "Holds more than text; ask the agent"
           : null);
   const startText = useCallback(() => {
     if (selected !== null && editable && textUnavailable === null) {
-      setTextOn({ offset: selected.place.offset, revision });
+      setTextOn({ offset: selected.offset, revision });
     }
   }, [selected, editable, textUnavailable, revision]);
   const closeText = useCallback(() => {
@@ -145,8 +147,8 @@ export function useDesignEditing({
     (text: string) => {
       setTextOn(null);
       if (selected === null) return;
-      const element = { offset: selected.place.offset, stand_in: null };
-      void apply({ Text: { element, text } }, { reselect: selected.place.offset });
+      const element = { offset: selected.offset, stand_in: null };
+      void apply({ Text: { element, text } }, { reselect: selected.offset });
     },
     [selected, apply],
   );
@@ -216,7 +218,7 @@ export function useDesignEditing({
     if (!event.ctrlKey && !event.metaKey && !event.shiftKey && (key === "delete" || key === "backspace")) {
       if (selected === null || !editable) return false;
       void apply({
-        Remove: { element: { offset: selected.place.offset, stand_in: selected.place.reason === "Own" ? null : selected.place.reason } },
+        Remove: { element: { offset: selected.offset, stand_in: selected.reason === "Own" ? null : selected.reason } },
       });
       return true;
     }

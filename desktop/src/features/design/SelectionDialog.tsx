@@ -31,7 +31,9 @@ const narrowBelow = 700;
  * Enter sends. The tool strip sits at its side (below it in a narrow design); the starters show
  * while the field is empty. The composer is the unposted inline discussion on the element; with
  * `design` its Send posts the design request: the kept places, the note and this selection as
- * the last place. Escape closes the dialog and keeps unsent words with the element.
+ * the last place. Escape closes the dialog and keeps unsent words with the element. On an area
+ * (REQ-236) the quote line reads “Area · ‹design›”, and the strip has no element actions and the
+ * line no parent control.
  */
 export function SelectionDialog({
   selection,
@@ -162,7 +164,10 @@ export function SelectionDialog({
     }
   };
 
-  const reason = standInReason(place.reason);
+  const element = place.kind === "area" ? null : place;
+  const reason = element === null ? null : standInReason(element.reason);
+  // Style and Text edit an element; an area has none (REQ-179.8).
+  const elementActions = element === null ? {} : edits;
   const stripped = (
     <ToolStrip
       request={{
@@ -177,8 +182,7 @@ export function SelectionDialog({
         unavailable: places >= maximumPlaces ? `A request holds at most ${String(maximumPlaces)} places` : null,
         onClick: onAnotherPlace,
       }}
-      style={edits.style}
-      text={edits.text}
+      {...elementActions}
     />
   );
 
@@ -205,20 +209,22 @@ export function SelectionDialog({
           <span aria-hidden="true">·</span>
           <span className="comment-composer-text">{screenLabel}</span>
           {reason !== null && <span className="design-selection-reason">{reason}</span>}
-          <span className="design-selection-parent">
-            <IconButton
-              size="mini"
-              label="Select parent"
-              shortcut="["
-              icon={<Icon name="parentElement" size={10} />}
-              onClick={onSelectParent}
-            />
-          </span>
+          {element !== null && (
+            <span className="design-selection-parent">
+              <IconButton
+                size="mini"
+                label="Select parent"
+                shortcut="["
+                icon={<Icon name="parentElement" size={10} />}
+                onClick={onSelectParent}
+              />
+            </span>
+          )}
         </p>
         <Composer
           draft={draft}
           presentation="inline"
-          placeholder="Comment, or ask the agent about this element…"
+          placeholder={`Comment, or ask the agent about this ${element === null ? "area" : "element"}…`}
           focusRequest={snapshot.loaded && !selection.restored ? 1 + starterTicks : starterTicks}
           design={design}
           onPosted={onPosted}

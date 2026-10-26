@@ -1,7 +1,13 @@
-import type { AnchorAttachment, DesignPlace, DiscussionAnchor, ShownDesignRequest } from "../../generated/bindings";
+import type {
+  AnchorAttachment,
+  DesignPlace,
+  DesignViewport,
+  DiscussionAnchor,
+  ShownDesignRequest,
+} from "../../generated/bindings";
 import type { SpecificationAnchors } from "../discussions/useSpecificationAnchors";
-import { elementOffset, maximumPlaces } from "./designSelection";
-import type { PlaceMark } from "./PlaceOverlay";
+import { areaRegion, elementOffset, maximumPlaces, regionBox } from "./designSelection";
+import type { MarkPosition, PlaceMark } from "./PlaceOverlay";
 
 /** Where a discussion's anchor is in the current saved design, or `null` when it is not attached. */
 function attachedAt(anchor: DiscussionAnchor): AnchorAttachment | null {
@@ -15,8 +21,10 @@ export interface PlaceMarkSources {
   path: string;
   /** The saved revision shown; a place of another revision is not drawn. */
   revision: string;
-  /** The start tag of the element the dialog is open on. */
-  selectedOffset: number | null;
+  /** The size the design is shown at; an area is drawn only at the size it was drawn at. */
+  viewport: Pick<DesignViewport, "width" | "height">;
+  /** Where the element or area the dialog is open on is. */
+  selected: MarkPosition | null;
   /** The places of the request kept so far, in all designs. */
   keptCount: number;
   /** The kept places on this design. */
@@ -28,29 +36,48 @@ export interface PlaceMarkSources {
 }
 
 /**
+ * Where a place with `target` is drawn: an area at its region when the design is shown at the size
+ * it was drawn at, any other place on the element at `offset`; `null` when it is not drawn.
+ */
+function positionOf(
+  target: Pick<DesignPlace, "target">,
+  offset: number | null,
+  viewport: Pick<DesignViewport, "width" | "height">,
+): MarkPosition | null {
+  const region = areaRegion(target);
+  if (region !== null) {
+    const area = regionBox(region, viewport);
+    return area === null ? null : { area };
+  }
+  return offset === null ? null : { offset };
+}
+
+/**
  * The marks the overlay draws on a design (SPEC-024 design §6) and the offsets the frame measures
  * for them (at most {@link maximumPlaces}): the selection, the kept places with their numbers, the
- * open discussion's numbers and a marker for each other unresolved discussion on an element.
+ * open discussion's numbers and a marker for each other unresolved discussion on an element. Areas
+ * are drawn at their regions (REQ-236.3) and need no measuring.
  */
 export function placeMarks(sources: PlaceMarkSources): { marks: PlaceMark[]; offsets: number[] } {
-  const { specificationId, path, revision, selectedOffset, keptCount, keptHere, openShown, discussionAnchors, openDiscussion } =
+  const { specificationId, path, revision, viewport, selected, keptCount, keptHere, openShown, discussionAnchors, openDiscussion } =
     sources;
   const listed: PlaceMark[] = [];
-  if (selectedOffset !== null) {
+  if (selected !== null) {
     listed.push({
       key: "selection",
-      offset: selectedOffset,
+      at: selected,
       kind: "selection",
       ...(keptCount > 0 ? { number: keptCount + 1 } : {}),
-      label: "Selected element",
+      label: "area" in selected ? "Selected area" : "Selected element",
     });
   }
   for (const place of keptHere) {
-    const offset = elementOffset(place);
-    if (offset === null || place.not_found || place.source_revision !== revision) continue;
+    if (place.not_found || place.source_revision !== revision) continue;
+    const at = positionOf(place, elementOffset(place), viewport);
+    if (at === null) continue;
     listed.push({
       key: `kept-${String(place.number)}`,
-      offset,
+      at,
       kind: "kept",
       number: place.number,
       label: `Place ${String(place.number)}`,
@@ -61,9 +88,11 @@ export function placeMarks(sources: PlaceMarkSources): { marks: PlaceMark[]; off
       const located = attachedAt(place.anchor);
       if (place.specification_id !== specificationId || place.screen_path !== path || located === null) continue;
       if (located.revision !== revision) continue;
+      const at = positionOf(place, located.range.start, viewport);
+      if (at === null) continue;
       listed.push({
         key: `discussion-${String(place.number)}`,
-        offset: located.range.start,
+        at,
         kind: "discussion",
         number: place.number,
         label: `Open discussion, place ${String(place.number)}`,
@@ -89,7 +118,7 @@ export function placeMarks(sources: PlaceMarkSources): { marks: PlaceMark[]; off
     }
     listed.push({
       key: `marker-${id}`,
-      offset: located.range.start,
+      at: { offset: located.range.start },
       kind: "marker",
       label: `Open discussion ${summary?.title ?? ""}`.trim(),
       onOpen: () => {
@@ -99,7 +128,7 @@ export function placeMarks(sources: PlaceMarkSources): { marks: PlaceMark[]; off
   }
   const wanted = new Set<number>();
   for (const mark of listed) {
-    if (wanted.size < maximumPlaces) wanted.add(mark.offset);
+    if ("offset" in mark.at && wanted.size < maximumPlaces) wanted.add(mark.at.offset);
   }
   return { marks: listed, offsets: [...wanted] };
 }

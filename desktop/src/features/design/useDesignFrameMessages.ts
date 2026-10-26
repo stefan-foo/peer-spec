@@ -9,8 +9,8 @@ import { type DrawnBox, drawnBox } from "./designSelection";
 import type { PlaceReports } from "./PlaceOverlay";
 import type { DesignSelectionControls } from "./useDesignSelection";
 
-/** The keys of the tools that arrive with later increments (Area and Play). */
-const futureToolKeys: ReadonlySet<string> = new Set(["r", "p", "Enter"]);
+/** The keys of the tools that arrive with later increments (Play). */
+const futureToolKeys: ReadonlySet<string> = new Set(["p", "Enter"]);
 
 /** `[` selects the parent of the selected element, `]` its first child (REQ-179.1). */
 export function relativeDirection(key: string): "parent" | "child" | null {
@@ -52,6 +52,8 @@ export interface FrameMessageState {
   /** An Escape the frame forwarded when nothing is selected; the reader decides what it ends. */
   onEscape: () => void;
   toggleSelect: () => void;
+  /** R: chooses the Area tool, or leaves it (REQ-178.1). */
+  toggleArea: () => void;
   cancelReattach: () => void;
   refreshAccounting: () => void;
   /** A clicked link, when the person did the clicking. */
@@ -90,7 +92,8 @@ export function useDesignFrameMessages(
       const target = frame.current?.contentWindow;
       const open = latest.current.selection.selection;
       const direction = relativeDirection(key);
-      if (target === null || target === undefined || open === null || direction === null) return;
+      // An area has no parent or child element.
+      if (target === null || target === undefined || open === null || open.place.kind === "area" || direction === null) return;
       postToDesignFrame(target, { name: "selectRelative", payload: { offset: open.place.offset, direction } });
     },
     [frame],
@@ -128,6 +131,8 @@ export function useDesignFrameMessages(
           if (shell !== null) focusNextRegion(shell, key.shift ? -1 : 1);
         } else if (plain && key.key.toLowerCase() === "v") {
           if (now.designMode && now.canComment) now.toggleSelect();
+        } else if (plain && key.key.toLowerCase() === "r") {
+          if (now.designMode && now.canComment) now.toggleArea();
         } else if (plain && relativeDirection(key.key) !== null) {
           moveSelection(key.key);
         } else if (plain && futureToolKeys.has(key.key)) {
