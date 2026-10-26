@@ -909,6 +909,22 @@ fn a_design_request_is_sent_after_the_host_kept_its_pictures() {
             .any(|command| command.op == posted.op && command.input.contains_key("design"))
     );
 
+    // The guest forgets a picture once its command is sent: a later command that references the
+    // same picture uploads it again, as the host used the first upload up.
+    let mut again = command(&target);
+    again
+        .input
+        .insert("design".into(), design_post(digest, &picture));
+    sink.submit(again.clone());
+    link.wake();
+    let receipt = wait_until(|| {
+        sink.receipts()
+            .into_iter()
+            .find(|receipt| receipt.op == again.op)
+    });
+    assert_eq!(receipt.state, ReceiptState::Committed);
+    assert_eq!(host.authority.uploads().len(), 2);
+
     host.authority.refuse_uploads();
     let other = tiny_png(2);
     let other_digest = sink.add_picture(other.clone());
@@ -932,7 +948,10 @@ fn a_design_request_is_sent_after_the_host_kept_its_pictures() {
             .any(|command| command.op == refused.op)
     );
 
-    let note = design_note(WireUuid(uuid::Uuid::new_v4()), WireUuid(uuid::Uuid::new_v4()));
+    let note = design_note(
+        WireUuid(uuid::Uuid::new_v4()),
+        WireUuid(uuid::Uuid::new_v4()),
+    );
     host.authority.set_design_notes(vec![note.clone()]);
     host.authority.commit(0);
     wait_until(|| sink.design_notes().contains(&note).then_some(()));
@@ -944,6 +963,8 @@ fn a_design_request_is_sent_after_the_host_kept_its_pictures() {
     };
     assert_eq!(for_host(&posted, without), None);
     let mut plain = command(&target);
-    plain.input.insert("body".into(), serde_json::json!("Hello"));
+    plain
+        .input
+        .insert("body".into(), serde_json::json!("Hello"));
     assert_eq!(for_host(&plain, without), Some(plain.clone()));
 }

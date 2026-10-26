@@ -22,6 +22,7 @@ use super::protocol::control::ErrorCategory;
 use super::protocol::events::EventRecord;
 use super::protocol::frame::FrameKind;
 use super::protocol::presence::TYPING_LEASE;
+use super::protocol::replication::UploadOutcome;
 use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use super::protocol::{ControlMessage, DecodeError, wire_names};
 use super::trust::MemberRole;
@@ -91,10 +92,16 @@ pub trait SessionAuthority: Send + Sync {
     fn design_notes(&self, records: &[EventRecord]) -> Vec<DesignNote>;
     /// Every disclosed message's design request, sent once when a capable member resumes.
     fn all_design_notes(&self) -> Vec<DesignNote>;
-    /// A design picture `member` uploaded (`design`). Returns whether it was kept: bytes that
-    /// match `digest` and are a PNG or JPEG design picture are installed and remembered for that
-    /// member's next command that references them; anything else is refused and stores nothing.
-    fn upload(&self, member: WireUuid, digest: &Sha256Digest, bytes: &[u8]) -> bool;
+    /// A design picture `member` uploaded (`design`), after the host checked that the member may
+    /// post. Bytes that match `digest` and are a PNG or JPEG design picture are held in memory
+    /// for that member's next command that references them (`Kept`), at most one request's
+    /// pictures per member (`Busy` beyond); anything else is `Refused`. Nothing reaches the store
+    /// until a command uses the picture.
+    fn upload(&self, member: WireUuid, digest: &Sha256Digest, bytes: &[u8]) -> UploadOutcome;
+    /// `member` attached a new connection group: forgets the pictures it uploaded earlier that no
+    /// command used. Called by the session while it holds its state lock: it must not call back
+    /// into the session or wait.
+    fn group_started(&self, member: WireUuid);
 }
 
 /// Where a guest replica reconnects: everything the link needs after an app restart.
@@ -732,7 +739,10 @@ pub struct HostCapabilities {
 /// Without `agent-requests` a message's `addressed` field is removed (its strict decoder would
 /// refuse it) and a `ReportAgentOutcome` is not sent. Without `design` a message that carries a
 /// design request is not sent: its pictures and places would be lost, so it is refused instead.
-pub fn for_host(command: &CommandEnvelope, capabilities: HostCapabilities) -> Option<CommandEnvelope> {
+pub fn for_host(
+    command: &CommandEnvelope,
+    capabilities: HostCapabilities,
+) -> Option<CommandEnvelope> {
     let message = matches!(
         command.kind,
         CommandKind::PostMessage | CommandKind::CreateDiscussion

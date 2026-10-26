@@ -55,7 +55,7 @@ use super::protocol::presence::{
 };
 use super::protocol::replication::{
     MAX_OBJECT_BYTES, MAX_OBJECT_REQUEST_DIGESTS, MAX_UPLOAD_BYTES, ObjectReply, ObjectRequest,
-    ObjectUpload, Resume, UploadReply,
+    ObjectUpload, Resume, UploadOutcome, UploadReply,
 };
 use super::protocol::scalar::{Sha256Digest, WireUuid};
 use super::share::{
@@ -846,10 +846,12 @@ impl From<CollaborationGateError> for LinkError {
 ///   [`MAX_TRANSIENT_ANSWERS`]th such answer goes to [`ReplicaSink::resends_exhausted`];
 /// - objects: [`ReplicaSink::missing_objects`] are fetched, at most
 ///   [`MAX_OBJECT_REQUEST_DIGESTS`] per request, into [`ReplicaSink::store_object`]; with
-///   `design`, the pictures an outgoing command references ([`uploads_of`]) are uploaded first,
-///   and the control path holds that command until the host kept every one of them in this
-///   group (a refused picture settles the command as refused, `IntegrityFailed`); a command with
-///   a design request is refused (`IncompatibleProtocol`) by a host without `design`;
+///   `design`, the pictures of the next outgoing design command ([`uploads_of`]) are uploaded
+///   just before it, one command at a time, and the control path holds that command until the
+///   host kept every one of them (a refused picture settles the command as refused,
+///   `IntegrityFailed`; a host still holding unused pictures, `Busy`, ends the group); a sent
+///   command's pictures are forgotten, so a resend uploads them again; a command with a design
+///   request is refused (`IncompatibleProtocol`) by a host without `design`;
 /// - presence: [`Self::set_presence`] (and the code context, agent activity and typing) is sent
 ///   at most every 250 ms and the host's states go to [`ReplicaSink::presence`]; activity and
 ///   typing only when the host negotiated `presence-activity`.
@@ -1387,6 +1389,7 @@ impl LinkWorker {
                 let outgoing = self.sink.outgoing();
                 sent.retain(|op| outgoing.iter().any(|command| command.op == *op));
                 resends.retain_queued(&outgoing);
+                lock(uploads).retain_outgoing(&outgoing);
                 for command in &outgoing {
                     if sent.contains(&command.op) {
                         continue;
@@ -1394,21 +1397,31 @@ impl LinkWorker {
                     // A host without an optional capability never sees its fields or commands.
                     let Some(command) = for_host(command, capabilities) else {
                         sent.insert(command.op);
-                        self.sink.receipt(&failed(command.op, ErrorCategory::IncompatibleProtocol));
+                        self.sink
+                            .receipt(&failed(command.op, ErrorCategory::IncompatibleProtocol));
                         continue;
                     };
-                    // A design request waits until the host kept each of its pictures.
-                    match lock(uploads).state(&uploads_of(&command)) {
-                        UploadState::Waiting => continue,
-                        UploadState::Refused => {
-                            sent.insert(command.op);
-                            self.sink.receipt(&failed(command.op, ErrorCategory::IntegrityFailed));
-                            continue;
-                        }
-                        UploadState::Kept => {
-                            sent.insert(command.op);
+                    // A design request waits until the host kept each of its pictures, uploaded
+                    // just before it, one command at a time.
+                    let pictures = uploads_of(&command);
+                    if !pictures.is_empty() {
+                        let state = lock(uploads).state(command.op, &pictures);
+                        match state {
+                            UploadState::Started => {
+                                self.shared().objects_wake.store(true, Ordering::SeqCst);
+                                continue;
+                            }
+                            UploadState::Waiting => continue,
+                            UploadState::Refused => {
+                                sent.insert(command.op);
+                                self.sink
+                                    .receipt(&failed(command.op, ErrorCategory::IntegrityFailed));
+                                continue;
+                            }
+                            UploadState::Kept => lock(uploads).sent(command.op),
                         }
                     }
+                    sent.insert(command.op);
                     match connection.send(&command, Instant::now() + LINK_SEND_DEADLINE) {
                         Ok(()) => last_sent = Instant::now(),
                         // Never sent: the command itself is outside the protocol bounds, so
@@ -1590,25 +1603,20 @@ impl LinkWorker {
         }
     }
 
-    /// Uploads the pictures that outgoing commands reference and the host has not answered in
-    /// this group yet, and records each answer; wakes the control path when any was answered.
-    /// A picture this device no longer holds is recorded as refused without asking the host.
-    /// Returns whether anything was sent.
+    /// Uploads the pictures of the design command the control path holds that the host has not
+    /// answered yet, and records each answer; wakes the control path after each. A picture this
+    /// device no longer holds is recorded as refused without asking the host. A `Busy` host still
+    /// holds pictures no command used: the group ends, and the host forgets them when the next
+    /// group attaches. Returns whether anything was sent.
     fn upload_pictures(
         &self,
         connection: &mut GuestConnection,
         group_end: &AtomicBool,
         uploads: &Mutex<GroupUploads>,
     ) -> Result<bool, GroupEnd> {
-        let mut wanted: Vec<Sha256Digest> = self
-            .sink
-            .outgoing()
-            .iter()
-            .flat_map(uploads_of)
-            .filter(|digest| !lock(uploads).answered(digest))
-            .collect();
-        wanted.sort_unstable();
-        wanted.dedup();
+        let Some((op, wanted)) = lock(uploads).unanswered() else {
+            return Ok(false);
+        };
         let mut sent = false;
         for digest in wanted {
             self.check(group_end)?;
@@ -1619,11 +1627,15 @@ impl LinkWorker {
             {
                 Some(bytes) => {
                     sent = true;
-                    upload_object(connection, digest, &bytes)?
+                    match upload_object(connection, digest, &bytes)? {
+                        UploadOutcome::Kept => true,
+                        UploadOutcome::Refused => false,
+                        UploadOutcome::Busy => return Err(GroupEnd::Retry),
+                    }
                 }
                 None => false,
             };
-            lock(uploads).record(digest, kept);
+            lock(uploads).record(op, digest, kept);
             self.shared().outbox_wake.store(true, Ordering::SeqCst);
         }
         Ok(sent)
@@ -1687,47 +1699,112 @@ impl LinkWorker {
     }
 }
 
-/// A group's uploads of design pictures (`design`): the host's answers on this group's object
-/// path. The control path holds a command until each picture it references was kept; a new
-/// group starts empty and uploads again, since the host keeps uploads in memory only.
+/// A group's upload of design pictures (`design`): one command's pictures at a time. The control
+/// path names the design command it holds; the object path uploads that command's pictures just
+/// before it is sent, and the record is forgotten once the command is sent or settled refused.
+/// The host uses an upload up with the command that references it, so a resent command uploads
+/// its pictures again.
 #[derive(Debug, Default)]
 struct GroupUploads {
+    current: Option<CommandUploads>,
+}
+
+/// The pictures of the design command being uploaded and the host's answers so far.
+#[derive(Debug)]
+struct CommandUploads {
+    op: WireUuid,
+    pictures: Vec<Sha256Digest>,
     kept: HashSet<Sha256Digest>,
-    refused: HashSet<Sha256Digest>,
+    refused: bool,
 }
 
 /// Whether a command's pictures may go to the host ([`GroupUploads::state`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UploadState {
-    /// Every picture was kept (or the command has none): send it.
+    /// Every picture was kept: send the command now.
     Kept,
-    /// A picture has no answer yet: hold the command.
+    /// The command's pictures are now the ones to upload: wake the object path and hold it.
+    Started,
+    /// A picture has no answer yet, or another command's pictures are being uploaded: hold it.
     Waiting,
     /// The host refused a picture: the command cannot succeed.
     Refused,
 }
 
 impl GroupUploads {
-    fn answered(&self, digest: &Sha256Digest) -> bool {
-        self.kept.contains(digest) || self.refused.contains(digest)
-    }
-
-    fn record(&mut self, digest: Sha256Digest, kept: bool) {
-        if kept {
-            self.kept.insert(digest);
-        } else {
-            self.refused.insert(digest);
-        }
-    }
-
-    /// What the pictures `digests` of one command allow.
-    fn state(&self, digests: &[Sha256Digest]) -> UploadState {
-        if digests.iter().any(|digest| self.refused.contains(digest)) {
+    /// What the pictures `digests` of command `op` allow; starts uploading them when no other
+    /// command's pictures are being uploaded. A refused command's record is forgotten here; a
+    /// kept one's once it is sent ([`Self::sent`]).
+    fn state(&mut self, op: WireUuid, digests: &[Sha256Digest]) -> UploadState {
+        let Some(current) = &self.current else {
+            self.current = Some(CommandUploads {
+                op,
+                pictures: digests.to_vec(),
+                kept: HashSet::new(),
+                refused: false,
+            });
+            return UploadState::Started;
+        };
+        if current.op != op {
+            UploadState::Waiting
+        } else if current.refused {
+            self.current = None;
             UploadState::Refused
-        } else if digests.iter().all(|digest| self.kept.contains(digest)) {
+        } else if current
+            .pictures
+            .iter()
+            .all(|digest| current.kept.contains(digest))
+        {
             UploadState::Kept
         } else {
             UploadState::Waiting
+        }
+    }
+
+    /// The command `op` was sent (or settled without the host): its pictures are forgotten.
+    fn sent(&mut self, op: WireUuid) {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|current| current.op == op)
+        {
+            self.current = None;
+        }
+    }
+
+    /// Forgets the command being uploaded when it is no longer outgoing.
+    fn retain_outgoing(&mut self, outgoing: &[CommandEnvelope]) {
+        if let Some(current) = &self.current
+            && !outgoing.iter().any(|command| command.op == current.op)
+        {
+            self.current = None;
+        }
+    }
+
+    /// The command being uploaded and its pictures the host has not answered yet.
+    fn unanswered(&self) -> Option<(WireUuid, Vec<Sha256Digest>)> {
+        let current = self.current.as_ref().filter(|current| !current.refused)?;
+        Some((
+            current.op,
+            current
+                .pictures
+                .iter()
+                .filter(|digest| !current.kept.contains(*digest))
+                .copied()
+                .collect(),
+        ))
+    }
+
+    /// Records the host's answer for picture `digest` of command `op` (ignored when that command
+    /// is no longer the one being uploaded).
+    fn record(&mut self, op: WireUuid, digest: Sha256Digest, kept: bool) {
+        let Some(current) = self.current.as_mut().filter(|current| current.op == op) else {
+            return;
+        };
+        if kept {
+            current.kept.insert(digest);
+        } else {
+            current.refused = true;
         }
     }
 }
@@ -1748,13 +1825,12 @@ fn failed(op: WireUuid, category: ErrorCategory) -> Receipt {
     }
 }
 
-/// Offers `bytes` as the object `digest`, sends its chunks and receives the host's answer:
-/// whether it kept them.
+/// Offers `bytes` as the object `digest`, sends its chunks and receives the host's answer.
 fn upload_object(
     connection: &mut GuestConnection,
     digest: Sha256Digest,
     bytes: &[u8],
-) -> Result<bool, GroupEnd> {
+) -> Result<UploadOutcome, GroupEnd> {
     LinkWorker::send(
         connection,
         &ObjectUpload {
@@ -1785,7 +1861,7 @@ fn upload_object(
     if reply.object != digest {
         return Err(GroupEnd::Retry);
     }
-    Ok(reply.accepted)
+    Ok(reply.outcome)
 }
 
 /// Receives the host's reply for `digest` and, when available, its chunks in order.

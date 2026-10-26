@@ -27,14 +27,15 @@
 //! and picture rules); used by `hosting` (reads and the guest's commands) and `replica` (writes
 //! and the outbox).
 use super::attachment_notes::WireAttachment;
-use super::hosting::{local_message, wire_id};
+use super::hosting::{local_message_of, wire_id};
 use super::protocol::command::CommandEnvelope;
 use super::protocol::frame::FrameKind;
 use super::protocol::scalar::{Sha256Digest, WireUuid};
 use super::protocol::{ControlMessage, DecodeError, strict_json, wire_names};
-use crate::WorkbenchError;
 use crate::attachments::{self, Attachment, Holder};
 use crate::design::requests::{self as design, MAXIMUM_PLACES, MAXIMUM_WORDS_BYTES};
+use crate::spec_path::SpecPath;
+use crate::{WorkbenchError, files};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -42,8 +43,12 @@ use std::collections::HashSet;
 /// Most notes in one [`DesignNotes`] message. A request with many places is large (each place's
 /// words allow 4 KiB), so every note travels alone.
 pub const MAX_DESIGN_NOTES: usize = 1;
-/// Most pictures one request lists (`design_pictures.ordinal`).
-const MAXIMUM_PICTURES: usize = 10;
+/// Most pictures one shared message lists (`design_pictures.ordinal`): a message's attachment
+/// limit. This is deliberately more than a person's request may capture
+/// ([`design::MAXIMUM_PICTURES`], which a guest's upload and the host's recording enforce): the
+/// notes also carry the host's look-again messages, whose variation result has pictures of three
+/// screens in three alternatives each.
+const MAXIMUM_PICTURES: usize = attachments::MAX_ATTACHMENTS;
 /// Most blocked requests one request lists (REQ-173.5).
 const MAXIMUM_BLOCKED: usize = 50;
 /// Most bytes of a path, a canvas node, a size or action detail, or a blocked entry's field.
@@ -217,7 +222,9 @@ impl WireDesignRequest {
             && self.pictures.iter().zip(1..).all(|(picture, ordinal)| {
                 picture.ordinal == ordinal
                     && bounded(&picture.screen_path)
-                    && picture.variant.is_none_or(|variant| (1..=3).contains(&variant))
+                    && picture
+                        .variant
+                        .is_none_or(|variant| (1..=3).contains(&variant))
                     && picture.attachment.is_some() != picture.no_picture_reason.is_some()
                     && picture.no_picture_reason.as_deref().is_none_or(bounded)
             })
@@ -359,7 +366,8 @@ pub(crate) fn request_of(
         return Ok(None);
     };
     let damaged = |what: &str| WorkbenchError::RecoveryRequired(format!("A stored design {what}."));
-    let action = WireDesignAction::from_name(&action).ok_or_else(|| damaged("action is unknown"))?;
+    let action =
+        WireDesignAction::from_name(&action).ok_or_else(|| damaged("action is unknown"))?;
     let blocked: Vec<design::StoredBlocked> = serde_json::from_str(&blocked)?;
     let mut places_query = connection.prepare_cached(
         "SELECT number,kind,screen_path,screen_node,source_revision,evidence,words,details
@@ -381,7 +389,16 @@ pub(crate) fn request_of(
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .map(
-            |(number, kind, screen_path, screen_node, source_revision, evidence, words, details)| {
+            |(
+                number,
+                kind,
+                screen_path,
+                screen_node,
+                source_revision,
+                evidence,
+                words,
+                details,
+            )| {
                 Ok(WireDesignPlace {
                     number,
                     kind: WirePlaceKind::from_name(&kind)
@@ -579,6 +596,16 @@ pub(crate) fn record(
     let mut ordinals = Vec::with_capacity(request.pictures.len());
     let mut named: HashSet<WireUuid> = HashSet::new();
     for picture in &request.pictures {
+        // A look-again picture names its screen without a place: it is held to the same path
+        // rules as a place's screen.
+        if SpecPath::parse(&picture.screen_path).is_err()
+            || !matches!(
+                files::kind(&picture.screen_path),
+                crate::DocumentKind::Design
+            )
+        {
+            return Err(invalid("picture is not of an HTML design"));
+        }
         let on_a_place = request
             .places
             .iter()
@@ -597,7 +624,9 @@ pub(crate) fn record(
                     .position(|attachment: &Attachment| {
                         WireUuid::parse(&attachment.id).ok() == Some(id)
                     })
-                    .ok_or_else(|| invalid("picture names an attachment its message does not list"))?;
+                    .ok_or_else(|| {
+                        invalid("picture names an attachment its message does not list")
+                    })?;
                 Some(position as i64)
             }
         };
@@ -685,13 +714,14 @@ fn forget_message(connection: &Connection, message_id: &str) -> Result<(), Workb
 /// Makes the design request of the replica message named by `note` the note's, inside the
 /// caller's transaction, with the places on `specification_id` (the replica's). Returns the
 /// message's conversation when the request changed; `None` for a message this replica does not
-/// hold, one whose pictures' attachments it does not list yet, or an identical request.
+/// hold in a discussion of `specification_id`, one whose pictures' attachments it does not list
+/// yet, or an identical request.
 pub(crate) fn apply_note(
     connection: &Connection,
     specification_id: &str,
     note: &DesignNote,
 ) -> Result<Option<String>, WorkbenchError> {
-    let Some(message) = local_message(connection, note.message)? else {
+    let Some(message) = local_message_of(connection, specification_id, note.message)? else {
         return Ok(None);
     };
     let listed = attachments::list(connection, Holder::Message(&message))?;
