@@ -45,6 +45,19 @@
       "fields": {},
       "purpose": "Remove every previewed style and tweak, restoring the inline styles the design had."
     },
+    "scrollTo": {
+      "fields": {
+        "x": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        },
+        "y": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        }
+      },
+      "purpose": "Scroll the document to x, y in CSS pixels at once (the other side of a rendered review scrolled); from then on the probe reports scroll."
+    },
     "select": {
       "fields": {
         "offset": {
@@ -303,6 +316,19 @@
         }
       },
       "purpose": "The design loaded in its view: the view id the probe was served for, the document's size in CSS pixels, and whether its fonts finished loading. Sent again when the fonts finish."
+    },
+    "scroll": {
+      "fields": {
+        "x": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        },
+        "y": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        }
+      },
+      "purpose": "The document's scroll position changed, in CSS pixels (review scroll sync, REQ-186.1). Reported only after the host's first scrollTo, at most once per animation frame, and not for the position a scrollTo itself set."
     }
   },
   "probe": {

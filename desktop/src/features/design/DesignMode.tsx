@@ -63,6 +63,12 @@ export interface DesignMode {
   dismissOpenInBrowserFailure: () => void;
   /** Records the viewport width a design declares (`null` when it declares none), as its view registers. */
   declareViewportWidth: (specificationId: string, path: string, width: number | null) => void;
+  /**
+   * The size any design opens at, shown or not, by the rule of `size` (REQ-175.2, D66): the one
+   * chosen for it while the app runs, else `declaredWidth`, else the size last used in its
+   * specification, else Fit width. A rendered review starts at it (REQ-186.1).
+   */
+  sizeFor: (specificationId: string, path: string, declaredWidth: number | null) => DesignSize;
 }
 
 const DesignModeContext = createContext<DesignMode | null>(null);
@@ -187,11 +193,18 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const specificationId = document?.key.specificationId;
-  const declaredWidth = shown === null ? undefined : declaredWidths.get(shown);
-  const declaredSize = declaredWidth === undefined ? null : declaredWidthSize(declaredWidth);
-  const chosenSize = shown === null ? undefined : sizes.get(shown);
-  const lastSize = specificationId === undefined ? undefined : lastSizes.get(specificationId);
-  const size = chosenSize ?? declaredSize ?? lastSize ?? fitWidth;
+  const sizeFor = useCallback(
+    (specification: string, path: string, width: number | null) =>
+      sizes.get(keyOf({ specificationId: specification, path })) ??
+      (width === null ? null : declaredWidthSize(width)) ??
+      lastSizes.get(specification) ??
+      fitWidth,
+    [sizes, lastSizes],
+  );
+  const size =
+    shown === null || document === null
+      ? fitWidth
+      : sizeFor(document.key.specificationId, document.key.path, declaredWidths.get(shown) ?? null);
   const setSize = useCallback(
     (next: DesignSize) => {
       if (shown === null || specificationId === undefined) return;
@@ -236,6 +249,7 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
       openInBrowserFailure,
       dismissOpenInBrowserFailure,
       declareViewportWidth,
+      sizeFor,
     }),
     [
       shown,
@@ -261,9 +275,23 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
       openInBrowserFailure,
       dismissOpenInBrowserFailure,
       declareViewportWidth,
+      sizeFor,
     ],
   );
   return <DesignModeContext.Provider value={value}>{children}</DesignModeContext.Provider>;
+}
+
+/**
+ * The size a design opens at ({@link DesignMode.sizeFor}). A detached discussion window has no
+ * design mode, so there it is the declared width's size, else Fit width.
+ */
+export function useDesignSizeFor(): DesignMode["sizeFor"] {
+  const mode = useContext(DesignModeContext);
+  return useCallback(
+    (specificationId: string, path: string, width: number | null) =>
+      mode?.sizeFor(specificationId, path, width) ?? (width === null ? null : declaredWidthSize(width)) ?? fitWidth,
+    [mode],
+  );
 }
 
 /** The shown design's state; use inside a {@link DesignModeProvider}. */

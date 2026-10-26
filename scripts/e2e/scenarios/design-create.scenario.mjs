@@ -1,9 +1,10 @@
-// SPEC-024 T2.7 (REQ-187.1 to .3, D65, D67; SCN-484 without the rendered change card, SCN-586 without the
+// SPEC-024 T2.7 (REQ-187.1 to .3, D65, D67; SCN-484 with the rendered change card of T5.2, SCN-586 without the
 // empty-canvas part): Design a screen… is the last item of a specification's ⋯ menu in the navigator and
 // the only design control of a specification without designs (this one and a backend-only one show no
 // Designs group). It opens a composer for a new discussion ("Design a screen", "Describe the screen") that
 // sends to your agent; the turn carries the design guide and no design request; the scripted agent's new
-// `designs/settings.html` arrives as an added file of an ordinary proposal, and after Accept the Documents
+// `designs/settings.html` arrives as an added file of an ordinary proposal whose card renders it (only the
+// after side, at its declared 393 px width, REQ-186), and after Accept the Documents
 // pop-up lists it in a "Designs" group and it opens rendered. Needs the fake-codex binary.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -166,6 +167,18 @@ export async function run(app) {
   const text = await window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .proposal-card`)}).innerText`);
   check(text.includes("settings.html"), `The change card does not list the added file: ${JSON.stringify(card)} ${JSON.stringify(text)}.`);
   check(!existsSync(join(folder, DESIGN)), "The design exists before Accept.");
+  // SCN-484, REQ-186: the new design renders in the card, after side only, with its elements outlined.
+  const renderedCard = await window.waitUntil("the new design rendered in the card", () =>
+    window.evaluate(`(() => {
+      const root = document.querySelector(${JSON.stringify(`${PANEL_THREAD} .proposal-card .rendered-review`)});
+      if (root === null) return null;
+      const frames = [...root.querySelectorAll("iframe.rendered-review-frame")].map((frame) => frame.dataset.side);
+      const outlines = root.querySelectorAll('.design-mark[data-kind="added"]').length;
+      return frames.length > 0 && outlines > 0 ? { frames, outlines, labels: root.querySelectorAll(".rendered-review-label").length } : null;
+    })()`), { timeout: 30_000 });
+  check(renderedCard.frames.join() === "after" && renderedCard.labels === 0, `The new design's card renders ${JSON.stringify(renderedCard)}; expected only the after side, unlabelled.`);
+  await window.waitUntil("the new design's title in the card", () =>
+    window.evaluateInFrame(`${PANEL_THREAD} .proposal-card iframe.rendered-review-frame`, `document.getElementById("title")?.textContent === "Settings"`), { timeout: 20_000 });
   await shot(window, "03-change-card");
   await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${PANEL_THREAD} .proposal-card button`)})].find((button) => button.textContent.trim() === "Accept").click()`);
   await window.waitUntil("the design on disk", () => existsSync(join(folder, DESIGN)), { timeout: 30_000 });

@@ -1,0 +1,101 @@
+/*
+ * The rendered review of a design change (SPEC-024 REQ-186): before and after panes side by side,
+ * each a scaled design frame with the changed elements outlined by the application.
+ */
+.rendered-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rendered-review-panes {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+/* In the full review the panes fill the content area. */
+.rendered-review:not([data-compact]) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.rendered-review-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+
+.rendered-review-label {
+  max-width: 100%;
+  height: 16px;
+  font-size: var(--font-size-caption);
+  line-height: 16px;
+  color: var(--color-text-secondary);
+}
+
+.rendered-review-frame-box {
+  position: relative;
+  flex: 0 0 auto;
+  overflow: hidden;
+  /* A design is drawn as in a browser: light, whatever the app's appearance. */
+  color-scheme: light;
+  background: Canvas;
+  border-radius: 4px;
+  outline: 1px solid var(--color-separator);
+}
+
+.rendered-review-frame {
+  display: block;
+  border: 0;
+  transform-origin: 0 0;
+  color-scheme: light;
+  background: Canvas;
+}
+
+.rendered-review-failure {
+  margin: 0;
+}
+
+/*
+ * Changed elements: green after the change, red before it. A design is always drawn light, so the
+ * outlines use the light values of the diff colours (--diff-add-text, --diff-remove-text) in both
+ * appearances; the tokens themselves resolve to the app's appearance.
+ */
+.design-mark[data-kind="added"] {
+  border: 2px solid #17663a;
+  border-radius: 2px;
+}
+
+.design-mark[data-kind="removed"] {
+  border: 2px solid #b42318;
+  border-radius: 2px;
+}
+
+/* The Rendered | Source choice and the size of a design file in a change card or the full review. */
+.rendered-review-controls {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.rendered-review-controls .design-bar-text-button {
+  height: 24px;
+  padding: 0 var(--space-2);
+  margin-inline-start: auto;
+  font-size: var(--font-size-caption);
+}
+
+/* A design file's lines in a change card: the controls above its rendered display or source. */
+.change-card-design {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
