@@ -8,6 +8,7 @@ import type {
   DesignMessage,
   DesignPictureClip,
   DesignPlaceTarget,
+  DesignReviewViews,
   DesignSubmitRequest,
   DesignView,
   DesignViewAccounting,
@@ -276,4 +277,13 @@ export function reattachDiscussionToElement(
     expected_revision: expectedRevision,
     target,
   });
+}
+
+/**
+ * `design_review_views`: the designs a proposal contains, each with its entry kind (an `Added` design has
+ * no before side, a `Deleted` one no after side) and the start-tag offsets to outline in the before and
+ * after views. Show a side by registering a view with a `ProposalBefore` or `ProposalAfter` source.
+ */
+export function designReviewViews(proposalId: string): Promise<DesignReviewViews> {
+  return call("design_review_views", { proposal_id: proposalId });
 }

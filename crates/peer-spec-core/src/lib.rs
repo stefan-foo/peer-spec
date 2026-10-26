@@ -68,6 +68,8 @@ pub use collaboration::hosting::{
 pub use design::custom_properties::{CustomProperty, CustomPropertyKind, TokenSource};
 pub use design::edit::{DesignEdit, DesignEditElement, StyleProperty};
 pub use design::request_context::PictureRole;
+pub use design::review::{DesignReviewScreen, DesignReviewViews};
+pub use design::source_map::ChangedElements;
 pub use design::requests::{
     CaptureResult, CapturedPicture, DesignAction, DesignDraft, DesignDraftInput,
     DesignPictureContent, DesignPlace, DesignPlaceBox, DesignPlaceDetails, DesignPlaceInput,

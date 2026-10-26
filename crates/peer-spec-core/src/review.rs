@@ -308,6 +308,17 @@ impl Workbench {
         let row = crate::specification(&self.core.catalog(), &proposal.summary.specification_id)?;
         preview::detail(previous, records, self.core.objects(), proposal, &row.path)
     }
+
+    /// The specification and affected entries of a retained proposal in any status, read
+    /// through the read pool; the entries' objects are read with [`read_object`]. A proposal
+    /// that is not retained is [`WorkbenchError::Unavailable`].
+    pub(crate) fn proposal_entries(
+        &self,
+        proposal_id: &str,
+    ) -> Result<(String, Vec<Entry>), WorkbenchError> {
+        let proposal = persistence::load(&*self.core.reads()?, proposal_id)?;
+        Ok((proposal.summary.specification_id, proposal.entries))
+    }
 }
 
 /// Only a Request edit capture of the run's own discussion and specification publishes source

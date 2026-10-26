@@ -18,9 +18,13 @@
 //! after tokenizing, so parsing stays linear however deeply unclosed elements nest.
 //!
 //! The map borrows the revision's text; offsets are UTF-8 byte offsets of that text, including a
-//! byte-order mark. It depends on `files` (the text limit) and `anchors` (line numbers) only.
+//! byte-order mark. It depends on `files` (the text limit), `anchors` (line numbers) and
+//! `source_diff` (the line comparison behind [`changed_elements`]) only.
 
 use crate::{anchors::SourceLines, files::TEXT_LIMIT};
+use serde::Serialize;
+use similar::DiffTag;
+use std::time::{Duration, Instant};
 use std::{collections::HashMap, fmt, ops::Range};
 
 /// The attribute the served copy adds to every start tag, holding the tag's source offset.
@@ -423,6 +427,111 @@ impl<'a> SourceMap<'a> {
                     .flatten()
             })
     }
+
+    /// The elements to outline for `regions`, changed byte ranges of this revision: an element
+    /// whose full range lies inside a region while its parent's does not (an inserted or removed
+    /// subtree is outlined once, at its top), and an element that overlaps a region partly while
+    /// none of its children meets it (the innermost element holding an edit, or a start tag whose
+    /// attributes changed). Start-tag offsets in source order, at most
+    /// [`MAXIMUM_CHANGED_ELEMENTS`].
+    fn touched_elements(&self, regions: &[Range<usize>]) -> Vec<u32> {
+        let meets = |range: &Range<usize>, region: &Range<usize>| {
+            range.start < region.end && region.start < range.end
+        };
+        let inside = |range: &Range<usize>, region: &Range<usize>| {
+            region.start <= range.start && range.end <= region.end
+        };
+        self.elements
+            .iter()
+            .filter(|element| {
+                let range = element.full_range();
+                regions.iter().any(|region| {
+                    if inside(&range, region) {
+                        !element
+                            .parent
+                            .and_then(|parent| self.element(parent))
+                            .is_some_and(|parent| inside(&parent.full_range(), region))
+                    } else {
+                        meets(&range, region)
+                            && !element.children.iter().any(|child| {
+                                self.element(*child)
+                                    .is_some_and(|child| meets(&child.full_range(), region))
+                            })
+                    }
+                })
+            })
+            .take(MAXIMUM_CHANGED_ELEMENTS)
+            // The source is at most the text limit, so every offset fits.
+            .map(|element| u32::try_from(element.offset()).unwrap_or(u32::MAX))
+            .collect()
+    }
+}
+
+/// Most elements [`changed_elements`] reports per side (design §5).
+pub const MAXIMUM_CHANGED_ELEMENTS: usize = 200;
+/// How long the line comparison behind [`changed_elements`] may search for the closest match;
+/// past it the comparison gives broader changed regions, never a wrong one.
+const CHANGED_ELEMENTS_BUDGET: Duration = Duration::from_millis(250);
+
+/// The elements a change between two revisions of a design touched (design §5, REQ-186.2), as
+/// start-tag offsets: `before` in the old revision (changed and removed elements, outlined in the
+/// before view) and `after` in the new one (changed and added elements, outlined in the after
+/// view). Each list is in source order and holds at most [`MAXIMUM_CHANGED_ELEMENTS`] offsets.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ChangedElements {
+    pub before: Vec<u32>,
+    pub after: Vec<u32>,
+}
+
+/// Compares two revisions of a design with the line comparison change cards show
+/// ([`crate::source_diff`]) and maps its changed lines onto elements
+/// ([`SourceMap::touched_elements`]): deleted and replaced lines of `before`, inserted and
+/// replacing lines of `after`. A pure insertion touches nothing in `before` and a pure deletion
+/// nothing in `after`; the parent of a removed element is outlined only when a line of its own
+/// changed. Line granularity means elements sharing a changed line are outlined together. An
+/// added design compares against an empty `before`, so its top-level elements are outlined.
+pub fn changed_elements(before: &SourceMap<'_>, after: &SourceMap<'_>) -> ChangedElements {
+    let comparison = crate::source_diff::line_diff_with_deadline(
+        before.source,
+        after.source,
+        Instant::now() + CHANGED_ELEMENTS_BUDGET,
+    );
+    let before_lines = line_starts(before.source);
+    let after_lines = line_starts(after.source);
+    let mut removed = Vec::new();
+    let mut added = Vec::new();
+    for operation in comparison.ops() {
+        let (tag, old, new) = operation.as_tag_tuple();
+        if tag == DiffTag::Equal {
+            continue;
+        }
+        if !old.is_empty() {
+            removed.push(before_lines[old.start]..before_lines[old.end]);
+        }
+        if !new.is_empty() {
+            added.push(after_lines[new.start]..after_lines[new.end]);
+        }
+    }
+    ChangedElements {
+        before: before.touched_elements(&removed),
+        after: after.touched_elements(&added),
+    }
+}
+
+/// The byte offset where each line of `text` starts, as the line comparison splits it (after
+/// every `\n`), followed by the text's length, so line range `a..b` is bytes
+/// `starts[a]..starts[b]`.
+fn line_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    starts.extend(
+        text.match_indices('\n')
+            .map(|(index, _)| index + 1)
+            .filter(|start| *start < text.len()),
+    );
+    starts.push(text.len());
+    starts
 }
 
 /// What follows a start tag of an HTML element until its end tag.

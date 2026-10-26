@@ -856,6 +856,17 @@ export type ChangeNotice = {
 	kind: ChangeKind,
 };
 
+/**
+ *  The elements a change between two revisions of a design touched (design §5, REQ-186.2), as
+ *  start-tag offsets: `before` in the old revision (changed and removed elements, outlined in the
+ *  before view) and `after` in the new one (changed and added elements, outlined in the after
+ *  view). Each list is in source order and holds at most [`MAXIMUM_CHANGED_ELEMENTS`] offsets.
+ */
+export type ChangedElements = {
+	before: number[],
+	after: number[],
+};
+
 /**  An opened local project of the host's repository that a guest may choose as their checkout. */
 export type CheckoutCandidate = {
 	project_label: string,
@@ -1888,6 +1899,35 @@ export type DesignRequestListing = {
 	whole_design: boolean,
 };
 
+/**  One design a proposal contains. */
+export type DesignReviewScreen = {
+	/**  Specification-relative, as the views are registered with. */
+	relative_path: string,
+	/**
+	 *  Which sides exist: an `Added` design has no before view and a `Deleted` one no after
+	 *  view (registering the missing side is refused). A rename is a `Deleted` and an `Added`
+	 *  screen.
+	 */
+	kind: EntryKind,
+	/**
+	 *  Offsets to outline: `before` in the before view (changed and removed elements), `after`
+	 *  in the after view (changed and added elements). An added design outlines its top-level
+	 *  elements after, a deleted one before.
+	 */
+	changed_elements: ChangedElements,
+};
+
+/**  The designs one proposal contains, for its change card's Rendered display (REQ-186). */
+export type DesignReviewViews = {
+	/**  The proposal's specification, which the views are registered for. */
+	specification_id: string,
+	/**
+	 *  The proposal's `.html`/`.htm` entries in the proposal's path order; empty when it changes
+	 *  no design.
+	 */
+	screens: DesignReviewScreen[],
+};
+
 /**
  *  One send of a design request (design §8): the design draft at `draft_revision` with the
  *  selection open in the dialog, as one discussion. Identity, recipient, choice and refinement
@@ -1968,18 +2008,26 @@ export type DesignViewRequest = {
 };
 
 /**
- *  Which bytes a view renders (design §4). [`DesignViewSource::Live`] and
- *  [`DesignViewSource::HistoryVersion`] are served so far; the others are refused as not available
- *  yet until their tasks wire them (SPEC-024 T5.1, T5.3, T5.7).
+ *  Which bytes a view renders (design §4). [`DesignViewSource::AgentCopy`] and a variation
+ *  ([`DesignViewSource::ProposalAfter`] with a `variant`) are refused as not available yet until
+ *  their tasks wire them (SPEC-024 T5.3, T5.7).
  */
 export type DesignViewSource = 
 /**  The file on disk at `expected_revision`; a reload registers a new view. */
 ({ Live: {
 	expected_revision: string,
-} }) & { AgentCopy?: never; HistoryVersion?: never; ProposalAfter?: never; ProposalBefore?: never } | ({ ProposalBefore: {
+} }) & { AgentCopy?: never; HistoryVersion?: never; ProposalAfter?: never; ProposalBefore?: never } | 
+/**
+ *  The proposal's recorded bytes before it, for the files it contains; live files for the
+ *  rest, the design itself included when the proposal does not change it (REQ-186.3).
+ */
+({ ProposalBefore: {
 	proposal_id: string,
 } }) & { AgentCopy?: never; HistoryVersion?: never; Live?: never; ProposalAfter?: never } | 
-/**  `variant` (1–3) serves a variation result with only that alternative. */
+/**
+ *  The proposal's recorded bytes after it, for the files it contains; live files for the
+ *  rest. `variant` (1–3) serves a variation result with only that alternative.
+ */
 ({ ProposalAfter: {
 	proposal_id: string,
 	variant: number | null,

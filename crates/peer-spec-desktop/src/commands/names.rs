@@ -90,6 +90,7 @@ macro_rules! application_commands {
             design::reattach_discussion_to_element,
             design::apply_design_edit,
             design::design_custom_properties,
+            design::design_review_views,
             history::version_history,
             history::restore_version,
             history::clear_local_history,
