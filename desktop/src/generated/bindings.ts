@@ -1870,7 +1870,7 @@ export type DesignMessage =
 	width: number | null,
 	height: number | null,
 	fonts_ready: boolean,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**
  *  Policy refusals were added to the view's blocked list: how many the list now holds (at
  *  most 50) and how many were counted in all.
@@ -1878,7 +1878,7 @@ export type DesignMessage =
 ({ Blocked: {
 	listed: number,
 	count: number,
-} }) & { Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
+} }) & { Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  A forwarded key the interface may treat as pressed in the app; never a key that writes. */
 ({ Key: {
 	key: string,
@@ -1887,11 +1887,11 @@ export type DesignMessage =
 	alt: boolean,
 	control: boolean,
 	meta: boolean,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  A link click, resolved against the view. */
 ({ Link: {
 	link: DesignLink,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**
  *  With Select, the place under the pointer (a start tag of the revision) and its box, or
  *  nothing under the pointer.
@@ -1899,19 +1899,19 @@ export type DesignMessage =
 ({ Hover: {
 	offset: number | null,
 	bounds: DesignBounds | null,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  With Select, a click on an element (REQ-179.1, .4, .5). */
 ({ Pick: {
 	pick: DesignPick,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  With Select, a click on empty space: clear the selection unless `shift`. */
 ({ Clear: {
 	shift: boolean,
-} }) & { Blocked?: never; Boxes?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  The boxes of the places the host set, each offset a start tag of the revision. */
 ({ Boxes: {
 	places: PlaceBounds[],
-} }) & { Blocked?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
+} }) & { Blocked?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**
  *  The document scrolled to `x`, `y` (CSS pixels); a rendered review scrolls the other side
  *  with it.
@@ -1919,21 +1919,30 @@ export type DesignMessage =
 ({ Scroll: {
 	x: number | null,
 	y: number | null,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; StepBoxes?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  Where the start elements of the steps the host set are, by step (REQ-232.1). */
 ({ StepBoxes: {
 	steps: StepBounds[],
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepClicked?: never } | 
+/**
+ *  In Play, a click on the start element of step `step` (REQ-233.2). The id is the frame's
+ *  word: the interface follows it only when it names a step leaving the screen it shows.
+ */
+({ StepClicked: {
+	step: string,
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
+/**  In Play, a click on nothing that starts a step: outline the elements that do (REQ-233.2). */
+({ Missed: Record<string, never> }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  A well-formed message the host never acts on: a key that writes (D50). */
 ({ Dropped: {
 	name: string,
 	reason: string,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  The envelope breaks the protocol; `name` is the message name when known. */
 ({ Rejected: {
 	name: string | null,
 	reason: string,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Scroll?: never; StepBoxes?: never };
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never };
 
 /**
  *  A checked pick: the place (checked against the revision, with what the source says about it)

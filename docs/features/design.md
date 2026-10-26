@@ -126,7 +126,9 @@ Drag anywhere on the canvas (or hold Space and drag) to move around, scroll with
 
 Screens near the view at a readable size run live, at most 12 at a time; the others show a picture of their last render, kept in the app's cache (256 MiB, least recently used go first; never shared). A screen not rendered yet shows its box until it is. A step starts at its start element (`peerspec.from`), or at the screen's side marked "Start element not found" when nothing matches. A screen whose file is missing or not a design shows "File not found" or "Not a design", and another node type a placeholder. A canvas that does not parse opens in Source with the error and its line and column; Read then shows the problem with **Open as source**. Viewing a canvas writes nothing but the picture cache.
 
-Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs canvas-view`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design_protocol design::pictures`.
+**Play** (canvas bar, or P with the canvas focused) shows the start screen (else the first screen) on a dark background at the largest size that fits, never above its own size, live at its state. Click an element a step starts from to go to the step's target; a click anywhere else briefly outlines the elements that start a step. Steps without an element to click (none named, or not found on the screen) are buttons under the screen. The bar names the screens of the shown screen's section (click one to go there), with **Back**, **Restart** (back to the screen Play started on) and **Close**. **Play from here** in a screen's context menu starts at that screen. Esc or Close leaves Play. Play needs a trusted project (scripts on) and writes nothing; while it shows, no other screen runs live.
+
+Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs canvas-view canvas-play`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design_protocol design::pictures`.
 
 ## Shared specifications
 

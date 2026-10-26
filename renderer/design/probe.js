@@ -11,7 +11,8 @@
   // navigating the frame) and, with Select, `hover`, `pick` and `clear`; `boxes` follow the places
   // the host set; `scroll` follows the document's scroll position once the host sent `scrollTo`
   // (rendered review); `stepBoxes` follow the start elements of a canvas screen's steps the host set
-  // with `setSteps`. The design's own scripts can post the same messages, so the host validates every
+  // with `setSteps`; with Play, a click on one of those start elements (or inside it) posts
+  // `stepClicked` and any other click `missed`. The design's own scripts can post the same messages, so the host validates every
   // one in the core (`check_design_message`) and never acts on anything but view state. It takes
   // `setTool`, `setPlaces`, `selectRelative`, `select`, `measure`, `preview`, `applyTweaks`,
   // `revertPreviews`, `scrollTo` and `setSteps` from its parent window only, checked against the protocol's limits. Previews
@@ -32,6 +33,7 @@
   const scrollWindow = window.scrollTo.bind(window);
   const getAttribute = Element.prototype.getAttribute;
   const rectOf = Element.prototype.getBoundingClientRect;
+  const matchesSelector = Element.prototype.matches;
   const selectAll = Document.prototype.querySelectorAll;
   const selectOne = Document.prototype.querySelector;
   const selectWithin = Element.prototype.querySelectorAll;
@@ -337,8 +339,11 @@
     subtree: true, childList: true, attributes: true, characterData: true,
   });
 
-  // Pointer: with Select the probe takes the clicks before the design's handlers (it listens
-  // first, on the window while capturing) and reports what they select.
+  // Pointer: with Select or Play the probe takes the clicks before the design's handlers (it
+  // listens first, on the window while capturing) and reports what they select or start.
+  function takesClicks() {
+    return tool === "select" || tool === "play";
+  }
   function editingText() {
     const active = document.activeElement;
     if (active === null) return false;
@@ -358,7 +363,7 @@
   }, true);
   for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "dblclick", "auxclick", "touchstart", "touchend"]) {
     listen.call(window, type, event => {
-      if (tool !== "select") return;
+      if (!takesClicks()) return;
       event.stopImmediatePropagation();
       // Keeps focus and text selection where they are; touch keeps its scrolling.
       if (!type.startsWith("touch")) event.preventDefault();
@@ -404,10 +409,30 @@
     }
     return null;
   }
+  // Play (REQ-233.2): the first step whose start element is the clicked element or holds it.
+  function clickedStep(event) {
+    for (const node of event.composedPath()) {
+      if (!(node instanceof Element)) continue;
+      for (const { step, selector } of steps) {
+        try {
+          if (matchesSelector.call(node, selector)) return step;
+        } catch {
+          // Not a selector: the step cannot be clicked.
+        }
+      }
+    }
+    return null;
+  }
   listen.call(window, "click", event => {
-    if (tool !== "select") return;
+    if (!takesClicks()) return;
     event.stopImmediatePropagation();
     event.preventDefault();
+    if (tool === "play") {
+      const step = clickedStep(event);
+      if (step === null) send("missed", {});
+      else send("stepClicked", { step });
+      return;
+    }
     const target = targetOf(event);
     const place = target === null ? null : placeOf(target);
     if (place === null) {

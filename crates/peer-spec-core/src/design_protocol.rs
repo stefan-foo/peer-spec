@@ -26,7 +26,10 @@
 //!
 //! Steps (REQ-232.1): a canvas screen's frame gets the CSS selectors of the steps that start from
 //! it (`setSteps`) and reports where each matching element is (`stepBoxes`); the interface draws
-//! the step from that box, or from the node's side when the selector matches nothing.
+//! the step from that box, or from the node's side when the selector matches nothing. In Play
+//! (REQ-233, `setTool play`) a click on such an element posts `stepClicked` with its step and any
+//! other click posts `missed`; both are accepted only while the interface holds a tool, and the
+//! interface follows only a step that leaves the screen it shows.
 //!
 //! The host's own messages to the frame (`setTool`, `setPlaces`, `selectRelative`, `select`,
 //! `measure`, `preview`, `applyTweaks`, `revertPreviews`, `scrollTo`, `setSteps`) are listed in the generated document
@@ -489,6 +492,16 @@ const MESSAGES: &[Message] = &[
         purpose: "The boxes of the elements the steps the host set (setSteps) start from, by step, after the steps were set, a resize, scroll or change of the document, or when measured. bounds is null when the selector matches no element (or is not a valid selector); the host then draws the step from the screen's side, marked start element not found.",
         fields: &[Field::new("steps", Kind::Records("stepBounds")).limited("maximumSteps")],
     },
+    Message {
+        name: "stepClicked",
+        purpose: "In Play, a click on an element that matches the selector of a step the host set (setSteps), or inside it: the step's id. The host shows the step's target screen only when the step leaves the screen it shows.",
+        fields: &[Field::new("step", Kind::String).limited("maximumIdentifierBytes")],
+    },
+    Message {
+        name: "missed",
+        purpose: "In Play, a click on nothing that starts a step: the host briefly outlines the elements that do.",
+        fields: &[],
+    },
 ];
 
 /// What the host posts into a design frame, in the same envelope. The probe acts only on
@@ -496,7 +509,7 @@ const MESSAGES: &[Message] = &[
 const HOST_MESSAGES: &[Message] = &[
     Message {
         name: "setTool",
-        purpose: "The tool the design bar holds. With a tool other than none the design's own handlers do not receive the clicks and keys the tool uses; select reports hover, pick and clear.",
+        purpose: "The tool the design bar holds. With a tool other than none the design's own handlers do not receive the clicks and keys the tool uses; select reports hover, pick and clear; play reports stepClicked and missed.",
         fields: &[Field::new("tool", Kind::String)
             .limited("maximumNameBytes")
             .one_of(TOOLS)],
@@ -667,6 +680,11 @@ pub enum DesignMessage {
     Scroll { x: f64, y: f64 },
     /// Where the start elements of the steps the host set are, by step (REQ-232.1).
     StepBoxes { steps: Vec<StepBounds> },
+    /// In Play, a click on the start element of step `step` (REQ-233.2). The id is the frame's
+    /// word: the interface follows it only when it names a step leaving the screen it shows.
+    StepClicked { step: String },
+    /// In Play, a click on nothing that starts a step: outline the elements that do (REQ-233.2).
+    Missed {},
     /// A well-formed message the host never acts on: a key that writes (D50).
     Dropped { name: String, reason: String },
     /// The envelope breaks the protocol; `name` is the message name when known.
@@ -925,6 +943,8 @@ pub(crate) enum FrameMessage {
         y: f64,
     },
     StepBoxes(Vec<StepBounds>),
+    StepClicked(String),
+    Missed,
     /// A message the host refuses to act on, with its name and reason.
     Dropped {
         name: String,
@@ -945,8 +965,8 @@ fn rejected(name: Option<&str>, reason: impl Into<String>) -> FrameMessage {
 
 /// Validates an envelope a design frame posted as data: the protocol version, the envelope, the
 /// message name, its payload's fields, types and limits, and for a key whether it may be
-/// forwarded at all. `tool_active` is the interface's own state (never the frame's): tool keys
-/// pass only while it holds a tool. Unknown and missing fields are rejected.
+/// forwarded at all. `tool_active` is the interface's own state (never the frame's): tool keys,
+/// `stepClicked` and `missed` pass only while it holds a tool. Unknown and missing fields are rejected.
 pub(crate) fn parse_frame_message(envelope: &Value, tool_active: bool) -> FrameMessage {
     let Some(object) = envelope.as_object() else {
         return rejected(None, "it is not an object");
@@ -1087,6 +1107,11 @@ pub(crate) fn parse_frame_message(envelope: &Value, tool_active: bool) -> FrameM
                 })
                 .collect(),
         ),
+        "stepClicked" | "missed" if !tool_active => {
+            rejected(Some(name), "it is sent only while a tool is active")
+        }
+        "stepClicked" => FrameMessage::StepClicked(text("step")),
+        "missed" => FrameMessage::Missed,
         // Every message of `MESSAGES` is parsed above.
         _ => rejected(Some(name), "it is not defined in the design protocol"),
     }
