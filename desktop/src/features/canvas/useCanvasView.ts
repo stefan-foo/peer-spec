@@ -9,9 +9,9 @@ import {
   useState,
 } from "react";
 
+import { useRoom } from "../design/useRoom";
 import {
   type Box,
-  type Room,
   type StageTransform,
   clampScale,
   fitted,
@@ -46,7 +46,8 @@ function wheelPixels(event: WheelEvent, delta: number): number {
  * canvas is fitted once per `fitKey` as soon as its room is known.
  */
 export function useCanvasView(stage: RefObject<HTMLDivElement | null>, content: Box | null, fitKey: string) {
-  const [room, setRoom] = useState<Room | null>(null);
+  // The room the canvas is drawn in.
+  const room = useRoom(stage);
   const [transform, setTransform] = useState<StageTransform>({ x: 0, y: 0, scale: 1 });
   const [settled, setSettled] = useState<StageTransform | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -86,22 +87,6 @@ export function useCanvasView(stage: RefObject<HTMLDivElement | null>, content: 
     [stopAnimation],
   );
   useEffect(() => stopAnimation, [stopAnimation]);
-
-  // The room the canvas is drawn in.
-  useLayoutEffect(() => {
-    const element = stage.current;
-    if (element === null) return;
-    const measure = () => {
-      const { width, height } = element.getBoundingClientRect();
-      setRoom((current) => (current?.width === width && current.height === height ? current : { width, height }));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
-  }, [stage]);
 
   // The first time a canvas has content and room, it is fitted.
   const fittedKey = useRef<string | null>(null);

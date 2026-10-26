@@ -1,17 +1,10 @@
-import {
-  type KeyboardEvent,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button, Icon, IconButton, useReturnFocusOnClose } from "../../components";
 import type { DesignBounds, DesignView } from "../../generated/bindings";
 import { postToDesignFrame } from "../../ipc/design";
-import { type Room, startElementBox } from "./canvasGeometry";
+import { useRoom } from "../design/useRoom";
+import { startElementBox } from "./canvasGeometry";
 import { type CanvasModel, type DesignScreen, stepSelectors } from "./canvasModel";
 import { flowOf, playSteps } from "./canvasPlay";
 import { LiveScreen } from "./ScreenFrame";
@@ -83,22 +76,8 @@ export function PlayOverlay({
     screen === null ? (model.standIns.find((candidate) => candidate.id === shown) ?? null) : null;
   const box = model.boxes.get(shown) ?? null;
 
-  const [room, setRoom] = useState<Room | null>(null);
   const roomRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = roomRef.current;
-    if (element === null) return;
-    const measure = () => {
-      const rect = element.getBoundingClientRect();
-      setRoom({ width: rect.width, height: rect.height });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
+  const room = useRoom(roomRef);
   const scale =
     room === null || box === null
       ? null
@@ -295,14 +274,15 @@ function PlayScreen({
         setStarts(reported);
         onReport(reported);
       },
-      stepClicked: (_id, step) => {
-        onFollow(step);
+      // A design's script can post a step click; only the person's own click follows a step (D50).
+      stepClicked: (_id, step, acting) => {
+        if (acting) onFollow(step);
       },
       missed: () => {
         setMiss((current) => (current ?? 0) + 1);
       },
-      key: (_id, key) => {
-        if (key.key === "Escape" && !key.shift && !key.alt && !key.control && !key.meta) onEscape();
+      key: (_id, key, acting) => {
+        if (acting && key.key === "Escape" && !key.shift && !key.alt && !key.control && !key.meta) onEscape();
       },
     },
     true,
