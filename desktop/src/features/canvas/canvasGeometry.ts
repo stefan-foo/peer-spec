@@ -114,7 +114,11 @@ function intersects(a: Box, b: Box): boolean {
  * wide and within one stage size of the stage on every side, nearest the stage's centre first, at
  * most {@link maximumLiveScreens}.
  */
-export function liveScreens(candidates: readonly { id: string; box: Box }[], transform: StageTransform, room: Room): Set<string> {
+export function liveScreens(
+  candidates: readonly { id: string; box: Box }[],
+  transform: StageTransform,
+  room: Room,
+): Set<string> {
   const near: Box = { x: -room.width, y: -room.height, width: room.width * 3, height: room.height * 3 };
   const centre = { x: room.width / 2, y: room.height / 2 };
   const chosen = candidates

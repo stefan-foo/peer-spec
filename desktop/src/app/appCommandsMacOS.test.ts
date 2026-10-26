@@ -61,7 +61,8 @@ describe("macOS app shortcuts", () => {
     );
     const accelerators = new Map(
       [...menu.matchAll(/MenuItem::with_id\(\s*app,\s*(\w+),\s*"[^"]+",\s*true,\s*Some\("([^"]+)"\)/g)].map(
-        (match) => [constants.get(match[1]), match[2]],
+        // The accelerator is a Rust string literal: unescape it ("CmdOrCtrl+\\" is Cmd+\).
+        (match) => [constants.get(match[1]), match[2].replace(/\\(.)/g, "$1")],
       ),
     );
     for (const [command, shortcut] of Object.entries(appCommandShortcuts)) {

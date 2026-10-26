@@ -1,6 +1,7 @@
 # SPEC-024 tasks
 
-Status: **Draft for review (2026-10-22), revised after the independent review, revised 2026-10-24 (round 2) and 2026-10-25 (direct edits, local history; second review, D50–D54), and 2026-10-25 after the product review (D58–D66: lean
+Status: **Implemented 2026-10-26 (Windows). Deferred: T1.7, T7.3, T7.4; see [evidence/progress.md](evidence/progress.md).**
+History: **Draft for review (2026-10-22), revised after the independent review, revised 2026-10-24 (round 2) and 2026-10-25 (direct edits, local history; second review, D50–D54), and 2026-10-25 after the product review (D58–D66: lean
 scope, deferrals, T1.9, T2.7). Authorized for implementation 2026-10-25.** Built after SPEC-021 (D13). Each increment is a vertical slice that is finished, validated and reported
 before the next starts. Increments 2–5 may merge separately, but design mode is not part of a public release until
 increment 5 lands (D9: pictures from design mode's first release; D35: results in place).

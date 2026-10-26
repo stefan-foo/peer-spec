@@ -59,6 +59,9 @@ export function canvasPictures(screens: ScreenPictureKey[]): Promise<(ShownCanva
  * wholly in view with nothing over it (the canvas hides its labels and steps meanwhile). Writes the
  * picture cache only.
  */
-export function pictureScreen(screen: ScreenPictureKey, clip: DesignPictureClip): Promise<ShownCanvasPicture> {
+export function pictureScreen(
+  screen: ScreenPictureKey,
+  clip: DesignPictureClip,
+): Promise<ShownCanvasPicture> {
   return call("picture_screen", { screen, clip });
 }

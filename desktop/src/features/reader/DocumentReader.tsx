@@ -906,12 +906,7 @@ export function DocumentReader({
       }}
       onKeyDown={(event) => {
         const target = event.target;
-        if (
-          event.defaultPrevented ||
-          event.altKey ||
-          event.nativeEvent.isComposing ||
-          inTextField(target)
-        )
+        if (event.defaultPrevented || event.altKey || event.nativeEvent.isComposing || inTextField(target))
           return;
         if (event.ctrlKey || event.metaKey || event.shiftKey) return;
         // Review keys: [ ] and J K step through changes. A and R decide the focused change and take
@@ -1020,7 +1015,11 @@ export function DocumentReader({
         </InlineNotice>
       )}
       {showsSource && document.kind === "Canvas" && (
-        <CanvasSourceNotice specificationId={specification.id} path={path} revision={result.snapshot.revision} />
+        <CanvasSourceNotice
+          specificationId={specification.id}
+          path={path}
+          revision={result.snapshot.revision}
+        />
       )}
       <div className="reader-views">
         {result === null && <span className="reader-progress" aria-hidden="true" />}
