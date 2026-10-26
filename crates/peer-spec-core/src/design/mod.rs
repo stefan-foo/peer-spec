@@ -12,10 +12,12 @@
 //! - [`custom_properties`] and [`edit`]: a design's tokens and the person's direct edits
 //!   (REQ-180), written as own changes.
 //! - [`request_context`] and [`guide`]: what an agent turn receives about a design request.
+//! - [`look_again`]: the look-again pass after an agent changed a requested design (REQ-185).
 
 pub(crate) mod custom_properties;
 pub(crate) mod edit;
 pub(crate) mod guide;
+pub(crate) mod look_again;
 pub(crate) mod request_context;
 pub(crate) mod requests;
 pub(crate) mod review;

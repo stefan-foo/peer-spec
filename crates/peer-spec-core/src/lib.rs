@@ -67,6 +67,7 @@ pub use collaboration::hosting::{
 };
 pub use design::custom_properties::{CustomProperty, CustomPropertyKind, TokenSource};
 pub use design::edit::{DesignEdit, DesignEditElement, StyleProperty};
+pub use design::look_again::{LOOK_AGAIN_TIMEOUT, LookAgainCheck, LookAgainScreen};
 pub use design::request_context::PictureRole;
 pub use design::review::{DesignReviewScreen, DesignReviewViews};
 pub use design::source_map::ChangedElements;
@@ -243,6 +244,7 @@ impl Workbench {
         let runs = agent::recover(&store)?.failures;
         // Follow-ups are never sent automatically after a restart; the person sends them again.
         agent::hold_follow_ups_after_restart(&store.connection)?;
+        design::look_again::skip_after_restart(&store.connection)?;
         // Shared-specification replicas reconnect only when the person asks.
         collaboration::replica::pause_after_restart(&store.connection)?;
         let mut operations: Vec<_> = review::recover(&store)?

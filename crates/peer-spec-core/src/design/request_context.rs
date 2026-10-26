@@ -46,6 +46,10 @@ pub(crate) struct DesignRequestContext {
     /// The screens whose picture could not be taken, with the reason (REQ-183, SCN-487).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing_pictures: Vec<MissingPicture>,
+    /// The triggering message is Peer Spec's look-again message of this request (REQ-185.1):
+    /// its pictures show the agent's copy, and the turn receives the look-again guide.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub look_again: bool,
 }
 
 /// One picture of a design message as the context freezes it: which attachment it is and what
@@ -130,6 +134,16 @@ struct ImageEntry<'a> {
 }
 
 impl DesignRequestContext {
+    /// The design guide this turn receives (`peerspec_design_guide`, REQ-187.2): the action's
+    /// guide, with the look-again instruction on a look-again turn.
+    pub(crate) fn guide(&self) -> String {
+        if self.look_again {
+            super::guide::look_again_guide(self.action)
+        } else {
+            super::guide::design_guide(self.action)
+        }
+    }
+
     /// Whether `attachment_id` is one of the request's pictures.
     pub(crate) fn is_picture(&self, attachment_id: &str) -> bool {
         self.pictures
@@ -232,13 +246,19 @@ pub(crate) struct AccessibilityContext {
 
 /// The context entry of the design request posted as `message_id`, reading the retained
 /// revisions of its places from the data directory `directory`; `None` for a message without
-/// one.
+/// one. Peer Spec's look-again message of a request (REQ-185.1) has the request's entry with its
+/// own pictures, marked as a look-again turn.
 pub(crate) fn request_context(
     connection: &Connection,
     directory: &Path,
     message_id: &str,
 ) -> Result<Option<DesignRequestContext>, WorkbenchError> {
-    let Some(request) = stored_request(connection, message_id)? else {
+    let (request_message, look_again) =
+        match super::look_again::checked_request(connection, message_id)? {
+            Some(request_message) => (request_message, true),
+            None => (message_id.to_owned(), false),
+        };
+    let Some(request) = stored_request(connection, &request_message)? else {
         return Ok(None);
     };
     let places = request
@@ -255,6 +275,7 @@ pub(crate) fn request_context(
         blocked_requests: request.blocked,
         pictures,
         missing_pictures,
+        look_again,
     }))
 }
 

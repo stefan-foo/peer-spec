@@ -777,6 +777,80 @@ impl Workbench {
     }
 }
 
+/// A turn the app starts on its own (the look-again turn, SPEC-024 REQ-185), prepared without the
+/// writer as a submission's turn is ([`Workbench::prepare_app_turn`]).
+pub(crate) struct AppTurn(TurnPreparation);
+
+/// An app turn admitted inside a transaction; [`Workbench::launch_app_turn`] starts it (or wakes
+/// the editing queue that holds it) after the commit.
+pub(crate) struct AdmittedAppTurn {
+    effect: Effect,
+    /// The run (or queued job) identity.
+    pub run_id: String,
+}
+
+impl Workbench {
+    /// Prepares a turn the app starts itself in a discussion of `owner` with `choice` (the run
+    /// it follows keeps its model), without the writer.
+    pub(crate) fn prepare_app_turn(
+        &self,
+        owner: &crate::conversations::DiscussionOwner,
+        choice: AgentChoice,
+    ) -> AppTurn {
+        AppTurn(TurnPreparation::prepare(
+            &self.core,
+            capture::AdmissionContext::prepare_for_owner(&self.core, owner),
+            Some(choice),
+        ))
+    }
+
+    /// The writer section an app turn is admitted in, with published run state recovered first,
+    /// as every admission does.
+    pub(crate) fn app_turn_writer(&self) -> Result<WriterSection<'_>, WorkbenchError> {
+        let state = self.writer()?;
+        persistence::recover_published(&state)?;
+        Ok(state)
+    }
+
+    /// Admits `turn` as the run `run_id` acting on the posted message `message_id` of
+    /// `conversation_id` at `message_version`, inside the caller's transaction on `state`, through
+    /// the same run start as [`Self::act`] (a provider turn of the discussion's context, or a job
+    /// of its editing queue). The message is not marked as addressed: it is the app's, not a
+    /// person's. Commits nothing. Errors: every refusal of an admission.
+    pub(crate) fn admit_app_turn(
+        &self,
+        state: &WriterSection<'_>,
+        transaction: &Connection,
+        run_id: &str,
+        (conversation_id, message_id, message_version): (&str, &str, i64),
+        turn: AppTurn,
+    ) -> Result<AdmittedAppTurn, WorkbenchError> {
+        let acted = self.admit_turn(
+            state,
+            transaction,
+            run_id,
+            (conversation_id, message_id, message_version),
+            AgentActionIntent::RequestEdit,
+            None,
+            Some(turn.0),
+        )?;
+        Ok(AdmittedAppTurn {
+            effect: started_or_queued(acted, None).1,
+            run_id: run_id.to_owned(),
+        })
+    }
+
+    /// Starts an app turn admitted in the committed transaction of `state`; takes the writer
+    /// section and releases it before anything starts.
+    pub(crate) fn launch_app_turn(
+        &self,
+        state: WriterSection<'_>,
+        admitted: AdmittedAppTurn,
+    ) -> Result<(), WorkbenchError> {
+        self.apply_effect(state, admitted.effect)
+    }
+}
+
 /// Maps an admitted turn or job to its receipt action and post-commit effect.
 pub(super) fn started_or_queued(
     acted: Acted,

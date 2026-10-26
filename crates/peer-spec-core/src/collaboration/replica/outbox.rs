@@ -764,13 +764,14 @@ impl Follow<'_> {
         Ok(())
     }
 
-    /// The person's and their own agents' new messages in shared discussions.
+    /// The person's and their own agents' new messages in shared discussions. Peer Spec's own
+    /// messages (a look-again check, SPEC-024) stay on this device.
     fn messages(&mut self) -> Result<(), WorkbenchError> {
         let mut query = self.connection.prepare(&format!(
             "SELECT m.id,m.conversation_id,m.actor,v.body,m.replies_to FROM messages m
              JOIN message_versions v ON v.message_id=m.id AND v.version=1
              JOIN conversations c ON c.id=m.conversation_id
-             WHERE {owned} AND m.person_id='self'
+             WHERE {owned} AND m.person_id='self' AND m.actor<>'peer-spec'
              AND EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?3 AND s.local_key='conversation:'||c.id)
              AND NOT EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?3 AND s.local_key='message:'||m.id)
              ORDER BY m.ordinal LIMIT ?4",
@@ -819,6 +820,8 @@ impl Follow<'_> {
                 provider: provider.clone(),
                 model: model.clone(),
             }),
+            // Peer Spec's own messages stay on this device (selected out above).
+            Actor::PeerSpec => return Ok(()),
         };
         let addressed = self.addressed(message)?;
         let replies_to = replies_to.map(uuid).transpose()?;
@@ -843,7 +846,7 @@ impl Follow<'_> {
              JOIN message_versions v ON v.message_id=m.id AND v.version=1
              JOIN conversations c ON c.id=m.conversation_id
              JOIN replica_sent s ON s.session=?3 AND s.local_key='message:'||m.id
-             WHERE {owned} AND m.person_id='self' AND m.sync='pending'
+             WHERE {owned} AND m.person_id='self' AND m.sync='pending' AND m.actor<>'peer-spec'
              AND (s.op IS NULL OR NOT EXISTS(SELECT 1 FROM replica_outbox o WHERE o.op=s.op))
              ORDER BY m.ordinal LIMIT ?4",
             owned = *OWNED
@@ -873,6 +876,8 @@ impl Follow<'_> {
             let agent = match author {
                 Actor::LocalHuman => None,
                 Actor::Provider { provider, model } => Some(AgentAuthor { provider, model }),
+                // Peer Spec's own messages stay on this device (selected out above).
+                Actor::PeerSpec => continue,
             };
             let addressed = self.addressed(&message)?;
             let replies_to = replies_to.as_deref().map(uuid).transpose()?;

@@ -98,14 +98,22 @@ impl Manifest {
 
 impl CapturedMessage {
     fn is_human(&self) -> bool {
-        self.actor == "local-human"
+        self.actor == crate::conversations::Actor::LocalHuman.to_stored()
+    }
+
+    /// Whether Peer Spec itself wrote the message (the look-again pass, SPEC-024 REQ-185).
+    fn is_peer_spec(&self) -> bool {
+        self.actor == crate::conversations::Actor::PeerSpec.to_stored()
     }
 
     /// Whether the message is an answer of the owner's own agent, which its context already
     /// holds (SPEC-026 D8). An answer whose owner was not recorded is not, nor an answer of an
-    /// ask beside the turn, which another context wrote.
+    /// ask beside the turn, which another context wrote, nor a message of Peer Spec.
     fn is_own_answer(&self) -> bool {
-        !self.is_human() && self.author == Some(CapturedPerson::Owner) && !self.ask_answer
+        !self.is_human()
+            && !self.is_peer_spec()
+            && self.author == Some(CapturedPerson::Owner)
+            && !self.ask_answer
     }
 }
 
@@ -152,6 +160,9 @@ fn agent_name(owner: &CapturedPerson) -> String {
 
 /// Who wrote `message` as the agent reads it.
 fn author_name(owner_name: Option<&str>, message: &CapturedMessage) -> String {
+    if message.is_peer_spec() {
+        return "Peer Spec (the app)".into();
+    }
     let Some(author) = &message.author else {
         return if message.is_human() {
             "a person (identity not recorded)".into()
@@ -1053,7 +1064,7 @@ pub(super) fn freeze_prepared(
     let messages = capture_messages(&state.store.connection, conversation_id, trigger_id)?;
     let trigger = messages
         .iter()
-        .find(|message| message.id == trigger_id && message.actor == "local-human")
+        .find(|message| message.id == trigger_id && (message.is_human() || message.is_peer_spec()))
         .ok_or_else(|| {
             WorkbenchError::InvalidInput(
                 "The triggering message must be a posted human comment in this discussion.".into(),
@@ -1704,8 +1715,7 @@ impl Capture {
         {
             context.insert(
                 "peerspec_design_guide".into(),
-                serde_json::json!({"kind":"application",
-                    "value":crate::design::guide::design_guide(request.action)}),
+                serde_json::json!({"kind":"application", "value":request.guide()}),
             );
         }
         if let Some(lookup) = &manifest.review_comments {
@@ -1820,9 +1830,10 @@ impl Capture {
             .filter(|request| request.action != crate::design::requests::DesignAction::NewScreen)
             .map(|request| serde_json::to_vec(request).map(|bytes| files::digest(&bytes)))
             .transpose()?;
-        let design_guide_digest = manifest.design_request.as_ref().map(|request| {
-            files::digest(crate::design::guide::design_guide(request.action).as_bytes())
-        });
+        let design_guide_digest = manifest
+            .design_request
+            .as_ref()
+            .map(|request| files::digest(request.guide().as_bytes()));
         manifest.delivery = Some(TurnDelivery {
             instructions: if !continuing {
                 super::instructions::AgentInstructionsDelivery::Initial
@@ -3321,6 +3332,7 @@ Later.
             blocked_requests: Vec::new(),
             pictures: Vec::new(),
             missing_pictures: Vec::new(),
+            look_again: false,
         });
         let guide = |capture: &Capture| {
             capture
@@ -3390,6 +3402,7 @@ Later.
             blocked_requests: Vec::new(),
             pictures: Vec::new(),
             missing_pictures: Vec::new(),
+            look_again: false,
         });
         let first = continued_turn(&fixture, &screen, None, true);
         let context = first
