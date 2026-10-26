@@ -772,6 +772,48 @@ fn step_boxes_are_bounded_and_name_their_steps() {
     );
 }
 
+/// Play's clicks (REQ-233.2): `stepClicked` names a bounded step id and `missed` carries nothing;
+/// both pass only while the interface holds a tool, so a screen outside Play cannot post them.
+#[test]
+fn play_clicks_pass_only_while_a_tool_is_active() {
+    assert_eq!(
+        parse_frame_message(&envelope("stepClicked", json!({ "step": "step-start" })), true),
+        FrameMessage::StepClicked("step-start".into())
+    );
+    assert_eq!(
+        parse_frame_message(&envelope("missed", json!({})), true),
+        FrameMessage::Missed
+    );
+    for (name, payload) in [
+        ("stepClicked", json!({ "step": "step-start" })),
+        ("missed", json!({})),
+    ] {
+        assert_eq!(
+            reason(parse_frame_message(&envelope(name, payload), false)),
+            "it is sent only while a tool is active"
+        );
+    }
+    for (name, payload, expected) in [
+        (
+            "stepClicked",
+            json!({ "step": "x".repeat(257) }),
+            "step is 257 bytes, more than 256",
+        ),
+        ("stepClicked", json!({}), "step is missing"),
+        ("stepClicked", json!({ "step": 3 }), "step is not a string"),
+        (
+            "missed",
+            json!({ "step": "a" }),
+            "it has the unknown field \"step\"",
+        ),
+    ] {
+        assert_eq!(
+            reason(parse_frame_message(&envelope(name, payload), true)),
+            expected
+        );
+    }
+}
+
 /// The host's own messages are listed for the probe and the interface; the frame cannot post
 /// them to the host.
 #[test]

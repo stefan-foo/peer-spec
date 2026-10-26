@@ -12,8 +12,8 @@ const compactBarBelow = 360;
 const zoomPresets = [0.25, 0.5, 1, 2] as const;
 
 /**
- * The canvas bar (SPEC-024 REQ-232.2), shaped like the design bar (D66): jump-to-section at its
- * start, and at its end zoom out, the zoom level (a menu with Fit and preset levels), zoom in and
+ * The canvas bar (SPEC-024 REQ-232.2, REQ-233.1), shaped like the design bar (D66): jump-to-section
+ * and Play (P; disabled with its reason) at its start, and at its end zoom out, the zoom level (a menu with Fit and preset levels), zoom in and
  * Fit. A narrow bar leaves Fit to the zoom menu, so nothing is clipped.
  */
 export function CanvasBar({
@@ -23,6 +23,8 @@ export function CanvasBar({
   onZoomStep,
   onZoomTo,
   onFit,
+  playUnavailable,
+  onPlay,
 }: {
   sections: CanvasSection[];
   scale: number;
@@ -30,6 +32,9 @@ export function CanvasBar({
   onZoomStep: (direction: 1 | -1) => void;
   onZoomTo: (scale: number) => void;
   onFit: () => void;
+  /** Why Play cannot start, or `null` when it can. */
+  playUnavailable: string | null;
+  onPlay: () => void;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const sectionsButton = useRef<HTMLButtonElement>(null);
@@ -54,23 +59,22 @@ export function CanvasBar({
     setMenu(null);
   };
   const sectionActions: MenuAction[] = sections.map((section, index) => ({
-    label: section.label !== null && section.label.length > 0 ? section.label : `Section ${String(index + 1)}`,
+    label:
+      section.label !== null && section.label.length > 0 ? section.label : `Section ${String(index + 1)}`,
     onSelect: () => {
       onShowSection(section);
     },
   }));
   const zoomActions: MenuAction[] = [
     { label: "Fit", shortcut: "Shift+1", onSelect: onFit },
-    ...zoomPresets.map(
-      (preset, index): MenuAction => ({
-        label: zoomLabel(preset),
-        separated: index === 0,
-        checked: Math.abs(scale - preset) < 0.005,
-        onSelect: () => {
-          onZoomTo(preset);
-        },
-      }),
-    ),
+    ...zoomPresets.map((preset, index): MenuAction => ({
+      label: zoomLabel(preset),
+      separated: index === 0,
+      checked: Math.abs(scale - preset) < 0.005,
+      onSelect: () => {
+        onZoomTo(preset);
+      },
+    })),
   ];
   const noSections = sections.length === 0;
 
@@ -90,6 +94,16 @@ export function CanvasBar({
       >
         <span>Sections</span>
         <Icon name="menu" size={12} />
+      </button>
+      <button
+        type="button"
+        className="design-bar-text-button"
+        disabled={playUnavailable !== null}
+        title={playUnavailable ?? "Play (P)"}
+        aria-keyshortcuts="P"
+        onClick={onPlay}
+      >
+        Play
       </button>
       <div className="design-bar-end">
         <IconButton

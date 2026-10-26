@@ -119,7 +119,7 @@
           ]
         }
       },
-      "purpose": "The tool the design bar holds. With a tool other than none the design's own handlers do not receive the clicks and keys the tool uses; select reports hover, pick and clear."
+      "purpose": "The tool the design bar holds. With a tool other than none the design's own handlers do not receive the clicks and keys the tool uses; select reports hover, pick and clear; play reports stepClicked and missed."
     }
   },
   "impliedTags": [
@@ -249,6 +249,10 @@
       },
       "purpose": "A link the probe kept from navigating the frame: a design path on the design origin (with its fragment), or any other URL. The host decides what it opens."
     },
+    "missed": {
+      "fields": {},
+      "purpose": "In Play, a click on nothing that starts a step: the host briefly outlines the elements that do."
+    },
     "pick": {
       "fields": {
         "bounds": {
@@ -351,6 +355,15 @@
         }
       },
       "purpose": "The boxes of the elements the steps the host set (setSteps) start from, by step, after the steps were set, a resize, scroll or change of the document, or when measured. bounds is null when the selector matches no element (or is not a valid selector); the host then draws the step from the screen's side, marked start element not found."
+    },
+    "stepClicked": {
+      "fields": {
+        "step": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "In Play, a click on an element that matches the selector of a step the host set (setSteps), or inside it: the step's id. The host shows the step's target screen only when the step leaves the screen it shows."
     }
   },
   "probe": {
