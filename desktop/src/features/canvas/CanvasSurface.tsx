@@ -27,15 +27,22 @@ import type {
 } from "../../generated/bindings";
 import { postToDesignFrame } from "../../ipc/design";
 import { currentPlatform } from "../../theme/platform";
+import { AreaLayer } from "../design/AreaLayer";
 import { useDesignMode } from "../design/DesignMode";
+import { elementOf } from "../design/designSelection";
+import { personIsActingIn } from "../design/useDesignFrameMessages";
+import { SelectionDialog } from "../design/SelectionDialog";
+import { Tray } from "../design/Tray";
 import { TweaksPopover } from "../design/TweaksPopover";
 import { useProjectTrust } from "../design/useProjectTrust";
 import { VersionHistoryPanel } from "../design/VersionHistoryPanel";
-import { useDiscussionActions } from "../discussions/DiscussionsContext";
+import { useDiscussionActions, useDiscussionScope } from "../discussions/DiscussionsContext";
 import { useReaderControls } from "../reader/ReaderControls";
 import { ArrangeLayer } from "./ArrangeLayer";
 import { dragThreshold, inside, nodeAt } from "./canvasArrange";
 import { CanvasBar } from "./CanvasBar";
+import { CanvasFocusBar } from "./CanvasFocusBar";
+import { CanvasPlaces } from "./CanvasPlaces";
 import { boundsOf, liveScreens } from "./canvasGeometry";
 import { CanvasLabelDialog } from "./CanvasLabelDialog";
 import {
@@ -54,8 +61,10 @@ import { ScreenFrame } from "./ScreenFrame";
 import { TokensFrame } from "./TokensFrame";
 import { useCanvasArrange } from "./useCanvasArrange";
 import { useCanvasDocument } from "./useCanvasDocument";
+import { useCanvasFocus } from "./useCanvasFocus";
 import { useCanvasHistory } from "./useCanvasHistory";
 import { useCanvasPictures } from "./useCanvasPictures";
+import { useCanvasSelection } from "./useCanvasSelection";
 import { useCanvasTweaks } from "./useCanvasTweaks";
 import { useCanvasView } from "./useCanvasView";
 import { type LiveFrames, useScreenMessages } from "./useScreenMessages";
@@ -65,6 +74,9 @@ import "./canvas.css";
 
 /** A screen without scripts sends no `Ready`: it counts as rendered this long after its `load`, in milliseconds. */
 const renderedAfterLoad = 300;
+
+/** The room the tray takes at the bottom of the canvas, which the dialog keeps clear of, in CSS pixels. */
+const trayReserve = 96;
 
 /** The canvases (by specification, path and revision) this window already switched to Source for being invalid. */
 const switchedToSource = new Set<string>();
@@ -231,7 +243,13 @@ function CanvasView({
   }, [setZoomOverride, zoomStep, zoomTo]);
 
   const [playing, setPlaying] = useState<string | null>(null);
-  const candidates = useMemo(() => (model === null ? noScreens : liveCandidates(model)), [model]);
+  // Open-screen focus mode: one screen fitted, with its state and size chosen in the bar (REQ-232.4).
+  const focus = useCanvasFocus({ model, transform, show, restore: view.restore });
+  const focused = focus.screen;
+  const candidates = useMemo(() => {
+    const all = model === null ? noScreens : liveCandidates(model);
+    return focused === null ? all : all.map((screen) => (screen.id === focused.id ? focused : screen));
+  }, [model, focused]);
   const live = useMemo(
     () =>
       model === null || room === null || settled === null || playing !== null
@@ -240,18 +258,42 @@ function CanvasView({
     [model, candidates, room, settled, playing],
   );
   const scripts = trust === "Trusted";
+
+  // The live screens' frames and views, which the messages and the pictures read.
+  const frames = useRef<LiveFrames>(new Map());
+  const body = useRef<HTMLDivElement>(null);
+  // Selection, places and requests across the screens (REQ-232.5): the bar's Select and Area.
+  const { canComment } = useDiscussionScope();
+  const canvasSelection = useCanvasSelection({
+    specificationId,
+    path,
+    model,
+    screens: candidates,
+    frames,
+    live,
+    scripts,
+    canComment,
+    transform,
+    stage,
+    body,
+    onOpenScreen: focus.openScreen,
+  });
+  const selecting = canvasSelection.selecting;
+  const requestSelection = canvasSelection.selection;
+  const elementTool = canvasSelection.activeTool;
   // A screen of the canvas's own specification that runs live with its scripts can hold Select
-  // while it is the selected screen, so an element of it can start a new step (REQ-234.1).
+  // while it is the selected screen, so an element of it can start a new step (REQ-234.1). With
+  // the bar's Select on, clicks in the screens pick places instead.
   const pickable = useMemo(
     () =>
       new Set(
-        scripts && model !== null
+        scripts && model !== null && elementTool !== "select"
           ? model.screens.flatMap((screen) =>
               screen.specificationId === specificationId && live.has(screen.id) ? [screen.id] : [],
             )
           : [],
       ),
-    [scripts, model, live, specificationId],
+    [scripts, model, live, specificationId, elementTool],
   );
 
   // Own changes: the canvas's undo stack and Version history, and arranging (none for a guest, D60).
@@ -300,8 +342,6 @@ function CanvasView({
       ? ""
       : `${designSystem.tokens_revision ?? ""}:${designSystem.components_revision ?? ""}`;
 
-  // The live screens' frames and views, which the messages and the pictures read.
-  const frames = useRef<LiveFrames>(new Map());
   const onFrame = useCallback((id: string, frame: HTMLIFrameElement | null, shownView: DesignView | null) => {
     if (frame === null || shownView === null) frames.current.delete(id);
     else frames.current.set(id, { frame, view: shownView });
@@ -320,24 +360,27 @@ function CanvasView({
       view.dragging ||
       arrange.shown !== model ||
       arrange.selectedNodes.size > 0 ||
-      arrange.selectedStep !== null,
+      arrange.selectedStep !== null ||
+      requestSelection.selection !== null,
   });
   const { markRendered } = pictures;
 
-  // The selected screen holds Select (when it can); the canvas's other screens stay view only.
+  // The screens holding Select: with the bar's Select, the live screens places are picked on;
+  // else the selected screen while it can give a step its start element. The others stay view only.
   const pickingScreen = arrange.pickingScreen;
-  const postTool = useCallback((id: string, tool: "select" | "none") => {
-    const frame = frames.current.get(id)?.frame.contentWindow;
-    if (frame !== null && frame !== undefined)
-      postToDesignFrame(frame, { name: "setTool", payload: { tool } });
-  }, []);
+  const holdingSelect = useMemo(
+    () => new Set(pickingScreen === null ? selecting : [...selecting, pickingScreen]),
+    [selecting, pickingScreen],
+  );
+  const holdingKey = [...holdingSelect].sort().join("\u0000");
   useEffect(() => {
-    if (pickingScreen === null) return;
-    postTool(pickingScreen, "select");
-    return () => {
-      postTool(pickingScreen, "none");
-    };
-  }, [pickingScreen, postTool]);
+    for (const [id, { frame }] of frames.current) {
+      const target = frame.contentWindow;
+      if (target !== null)
+        postToDesignFrame(target, { name: "setTool", payload: { tool: holdingSelect.has(id) ? "select" : "none" } });
+    }
+    // `holdingKey` names `holdingSelect` by value; a screen that starts running live is told when it is ready.
+  }, [holdingKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Where each screen's step start elements are, by the revision the screen reported them for; a
   // screen that stops running live keeps its last report.
@@ -361,9 +404,10 @@ function CanvasView({
         const frame = frames.current.get(id)?.frame.contentWindow;
         if (frame !== null && frame !== undefined) {
           postToDesignFrame(frame, { name: "setSteps", payload: { steps: stepSelectors(steps, id) } });
-          if (id === pickingScreen)
+          if (holdingSelect.has(id))
             postToDesignFrame(frame, { name: "setTool", payload: { tool: "select" } });
         }
+        canvasSelection.syncScreen(id);
         if (fontsReady) markRendered(id, readyView.view_id);
       },
       stepBoxes: (id, boxesView, message) => {
@@ -375,16 +419,31 @@ function CanvasView({
         );
       },
       hover: (id, _view, bounds) => {
-        if (id === pickingScreen) arrange.hovered(id, bounds);
+        if (selecting.has(id)) canvasSelection.hovered(id, bounds);
+        else if (id === pickingScreen) arrange.hovered(id, bounds);
       },
       pick: (id, pickView, pick) => {
-        if (id === pickingScreen) arrange.picked(id, pickView.revision, pick);
+        if (selecting.has(id)) canvasSelection.picked(id, pickView, pick);
+        else if (id === pickingScreen) arrange.picked(id, pickView.revision, pick);
       },
-      clear: (id) => {
-        arrange.pickCleared(id);
+      clear: (id, shift) => {
+        if (selecting.has(id)) requestSelection.clear(shift);
+        else arrange.pickCleared(id);
+      },
+      boxes: (id, _view, places) => {
+        canvasSelection.boxes(id, places);
+      },
+      key: (id, key) => {
+        // Keys forwarded by a screen holding Select, only while the person acts in it (D50).
+        const frame = frames.current.get(id)?.frame ?? null;
+        if (!personIsActingIn(frame)) return;
+        const plain = !key.control && !key.meta && !key.alt && !key.shift;
+        if (key.key === "Escape") escape();
+        else if (plain && canComment && key.key.toLowerCase() === "v") canvasSelection.toggleTool("select");
+        else if (plain && canComment && key.key.toLowerCase() === "r") canvasSelection.toggleTool("area");
       },
     },
-    pickingScreen !== null,
+    holdingSelect.size > 0,
   );
   const onLoaded = useCallback(
     (id: string) => {
@@ -424,14 +483,33 @@ function CanvasView({
     },
     [arrange.available, model],
   );
+  /** Opens screen `id` (REQ-232.4); what arranging selected stays behind on the canvas. */
+  const openScreen = (id: string) => {
+    arrange.clearSelection();
+    focus.openScreen(id);
+  };
+
+  // A click on a screen's label (not a drag, which moves it) with Select on selects the whole screen.
+  const labelPress = useRef<{ x: number; y: number } | null>(null);
   const overlayArranging: OverlayArranging | null = arrange.available
     ? {
         kind: "arrange",
         selectedStep: arrange.selectedStep,
-        onNodePointerDown: arrange.onNodePointerDown,
+        onNodePointerDown: (event, id) => {
+          labelPress.current = { x: event.clientX, y: event.clientY };
+          arrange.onNodePointerDown(event, id);
+        },
+        onNodeClick: (event, id) => {
+          const at = labelPress.current;
+          labelPress.current = null;
+          if (at !== null && Math.hypot(event.clientX - at.x, event.clientY - at.y) < dragThreshold) {
+            canvasSelection.screenChosen(id, event.shiftKey);
+          }
+        },
         onNodeOpen: (id) => {
-          // A double click on a section's title names it.
+          // A double click on a section's title names it; on a screen's label it opens the screen.
           if (model?.sections.some((section) => section.id === id) === true) editLabel("section", id);
+          else openScreen(id);
         },
         onStepPointerDown: arrange.onStepPointerDown,
         onStepOpen: (step) => {
@@ -455,9 +533,51 @@ function CanvasView({
       pressed.current = null;
       if (at !== null && Math.hypot(event.clientX - at.x, event.clientY - at.y) < dragThreshold) {
         arrange.clearSelection();
+        requestSelection.clear(event.shiftKey);
       }
       view.stageHandlers.onPointerUp(event);
     },
+  };
+  /** A double click on a screen opens it (REQ-232.4); with Select on, the frame's own double click does. */
+  const onStageDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
+    const element = stage.current;
+    if (model === null || element === null || focused !== null) return;
+    const rect = element.getBoundingClientRect();
+    const point = {
+      x: (event.clientX - rect.left - transform.x) / transform.scale,
+      y: (event.clientY - rect.top - transform.y) / transform.scale,
+    };
+    const screen = nodeAt(model, model.screenNodes, point);
+    if (screen !== null) openScreen(screen);
+  };
+
+  /** The dialog's ↑: the selected element's screen selects its parent (REQ-179.1). */
+  const selectParent = () => {
+    const open = requestSelection.selection;
+    const element = open === null ? null : elementOf(open.place);
+    const node = open?.place.input.screen_node ?? null;
+    const target = node === null ? null : frames.current.get(node)?.frame.contentWindow;
+    if (element !== null && target !== null && target !== undefined) {
+      postToDesignFrame(target, { name: "selectRelative", payload: { offset: element.offset, direction: "parent" } });
+    }
+  };
+
+  /** Escape ends the innermost thing: the dialog, an open screen, then what arranging selected. Returns whether it ended one. */
+  const escape = (): boolean => {
+    if (requestSelection.selection !== null) {
+      requestSelection.cancel();
+      stage.current?.focus({ preventScroll: true });
+      return true;
+    }
+    if (focused !== null) {
+      focus.close();
+      return true;
+    }
+    if (arrange.selectedNodes.size > 0 || arrange.selectedStep !== null) {
+      arrange.clearSelection();
+      return true;
+    }
+    return false;
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -468,17 +588,27 @@ function CanvasView({
       play(firstScreen);
       return;
     }
+    if (plain && canComment && (event.key === "v" || event.key === "V")) {
+      event.preventDefault();
+      canvasSelection.toggleTool("select");
+      return;
+    }
+    if (plain && canComment && (event.key === "r" || event.key === "R")) {
+      event.preventDefault();
+      canvasSelection.toggleTool("area");
+      return;
+    }
+    if (plain && event.key === "Enter" && arrange.selectedScreen !== null && focused === null) {
+      event.preventDefault();
+      openScreen(arrange.selectedScreen);
+      return;
+    }
     if (plain && (event.key === "Delete" || event.key === "Backspace")) {
       if (arrange.removeSelection()) event.preventDefault();
       return;
     }
-    if (
-      plain &&
-      event.key === "Escape" &&
-      (arrange.selectedNodes.size > 0 || arrange.selectedStep !== null)
-    ) {
-      event.preventDefault();
-      arrange.clearSelection();
+    if (plain && event.key === "Escape") {
+      if (escape()) event.preventDefault();
       return;
     }
     if (view.onKeyDown(event)) event.preventDefault();
@@ -590,6 +720,13 @@ function CanvasView({
           ...(playable
             ? [
                 {
+                  label: "Open",
+                  shortcut: "Enter",
+                  onSelect: () => {
+                    openScreen(target.id);
+                  },
+                },
+                {
                   label: "Play from here",
                   disabled: playUnavailable !== null,
                   title: playUnavailable ?? undefined,
@@ -657,9 +794,40 @@ function CanvasView({
 
   const scale = transform.scale;
   const failure = arrange.failure ?? history.failure;
+  const tools = canComment ? { activeTool: elementTool, onToggleTool: canvasSelection.toggleTool } : null;
+  const draftControls = canvasSelection.controls;
+  const openNode = focus.node;
   return (
     <div className="canvas-surface" onKeyDown={onSurfaceKeyDown}>
+      {focused !== null && openNode !== null ? (
+        <CanvasFocusBar
+          screen={focused}
+          node={openNode}
+          states={focus.states}
+          tools={tools}
+          onBack={focus.close}
+          onState={focus.setState}
+          onSize={focus.setSize}
+          saveSize={{
+            disabled: !arrange.available || arrange.busy,
+            unavailable: arrangeUnavailable,
+            onClick: () => {
+              arrange.write([
+                {
+                  ResizeNode: {
+                    id: openNode.id,
+                    width: Math.round(focused.box.width),
+                    height: Math.round(focused.box.height),
+                  },
+                },
+              ]);
+              focus.setSize(null);
+            },
+          }}
+        />
+      ) : (
       <CanvasBar
+        tools={tools}
         sections={model?.sections ?? noSections}
         scale={scale}
         onShowSection={showSection}
@@ -682,6 +850,7 @@ function CanvasView({
               }
         }
       />
+      )}
       {versions.version !== null && (
         <CanvasVersionBar
           recordedAt={versions.version.recordedAt}
@@ -721,7 +890,17 @@ function CanvasView({
           {messages.failure}
         </InlineNotice>
       )}
-      <div className="canvas-body">
+      {draftControls.failure !== null && (
+        <InlineNotice title="Couldn’t keep the request" onDismiss={draftControls.dismissFailure}>
+          {draftControls.failure}
+        </InlineNotice>
+      )}
+      {requestSelection.failure !== null && (
+        <InlineNotice title="Couldn’t select the element" onDismiss={requestSelection.dismissFailure}>
+          {requestSelection.failure}
+        </InlineNotice>
+      )}
+      <div ref={body} className="canvas-body">
         <div
           ref={stage}
           className="canvas-stage"
@@ -729,6 +908,9 @@ function CanvasView({
           aria-label="Canvas"
           data-dragging={view.dragging || undefined}
           data-space={view.spaceHeld || undefined}
+          data-focused={focused === null ? undefined : true}
+          data-tool={elementTool ?? undefined}
+          onDoubleClick={onStageDoubleClick}
           style={
             {
               "--canvas-scale": String(scale),
@@ -792,9 +974,10 @@ function CanvasView({
                   return (
                     <ScreenFrame
                       key={`${screen.id}\u0000${systemRevision}`}
-                      screen={box === screen.box ? screen : { ...screen, box }}
+                      screen={box === screen.box || screen === focused ? screen : { ...screen, box }}
                       live={live.has(screen.id)}
-                      picking={screen.id === pickingScreen}
+                      picking={holdingSelect.has(screen.id)}
+                      focused={screen === focused}
                       trust={trust}
                       picture={pictures.pictureOf(screen)}
                       onFrame={onFrame}
@@ -813,13 +996,82 @@ function CanvasView({
               arranging={overlayArranging}
             />
           )}
+          {shown !== null && room !== null && (
+            <CanvasPlaces
+              screens={candidates}
+              marks={canvasSelection.marks}
+              reports={canvasSelection.reports}
+              hover={canvasSelection.hover}
+              transform={transform}
+              room={room}
+            />
+          )}
           {shown !== null && room !== null && arrange.available && (
             <ArrangeLayer model={shown} transform={transform} room={room} arrange={arrange} />
+          )}
+          {elementTool === "area" && room !== null && (
+            // The area layer takes the pointer above the screens; a drag on it does not move the canvas.
+            <div
+              className="canvas-area"
+              onPointerDown={(event) => {
+                event.stopPropagation();
+              }}
+            >
+              <AreaLayer
+                scale={scale}
+                width={room.width / scale}
+                height={room.height / scale}
+                onDrawn={canvasSelection.areaDrawn}
+                onClear={requestSelection.clear}
+              />
+            </div>
           )}
           {menu !== null && (
             <span ref={menuAnchor} className="canvas-menu-anchor" style={{ left: menu.x, top: menu.y }} />
           )}
         </div>
+        {requestSelection.selection !== null && canvasSelection.anchor !== null && room !== null && (
+          <SelectionDialog
+            key={requestSelection.selection.draft.id}
+            selection={requestSelection.selection}
+            screenLabel={canvasSelection.screenLabel}
+            quote={canvasSelection.quote}
+            specificationId={specificationId}
+            path={path}
+            viewIds={canvasSelection.viewIds}
+            controls={draftControls}
+            placement={{
+              anchor: canvasSelection.anchor,
+              stage: room,
+              reservedBottom: canvasSelection.trayShown ? trayReserve : 0,
+            }}
+            onCancel={() => {
+              requestSelection.cancel();
+              stage.current?.focus({ preventScroll: true });
+            }}
+            onAnotherPlace={() => {
+              requestSelection.anotherPlace();
+              stage.current?.focus({ preventScroll: true });
+            }}
+            onSelectParent={selectParent}
+            onPosted={requestSelection.posted}
+            keepCompanions={requestSelection.keepCompanions}
+            pictures={canvasSelection.pictures}
+            designSystem={null}
+            componentRequest={null}
+          />
+        )}
+        {canvasSelection.trayShown && draftControls.draft !== null && (
+          <Tray
+            key={draftControls.draft.id}
+            draft={draftControls.draft}
+            controls={draftControls}
+            viewIds={canvasSelection.viewIds}
+            notShown={canvasSelection.notShown}
+            onPosted={requestSelection.posted}
+            pictures={canvasSelection.pictures}
+          />
+        )}
         {history.historyOpen && (
           <VersionHistoryPanel
             documentName={path}

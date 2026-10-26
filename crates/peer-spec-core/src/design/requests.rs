@@ -1263,22 +1263,26 @@ impl Workbench {
             .transpose()
     }
 
-    /// The canonical path design drafts of `relative_path` are keyed on: a design of the
-    /// specification's inventory, as a view of it is registered (`register_design_view`), so one
-    /// design has one draft however its path is spelled.
+    /// The canonical path design drafts of `relative_path` are keyed on: a design or a canvas of
+    /// the specification's inventory, as a view of it is registered (`register_design_view`), so
+    /// one design or canvas has one draft however its path is spelled. A canvas's draft holds
+    /// places on its screens (REQ-232.5).
     ///
     /// Errors: `InvalidInput` for a path that is not a plain specification-relative path of an
-    /// HTML design (canvases get drafts when they arrive, SPEC-024 T6.1), `Unavailable` for a
-    /// design outside the inventory, and the specification's errors.
+    /// HTML design or a canvas, `Unavailable` for a file outside the inventory, and the
+    /// specification's errors.
     fn design_draft_path(
         &self,
         specification_id: &str,
         relative_path: &str,
     ) -> Result<SpecPath, WorkbenchError> {
         let path = SpecPath::parse(relative_path)?;
-        if !matches!(files::kind(path.as_str()), crate::DocumentKind::Design) {
+        if !matches!(
+            files::kind(path.as_str()),
+            crate::DocumentKind::Design | crate::DocumentKind::Canvas
+        ) {
             return Err(WorkbenchError::InvalidInput(
-                "A design draft belongs to an HTML design.".into(),
+                "A design draft belongs to an HTML design or a canvas.".into(),
             ));
         }
         let root = self.core.specification_root(specification_id)?;
@@ -2230,8 +2234,13 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
             params![
                 posted.message_id,
                 first.screen_path,
-                // Drafts are on designs until canvases arrive (SPEC-024 T6.1).
-                Option::<&str>::None,
+                // A request sent from a canvas's draft names the canvas, whose map the agent
+                // context freezes (REQ-231.5).
+                matches!(
+                    files::kind(&self.row.relative_path),
+                    crate::DocumentKind::Canvas
+                )
+                .then_some(self.row.relative_path.as_str()),
                 self.action.as_str(),
                 self.request.action_detail,
                 self.row.viewport.width,

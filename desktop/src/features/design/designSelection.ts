@@ -24,8 +24,19 @@ export const maximumPlaces: number = designProtocol.limits.maximumPlaces;
 /** What kind of element a selected element is. */
 export type ElementKind = "button" | "text" | "container";
 
-/** What the selection dialog is open on, which chooses its starters: an element's kind, or an area. */
-export type SelectionKind = ElementKind | "area";
+/** What the selection dialog is open on, which chooses its starters: an element's kind, an area or a whole screen. */
+export type SelectionKind = ElementKind | "area" | "screen";
+
+/**
+ * The screen a place is made on: the design `path` at the saved `revision`, shown at `viewport`,
+ * and on a canvas the screen's `node` (REQ-179.5).
+ */
+export interface PlaceScreen {
+  path: string;
+  revision: string;
+  viewport: DesignViewport;
+  node: string | null;
+}
 
 /** An element picked in the shown design. */
 export interface PickedPlace {
@@ -60,6 +71,7 @@ export const starters: Readonly<Record<SelectionKind, readonly [string, string, 
   text: ["Shorter, clearer wording", "Make it stand out more", "Make it quieter"],
   container: ["Tighter spacing", "Clearer hierarchy", "Use the design’s own tokens"],
   area: ["Simplify this part", "Make it easier to scan", "Match the rest of the design"],
+  screen: ["Clearer hierarchy", "Make it easier to scan", "Use the design’s own tokens"],
 };
 
 function stepName(step: PathStep): string {
@@ -88,14 +100,9 @@ function labelOf(pick: DesignPick): string {
   return words === "" ? `<${pick.tag}>` : `${kind.charAt(0).toUpperCase()}${kind.slice(1)} “${words}”`;
 }
 
-/** The place `pick` makes on the design `path` of `specificationId`, at `revision` and shown at `viewport`. */
-export function pickedPlace(
-  pick: DesignPick,
-  specificationId: string,
-  path: string,
-  revision: string,
-  viewport: DesignViewport,
-): PickedPlace {
+/** The place `pick` makes on `screen` of `specificationId`. */
+export function pickedPlace(pick: DesignPick, specificationId: string, screen: PlaceScreen): PickedPlace {
+  const { path, revision, viewport, node } = screen;
   const details: DesignPlaceDetails = {
     bounds: pick.bounds,
     viewport,
@@ -111,7 +118,7 @@ export function pickedPlace(
       target: { Element: { offset: pick.offset, stand_in: standInOf(pick) } },
       specification_id: specificationId,
       screen_path: path,
-      screen_node: null,
+      screen_node: node,
       source_revision: revision,
       words: "",
       details,
@@ -138,17 +145,47 @@ export interface AreaPlace {
   label: string;
 }
 
-/** What the selection dialog is open on: an element or an area. */
-export type SelectedPlace = PickedPlace | AreaPlace;
+/**
+ * A screen selected with no element (SCN-490): the core anchors it as the whole design. It has no
+ * element, so Style, Text and the parent control do not apply.
+ */
+export interface ScreenPlace {
+  kind: "screen";
+  /** The place as the request sends it; its words are the dialog's field. */
+  input: DesignPlaceInput;
+  /** What the quote line calls it. */
+  label: string;
+}
 
-/** The area `box` (the frame's CSS pixels) drawn on the design `path` of `specificationId`, at `revision` and `viewport`. */
-export function areaPlace(
-  box: DrawnBox,
-  specificationId: string,
-  path: string,
-  revision: string,
-  viewport: DesignViewport,
-): AreaPlace {
+/** What the selection dialog is open on: an element, an area or a whole screen. */
+export type SelectedPlace = PickedPlace | AreaPlace | ScreenPlace;
+
+/** The element `place` selects, or `null` for an area or a whole screen. */
+export function elementOf(place: SelectedPlace): PickedPlace | null {
+  return place.kind === "area" || place.kind === "screen" ? null : place;
+}
+
+/** The whole of `screen` of `specificationId` as a place. */
+export function screenPlace(specificationId: string, screen: PlaceScreen): ScreenPlace {
+  const { width, height } = screen.viewport;
+  return {
+    kind: "screen",
+    input: {
+      target: "Screen",
+      specification_id: specificationId,
+      screen_path: screen.path,
+      screen_node: screen.node,
+      source_revision: screen.revision,
+      words: "",
+      details: { bounds: { x: 0, y: 0, width, height }, viewport: screen.viewport, styles: {}, role: "", name: "" },
+    },
+    label: "Whole design",
+  };
+}
+
+/** The area `box` (the frame's CSS pixels) drawn on `screen` of `specificationId`. */
+export function areaPlace(box: DrawnBox, specificationId: string, screen: PlaceScreen): AreaPlace {
+  const { path, revision, viewport, node } = screen;
   const region: Region = {
     x: box.x,
     y: box.y,
@@ -163,7 +200,7 @@ export function areaPlace(
       target: { Area: { region } },
       specification_id: specificationId,
       screen_path: path,
-      screen_node: null,
+      screen_node: node,
       source_revision: revision,
       words: "",
       details: { bounds: { ...box }, viewport, styles: {}, role: "", name: "" },
@@ -173,11 +210,21 @@ export function areaPlace(
   };
 }
 
-/** Names a selection between picks: the same element, or the same drawn area, has the same key. */
+/**
+ * Names a selection between picks: the same element, the same drawn area or the same whole screen,
+ * on the same screen (and canvas node), has the same key.
+ */
 export function placeKey(place: SelectedPlace): string {
-  if (place.kind !== "area") return `element:${String(place.offset)}`;
+  const screen = `${place.input.screen_path}\u0000${place.input.screen_node ?? ""}`;
+  if (place.kind === "screen") return `${screen}\u0000screen`;
+  if (place.kind !== "area") return `${screen}\u0000element:${String(place.offset)}`;
   const { x, y, width, height } = place.box;
-  return `area:${String(x)},${String(y)},${String(width)},${String(height)}`;
+  return `${screen}\u0000area:${String(x)},${String(y)},${String(width)},${String(height)}`;
+}
+
+/** Whether `place` (kept or selected) is on the screen `path` (and canvas `node`). */
+export function onScreenOf(place: Pick<DesignPlaceInput, "screen_path" | "screen_node">, path: string, node: string | null): boolean {
+  return place.screen_path === path && place.screen_node === node;
 }
 
 /** The region of an area place, or `null` for any other place. */

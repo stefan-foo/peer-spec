@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import type { DesignPick, DesignViewport, Draft, SubmitReceipt } from "../../generated/bindings";
+import type {
+  ComposerPreferences,
+  DesignPick,
+  DesignPlaceInput,
+  DiscussionVisibility,
+  Draft,
+  SubmitReceipt,
+} from "../../generated/bindings";
 import { readDraftAnchor } from "../../ipc/composer";
 import { reattachDiscussionToElement, startDesignDiscussionDraft } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
@@ -12,12 +19,28 @@ import {
   useDiscussionScope,
   useReattachRequest,
 } from "../discussions/DiscussionsContext";
-import { type DrawnBox, type SelectedPlace, areaPlace, elementOffset, pickedPlace, placeKey } from "./designSelection";
+import {
+  type DrawnBox,
+  type PlaceScreen,
+  type SelectedPlace,
+  areaPlace,
+  elementOf,
+  elementOffset,
+  onScreenOf,
+  pickedPlace,
+  placeKey,
+  screenPlace,
+} from "./designSelection";
 import type { DesignDraftControls } from "./useDesignDraft";
 
-/** The element or area the selection dialog is open on, with the composer it writes in. */
+/** The element, area or whole screen the selection dialog is open on, with the composer it writes in. */
 export interface DesignSelection {
   place: SelectedPlace;
+  /**
+   * The other screens' parts of an area drawn across screens (REQ-236.1), sent or kept before
+   * `place`; empty for any other selection.
+   */
+  companions: readonly DesignPlaceInput[];
   /** The unposted inline discussion the dialog's field belongs to. */
   draft: Draft;
   /**
@@ -27,32 +50,51 @@ export interface DesignSelection {
   restored: boolean;
 }
 
-/** What the surface gives the selection: the design it is made on and the draft the places are kept in. */
+/** The recipient and visibility a new design draft starts with: what the dialog's composer shows. */
+export interface DraftChoices {
+  preferences: ComposerPreferences;
+  visibility: DiscussionVisibility;
+}
+
+/** One screen's part of an area drawn across screens (REQ-236.1): the box in that screen's CSS pixels. */
+export interface AreaPart {
+  screen: PlaceScreen;
+  box: DrawnBox;
+}
+
+/**
+ * What the surface gives the selection: the specification the places are made in, the screen a
+ * pick lands on when it names none, and the draft the places are kept in. `scope` names what is
+ * shown (a design and its revision, or a canvas and its screens' revisions): when it changes, an
+ * open selection closes, since its element may be gone.
+ */
 export interface DesignSelectionContext {
   specificationId: string;
-  path: string;
-  /** The saved revision shown. */
-  revision: string;
-  viewport: DesignViewport;
+  scope: string;
+  /** The single design a surface shows, or `null` on a canvas, where every pick names its screen. */
+  screen: PlaceScreen | null;
   controls: DesignDraftControls;
   /** The keyboard focus moves into the application after a pick (design §6, D50). */
   onPicked: () => void;
-  /** A double click on the selected element: Text edits it (REQ-180.1). */
+  /** A double click on the selected element: Text edits it (REQ-180.1), or a canvas opens its screen. */
   onDoubleClick: () => void;
 }
 
 /**
- * The selection of a design (SPEC-024 REQ-179.1, design §24): what a pick, a Shift-click and a
- * click on empty space do, and the dialog's composer. A click selects the element and opens the
- * dialog; Shift-click keeps the open selection as a place (Another place) and selects the next
- * one, or takes a kept place out again; clicking a kept place brings it back with its words. The
- * dialog's field is an unposted inline discussion on the element, started when the dialog opens; a
- * selection that is closed with text keeps it, and the same element at the same revision reopens
- * the same composer. An area drawn with the Area tool is selected the same way (REQ-236.1); Shift
- * held while drawing adds it. While a discussion waits to be reattached, a pick attaches it (REQ-182.3).
+ * The selection of a design or a canvas (SPEC-024 REQ-179.1, REQ-232.5, design §24): what a pick, a
+ * Shift-click and a click on empty space do, and the dialog's composer. A click selects the
+ * element and opens the dialog; Shift-click keeps the open selection as a place (Another place)
+ * and selects the next one, on a canvas also on another screen, or takes a kept place out again;
+ * clicking a kept place brings it back with its words. The dialog's field is an unposted inline
+ * discussion on the element's screen, started when the dialog opens; a selection that is closed
+ * with text keeps it, and the same element at the same revision reopens the same composer. An
+ * area drawn with the Area tool is selected the same way (REQ-236.1); Shift held while drawing
+ * adds it, and an area across screens keeps one region per screen. A whole screen (SCN-490) is
+ * selected the same way too. While a discussion waits to be reattached, a pick attaches it
+ * (REQ-182.3).
  */
 export function useDesignSelection(context: DesignSelectionContext) {
-  const { specificationId, path, revision, viewport, controls, onPicked, onDoubleClick } = context;
+  const { specificationId, scope, screen, controls, onPicked, onDoubleClick } = context;
   const registry = useComposerRegistry();
   const { beginInlineDraft, forgetEmptyDraft, openDiscussion, cancelReattach } = useDiscussionActions();
   const { canComment } = useDiscussionScope();
@@ -70,14 +112,14 @@ export function useDesignSelection(context: DesignSelectionContext) {
   const draftIds = useRef(new Map<string, string>());
   // One pick is settled before the next starts.
   const queue = useRef<Promise<void>>(Promise.resolve());
-  const latest = useRef({ controls, viewport, reattach, canComment });
+  const latest = useRef({ controls, screen, reattach, canComment });
   useLayoutEffect(() => {
-    latest.current = { controls, viewport, reattach, canComment };
+    latest.current = { controls, screen, reattach, canComment };
   });
 
   const keyOf = useCallback(
-    (place: SelectedPlace) => `${specificationId}\u0000${path}\u0000${revision}\u0000${placeKey(place)}`,
-    [specificationId, path, revision],
+    (place: SelectedPlace) => `${specificationId}\u0000${place.input.source_revision}\u0000${placeKey(place)}`,
+    [specificationId],
   );
 
   const leave = useCallback(
@@ -107,20 +149,51 @@ export function useDesignSelection(context: DesignSelectionContext) {
       forgetting.current(open.draft.id);
       setSelection(null);
     }
-  }, [specificationId, path, revision, setSelection]);
+  }, [specificationId, scope, setSelection]);
 
-  /** The number of the kept place at `offset` of this design, or `null`. */
+  /** The number of the kept element place `place` is (same screen, node and element), or `null`. */
   const keptNumber = useCallback(
-    (offset: number): number | null => {
+    (place: SelectedPlace): number | null => {
+      const element = elementOf(place);
+      if (element === null) return null;
       const kept = latest.current.controls.read()?.places.find(
-        (place) =>
-          place.specification_id === specificationId &&
-          place.screen_path === path &&
-          elementOffset(place) === offset,
+        (candidate) =>
+          candidate.specification_id === specificationId &&
+          onScreenOf(candidate, element.input.screen_path, element.input.screen_node) &&
+          elementOffset(candidate) === element.offset,
       );
       return kept?.number ?? null;
     },
-    [specificationId, path],
+    [specificationId],
+  );
+
+  /** The dialog composer's recipient and visibility, which a new design draft starts with. */
+  const choicesOf = useCallback(
+    (kept: DesignSelection): DraftChoices => {
+      const snapshot = registry.session(kept.draft).getSnapshot();
+      return {
+        preferences: { ...snapshot.draft.composer_preferences, to: snapshot.to, model: snapshot.model },
+        visibility: snapshot.draft.visibility,
+      };
+    },
+    [registry],
+  );
+
+  /**
+   * Keeps the other screens' parts of the open area as places before it (a send or Another
+   * place), once: the open selection holds none afterwards. Resolves with whether they were kept.
+   */
+  const keepCompanions = useCallback(
+    async (choices: DraftChoices): Promise<boolean> => {
+      const open = selectionNow.current;
+      if (open === null || open.companions.length === 0) return true;
+      for (const companion of open.companions) {
+        if (!(await latest.current.controls.keepPlace(companion, choices))) return false;
+      }
+      if (selectionNow.current?.draft.id === open.draft.id) setSelection({ ...open, companions: [] });
+      return true;
+    },
+    [setSelection],
   );
 
   /** Keeps the open selection with the words typed so far as the next place, and closes the dialog. */
@@ -128,12 +201,11 @@ export function useDesignSelection(context: DesignSelectionContext) {
     async (kept: DesignSelection, stale: () => boolean): Promise<boolean> => {
       const session = registry.session(kept.draft);
       const snapshot = session.getSnapshot();
+      const choices = choicesOf(kept);
+      if (!(await keepCompanions(choices)) || stale()) return false;
       const saved = await latest.current.controls.keepPlace(
         { ...kept.place.input, words: snapshot.projection.text.trim() },
-        {
-          preferences: { ...snapshot.draft.composer_preferences, to: snapshot.to, model: snapshot.model },
-          visibility: snapshot.draft.visibility,
-        },
+        choices,
       );
       if (!saved || stale()) return false;
       // The words moved to the place: the field is cleared, which forgets the unposted discussion.
@@ -145,29 +217,41 @@ export function useDesignSelection(context: DesignSelectionContext) {
       setSelection(null);
       return true;
     },
-    [registry, forgetEmptyDraft, keyOf, setSelection],
+    [registry, choicesOf, keepCompanions, forgetEmptyDraft, keyOf, setSelection],
   );
 
   const open = useCallback(
-    async (place: SelectedPlace, words: string, stale: () => boolean, restored = false) => {
+    async (
+      place: SelectedPlace,
+      words: string,
+      stale: () => boolean,
+      restored = false,
+      companions: readonly DesignPlaceInput[] = [],
+    ) => {
       const key = keyOf(place);
       const draftId = draftIds.current.get(key) ?? crypto.randomUUID();
       draftIds.current.set(key, draftId);
-      const draft = await startDesignDiscussionDraft(specificationId, draftId, path, revision, place.input.target);
+      const draft = await startDesignDiscussionDraft(
+        specificationId,
+        draftId,
+        place.input.screen_path,
+        place.input.source_revision,
+        place.input.target,
+      );
       const anchor = await readDraftAnchor(draft.id);
       if (stale()) return;
       beginInlineDraft(draft, anchor);
       if (words !== "") registry.session(draft).setProjection({ text: words, mentions: [] });
       setFailure(null);
-      setSelection({ place, draft, restored });
+      setSelection({ place, companions, draft, restored });
     },
-    [keyOf, specificationId, path, revision, beginInlineDraft, registry, setSelection],
+    [keyOf, specificationId, beginInlineDraft, registry, setSelection],
   );
 
   /**
-   * Selects `place`: a click or a drawn area opens the dialog on it; with Shift it adds the place
-   * (keeping the open selection), or takes a kept element out again (REQ-179.1). A kept element
-   * comes back into the dialog with its words.
+   * Selects `place`: a click, a drawn area or a chosen screen opens the dialog on it; with Shift it
+   * adds the place (keeping the open selection), or takes a kept element out again (REQ-179.1). A
+   * kept element comes back into the dialog with its words.
    */
   const choose = useCallback(
     async (
@@ -175,12 +259,13 @@ export function useDesignSelection(context: DesignSelectionContext) {
       gesture: { shift: boolean; double: boolean },
       stale: () => boolean,
       restored = false,
+      companions: readonly DesignPlaceInput[] = [],
     ) => {
       const now = latest.current;
       if (!now.canComment) return;
       const current = selectionNow.current;
       const same = current !== null && placeKey(current.place) === placeKey(place);
-      const kept = place.kind === "area" ? null : keptNumber(place.offset);
+      const kept = keptNumber(place);
       if (gesture.shift) {
         if (kept !== null) {
           await now.controls.takePlace(kept);
@@ -191,7 +276,7 @@ export function useDesignSelection(context: DesignSelectionContext) {
           return;
         }
         if (current !== null && !(await keepSelection(current, stale))) return;
-        await open(place, "", stale);
+        await open(place, "", stale, false, companions);
         return;
       }
       if (same) {
@@ -200,7 +285,7 @@ export function useDesignSelection(context: DesignSelectionContext) {
       }
       leave(current);
       const taken = kept === null ? null : await now.controls.takePlace(kept);
-      await open(place, taken?.words ?? "", stale, restored);
+      await open(place, taken?.words ?? "", stale, restored, companions);
     },
     [keptNumber, cancel, keepSelection, open, onDoubleClick, leave],
   );
@@ -211,26 +296,38 @@ export function useDesignSelection(context: DesignSelectionContext) {
     });
   }, []);
 
-  /**
-   * A click on an element in the design (`shift`: Shift-click), or the frame selecting it again
-   * after an own change (`restored`).
-   */
-  const pick = useCallback(
-    (picked: DesignPick, restored = false) => {
+  /** Runs `work` in the queue unless the scope changes first; `work` gets the staleness check. */
+  const settleInScope = useCallback(
+    (work: (stale: () => boolean) => Promise<void>) => {
       const generation = scopeGeneration.current;
       const stale = () => scopeGeneration.current !== generation;
       settle(async () => {
-        if (stale()) return;
+        if (!stale()) await work(stale);
+      });
+    },
+    [settle],
+  );
+
+  /**
+   * A click on an element in the design (`shift`: Shift-click), or the frame selecting it again
+   * after an own change (`restored`). On a canvas `on` names the screen it was picked on.
+   */
+  const pick = useCallback(
+    (picked: DesignPick, restored = false, on?: PlaceScreen) => {
+      settleInScope(async (stale) => {
+        // The screen named, else the surface's single design.
+        const pickedOn = on ?? latest.current.screen;
+        if (pickedOn === null) return;
         const now = latest.current;
-        const place = pickedPlace(picked, specificationId, path, revision, now.viewport);
+        const place = pickedPlace(picked, specificationId, pickedOn);
         if (!restored) onPicked();
         if (now.reattach !== null && now.reattach.specificationId === specificationId) {
           await reattachDiscussionToElement(
             now.reattach.conversationId,
             crypto.randomUUID(),
             now.reattach.anchorVersion,
-            path,
-            revision,
+            pickedOn.path,
+            pickedOn.revision,
             place.input.target,
           );
           if (stale()) return;
@@ -241,25 +338,38 @@ export function useDesignSelection(context: DesignSelectionContext) {
         await choose(place, picked, stale, restored);
       });
     },
-    [settle, specificationId, path, revision, onPicked, cancelReattach, reloadAnchors, choose],
+    [settleInScope, specificationId, onPicked, cancelReattach, reloadAnchors, choose],
   );
 
   /**
-   * An area drawn over the design with the Area tool (REQ-236.1), in the frame's CSS pixels
-   * (`shift`: drawn with Shift held, which keeps the open selection as a place first).
+   * An area drawn with the Area tool (REQ-236.1), in the frame's CSS pixels (`shift`: drawn with
+   * Shift held, which keeps the open selection as a place first). On a canvas it may cover several
+   * screens: the last part is the selection and the others go with it.
    */
   const selectArea = useCallback(
-    (box: DrawnBox, shift: boolean) => {
-      const generation = scopeGeneration.current;
-      const stale = () => scopeGeneration.current !== generation;
-      settle(async () => {
-        if (stale()) return;
-        const place = areaPlace(box, specificationId, path, revision, latest.current.viewport);
+    (box: DrawnBox, shift: boolean, parts?: readonly AreaPart[]) => {
+      settleInScope(async (stale) => {
+        const pieces = parts ?? (latest.current.screen === null ? [] : [{ screen: latest.current.screen, box }]);
+        const last = pieces.at(-1);
+        if (last === undefined) return;
+        const place = areaPlace(last.box, specificationId, last.screen);
+        const companions = pieces.slice(0, -1).map((part) => areaPlace(part.box, specificationId, part.screen).input);
         onPicked();
-        await choose(place, { shift, double: false }, stale);
+        await choose(place, { shift, double: false }, stale, false, companions);
       });
     },
-    [settle, specificationId, path, revision, onPicked, choose],
+    [settleInScope, specificationId, onPicked, choose],
+  );
+
+  /** A screen chosen as a whole, with no element (SCN-490; `shift` adds it). */
+  const selectScreen = useCallback(
+    (on: PlaceScreen, shift: boolean) => {
+      settleInScope(async (stale) => {
+        onPicked();
+        await choose(screenPlace(specificationId, on), { shift, double: false }, stale);
+      });
+    },
+    [settleInScope, specificationId, onPicked, choose],
   );
 
   /** A click on empty space clears the selection, unless Shift is held (REQ-179.1). */
@@ -272,13 +382,11 @@ export function useDesignSelection(context: DesignSelectionContext) {
 
   /** Another place (the tool strip): the open selection becomes a kept place and the dialog closes. */
   const anotherPlace = useCallback(() => {
-    const generation = scopeGeneration.current;
-    const stale = () => scopeGeneration.current !== generation;
-    settle(async () => {
+    settleInScope(async (stale) => {
       const current = selectionNow.current;
-      if (current !== null && !stale()) await keepSelection(current, stale);
+      if (current !== null) await keepSelection(current, stale);
     });
-  }, [settle, keepSelection]);
+  }, [settleInScope, keepSelection]);
 
   /** The dialog's message was recorded: its discussion opens in the panel and the request's places are gone. */
   const posted = useCallback(
@@ -302,9 +410,11 @@ export function useDesignSelection(context: DesignSelectionContext) {
     dismissFailure,
     pick,
     selectArea,
+    selectScreen,
     clear,
     cancel,
     anotherPlace,
+    keepCompanions,
     posted,
     /** A discussion of this specification waits for the element it is to be attached to. */
     reattachWaiting: reattach?.specificationId === specificationId,

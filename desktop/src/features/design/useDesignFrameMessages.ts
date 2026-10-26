@@ -5,7 +5,7 @@ import { focusNextRegion } from "../../app/regionCycle";
 import type { DesignLink, DesignMessage, DesignView, PlaceBounds } from "../../generated/bindings";
 import { type DesignTool, checkDesignMessage, postToDesignFrame } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
-import { type DrawnBox, drawnBox } from "./designSelection";
+import { type DrawnBox, drawnBox, elementOf } from "./designSelection";
 import type { PlaceReports } from "./PlaceOverlay";
 import type { DesignSelectionControls } from "./useDesignSelection";
 
@@ -93,10 +93,11 @@ export function useDesignFrameMessages(
     (key: string) => {
       const target = frame.current?.contentWindow;
       const open = latest.current.selection.selection;
+      const element = open === null ? null : elementOf(open.place);
       const direction = relativeDirection(key);
-      // An area has no parent or child element.
-      if (target === null || target === undefined || open === null || open.place.kind === "area" || direction === null) return;
-      postToDesignFrame(target, { name: "selectRelative", payload: { offset: open.place.offset, direction } });
+      // An area or a whole screen has no parent or child element.
+      if (target === null || target === undefined || element === null || direction === null) return;
+      postToDesignFrame(target, { name: "selectRelative", payload: { offset: element.offset, direction } });
     },
     [frame],
   );

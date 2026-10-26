@@ -196,7 +196,7 @@ export async function run(app) {
 
   // SCN-563: a click on Sign in's heading picks it; the round handle dropped on Verify adds a step from
   // #title. A screen runs live (and can be picked in) at a readable size: the Sign in section is shown.
-  await window.click('.canvas-bar .design-bar-text-button[aria-haspopup="menu"]:first-child');
+  await window.click('.canvas-bar .design-bar-text-button[aria-haspopup="menu"]');
   await window.waitForSelector('[role="menu"]');
   await chooseMenuEntry(window, "Sign in");
   await pause(window, 800);

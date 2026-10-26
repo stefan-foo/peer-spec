@@ -98,16 +98,19 @@ function inputOf(draft: DesignDraft, places: readonly DesignPlace[]): DesignDraf
 }
 
 /**
- * The durable design draft of one design (SPEC-024 REQ-178.3, design §8): read when the design is
- * shown, changed one change at a time (each change builds on the saved head, so no change
- * conflicts with another of this window), and moved to `revision` when the design changed on disk
- * (REQ-178.4): its places on this screen relocate, and one the core cannot find reads "Not found".
+ * The durable design draft of one design or canvas (SPEC-024 REQ-178.3, REQ-232.5, design §8):
+ * read when it is shown, changed one change at a time (each change builds on the saved head, so
+ * no change conflicts with another of this window), and moved on when a screen changed on disk
+ * (REQ-178.4): its places on that screen relocate to the screen's saved revision, and one the core
+ * cannot find reads "Not found". A design's screen is itself (`path` at `revision`); a canvas
+ * names its screens' saved revisions by design path in `screens`.
  */
 export function useDesignDraft(
   specificationId: string,
   path: string,
   revision: string,
   viewport: DesignViewport,
+  screens?: ReadonlyMap<string, string>,
 ): DesignDraftControls {
   const scopeKey = `${specificationId}\u0000${path}`;
   const [state, setState] = useState<DraftState>({ key: scopeKey, draft: null, loaded: false, failure: null });
@@ -119,9 +122,9 @@ export function useDesignDraft(
   const head = useRef<DesignDraft | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const scope = useRef(scopeKey);
-  // The revision the draft was last relocated to: a place the core cannot find keeps its old
-  // revision, so it alone would ask again.
-  const relocatedTo = useRef<string | null>(null);
+  // The revision each screen's places were last relocated to: a place the core cannot find keeps
+  // its old revision, so it alone would ask again.
+  const relocatedTo = useRef(new Map<string, string>());
   const latestViewport = useRef(viewport);
   useLayoutEffect(() => {
     latestViewport.current = viewport;
@@ -165,7 +168,7 @@ export function useDesignDraft(
   // Another design shows its own draft.
   useEffect(() => {
     scope.current = scopeKey;
-    relocatedTo.current = null;
+    relocatedTo.current = new Map();
     head.current = null;
     let active = true;
     queue.current = openDesignDraft(specificationId, path).then(
@@ -206,18 +209,26 @@ export function useDesignDraft(
     [adopt, fail],
   );
 
-  // The design changed on disk: its places on this screen follow it.
+  // A screen changed on disk: its places follow it.
   useEffect(() => {
     if (!loaded || draft === null) return;
-    const stale = draft.places.some((place) => place.screen_path === path && place.source_revision !== revision);
-    if (!stale || relocatedTo.current === revision) return;
-    relocatedTo.current = revision;
-    void enqueue(async (current) => {
-      if (current === null) return undefined;
-      const relocated = await relocateDesignDraft(current.id, current.revision, specificationId, path, revision);
-      return { next: relocated, result: true };
-    }, false);
-  }, [loaded, draft, specificationId, path, revision, enqueue]);
+    const saved = screens ?? new Map([[path, revision]]);
+    for (const [screen, screenRevision] of saved) {
+      const stale = draft.places.some(
+        (place) =>
+          place.specification_id === specificationId &&
+          place.screen_path === screen &&
+          place.source_revision !== screenRevision,
+      );
+      if (!stale || relocatedTo.current.get(screen) === screenRevision) continue;
+      relocatedTo.current.set(screen, screenRevision);
+      void enqueue(async (current) => {
+        if (current === null) return undefined;
+        const relocated = await relocateDesignDraft(current.id, current.revision, specificationId, screen, screenRevision);
+        return { next: relocated, result: true };
+      }, false);
+    }
+  }, [loaded, draft, specificationId, path, revision, screens, enqueue]);
 
   const keepPlace = useCallback<DesignDraftControls["keepPlace"]>(
     (place, choices) =>

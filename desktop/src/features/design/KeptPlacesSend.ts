@@ -15,10 +15,10 @@ export class KeptPlacesSend {
   private identity: { id: string; revision: number; digest: string } | null = null;
 
   /**
-   * Sends `head` with the registered view `viewId`, whose blocked requests and loaded files go with it, and the
-   * pictures `pictures` takes.
+   * Sends `head` with the registered views `viewIds` (one per shown screen of its places), whose
+   * blocked requests and loaded files go with it, and the pictures `pictures` takes.
    */
-  async send(head: DesignDraft, viewId: string, pictures: PictureSending): Promise<SubmissionOutcome> {
+  async send(head: DesignDraft, viewIds: string[], pictures: PictureSending): Promise<SubmissionOutcome> {
     if (this.identity?.revision !== head.revision) {
       this.identity = {
         id: crypto.randomUUID(),
@@ -40,7 +40,7 @@ export class KeptPlacesSend {
             current_place: null,
             action: "Describe",
             action_detail: null,
-            view_ids: [viewId],
+            view_ids: viewIds,
             submission_id: request.submission_id,
             content_digest: request.content_digest,
             to: request.to,
