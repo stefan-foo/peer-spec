@@ -166,7 +166,8 @@ pub(crate) fn open_design_capture(app: &AppHandle) -> tauri::Result<WebviewWindo
     // Logical here; the physical position below is exact. Either way beyond the monitors, so the
     // window never shows on one, also not before it is moved.
     .position(f64::from(x), f64::from(y))
-    .visible(true)
+    // Windows: shown only once it cannot be activated (below).
+    .visible(!cfg!(target_os = "windows"))
     .focused(false)
     .decorations(false)
     .skip_taskbar(true)
@@ -177,6 +178,8 @@ pub(crate) fn open_design_capture(app: &AppHandle) -> tauri::Result<WebviewWindo
     .disable_drag_drop_handler()
     .build()?;
     window.set_position(PhysicalPosition::new(x, y))?;
+    #[cfg(target_os = "windows")]
+    crate::design_capture::no_activate::show_without_activating(&window)?;
     Ok(window)
 }
 
