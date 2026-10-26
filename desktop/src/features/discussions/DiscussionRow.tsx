@@ -41,7 +41,8 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
   // A design request is listed with its places, or as the whole design (SPEC-024 REQ-181.6), and
   // with its result once decided (REQ-229.4); cooking and ready are its status.
   const request = summary.design_request;
-  const decided = request?.state === "Kept" ? " · Kept" : request?.state === "Discarded" ? " · Discarded" : "";
+  const decided =
+    request?.state === "Kept" ? " · Kept" : request?.state === "Discarded" ? " · Discarded" : "";
   const place =
     request === null
       ? rowPlace(summary.scope, anchor)

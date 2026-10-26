@@ -1,6 +1,11 @@
 import { useCallback, useMemo, useState } from "react";
 
-import type { CanvasComponents, CanvasLayout, CanvasResultScreen, DesignResult } from "../../generated/bindings";
+import type {
+  CanvasComponents,
+  CanvasLayout,
+  CanvasResultScreen,
+  DesignResult,
+} from "../../generated/bindings";
 import { useDesignResults } from "../design/useDesignResults";
 import { type CanvasModel, canvasModel } from "./canvasModel";
 
@@ -15,11 +20,18 @@ export type ResultMark = "changed" | "new";
  * at their after revision; a screen whose file the result deletes becomes a "File not found"
  * stand-in.
  */
-function afterSide(model: CanvasModel, proposal: string, specificationId: string, files: ReadonlyMap<string, CanvasResultScreen>): CanvasModel {
+function afterSide(
+  model: CanvasModel,
+  proposal: string,
+  specificationId: string,
+  files: ReadonlyMap<string, CanvasResultScreen>,
+): CanvasModel {
   const screens = model.screens.flatMap((screen) => {
     const changed = screen.specificationId === specificationId ? files.get(screen.file) : undefined;
     if (changed === undefined) return [screen];
-    return changed.revision === null ? [] : [{ ...screen, revision: changed.revision, dependenciesRevision: null, proposal }];
+    return changed.revision === null
+      ? []
+      : [{ ...screen, revision: changed.revision, dependenciesRevision: null, proposal }];
   });
   const deleted = model.screens.flatMap((screen) =>
     screen.specificationId === specificationId && files.get(screen.file)?.revision === null
@@ -55,7 +67,10 @@ export function useCanvasResult({
   const { results, cooking } = reading.results;
   const shown: DesignResult | null = results[0] ?? null;
   const proposal = shown?.summary.proposal_id ?? null;
-  const [chosen, setChosen] = useState<{ proposal: string | null; side: ResultSide }>({ proposal: null, side: "after" });
+  const [chosen, setChosen] = useState<{ proposal: string | null; side: ResultSide }>({
+    proposal: null,
+    side: "after",
+  });
   const side: ResultSide = chosen.proposal === proposal ? chosen.side : "after";
   const setSide = useCallback(
     (next: ResultSide) => {
@@ -66,7 +81,8 @@ export function useCanvasResult({
 
   const onCanvas = shown?.canvas ?? null;
   const after = onCanvas?.after ?? null;
-  const afterLayout: CanvasLayout | null = after !== null && "Arranged" in after ? (after.Arranged ?? null) : null;
+  const afterLayout: CanvasLayout | null =
+    after !== null && "Arranged" in after ? (after.Arranged ?? null) : null;
   const files = useMemo(
     () => new Map((onCanvas?.screens ?? []).map((screen) => [screen.file, screen])),
     [onCanvas],
@@ -102,7 +118,8 @@ export function useCanvasResult({
     /** The result changes the canvas file itself: arranging waits until it is decided. */
     changesCanvas: after !== null,
     /** A turn of the shown result's discussion runs (a follow-up revises it). */
-    stillCooking: shown !== null && cooking.some((request) => request.conversation_id === shown.summary.conversation_id),
+    stillCooking:
+      shown !== null && cooking.some((request) => request.conversation_id === shown.summary.conversation_id),
     /** A request sent from this canvas is being cooked and has no result yet. */
     cooking: shown === null && cooking.length > 0,
     failure: reading.failure,

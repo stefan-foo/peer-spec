@@ -67,7 +67,8 @@ export function useCanvasAdd({
     const box = only === undefined ? undefined : model?.boxes.get(only);
     if (only === undefined || box === undefined || model === null) return null;
     if (model.screenNodes.has(only)) return { id: only, near: { kind: "screen", box } };
-    if (model.sections.some((section) => section.id === only)) return { id: only, near: { kind: "section", box } };
+    if (model.sections.some((section) => section.id === only))
+      return { id: only, near: { kind: "section", box } };
     return null;
   };
   const view = (): Box | null =>

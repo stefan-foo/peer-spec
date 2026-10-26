@@ -139,7 +139,10 @@ export function submitAndAct(request: SubmitRequest): Promise<SubmitReceipt> {
  * request to your own agent, idempotently by `submission_id` like `submit_and_act`. `canvas` is Add ▸ New
  * screen…'s canvas and node (REQ-237.2), whose proposal adds the screen's node too.
  */
-export function submitDesignScreen(request: SubmitRequest, canvas: ScreenOnCanvas | null): Promise<SubmitReceipt> {
+export function submitDesignScreen(
+  request: SubmitRequest,
+  canvas: ScreenOnCanvas | null,
+): Promise<SubmitReceipt> {
   return call("submit_design_screen", { request, canvas });
 }
 

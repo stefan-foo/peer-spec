@@ -137,10 +137,7 @@ export function openDesignInBrowser(specificationId: string, relativePath: strin
 }
 
 /** `open_design_draft`: the design draft of `relativePath`, or `null`; opening writes nothing. */
-export function openDesignDraft(
-  specificationId: string,
-  relativePath: string,
-): Promise<DesignDraft | null> {
+export function openDesignDraft(specificationId: string, relativePath: string): Promise<DesignDraft | null> {
   return call("open_design_draft", {
     specification_id: specificationId,
     relative_path: relativePath,
@@ -332,6 +329,10 @@ export function retryDesignRequest(messageId: string): Promise<void> {
  * (1–3) without another agent turn. `Kept` when it was accepted; `Review` when the re-derived
  * proposal also changes other files or a file changed since, so the change card reviews it first.
  */
-export function keepDesignVariation(proposalId: string, groupDigest: string, variant: number): Promise<KeptVariation> {
+export function keepDesignVariation(
+  proposalId: string,
+  groupDigest: string,
+  variant: number,
+): Promise<KeptVariation> {
   return call("keep_design_variation", { proposal_id: proposalId, group_digest: groupDigest, variant });
 }

@@ -919,7 +919,9 @@ export class ComposerSession {
     const conversationId = this.current.draft.conversation_id;
     try {
       const [state, discussion] = await Promise.all([
-        this.design === null ? api.composerStateForDraft(this.draftId) : this.design.composerState(this.draftId),
+        this.design === null
+          ? api.composerStateForDraft(this.draftId)
+          : this.design.composerState(this.draftId),
         conversationId === null ? Promise.resolve(null) : api.conversationSnapshot(conversationId),
       ]);
       // The newest comment of a person changes only with the discussion's messages.

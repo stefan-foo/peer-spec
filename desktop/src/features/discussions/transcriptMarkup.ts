@@ -460,7 +460,10 @@ function messageMarkup(
   const sync = syncText(message.sync);
   // Participant layout preserves saved attribution even after sharing ends. Solo transcripts
   // keep their simpler bubbles without person colours, avatars or grouping.
-  const classes = ["discussion-message", app ? "is-agent is-app" : agent ? "is-agent" : own ? "is-own" : "is-person"];
+  const classes = [
+    "discussion-message",
+    app ? "is-agent is-app" : agent ? "is-agent" : own ? "is-own" : "is-person",
+  ];
   if (agent && own) classes.push("is-own");
   if (message.attachments.length > 0) classes.push("has-attachments");
   if (message.attachments.length > 0 && message.body.trim() === "") classes.push("has-no-text");

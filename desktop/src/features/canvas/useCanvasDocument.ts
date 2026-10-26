@@ -8,9 +8,7 @@ import { describeFailure } from "../../ipc/host";
 
 /** The canvas as last read, or why it could not be read. */
 export type CanvasReading =
-  | { kind: "loading" }
-  | { kind: "loaded"; canvas: CanvasDocument }
-  | { kind: "failed"; message: string };
+  { kind: "loading" } | { kind: "loaded"; canvas: CanvasDocument } | { kind: "failed"; message: string };
 
 /** The design system's specification a canvas shows in its Components section, if any. */
 export function shownDesignSystem(canvas: CanvasDocument | null): string | null {
@@ -35,7 +33,9 @@ export function useCanvasDocument(specificationId: string, path: string, revisio
   const documents = useEntityRevision(
     entityKeys.documents(specificationId),
     entityKeys.catalog,
-    ...(designSystem === null || designSystem === specificationId ? [] : [entityKeys.documents(designSystem)]),
+    ...(designSystem === null || designSystem === specificationId
+      ? []
+      : [entityKeys.documents(designSystem)]),
   );
   useEffect(() => {
     let active = true;
