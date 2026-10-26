@@ -103,7 +103,74 @@ fn only_relative_paths_are_local_references() {
         ("c:\\x.css", None),
         ("#only", None),
         ("", None),
+        ("my%20theme/%74okens.css", Some("my theme/tokens.css")),
+        ("bad%zz.css", None),
+        ("a%2Fb.css", None),
+        ("a%5Cb.css", None),
+        ("%FF.css", None),
     ] {
-        assert_eq!(local_reference(href), expected, "{href}");
+        assert_eq!(local_reference(href).as_deref(), expected, "{href}");
     }
+}
+
+#[test]
+fn escapes_stray_closers_and_nested_rules_keep_later_declarations() {
+    // An escaped brace outside a string is part of the value.
+    assert_eq!(
+        declared(":root{--icon:\\}; --brand:red}"),
+        [("--icon", "\\}", true), ("--brand", "red", true)]
+    );
+    // A stray closer in a selector is an ordinary character: the rule is not `:root`, and
+    // the rules after it are read.
+    assert_eq!(
+        declared("a) b] c} { --no: 1 } :root { --yes: 2 }"),
+        [("--yes", "2", true)]
+    );
+    // ... and in a value, the `;` still ends it.
+    assert_eq!(
+        declared(":root { --a: x); --b: y] ; --c: z }"),
+        [("--a", "x)", true), ("--b", "y]", true), ("--c", "z", true)]
+    );
+    // A nested rule without `;` ends with its block; a custom property's value may hold one.
+    assert_eq!(
+        declared(":root { --a: 1; a:hover { color: red } --b: 2; --c: { x: y }; --d: 3 }"),
+        [
+            ("--a", "1", true),
+            ("--b", "2", true),
+            ("--c", "{ x: y }", true),
+            ("--d", "3", true)
+        ]
+    );
+    // A closer inside a parenthesised block does not close the rule.
+    assert_eq!(
+        declared(":root { --a: (}); --b: 2 }"),
+        [("--a", "(})", true), ("--b", "2", true)]
+    );
+}
+
+#[test]
+fn an_important_declaration_wins_the_cascade() {
+    let listed = |css: &str| {
+        stylesheet_properties(css, &TokenSource::Design)
+            .into_iter()
+            .map(|property| (property.name, property.value))
+            .collect::<Vec<_>>()
+    };
+    let token = |name: &str, value: &str| vec![(name.to_owned(), value.to_owned())];
+    assert_eq!(
+        listed(":root { --a: red !important } :root { --a: blue }"),
+        token("--a", "red")
+    );
+    assert_eq!(
+        listed(":root { --a: red } html { --a: blue !important }"),
+        token("--a", "blue")
+    );
+    assert_eq!(
+        listed("html { --a: red !important } :root { --a: blue !important }"),
+        token("--a", "blue")
+    );
+    assert_eq!(
+        listed(":root { --a: red } html { --a: blue }"),
+        token("--a", "red")
+    );
 }

@@ -14,7 +14,7 @@ fn key(state: Option<&str>) -> ScreenPictureKey {
     ScreenPictureKey {
         specification_id: "spec-1".into(),
         relative_path: "screens/unlock.html".into(),
-        revision: REVISION.into(),
+        dependencies_revision: REVISION.into(),
         state: state.map(str::to_owned),
         width: 393,
         height: 852,
@@ -47,7 +47,7 @@ fn every_part_of_the_key_names_another_picture() {
             ..base.clone()
         },
         ScreenPictureKey {
-            revision: REVISION.replace('0', "1"),
+            dependencies_revision: REVISION.replace('0', "1"),
             ..base.clone()
         },
         ScreenPictureKey {
@@ -76,11 +76,11 @@ fn every_part_of_the_key_names_another_picture() {
 fn malformed_keys_are_refused() {
     for malformed in [
         ScreenPictureKey {
-            revision: "not-a-digest".into(),
+            dependencies_revision: "not-a-digest".into(),
             ..key(None)
         },
         ScreenPictureKey {
-            revision: REVISION.to_uppercase(),
+            dependencies_revision: REVISION.to_uppercase(),
             ..key(None)
         },
         ScreenPictureKey {

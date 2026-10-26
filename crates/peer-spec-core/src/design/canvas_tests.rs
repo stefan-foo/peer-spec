@@ -72,6 +72,7 @@ fn peerspec_keys_are_read_and_unknown_ones_kept() {
         .layout(|_| {
             Ok(ScreenResolution::Design {
                 revision: "r".into(),
+                dependencies_revision: "d".into(),
             })
         })
         .unwrap();
@@ -359,8 +360,13 @@ fn open_canvas_resolves_screens_and_reports_missing_and_non_html_files() {
             _ => None,
         })
         .collect();
+    let revision = files::digest(MAP.as_bytes());
+    // The design links nothing: its dependencies are its own revision only.
     let design = ScreenResolution::Design {
-        revision: files::digest(MAP.as_bytes()),
+        dependencies_revision: crate::digest::DigestEncoder::new("canvas-screen-dependencies")
+            .text(&revision)
+            .finish(),
+        revision,
     };
     assert_eq!(
         resolutions,
@@ -419,6 +425,10 @@ fn a_canvas_document_has_the_interface_shape() {
         ),
     ]);
     let document = serde_json::to_value(fixture.open("app.canvas").unwrap()).unwrap();
+    let revision = files::digest(MAP.as_bytes());
+    let dependencies_revision = crate::digest::DigestEncoder::new("canvas-screen-dependencies")
+        .text(&revision)
+        .finish();
     assert_eq!(
         document["content"],
         json!({"Arranged": {
@@ -428,7 +438,9 @@ fn a_canvas_document_has_the_interface_shape() {
                 {"id": "map", "x": 0, "y": 0, "width": 393, "height": 852, "color": "2",
                  "kind": {"Screen": {"file": "screens/map.html", "name": "map", "state": null,
                           "section": null,
-                          "resolution": {"Design": {"revision": files::digest(MAP.as_bytes())}}}}}],
+                          "resolution": {"Design": {
+                              "revision": revision,
+                              "dependencies_revision": dependencies_revision}}}}}],
             "steps": [{"id": "e", "from_node": "map", "from_side": "right", "to_node": "s",
                        "to_side": null, "label": null, "start_element": null, "fragile": false,
                        "missing_nodes": []}],
@@ -486,4 +498,51 @@ fn a_canvas_request_freezes_the_canvas_map() {
         .unwrap();
     assert_eq!(plain.canvas_map, None);
     assert!(!plain.guide().contains("JSON Canvas"));
+}
+
+/// A screen's dependencies revision follows the local files it links: a changed stylesheet or an
+/// image that appears changes it while the design's own revision stays (canvas pictures are keyed
+/// by it); a percent-encoded reference names the same file.
+#[test]
+fn a_screens_dependencies_revision_follows_its_linked_files() {
+    const HOME: &str = "<link rel=stylesheet href=\"%73tyle.css?v=1\"><img src=\"img/logo.png\">\
+                        <link rel=stylesheet href=\"style.css\"><p>Home</p>";
+    let canvas = r##"{"nodes":[
+        {"id":"home","type":"file","file":"screens/home.html","x":0,"y":0,"width":393,"height":852}]}"##;
+    let fixture = Fixture::new(&[
+        ("screens/home.html", HOME),
+        ("screens/style.css", ":root{--brand:red}"),
+        ("app.canvas", canvas),
+    ]);
+    let revisions = || {
+        let CanvasContent::Arranged(layout) = fixture.open("app.canvas").unwrap().content else {
+            panic!("the canvas parses");
+        };
+        match &layout.nodes[0].kind {
+            CanvasNodeKind::Screen {
+                resolution:
+                    ScreenResolution::Design {
+                        revision,
+                        dependencies_revision,
+                    },
+                ..
+            } => (revision.clone(), dependencies_revision.clone()),
+            kind => panic!("not a design screen: {kind:?}"),
+        }
+    };
+    let (revision, first) = revisions();
+    assert_eq!(revision, files::digest(HOME.as_bytes()));
+    assert_eq!(revisions().1, first, "nothing changed");
+    let screens = fixture.root.join("spec").join("screens");
+    std::fs::write(screens.join("style.css"), ":root{--brand:blue;}").unwrap();
+    let (same, second) = revisions();
+    assert_eq!(same, revision);
+    assert_ne!(second, first, "the stylesheet changed");
+    std::fs::create_dir_all(screens.join("img")).unwrap();
+    std::fs::write(
+        screens.join("img").join("logo.png"),
+        [0x89, b'P', b'N', b'G'],
+    )
+    .unwrap();
+    assert_ne!(revisions().1, second, "the image appeared");
 }

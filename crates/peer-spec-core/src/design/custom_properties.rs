@@ -13,8 +13,11 @@
 //! frame.
 //!
 //! The scanner reads only what tokens need: top-level rules (at-rules and their blocks are
-//! skipped), strings, comments and `name: value` declarations. Edits use its declaration ranges,
-//! so a change replaces exactly a value's bytes.
+//! skipped), strings, comments, escapes, nested rules (skipped) and `name: value` declarations.
+//! Brackets nest as CSS blocks do: a closer matches only its own opener, and a stray one is an
+//! ordinary character. Edits use its declaration ranges, so a change replaces exactly a value's
+//! bytes. The cascade orders a token's declarations by importance, then `:root` over `html`, then
+//! source order.
 //!
 //! Dependency direction: uses `source_map`, `files`, `local_history` (guest replicas) and the
 //! catalog; used by `edit` and, through [`Workbench::design_custom_properties`], by the
@@ -83,6 +86,8 @@ pub(crate) struct Declaration {
     /// Without surrounding whitespace and a trailing `!important`; an empty value is the empty
     /// range where it would start.
     pub value: Range<usize>,
+    /// The value ends with `!important`.
+    pub important: bool,
 }
 
 /// A custom property declared in a `:root` or `html` rule.
@@ -112,6 +117,7 @@ struct Winner {
     name: String,
     sheet: usize,
     declaration: usize,
+    important: bool,
     on_root: bool,
 }
 
@@ -188,10 +194,13 @@ impl DesignTokens {
                 .map_or(design_text, |file| file.text.as_str());
             for (index, declared) in sheet.declarations.iter().enumerate() {
                 let name = &text[declared.declaration.name.clone()];
+                let important = declared.declaration.important;
                 if let Some(winner) = winners.iter_mut().find(|winner| winner.name == name) {
-                    if declared.on_root || !winner.on_root {
+                    // A later declaration wins unless it is less important or less specific.
+                    if (important, declared.on_root) >= (winner.important, winner.on_root) {
                         winner.sheet = sheet_index;
                         winner.declaration = index;
+                        winner.important = important;
                         winner.on_root = declared.on_root;
                     }
                 } else if winners.len() < MAXIMUM_CUSTOM_PROPERTIES {
@@ -199,6 +208,7 @@ impl DesignTokens {
                         name: name.to_owned(),
                         sheet: sheet_index,
                         declaration: index,
+                        important,
                         on_root: declared.on_root,
                     });
                 }
@@ -264,8 +274,9 @@ fn links_stylesheet(map: &SourceMap<'_>, element: &SourceElement) -> bool {
     })
 }
 
-/// Where a design's linked stylesheets are read from and how each is classified.
-struct LinkScope {
+/// Where a design's linked files are read from (as its design view serves them) and how each
+/// linked stylesheet is classified. Opened once per read; holds the root folder open.
+pub(crate) struct LinkScope {
     /// The project folder, or the specification folder when the specification is outside any
     /// project or shared to this device as a guest.
     root: File,
@@ -276,7 +287,11 @@ struct LinkScope {
 }
 
 impl LinkScope {
-    fn open(
+    /// The scope of `specification_id`'s designs; `design_system` is the project's
+    /// design-system specification, which classifies its `tokens.css`.
+    ///
+    /// Errors: the catalog's and the project root's errors.
+    pub(crate) fn open(
         core: &CoreState,
         specification_id: &str,
         design_system: Option<&str>,
@@ -315,6 +330,36 @@ impl LinkScope {
         })
     }
 
+    /// The root folder linked files are read from.
+    pub(crate) const fn root(&self) -> &File {
+        &self.root
+    }
+
+    /// `path`, relative to the specification folder, as a path below the root.
+    pub(crate) fn in_root(&self, path: &SpecPath) -> SpecPath {
+        match &self.specification_folder {
+            Some(folder) => folder.join_path(path),
+            None => path.clone(),
+        }
+    }
+
+    /// `path` below the root, relative to the specification folder when it lies inside it.
+    pub(crate) fn in_specification(&self, path: &SpecPath) -> Option<SpecPath> {
+        match &self.specification_folder {
+            Some(folder) => below(path, folder),
+            None => Some(path.clone()),
+        }
+    }
+
+    /// The file below the root that `href`, written in the design at `design` (a path below the
+    /// root), names; `None` when it is remote, malformed, leaves the root or names a skipped
+    /// folder.
+    pub(crate) fn linked_path(design: &SpecPath, href: &str) -> Option<SpecPath> {
+        let reference = local_reference(href)?;
+        let path = SpecPath::resolve(design.parent().as_ref(), &reference).ok()?;
+        (!path.names().any(files::skipped_ignoring_case)).then_some(path)
+    }
+
     /// The stylesheet `href` of `design` links, or `None` when it is remote, leaves the root,
     /// names a skipped folder, or is missing, too large or not text.
     fn read_sheet(
@@ -323,19 +368,9 @@ impl LinkScope {
         href: &str,
         cancellation: &Cancellation,
     ) -> Result<Option<Sheet>, WorkbenchError> {
-        let Some(reference) = local_reference(href) else {
+        let Some(path) = Self::linked_path(&self.in_root(design), href) else {
             return Ok(None);
         };
-        let design = match &self.specification_folder {
-            Some(folder) => folder.join_path(design),
-            None => design.clone(),
-        };
-        let Ok(path) = SpecPath::resolve(design.parent().as_ref(), reference) else {
-            return Ok(None);
-        };
-        if path.names().any(files::skipped_ignoring_case) {
-            return Ok(None);
-        }
         let verified = match files::read_verified_file_with_cancellation(
             &self.root,
             &path,
@@ -403,15 +438,27 @@ fn below(path: &SpecPath, folder: &SpecPath) -> Option<SpecPath> {
 }
 
 /// The path part of a relative `href` (no scheme, no leading `/`, no backslash), without its
-/// query and fragment.
-pub(crate) fn local_reference(href: &str) -> Option<&str> {
+/// query and fragment and with each name percent-decoded, as the design protocol decodes the
+/// request; `None` for an invalid escape, a name that is not UTF-8 once decoded, or a decoded
+/// name holding `/` or `\`, which the protocol refuses too.
+pub(crate) fn local_reference(href: &str) -> Option<String> {
     let href = href.trim_matches(|character: char| character.is_ascii_whitespace());
     let path = href.split(['?', '#']).next().unwrap_or_default();
     let scheme = path
         .split('/')
         .next()
         .is_some_and(|first| first.contains(':'));
-    (!path.is_empty() && !path.starts_with('/') && !path.contains('\\') && !scheme).then_some(path)
+    if path.is_empty() || path.starts_with('/') || path.contains('\\') || scheme {
+        return None;
+    }
+    let names = path
+        .split('/')
+        .map(|name| match crate::skill_mentions::percent_decode(name) {
+            Some(Ok(decoded)) if !decoded.contains(['/', '\\']) => Some(decoded),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(names.join("/"))
 }
 
 /// The custom properties declared in top-level `:root` and `html` rules of the stylesheet text
@@ -458,20 +505,33 @@ fn root_declarations(text: &str, range: Range<usize>) -> Vec<RootDeclaration> {
 }
 
 /// The declarations of the block `range` of `text` (a rule's body or a `style` attribute's
-/// value), in source order; pieces without a name and a `:` are skipped.
+/// value), in source order; pieces without a name and a `:` are skipped. A piece that is not a
+/// custom property and opens a block before its `;` is a nested rule: it ends with its block
+/// and declares nothing. A custom property's value may hold blocks and ends at its `;`.
 pub(crate) fn declarations(text: &str, range: Range<usize>) -> Vec<Declaration> {
     let bytes = text.as_bytes();
     let mut found = Vec::new();
     let mut piece = range.start;
     while piece < range.end {
-        let piece_end = find_top_level(bytes, piece, range.end, b";").unwrap_or(range.end);
-        let name_start = skip_space_and_comments(bytes, piece, piece_end);
+        let name_start = skip_space_and_comments(bytes, piece, range.end);
+        let custom = bytes[name_start..range.end].starts_with(b"--");
+        let stops: &[u8] = if custom { b";" } else { b";{" };
+        let piece_end = match find_top_level(bytes, name_start, range.end, stops) {
+            Some(open) if bytes[open] == b'{' => {
+                piece = matching_close(bytes, open, range.end) + 1;
+                continue;
+            }
+            Some(semicolon) => semicolon,
+            None => range.end,
+        };
         if let Some(colon) = find_top_level(bytes, name_start, piece_end, b":") {
             let name = trimmed(text, name_start..colon);
             if !name.is_empty() {
+                let (value, important) = value_range(text, colon + 1..piece_end);
                 found.push(Declaration {
                     name,
-                    value: value_range(text, colon + 1..piece_end),
+                    value,
+                    important,
                 });
             }
         }
@@ -488,8 +548,9 @@ fn trimmed(text: &str, range: Range<usize>) -> Range<usize> {
     start..end.max(start)
 }
 
-/// A declaration's value without surrounding whitespace and a trailing `!important`.
-fn value_range(text: &str, range: Range<usize>) -> Range<usize> {
+/// A declaration's value without surrounding whitespace and a trailing `!important`, and
+/// whether it had one.
+fn value_range(text: &str, range: Range<usize>) -> (Range<usize>, bool) {
     let value = trimmed(text, range);
     let slice = &text[value.clone()];
     let important = "important";
@@ -497,12 +558,12 @@ fn value_range(text: &str, range: Range<usize>) -> Range<usize> {
     if let Some(head) = lower.strip_suffix(important)
         && let Some(bang) = head.trim_end_matches(is_css_space).strip_suffix('!')
     {
-        return trimmed(text, value.start..value.start + bang.len());
+        return (trimmed(text, value.start..value.start + bang.len()), true);
     }
     if slice.is_empty() {
-        return value.start..value.start;
+        return (value.start..value.start, false);
     }
-    value
+    (value, false)
 }
 
 const fn is_css_space(character: char) -> bool {
@@ -550,22 +611,31 @@ fn skip_space_and_comments(bytes: &[u8], mut at: usize, end: usize) -> usize {
     at
 }
 
-/// The first of `targets` at nesting depth 0 from `at`, outside strings and comments; a closing
-/// bracket that would go below depth 0 ends the search.
+/// The first of `targets` outside every block from `at`, outside strings, comments and escapes
+/// (`\` and the character after it). Blocks nest as CSS's do: an opener waits for its own closer,
+/// and a closer that matches no open block is an ordinary character.
 fn find_top_level(bytes: &[u8], mut at: usize, end: usize, targets: &[u8]) -> Option<usize> {
-    let mut depth = 0usize;
+    let mut open: Vec<u8> = Vec::new();
     while at < end {
         if let Some(after) = skip_string_or_comment(bytes, at, end) {
             at = after;
             continue;
         }
         let byte = bytes[at];
-        if depth == 0 && targets.contains(&byte) {
+        if byte == b'\\' {
+            at += 2;
+            continue;
+        }
+        if open.is_empty() && targets.contains(&byte) {
             return Some(at);
         }
         match byte {
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth = depth.checked_sub(1)?,
+            b'(' => open.push(b')'),
+            b'[' => open.push(b']'),
+            b'{' => open.push(b'}'),
+            b')' | b']' | b'}' if open.last() == Some(&byte) => {
+                open.pop();
+            }
             _ => {}
         }
         at += 1;
@@ -575,26 +645,7 @@ fn find_top_level(bytes: &[u8], mut at: usize, end: usize, targets: &[u8]) -> Op
 
 /// The `}` that closes the block opened at `open`, or `end` when the block is unclosed.
 fn matching_close(bytes: &[u8], open: usize, end: usize) -> usize {
-    let mut depth = 0usize;
-    let mut at = open;
-    while at < end {
-        if let Some(after) = skip_string_or_comment(bytes, at, end) {
-            at = after;
-            continue;
-        }
-        match bytes[at] {
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return at;
-                }
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    end
+    find_top_level(bytes, open + 1, end, b"}").unwrap_or(end)
 }
 
 /// After the at-rule starting at `at`: its `;`, or its block.

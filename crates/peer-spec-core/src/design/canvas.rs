@@ -10,10 +10,16 @@
 //! [`Workbench::open_canvas`] reads a canvas of a specification and resolves its screens to the
 //! specification's designs; [`canvas_map`] is the text the agent receives about the canvas a
 //! request was sent from (REQ-231.5). Only `design/arrange.rs` writes canvases (SPEC-024 T6.5);
-//! agents change them as any text file. This module depends on `files` for verified reads and on
-//! `system` for the design system's gallery and Components section, and never writes.
+//! agents change them as any text file. Each screen comes with its dependencies revision
+//! ([`dependencies_revision`]), which canvas pictures are keyed by so a changed linked stylesheet,
+//! script or image never shows an old picture. This module depends on `files` for verified reads,
+//! on `custom_properties` for where linked files resolve, on `source_map` for a screen's links and
+//! on `system` for the design system's gallery and Components section, and never writes.
+use super::custom_properties::LinkScope;
+use super::source_map::{Namespace, SourceMap};
 use super::system::{CanvasComponents, CanvasDesignSystem};
 use crate::cancellation::Cancellation;
+use crate::digest::DigestEncoder;
 use crate::spec_path::SpecPath;
 use crate::{CoreState, DocumentKind, Workbench, WorkbenchError, files};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -29,6 +35,8 @@ pub(crate) const MAXIMUM_EDGES: usize = 400;
 pub(crate) const MAXIMUM_MAP_BYTES: usize = 8 * 1024;
 /// Largest magnitude of a position or size; larger values are refused rather than drawn.
 pub(crate) const MAXIMUM_COORDINATE: f64 = 1_000_000_000.0;
+/// Most linked files a screen's dependencies revision follows; later links are not followed.
+const MAXIMUM_LINKED_FILES: usize = 64;
 
 /// A parsed canvas file. Owns no state beyond the file's value; writing it back with
 /// [`Canvas::write`] keeps every field it does not model.
@@ -432,14 +440,20 @@ pub enum CanvasNodeKind {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ScreenResolution {
     /// A design of the specification at `revision`, to register a live view with.
-    Design { revision: String },
+    /// `dependencies_revision` also covers the local files the design links; the screen's canvas
+    /// picture is keyed by it.
+    Design {
+        revision: String,
+        dependencies_revision: String,
+    },
     /// The project's design system's gallery (REQ-235, design §20), named by a relative path
     /// that leaves the specification: register its live view with this specification, path and
-    /// revision, which are the design system's.
+    /// revision, which are the design system's. `dependencies_revision` as for a design.
     DesignSystemGallery {
         specification_id: String,
         relative_path: String,
         revision: String,
+        dependencies_revision: String,
     },
     /// No file of the specification's inventory at that path: "File not found".
     NotFound,
@@ -781,10 +795,102 @@ fn canvas_text(bytes: Vec<u8>) -> Result<(String, String), WorkbenchError> {
     Ok((text, revision))
 }
 
+/// What tells a screen's pictures apart beyond its own file (design §20): a `digest-v2` of the
+/// design's `revision` and, for each local file the design at `design` (a path below the links'
+/// root) loads, in document order, once each and at most [`MAXIMUM_LINKED_FILES`], its path and
+/// version. A file of `recorded` (specification-relative, as a proposal side records it, `None`
+/// for one the side does not have) counts by its recorded digest; any other by its stamp on disk
+/// ([`file_stamp`]), so the revision costs no reads of the linked files' bytes. The links followed
+/// are stylesheets, icons and other `link`s, the `src` of scripts, images and media, `video`
+/// posters and SVG `image`/`use` references, which covers the design system's tokens and
+/// components when a screen links them; what a stylesheet imports or a script fetches is not
+/// followed.
+///
+/// Errors: `Cancelled`.
+pub(crate) fn dependencies_revision(
+    links: &LinkScope,
+    design: &SpecPath,
+    revision: &str,
+    text: &str,
+    recorded: &[(SpecPath, Option<String>)],
+    cancellation: &Cancellation,
+) -> Result<String, WorkbenchError> {
+    let mut encoder = DigestEncoder::new("canvas-screen-dependencies");
+    encoder.text(revision);
+    // A design too large to parse shows nothing in a view either.
+    let Ok(map) = SourceMap::parse(text) else {
+        return Ok(encoder.finish());
+    };
+    let mut followed: Vec<SpecPath> = Vec::new();
+    for href in linked_references(&map) {
+        let Some(path) = LinkScope::linked_path(design, href) else {
+            continue;
+        };
+        if followed.contains(&path) {
+            continue;
+        }
+        if followed.len() == MAXIMUM_LINKED_FILES {
+            break;
+        }
+        cancellation.check()?;
+        let side = links
+            .in_specification(&path)
+            .and_then(|path| recorded.iter().find(|(recorded, _)| *recorded == path));
+        let version = match side {
+            Some((_, Some(digest))) => format!("recorded {digest}"),
+            Some((_, None)) => "missing".to_owned(),
+            None => file_stamp(links.root(), &path),
+        };
+        encoder.text(path.as_str()).text(&version);
+        followed.push(path);
+    }
+    Ok(encoder.finish())
+}
+
+/// The URL attributes of `map`'s elements that load a file into the frame, in document order.
+fn linked_references<'m>(map: &'m SourceMap<'_>) -> impl Iterator<Item = &'m str> {
+    map.elements().iter().flat_map(move |element| {
+        let names: &[&str] = match (element.namespace(), element.tag()) {
+            (Namespace::Html, "link") => &["href"],
+            (
+                Namespace::Html,
+                "script" | "img" | "source" | "track" | "embed" | "audio" | "input",
+            ) => &["src"],
+            (Namespace::Html, "video") => &["src", "poster"],
+            (Namespace::Svg, "image" | "use") => &["href", "xlink:href"],
+            _ => &[],
+        };
+        names
+            .iter()
+            .filter_map(move |name| map.attribute_value(element, name))
+    })
+}
+
+/// A linked file's version without reading it: its identity, length and modification time, or
+/// `missing` when it cannot be opened as a file below `root` (the frame loads nothing from it
+/// then either).
+fn file_stamp(root: &std::fs::File, path: &SpecPath) -> String {
+    let opened = files::open_relative(root, path, false)
+        .and_then(|file| Ok((files::identity(&file)?, file.metadata()?)));
+    match opened {
+        Ok((identity, metadata)) if metadata.is_file() => {
+            let modified = crate::platform::modified_time(&metadata);
+            format!(
+                "{identity} {} {}.{:09}",
+                metadata.len(),
+                modified.seconds,
+                modified.nanoseconds
+            )
+        }
+        _ => "missing".to_owned(),
+    }
+}
+
 /// What the file a screen names is in the specification rooted at `root` (REQ-231.3). Paths are
 /// relative to the specification folder; one that leaves it is not found.
 fn resolve_screen(
     root: &std::fs::File,
+    links: &LinkScope,
     file: &str,
     cancellation: &Cancellation,
 ) -> Result<ScreenResolution, WorkbenchError> {
@@ -798,9 +904,21 @@ fn resolve_screen(
         return Ok(ScreenResolution::NotADesign);
     }
     match files::read_verified_with_cancellation(root, &path, files::TEXT_LIMIT, cancellation) {
-        Ok(bytes) => Ok(ScreenResolution::Design {
-            revision: files::digest(&bytes),
-        }),
+        Ok(bytes) => {
+            let revision = files::digest(&bytes);
+            let dependencies_revision = dependencies_revision(
+                links,
+                &links.in_root(&path),
+                &revision,
+                &String::from_utf8_lossy(&bytes),
+                &[],
+                cancellation,
+            )?;
+            Ok(ScreenResolution::Design {
+                revision,
+                dependencies_revision,
+            })
+        }
         Err(error @ WorkbenchError::Cancelled(_)) => Err(error),
         Err(error) => Ok(ScreenResolution::Unreadable {
             reason: error.to_string(),
@@ -826,10 +944,11 @@ pub(crate) fn screen_files(text: &str) -> HashSet<SpecPath> {
 /// The canvas `text` of `specification_id` (rooted at `root`) as one side of a proposal shows it
 /// (REQ-238.2): a screen whose file the proposal records on that side (`recorded`: the file and
 /// its digest there, `None` where the side has no such file) resolves to those bytes, the design
-/// system's gallery and every other file to the saved specification. No Components section: the
-/// canvas shows the saved one beside either side.
+/// system's gallery and every other file to the saved specification. A recorded screen's
+/// dependencies revision counts the files the side records by their recorded digests. No
+/// Components section: the canvas shows the saved one beside either side.
 ///
-/// Errors: `Cancelled`, and those of reading the saved screens.
+/// Errors: `Cancelled`, and those of reading the recorded and saved screens.
 pub(crate) fn side_content(
     core: &CoreState,
     specification_id: &str,
@@ -843,25 +962,36 @@ pub(crate) fn side_content(
         Err(problem) => return Ok(CanvasContent::Invalid(problem)),
     };
     let system = CanvasDesignSystem::open(core, specification_id)?;
+    let links = LinkScope::open(core, specification_id, None)?;
     let layout = canvas.layout(|file| {
         let side = SpecPath::parse(file)
             .ok()
             .and_then(|path| recorded.iter().find(|(recorded, _)| *recorded == path));
         match side {
-            Some((path, Some(digest))) => Ok(
-                if matches!(files::kind(path.as_str()), DocumentKind::Design) {
-                    ScreenResolution::Design {
-                        revision: digest.clone(),
-                    }
-                } else {
-                    ScreenResolution::NotADesign
-                },
-            ),
+            Some((path, Some(digest))) => {
+                if !matches!(files::kind(path.as_str()), DocumentKind::Design) {
+                    return Ok(ScreenResolution::NotADesign);
+                }
+                let bytes = crate::review::read_object(core.directory(), digest)?;
+                Ok(ScreenResolution::Design {
+                    dependencies_revision: dependencies_revision(
+                        &links,
+                        &links.in_root(path),
+                        digest,
+                        &String::from_utf8_lossy(&bytes),
+                        recorded,
+                        cancellation,
+                    )?,
+                    revision: digest.clone(),
+                })
+            }
             Some((_, None)) => Ok(ScreenResolution::NotFound),
-            None => match system.gallery_screen(core, specification_id, file, cancellation)? {
-                Some(gallery) => Ok(gallery),
-                None => resolve_screen(root, file, cancellation),
-            },
+            None => {
+                match system.gallery_screen(core, &links, specification_id, file, cancellation)? {
+                    Some(gallery) => Ok(gallery),
+                    None => resolve_screen(root, &links, file, cancellation),
+                }
+            }
         }
     })?;
     Ok(CanvasContent::Arranged(layout))
@@ -896,10 +1026,17 @@ impl Workbench {
         let (content, components) = match Canvas::parse(&text) {
             Ok(canvas) => {
                 let system = CanvasDesignSystem::open(&self.core, specification_id)?;
+                let links = LinkScope::open(&self.core, specification_id, None)?;
                 let layout = canvas.layout(|file| {
-                    match system.gallery_screen(&self.core, specification_id, file, cancellation)? {
+                    match system.gallery_screen(
+                        &self.core,
+                        &links,
+                        specification_id,
+                        file,
+                        cancellation,
+                    )? {
                         Some(gallery) => Ok(gallery),
-                        None => resolve_screen(&root, file, cancellation),
+                        None => resolve_screen(&root, &links, file, cancellation),
                     }
                 })?;
                 let components =

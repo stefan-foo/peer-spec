@@ -331,14 +331,24 @@ fn usage_is_counted_per_screen_across_the_specifications_canvases() {
         panic!("a screen");
     };
     assert_eq!(state.as_deref(), Some("ps-card"));
+    let ScreenResolution::DesignSystemGallery {
+        specification_id,
+        relative_path,
+        revision,
+        dependencies_revision,
+    } = resolution
+    else {
+        panic!("the gallery: {resolution:?}");
+    };
     assert_eq!(
-        resolution,
-        &ScreenResolution::DesignSystemGallery {
-            specification_id: fixture.system.clone(),
-            relative_path: "gallery.html".into(),
-            revision: files::digest(GALLERY.as_bytes()),
-        }
+        (specification_id, relative_path.as_str(), revision),
+        (
+            &fixture.system,
+            "gallery.html",
+            &files::digest(GALLERY.as_bytes())
+        )
     );
+    assert_eq!(dependencies_revision.len(), 64);
     // Only other.html, which links nothing.
     assert_eq!(fixture.canvas("plain.canvas").components, None);
     // The flows canvas links the system through home.html.
