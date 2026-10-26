@@ -1700,3 +1700,76 @@ fn a_picture_is_swept_once_its_discussion_is_deleted() {
     sweep();
     assert!(!object.exists(), "the unreferenced picture is swept");
 }
+
+/// SPEC-024 T6.3 (REQ-232.5, REQ-231.5): a canvas has one draft whose places are on its screens;
+/// a request sent from it holds places on two screens with their nodes and records the canvas, so
+/// the agent context freezes the canvas map. The designs' own drafts stay empty.
+#[test]
+fn a_canvas_draft_holds_places_on_two_screens_and_its_request_names_the_canvas() {
+    let fixture = Fixture::new();
+    let done = "<!doctype html>\n<html><body><h1 id=\"done\">Done</h1></body></html>\n";
+    let folder = fixture.project.join("specs/checkout");
+    std::fs::write(folder.join("designs/done.html"), done).unwrap();
+    std::fs::write(
+        folder.join("flow.canvas"),
+        r#"{"nodes":[{"id":"pay","type":"file","file":"designs/checkout.html","x":0,"y":0,"width":393,"height":852},{"id":"done","type":"file","file":"designs/done.html","x":500,"y":0,"width":393,"height":852}],"edges":[]}"#,
+    )
+    .unwrap();
+    let first = DesignPlaceInput {
+        screen_node: Some("pay".into()),
+        ..fixture.element("<button", "bluer")
+    };
+    let saved = fixture
+        .app
+        .save_design_draft(
+            fixture.specification(),
+            "flow.canvas",
+            None,
+            fixture.draft(vec![first], ""),
+        )
+        .unwrap();
+    assert_eq!(saved.relative_path, "flow.canvas");
+    assert_eq!(saved.places[0].screen_node.as_deref(), Some("pay"));
+    assert!(fixture.stored().is_none(), "the design's own draft stays empty");
+    let other = DesignPlaceInput {
+        target: DesignPlaceTarget::Element {
+            offset: done.find("<h1").unwrap() as u64,
+            stand_in: None,
+        },
+        screen_path: "designs/done.html".into(),
+        screen_node: Some("done".into()),
+        source_revision: files::digest(done.as_bytes()),
+        ..fixture.element("<button", "")
+    };
+    let receipt = fixture
+        .send(fixture.request(&saved, None, Some(other), DesignAction::Describe))
+        .unwrap();
+    let canvas: Option<String> = fixture
+        .app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .query_row(
+            "SELECT canvas_path FROM design_requests WHERE message_id=?1",
+            [&receipt.message_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(canvas.as_deref(), Some("flow.canvas"));
+    assert_eq!(
+        fixture.count(
+            "SELECT COUNT(DISTINCT screen_node) FROM design_places WHERE owner_kind='Message' AND owner_id=?1",
+            &receipt.message_id
+        ),
+        2
+    );
+    assert!(
+        fixture
+            .app
+            .open_design_draft(fixture.specification(), "flow.canvas")
+            .unwrap()
+            .is_none(),
+        "the canvas's draft is gone once sent"
+    );
+}

@@ -224,11 +224,14 @@ export function DesignSurface({
   const onDoubleClick = useCallback(() => {
     startTextRef.current();
   }, []);
+  const selectionScreen = useMemo(
+    () => ({ path, revision: shownRevision, viewport, node: null }),
+    [path, shownRevision, viewport],
+  );
   const selection = useDesignSelection({
     specificationId,
-    path,
-    revision: shownRevision,
-    viewport,
+    scope: `${path}\u0000${shownRevision}`,
+    screen: selectionScreen,
     controls: draftControls,
     onPicked: focusApp,
     onDoubleClick,
@@ -279,7 +282,8 @@ export function DesignSurface({
   );
   const keptCount = draftControls.draft?.places.length ?? 0;
   const selected = selection.selection;
-  const selectedElement = selected === null || selected.place.kind === "area" ? null : selected.place;
+  const selectedElement =
+    selected === null || selected.place.kind === "area" || selected.place.kind === "screen" ? null : selected.place;
   const selectedRegion = selected?.place.kind === "area" ? selected.place.box : null;
   const selectedOffset = selectedElement?.offset ?? null;
   const selectedAt = useMemo<MarkPosition | null>(
@@ -700,7 +704,7 @@ export function DesignSurface({
             screenLabel={title}
             specificationId={specificationId}
             path={path}
-            viewId={view.view_id}
+            viewIds={() => [view.view_id]}
             controls={draftControls}
             placement={{
               anchor: {
@@ -749,7 +753,7 @@ export function DesignSurface({
             key={draftControls.draft.id}
             draft={draftControls.draft}
             controls={draftControls}
-            viewId={view.view_id}
+            viewIds={() => [view.view_id]}
             notShown={notShown}
             onPosted={selection.posted}
             pictures={pictures}

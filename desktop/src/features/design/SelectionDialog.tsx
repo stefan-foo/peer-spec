@@ -9,7 +9,14 @@ import type { DesignSending } from "../composer/composerSession";
 import { cancelsOnEscape } from "../composer/escapeCancel";
 import { sendAdvice } from "../composer/composerAdvice";
 import type { PictureSending } from "./designPictures";
-import { type DialogPlacement, dialogMargin, dialogPosition, maximumPlaces, standInReason } from "./designSelection";
+import {
+  type DialogPlacement,
+  dialogMargin,
+  dialogPosition,
+  elementOf,
+  maximumPlaces,
+  standInReason,
+} from "./designSelection";
 import { Starters } from "./Starters";
 import {
   type ComponentActions,
@@ -20,7 +27,7 @@ import {
   type ToolStripActions,
 } from "./ToolStrip";
 import type { DesignDraftControls } from "./useDesignDraft";
-import type { DesignSelection } from "./useDesignSelection";
+import type { DesignSelection, DraftChoices } from "./useDesignSelection";
 
 /**
  * The dialog's width beside its tool strip, and without it (the strip under the composer). Wide
@@ -71,28 +78,39 @@ export interface DialogDesignSystem {
 export function SelectionDialog({
   selection,
   screenLabel,
+  quote = null,
   specificationId,
   path,
-  viewId,
+  viewIds,
   controls,
   placement,
   onCancel,
   onAnotherPlace,
   onSelectParent,
   onPosted,
-  edits,
+  keepCompanions,
+  edits = {},
   linkToScreen = linkOffCanvas,
   pictures,
   designSystem,
   componentRequest,
 }: {
   selection: DesignSelection;
-  /** The design's name in the quote line. */
+  /** The design's name (on a canvas, the screen's) in the quote line. */
   screenLabel: string;
+  /**
+   * The whole quote line when the request's places are on several screens of a canvas ("‹n›
+   * elements on ‹m› screens", "Area · ‹screen›, ‹screen›"), else `null`.
+   */
+  quote?: string | null;
   specificationId: string;
+  /** The design or canvas the request's draft belongs to. */
   path: string;
-  /** The registered view of the design, whose blocked requests and loaded files go with the request. */
-  viewId: string;
+  /**
+   * The registered views of the shown screens of the request's places at the time of the send,
+   * whose blocked requests and loaded files go with the request.
+   */
+  viewIds: () => string[];
   controls: DesignDraftControls;
   placement: DialogPlacement;
   onCancel: () => void;
@@ -100,8 +118,10 @@ export function SelectionDialog({
   /** The ↑ control and `[`: selects the parent of the selected element (REQ-179.1). */
   onSelectParent: () => void;
   onPosted: (receipt: SubmitReceipt) => void;
-  /** Style and Text of the tool strip (REQ-180.1, REQ-180.2). */
-  edits: Pick<ToolStripActions, "style" | "text" | "remove">;
+  /** Keeps the other screens' parts of an area drawn across screens before the send (REQ-236.1). */
+  keepCompanions?: (choices: DraftChoices) => Promise<boolean>;
+  /** Style and Text of the tool strip (REQ-180.1, REQ-180.2); none on a canvas's overview. */
+  edits?: Pick<ToolStripActions, "style" | "text" | "remove">;
   /**
    * More ▸ Link to screen: on a canvas, starts a step from the selection as the round handle does
    * (REQ-234); off a canvas it is disabled ("Only on a canvas").
@@ -144,9 +164,9 @@ export function SelectionDialog({
   }, [anchor.left, anchor.top, anchor.right, anchor.bottom, stage.width, stage.height, reservedBottom, narrow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // What the design sending reads is the latest at the time of the send, not at the render that made it.
-  const latest = useRef({ controls, place, viewId, session, pictures, componentRequest });
+  const latest = useRef({ controls, place, viewIds, session, pictures, componentRequest, keepCompanions });
   useLayoutEffect(() => {
-    latest.current = { controls, place, viewId, session, pictures, componentRequest };
+    latest.current = { controls, place, viewIds, session, pictures, componentRequest, keepCompanions };
   });
   // A strip action sends the field's words as that action (D37); Send uses the dialog's own.
   const sendingAs = useRef<StripRequest | null>(null);
@@ -160,10 +180,16 @@ export function SelectionDialog({
           selection_open: true,
         }),
       submit: async (request, discussionDraft) => {
-        const { controls: draftControls, place: sent, viewId: view, session: composer, pictures: take } = latest.current;
+        const { controls: draftControls, place: sent, session: composer, pictures: take, keepCompanions: keep } =
+          latest.current;
         const component = sendingAs.current ?? latest.current.componentRequest;
         const choices = composerChoices(composer.getSnapshot());
+        // An area across screens: its other screens' parts go first, as kept places.
+        if (keep !== undefined && !(await keep(choices))) {
+          throw new Error("The area on the other screens could not be kept. Nothing was sent.");
+        }
         const saved = await draftControls.ensure(choices);
+        const views = latest.current.viewIds();
         return take((clips) =>
           sendDesignRequest(
             {
@@ -174,7 +200,7 @@ export function SelectionDialog({
           // The core sends an empty Describe as Polish (D32).
           action: component?.action ?? "Describe",
           action_detail: component?.component ?? null,
-          view_ids: [view],
+          view_ids: views,
           submission_id: request.submission_id,
           content_digest: request.content_digest,
           to: request.to,
@@ -223,13 +249,13 @@ export function SelectionDialog({
     }
   };
 
-  const element = place.kind === "area" ? null : place;
+  const element = elementOf(place);
   const reason = element === null ? null : standInReason(element.reason);
   const component =
     element === null || designSystem === null || designSystem.system.components.length === 0
       ? undefined
       : componentActions(designSystem.system, element.tag, specificationId, advice.canSend ? null : advice.help);
-  // Style, Text and Component act on an element; an area has none (REQ-179.8).
+  // Style, Text and Component act on an element; an area or a whole screen has none (REQ-179.8).
   const elementActions = element === null ? {} : { ...edits, component };
   /** Sends the field's words (or nothing) as a strip action (D37). */
   const sendAs = (request: StripRequest) => {
@@ -303,9 +329,15 @@ export function SelectionDialog({
     >
       <div className="design-selection-main">
         <p className="comment-composer-quote">
-          <span className="comment-composer-target">{place.label}</span>
-          <span aria-hidden="true">·</span>
-          <span className="comment-composer-text">{screenLabel}</span>
+          {quote === null ? (
+            <>
+              <span className="comment-composer-target">{place.label}</span>
+              <span aria-hidden="true">·</span>
+              <span className="comment-composer-text">{screenLabel}</span>
+            </>
+          ) : (
+            <span className="comment-composer-target">{quote}</span>
+          )}
           {reason !== null && <span className="design-selection-reason">{reason}</span>}
           {element !== null && (
             <span className="design-selection-parent">
@@ -325,7 +357,7 @@ export function SelectionDialog({
           placeholder={
             componentRequest?.action === "ComponentEdit"
               ? `What should change in ${componentRequest.component}?`
-              : `Comment, or ask the agent about this ${element === null ? "area" : "element"}…`
+              : `Comment, or ask the agent about this ${element !== null ? "element" : place.kind === "screen" ? "screen" : "area"}…`
           }
           focusRequest={snapshot.loaded && !selection.restored ? 1 + starterTicks : starterTicks}
           design={design}

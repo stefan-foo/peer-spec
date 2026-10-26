@@ -3,7 +3,9 @@ import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { commandShortcutLabel } from "../../app/appCommands";
 import { Icon, IconButton, type MenuAction, MenuButton, MenuPopup } from "../../components";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
+import type { BarTool } from "../design/DesignBar";
 import { zoomLabel } from "../reader/readerState";
+import { CanvasToolButtons } from "./CanvasFocusBar";
 import { canvasZoomLimits } from "./canvasGeometry";
 import type { CanvasSection } from "./canvasModel";
 import type { CanvasStackStep } from "./useCanvasHistory";
@@ -23,7 +25,8 @@ const compactBarBelow = 360;
 const zoomPresets = [0.25, 0.5, 1, 2] as const;
 
 /**
- * The canvas bar (SPEC-024 REQ-232.2, REQ-233.1), shaped like the design bar (D66): jump-to-section,
+ * The canvas bar (SPEC-024 REQ-232.2, REQ-233.1), shaped like the design bar (D66): Select and Area
+ * (REQ-232.5; only who may start discussions has them), jump-to-section,
  * Play (P; disabled with its reason) and, when the canvas shows the design system, Tweaks of its
  * tokens (REQ-180.5), then Undo and Redo of the canvas's own changes and a menu with Version
  * history… (REQ-239.2, REQ-240; not on a guest's device) at its start, and at its end zoom out,
@@ -31,6 +34,7 @@ const zoomPresets = [0.25, 0.5, 1, 2] as const;
  * the zoom menu, so nothing is clipped.
  */
 export function CanvasBar({
+  tools,
   sections,
   scale,
   onShowSection,
@@ -57,6 +61,8 @@ export function CanvasBar({
   /** Where the Tweaks popover is anchored: around the Tweaks button. */
   tweaksAnchor: RefObject<HTMLSpanElement | null>;
   history: CanvasBarHistory | null;
+  /** Select and Area, or `null` for who may not start discussions. */
+  tools: { activeTool: BarTool | null; onToggleTool: (tool: BarTool) => void } | null;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const sectionsButton = useRef<HTMLButtonElement>(null);
@@ -103,6 +109,7 @@ export function CanvasBar({
 
   return (
     <div ref={bar} className="design-bar canvas-bar">
+      {tools !== null && <CanvasToolButtons activeTool={tools.activeTool} onToggleTool={tools.onToggleTool} />}
       <button
         ref={sectionsButton}
         type="button"
