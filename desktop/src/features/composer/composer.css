@@ -171,7 +171,7 @@
  * its fill, so "cannot send yet" reads at a glance. Without To (Home's start composer) Send is a
  * 24 px accent circle.
  * In a narrow panel the end group (`.composer-controls-end`) wraps to a second line, aligned to the end.
- * The row is a container so that To gives way to its initial where the row gets tight.
+ * The row is a container so that To gives way to a short form of its name ("Agent") where the row gets tight.
  */
 .composer-controls {
   container: composer-controls / inline-size;
@@ -231,6 +231,10 @@
 
 .composer-to-initial {
   display: none;
+  max-width: 9ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @container composer-controls (max-width: 28rem) {

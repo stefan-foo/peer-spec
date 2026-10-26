@@ -117,6 +117,8 @@ export async function run(app) {
     await window.screenshot("02-area-900-failed");
     throw new StepFailure(`${error.message} ${JSON.stringify(await layoutProblems(window))}`);
   });
+  const pill = await dialogState(window);
+  check(pill.toShown !== null && pill.toShown.length > 1, `At 900 px with the panel pinned the send pill shows ${JSON.stringify(pill.toShown)} for To.`);
   await window.screenshot("02-area-900");
   await window.setAppearance("Dark");
   await window.waitUntil("the dialog after the appearance changed", () => dialogOpen(window), { timeout: 5_000 });
@@ -147,6 +149,10 @@ export async function run(app) {
   console.log(`    picture ${String(attachment.width)} x ${String(attachment.height)}; inside the area ${JSON.stringify(inside)}, above it ${JSON.stringify(outside)}`);
   check(close(outside, WHITE), `The design above the area is ${JSON.stringify(outside)} in the picture, not white.`);
   check(!close(inside, outside), `The area is not drawn in the picture: ${JSON.stringify(inside)} inside, ${JSON.stringify(outside)} outside.`);
+  await window.waitUntil("the area discussion's quote", () =>
+    window.evaluate(`document.querySelector(".discussions-panel-thread .discussion-passage-location")?.textContent === "Area · select.html"`), { timeout: 20_000 }).catch(async () => {
+    throw new StepFailure(`The thread's quote reads ${JSON.stringify(await window.evaluate(`document.querySelector(".discussions-panel-thread .discussion-passage")?.textContent ?? null`))}.`);
+  });
   const turn = JSON.stringify(turnStarts(requests)[0]);
   check(/kind\W+Area/.test(turn), "The agent context does not name the place as an Area.");
 
