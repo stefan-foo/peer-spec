@@ -115,7 +115,7 @@ Focused checks: `node scripts/e2e/run.mjs design-variations`; `pwsh scripts/test
 - **Fill with realistic content** ("Fill this with realistic content"): placeholder text and repeated items at the selection become plausible fixture content, with long and short cases.
 - **Check at other sizes** ("Check this at other sizes"): besides the request's size the agent checks a small phone (360 × 780), a tablet (820 × 1180) and a desktop (1440 × 900) and fixes what breaks. Look again still pictures the request's size only.
 - **Link to screen…** is for canvases: a step line follows the pointer from the selected element, and a click on another screen adds the step from that element (a click elsewhere or Esc cancels). On a single design it is disabled ("Only on a canvas").
-- **Remove** (elements only) takes the element out of the file, as the Delete key does.
+- **Remove** (elements only) takes the element out of the file, as the Delete key does; its selection and outlines go with it.
 
 Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs design-actions canvas-select`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests design::guide design::request_context`.
 

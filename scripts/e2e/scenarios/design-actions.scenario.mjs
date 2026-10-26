@@ -4,7 +4,7 @@
 // error states" and its turn (fake-codex) carries the design request and the action's guide; Fill with realistic
 // content sends the field's words after its wording; Check at other sizes names the sizes in its guide. On a single
 // design Link to screen… is disabled with "Only on a canvas" (it starts a step on a canvas). Remove takes the
-// element out of the file as the person's own change. SCN-556 (Match) is cut (D58). Needs fake-codex.
+// element out of the file as the person's own change, and its selection dialog and outline close. SCN-556 (Match) is cut (D58). Needs fake-codex.
 
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -189,6 +189,15 @@ export async function run(app) {
   await window.waitUntil("#back to leave the file", () => !read().includes('id="back"'), { timeout: 20_000 });
   await window.waitUntil("#back to leave the design", () => inDesign(window, `document.getElementById("back") === null`).catch(() => false), { timeout: 20_000 });
   check(read().includes('id="pay"'), "Remove took more than the element.");
+  // The removed element's selection, outline and mark go with it.
+  await window
+    .waitUntil("the removed element's selection to close", () =>
+      window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null && document.querySelector('.design-mark:is([data-kind="selection"], [data-kind="hover"])') === null`), { timeout: 10_000 })
+    .catch(async (error) => {
+      await window.screenshot("failed-removed-marks");
+      const marks = await window.evaluate(`[...document.querySelectorAll(".design-mark")].map((mark) => mark.dataset.kind)`);
+      throw new StepFailure(`${error.message} Marks: ${JSON.stringify(marks)}.`);
+    });
   await pause(1_000);
   check(turnStarts(requests).length === turns, "Remove started an agent turn.");
   await window.screenshot("04-removed");
