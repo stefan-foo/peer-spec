@@ -32,6 +32,8 @@ See [`sdk/plugins/README.md`](../../sdk/plugins/README.md) for the manifest, the
 
 ## Validation
 
+- macOS viewer navigation (extension HTML pages are admitted through WebKit's subframe guard;
+  other origins and malformed addresses remain refused): `./scripts/test-core.sh -p peer-spec-desktop --lib app_windows::tests`
 - Core (packages, install, registry, claims, assets, program requests): `pwsh scripts/test-core.ps1 -p peer-spec-core plugins`; the check before accepting: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib review::preview`; automatic fixes: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib agent::corrections`
 - Real window (install the packaged sample, open a `.hello.json` document in its viewer, turn it off, uninstall; light and dark screenshots in `.build/e2e/extensions/`): `node scripts/e2e/run.mjs extensions` after `pwsh scripts/run-desktop.ps1 -BuildOnly`. The native file dialog cannot be driven, so the scenario answers that one host request itself; every other command is the real one.
 - Interface: from `desktop/`, `npm run typecheck` and `npx vitest run src/features/settings src/features/reader`

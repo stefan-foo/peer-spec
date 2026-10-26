@@ -67,6 +67,14 @@ impl PluginRequest {
     }
 }
 
+/// Admits an extension HTML document to WebKit's subframe navigation guard. Asset serving still
+/// checks that the extension is active and the file belongs to its installed package.
+#[cfg(target_os = "macos")]
+pub(crate) fn is_plugin_viewer_navigation(url: &Url) -> bool {
+    PluginRequest::parse(url, origins::PLUGIN)
+        .is_some_and(|request| request.path.to_ascii_lowercase().ends_with(".html"))
+}
+
 /// The extension protocol: GET of one file of an active extension, read by the core on the
 /// interactive lane.
 pub(crate) fn serve_plugin<R: Runtime>(
