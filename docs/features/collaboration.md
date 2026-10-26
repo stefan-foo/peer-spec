@@ -201,7 +201,7 @@ connected an unopened file answers "unavailable" (`WorkbenchError::Unavailable`,
 host no longer serves is `NotFound`. The one exception is a design request's pictures: with the
 `design` handshake a guest uploads them over the object connection before the message is sent, and
 the host keeps only pictures that match their digest and are PNG or JPEG images within the design
-picture limits (see [Designs](design.md#shared-specifications)).
+picture limits (see [Designs](design.md#shared-specifications)). Design requests in a shared discussion follow the same roles and handshake rules, including Viewers and members without `design`.
 
 Validation: from `desktop/`, `npx vitest run src/features/collaboration src/features/settings
 src/features/discussions`; `pwsh scripts/test-core.ps1 -p peer-spec-desktop --lib` (commands and
