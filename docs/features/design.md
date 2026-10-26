@@ -114,12 +114,10 @@ Focused checks: `node scripts/e2e/run.mjs design-variations`; `pwsh scripts/test
 - **Add states** ("Add the empty, loading and error states"): the agent adds the states the screen does not show yet, each opened from its address's fragment (`#empty`, `#loading`, `#error`); on a canvas it also adds each state as a screen of the same file.
 - **Fill with realistic content** ("Fill this with realistic content"): placeholder text and repeated items at the selection become plausible fixture content, with long and short cases.
 - **Check at other sizes** ("Check this at other sizes"): besides the request's size the agent checks a small phone (360 × 780), a tablet (820 × 1180) and a desktop (1440 × 900) and fixes what breaks. Look again still pictures the request's size only.
-- **Link to screen…** is for canvases, where it starts a step from the selection as the round handle does; on a single design it is disabled ("Only on a canvas").
+- **Link to screen…** is for canvases: a step line follows the pointer from the selected element, and a click on another screen adds the step from that element (a click elsewhere or Esc cancels). On a single design it is disabled ("Only on a canvas").
 - **Remove** (elements only) takes the element out of the file, as the Delete key does.
 
-Not built yet: Link to screen… on a canvas, which comes with the selection dialog on canvas screens (T6.3).
-
-Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs design-actions`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests design::guide design::request_context`.
+Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs design-actions canvas-select`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests design::guide design::request_context`.
 
 ## Direct edits
 

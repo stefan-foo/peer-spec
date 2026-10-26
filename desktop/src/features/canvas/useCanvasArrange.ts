@@ -327,6 +327,65 @@ export function useCanvasArrange({
     [available, busy, shownPick, stage, canvasPoint, write],
   );
 
+  /**
+   * More ▸ Link to screen… (SPEC-024 T5.8, REQ-234.1): a step line follows the pointer from
+   * `start`, the element picked on screen `from`, starting at stage point `origin`; a click on
+   * another screen adds the step from that element, a click elsewhere or Esc ends it unchanged.
+   */
+  const linkFrom = useCallback(
+    (from: string, start: { revision: string; element: DesignEditElement }, origin: Point) => {
+      const current = latest.current.model;
+      const rect = stage.current?.getBoundingClientRect();
+      if (!available || busy || current === null || rect === undefined) return;
+      let last: StepDrag = { from, start: null, origin, pointer: origin, target: null };
+      setStepDrag(last);
+      const move = (at: globalThis.PointerEvent) => {
+        const point = canvasPoint(at.clientX, at.clientY);
+        const hit = point === null ? null : nodeAt(current, current.screenNodes, point);
+        last = {
+          ...last,
+          pointer: { x: at.clientX - rect.left, y: at.clientY - rect.top },
+          target: hit === from ? null : hit,
+        };
+        setStepDrag(last);
+      };
+      const end = () => {
+        window.removeEventListener("pointermove", move, true);
+        window.removeEventListener("pointerdown", press, true);
+        window.removeEventListener("keydown", key, true);
+        setStepDrag(null);
+      };
+      const press = (at: globalThis.PointerEvent) => {
+        // The click that ends the link is not also a click on the canvas.
+        at.preventDefault();
+        at.stopPropagation();
+        move(at);
+        end();
+        if (at.button !== 0 || last.target === null) return;
+        write([
+          {
+            AddStep: {
+              from_node: from,
+              to_node: last.target,
+              start: { revision: start.revision, element: start.element },
+              label: null,
+            },
+          },
+        ]);
+      };
+      const key = (event: KeyboardEvent) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        end();
+      };
+      window.addEventListener("pointermove", move, true);
+      window.addEventListener("pointerdown", press, true);
+      window.addEventListener("keydown", key, true);
+    },
+    [available, busy, stage, canvasPoint, write],
+  );
+
   /** A press on a step's line or label: selects the step. */
   const onStepPointerDown = useCallback(
     (event: PointerEvent, step: string) => {
@@ -402,6 +461,7 @@ export function useCanvasArrange({
     onNodePointerDown,
     onResizePointerDown,
     onStepHandlePointerDown,
+    linkFrom,
     onStepPointerDown,
     clearSelection,
     removeSelection,

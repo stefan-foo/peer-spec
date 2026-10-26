@@ -6,6 +6,8 @@
 // region per screen with a picture each. A click on a screen's label with Select selects the whole screen
 // ("Whole design · ‹screen›"). Double-clicking Verify's label opens it: the other screens fade, the bar
 // shows "Canvas", the screen and its size, a request there is on screens/verify.html, and Esc returns.
+// More ▸ Link to screen… on Sign in's Continue draws a step line that follows the pointer, and a click on
+// Welcome writes the step from #continue.
 // Light and dark at 1400 and 900 px. First of all, the process working set with no live screen, with 12
 // live screens (a 12-screen canvas at 50 %) and after they stopped, logged for evidence/t6.3-canvas-memory.md. Needs the fake-codex
 // binary.
@@ -331,6 +333,58 @@ export async function run(app) {
   await window.screenshot("04-whole-screen");
   await window.press("Escape");
   await window.waitUntil("the dialog to close", async () => !(await dialogOpen(window)));
+
+  // Link to screen… (REQ-234.1): More ▸ Link to screen… on Sign in's Continue button draws a step line from
+  // it that follows the pointer; a click on Welcome writes a step from #continue.
+  const canvasFile = join(specificationDirectory, CANVAS);
+  const beforeLink = readFileSync(canvasFile, "utf8");
+  await pickOnScreen(window, "sign-in", "#continue", "the dialog on Sign in's Continue", () => dialogOpen(window));
+  const linkEntry = await window.waitUntil("Link to screen… in More", () =>
+    window.evaluate(`(() => {
+      const menu = '[role="menu"][aria-label="More"]';
+      if (document.querySelector(menu) === null) {
+        [...document.querySelectorAll(${JSON.stringify(`${DIALOG} .design-tool-strip button`)})].find((button) => button.textContent === "More" && !button.disabled)?.click();
+      }
+      const entry = [...document.querySelectorAll(menu + " .ps-menu-item")].find((item) => item.querySelector(".ps-menu-label")?.textContent === "Link to screen…");
+      return entry === undefined ? null : { disabled: entry.disabled, title: entry.title };
+    })()`), { timeout: 10_000 });
+  check(!linkEntry.disabled, `Link to screen… is off on a canvas: ${JSON.stringify(linkEntry.title)}.`);
+  await window.screenshot("04a-link-menu");
+  await window.evaluate(`[...document.querySelectorAll('[role="menu"][aria-label="More"] .ps-menu-item')].find((item) => item.querySelector(".ps-menu-label")?.textContent === "Link to screen…").click()`);
+  await window.waitUntil("the step line", () => window.evaluate(`document.querySelector(".canvas-arrange-drag line") !== null && document.querySelector(${JSON.stringify(DIALOG)}) === null`), { timeout: 5_000 });
+  const welcomeBox = await centreOf(window, '.canvas-screen[data-node-id="welcome"]');
+  for (const step of [0.5, 1]) {
+    await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: welcomeBox.x * step + 600 * (1 - step), y: welcomeBox.y });
+  }
+  await window.waitUntil("Welcome to be the link's target", () => window.evaluate(`document.querySelector(".canvas-arrange-target") !== null`), { timeout: 5_000 }).catch(async (error) => {
+    await window.screenshot("failed-link-target");
+    const state = await window.evaluate(`(() => {
+      const line = document.querySelector(".canvas-arrange-drag line");
+      const under = document.elementFromPoint(${String(welcomeBox.x)}, ${String(welcomeBox.y)});
+      return {
+        line: line === null ? null : [line.x1.baseVal.value, line.y1.baseVal.value, line.x2.baseVal.value, line.y2.baseVal.value],
+        under: under === null ? null : under.tagName + "." + under.className,
+        picking: [...document.querySelectorAll(".canvas-screen[data-picking]")].map((screen) => screen.dataset.nodeId),
+      };
+    })()`);
+    throw new StepFailure(`${error.message} ${JSON.stringify(state)} pointer ${JSON.stringify(welcomeBox)}`);
+  });
+  const lineEnd = await window.evaluate(`(() => {
+    const line = document.querySelector(".canvas-arrange-drag line");
+    const svg = line.ownerSVGElement.getBoundingClientRect();
+    return { x: svg.left + line.x2.baseVal.value, y: svg.top + line.y2.baseVal.value };
+  })()`);
+  check(Math.abs(lineEnd.x - welcomeBox.x) < 4 && Math.abs(lineEnd.y - welcomeBox.y) < 4, `The step line ends at ${JSON.stringify(lineEnd)}, not at the pointer ${JSON.stringify(welcomeBox)}.`);
+  await window.screenshot("04b-link-to-screen");
+  await window.clickAt(welcomeBox.x, welcomeBox.y);
+  await window.waitUntil("the link to be written", () => readFileSync(canvasFile, "utf8") !== beforeLink, { timeout: 15_000 });
+  const linked = JSON.parse(readFileSync(canvasFile, "utf8")).edges.find((edge) => !JSON.parse(beforeLink).edges.some((old) => old.id === edge.id));
+  check(
+    linked !== undefined && linked.fromNode === "sign-in" && linked.toNode === "welcome" && linked.peerspec?.from === "#continue",
+    `The linked step is ${JSON.stringify(linked)}; expected sign-in → welcome from #continue.`,
+  );
+  await window.waitUntil("the linked step to be drawn", () => window.evaluate(`document.querySelector('.canvas-step[data-step-id="${linked.id}"]') !== null && document.querySelector(".canvas-arrange-drag") === null`), { timeout: 10_000 });
+  await window.screenshot("04c-linked");
 
   // SCN-560: double-clicking Verify's label opens it; a request there is on screens/verify.html; Esc returns.
   await openScreen(window, "verify");
