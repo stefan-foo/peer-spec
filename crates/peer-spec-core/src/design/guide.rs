@@ -79,6 +79,15 @@ pub(crate) fn with_canvas_format(guide: String) -> String {
     format!("{guide}\n\n{CANVAS_FORMAT}")
 }
 
+/// What a new screen asked from a canvas (Add ▸ New screen…, REQ-237.2) changes besides its file:
+/// the canvas gets a node for it, where the request's `beside` says.
+const NEW_SCREEN_ON_CANVAS: &str = "This new screen is asked from the canvas named in the request, so the canvas is the one other file to change: add a \"file\" node for the new screen, sized like the canvas's other screens. When the request names a node as \"beside\", put the new node next to it: to the right of that screen with a gap of 80 pixels, or inside that section when it is a section; without \"beside\", put it in free space to the right of the other nodes. Do not overlap other nodes.";
+
+/// `guide` (with the canvas format) with where a new screen asked from a canvas goes.
+pub(crate) fn new_screen_on_canvas(guide: String) -> String {
+    format!("{guide}\n\n{NEW_SCREEN_ON_CANVAS}")
+}
+
 /// [`GUIDE`], whose opening paragraph describes the places of a request on an existing design;
 /// a new screen has none, so it opens with the frame alone.
 fn guide_for(action: DesignAction) -> String {

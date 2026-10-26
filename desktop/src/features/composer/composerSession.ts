@@ -23,6 +23,7 @@ import type {
   PersonAgent,
   ProviderKind,
   RecipientUnavailable,
+  ScreenOnCanvas,
   SubmitReceipt,
   SubmitRequest,
 } from "../../generated/bindings";
@@ -67,7 +68,7 @@ export type SendKind = "default" | "steer";
 /** The commands a composer session uses, so a test can stand in for the host. */
 export interface ComposerApi extends SubmissionApi {
   /** `submit_design_screen`: the first message of a Design a screen discussion ({@link ComposerSession.requestScreen}). */
-  submitDesignScreen: (request: SubmitRequest) => Promise<SubmitReceipt>;
+  submitDesignScreen: (request: SubmitRequest, canvas: ScreenOnCanvas | null) => Promise<SubmitReceipt>;
   /** `queue_follow_up`: keeps the draft for the next turn, or submits it when nothing runs. */
   queueFollowUp: (request: FollowUpRequest) => Promise<FollowUpReceipt>;
   /** `edit_follow_up`: takes a follow-up back into this draft. */
@@ -263,6 +264,8 @@ export interface ComposerSnapshot {
    * composer, as the choice to start the discussion that way did.
    */
   designScreen: boolean;
+  /** The canvas and node of Add ▸ New screen… (REQ-237.2), whose proposal adds the screen's node too. */
+  screenCanvas: ScreenOnCanvas | null;
   /**
    * Why the core moved To from another person's agent to your agent (D10, `to_notice`), shown
    * quietly by the composer until the next action.
@@ -425,6 +428,7 @@ export class ComposerSession {
       to: draft.composer_preferences.to,
       answerOnly: false,
       designScreen: false,
+      screenCanvas: null,
       toNotice: null,
       agents: [],
       model: draft.composer_preferences.model,
@@ -582,10 +586,10 @@ export class ComposerSession {
    * Makes this unposted discussion a Design a screen request (REQ-187.1): its first message is an
    * editing request to your own agent, whose turn carries the design guide. The composer's
    * presenter moves To to your agent once the draft is loaded, as the start composer does. Call it
-   * before the first send.
+   * before the first send. `canvas` asks for the screen from a canvas (Add ▸ New screen…).
    */
-  requestScreen(): void {
-    this.patch({ designScreen: true });
+  requestScreen(canvas: ScreenOnCanvas | null = null): void {
+    this.patch({ designScreen: true, screenCanvas: canvas });
   }
 
   /** Turns `/ask` (answer only) on or off for the next message. */
@@ -1140,8 +1144,12 @@ export class ComposerSession {
     const { api } = this.deps;
     const { design } = this;
     if (design === null) {
-      return this.current.designScreen
-        ? { submissionReceipt: api.submissionReceipt, submitAndAct: api.submitDesignScreen }
+      const { designScreen, screenCanvas } = this.current;
+      return designScreen
+        ? {
+            submissionReceipt: api.submissionReceipt,
+            submitAndAct: (request) => api.submitDesignScreen(request, screenCanvas),
+          }
         : api;
     }
     // An empty field has no inline draft to take; the core makes one.

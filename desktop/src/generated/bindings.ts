@@ -821,6 +821,34 @@ export type CanvasProblem = {
 	column: number | null,
 };
 
+/**
+ *  A result shown on a canvas (REQ-238, D63): the canvas on the proposal's after side and the
+ *  screens it changes or adds, which the canvas outlines ("Changed", dashed "New") and shows from
+ *  the proposal's after side while After is chosen.
+ */
+export type CanvasResult = {
+	/**
+	 *  The canvas as the proposal leaves it, its screens resolved to the proposal's after side;
+	 *  `None` when the proposal does not change the canvas file.
+	 */
+	after: CanvasContent | null,
+	/**  The files of the canvas's screens (on either side) that the proposal changes. */
+	screens: CanvasResultScreen[],
+};
+
+/**  One screen file a canvas result changes. */
+export type CanvasResultScreen = {
+	/**  Specification-relative, as the proposal records it. */
+	file: string,
+	/**  The proposal adds the file ("New"); otherwise it changes it ("Changed"). */
+	added: boolean,
+	/**
+	 *  The file's revision on the after side, which its screens show while After is chosen;
+	 *  `None` when the proposal deletes it.
+	 */
+	revision: string | null,
+};
+
 /**  The side of a node an edge attaches to, as JSON Canvas spells it. */
 export type CanvasSide = "top" | "right" | "bottom" | "left";
 
@@ -2242,8 +2270,13 @@ export type DesignResult = {
 	 *  refreshed preview (D54).
 	 */
 	changed_since: boolean,
-	/**  The proposal's other files (specification-relative), which Keep reviews first (D35). */
+	/**
+	 *  The proposal's other files (specification-relative), which Keep reviews first (D35). On a
+	 *  canvas, the files that are neither the canvas nor a screen of it on either side.
+	 */
 	other_files: string[],
+	/**  What the result changes on a canvas (REQ-238); `None` for a result on a design. */
+	canvas: CanvasResult | null,
 };
 
 /**  What a screen shows of its agent results (design §18). */
@@ -5209,6 +5242,20 @@ export type SandboxState =
 "NotElevated" | 
 /**  This OS needs no setup the provider reports. */
 "NotApplicable";
+
+/**
+ *  Where Add ▸ New screen… on a canvas asks for the new screen (REQ-237.2): the canvas, whose
+ *  proposal adds the screen's node too, and the node it goes beside or into.
+ */
+export type ScreenOnCanvas = {
+	/**  The canvas, relative to the specification. */
+	canvas_path: string,
+	/**
+	 *  The selected screen the new one goes next to, or the selected section it goes into;
+	 *  `None` puts it in free space.
+	 */
+	beside: string | null,
+};
 
 /**
  *  What one canvas picture shows: the design `relative_path` of a specification at `revision`,

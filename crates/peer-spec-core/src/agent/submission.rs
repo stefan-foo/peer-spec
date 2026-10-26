@@ -253,14 +253,18 @@ impl Workbench {
     /// REQ-187.1): [`Self::submit_and_act`] for your own agent with an editing request, which also
     /// records, with the message and before the turn is admitted, that the turn is to receive the
     /// design guide (`peerspec_design_guide`, REQ-187.2). The new `.html` arrives as an added
-    /// file of an ordinary proposal. Idempotent like `submit_and_act`.
+    /// file of an ordinary proposal. Idempotent like `submit_and_act`. With `canvas` (Add ▸ New
+    /// screen… on a canvas, REQ-237.2) the request names the canvas and the node the screen goes
+    /// beside, and the turn receives the canvas map and format, so the proposal adds the screen's
+    /// node to the canvas too.
     ///
     /// Errors: `InvalidInput` unless the message goes to your own agent as an editing request,
-    /// or when the draft does not start a discussion of a specification; those of
-    /// [`Self::submit_and_act`].
+    /// when the draft does not start a discussion of a specification, or for a canvas target that
+    /// is not a `.canvas` path; those of [`Self::submit_and_act`].
     pub fn submit_design_screen(
         &self,
         request: SubmitRequest,
+        canvas: Option<crate::design::requests::ScreenOnCanvas>,
     ) -> Result<SubmitReceipt, WorkbenchError> {
         if !request.runs_agent() || request.answer_only || request.refinement_id.is_some() {
             return Err(WorkbenchError::InvalidInput(
@@ -268,7 +272,7 @@ impl Workbench {
             ));
         }
         self.submit_posting(request, &mut |transaction, posted| {
-            crate::design::requests::record_screen_request(transaction, posted)
+            crate::design::requests::record_screen_request(transaction, posted, canvas.as_ref())
         })
     }
 

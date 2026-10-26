@@ -167,7 +167,7 @@ Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e
 
 **Select** (V) and **Area** (R) at the start of the canvas bar work on the live screens of the canvas's own specification. With Select on, click an element in a screen to open the selection dialog under it; Shift-click elements on other screens to add them to the same request (the tray lists the places, numbered). Click a screen's name above it to select the whole screen ("Whole design · ‹screen›"). With Area on, drag across one or several screens: each screen gets its own region. The quote line names the screen ("Heading “Sign in” · sign-in"), or, for places on several screens, "2 elements on 2 screens" or "Area · sign-in, verify". The request carries one picture per screen (at most 8) with its places drawn, and the agent context names each place's screen and the canvas. While Select is on, clicks in the screens pick places rather than step start elements; turn it off to arrange.
 
-Double-click a screen (or its name, or press Enter on a selected screen, or **Open** in its context menu) to open it: the other screens fade, and the bar shows **‹ Canvas**, the screen's name and file, Select and Area, its state menu and the size control. A size other than the node's shows **Save size to canvas** (an arrangement). Esc or ‹ Canvas returns to the canvas as it was. Style, Text, properties and in-place results are not offered on a canvas screen; open its design file for them.
+Double-click a screen (or its name, or press Enter on a selected screen, or **Open** in its context menu) to open it: the other screens fade, and the bar shows **‹ Canvas**, the screen's name and file, Select and Area, its state menu and the size control. A size other than the node's shows **Save size to canvas** (an arrangement). Esc or ‹ Canvas returns to the canvas as it was. Style, Text and properties are not offered on a canvas screen; open its design file for them. An agent's result that changes the canvas's screens shows on the canvas (see [Adding to a canvas](#adding-to-a-canvas)).
 
 Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs canvas-select`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests design::canvas`.
 
@@ -180,6 +180,20 @@ A selected screen shows a round handle at its right: drag it onto another screen
 **Undo** and **Redo** in the canvas bar (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y; Cmd+Z and Cmd+Shift+Z on macOS) walk back and forth through your arrangements and canvas Tweaks. **Version history…** in the bar's ⋯ menu (or Ctrl+Shift+H) lists the canvas's kept versions; choosing one asks "Restore the version from ‹time›?" with **Restore this version**, which writes it as a new change (a canvas version is not drawn before you restore it). When the canvas changed on disk since it was shown, a gesture is refused with "The canvas changed; try again" and the canvas is read again; while an agent's proposal that changes the canvas waits for review, arranging is refused with "Keep or discard the agent's change first". In a specification shared with you as a guest, the labels say "Not available for guests" and there is no Undo, Redo or Version history.
 
 Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs canvas-arrange`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::arrange design::canvas own_changes`.
+
+### Adding to a canvas
+
+**Add** in the canvas bar holds:
+
+- **New screen…** opens a "Design a screen" discussion from the canvas, sent to your agent. Its turn names the canvas and the selected screen or section the new screen goes beside, and asks the agent to write the new `.html` and add its node to the canvas.
+- **Section** adds an empty section ("Section ‹n›") in free space, at the middle of the view when that is free, else right of everything.
+- **Existing HTML file…** lists the specification's designs not on the canvas yet and adds the chosen one as a screen next to the selected screen, inside the selected section, or in free space.
+
+Section and Existing HTML file… are arrangements (your own change, with Undo). An empty canvas shows **Add a screen** at its centre, which is New screen…. A guest cannot ask for a new screen ("Not available for guests").
+
+The agent's result shows on the canvas with the same bar as on a design (**Keep**, **Discard**, **Try again**, **Changes**), headed by **Before | After**. After (the default) shows the canvas as the result leaves it: changed screens from the agent's version, outlined "Changed", and new screens outlined dashed "New". Before shows the saved canvas. Nothing is written until Keep, which keeps the whole change, so the new screen stays on the canvas. While a result changes the canvas file, Section, Existing HTML file… and the other arrangements wait ("Keep or discard the result first"). A request sent from the canvas shows **Cooking** at the top of the canvas until its result arrives.
+
+Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs canvas-add`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::results design::canvas design::requests`.
 
 ## Design system
 

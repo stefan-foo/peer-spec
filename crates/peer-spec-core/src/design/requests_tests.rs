@@ -1339,7 +1339,7 @@ fn a_screen_request_is_recorded_with_its_message_and_names_no_place() {
         request(ComposerRecipient::OwnAgent, true),
     ] {
         assert!(matches!(
-            fixture.app.submit_design_screen(refused),
+            fixture.app.submit_design_screen(refused, None),
             Err(WorkbenchError::InvalidInput(_))
         ));
     }
@@ -1349,7 +1349,7 @@ fn a_screen_request_is_recorded_with_its_message_and_names_no_place() {
         .unwrap();
     let context = {
         let state = fixture.app.writer().unwrap();
-        record_screen_request(&state.store.connection, &posted).unwrap();
+        record_screen_request(&state.store.connection, &posted, None).unwrap();
         crate::design::request_context::request_context(
             &state.store.connection,
             &state.store.directory,
@@ -1366,7 +1366,7 @@ fn a_screen_request_is_recorded_with_its_message_and_names_no_place() {
         ..posted.clone()
     };
     assert!(matches!(
-        record_screen_request(&fixture.app.writer().unwrap().store.connection, &reply),
+        record_screen_request(&fixture.app.writer().unwrap().store.connection, &reply, None),
         Err(WorkbenchError::InvalidInput(_))
     ));
     assert!(
@@ -1772,4 +1772,69 @@ fn a_canvas_draft_holds_places_on_two_screens_and_its_request_names_the_canvas()
             .is_none(),
         "the canvas's draft is gone once sent"
     );
+}
+
+/// SPEC-024 T6.6 (REQ-237.2): Add > New screen on a canvas records the canvas and the node the
+/// screen goes beside, and its turn receives the request entry with them and the guide that adds
+/// the node; a target that is not a canvas or names an empty node is refused.
+#[test]
+fn a_screen_request_from_a_canvas_names_the_canvas_and_the_node_beside() {
+    let fixture = Fixture::new();
+    let owner = DiscussionOwner::specification(fixture.specification());
+    let posted = |canvas: Option<ScreenOnCanvas>| {
+        let draft = fixture
+            .app
+            .start_chat_draft(&owner, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let draft = fixture
+            .app
+            .save_draft(&draft.id, draft.revision, "", "A paused ride screen")
+            .unwrap();
+        let posted = fixture
+            .app
+            .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let state = fixture.app.writer().unwrap();
+        record_screen_request(&state.store.connection, &posted, canvas.as_ref())
+            .map(|()| posted.message_id.clone())
+    };
+    for refused in [
+        ScreenOnCanvas {
+            canvas_path: "designs/ride.html".into(),
+            beside: None,
+        },
+        ScreenOnCanvas {
+            canvas_path: "app.canvas".into(),
+            beside: Some(String::new()),
+        },
+    ] {
+        assert!(matches!(
+            posted(Some(refused)),
+            Err(WorkbenchError::InvalidInput(_))
+        ));
+    }
+    let message_id = posted(Some(ScreenOnCanvas {
+        canvas_path: "app.canvas".into(),
+        beside: Some("riding".into()),
+    }))
+    .unwrap();
+    let state = fixture.app.writer().unwrap();
+    let context = crate::design::request_context::request_context(
+        &state.store.connection,
+        &state.store.directory,
+        &message_id,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(context.action, DesignAction::NewScreen);
+    assert_eq!(context.canvas.as_deref(), Some("app.canvas"));
+    assert_eq!(context.beside.as_deref(), Some("riding"));
+    assert!(context.component.is_none());
+    assert!(context.has_entry());
+    let guide = context.guide();
+    assert!(guide.contains("JSON Canvas") && guide.contains("\"beside\""));
+    let entry: serde_json::Value =
+        serde_json::from_str(&context.entry(|_| None, false).unwrap()).unwrap();
+    assert_eq!(entry["beside"], "riding");
+    assert_eq!(entry["canvas"], "app.canvas");
 }

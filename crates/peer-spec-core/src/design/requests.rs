@@ -2264,17 +2264,62 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
     }
 }
 
+/// Most bytes of the canvas node a new screen goes beside.
+const MAXIMUM_NODE_ID_BYTES: usize = 256;
+
+/// Where Add ▸ New screen… on a canvas asks for the new screen (REQ-237.2): the canvas, whose
+/// proposal adds the screen's node too, and the node it goes beside or into.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ScreenOnCanvas {
+    /// The canvas, relative to the specification.
+    pub canvas_path: String,
+    /// The selected screen the new one goes next to, or the selected section it goes into;
+    /// `None` puts it in free space.
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
+    pub beside: Option<String>,
+}
+
+impl ScreenOnCanvas {
+    /// The canvas path, checked: a `.canvas` file and a node id of 1–256 bytes.
+    fn validate(&self) -> Result<SpecPath, WorkbenchError> {
+        let path = SpecPath::parse(&self.canvas_path)?;
+        if !matches!(files::kind(path.as_str()), crate::DocumentKind::Canvas) {
+            return Err(WorkbenchError::InvalidInput(
+                "A new screen is added to a .canvas file.".into(),
+            ));
+        }
+        if self
+            .beside
+            .as_deref()
+            .is_some_and(|node| node.is_empty() || node.len() > MAXIMUM_NODE_ID_BYTES)
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "The canvas node a new screen goes beside is not valid.".into(),
+            ));
+        }
+        Ok(path)
+    }
+}
+
 /// Records that the posted message `posted` asks for a new screen (**Design a screen**, REQ-187.1):
 /// a `NewScreen` request with no places, no design and no view, inside the submission's
 /// transaction, so the admitted turn receives the design guide (REQ-187.2). The request has no
-/// `relative_path` (no design exists yet) and shows as no design discussion in listings.
+/// `relative_path` (no design exists yet) and shows as no design discussion in listings. Sent
+/// from a canvas (Add ▸ New screen…, REQ-237.2), it records the canvas as `canvas_path` and the
+/// node the screen goes beside as `action_detail`, so the turn receives the canvas map and format.
 ///
 /// Errors: `InvalidInput` unless the message starts a discussion of a specification (it is the
-/// discussion's only message).
+/// discussion's only message), or for a canvas target that is not a `.canvas` path or names an
+/// invalid node.
 pub(crate) fn record_screen_request(
     transaction: &Connection,
     posted: &Submission,
+    canvas: Option<&ScreenOnCanvas>,
 ) -> Result<(), WorkbenchError> {
+    let canvas_path = canvas.map(ScreenOnCanvas::validate).transpose()?;
     let (specification, earlier): (Option<String>, i64) = transaction.query_row(
         "SELECT c.specification_id,
                 (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id AND m.id<>?2)
@@ -2295,8 +2340,13 @@ pub(crate) fn record_screen_request(
     transaction.execute(
         "INSERT INTO design_requests(message_id,relative_path,canvas_path,action,action_detail,
              viewport_width,viewport_height,size_name,blocked,loaded_paths,look_again)
-         VALUES(?1,'',NULL,?2,NULL,0,0,NULL,'[]','[]',0)",
-        params![posted.message_id, DesignAction::NewScreen.as_str()],
+         VALUES(?1,'',?2,?3,?4,0,0,NULL,'[]','[]',0)",
+        params![
+            posted.message_id,
+            canvas_path.as_ref().map(SpecPath::as_str),
+            DesignAction::NewScreen.as_str(),
+            canvas.and_then(|canvas| canvas.beside.as_deref()),
+        ],
     )?;
     Ok(())
 }
@@ -2336,6 +2386,8 @@ pub(crate) struct StoredRequest {
     pub action: DesignAction,
     /// The component a component action names (`action_detail`).
     pub component: Option<String>,
+    /// The canvas node a new screen goes beside (`action_detail` of `NewScreen`, REQ-237.2).
+    pub beside: Option<String>,
     pub canvas_path: Option<String>,
     pub viewport: DesignViewport,
     pub blocked: Vec<StoredBlocked>,
@@ -2359,7 +2411,7 @@ pub(crate) fn stored_request(
     connection: &Connection,
     message_id: &str,
 ) -> Result<Option<StoredRequest>, WorkbenchError> {
-    let Some((action, canvas_path, width, height, name, blocked, component)) = connection
+    let Some((action, canvas_path, width, height, name, blocked, detail)) = connection
         .query_row(
             "SELECT action,canvas_path,viewport_width,viewport_height,size_name,blocked,action_detail
              FROM design_requests WHERE message_id=?1",
@@ -2392,9 +2444,17 @@ pub(crate) fn stored_request(
             details: place.details,
         })
         .collect();
+    let action = DesignAction::from_stored(&action)?;
+    // `action_detail` names a component for a component action and, for a new screen sent from a
+    // canvas, the node it goes beside.
+    let (component, beside) = match action {
+        DesignAction::NewScreen => (None, detail),
+        _ => (detail, None),
+    };
     Ok(Some(StoredRequest {
-        action: DesignAction::from_stored(&action)?,
+        action,
         component,
+        beside,
         canvas_path,
         viewport: DesignViewport {
             width,
