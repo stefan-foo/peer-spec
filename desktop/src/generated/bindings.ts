@@ -1795,6 +1795,17 @@ export type DesignLink =
 } }) & { Design?: never; External?: never; Fragment?: never };
 
 /**
+ *  The look-again switch's default for this person on this device (SPEC-024 D14, REQ-185.5):
+ *  whether a new design request asks Peer Spec to look at the agent's result. On until the person
+ *  turns it off; the interface writes it when the tray's or the dialog's switch changes and reads
+ *  it when it starts a design draft, and each draft and sent request keeps its own value. It is
+ *  not a Settings page item.
+ */
+export type DesignLookAgainPreference = {
+	look_again: boolean,
+};
+
+/**
  *  What the host makes of one envelope a design frame posted (REQ-189.1).
  * 
  *  Produced by [`crate::Workbench::check_design_message`]. Every variant is view state only: no
@@ -2130,9 +2141,8 @@ export type DesignViewRequest = {
 };
 
 /**
- *  Which bytes a view renders (design §4). [`DesignViewSource::AgentCopy`] and a variation
- *  ([`DesignViewSource::ProposalAfter`] with a `variant`) are refused as not available yet until
- *  their tasks wire them (SPEC-024 T5.3, T5.7).
+ *  Which bytes a view renders (design §4). A variation (a `variant`) is refused as not available
+ *  yet until its task wires it (SPEC-024 T5.7).
  */
 export type DesignViewSource = 
 /**  The file on disk at `expected_revision`; a reload registers a new view. */
@@ -2154,7 +2164,10 @@ export type DesignViewSource =
 	proposal_id: string,
 	variant: number | null,
 } }) & { AgentCopy?: never; HistoryVersion?: never; Live?: never; ProposalBefore?: never } | 
-/**  The agent's private copy of a run's context (look-again pass only). */
+/**
+ *  The agent's private copy of a run's context for the files inside the specification folder,
+ *  live files for the rest; only while the run's look-again check is pending.
+ */
 ({ AgentCopy: {
 	run_id: string,
 	variant: number | null,

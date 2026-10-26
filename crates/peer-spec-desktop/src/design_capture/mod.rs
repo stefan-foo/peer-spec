@@ -10,13 +10,17 @@
 //! ([`PendingReplies`]) and the reasons a picture is missing ([`CaptureFailure`]). The engine
 //! transport is in `cef` (Windows and Linux). macOS has no capture yet: every picture is
 //! missing with its reason (REQ-190.2). Capture is reachable only from the `send_design_request`
-//! command, never from a frame.
+//! command and the core's look-again notice ([`look_again`]: the agent's copy rendered in an
+//! off-screen capture window), never from a frame.
 //!
 //! Depends on `peer-spec-core` for the limits and image headers; the core decides what it
 //! accepts and checks every picture again.
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod cef;
+mod look_again;
+
+pub(crate) use look_again::LookAgain;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -406,19 +410,24 @@ pub(crate) fn screenshot_bytes(reply: &DevToolsReply) -> Result<Vec<u8>, Capture
     struct Screenshot {
         data: String,
     }
-    #[derive(Deserialize)]
-    struct ProtocolError {
-        message: String,
-    }
     if !reply.success {
-        let message = serde_json::from_slice::<ProtocolError>(&reply.result)
-            .map(|error| error.message)
-            .unwrap_or_else(|_| "no reason given".to_owned());
-        return Err(CaptureFailure::Refused(message));
+        return Err(refusal(reply));
     }
     let screenshot: Screenshot =
         serde_json::from_slice(&reply.result).map_err(|_| CaptureFailure::Unreadable)?;
     decode_base64(&screenshot.data).ok_or(CaptureFailure::Unreadable)
+}
+
+/// The refusal of an error reply, with the engine's message.
+pub(crate) fn refusal(reply: &DevToolsReply) -> CaptureFailure {
+    #[derive(Deserialize)]
+    struct ProtocolError {
+        message: String,
+    }
+    let message = serde_json::from_slice::<ProtocolError>(&reply.result)
+        .map(|error| error.message)
+        .unwrap_or_else(|_| "no reason given".to_owned());
+    CaptureFailure::Refused(message)
 }
 
 /// Decodes standard padded base64 (RFC 4648 §4), the form DevTools sends binary data in; `None`

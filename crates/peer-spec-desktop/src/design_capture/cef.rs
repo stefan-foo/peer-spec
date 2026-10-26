@@ -6,11 +6,12 @@
 use std::collections::HashSet;
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use tauri_runtime_cef::{DevToolsProtocol, WebviewCefExt, allocate_devtools_message_id};
 
 use super::{
-    CAPTURE_TIMEOUT, CaptureFailure, DevToolsReply, PendingReplies, ScreenshotRequest,
+    CAPTURE_TIMEOUT, CaptureFailure, DevToolsReply, PendingReplies, ScreenshotRequest, refusal,
     screenshot_bytes,
 };
 
@@ -60,18 +61,45 @@ impl Engine {
         &self,
         request: &ScreenshotRequest,
     ) -> Result<Vec<u8>, CaptureFailure> {
+        let reply = self.send(|id| request.devtools_message(id), CAPTURE_TIMEOUT)?;
+        screenshot_bytes(&reply)
+    }
+
+    /// Sends the DevTools method `method` with `params` and waits up to `timeout` for its reply,
+    /// returning the reply's `result` object. Errors: [`CaptureFailure::TimedOut`],
+    /// [`CaptureFailure::Refused`] when the request cannot be sent or the engine refuses it (with
+    /// its message), [`CaptureFailure::Unreadable`] for a result that is not JSON.
+    pub(super) fn call(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+        timeout: Duration,
+    ) -> Result<serde_json::Value, CaptureFailure> {
+        let reply = self.send(
+            |id| serde_json::json!({"id": id, "method": method, "params": params}).to_string(),
+            timeout,
+        )?;
+        if !reply.success {
+            return Err(refusal(&reply));
+        }
+        serde_json::from_slice(&reply.result).map_err(|_| CaptureFailure::Unreadable)
+    }
+
+    /// Sends the message `message(id)` under a fresh id and waits up to `timeout` for its reply.
+    fn send(
+        &self,
+        message: impl FnOnce(i32) -> String,
+        timeout: Duration,
+    ) -> Result<DevToolsReply, CaptureFailure> {
         let id = allocate_devtools_message_id()
             .map_err(|error| CaptureFailure::Refused(error.to_string()))?;
         let reply = self.replies.expect(id);
-        if let Err(error) = self
-            .webview
-            .send_dev_tools_message(request.devtools_message(id).as_bytes())
-        {
+        if let Err(error) = self.webview.send_dev_tools_message(message(id).as_bytes()) {
             self.replies.forget(id);
             return Err(CaptureFailure::Refused(error.to_string()));
         }
-        match reply.recv_timeout(CAPTURE_TIMEOUT) {
-            Ok(reply) => screenshot_bytes(&reply),
+        match reply.recv_timeout(timeout) {
+            Ok(reply) => Ok(reply),
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
                 self.replies.forget(id);
                 Err(CaptureFailure::TimedOut)

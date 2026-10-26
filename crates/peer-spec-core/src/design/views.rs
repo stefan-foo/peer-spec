@@ -15,10 +15,12 @@
 //!   still have the view's revision. The frame URL places the root below eight virtual folders
 //!   ([`ROOT_PADDING_NAME`]), so a relative reference that climbs above the root still names this
 //!   view and is listed as outside the project (or "not shared" on a guest) instead of being lost.
-//! - **Sources.** A view shows the file on disk, a local history version, or one side of a
+//! - **Sources.** A view shows the file on disk, a local history version, one side of a
 //!   proposal (REQ-186.3): a proposal view serves the proposal's recorded bytes of that side for
-//!   the files it contains and the files on disk for the rest. Every source follows the same
-//!   reach, trust and navigation rules.
+//!   the files it contains and the files on disk for the rest, or the agent's private copy of a
+//!   run's context while Peer Spec looks at its result (REQ-185.1): the copy's files inside the
+//!   specification folder, the files on disk outside it. Every source follows the same reach,
+//!   trust and navigation rules.
 //! - **Trust (D24).** In a project not marked trusted the view runs no scripts: its policy has
 //!   `script-src 'none'`, the probe is not inserted and the probe path is refused. A trusted
 //!   project's designs run their scripts (the hostile-design proof, T1.4, D25). Trust is read
@@ -39,8 +41,10 @@
 //! writes nothing to the project or the store (REQ-173.7).
 //!
 //! Dependency direction: uses `files`, `spec_path`, `projects` (trust), `collaboration::replica`
-//! (guest scope), `review` (a proposal's entries and retained objects), `local_history`, [`super::source_map`] (the served copy) and `design_protocol` (messages); the
-//! host calls it for every byte the design protocol serves.
+//! (guest scope), `review` (a proposal's entries and retained objects), `local_history`,
+//! `agent::workspace` and [`super::look_again`] (the agent's copy of a checked run),
+//! [`super::source_map`] (the served copy) and `design_protocol` (messages); the host calls it for
+//! every byte the design protocol serves.
 
 use super::source_map::{ProbeScript, SourceMap};
 use crate::collaboration::replica::{self, Authority};
@@ -53,7 +57,7 @@ use crate::spec_path::SpecPath;
 use crate::{Cancellation, DocumentKind, Workbench, WorkbenchError, files, projects, storage};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Most views registered at once over all windows (a canvas shows at most 12 live screens).
@@ -79,7 +83,9 @@ const NAVIGATION_DESTINATIONS: &[&str] = &[
     "fencedframe",
 ];
 const NOT_AVAILABLE_YET: &str =
-    "Agent copies and variations cannot be shown in this version; this view is not available yet.";
+    "Variations cannot be shown in this version; this view is not available yet.";
+/// The refusal of an agent copy whose run has no pending look-again check.
+const NOT_LOOKING: &str = "The agent's copy is shown only while Peer Spec looks at its result.";
 
 /// The policy a design protocol response carries (design §4, REQ-173.2), naming `design_origin`,
 /// the engine's design protocol origin, because `'self'` differs between engines for opaque
@@ -100,9 +106,8 @@ pub fn design_content_security_policy(design_origin: &str, scripts: bool) -> Str
     )
 }
 
-/// Which bytes a view renders (design §4). [`DesignViewSource::AgentCopy`] and a variation
-/// ([`DesignViewSource::ProposalAfter`] with a `variant`) are refused as not available yet until
-/// their tasks wire them (SPEC-024 T5.3, T5.7).
+/// Which bytes a view renders (design §4). A variation (a `variant`) is refused as not available
+/// yet until its task wires it (SPEC-024 T5.7).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -124,7 +129,8 @@ pub enum DesignViewSource {
         #[cfg_attr(feature = "specta", specta(type = Option<u8>))]
         variant: Option<u8>,
     },
-    /// The agent's private copy of a run's context (look-again pass only).
+    /// The agent's private copy of a run's context for the files inside the specification folder,
+    /// live files for the rest; only while the run's look-again check is pending.
     AgentCopy {
         run_id: String,
         #[serde(deserialize_with = "crate::wire::required_option")]
@@ -344,6 +350,9 @@ struct RegisteredView {
     /// The files a proposal view serves from the proposal's side instead of disk; empty for
     /// every other view.
     recorded_files: Arc<[RecordedFile]>,
+    /// The agent's private copy of the specification folder an agent-copy view serves the
+    /// specification's files from; `None` for every other view.
+    agent_copy: Option<Arc<Path>>,
     /// The start tags of `revision`, which frame messages name places by (REQ-189.2).
     places: ViewPlaces,
     scripts: bool,
@@ -545,6 +554,8 @@ struct ViewTarget {
     /// The design's text from retained bytes, which no file on disk may have.
     recorded_text: Option<Arc<str>>,
     recorded_files: Arc<[RecordedFile]>,
+    specification_folder: Option<SpecPath>,
+    agent_copy: Option<Arc<Path>>,
     scripts: bool,
 }
 
@@ -626,6 +637,8 @@ impl DesignViews {
             revision: view.revision.clone(),
             recorded_text: view.recorded_text.clone(),
             recorded_files: Arc::clone(&view.recorded_files),
+            specification_folder: view.specification_folder.clone(),
+            agent_copy: view.agent_copy.clone(),
             scripts: view.scripts,
         })
         .map_err(|_| {
@@ -907,9 +920,12 @@ impl Workbench {
     /// recorded bytes of that side, the rest from disk; a design the proposal does not contain is
     /// read from disk like a live view at its current revision, and a design that does not exist
     /// on the side shown (an added design before, a deleted one after) is refused as
-    /// [`WorkbenchError::NotFound`]. Agent copies and variations are refused as
-    /// [`WorkbenchError::Unavailable`]. Scripts run unless the project is not trusted (D24), for
-    /// every source alike. Reads the design once and writes nothing.
+    /// [`WorkbenchError::NotFound`]. An agent-copy view reads the design from the run's private
+    /// copy (it may be one the agent added) and is refused as [`WorkbenchError::Unavailable`]
+    /// unless the run's look-again check is pending, so the copy is shown to the look-again pass
+    /// only. Variations are refused as [`WorkbenchError::Unavailable`]. Scripts run unless the
+    /// project is not trusted (D24), for every source alike. Reads the design once and writes
+    /// nothing.
     pub fn register_design_view(
         &self,
         window: &str,
@@ -924,7 +940,9 @@ impl Workbench {
             ));
         }
         let proposal = match &request.source {
-            DesignViewSource::AgentCopy { .. }
+            DesignViewSource::AgentCopy {
+                variant: Some(_), ..
+            }
             | DesignViewSource::ProposalAfter {
                 variant: Some(_), ..
             } => return Err(WorkbenchError::Unavailable(NOT_AVAILABLE_YET.into())),
@@ -934,7 +952,9 @@ impl Workbench {
             DesignViewSource::ProposalAfter { proposal_id, .. } => {
                 Some((proposal_id, ProposalSide::After))
             }
-            DesignViewSource::Live { .. } | DesignViewSource::HistoryVersion { .. } => None,
+            DesignViewSource::Live { .. }
+            | DesignViewSource::HistoryVersion { .. }
+            | DesignViewSource::AgentCopy { .. } => None,
         };
         let placement = self.design_placement(&request.specification_id)?;
         let specification_root = self.core.specification_root(&request.specification_id)?;
@@ -957,6 +977,7 @@ impl Workbench {
             read_design_text(&specification_root, &in_specification, cancellation)
         };
         let mut recorded_files = Vec::new();
+        let mut agent_copy = None;
         let (text, revision, recorded_text) = match (&request.source, proposal) {
             (_, Some((proposal_id, side))) => {
                 let (specification_id, entries) = self.proposal_entries(proposal_id)?;
@@ -1009,6 +1030,14 @@ impl Workbench {
                 let recorded = Arc::<str>::from(text.as_str());
                 (text, revision, Some(recorded))
             }
+            (DesignViewSource::AgentCopy { run_id, .. }, None) => {
+                let folder = self.agent_copy_folder(run_id, &request.specification_id)?;
+                let copy = files::open_root(&folder, None)?;
+                let (text, revision) = read_design_text(&copy, &in_specification, cancellation)?;
+                agent_copy = Some(Arc::<Path>::from(folder));
+                let recorded = Arc::<str>::from(text.as_str());
+                (text, revision, Some(recorded))
+            }
             (DesignViewSource::Live { expected_revision }, None) => {
                 let (text, revision) = read_from_disk()?;
                 if &revision != expected_revision {
@@ -1039,6 +1068,7 @@ impl Workbench {
                 revision: revision.clone(),
                 recorded_text,
                 recorded_files: recorded_files.into(),
+                agent_copy,
                 places,
                 scripts: placement.scripts,
                 blocked: Vec::new(),
@@ -1339,20 +1369,40 @@ impl Workbench {
             });
             return Ok(served(DesignBody::NoContent));
         }
-        // A file a proposal view's proposal contains comes from its recorded side (REQ-186.3).
+        // A file inside the specification folder of an agent-copy view comes from the agent's
+        // copy; a file a proposal view's proposal contains from its recorded side (REQ-186.3).
+        let in_copy = view.agent_copy.as_ref().and_then(|copy| {
+            let relative = match &view.specification_folder {
+                Some(folder) => below(&path, folder)?,
+                None => path.clone(),
+            };
+            Some((copy, relative))
+        });
         let recorded = view
             .recorded_files
             .iter()
             .find(|recorded| path.same_entry(&recorded.path, case));
-        let read = match recorded {
-            Some(RecordedFile {
-                digest: Some(digest),
-                ..
-            }) => crate::review::read_object(self.core.directory(), digest),
-            Some(RecordedFile { digest: None, .. }) => Err(WorkbenchError::NotFound(
+        let read = match (in_copy, recorded) {
+            (Some((copy, relative)), _) => files::open_root(copy, None).and_then(|copy| {
+                files::read_verified_file_with_cancellation(
+                    &copy,
+                    &relative,
+                    files::ASSET_LIMIT,
+                    cancellation,
+                )
+                .map(|verified| verified.bytes)
+            }),
+            (
+                None,
+                Some(RecordedFile {
+                    digest: Some(digest),
+                    ..
+                }),
+            ) => crate::review::read_object(self.core.directory(), digest),
+            (None, Some(RecordedFile { digest: None, .. })) => Err(WorkbenchError::NotFound(
                 "The file does not exist on this side of the proposal.".into(),
             )),
-            None => files::read_verified_file_with_cancellation(
+            (None, None) => files::read_verified_file_with_cancellation(
                 &root,
                 &path,
                 files::ASSET_LIMIT,
@@ -1410,6 +1460,27 @@ impl Workbench {
                 scripts,
             }),
         }
+    }
+
+    /// The agent's private copy of the specification folder that the checked run `run_id` left,
+    /// while its look-again check is pending (the check holds the context, so the copy stays as
+    /// the run left it). Errors: `Unavailable` when no check of the run is pending,
+    /// `InvalidInput` when the run belongs to another specification.
+    fn agent_copy_folder(
+        &self,
+        run_id: &str,
+        specification_id: &str,
+    ) -> Result<PathBuf, WorkbenchError> {
+        let check = self
+            .look_again_check(run_id)?
+            .ok_or_else(|| WorkbenchError::Unavailable(NOT_LOOKING.into()))?;
+        if check.specification_id != specification_id {
+            return Err(WorkbenchError::InvalidInput(
+                "The run belongs to another specification.".into(),
+            ));
+        }
+        let run = self.agent_run(run_id)?;
+        crate::agent::workspace::working_directory(self.core.directory(), &run.context_id)
     }
 
     /// Whether the project of `specification_id` is marked trusted (D24), read now.
