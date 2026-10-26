@@ -1996,6 +1996,34 @@ pub(crate) fn post_attached_message(
     )
 }
 
+/// Posts a message of Peer Spec itself ([`Actor::PeerSpec`], SPEC-024 REQ-185.6) inside the
+/// caller's transaction: what the look-again pass saw, or why it could not look. It is recorded
+/// for this device's person (the look-again pass runs where the agent made the edit), is never
+/// editable and does not reopen a resolved discussion. The caller attaches its pictures.
+pub(crate) fn post_peer_spec_message(
+    connection: &Connection,
+    conversation_id: &str,
+    message_id: &str,
+    body: &str,
+) -> Result<(), WorkbenchError> {
+    valid_id(message_id)?;
+    let conversation = required_conversation(connection, conversation_id)?;
+    valid_text(&conversation.title, body, true)?;
+    record_posted_message(
+        connection,
+        &conversation,
+        &NewMessage {
+            id: message_id,
+            body,
+            author: &Actor::PeerSpec,
+            person: &PersonId::own(),
+            recorded_at: RecordedAt::Now,
+            sync: MessageSync::Committed,
+            replies_to: None,
+        },
+    )
+}
+
 /// Posts the own person's message; `attached` says it also carries attachments, which lets its
 /// text be blank.
 fn post_human_message(

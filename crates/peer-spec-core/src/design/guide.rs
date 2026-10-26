@@ -1,7 +1,7 @@
 //! The built-in design guide (SPEC-024 REQ-187.2): how an agent writes and changes designs that
 //! Peer Spec shows. It is application context (`peerspec_design_guide`), sent with the turns that
-//! act on a design request (and later look-again turns, Design a screen and Add), and is not a
-//! prompt template a person edits. Each action adds its own instruction.
+//! act on a design request, look-again turns ([`look_again_guide`]), Design a screen and Add,
+//! and is not a prompt template a person edits. Each action adds its own instruction.
 use super::requests::{DesignAction, POLISH_WORDING};
 
 /// What every design turn is told: the shape of a design file and the limits of the frame that
@@ -50,6 +50,16 @@ pub(crate) fn design_guide(action: DesignAction) -> String {
         }
     };
     format!("{}\n\n{instruction}", guide_for(action))
+}
+
+/// What a look-again turn is told after the request's own instruction (SPEC-024 REQ-185.1): the
+/// pictures show its copy after its change, and it fixes what is wrong once.
+const LOOK_AGAIN: &str = "This turn: Peer Spec rendered your copy of the changed screens at the request's size after your last change; the pictures of the message are what it shows. Compare them with the request and fix what is wrong (layout, overflow, contrast, missing states). Change nothing when it already looks right. Peer Spec does not look again after this turn.";
+
+/// The guide of a look-again turn: [`design_guide`] of the request's `action` with
+/// [`LOOK_AGAIN`].
+pub(crate) fn look_again_guide(action: DesignAction) -> String {
+    format!("{}\n\n{LOOK_AGAIN}", design_guide(action))
 }
 
 /// [`GUIDE`], whose opening paragraph describes the places of a request on an existing design;

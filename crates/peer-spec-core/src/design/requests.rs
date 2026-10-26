@@ -561,12 +561,64 @@ pub enum CaptureResult {
     Failed(String),
 }
 
-/// A captured picture checked for attaching, before the submission's transaction.
-struct PreparedPicture {
+/// A captured picture checked for attaching, before the transaction that attaches it (a design
+/// request's or a look-again message's, `super::look_again`).
+pub(super) struct PreparedPicture {
     /// The screen as its place names it.
     screen_path: String,
     variant: Option<u8>,
     content: PreparedContent,
+}
+
+impl PreparedPicture {
+    /// Checks the capture `result` of `screen_path` (and `variant`), the `number`th picture of
+    /// its message: an image through [`inspect_picture`], a failure with a reason of at most
+    /// [`MAXIMUM_NO_PICTURE_REASON_CHARS`] characters. Errors: `Limit` for an oversized image or
+    /// reason; `InvalidInput` for a picture that is not a PNG or JPEG or a blank reason.
+    pub(super) fn check(
+        number: usize,
+        screen_path: String,
+        variant: Option<u8>,
+        result: CaptureResult,
+    ) -> Result<Self, WorkbenchError> {
+        let content = match result {
+            CaptureResult::Captured(bytes) => PreparedContent::Captured {
+                candidate: inspect_picture(number, &screen_path, &bytes)?,
+                bytes,
+            },
+            CaptureResult::Failed(reason) => {
+                let reason = reason.trim();
+                if reason.is_empty() {
+                    return Err(WorkbenchError::InvalidInput(
+                        "A failed picture says why.".into(),
+                    ));
+                }
+                if reason.chars().count() > MAXIMUM_NO_PICTURE_REASON_CHARS {
+                    return Err(WorkbenchError::Limit(format!(
+                        "Why a picture failed is at most {MAXIMUM_NO_PICTURE_REASON_CHARS} characters."
+                    )));
+                }
+                PreparedContent::Failed(reason.to_owned())
+            }
+        };
+        Ok(Self {
+            screen_path,
+            variant,
+            content,
+        })
+    }
+
+    /// Installs the image's bytes in the content-addressed object store, before the transaction
+    /// that records it; a failed capture has none.
+    pub(super) fn install(
+        &self,
+        objects: &crate::storage::ObjectStore,
+    ) -> Result<(), WorkbenchError> {
+        if let PreparedContent::Captured { candidate, bytes } = &self.content {
+            objects.install(&candidate.digest, bytes)?;
+        }
+        Ok(())
+    }
 }
 
 enum PreparedContent {
@@ -630,31 +682,12 @@ fn prepare_pictures(
                 "{screen_path} has more than one picture."
             )));
         }
-        let content = match picture.result {
-            CaptureResult::Captured(bytes) => PreparedContent::Captured {
-                candidate: inspect_picture(index + 1, &screen_path, &bytes)?,
-                bytes,
-            },
-            CaptureResult::Failed(reason) => {
-                let reason = reason.trim();
-                if reason.is_empty() {
-                    return Err(WorkbenchError::InvalidInput(
-                        "A failed picture says why.".into(),
-                    ));
-                }
-                if reason.chars().count() > MAXIMUM_NO_PICTURE_REASON_CHARS {
-                    return Err(WorkbenchError::Limit(format!(
-                        "Why a picture failed is at most {MAXIMUM_NO_PICTURE_REASON_CHARS} characters."
-                    )));
-                }
-                PreparedContent::Failed(reason.to_owned())
-            }
-        };
-        prepared.push(PreparedPicture {
+        prepared.push(PreparedPicture::check(
+            index + 1,
             screen_path,
-            variant: picture.variant,
-            content,
-        });
+            picture.variant,
+            picture.result,
+        )?);
     }
     Ok(prepared)
 }
@@ -688,22 +721,27 @@ pub(crate) fn inspect_picture(
 }
 
 /// Attaches the `pictures` of the posted message `message_id` after its own attachments and
-/// records each picture's screen, role and order in `design_pictures`, failed captures with their
-/// reason (D53), inside the submission's transaction. Pictures are taken in a shared discussion a
-/// guest joined too: the replica's outbox uploads them to the host with the message
-/// (`collaboration::design_notes`), while the dialog's own files stay refused there
-/// ([`crate::attachments::unavailable`]). Errors: `Limit` when the message's attachments would
-/// exceed [`crate::attachments::MAX_ATTACHMENTS`] or [`crate::attachments::MAX_TOTAL_BYTES`]. The
-/// objects are installed.
-fn attach_pictures(
+/// records each picture's screen, `role` and order in `design_pictures`, failed captures with
+/// their reason (D53), inside the transaction that posted it. Pictures are taken in a shared
+/// discussion a guest joined too: the replica's outbox uploads a request's pictures to the host
+/// with the message (`collaboration::design_notes`), while the dialog's own files stay refused
+/// there ([`crate::attachments::unavailable`]). Errors: `Limit` when the message's attachments
+/// would exceed [`crate::attachments::MAX_ATTACHMENTS`] or
+/// [`crate::attachments::MAX_TOTAL_BYTES`]. The objects are installed.
+pub(super) fn attach_pictures(
     transaction: &Connection,
-    posted: &Submission,
+    message_id: &str,
+    role: super::request_context::PictureRole,
     pictures: &[PreparedPicture],
 ) -> Result<(), WorkbenchError> {
     if pictures.is_empty() {
         return Ok(());
     }
-    let holder = crate::attachments::Holder::Message(&posted.message_id);
+    let role = match role {
+        super::request_context::PictureRole::Request => "Request",
+        super::request_context::PictureRole::LookAgain => "LookAgain",
+    };
+    let holder = crate::attachments::Holder::Message(message_id);
     let mut next_ordinal = crate::attachments::list(transaction, holder)?.len() as i64;
     let mut attachments = Vec::new();
     for (ordinal, picture) in (1_i64..).zip(pictures) {
@@ -718,10 +756,11 @@ fn attach_pictures(
         transaction.execute(
             "INSERT INTO design_pictures(message_id,ordinal,role,screen_path,variant,
                  attachment_ordinal,no_picture_reason)
-             VALUES(?1,?2,'Request',?3,?4,?5,?6)",
+             VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![
-                posted.message_id,
+                message_id,
                 ordinal,
+                role,
                 picture.screen_path,
                 picture.variant,
                 attachment_ordinal,
@@ -1536,9 +1575,7 @@ impl Workbench {
         let (blocked, loaded_paths) = merged_accounting(&accounting);
         let pictures = prepare_pictures(pictures, &places, request.action)?;
         for picture in &pictures {
-            if let PreparedContent::Captured { candidate, bytes } = &picture.content {
-                self.core.objects().install(&candidate.digest, bytes)?;
-            }
+            picture.install(self.core.objects())?;
         }
         let owner = DiscussionOwner::specification(&specification_id);
         let mut built = DesignRequestDraft {
@@ -2057,7 +2094,12 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
         for place in &self.places {
             place.insert(transaction, Owner::Message(&posted.message_id))?;
         }
-        attach_pictures(transaction, posted, &self.pictures)?;
+        attach_pictures(
+            transaction,
+            &posted.message_id,
+            super::request_context::PictureRole::Request,
+            &self.pictures,
+        )?;
         delete_draft(transaction, &self.row.id)
     }
 }

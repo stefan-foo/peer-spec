@@ -442,14 +442,15 @@ function messageMarkup(
   const agent = message.author !== "LocalHuman";
   const own = message.person.is_self;
   const author = authorLabel(message.author, message.person);
+  // Only an agent's message names a model; a person's and Peer Spec's own messages do not.
   const model =
-    message.author === "LocalHuman"
-      ? null
-      : modelMeta(
+    typeof message.author === "object"
+      ? modelMeta(
           modelNames?.get(authorModelKey(message.author.Provider.provider, message.author.Provider.model)) ??
             message.author.Provider.model,
           own ? effort : undefined,
-        );
+        )
+      : null;
   const authorTitle = model === null ? author : `${author} · ${model}`;
   const instant = messageInstant(message.recorded_at);
   const sync = syncText(message.sync);
