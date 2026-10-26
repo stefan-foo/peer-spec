@@ -1,6 +1,6 @@
 import { type ReactElement, useEffect, useRef, useState } from "react";
 
-import type { PluginViewer } from "../../generated/bindings";
+import type { DocumentSelection, PluginViewer } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { pluginRequest, pluginViewerUrl } from "../../ipc/plugins";
 import { useResolvedTheme } from "../../theme/useResolvedTheme";
@@ -9,6 +9,7 @@ import {
   isViewerRequest,
   maxRequestsInFlight,
   readViewerRequest,
+  readViewerSelection,
   type ViewerDocument,
   type ViewerResponseMessage,
   viewerErrorResponse,
@@ -23,6 +24,10 @@ export interface PluginViewerFrameProps {
   viewer: PluginViewer;
   title: string;
   document: ViewerDocument;
+  /** Inserts a checked source passage into the open composer, when one is available. */
+  onReference?: ((selection: DocumentSelection) => Promise<void>) | undefined;
+  /** Opens an unsent agent draft anchored to a checked source passage. */
+  onRefine?: ((selection: DocumentSelection) => Promise<void>) | undefined;
 }
 
 /**
@@ -35,16 +40,23 @@ export interface PluginViewerFrameProps {
  * Only the frame's own window is heard. The frame stays mounted while the document changes, so the
  * viewer keeps its state; the caller keys it by extension and entry.
  */
-export function PluginViewerFrame({ specificationId, viewer, title, document }: PluginViewerFrameProps): ReactElement {
+export function PluginViewerFrame({
+  specificationId,
+  viewer,
+  title,
+  document,
+  onReference,
+  onRefine,
+}: PluginViewerFrameProps): ReactElement {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const appearance = useResolvedTheme();
   // Counts the ready signals, so a frame that reloads is answered again.
   const [readySignals, setReadySignals] = useState(0);
   // What a request is about: the document shown when it arrives.
-  const requestTarget = useRef({ specificationId, viewer, path: document.path, revision: document.revision });
+  const requestTarget = useRef({ specificationId, viewer, document, onReference, onRefine });
   useEffect(() => {
-    requestTarget.current = { specificationId, viewer, path: document.path, revision: document.revision };
-  }, [specificationId, viewer, document.path, document.revision]);
+    requestTarget.current = { specificationId, viewer, document, onReference, onRefine };
+  }, [specificationId, viewer, document, onReference, onRefine]);
 
   useEffect(() => {
     let inFlight = 0;
@@ -60,13 +72,53 @@ export function PluginViewerFrame({ specificationId, viewer, title, document }: 
         setReadySignals((count) => count + 1);
         return;
       }
+      const target = requestTarget.current;
+      const selection = readViewerSelection(event.data, target.document);
+      if (selection !== null) {
+        if ("type" in selection) {
+          answer(selection);
+          return;
+        }
+        const action = selection.action === "reference" ? target.onReference : target.onRefine;
+        if (action === undefined) {
+          answer(
+            viewerErrorResponse(
+              selection.id,
+              selection.action === "reference"
+                ? "Open a discussion or draft before referencing this element in chat."
+                : "This document cannot start an agent draft right now.",
+            ),
+          );
+          return;
+        }
+        if (inFlight >= maxRequestsInFlight) {
+          answer(
+            viewerErrorResponse(selection.id, "Too many requests at once. Wait for an answer and try again."),
+          );
+          return;
+        }
+        inFlight += 1;
+        Promise.resolve()
+          .then(() => action(selection.selection))
+          .then(
+            () => {
+              answer(viewerResultResponse(selection.id, null));
+            },
+            (error: unknown) => {
+              answer(viewerErrorResponse(selection.id, describeFailure(error)));
+            },
+          )
+          .finally(() => {
+            inFlight -= 1;
+          });
+        return;
+      }
       const read = readViewerRequest(event.data);
       if (read === null) return;
       if (!isViewerRequest(read)) {
         answer(read);
         return;
       }
-      const target = requestTarget.current;
       if (!target.viewer.requests) {
         answer(viewerErrorResponse(read.id, "This viewer cannot make requests."));
         return;
@@ -79,8 +131,8 @@ export function PluginViewerFrame({ specificationId, viewer, title, document }: 
       pluginRequest(
         target.specificationId,
         target.viewer.plugin_id,
-        target.path,
-        target.revision,
+        target.document.path,
+        target.document.revision,
         read.method,
         read.params,
       )
@@ -108,10 +160,13 @@ export function PluginViewerFrame({ specificationId, viewer, title, document }: 
     if (readySignals === 0) return;
     // The frame has an opaque origin, so "*" is the only target origin that reaches it.
     frameRef.current?.contentWindow?.postMessage(
-      viewerLoadMessage({ path, source, revision }, appearance),
+      viewerLoadMessage({ path, source, revision }, appearance, {
+        reference: onReference !== undefined,
+        refine: onRefine !== undefined,
+      }),
       "*",
     );
-  }, [readySignals, path, source, revision, appearance]);
+  }, [readySignals, path, source, revision, appearance, onReference, onRefine]);
 
   return (
     <iframe

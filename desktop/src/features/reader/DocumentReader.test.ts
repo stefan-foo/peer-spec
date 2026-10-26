@@ -25,6 +25,9 @@ const mocks = vi.hoisted(() => ({
   anchor: vi.fn(),
   begin: vi.fn(),
   openDraft: vi.fn(),
+  insertInOpenComposer: vi.fn(),
+  passageReference: vi.fn(),
+  openId: null as string | null,
   openDiscussion: vi.fn(),
   mode: vi.fn(),
   session: vi.fn(),
@@ -43,6 +46,7 @@ vi.mock("../../ipc/composer", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../ipc/composer")>()),
   startInlineDiscussionDraft: mocks.start,
   readDraftAnchor: mocks.anchor,
+  passageReference: mocks.passageReference,
   saveComposerPreferences: vi.fn(),
 }));
 vi.mock("../../ipc/discussions", () => ({
@@ -103,12 +107,13 @@ vi.mock("./useDocumentDiscussions", () => ({
     unposted: [],
     reattach: mocks.reattach,
     reveal: null,
-    openId: null,
+    openId: mocks.openId,
     canComment: mocks.canComment,
     actions: {
       beginInlineDraft: mocks.begin,
       openDraft: mocks.openDraft,
       openDiscussion: mocks.openDiscussion,
+      insertInOpenComposer: mocks.insertInOpenComposer,
     },
   }),
 }));
@@ -831,6 +836,124 @@ describe("reader extension viewer", () => {
 
   afterEach(() => {
     mocks.readerMode = "read";
+    mocks.openId = null;
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.canComment = true;
+    mocks.reattach = null;
+    mocks.openId = null;
+    mocks.start.mockResolvedValue(repairDraft);
+    mocks.anchor.mockResolvedValue(null);
+    mocks.insertInOpenComposer.mockResolvedValue(undefined);
+  });
+
+  const sendSelection = async (container: HTMLElement, action: "reference" | "refine", revision = "v1") => {
+    const frame = query(container, "iframe.plugin-viewer-frame") as HTMLIFrameElement;
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: frame.contentWindow,
+          data: {
+            type: "peer-spec/selection",
+            id: "select-1",
+            action,
+            path: "card.hello.json",
+            revision,
+            selection: { start_utf16: 0, end_utf16: 5 },
+          },
+        }),
+      );
+      await Promise.resolve();
+    });
+    await settle();
+  };
+
+  it("opens an unsent agent draft anchored to the selected source without renderer span resolution", async () => {
+    mocks.read.mockResolvedValue(viewerSnapshot);
+    const view = mount(element());
+    await settle();
+    await sendSelection(view.container, "refine");
+    expect(mocks.start).toHaveBeenCalledWith("s1", expect.any(String), "card.hello.json", "v1", {
+      start_utf16: 0,
+      end_utf16: 5,
+      kind: "Text",
+    });
+    expect(mocks.begin).toHaveBeenCalledWith(
+      {
+        ...repairDraft,
+        composer_preferences: { ...repairDraft.composer_preferences, to: { kind: "own_agent" } },
+      },
+      null,
+    );
+    expect(mocks.openDraft).toHaveBeenCalledWith(repairDraft.id);
+    expect(mocks.resolve).not.toHaveBeenCalled();
+    expect(mocks.session).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("inserts a core-created passage reference into the open composer", async () => {
+    mocks.openId = "discussion-1";
+    mocks.read.mockResolvedValue(viewerSnapshot);
+    mocks.passageReference.mockResolvedValue({
+      kind: "passage",
+      source: "[selected source](peerspec:passage)",
+      label: "#selected source",
+      name: "selected source",
+      title: "selected YAML source",
+      path: "card.hello.json",
+    });
+    const view = mount(element());
+    await settle();
+    await sendSelection(view.container, "reference");
+    expect(mocks.passageReference).toHaveBeenCalledWith("s1", "card.hello.json", "v1", {
+      start_utf16: 0,
+      end_utf16: 5,
+      kind: "Text",
+    });
+    expect(mocks.insertInOpenComposer).toHaveBeenCalledOnce();
+    expect(mocks.start).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("refuses stale selections and actions in a read-only reader", async () => {
+    mocks.read.mockResolvedValue(viewerSnapshot);
+    const view = mount(element());
+    await settle();
+    await sendSelection(view.container, "refine", "v0");
+    expect(mocks.start).not.toHaveBeenCalled();
+    view.unmount();
+    mocks.canComment = false;
+    const readonly = mount(element());
+    await settle();
+    await sendSelection(readonly.container, "refine");
+    expect(mocks.start).not.toHaveBeenCalled();
+    readonly.unmount();
+  });
+
+  it("does not open an agent draft if commenting becomes unavailable while its anchor is loading", async () => {
+    let finishAnchor: ((anchor: null) => void) | undefined;
+    mocks.anchor.mockReturnValueOnce(
+      new Promise<null>((resolve) => {
+        finishAnchor = resolve;
+      }),
+    );
+    mocks.read.mockResolvedValue(viewerSnapshot);
+    const view = mount(element());
+    await settle();
+    await sendSelection(view.container, "refine");
+    expect(mocks.start).toHaveBeenCalledOnce();
+    expect(mocks.begin).not.toHaveBeenCalled();
+    mocks.canComment = false;
+    view.rerender(element());
+    await act(async () => {
+      finishAnchor?.(null);
+      await Promise.resolve();
+    });
+    expect(mocks.begin).not.toHaveBeenCalled();
+    expect(mocks.openDraft).not.toHaveBeenCalled();
+    view.unmount();
   });
 
   it("draws the inventory entry's viewer in Read and shows the source in Source", async () => {

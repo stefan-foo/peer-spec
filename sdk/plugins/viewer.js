@@ -7,11 +7,13 @@
  *   1. posts {type: "peer-spec/ready"} to the parent once, at startup;
  *   2. accepts {type: "peer-spec/load", version: 1, document, appearance} only
  *      from the parent window, and calls the onLoad callbacks with
- *      {document: {path, source, revision}, appearance};
+ *      {document: {path, source, revision}, appearance, capabilities};
  *   3. sets document.documentElement.dataset.appearance to "light" or "dark";
  *   4. sends PeerSpecViewer.request(method, params) as {type: "peer-spec/request",
  *      id, method, params} and settles its promise with the parent's
  *      {type: "peer-spec/response", id, result} or {..., error: {message}}.
+ *   5. sends reference/refine source selections to the containing reader, which
+ *      creates a passage reference or opens an unsent agent draft.
  * Every other message is ignored. The host sends a load message again for each
  * new revision or appearance, so callbacks must be able to redraw.
  */
@@ -60,12 +62,39 @@
       return;
     }
     if (!isLoad(event.data)) return;
-    latest = { document: event.data.document, appearance: event.data.appearance };
+    latest = {
+      document: event.data.document,
+      appearance: event.data.appearance,
+      capabilities: event.data.capabilities || { reference: false, refine: false },
+    };
     document.documentElement.dataset.appearance = latest.appearance;
     callbacks.forEach(function (callback) {
       callback(latest);
     });
   });
+
+  /** Requests a source action in the containing reader without posting a message or starting an agent. */
+  function selectionAction(action, selection) {
+    return new Promise(function (resolve, reject) {
+      if (latest === null || latest.capabilities[action] !== true) {
+        reject(new Error(action === "reference"
+          ? "Open a discussion or draft before referencing this element in chat."
+          : "This document cannot start an agent draft right now."));
+        return;
+      }
+      var id = String(nextRequestId++);
+      pending[id] = { resolve: resolve, reject: reject };
+      try {
+        window.parent.postMessage({
+          type: "peer-spec/selection", id: id, action: action,
+          path: latest.document.path, revision: latest.document.revision, selection: selection,
+        }, "*");
+      } catch (error) {
+        delete pending[id];
+        reject(error);
+      }
+    });
+  }
 
   window.PeerSpecViewer = {
     /**
@@ -76,6 +105,16 @@
       if (typeof callback !== "function") throw new TypeError("onLoad needs a function");
       callbacks.push(callback);
       if (latest !== null) callback(latest);
+    },
+
+    /** Inserts a source passage ({start_utf16, end_utf16}) into the open chat composer. */
+    reference: function (selection) {
+      return selectionAction("reference", selection);
+    },
+
+    /** Opens an unsent agent draft anchored to the source passage ({start_utf16, end_utf16}). */
+    refine: function (selection) {
+      return selectionAction("refine", selection);
     },
 
     /**
