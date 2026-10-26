@@ -10,6 +10,10 @@
 //! The same origin also serves message attachments at `<asset origin>/attachment/<sha-256>`
 //! ([`AttachmentRequest`]), built by `attachmentURL` in `renderer/hosts/tauri.js` for the content
 //! frame and by the interface for its own images.
+//!
+//! Canvas pictures (SPEC-024 design §20) are served at `<asset origin>/canvas-picture/<name>`
+//! ([`CanvasPictureRequest`]), the name being the core's 64-digit picture name; only the host
+//! builds these URLs (`canvas_picture_url`).
 
 use tauri::Url;
 
@@ -30,6 +34,8 @@ pub(crate) enum AssetRoute {
     Image(AssetRequest),
     /// A file attached to a message or draft, by digest.
     Attachment(AttachmentRequest),
+    /// A kept picture of a canvas screen, by name.
+    CanvasPicture(CanvasPictureRequest),
 }
 
 impl AssetRoute {
@@ -37,6 +43,7 @@ impl AssetRoute {
     pub(crate) fn parse(url: &Url, origin: &str) -> Option<Self> {
         AttachmentRequest::parse(url, origin)
             .map(Self::Attachment)
+            .or_else(|| CanvasPictureRequest::parse(url, origin).map(Self::CanvasPicture))
             .or_else(|| AssetRequest::parse(url, origin).map(Self::Image))
     }
 }
@@ -62,6 +69,31 @@ const ATTACHMENT_ROUTE: &str = "attachment";
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct AttachmentRequest {
     pub(crate) digest: String,
+}
+
+/// The first path segment of a canvas picture URL; like an attachment URL it never has a query,
+/// so a specification called "canvas-picture" keeps its images.
+pub(crate) const CANVAS_PICTURE_ROUTE: &str = "canvas-picture";
+
+/// One canvas picture request from the main window: `<asset origin>/canvas-picture/<name>`, the
+/// name 64 lowercase hexadecimal digits, with no query.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CanvasPictureRequest {
+    pub(crate) name: String,
+}
+
+impl CanvasPictureRequest {
+    /// Parses `url` for the asset origin `origin`; `None` for any URL that is not exactly this shape.
+    pub(crate) fn parse(url: &Url, origin: &str) -> Option<Self> {
+        if !is_plain_url_of(url, origin) || url.query().is_some() {
+            return None;
+        }
+        let mut segments = url.path_segments()?;
+        let (route, name, end) = (segments.next()?, segments.next()?, segments.next());
+        (route == CANVAS_PICTURE_ROUTE && end.is_none() && is_revision(name)).then(|| Self {
+            name: name.to_owned(),
+        })
+    }
 }
 
 impl AttachmentRequest {
@@ -184,6 +216,36 @@ mod tests {
         // A specification may be called "attachment": its image URL keeps its own grammar.
         let image = format!("{ORIGIN}/attachment/a.png?revision={REVISION}");
         assert_eq!(parse_attachment(&image), None);
+        assert!(parse(&image).is_some());
+    }
+
+    #[test]
+    fn a_canvas_picture_url_names_the_picture_and_nothing_else() {
+        let parse_picture =
+            |text: &str| CanvasPictureRequest::parse(&Url::parse(text).expect("test URL"), ORIGIN);
+        assert_eq!(
+            parse_picture(&format!("{ORIGIN}/canvas-picture/{REVISION}")),
+            Some(CanvasPictureRequest {
+                name: REVISION.into()
+            })
+        );
+        for refused in [
+            format!("{ORIGIN}/canvas-picture/{REVISION}?revision={REVISION}"),
+            format!("{ORIGIN}/canvas-picture/{REVISION}/more"),
+            format!("{ORIGIN}/canvas-picture/{}", REVISION.to_uppercase()),
+            format!("{ORIGIN}/canvas-picture/..%2F{REVISION}"),
+            format!("http://peerspec-renderer.localhost/canvas-picture/{REVISION}"),
+        ] {
+            assert_eq!(parse_picture(&refused), None, "{refused}");
+        }
+        let url = Url::parse(&format!("{ORIGIN}/canvas-picture/{REVISION}")).expect("test URL");
+        assert!(matches!(
+            AssetRoute::parse(&url, ORIGIN),
+            Some(AssetRoute::CanvasPicture(_))
+        ));
+        // A specification may be called "canvas-picture": its image URL keeps its own grammar.
+        let image = format!("{ORIGIN}/canvas-picture/a.png?revision={REVISION}");
+        assert_eq!(parse_picture(&image), None);
         assert!(parse(&image).is_some());
     }
 

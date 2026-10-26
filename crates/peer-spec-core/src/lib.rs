@@ -72,6 +72,7 @@ pub use design::canvas::{
 pub use design::custom_properties::{CustomProperty, CustomPropertyKind, TokenSource};
 pub use design::edit::{DesignEdit, DesignEditElement, StyleProperty};
 pub use design::look_again::{LOOK_AGAIN_TIMEOUT, LookAgainCheck, LookAgainScreen};
+pub use design::pictures::{CanvasPicture, PICTURE_CACHE_LIMIT, ScreenPictureKey};
 pub use design::request_context::PictureRole;
 pub use design::review::{DesignReviewScreen, DesignReviewViews};
 pub use design::source_map::ChangedElements;

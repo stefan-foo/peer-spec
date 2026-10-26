@@ -9,6 +9,12 @@ import { type DocumentKey, type ReaderMode, ReadingPositions, steppedZoom, zoomL
 /** Takes a find request ("open" for Ctrl+F) before the reader; returns whether it handled it. */
 export type FindOverride = (request: "open" | FindStepRequest["direction"]) => boolean;
 
+/**
+ * Takes Zoom in, Zoom out and Actual size for a view with its own magnification (a canvas, whose
+ * zoom is its stage's scale) instead of the reader's zoom.
+ */
+export type ZoomOverride = (request: "in" | "out" | "actual") => void;
+
 export interface FindStepRequest {
   serial: number;
   direction: "next" | "previous";
@@ -36,6 +42,13 @@ export interface ReaderControls {
   zoomIn: () => void;
   zoomOut: () => void;
   zoomActual: () => void;
+  /**
+   * Lets the shown view take the zoom commands (SPEC-024 REQ-232.2: a canvas zooms its stage);
+   * `null` gives them back to the reader. The view that set it removes it when it closes.
+   */
+  setZoomOverride: (handler: ZoomOverride | null) => void;
+  /** Whether a view took the zoom commands, so the reader's zoom value does not apply. */
+  zoomOverridden: boolean;
   /**
    * The find bar: `focusRequest` increases each time find is requested again, and `step` is the
    * latest Find next or Find previous (its `serial` increases with each).
@@ -96,9 +109,10 @@ function presentationOf(kind: DocumentKind | null): { fixed: ReaderMode | null; 
     case "Markdown":
     case "Design":
       return { fixed: null, canZoom: true };
-    // A canvas shows its source until the canvas surface reads it (SPEC-024 T6.2).
-    case "SourceText":
+    // A canvas is drawn by the canvas surface (Read) or shown as its source (SPEC-024 REQ-232).
     case "Canvas":
+      return { fixed: null, canZoom: true };
+    case "SourceText":
       return { fixed: "source", canZoom: true };
     case "Image":
       return { fixed: "read", canZoom: true };
@@ -174,15 +188,24 @@ export function ReaderControlsProvider({
     setShownScope(pointerScope);
     setPointer(null);
   }
-  const canZoom = presentation.canZoom;
+  const zoomOverride = useRef<ZoomOverride | null>(null);
+  const [zoomOverridden, setZoomOverridden] = useState(false);
+  const setZoomOverride = useCallback((handler: ZoomOverride | null) => {
+    zoomOverride.current = handler;
+    setZoomOverridden(handler !== null);
+  }, []);
+  const canZoom = presentation.canZoom || zoomOverridden;
   const zoomIn = useCallback(() => {
-    if (canZoom) setZoom((current) => steppedZoom(current, 1));
+    if (zoomOverride.current !== null) zoomOverride.current("in");
+    else if (canZoom) setZoom((current) => steppedZoom(current, 1));
   }, [canZoom]);
   const zoomOut = useCallback(() => {
-    if (canZoom) setZoom((current) => steppedZoom(current, -1));
+    if (zoomOverride.current !== null) zoomOverride.current("out");
+    else if (canZoom) setZoom((current) => steppedZoom(current, -1));
   }, [canZoom]);
   const zoomActual = useCallback(() => {
-    if (canZoom) setZoom(zoomLimits.actual);
+    if (zoomOverride.current !== null) zoomOverride.current("actual");
+    else if (canZoom) setZoom(zoomLimits.actual);
   }, [canZoom]);
   // A document with text, rendered or as source, can be searched; an image or a file that cannot be
   // previewed has none.
@@ -255,6 +278,8 @@ export function ReaderControlsProvider({
       zoomIn,
       zoomOut,
       zoomActual,
+      setZoomOverride,
+      zoomOverridden,
       find,
       openFind,
       addFindOverride,
@@ -278,6 +303,8 @@ export function ReaderControlsProvider({
       zoomIn,
       zoomOut,
       zoomActual,
+      setZoomOverride,
+      zoomOverridden,
       find,
       openFind,
       addFindOverride,

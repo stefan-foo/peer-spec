@@ -72,7 +72,9 @@ export type DesignTool = "none" | "select" | "play" | "inert";
  * answers with a `Pick` like a click;
  * `measure` asks for `Ready` and `Boxes` now;
  * `scrollTo` scrolls the document to a position in CSS pixels, after which the frame reports `Scroll`
- * (rendered review).
+ * (rendered review);
+ * `setSteps` names the steps of a canvas that start from the frame's screen with their start
+ * elements' selectors (at most `limits.maximumSteps`), which the frame answers with `StepBoxes`.
  */
 export type DesignFrameCommand =
   | { name: "setTool"; payload: { tool: DesignTool } }
@@ -83,7 +85,8 @@ export type DesignFrameCommand =
   | { name: "preview"; payload: { previews: StylePreview[] } }
   | { name: "applyTweaks"; payload: { tweaks: { name: string; value: string }[] } }
   | { name: "revertPreviews"; payload: Record<string, never> }
-  | { name: "scrollTo"; payload: { x: number; y: number } };
+  | { name: "scrollTo"; payload: { x: number; y: number } }
+  | { name: "setSteps"; payload: { steps: { step: string; selector: string }[] } };
 
 /**
  * One previewed value (`preview`): the CSS `property` of the properties panel (`font-family`,

@@ -1,0 +1,362 @@
+/*
+ * The canvas view (SPEC-024 T6.2, REQ-232): the canvas bar (the design bar's shape), the stage
+ * with the moved and scaled world of sections and screens, and the overlay that draws labels and
+ * steps at constant size. Tokens only, except the JSON Canvas preset colours of sections.
+ */
+
+.canvas-surface {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-content);
+}
+
+.canvas-bar .design-bar-text-button:disabled {
+  color: var(--color-text-disabled);
+  background: transparent;
+}
+
+.canvas-zoom-level {
+  min-width: 64px;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The room the canvas is drawn in: a dot grid that moves and scales with the canvas. */
+.canvas-stage {
+  --canvas-grid: calc(24px * var(--canvas-scale, 1));
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  cursor: default;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+  background-color: var(--color-window);
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    color-mix(in srgb, var(--color-text-tertiary) 45%, transparent) 1px,
+    transparent 0
+  );
+  background-position: var(--canvas-x, 0) var(--canvas-y, 0);
+  background-size: max(var(--canvas-grid), 8px) max(var(--canvas-grid), 8px);
+}
+
+.canvas-stage:focus-visible {
+  box-shadow: inset 0 0 0 var(--size-focus-ring) var(--color-focus-ring);
+}
+
+.canvas-stage[data-space] {
+  cursor: grab;
+}
+
+.canvas-stage[data-dragging] {
+  cursor: grabbing;
+}
+
+.canvas-stage > .ps-loading-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+}
+
+.canvas-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* The canvas in its own coordinates; the stage transform moves and scales it. */
+.canvas-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+/* A section: a tinted box with a hairline edge whatever the zoom. */
+.canvas-section {
+  --canvas-section-color: var(--color-text-tertiary);
+  position: absolute;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--canvas-section-color) 7%, transparent);
+  border: calc(1px / var(--canvas-scale, 1)) solid color-mix(in srgb, var(--canvas-section-color) 45%, transparent);
+  border-radius: calc(var(--radius-large) / var(--canvas-scale, 1));
+}
+
+.canvas-section[data-color="1"],
+.canvas-section-title[data-color="1"] {
+  --canvas-section-color: #e5484d;
+}
+
+.canvas-section[data-color="2"],
+.canvas-section-title[data-color="2"] {
+  --canvas-section-color: #f76b15;
+}
+
+.canvas-section[data-color="3"],
+.canvas-section-title[data-color="3"] {
+  --canvas-section-color: #e2a336;
+}
+
+.canvas-section[data-color="4"],
+.canvas-section-title[data-color="4"] {
+  --canvas-section-color: #30a46c;
+}
+
+.canvas-section[data-color="5"],
+.canvas-section-title[data-color="5"] {
+  --canvas-section-color: #05a2c2;
+}
+
+.canvas-section[data-color="6"],
+.canvas-section-title[data-color="6"] {
+  --canvas-section-color: #8e4ec6;
+}
+
+/* A screen: its picture, its live frame over it, or its box until it is rendered. */
+.canvas-screen {
+  position: absolute;
+  overflow: hidden;
+  color-scheme: light;
+  background: color-mix(in srgb, var(--color-text-tertiary) 12%, var(--color-content));
+  outline: calc(1px / var(--canvas-scale, 1)) solid var(--color-separator);
+  /* View only: the canvas takes the pointer, so dragging over a screen moves the canvas. */
+  pointer-events: none;
+}
+
+.canvas-screen-picture,
+.canvas-screen-frame {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.canvas-screen-frame {
+  /* A design is drawn as in a browser: light, whatever the app's appearance. */
+  color-scheme: light;
+  background: Canvas;
+}
+
+.canvas-screen-failure {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 12px;
+  font-size: 13px;
+  color: var(--color-error);
+}
+
+/* A screen that cannot be shown, or a node type the canvas does not draw. */
+.canvas-stand-in {
+  position: absolute;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--color-warning) 6%, transparent);
+  border: calc(1px / var(--canvas-scale, 1)) dashed color-mix(in srgb, var(--color-warning) 60%, transparent);
+  border-radius: calc(var(--radius-medium) / var(--canvas-scale, 1));
+}
+
+.canvas-stand-in[data-placeholder] {
+  background: color-mix(in srgb, var(--color-text-tertiary) 6%, transparent);
+  border-color: var(--color-border-strong);
+}
+
+/* What is drawn at constant size over the stage; it takes no pointer input. */
+.canvas-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* While a screen is pictured, only the screens show. */
+.canvas-stage[data-capturing] .canvas-overlay {
+  visibility: hidden;
+}
+
+.canvas-steps {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+}
+
+.canvas-step-path {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 1.5px;
+}
+
+.canvas-step-arrow {
+  fill: var(--color-accent);
+}
+
+.canvas-step-outline {
+  fill: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  stroke: var(--color-accent);
+  stroke-width: 1.5px;
+}
+
+.canvas-step[data-missing] .canvas-step-path {
+  stroke: var(--color-warning);
+  stroke-dasharray: 4 3;
+}
+
+.canvas-step[data-missing] .canvas-step-arrow {
+  fill: var(--color-warning);
+}
+
+.canvas-step-label,
+.canvas-step-not-found,
+.canvas-section-title,
+.canvas-screen-label,
+.canvas-stand-in-caption {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  font-size: var(--font-size-caption);
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.canvas-step-label {
+  max-width: 200px;
+  padding: 1px var(--space-2-5);
+  overflow: hidden;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  background: var(--color-popover);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-pill);
+}
+
+.canvas-step-label[data-missing] {
+  border-color: var(--color-warning);
+}
+
+.canvas-step-not-found {
+  padding: 1px var(--space-2-5);
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-warning) 18%, var(--color-popover));
+  border-radius: var(--radius-pill);
+}
+
+.canvas-section-title {
+  padding-bottom: var(--space-2);
+  overflow: hidden;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+}
+
+.canvas-screen-label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  padding-bottom: var(--space-2);
+  overflow: hidden;
+  color: var(--color-text-secondary);
+}
+
+.canvas-screen-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
+  text-overflow: ellipsis;
+}
+
+.canvas-screen-detail {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+}
+
+.canvas-screen-detail::before {
+  margin-inline-end: var(--space-2);
+  content: "·";
+}
+
+.canvas-start-badge {
+  flex: 0 0 auto;
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-mini);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-accent-text);
+  background: var(--color-accent);
+  border-radius: var(--radius-pill);
+}
+
+.canvas-stand-in-caption {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-3);
+  overflow: hidden;
+  text-align: center;
+  white-space: normal;
+}
+
+.canvas-stand-in-title {
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
+}
+
+.canvas-stand-in-file {
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--font-family-mono);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A canvas that cannot be shown: its problem and Open as source, centred in the reader. */
+.canvas-problem {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+  text-align: center;
+}
+
+.canvas-problem p {
+  max-width: 560px;
+  margin: 0;
+}
+
+.canvas-problem-title {
+  font-size: var(--font-size-title3);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.canvas-problem-detail {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}

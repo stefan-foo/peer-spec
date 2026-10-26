@@ -96,6 +96,16 @@
       },
       "purpose": "The offsets whose boxes the probe reports in boxes (numbers and outlines are drawn by the host); an empty list stops the reports."
     },
+    "setSteps": {
+      "fields": {
+        "steps": {
+          "items": "stepSelector",
+          "limit": "maximumSteps",
+          "type": "array"
+        }
+      },
+      "purpose": "The steps of a canvas that start from this screen, each with the CSS selector of its start element (peerspec.from); the probe answers with stepBoxes and reports them again when the layout changes. An empty list stops the reports."
+    },
     "setTool": {
       "fields": {
         "tool": {
@@ -142,6 +152,8 @@
     "maximumPathSteps": 32,
     "maximumPlaces": 24,
     "maximumRoleBytes": 32,
+    "maximumSelectorBytes": 512,
+    "maximumSteps": 64,
     "maximumStyleValueBytes": 200,
     "maximumTagBytes": 64,
     "maximumTokenNameBytes": 128,
@@ -329,6 +341,16 @@
         }
       },
       "purpose": "The document's scroll position changed, in CSS pixels (review scroll sync, REQ-186.1). Reported only after the host's first scrollTo, at most once per animation frame, and not for the position a scrollTo itself set."
+    },
+    "stepBoxes": {
+      "fields": {
+        "steps": {
+          "items": "stepBounds",
+          "limit": "maximumSteps",
+          "type": "array"
+        }
+      },
+      "purpose": "The boxes of the elements the steps the host set (setSteps) start from, by step, after the steps were set, a resize, scroll or change of the document, or when measured. bounds is null when the selector matches no element (or is not a valid selector); the host then draws the step from the screen's side, marked start element not found."
     }
   },
   "probe": {
@@ -469,6 +491,27 @@
       },
       "visible": {
         "type": "boolean"
+      }
+    },
+    "stepBounds": {
+      "bounds": {
+        "nullable": true,
+        "record": "bounds",
+        "type": "record"
+      },
+      "step": {
+        "limit": "maximumIdentifierBytes",
+        "type": "string"
+      }
+    },
+    "stepSelector": {
+      "selector": {
+        "limit": "maximumSelectorBytes",
+        "type": "string"
+      },
+      "step": {
+        "limit": "maximumIdentifierBytes",
+        "type": "string"
       }
     },
     "stylePreview": {
