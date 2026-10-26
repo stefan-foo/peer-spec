@@ -192,7 +192,8 @@ impl Workbench {
         }
         let source_operations = connection
             .prepare(
-                "SELECT specification_id,operation_id FROM source_reservations ORDER BY specification_id",
+                "SELECT specification_id,COALESCE(operation_id,own_change_operation_id)
+                 FROM source_reservations ORDER BY specification_id",
             )?
             .query_map([], |row| {
                 Ok(ShutdownSourceOperation {

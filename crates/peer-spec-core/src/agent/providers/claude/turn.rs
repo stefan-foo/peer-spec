@@ -71,7 +71,7 @@ use crate::agent::runner::{Command, persist};
 use crate::agent::{
     AgentAnswer, AgentAnswerDelivery, AgentApprovalKind, AgentApprovalRequest, AgentConfiguration,
     AgentQuestion, AgentQuestionOption, AgentQuestionRequest, AgentRun, AgentRunStatus,
-    AgentSteeringStatus, Capability, ModelRef, ProviderKind, approvals,
+    AgentSteeringStatus, Capability, InputSupport, ModelRef, ProviderKind, approvals,
     capture::{Capture, TurnPaths},
     choice, continuity,
     extensions::{self, McpServer},
@@ -134,6 +134,13 @@ pub(in crate::agent) fn turn(
     stop.check()?;
     let configuration = &choice::with_offered_effort(configuration.clone(), &models.models())?;
     let reported_models = models.reported_ids(&configuration.model.model_id);
+    // Every listed Claude Code model reads images; a design request's pictures go by path to one
+    // the listing does not describe (SPEC-024 REQ-184.2).
+    let image_input = models
+        .models()
+        .iter()
+        .find(|model| model.is(&configuration.model))
+        .map_or(InputSupport::Unknown, |model| model.image_input);
     let web = settings.claude_web;
     let permission_mode = PermissionMode::for_turn(settings.claude_approvals);
     let policy = {
@@ -161,6 +168,7 @@ pub(in crate::agent) fn turn(
         continuation.thread_id.is_some(),
         web,
         &policy.denied_reads,
+        image_input,
     )?;
     let folder = turn_folder::prepare(state.directory(), &run.context_id, &capture.directory)?;
     let session = match continuation.thread_id {

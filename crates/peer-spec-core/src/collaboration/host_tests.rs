@@ -1340,3 +1340,154 @@ fn attachments_reach_only_members_that_negotiated_them() {
     let size = object_size(&mut group, large).unwrap();
     assert!(size > MAX_OBJECT_BYTES && size <= MAX_ATTACHMENT_OBJECT_BYTES);
 }
+
+/// Uploads `bytes` as `digest` on `group`'s object path and returns the host's answer.
+fn upload(group: &mut guest::ConnectionGroup, digest: Sha256Digest, bytes: &[u8]) -> UploadOutcome {
+    let limits = FrameLimits::negotiated(ConnectionPath::Objects, group.objects.negotiated());
+    group
+        .objects
+        .send(
+            &ObjectUpload {
+                object: digest,
+                size: bytes.len() as u64,
+            },
+            Instant::now() + WAIT,
+        )
+        .unwrap();
+    for (index, data) in bytes.chunks(CHUNK_SIZE).enumerate() {
+        let mut out = Vec::new();
+        ObjectChunk {
+            object: digest,
+            index: index as u32,
+            data,
+        }
+        .encode(&limits, &mut out)
+        .unwrap();
+        group
+            .objects
+            .send_encoded(&out, Instant::now() + WAIT)
+            .unwrap();
+    }
+    let frame = group.objects.receive(Instant::now() + WAIT).unwrap();
+    let reply: UploadReply = frame.decode().unwrap();
+    assert_eq!(reply.object, digest);
+    reply.outcome
+}
+
+/// A member whose build lacks `design` gets no design notes (it sees the plain message with its
+/// attachments) and cannot upload; a current member gets the notes after the attachment notes
+/// and uploads a picture over several chunks, which the authority keeps, while bytes that do not
+/// match their digest and a Viewer's upload are refused.
+#[test]
+fn design_reaches_only_members_that_negotiated_it() {
+    use crate::collaboration::protocol::hello::Capability;
+    use crate::collaboration::test_fixture::{design_note, sha256};
+    let host = host(JoinMode::Open);
+    host.authority
+        .set_design_notes(vec![design_note(new_uuid(), new_uuid())]);
+    host.authority.set_attachment_notes(vec![AttachmentNote {
+        message: new_uuid(),
+        attachments: vec![crate::collaboration::attachment_notes::WireAttachment {
+            id: new_uuid(),
+            name: "screen-1.png".into(),
+            media_type: "image/png".into(),
+            bytes: 10,
+            width: Some(2),
+            height: Some(2),
+            digest: Sha256Digest([4; 32]),
+        }],
+    }]);
+    let older_guest = Guest::new();
+    let older_joined = older_guest.admitted(&host.session, "Old", MemberRole::Commenter);
+    let older = Hello {
+        optional: [
+            "presence",
+            "presence-activity",
+            "agent-requests",
+            "attachments",
+        ]
+        .map(|name| Capability::new(name).unwrap())
+        .to_vec(),
+        ..Hello::local()
+    };
+    let mut old_group = guest::open_group_with_hello(
+        &CollaborationConnectionScope::new(&older_guest.installation).unwrap(),
+        &older_joined,
+        &older_guest.identity,
+        &older,
+    )
+    .unwrap();
+    assert!(!old_group.control.negotiated().has(DESIGN));
+    old_group
+        .control
+        .send(&Resume::from_applied(None), Instant::now() + WAIT)
+        .unwrap();
+    host.authority.commit(0);
+    let kinds = control_kinds(&mut old_group, Duration::from_millis(700));
+    assert!(kinds.contains(&FrameKind::AttachmentNotes), "{kinds:?}");
+    assert!(!kinds.contains(&FrameKind::DesignNotes), "{kinds:?}");
+    // An upload is not part of its object path: the host ends that path.
+    old_group
+        .objects
+        .send(
+            &ObjectUpload {
+                object: Sha256Digest([1; 32]),
+                size: 1,
+            },
+            Instant::now() + WAIT,
+        )
+        .unwrap();
+    assert!(
+        old_group
+            .objects
+            .receive(Instant::now() + WAIT)
+            .is_ok_and(|frame| frame.kind == FrameKind::Error)
+    );
+    assert!(host.authority.uploads().is_empty());
+
+    let guest = Guest::new();
+    let joined = guest.admitted(&host.session, "New", MemberRole::Commenter);
+    let mut group = guest::open_group_with_hello(
+        &CollaborationConnectionScope::new(&guest.installation).unwrap(),
+        &joined,
+        &guest.identity,
+        &Hello::local(),
+    )
+    .unwrap();
+    assert!(group.control.negotiated().has(DESIGN));
+    group
+        .control
+        .send(&Resume::from_applied(None), Instant::now() + WAIT)
+        .unwrap();
+    let kinds = control_kinds(&mut group, Duration::from_millis(700));
+    let attachments = kinds
+        .iter()
+        .position(|kind| *kind == FrameKind::AttachmentNotes)
+        .expect("attachment notes on resume");
+    let designs = kinds
+        .iter()
+        .position(|kind| *kind == FrameKind::DesignNotes)
+        .expect("design notes on resume");
+    assert!(attachments < designs, "{kinds:?}");
+    let picture: Vec<u8> = (0..CHUNK_SIZE * 2 + 10).map(|index| index as u8).collect();
+    let digest = sha256(&picture);
+    assert_eq!(upload(&mut group, digest, &picture), UploadOutcome::Kept);
+    let member = host.authority.uploads()[0].0;
+    assert_eq!(
+        host.authority.uploads(),
+        vec![(member, digest, picture.clone())]
+    );
+    assert_eq!(
+        upload(&mut group, Sha256Digest([9; 32]), &picture),
+        UploadOutcome::Refused
+    );
+
+    host.authority
+        .set_role(guest.pin(), Some(MemberRole::Viewer));
+    let other: Vec<u8> = vec![3; 100];
+    assert_eq!(
+        upload(&mut group, sha256(&other), &other),
+        UploadOutcome::Refused
+    );
+    assert_eq!(host.authority.uploads().len(), 1);
+}

@@ -5,8 +5,9 @@
 //! application (a classic desktop editor, for example) as a direct child of the calling process,
 //! inside that job: quitting Peer Spec would end the editor with any unsaved work. So on Windows
 //! the host runs the shell call in a short-lived copy of its own executable started outside the
-//! job (`--shell-open <path>`, `--shell-open-url <url>` or `--shell-reveal <path>`), which waits
-//! for nothing but the shell call and reports a failure on standard error. macOS uses Launch Services for generic apps;
+//! job (`--shell-open <path>`, `--shell-open-url <url>`, `--shell-open-in-browser <path>` or
+//! `--shell-reveal <path>`), which waits for nothing but the shell call and reports a failure on
+//! standard error. macOS uses Launch Services for generic apps;
 //! IntelliJ uses its bundle launcher with detached streams and a separate process group, so
 //! opening does not wait for the editor to exit or end it when Peer Spec exits.
 //!
@@ -15,10 +16,13 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use peer_spec_core::web_browser::WebBrowserLaunch;
 
 const OPEN_OPTION: &str = "--shell-open";
 const OPEN_URL_OPTION: &str = "--shell-open-url";
+const OPEN_IN_BROWSER_OPTION: &str = "--shell-open-in-browser";
 const REVEAL_OPTION: &str = "--shell-reveal";
 
 /// One shell action on a path or link the core already checked.
@@ -29,6 +33,11 @@ pub(crate) enum ShellAction {
     /// Open a web or mail link, which the core's `checked_external_url` accepted, with the
     /// system's default browser or mail application.
     OpenUrl(String),
+    /// Open a saved design, which the core's `resolve_design_file` checked, in the default web
+    /// browser (the program set for `https` links), or with the `.html` association when no
+    /// browser is set (SPEC-024 D27). The browser is resolved where the action is performed,
+    /// never taken from the caller.
+    OpenInBrowser { file: PathBuf },
     /// Select in the platform file manager without opening.
     Reveal(PathBuf),
 }
@@ -62,6 +71,10 @@ impl ShellAction {
         match self {
             Self::Open(path) => format!("{} could not be opened: {failure}", path.display()),
             Self::OpenUrl(url) => format!("{url} could not be opened: {failure}"),
+            Self::OpenInBrowser { file } => format!(
+                "{} could not be opened in the browser: {failure}",
+                file.display()
+            ),
             Self::Reveal(path) => format!(
                 "{} could not be shown in the file manager: {failure}",
                 path.display()
@@ -74,6 +87,7 @@ impl ShellAction {
         match self {
             Self::Open(path) => tauri_plugin_opener::open_path(path, None::<&str>),
             Self::OpenUrl(url) => tauri_plugin_opener::open_url(url, None::<&str>),
+            Self::OpenInBrowser { file } => return open_in_browser(file),
             Self::Reveal(path) => tauri_plugin_opener::reveal_item_in_dir(path),
         }
         .map_err(|error| ShellFailure(error.to_string()))
@@ -89,6 +103,7 @@ impl ShellAction {
         let (option, argument) = match self {
             Self::Open(path) => (OPEN_OPTION, path.as_os_str()),
             Self::OpenUrl(url) => (OPEN_URL_OPTION, std::ffi::OsStr::new(url)),
+            Self::OpenInBrowser { file } => (OPEN_IN_BROWSER_OPTION, file.as_os_str()),
             Self::Reveal(path) => (REVEAL_OPTION, path.as_os_str()),
         };
         let mut command = std::process::Command::new(executable);
@@ -111,6 +126,56 @@ impl ShellAction {
             message
         }))
     }
+}
+
+/// Opens a design in the default web browser, re-checking the path first (this may run in a
+/// fresh helper process that trusts nothing on its command line). Falls back to the `.html`
+/// association only when no browser is set (SPEC-024 D27).
+fn open_in_browser(file: &Path) -> Result<(), ShellFailure> {
+    #[cfg(target_os = "macos")]
+    let launch = open_in_default_web_browser_macos(file);
+    #[cfg(not(target_os = "macos"))]
+    let launch = peer_spec_core::web_browser::open_in_default_web_browser(file);
+    match launch.map_err(|error| ShellFailure(error.to_string()))? {
+        WebBrowserLaunch::Started => Ok(()),
+        WebBrowserLaunch::NoneRegistered => tauri_plugin_opener::open_path(file, None::<&str>)
+            .map_err(|error| ShellFailure(error.to_string())),
+    }
+}
+
+/// macOS: the application Launch Services opens `https` links with, given the design as a
+/// document through `open -a` (no shell). Best effort, unvalidated on a Mac (SPEC-024 T1.6).
+#[cfg(target_os = "macos")]
+fn open_in_default_web_browser_macos(file: &Path) -> std::io::Result<WebBrowserLaunch> {
+    peer_spec_core::web_browser::check_design_file(file)?;
+    let Some(application) = default_web_browser_application() else {
+        return Ok(WebBrowserLaunch::NoneRegistered);
+    };
+    let output = std::process::Command::new("/usr/bin/open")
+        .arg("-a")
+        .arg(&application)
+        .arg("--")
+        .arg(file)
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    if output.status.success() {
+        Ok(WebBrowserLaunch::Started)
+    } else {
+        Err(std::io::Error::other(format!(
+            "the web browser could not be started: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
+    }
+}
+
+/// The application bundle Launch Services would open an `https` link with, if one is set.
+#[cfg(target_os = "macos")]
+fn default_web_browser_application() -> Option<PathBuf> {
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSString, NSURL};
+    let link = NSURL::URLWithString(&NSString::from_str("https://example.com/"))?;
+    let application = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&link)?;
+    Some(PathBuf::from(application.path()?.to_string()))
 }
 
 /// Opens a core-checked file using the saved macOS application. IntelliJ's documented launcher
@@ -212,6 +277,10 @@ fn editor_command(
 pub(crate) fn requested_action(arguments: &[OsString]) -> Option<ShellAction> {
     match arguments {
         [option, path] if option == OPEN_OPTION => Some(ShellAction::Open(PathBuf::from(path))),
+        // The copy re-checks the design itself when it performs the action.
+        [option, file] if option == OPEN_IN_BROWSER_OPTION => Some(ShellAction::OpenInBrowser {
+            file: PathBuf::from(file),
+        }),
         // The copy opens only what the core would have: an http, https or mailto link.
         [option, url] if option == OPEN_URL_OPTION => {
             let url = url.to_str()?;
@@ -349,6 +418,19 @@ mod tests {
         assert_eq!(requested_action(&arguments(&["--shell-open-url"])), None);
         assert_eq!(
             requested_action(&arguments(&["--shell-open-url", "file:///C:/a.exe"])),
+            None
+        );
+        assert_eq!(
+            requested_action(&arguments(&[
+                "--shell-open-in-browser",
+                r"C:\a b\Šđ\x.html"
+            ])),
+            Some(ShellAction::OpenInBrowser {
+                file: PathBuf::from(r"C:\a b\Šđ\x.html")
+            })
+        );
+        assert_eq!(
+            requested_action(&arguments(&["--shell-open-in-browser", "a", "b"])),
             None
         );
         assert_eq!(

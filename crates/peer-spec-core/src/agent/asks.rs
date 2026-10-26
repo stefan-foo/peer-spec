@@ -199,7 +199,8 @@ pub(super) fn discussion_busy(
 }
 
 /// Whether a new ask of `conversation_id` runs beside the discussion's turn rather than as that
-/// turn: the discussion's own turn is in progress or reserved (also while it stops), it has
+/// turn: the discussion's own turn is in progress or reserved (also while it stops), a
+/// look-again check holds its context (SPEC-024 §10), it has
 /// editing work waiting or unsettled in an ordered queue, or its specification works in One
 /// session, whose worker context no ask joins.
 pub(super) fn runs_beside_turn(
@@ -208,6 +209,7 @@ pub(super) fn runs_beside_turn(
 ) -> Result<bool, WorkbenchError> {
     if super::discussion_turn_id(connection, conversation_id)?.is_some()
         || turn_reserved(connection, conversation_id)?
+        || crate::design::look_again::pending_in_conversation(connection, conversation_id)?
     {
         return Ok(true);
     }

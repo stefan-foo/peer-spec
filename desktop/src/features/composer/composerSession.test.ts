@@ -52,6 +52,7 @@ const state: ComposerState = {
   attachments_unavailable: null,
   image_input: "Supported",
   compact_command: "CompactsNow",
+  send_without_text: false,
 };
 
 const comment = {
@@ -71,6 +72,7 @@ const comment = {
   suggested_replies: [],
   recorded_at: "2026-10-06T10:00:00Z",
   attachments: [],
+  design_pictures: [],
 } satisfies Message;
 
 const admittedRun = { run_id: "ignored", status: "Preparing" } as AgentRun;
@@ -96,6 +98,7 @@ function fakeApi() {
   const never = () => Promise.reject(new Error("not used in this test"));
   const api: ComposerApi = {
     submitAndAct: never,
+    submitDesignScreen: never,
     submissionReceipt: () => Promise.resolve(null as SubmitReceipt | null),
     queueFollowUp: never,
     editFollowUp: never,

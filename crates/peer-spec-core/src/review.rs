@@ -2,6 +2,7 @@
 //! this module owns the review decision, retained evidence, and durable source reservation.
 mod blocks;
 pub(crate) mod creation;
+mod file_replacement;
 mod held;
 mod persistence;
 pub mod presentation;
@@ -15,7 +16,7 @@ use crate::agent::workspace::WorkspaceNote;
 use crate::collaboration::share::{RemoteEdit, RemoteEditKind};
 use crate::spec_path::SpecPath;
 use crate::{
-    Cancellation, CoreState, DocumentKind, Workbench, WorkbenchError, agent::AgentRun, files,
+    Cancellation, CoreState, Workbench, WorkbenchError, agent::AgentRun, files,
     storage::Store,
 };
 pub use creation::{
@@ -40,7 +41,10 @@ pub use types::{
     SourceOperationStatus, SourceRecoveryAction, SourceRecoveryKind,
 };
 pub(crate) const SCHEMA: &str = persistence::SCHEMA;
-pub(crate) use persistence::{upgrade_to_23, upgrade_to_28};
+pub(crate) use file_replacement::{FileReplacement, Outcome as ReplacementOutcome, ReplacementState};
+pub(crate) use persistence::{object as read_object, upgrade_to_23, upgrade_to_28};
+pub(crate) use blocks::rename_pairs;
+pub(crate) use source_changes::publish_recovery;
 
 /// The captured manifest's relevant fields are decoded without assigning authority to provider text.
 #[derive(Deserialize)]
@@ -231,47 +235,16 @@ impl Workbench {
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
-            let proposal = checked_proposal(
-                &state.store.connection,
+            if let Some(specification_id) = record_rejection(
+                &state,
+                &transaction,
                 proposal_id,
                 group_digest,
                 expected_base_revision,
-            )?;
-            crate::conversations::deletion::require_live(
-                &transaction,
-                &proposal.summary.conversation_id,
-            )?;
-            if proposal.summary.status != ProposalStatus::Rejected {
-                if !matches!(
-                    proposal.summary.status,
-                    ProposalStatus::Pending | ProposalStatus::Conflicted
-                ) || persistence::operation(&state.store.connection, proposal_id)?.is_some_and(
-                    |op| {
-                        matches!(
-                            op.status,
-                            SourceOperationStatus::Preparing
-                                | SourceOperationStatus::RecoveryRequired
-                        )
-                    },
-                ) {
-                    return Err(WorkbenchError::Conflict(
-                        "An accepted or unresolved source operation cannot be rejected.".into(),
-                    ));
-                }
-                persistence::set_status(&state.store, proposal_id, ProposalStatus::Rejected)?;
-                crate::agent::workspace::note_decision(
-                    &transaction,
-                    proposal_id,
-                    &WorkspaceNote::Rejected {
-                        proposal_id: proposal_id.into(),
-                    },
-                )?;
+            )? {
                 transaction.commit()?;
-                crate::agent::scheduling::settle_mode_transition(
-                    &state.store,
-                    &proposal.summary.specification_id,
-                )?;
-                publish_decision(&state, &proposal.summary.specification_id)?;
+                crate::agent::scheduling::settle_mode_transition(&state.store, &specification_id)?;
+                publish_decision(&state, &specification_id)?;
             }
         }
         self.proposal_detail(proposal_id)
@@ -304,6 +277,28 @@ impl Workbench {
         let row = crate::specification(&self.core.catalog(), &proposal.summary.specification_id)?;
         preview::detail(&self.core, previous, records, proposal, &row.path)
     }
+
+    /// The specification and affected entries of a retained proposal in any status, read
+    /// through the read pool; the entries' objects are read with [`read_object`]. A proposal
+    /// that is not retained is [`WorkbenchError::Unavailable`].
+    pub(crate) fn proposal_entries(
+        &self,
+        proposal_id: &str,
+    ) -> Result<(String, Vec<Entry>), WorkbenchError> {
+        let proposal = persistence::load(&*self.core.reads()?, proposal_id)?;
+        Ok((proposal.summary.specification_id, proposal.entries))
+    }
+}
+
+/// The summary (with `reverted_by`) and affected entries of retained proposal `proposal_id`, read
+/// on `connection`; their objects are read with [`read_object`]. A proposal that is not retained
+/// is [`WorkbenchError::Unavailable`].
+pub(crate) fn proposal_record(
+    connection: &rusqlite::Connection,
+    proposal_id: &str,
+) -> Result<(ProposalSummary, Vec<Entry>), WorkbenchError> {
+    let proposal = persistence::load(connection, proposal_id)?;
+    Ok((proposal.summary, proposal.entries))
 }
 
 /// Only a Request edit capture of the run's own discussion and specification publishes source
@@ -427,6 +422,80 @@ pub(crate) fn publish_derived(
     Ok(proposal_id)
 }
 
+/// The copy file Keep this writes (SPEC-024 D36): `path` of the agent's copy, which must still
+/// hold the bytes of digest `expected`, rewritten to `bytes`.
+pub(crate) struct KeptCopyFile<'b> {
+    pub path: SpecPath,
+    pub expected: String,
+    pub bytes: &'b [u8],
+}
+
+/// Publishes the version of pending local-run proposal `revised` that Keep this re-derived from
+/// the agent's copy (SPEC-024 D36): rewrites `kept`'s file of context `context_id`'s copy
+/// ([`crate::agent::workspace::replace_copy_file`]) and publishes `entries` in place of the
+/// proposal's own under a new identity that names it as predecessor, with its run, rationale,
+/// root identity and inventory, recording in the same transaction that the copy carries it
+/// ([`crate::agent::workspace::record_revision`]). Publishes the editing and discussion notices.
+/// Returns the new version's summary.
+///
+/// The copy is rewritten under the writer, after the proposal and the workspace record are
+/// checked and before anything is recorded: no turn can be admitted to the copy meanwhile, and a
+/// refused check leaves the copy untouched.
+///
+/// Errors: `Conflict` when `revised` is no longer the pending current version or the context's
+/// copy no longer carries it (also while a turn holds it); the refusals of [`publish_derived`]
+/// and of the rewrite.
+pub(crate) fn publish_kept_variation(
+    core: &CoreState,
+    revised: &str,
+    context_id: &str,
+    kept: KeptCopyFile<'_>,
+    entries: Vec<Entry>,
+) -> Result<ProposalSummary, WorkbenchError> {
+    let state = core.writer()?;
+    let transaction = rusqlite::Transaction::new_unchecked(
+        &state.store.connection,
+        rusqlite::TransactionBehavior::Immediate,
+    )?;
+    let earlier = persistence::load(&transaction, revised)?;
+    if !carried_proposal(&transaction, revised)?.pending {
+        return Err(WorkbenchError::Conflict(
+            "This result changed. Look at it again.".into(),
+        ));
+    }
+    let ProposalOrigin::LocalRun { run_id } = earlier.summary.origin else {
+        return Err(WorkbenchError::Conflict(
+            "Only your agent’s variations can be kept here.".into(),
+        ));
+    };
+    crate::agent::workspace::require_carries(&transaction, context_id, revised)?;
+    let written = crate::agent::workspace::replace_copy_file(
+        core.directory(),
+        context_id,
+        &kept.path,
+        &kept.expected,
+        kept.bytes,
+    )?;
+    let revision = publish_derived(
+        &transaction,
+        DerivedPublication {
+            run_id,
+            proposal_id: uuid::Uuid::new_v4().to_string(),
+            predecessor_id: Some(revised.to_owned()),
+            rationale: earlier.summary.rationale,
+            root_identity: earlier.root_identity,
+            inventory: earlier.inventory,
+            entries,
+        },
+    )?;
+    crate::agent::workspace::record_revision(&transaction, context_id, revised, &revision, written)?;
+    let summary = persistence::load(&transaction, &revision)?.summary;
+    transaction.commit()?;
+    crate::agent::scheduling::publish_editing(&state, &summary.specification_id)?;
+    crate::conversations::publish_changed(&state, &summary.conversation_id)?;
+    Ok(summary)
+}
+
 /// What a turn's derivation needs to know about the proposal its workspace carried (SPEC-016
 /// DD-03 step 5).
 pub(crate) struct CarriedProposal {
@@ -500,12 +569,9 @@ fn peer_edit_path(
             "Overlapping replacements must be one coherent edit per file.".into(),
         ));
     }
-    if !matches!(
-        files::kind(relative_path),
-        DocumentKind::Markdown | DocumentKind::SourceText
-    ) {
+    if !files::kind(relative_path).is_text() {
         return Err(WorkbenchError::InvalidInput(
-            "Proposal replacements support Markdown and configuration text files.".into(),
+            "Proposal replacements support Markdown, configuration text and design files.".into(),
         ));
     }
     Ok(path)
@@ -1484,7 +1550,58 @@ fn conflict_with_evidence(
 /// After the commit of a proposal decision or source recovery: publishes the specification's
 /// editing revision and wakes its queue dispatcher, because the decision can release the hold of
 /// a job that waits for review. Call inside the committing writer section.
-fn publish_decision(
+/// Marks `proposal_id` rejected inside the caller's open `transaction` on `state`, with the checks
+/// of [`Workbench::reject_proposal`]. Returns the proposal's specification when its status
+/// changed, which the caller publishes after committing (and whose mode transition it settles);
+/// `None` when it was already rejected. Commits nothing, so a caller that is refused later in the
+/// same transaction leaves the proposal as it was.
+///
+/// Errors: `Conflict` for a stale group or base revision, an accepted proposal or one with an
+/// unresolved source operation; the discussion's deletion refusal.
+pub(crate) fn record_rejection(
+    state: &crate::WriterSection<'_>,
+    transaction: &rusqlite::Connection,
+    proposal_id: &str,
+    group_digest: &str,
+    expected_base_revision: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    let proposal = checked_proposal(
+        &state.store.connection,
+        proposal_id,
+        group_digest,
+        expected_base_revision,
+    )?;
+    crate::conversations::deletion::require_live(transaction, &proposal.summary.conversation_id)?;
+    if proposal.summary.status == ProposalStatus::Rejected {
+        return Ok(None);
+    }
+    if !matches!(
+        proposal.summary.status,
+        ProposalStatus::Pending | ProposalStatus::Conflicted
+    ) || persistence::operation(&state.store.connection, proposal_id)?.is_some_and(|op| {
+        matches!(
+            op.status,
+            SourceOperationStatus::Preparing | SourceOperationStatus::RecoveryRequired
+        )
+    }) {
+        return Err(WorkbenchError::Conflict(
+            "An accepted or unresolved source operation cannot be rejected.".into(),
+        ));
+    }
+    persistence::set_status(&state.store, proposal_id, ProposalStatus::Rejected)?;
+    crate::agent::workspace::note_decision(
+        transaction,
+        proposal_id,
+        &WorkspaceNote::Rejected {
+            proposal_id: proposal_id.into(),
+        },
+    )?;
+    Ok(Some(proposal.summary.specification_id))
+}
+
+/// Publishes a committed decision on a proposal of `specification_id`: the editing state, the
+/// queue's wakeup, a hosted share and the discussion groups.
+pub(crate) fn publish_decision(
     state: &crate::WriterSection<'_>,
     specification_id: &str,
 ) -> Result<(), WorkbenchError> {
@@ -1528,7 +1645,8 @@ pub(crate) use source_changes::UnrecordedOperation;
 impl Workbench {
     /// Resolves a source operation that needs recovery with a user-confirmed action (REQ-049.2):
     /// Complete installs the remaining files, Revert swaps installed files back, Abandon releases
-    /// the specification and keeps every file as found. Each action journals its steps before
+    /// the specification and keeps every file as found. An interrupted own change (SPEC-024 §22)
+    /// is resolved the same way; only its Complete appends its local history entry. Each action journals its steps before
     /// acting. Publishes `RecoveryChanged` and `DocumentChanged` notices after its commits.
     ///
     /// Errors: `Conflict` when the operation no longer needs a decision or a file changed in a way
@@ -1543,6 +1661,11 @@ impl Workbench {
             WorkbenchError::InvalidInput("Invalid source operation identity.".into())
         })?;
         let interrupted = self.core.recovery().unrecorded_operation(operation_id);
+        if crate::own_changes::is_operation(&*self.core.reads()?, operation_id)? {
+            crate::own_changes::resolve(&self.core, operation_id, action, interrupted)?;
+            self.core.recovery().operation_resolved(operation_id);
+            return Ok(());
+        }
         let specification_id =
             source_changes::resolve(&self.core, operation_id, action, interrupted)?;
         self.core.recovery().operation_resolved(operation_id);
@@ -1561,16 +1684,17 @@ pub(crate) struct SourceBlocker {
     pub diagnostic: String,
 }
 
-/// Every reserved operation that needs a decision: blocked operations, unreadable records and
-/// operations listed in `unrecorded` (startup could not record their blocker). Operations in
-/// flight are not listed.
+/// Every reserved proposal application that needs a decision: blocked operations, unreadable
+/// records and operations listed in `unrecorded` (startup could not record their blocker).
+/// Operations in flight are not listed; own changes are listed by `own_changes::blockers`.
 pub(crate) fn source_blockers(
     connection: &rusqlite::Connection,
     unrecorded: &[(String, String, String)],
 ) -> Result<Vec<SourceBlocker>, WorkbenchError> {
     let mut query = connection.prepare(
         "SELECT r.specification_id,r.operation_id,o.proposal_id,o.journal FROM source_reservations r
-         LEFT JOIN source_operations o ON o.id=r.operation_id ORDER BY r.rowid",
+         LEFT JOIN source_operations o ON o.id=r.operation_id
+         WHERE r.operation_id IS NOT NULL ORDER BY r.rowid",
     )?;
     let rows = query
         .query_map([], |row| {

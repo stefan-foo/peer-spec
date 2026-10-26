@@ -25,7 +25,7 @@ use crate::files::{self, WalkExclusion};
 use crate::platform::{self, AccessMode, OpenRefusal};
 use crate::spec_path::SpecPath;
 use crate::storage::ObjectStore;
-use crate::{DocumentKind, WorkbenchError};
+use crate::WorkbenchError;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -1156,10 +1156,7 @@ pub(crate) fn derive(
                 }
             }
         }
-        if !matches!(
-            files::kind(path),
-            DocumentKind::Markdown | DocumentKind::SourceText
-        ) {
+        if !files::kind(path).is_text() {
             excluded.push(excluded_file(path, ExcludedReason::NotText));
             continue;
         }
@@ -1212,10 +1209,7 @@ pub(crate) fn derive(
         if present.contains(path) || left_out {
             continue;
         }
-        if !matches!(
-            files::kind(path),
-            DocumentKind::Markdown | DocumentKind::SourceText
-        ) {
+        if !files::kind(path).is_text() {
             excluded.push(excluded_file(path, ExcludedReason::NotText));
         } else if entry.size as u64 > files::TEXT_LIMIT {
             excluded.push(excluded_file(path, ExcludedReason::TooLarge));
@@ -1440,6 +1434,104 @@ pub(crate) fn release(connection: &Connection, run_id: &str) -> Result<(), Workb
         params![run_id, now()],
     )?;
     Ok(())
+}
+
+/// Replaces one file of a settled context's copy outside a turn (SPEC-024 D36, Keep this): the
+/// copy's `path` must still hold the bytes of digest `expected` (the pending proposal's after
+/// side); `bytes` are written through a fresh stage renamed over it. Returns the copy file as
+/// [`record_revision`] records it. The caller holds the writer and has checked
+/// [`require_carries`] in the transaction that records the revision, so no turn is admitted to the
+/// copy while it changes; a turn's preparation verifies the copy against whatever record it finds,
+/// so a revision that is never recorded leaves no trusted state behind.
+///
+/// Errors: the copy no longer holds `expected` (`Conflict`), file-system failures (`Io`).
+pub(crate) fn replace_copy_file(
+    data_directory: &Path,
+    context_id: &str,
+    path: &SpecPath,
+    expected: &str,
+    bytes: &[u8],
+) -> Result<CopyFile, WorkbenchError> {
+    let root = files::open_root(&working_directory(data_directory, context_id)?, None)?;
+    let held = read_workspace_file(&root, path, files::TEXT_LIMIT, &Cancellation::new())?;
+    if held.as_deref().map(files::digest).as_deref() != Some(expected) {
+        return Err(WorkbenchError::Conflict(
+            "The agent’s copy no longer holds this result.".into(),
+        ));
+    }
+    let parent = folders(&root, path.parent().as_ref())?;
+    let stage = format!("{SYNC_STAGE_PREFIX}{}", uuid::Uuid::new_v4());
+    let mut staged =
+        platform::create_new_child_file(&parent, stage.as_ref(), AccessMode::SHARED_FILE)?;
+    staged.write_all(bytes)?;
+    staged.sync_all()?;
+    drop(staged);
+    platform::rename_replace(&parent, stage.as_ref(), &parent, path.file_name().as_ref())?;
+    let written = files::open_child(&parent, path.file_name(), false)?;
+    Ok(CopyFile {
+        relative_path: path.as_str().to_owned(),
+        digest: files::digest(bytes),
+        stamp: stamp(&written.metadata()?, platform::file_index(&written)?),
+    })
+}
+
+/// The record of the settled context `context_id`, read in the caller's transaction, when it is
+/// `Collected` with its pending proposal `revised` and no running turn: the state Keep this may
+/// rewrite the copy in (SPEC-024 D36).
+///
+/// Errors: `Conflict` when a turn holds the workspace ("still cooking") or the record no longer
+/// carries `revised`.
+pub(crate) fn require_carries(
+    connection: &Connection,
+    context_id: &str,
+    revised: &str,
+) -> Result<WorkspaceRecord, WorkbenchError> {
+    let Some(record) = load(connection, context_id)? else {
+        return Err(WorkbenchError::Conflict(
+            "The agent’s copy no longer holds this result.".into(),
+        ));
+    };
+    if record.running_run_id.is_some() {
+        return Err(WorkbenchError::Conflict(
+            "Your agent is still cooking. Try again when it’s done.".into(),
+        ));
+    }
+    if record.settled != SettledState::Collected || record.proposal_id.as_deref() != Some(revised) {
+        return Err(WorkbenchError::Conflict(
+            "The agent’s copy no longer holds this result.".into(),
+        ));
+    }
+    Ok(record)
+}
+
+/// Records, in the caller's transaction, that the settled context `context_id` now carries
+/// `revision`, a version of its pending proposal `revised` whose copy file `written` was replaced
+/// by [`replace_copy_file`] (SPEC-024 D36). The record must still pass [`require_carries`].
+///
+/// Errors: those of [`require_carries`].
+pub(crate) fn record_revision(
+    connection: &Connection,
+    context_id: &str,
+    revised: &str,
+    revision: &str,
+    written: CopyFile,
+) -> Result<(), WorkbenchError> {
+    let mut record = require_carries(connection, context_id, revised)?;
+    record.proposal_id = Some(revision.to_owned());
+    match record
+        .copy
+        .iter_mut()
+        .find(|file| file.relative_path == written.relative_path)
+    {
+        Some(file) => *file = written,
+        None => {
+            record.copy.push(written);
+            record
+                .copy
+                .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+        }
+    }
+    store(connection, &record)
 }
 
 /// Reads one workspace file for derivation. A file that changed, vanished or failed to read

@@ -118,6 +118,7 @@ fn entries_outside_a_folder_or_not_text_are_ignored_and_named() {
         &[0x89, b'P', b'N', b'G'],
     );
     write(&folder, ".specs/Exports/broken.md", &[0xff, 0xfe, 0x00]);
+    write(&folder, ".specs/Exports/mockup.html", b"<h1>Mockup</h1>\n");
     write(&folder, ".specs/loose.md", b"# Loose\n");
     write(&folder, "notes.md", b"# Notes\n");
     let found = read_folder(&folder, None);
@@ -133,6 +134,10 @@ fn entries_outside_a_folder_or_not_text_are_ignored_and_named() {
             ),
             (
                 ".specs/Exports/logo.png".to_owned(),
+                ExcludedReason::NotText
+            ),
+            (
+                ".specs/Exports/mockup.html".to_owned(),
                 ExcludedReason::NotText
             ),
             (

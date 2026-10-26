@@ -98,6 +98,38 @@ pub async fn open_external_link(url: String) -> Result<(), WorkbenchFailure> {
     .map_err(failure)
 }
 
+/// Open in browser (SPEC-024 REQ-176): the core checks that `relative_path` is a design of the
+/// specification and returns its absolute path; only that path goes to the shell action, which
+/// opens the saved file in the default web browser (the `.html` association when none is set,
+/// D27). Outside the app the design runs without the design frame's rules. Runs only on a user's
+/// menu choice.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn open_design_in_browser(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    relative_path: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    let file = submit(Lane::Interactive, move |cancellation| {
+        workbench.resolve_design_file(&specification_id, &relative_path, &cancellation)
+    })
+    .await?;
+    let action = ShellAction::OpenInBrowser { file };
+    // Starting the browser can wait on the shell helper, so it runs off the async runtime's threads.
+    tauri::async_runtime::spawn_blocking(move || {
+        action
+            .perform()
+            .map_err(|error| WorkbenchError::Unavailable(action.failure_message(&error)))
+    })
+    .await
+    .map_err(|error| {
+        failure(WorkbenchError::Unavailable(format!(
+            "The design could not be opened in the browser: {error}"
+        )))
+    })?
+    .map_err(failure)
+}
+
 async fn perform_target(
     target: ReferenceTarget,
     reveal: bool,

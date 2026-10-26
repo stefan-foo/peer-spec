@@ -16,6 +16,11 @@ export const REPOSITORY = resolve(HARNESS_DIRECTORY, "..", "..");
 const FIXTURE_PROJECT = join(HARNESS_DIRECTORY, "fixtures", "reading-project");
 /** The variable the debug host reads to open the DevTools port (`web_engine.rs`). */
 const CDP_PORT_VARIABLE = "PEER_SPEC_E2E_CDP_PORT";
+/**
+ * The variable that keeps production painting with the DevTools port (`web_engine.rs`): the debug
+ * host then drops its always-visible switches, so a covered or minimised window may stop painting.
+ */
+const PRODUCTION_PAINTING_VARIABLE = "PEER_SPEC_E2E_PRODUCTION_PAINTING";
 const LAUNCH_TIMEOUT_MS = 60_000;
 const QUIT_TIMEOUT_MS = 20_000;
 /** How long the app may take to exit after its windows are asked to close, before it is killed. */
@@ -228,8 +233,11 @@ export class LaunchedApp {
  * Starts the debug app for `scenario` with a fresh data directory and fixture project under
  * %LOCALAPPDATA%\peerspec-e2e (outside the repository), waits for its main
  * window's DevTools target and attaches to it. Screenshots go to `outputDirectory`.
+ * `productionPainting` starts it (and every restart) with `PEER_SPEC_E2E_PRODUCTION_PAINTING=1`,
+ * for checks of what a hidden or covered window paints; `PEER_SPEC_E2E_PRODUCTION_PAINTING=1` in
+ * the harness's own environment does the same for every scenario.
  */
-export async function launchApp(scenario, outputDirectory) {
+export async function launchApp(scenario, outputDirectory, { productionPainting = false } = {}) {
   const executable = appExecutable();
   if (!existsSync(executable)) {
     throw new StepFailure(`${executable} does not exist. Build it first: pwsh scripts/run-desktop.ps1 -BuildOnly (see scripts/e2e/README.md).`);
@@ -241,17 +249,19 @@ export async function launchApp(scenario, outputDirectory) {
   createFixtureProject(projectDirectory);
   mkdirSync(outputDirectory, { recursive: true });
   const logPath = join(outputDirectory, "app.log");
-  const run = { executable, runDirectory, dataDirectory, projectDirectory, outputDirectory, logPath };
+  const run = { executable, runDirectory, dataDirectory, projectDirectory, outputDirectory, logPath, productionPainting };
   return new LaunchedApp(await startApp(run), run);
 }
 
 /** Starts the app process of `run`, appending to its log, and attaches to its main window. */
-async function startApp({ executable, dataDirectory, outputDirectory, logPath }) {
+async function startApp({ executable, dataDirectory, outputDirectory, logPath, productionPainting }) {
   const log = createWriteStream(logPath, { flags: "a" });
   const port = await freePort();
+  const env = { ...process.env, [CDP_PORT_VARIABLE]: String(port) };
+  if (productionPainting) env[PRODUCTION_PAINTING_VARIABLE] = "1";
   const child = spawn(executable, ["--data-directory", dataDirectory], {
     cwd: dirname(executable),
-    env: { ...process.env, [CDP_PORT_VARIABLE]: String(port) },
+    env,
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: false,
   });
@@ -264,7 +274,8 @@ async function startApp({ executable, dataDirectory, outputDirectory, logPath })
     connection = await CdpConnection.connect(port);
     const window = await AppWindow.attach(connection, target.id, outputDirectory);
     // A hidden page paints no frames, so input and screenshots would wait for one. The debug host
-    // keeps the window visible to Chromium for the harness (`web_engine.rs`); say so if it is not.
+    // keeps the window visible to Chromium for the harness (`web_engine.rs`) unless production
+    // painting was asked for; the window starts shown either way, so say so if it is not.
     await window.waitUntil(
       "the window's page to be visible (a hidden page paints no frames; is the executable older than the host's always-visible switches?)",
       () => window.evaluate(`document.visibilityState === "visible"`),
@@ -280,7 +291,10 @@ async function startApp({ executable, dataDirectory, outputDirectory, logPath })
   }
 }
 
-/** Waits for the main window's page target: the packaged interface without a window route query. */
+/**
+ * Waits for the main window's page target: the packaged interface without a window route query, and
+ * not the look-again pass's capture page (`design-capture.html`), which is another window's.
+ */
 async function waitForMainWindowTarget(child, port, logPath) {
   const deadline = Date.now() + LAUNCH_TIMEOUT_MS;
   for (;;) {
@@ -289,7 +303,7 @@ async function waitForMainWindowTarget(child, port, logPath) {
     }
     try {
       const targets = await fetchJson(port, "/json/list");
-      const main = targets.find((target) => target.type === "page" && /^http:\/\/tauri\.localhost\/[^?]*$/.test(target.url));
+      const main = targets.find((target) => target.type === "page" && /^http:\/\/tauri\.localhost\/[^?]*$/.test(target.url) && !target.url.endsWith("/design-capture.html"));
       if (main !== undefined) return main;
     } catch {
       // The DevTools server is not listening yet.

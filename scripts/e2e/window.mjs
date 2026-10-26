@@ -80,10 +80,15 @@ const KEYS = {
   ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
   ArrowRight: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
   PageDown: { key: "PageDown", code: "PageDown", keyCode: 34 },
+  F6: { key: "F6", code: "F6", keyCode: 117 },
   F10: { key: "F10", code: "F10", keyCode: 121 },
+  F11: { key: "F11", code: "F11", keyCode: 122 },
   ContextMenu: { key: "ContextMenu", code: "ContextMenu", keyCode: 93 },
   ",": { key: ",", code: "Comma", keyCode: 188 },
   "=": { key: "=", code: "Equal", keyCode: 187 },
+  "[": { key: "[", code: "BracketLeft", keyCode: 219 },
+  "]": { key: "]", code: "BracketRight", keyCode: 221 },
+  "\\": { key: "\\", code: "Backslash", keyCode: 220 },
 };
 
 function keyDefinition(key) {
@@ -223,9 +228,9 @@ export class AppWindow {
     await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
   }
 
-  /** Clicks a point of the window with the real mouse (a point inside a frame reaches the frame). */
-  async clickAt(x, y) {
-    const mouse = { x, y, button: "left", clickCount: 1 };
+  /** Clicks a point of the window with the real mouse (a point inside a frame reaches the frame); `shift` holds Shift. */
+  async clickAt(x, y, { shift = false } = {}) {
+    const mouse = { x, y, button: "left", clickCount: 1, modifiers: shift ? 8 : 0 };
     await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
     await this.send("Input.dispatchMouseEvent", { type: "mousePressed", ...mouse });
     await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...mouse });

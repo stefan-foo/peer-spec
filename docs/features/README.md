@@ -4,6 +4,7 @@ User-facing behavior of the Tauri desktop app (Windows, Linux and macOS; one nav
 
 - [Projects and catalog](projects-and-catalog.md) — The navigator, command palette and specification switcher, projects, specification discovery, catalog search, sorting, renaming and the specification archive.
 - [Reader](reader.md) — The title and document bars, document tabs, overview track, review keys, reading positions, find and external opening.
+- [Designs](design.md) — HTML designs in the reader: view only, design mode, sizes, full screen, Open in browser, network rules, blocked requests and untrusted projects.
 - [Discussions](discussions.md) — The Discussions panel, comment anywhere, Home and project pages, composers, drafts, transcripts and notifications.
 - [Agent and proposals](agent-and-proposals.md) — Codex integration, prompts, skills, refinement, diagram repair and proposal review/acceptance.
 - [Repositories](repositories.md) — Git branches and worktrees.

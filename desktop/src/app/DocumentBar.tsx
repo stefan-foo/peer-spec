@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback } from "react";
 
 import { SegmentedControl } from "../components";
+import { DesignButton } from "../features/design/DesignButton";
 import { useSharedCopy } from "../features/collaboration/useSharing";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
@@ -30,7 +31,7 @@ interface DocumentBarProps {
  * The bar under the title bar while a specification is open (REQ-088.3), one row that never wraps:
  * on the left the document tabs with the Documents pop-up, which lists every document of the
  * specification (the navigator shows no document rows); on the right the comment control, Read |
- * Source, the zoom value and the View menu (which holds the zoom steps and Find). A local copy of a
+ * Source (for a design the Design button replaces the comment control), the zoom value and the View menu (which holds the zoom steps and Find). A local copy of a
  * joined specification in the checkout on its host's code is marked Read only after the tabs, with
  * the reason as its tooltip (the core refuses its edits). The presentation
  * tools are drawn only while a document is shown. Narrow content columns drop the zoom value first
@@ -77,7 +78,8 @@ export function DocumentBar({ selected, onSelect, commentControl }: DocumentBarP
       )}
       {reader.document !== null && (
         <div className="document-bar-tools">
-          {commentControl}
+          {/* A design has the Design button where a Markdown document has the pointer control (REQ-174.1). */}
+          {reader.document.kind === "Design" ? <DesignButton /> : commentControl}
           <SegmentedControl
             label="Presentation"
             size="small"
@@ -86,10 +88,13 @@ export function DocumentBar({ selected, onSelect, commentControl }: DocumentBarP
             disabled={!reader.canSwitchMode}
             onChange={reader.setMode}
           />
-          {/* The magnification as a quiet value (prototype `.zoom`); Ctrl+ and Ctrl− and the View menu change it. */}
-          <span className="document-bar-zoom" title="Zoom">
-            {zoomLabel(reader.zoom)}
-          </span>
+          {/* The magnification as a quiet value (prototype `.zoom`); Ctrl+ and Ctrl− and the View menu change it.
+              A canvas shows its own zoom in its bar. */}
+          {!reader.zoomOverridden && (
+            <span className="document-bar-zoom" title="Zoom">
+              {zoomLabel(reader.zoom)}
+            </span>
+          )}
           <ViewMenu selected={selected} />
         </div>
       )}

@@ -172,6 +172,7 @@ fn a_run_records_its_effective_input() {
             false,
             true,
             &[],
+            crate::agent::InputSupport::Supported,
         )
         .unwrap();
     let context = capture
@@ -260,6 +261,7 @@ fn changed_instructions_reach_a_running_context_once() {
                 true,
                 true,
                 &[],
+                crate::agent::InputSupport::Supported,
             )
             .unwrap();
         let context = capture
@@ -363,6 +365,7 @@ fn extension_notes_reach_a_context_once_per_text() {
                 true,
                 true,
                 &[],
+                crate::agent::InputSupport::Supported,
             )
             .unwrap();
         let context = capture

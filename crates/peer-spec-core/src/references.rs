@@ -210,6 +210,36 @@ impl Workbench {
         }
     }
 
+    /// The absolute path of the saved design `relative_path` of `specification_id`, for Open in
+    /// browser (SPEC-024 REQ-176). Only a design (`.html`, `.htm`) that is a regular file of the
+    /// specification's inventory, checked against the registered root identity without following
+    /// links, is returned; any other document, a path outside the inventory, a link or a missing
+    /// file is refused with a typed error. A guest's replica is a specification folder like any
+    /// other, so its designs open from the replica on disk. The core launches nothing.
+    pub fn resolve_design_file(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+        cancellation: &Cancellation,
+    ) -> Result<PathBuf, WorkbenchError> {
+        cancellation.check()?;
+        let relative = SpecPath::parse(relative_path)?;
+        if !matches!(files::kind(relative.as_str()), DocumentKind::Design) {
+            return Err(WorkbenchError::InvalidInput(
+                "Only a design (.html or .htm file) opens in the browser.".into(),
+            ));
+        }
+        let specification = crate::specification(&self.core.catalog(), specification_id)?;
+        let identity = crate::storage::spec_identity(&*self.core.reads()?, specification_id)?;
+        let root = files::open_root(Path::new(&specification.path), Some(&identity))?;
+        if files::inventory_entry(&root, &relative, cancellation)?.is_none() {
+            return Err(WorkbenchError::Unavailable(
+                "The design is not a file of this specification.".into(),
+            ));
+        }
+        Ok(files::os_path(Path::new(&specification.path), &relative))
+    }
+
     /// Resolves a clicked reference against its discussion's owner and live repository.
     /// Refuses ambiguous paths, escapes, symlinks, binary/oversize files and missing lines as
     /// typed errors. Launcher types outside specification text resolve to `RevealOnly` without
@@ -419,12 +449,7 @@ impl Workbench {
                     .map_err(|_| WorkbenchError::InvalidInput("Invalid specification path.".into()))
             })
             .transpose()?
-            .filter(|(_, relative_path)| {
-                matches!(
-                    files::kind(relative_path),
-                    DocumentKind::Markdown | DocumentKind::SourceText
-                )
-            });
+            .filter(|(_, relative_path)| files::kind(relative_path).is_text());
         // The reader shows specification text inertly, so only citations leaving it are
         // classified. A launcher is revealed without reading it: content and line are irrelevant.
         if spec.is_none() && is_reveal_only(target) {

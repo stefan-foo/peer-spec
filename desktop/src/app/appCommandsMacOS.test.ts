@@ -61,13 +61,20 @@ describe("macOS app shortcuts", () => {
     );
     const accelerators = new Map(
       [...menu.matchAll(/MenuItem::with_id\(\s*app,\s*(\w+),\s*"[^"]+",\s*true,\s*Some\("([^"]+)"\)/g)].map(
-        (match) => [constants.get(match[1]), match[2]],
+        // The accelerator is a Rust string literal: unescape it ("CmdOrCtrl+\\" is Cmd+\).
+        (match) => [constants.get(match[1]), match[2]?.replace(/\\(.)/g, "$1")],
       ),
     );
     for (const [command, shortcut] of Object.entries(appCommandShortcuts)) {
       if (command === "close_project") {
         // macOS names Delete Backspace; the host selects it at compile time.
         expect(menu).toContain('let close_accelerator = "CmdOrCtrl+Shift+Backspace"');
+        continue;
+      }
+      if (command === "toggle_design_full_screen") {
+        // F11, or Ctrl+Cmd+F on macOS; the host selects it at compile time.
+        expect(menu).toContain('let design_full_screen_accelerator = "Ctrl+Cmd+F"');
+        expect(menu).toContain('let design_full_screen_accelerator = "F11"');
         continue;
       }
       const key =

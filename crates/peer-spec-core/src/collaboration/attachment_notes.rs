@@ -15,7 +15,7 @@
 //!
 //! Dependency direction: uses the codec and `crate::attachments`; used by `hosting` (reads) and
 //! `replica` (writes).
-use super::hosting::{local_message, wire_id};
+use super::hosting::{local_message_of, wire_id};
 use super::protocol::frame::FrameKind;
 use super::protocol::scalar::{Sha256Digest, WireUuid};
 use super::protocol::{ControlMessage, DecodeError, strict_json};
@@ -56,7 +56,9 @@ pub struct WireAttachment {
 }
 
 impl WireAttachment {
-    fn valid(&self) -> bool {
+    /// The rules a decoder checks: a sanitized name, a plain media type, a size within the file
+    /// bound and either both pixel sides or neither.
+    pub(crate) fn valid(&self) -> bool {
         attachments::is_sanitized_name(&self.name)
             && (1..=127).contains(&self.media_type.len())
             && self
@@ -69,7 +71,8 @@ impl WireAttachment {
             && self.height.is_none_or(|height| height > 0)
     }
 
-    fn from_record(attachment: &Attachment) -> Option<Self> {
+    /// The wire form of a stored record; `None` for an identity or digest that is not one.
+    pub(crate) fn from_record(attachment: &Attachment) -> Option<Self> {
         Some(Self {
             id: WireUuid::parse(&attachment.id).ok()?,
             name: attachment.name.clone(),
@@ -81,7 +84,7 @@ impl WireAttachment {
         })
     }
 
-    fn into_record(self) -> Attachment {
+    pub(crate) fn into_record(self) -> Attachment {
         Attachment {
             id: self.id.to_string(),
             name: self.name,
@@ -224,12 +227,14 @@ pub(crate) fn referenced_by_disclosed_message(
 
 /// Makes the attachments of the replica message named by `note` the note's, inside the caller's
 /// transaction. Returns the message's conversation when the list changed; `None` for a message
-/// this replica does not hold or an identical list.
+/// this replica does not hold in a discussion of `specification_id` (the replica's) or an
+/// identical list.
 pub(crate) fn apply_note(
     connection: &Connection,
+    specification_id: &str,
     note: &AttachmentNote,
 ) -> Result<Option<String>, WorkbenchError> {
-    let Some(message) = local_message(connection, note.message)? else {
+    let Some(message) = local_message_of(connection, specification_id, note.message)? else {
         return Ok(None);
     };
     let records: Vec<Attachment> = note

@@ -26,6 +26,7 @@ const project: ProjectRow = {
   warnings: [],
   catalog_generation: 1,
   trust: "Trusted",
+  design_system: null,
 };
 const nodes = catalogTree(
   { catalog_generation: 1, projects: [project], standalone_specs: [], archived: [] },

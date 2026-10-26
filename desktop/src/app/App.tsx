@@ -23,6 +23,7 @@ import { HomeProvider, useHome } from "../features/home/HomeState";
 import { HomeView, ProjectPage } from "../features/home/HomeView";
 import { composerProjectAfterSelection } from "../features/home/startComposerModel";
 import type { CatalogSelection } from "../features/projects/treeModel";
+import { DesignModeProvider, useDesignMode } from "../features/design/DesignMode";
 import { ReaderControlsProvider, type ReaderDocument } from "../features/reader/ReaderControls";
 import { ReaderPlaceholder } from "../features/reader/ReaderPlaceholder";
 import { SettingsView } from "../features/settings/SettingsView";
@@ -130,20 +131,22 @@ function WindowContent({ appearance }: { appearance: AppearanceModel }) {
         <HomeProvider>
           <JoinRequestsProvider onOpenSpecification={openSpecification}>
             <ReaderControlsProvider document={readerDocument}>
-              <ActivityPresenterProvider>
-                <Workbench
-                  appearance={appearance}
-                  layout={layout}
-                  navigatorRegion={navigatorRegion}
-                  mainRegion={mainRegion}
-                  panelRegion={panelRegion}
-                  selection={selection}
-                  onSelectionChange={setSelection}
-                  onSelectedEntryChange={setSelectedEntry}
-                  shownEntry={shownEntry}
-                  onOpenDocument={openDocument}
-                />
-              </ActivityPresenterProvider>
+              <DesignModeProvider>
+                <ActivityPresenterProvider>
+                  <Workbench
+                    appearance={appearance}
+                    layout={layout}
+                    navigatorRegion={navigatorRegion}
+                    mainRegion={mainRegion}
+                    panelRegion={panelRegion}
+                    selection={selection}
+                    onSelectionChange={setSelection}
+                    onSelectedEntryChange={setSelectedEntry}
+                    shownEntry={shownEntry}
+                    onOpenDocument={openDocument}
+                  />
+                </ActivityPresenterProvider>
+              </DesignModeProvider>
             </ReaderControlsProvider>
           </JoinRequestsProvider>
         </HomeProvider>
@@ -224,9 +227,21 @@ function Workbench({
     setExpanded,
   } = layout;
   const navigatorPinned = effective?.navigator.pinned ?? true;
-  const navigatorState: RegionState = !navigatorVisible ? "hidden" : navigatorPinned ? "column" : "overlay";
+  // A design in full screen hides the navigator and the Discussions panel (SPEC-024 REQ-175.3).
+  const { fullScreen: designFullScreen, designMode } = useDesignMode();
+  // Design mode lets a pinned panel float over the design and Done gives it back (REQ-178.6).
+  const { floatPanel } = layout;
+  useEffect(() => {
+    floatPanel(designMode);
+  }, [floatPanel, designMode]);
+  const navigatorState: RegionState =
+    designFullScreen || !navigatorVisible ? "hidden" : navigatorPinned ? "column" : "overlay";
   const panelState: RegionState =
-    !panelAvailable || !panelOpen ? "hidden" : (effective?.panel.pinned ?? true) ? "column" : "overlay";
+    designFullScreen || !panelAvailable || !panelOpen
+      ? "hidden"
+      : (effective?.panel.pinned ?? true)
+        ? "column"
+        : "overlay";
   const threadExpanded = expanded && panelState !== "hidden";
 
   // The commands of the keymap (Ctrl+B shows or hides the navigator, Ctrl+Shift+D the panel) reach
@@ -375,6 +390,7 @@ function Workbench({
       data-chrome={chrome}
       data-navigator={navigatorState}
       data-panel={panelState}
+      data-design-mode={designMode || undefined}
       data-expanded={threadExpanded || undefined}
       style={shellStyle}
     >
@@ -431,7 +447,7 @@ function Workbench({
           onCommit={layout.commitNavigatorWidth}
         />
       )}
-      {!navigatorPinned && navigatorState === "hidden" && (
+      {!navigatorPinned && navigatorState === "hidden" && !designFullScreen && (
         <div
           className="shell-navigator-edge"
           aria-hidden="true"
@@ -468,11 +484,13 @@ function Workbench({
         )}
         <div className="shell-body">
           <div className="shell-content" inert={threadExpanded}>
-            <DocumentBar
-              selected={shownEntry}
-              onSelect={onSelectionChange}
-              commentControl={<PointerModeControl />}
-            />
+            {!designFullScreen && (
+              <DocumentBar
+                selected={shownEntry}
+                onSelect={onSelectionChange}
+                commentControl={<PointerModeControl />}
+              />
+            )}
             <OpenDocumentNotice />
             <WorkspaceMatchFlow
               specificationId={shownEntry?.kind === "specification" ? shownEntry.specification.id : null}

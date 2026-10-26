@@ -199,6 +199,7 @@ pub(in crate::agent) fn turn(
         continuation.thread_id.is_some(),
         web,
         &policy.denied_reads,
+        model.model.image_input,
     )?;
     let text = prompt(capture, stop.cancellation())?;
     let files = attachments(capture, model.model.image_input)?;
@@ -287,7 +288,8 @@ fn model_reference(model: &CatalogModel, effort: &str) -> Value {
     reference
 }
 
-/// The prompt's image attachments as `data:` URIs; images the model cannot take refuse the turn.
+/// The prompt's image attachments as `data:` URIs; the person's own images the model cannot take
+/// refuse the turn (a design request's pictures are then named by path only, SPEC-024 REQ-184.2).
 fn attachments(capture: &Capture, support: InputSupport) -> Result<Vec<Value>, WorkbenchError> {
     let images = capture.image_inputs()?;
     if !images.is_empty() && support != InputSupport::Supported {

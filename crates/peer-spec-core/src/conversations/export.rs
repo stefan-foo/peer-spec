@@ -69,11 +69,12 @@ impl Workbench {
             }
             // The own person's messages keep the unattributed headings; a remote person is named.
             let person = person.replace(['\r', '\n'], " ");
-            let label = match (author.is_local_human(), by_self) {
-                (true, true) => "Comment".to_owned(),
-                (false, true) => "Agent".to_owned(),
-                (true, false) => format!("Comment · {person}"),
-                (false, false) => format!("Agent · {person}'s agent"),
+            let label = match (&author, by_self) {
+                (Actor::PeerSpec, _) => "Peer Spec".to_owned(),
+                (Actor::LocalHuman, true) => "Comment".to_owned(),
+                (Actor::Provider { .. }, true) => "Agent".to_owned(),
+                (Actor::LocalHuman, false) => format!("Comment · {person}"),
+                (Actor::Provider { .. }, false) => format!("Agent · {person}'s agent"),
             };
             writeln!(output, "## {label}\n\n{}\n", body.trim_end_matches('\n')).unwrap();
         }

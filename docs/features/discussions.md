@@ -231,6 +231,14 @@ from `desktop/`, `npx vitest run src/features/composer src/features/discussions`
 `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs people-agent-requests` (needs two
 apps on one computer).
 
+## Design discussions
+
+A design request (see [Designs](design.md#selecting-and-requests)) is an ordinary discussion with your agent. Its row in the Discussions panel names the design's first place's element and "‹n› places" when the request has several, or "Whole design" when the first place is the whole screen. The design draws the open discussion's numbered places and a small marker at the first place of each other discussion; a number or marker opens that discussion, and opening a discussion from the panel shows its places. The words typed in the selection dialog are the discussion's message; unsent words stay with their element until you send or delete them.
+
+When an element of a discussion can no longer be found in the design, the discussion shows as unattached. **Reattach** waits for a click on an element of the open design and anchors the discussion there, as a new version of its anchor; the earlier anchor stays in its history.
+
+Focused checks: `node scripts/e2e/run.mjs design-select design-request`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- anchors:: discussions::`.
+
 ## Change cards
 
 An agent's change appears in the discussion as one change card under its answer. The header names the change ("Changed requirements.md", "Changed 3 files"), its state when it has one (Accepted, Rejected, Reverted, or why it is held) and the total "+n −m". A change to one file shows that file's lines directly under the header, with its label ("New file", "Deleted file", a rename) beside the title when the whole file changed. A change to several files lists every file as a row with its path, that label and its own "+n −m"; a click on the row opens that file's lines directly under it. The lines sit in a box of bounded height that scrolls by itself, so a large change is never cut to its first lines. One action row follows: **Accept**, **Reject**, **Refresh** (only while the core says the preview is no longer current) and **Open in review**; an accepted change offers **Revert** instead. Decisions go through the normal review and the core checks them again. Viewers and commenters of a joined specification see the card without Accept or Reject.

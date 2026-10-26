@@ -13,6 +13,8 @@ mod change_feed;
 pub mod collaboration;
 pub mod conversations;
 mod creation;
+mod design;
+pub mod design_protocol;
 mod diagnostics;
 mod diagnostics_log;
 mod digest;
@@ -23,7 +25,9 @@ mod files;
 pub mod heading_anchor;
 mod instrumentation;
 mod journal;
+mod local_history;
 mod operations;
+mod own_changes;
 pub mod peer_tokens;
 pub mod people;
 mod platform;
@@ -45,6 +49,7 @@ pub mod storage_maintenance;
 #[cfg(test)]
 mod test_support;
 mod watch;
+pub mod web_browser;
 mod wire;
 mod workbench_state;
 pub use application_job::{
@@ -62,12 +67,46 @@ pub use change_feed::{
 pub use collaboration::hosting::{
     GeneralAccess, ShareOptions, SharePerson, ShareRequest, ShareState, ShareStatus,
 };
+pub use design::arrange::{ArrangeEdit, MAXIMUM_ARRANGE_EDITS, StepStart};
+pub use design::canvas::{
+    CanvasContent, CanvasDocument, CanvasLayout, CanvasNode, CanvasNodeKind, CanvasProblem,
+    CanvasSide, CanvasStep, ScreenResolution,
+};
+pub use design::custom_properties::{CustomProperty, CustomPropertyKind, TokenSource};
+pub use design::edit::{DesignEdit, DesignEditElement, StyleProperty};
+pub use design::look_again::{LOOK_AGAIN_TIMEOUT, LookAgainCheck, LookAgainScreen};
+pub use design::pictures::{CanvasPicture, PICTURE_CACHE_LIMIT, ScreenPictureKey};
+pub use design::request_context::PictureRole;
+pub use design::review::{DesignReviewScreen, DesignReviewViews};
+pub use design::results::{
+    AppliedResult, CanvasResult, CanvasResultScreen, CookingRequest, DesignRequestState,
+    DesignResult, DesignResults, ResultPlace,
+};
+pub use design::source_map::ChangedElements;
+pub use design::variations::{KeptVariation, ResultVariation};
+pub use design::system::{
+    CanvasComponents, ComponentUsage, DesignComponent, DesignSystem, UsedScreen,
+};
+pub use design::requests::{
+    CaptureResult, CapturedPicture, DesignAction, DesignDraft, DesignDraftInput,
+    DesignPictureContent, DesignPlace, DesignPlaceBox, DesignPlaceDetails, DesignPlaceInput,
+    DesignPlaceTarget, DesignRequestListing, DesignSubmitRequest, DesignViewport, DraftRevision,
+    MAXIMUM_PICTURE_EDGE, MAXIMUM_PICTURES, MessageDesignPicture, ScreenOnCanvas, ShownDesignPlace,
+    ShownDesignRequest,
+};
+pub use design::views::{
+    BlockedKind, BlockedReason, BlockedRequest, DesignBody, DesignRefusal, DesignRefusalStatus,
+    DesignServed, DesignView, DesignViewAccounting, DesignViewRequest, DesignViewSource,
+    HistorySide, ReplacedView, design_content_security_policy,
+};
 pub use diagnostics::{DiagnosticsExport, HostDiagnosticFacts};
 pub use diagnostics_log::{LogLevel, record_application_event};
 pub use domain::*;
 pub use execution::{Executor, ExecutorConfig, Lane, LaneLimits};
 pub use instrumentation::HistogramSnapshot;
+pub use local_history::{HistoryKind, HistoryScope, OldestVersion, VersionEntry, VersionHistory};
 pub use operations::OperationId;
+pub use own_changes::{OwnChangeKind, OwnChangeReceipt};
 pub use plugins::{InstalledPlugin, PluginAsset, PluginPackagePreview, PluginViewer};
 pub use recovery::{RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope};
 use std::path::{Path, PathBuf};
@@ -222,9 +261,10 @@ impl Workbench {
         let runs = agent::recover(&store)?.failures;
         // Follow-ups are never sent automatically after a restart; the person sends them again.
         agent::hold_follow_ups_after_restart(&store.connection)?;
+        design::look_again::skip_after_restart(&store.connection)?;
         // Shared-specification replicas reconnect only when the person asks.
         collaboration::replica::pause_after_restart(&store.connection)?;
-        let operations = review::recover(&store)?
+        let mut operations: Vec<_> = review::recover(&store)?
             .into_iter()
             .map(|unrecorded| {
                 (
@@ -234,6 +274,25 @@ impl Workbench {
                 )
             })
             .collect();
+        // Own changes share the source reservation and its blockers (SPEC-024 §22).
+        operations.extend(own_changes::recover(&store)?.into_iter().map(|unrecorded| {
+            (
+                unrecorded.specification_id,
+                unrecorded.operation_id,
+                unrecorded.diagnostic,
+            )
+        }));
+        // Local history's retention and store cap, as after each append (SPEC-024 §26). A failure
+        // keeps more history than the limits allow until the next append; it never blocks opening.
+        if let Err(error) = local_history::enforce_limits(&store.connection, &store.directory) {
+            diagnostics_log::warning(
+                "local_history",
+                format_args!(
+                    "the limits could not be applied at start-up ({}).",
+                    error.code()
+                ),
+            );
+        }
         let activations = agent::scheduling::activate(&store)?;
         let mut session = recovery::RegistryState {
             operations,
@@ -617,12 +676,9 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<anchors::SourceSnapshot, WorkbenchError> {
         cancellation.check()?;
-        if !matches!(
-            files::kind(relative_path),
-            DocumentKind::Markdown | DocumentKind::SourceText
-        ) {
+        if !files::kind(relative_path).is_text() {
             return Err(WorkbenchError::InvalidInput(
-                "Discussion anchors require a supported Markdown or configuration text source file."
+                "Discussion anchors require a supported Markdown, configuration or design text source file."
                     .into(),
             ));
         }
@@ -640,11 +696,14 @@ impl Workbench {
             files::TEXT_LIMIT,
             cancellation,
         )?;
-        if matches!(files::kind(relative_path), DocumentKind::SourceText)
-            && verified.bytes.contains(&0)
+        if matches!(
+            files::kind(relative_path),
+            DocumentKind::SourceText | DocumentKind::Design | DocumentKind::Canvas
+        ) && verified.bytes.contains(&0)
         {
             return Err(WorkbenchError::InvalidEncoding(
-                "Binary null bytes cannot be used as configuration source text.".into(),
+                "Binary null bytes cannot be used as configuration, design or canvas source text."
+                    .into(),
             ));
         }
         let revision = files::digest(&verified.bytes);

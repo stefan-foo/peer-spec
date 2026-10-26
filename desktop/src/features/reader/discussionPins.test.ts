@@ -26,6 +26,7 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   starter: null,
   attention: null,
   group: "Recent",
+  design_request: null,
   ...overrides,
 });
 

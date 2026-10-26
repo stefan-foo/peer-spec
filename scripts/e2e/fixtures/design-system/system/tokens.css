@@ -1,0 +1,27 @@
+/* The design-system fixture's tokens: the colours, radius and spacing every screen shares. */
+:root {
+  --brand: #2563eb;
+  --surface: #ffffff;
+  --text: #1c2024;
+  --radius: 6px;
+  --space: 16px;
+}
+
+ps-button {
+  display: inline-block;
+  padding: 12px 20px;
+  border-radius: var(--radius);
+  background: var(--brand);
+  color: #ffffff;
+  font: 600 16px system-ui, sans-serif;
+}
+
+ps-card {
+  display: block;
+  padding: var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+  font: 15px/1.5 system-ui, sans-serif;
+}

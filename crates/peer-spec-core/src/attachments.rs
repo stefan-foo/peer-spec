@@ -161,6 +161,16 @@ pub struct AttachmentObject {
     pub path: PathBuf,
 }
 
+/// The media type and pixel size of `bytes` when they are an image whose header [`inspect`]
+/// reads (PNG, JPEG, GIF or WebP); `None` for anything else or a damaged header. The desktop host
+/// checks a design picture it captured with it before handing it over (SPEC-024 design §11).
+pub fn image_header(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
+    match image::recognise(bytes)? {
+        Ok(header) => Some((header.media_type, header.width, header.height)),
+        Err(()) => None,
+    }
+}
+
 /// A file checked for attaching, before it has a record ([`inspect`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Candidate {

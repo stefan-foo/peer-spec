@@ -39,7 +39,7 @@ pub struct ComposerPreferences {
 }
 
 impl ComposerPreferences {
-    fn validate(&self) -> Result<(), WorkbenchError> {
+    pub(crate) fn validate(&self) -> Result<(), WorkbenchError> {
         if let Some(model) = &self.model {
             model.validate()?;
         }

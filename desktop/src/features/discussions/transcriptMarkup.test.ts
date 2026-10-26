@@ -33,6 +33,7 @@ const message = (overrides: Partial<Message>): Message => ({
   replies_to: null,
   suggested_replies: [],
   attachments: [],
+  design_pictures: [],
   recorded_at: "2026-10-05T10:42:00.000Z",
   ...overrides,
 });
@@ -735,5 +736,31 @@ describe("attachment markup", () => {
     expect(html).toContain('class="attachment-file"');
     expect(html).not.toContain("attachment-images");
     expect(attachmentsMarkup([])).toBe("");
+  });
+
+  it("names a design picture by its screen and says which picture is missing and why (SPEC-024 REQ-183.3, .4)", () => {
+    const html = transcriptMarkup([
+      message({
+        attachments: [picture(1, 393, 852)],
+        design_pictures: [
+          {
+            screen_path: "designs/checkout.html",
+            variant: null,
+            role: "Request",
+            content: { Attached: { attachment_id: "a1" } },
+          },
+          {
+            screen_path: "designs/ride <2>.html",
+            variant: null,
+            role: "Request",
+            content: { Missing: { reason: "the capture failed (simulated)" } },
+          },
+        ],
+      }),
+    ]);
+    expect(html).toContain(
+      'aria-label="Preview picture of designs/checkout.html" title="Picture of designs/checkout.html"',
+    );
+    expect(html).toContain("No picture of designs/ride &lt;2&gt;.html: the capture failed (simulated)");
   });
 });

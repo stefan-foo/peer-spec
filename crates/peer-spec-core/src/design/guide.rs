@@ -1,0 +1,105 @@
+//! The built-in design guide (SPEC-024 REQ-187.2): how an agent writes and changes designs that
+//! Peer Spec shows. It is application context (`peerspec_design_guide`), sent with the turns that
+//! act on a design request, look-again turns ([`look_again_guide`]), Design a screen and Add,
+//! and is not a prompt template a person edits. Each action adds its own instruction.
+use super::requests::{
+    ADD_STATES_WORDING, CHECK_SIZES_WORDING, DesignAction, FILL_CONTENT_WORDING, POLISH_WORDING,
+};
+
+/// What every design turn is told: the shape of a design file and the limits of the frame that
+/// shows it (REQ-173.2, D4).
+const GUIDE: &str = "Peer Spec shows HTML designs as rendered pages in a sandboxed frame, at the size the person chose. The request below names places on a design: each place is an element (its start tag's byte range and lines in the file), the whole screen or an area, with the person's words and what the page showed there (box in CSS pixels, computed styles, accessible role and name). Read the file at the revision named before you change it; the pictures, when given, show the screen with the places numbered.
+
+How to write and change designs:
+- Keep each screen one self-contained .html file: its own <style> block, or the design system's tokens stylesheet when the specification has one. Link other files by relative paths inside the project.
+- Put colours, spacing, radii and type sizes in custom properties on :root (--color-primary, --space-2, ...) and use them through var(); reuse the design's existing properties before adding new ones.
+- Show states (empty, loading, error, signed in, ...) from the address's fragment (#empty), read with location.hash and the hashchange event, so each state can be opened directly.
+- Make no API calls and open no connections: the frame blocks fetch, XHR, WebSocket, EventSource and beacons. Use fixture data written in the page.
+- Load remote files only from https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net and https://unpkg.com (scripts, styles, fonts), and fonts from https://fonts.googleapis.com and https://fonts.gstatic.com. Anything else is blocked; the request lists what this design tried.
+- No frames, workers, forms that submit, <base> or navigation away from the page.
+- To offer alternatives of an element, write them in its place inside one wrapper carrying data-ps-variants, each alternative in an element carrying data-ps-variant=\"1\", \"2\" and \"3\". Write no other data-ps- attribute.
+- Change only what the request asks for and keep everything else byte for byte; the person reviews the change rendered.";
+
+/// The guide with `action`'s instruction.
+pub(crate) fn design_guide(action: DesignAction) -> String {
+    let instruction = match action {
+        DesignAction::Describe => {
+            "This request: do what the person's words say at each numbered place.".to_owned()
+        }
+        DesignAction::Polish => format!(
+            "This request: \"{POLISH_WORDING}\". Tidy the selected places' spacing, alignment, type and colour with the design's own custom properties; change no content or behaviour."
+        ),
+        DesignAction::Variations => {
+            "This request: write exactly three alternatives of the selection in its place, with the variation markup above: one wrapper element carrying data-ps-variants whose only child elements are the three alternatives, each a complete replacement of the selected element carrying data-ps-variant=\"1\", \"2\" or \"3\". Make them clearly different. Peer Spec shows one at a time, and the person keeps one: the wrapper and the other two are removed and the kept one loses its data-ps-variant attribute, so each must stand on its own.".to_owned()
+        }
+        DesignAction::ComponentEdit => {
+            "This request: edit the shared component in the design system, not the screen.".to_owned()
+        }
+        DesignAction::ComponentUse => {
+            "This request: use the named component of the design system at the place.".to_owned()
+        }
+        DesignAction::AddStates => format!(
+            "This request: \"{ADD_STATES_WORDING}\". Add to the screen of each place an empty, a loading and an error state that it does not show yet, each opened from its fragment (#empty, #loading, #error) as above, with the content those states really have (an empty list's message and its action, a loading skeleton, an error that says what failed and how to retry). Keep the screen as it is when no fragment is given. When the request comes from a canvas, also add each new state as a screen of the same file with the fragment as its subpath, beside the screen."
+        ),
+        DesignAction::FillContent => format!(
+            "This request: \"{FILL_CONTENT_WORDING}\". Replace placeholder text, lorem ipsum, repeated items and empty images at the selected places with realistic fixture content written in the page: plausible names, prices, dates and lengths of text in the design's language, varied from item to item, including a long and a short case. Keep the layout and styles."
+        ),
+        DesignAction::CheckSizes => format!(
+            "This request: \"{CHECK_SIZES_WORDING}\". Besides the request's size, the screen should work at 360 × 780 (small phone), 820 × 1180 (tablet) and 1440 × 900 (desktop) CSS pixels. Fix what breaks at those sizes (overflow and horizontal scrolling, clipped or overlapping text, touch targets under 44 pixels, lines too long to read) with fluid widths and media queries, and keep the screen unchanged at the request's size where it already works."
+        ),
+        DesignAction::NewScreen => {
+            "This request: write the screen the person describes as one new .html file, in a designs/ folder of the specification unless the person names another place. Change no other file.".to_owned()
+        }
+    };
+    format!("{}\n\n{instruction}", guide_for(action))
+}
+
+/// What a look-again turn is told after the request's own instruction (SPEC-024 REQ-185.1): the
+/// pictures show its copy after its change, and it fixes what is wrong once.
+const LOOK_AGAIN: &str = "This turn: Peer Spec rendered your copy of the changed screens at the request's size after your last change; the pictures of the message are what it shows. Compare them with the request and fix what is wrong (layout, overflow, contrast, missing states). Change nothing when it already looks right. Peer Spec does not look again after this turn.";
+
+/// The guide of a look-again turn: [`design_guide`] of the request's `action` with
+/// [`LOOK_AGAIN`].
+pub(crate) fn look_again_guide(action: DesignAction) -> String {
+    format!("{}\n\n{LOOK_AGAIN}", design_guide(action))
+}
+
+/// The canvas format (D39, ADR-007), told on turns whose request involves a canvas.
+const CANVAS_FORMAT: &str = "This request comes from a canvas: a .canvas file in JSON Canvas 1.0 that arranges the specification's screens on one board; canvas_map in the request lists its sections, screens and steps. The format:
+- \"nodes\" are drawn in array order, the first at the bottom. Every node has a unique \"id\", a \"type\" and integer \"x\", \"y\", \"width\" and \"height\" in CSS pixels.
+- A \"group\" node is a section with a \"label\"; the screens inside its box belong to it.
+- A \"file\" node is a screen: \"file\" is an .html design relative to the specification folder, \"width\" and \"height\" are the device size, and an optional \"subpath\" such as \"#payment-failed\" names the state the screen reads from its address's fragment.
+- Other node types (text, link) show as placeholders.
+- \"edges\" are steps: \"id\", \"fromNode\", \"toNode\", optional \"fromSide\" and \"toSide\" (top, right, bottom, left) and \"label\". An edge's \"peerspec\": {\"from\": \"<CSS selector>\"} names the element of the source screen the step starts from; prefer an id selector.
+- The top-level \"peerspec\": {\"version\": 1, \"start\": \"<node id>\"} names the screen Play starts from.
+Change the canvas only when the request asks to add, arrange or connect screens: put a new section before every other node and new screens and steps after the existing ones, and keep every field you do not change, unknown ones included.";
+
+/// `guide` with the canvas format, for a turn whose request involves a canvas (REQ-187.2).
+pub(crate) fn with_canvas_format(guide: String) -> String {
+    format!("{guide}\n\n{CANVAS_FORMAT}")
+}
+
+/// What a new screen asked from a canvas (Add ▸ New screen…, REQ-237.2) changes besides its file:
+/// the canvas gets a node for it, where the request's `beside` says.
+const NEW_SCREEN_ON_CANVAS: &str = "This new screen is asked from the canvas named in the request, so the canvas is the one other file to change: add a \"file\" node for the new screen, sized like the canvas's other screens. When the request names a node as \"beside\", put the new node next to it: to the right of that screen with a gap of 80 pixels, or inside that section when it is a section; without \"beside\", put it in free space to the right of the other nodes. Do not overlap other nodes.";
+
+/// `guide` (with the canvas format) with where a new screen asked from a canvas goes.
+pub(crate) fn new_screen_on_canvas(guide: String) -> String {
+    format!("{guide}\n\n{NEW_SCREEN_ON_CANVAS}")
+}
+
+/// [`GUIDE`], whose opening paragraph describes the places of a request on an existing design;
+/// a new screen has none, so it opens with the frame alone.
+fn guide_for(action: DesignAction) -> String {
+    match (action, GUIDE.split_once("\n\n")) {
+        (DesignAction::NewScreen, Some((_, rules))) => format!("{NEW_SCREEN_OPENING}\n\n{rules}"),
+        _ => GUIDE.to_owned(),
+    }
+}
+
+/// The opening of the guide for a request that names no place (Design a screen, REQ-187.1).
+const NEW_SCREEN_OPENING: &str = "Peer Spec shows HTML designs as rendered pages in a sandboxed frame, at the size the person chose. The person's message describes a screen that does not exist yet.";
+
+#[cfg(test)]
+#[path = "guide_tests.rs"]
+mod tests;

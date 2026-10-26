@@ -16,6 +16,12 @@
 //! title, has no toolbar to draw and needs no window command beyond closing itself and setting its
 //! title (`capabilities/window-discussion.json`).
 //!
+//! The design capture window ([`DESIGN_CAPTURE`], SPEC-024 T5.4) renders the agent's copy of a
+//! design for the look-again pass (`design_capture::look_again`): an application window the design
+//! protocol answers, but named by no capability, so its page can call no command. It is created
+//! shown but never focused, undecorated, without a taskbar entry and beyond every monitor, because
+//! Chromium keeps painting an off-screen window but not a hidden or minimised one.
+//!
 //! The main window is the application window: when it is destroyed the application exits, and
 //! with it every detached discussion window. Closing it quits on Windows and Linux and hides it on
 //! macOS ([`on_main_window_event`]).
@@ -34,6 +40,18 @@ pub(crate) const MAIN: &str = "main";
 
 /// Label prefix of detached discussion windows; `capabilities/main.json` names `discussion-*`.
 const DISCUSSION_PREFIX: &str = "discussion-";
+
+/// Label of the design capture window. No capability names it.
+pub(crate) const DESIGN_CAPTURE: &str = "design-capture";
+
+/// The packaged page the capture window shows (`desktop/public/design-capture.html`).
+const DESIGN_CAPTURE_PAGE: &str = "design-capture.html";
+
+/// The capture window's own size in points; the page is emulated at each request's size.
+const DESIGN_CAPTURE_SIZE: (f64, f64) = (640.0, 480.0);
+
+/// How far beyond the rightmost monitor edge the capture window is placed, in pixels.
+const DESIGN_CAPTURE_OFFSET: i32 = 10_000;
 
 /// The query parameter of a detached discussion window's address that carries the discussion's id.
 /// The interface reads it at startup (`desktop/src/app/windowRoute.ts`); change both together.
@@ -122,10 +140,67 @@ fn bring_forward<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
     window.set_focus()
 }
 
-/// Whether `label` names an application window (the main window or a detached discussion window,
-/// `discussion-<id>`): the windows that show the content surface and may load its protocols.
+/// Whether `label` names an application window (the main window, a detached discussion window,
+/// `discussion-<id>`, or the design capture window): the windows that show the content surface
+/// and may load its protocols.
 pub(crate) fn is_application_window(label: &str) -> bool {
-    label == MAIN || label.starts_with(DISCUSSION_PREFIX)
+    label == MAIN || label.starts_with(DISCUSSION_PREFIX) || label == DESIGN_CAPTURE
+}
+
+/// Opens the design capture window, or returns it when it is open. It is shown (a hidden window
+/// paints nothing), never focused, undecorated, without a taskbar entry, and placed beyond every
+/// monitor so it is never seen; the application's other windows keep the focus.
+pub(crate) fn open_design_capture(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    if let Some(window) = app.get_webview_window(DESIGN_CAPTURE) {
+        return Ok(window);
+    }
+    let (x, y) = beyond_monitors(app)?;
+    let development_server = development_server(app);
+    let window = WebviewWindowBuilder::new(
+        app,
+        DESIGN_CAPTURE,
+        WebviewUrl::App(DESIGN_CAPTURE_PAGE.into()),
+    )
+    .title("Peer Spec")
+    .inner_size(DESIGN_CAPTURE_SIZE.0, DESIGN_CAPTURE_SIZE.1)
+    // Logical here; the physical position below is exact. Either way beyond the monitors, so the
+    // window never shows on one, also not before it is moved.
+    .position(f64::from(x), f64::from(y))
+    // Windows: shown only once it cannot be activated (below).
+    .visible(!cfg!(target_os = "windows"))
+    .focused(false)
+    .decorations(false)
+    .skip_taskbar(true)
+    .resizable(false)
+    .on_navigation(move |url| is_allowed_navigation(url, development_server.as_ref()))
+    .on_new_window(|_, _| NewWindowResponse::Deny)
+    // As for the main window: the design frame must receive no script but its own.
+    .disable_drag_drop_handler()
+    .build()?;
+    window.set_position(PhysicalPosition::new(x, y))?;
+    #[cfg(target_os = "windows")]
+    crate::design_capture::no_activate::show_without_activating(&window)?;
+    Ok(window)
+}
+
+/// A physical position right of every monitor, [`DESIGN_CAPTURE_OFFSET`] beyond the rightmost
+/// edge, at the top of the highest monitor.
+fn beyond_monitors(app: &AppHandle) -> tauri::Result<(i32, i32)> {
+    let monitors = app.available_monitors()?;
+    let right = monitors
+        .iter()
+        .map(|monitor| {
+            let width = i32::try_from(monitor.size().width).unwrap_or(i32::MAX);
+            monitor.position().x.saturating_add(width)
+        })
+        .max()
+        .unwrap_or(0);
+    let top = monitors
+        .iter()
+        .map(|monitor| monitor.position().y)
+        .min()
+        .unwrap_or(0);
+    Ok((right.saturating_add(DESIGN_CAPTURE_OFFSET), top))
 }
 
 /// The label of the detached window of discussion `conversation_id`. Conversation ids are UUIDs,
@@ -363,6 +438,29 @@ mod tests {
         assert_eq!(label, "discussion-0b9e9f0e-2a39-4f43-8d52-3f1d4f7f2c11");
         assert!(is_application_window(&label));
         assert!(!is_application_window("discussionless"));
+    }
+
+    /// The design capture window loads the design protocol like an application window, but no
+    /// capability names it, so its page can call no command (SPEC-024 T5.4).
+    #[test]
+    fn the_design_capture_window_is_served_but_granted_nothing() {
+        assert!(is_application_window(DESIGN_CAPTURE));
+        for json in [
+            include_str!("../capabilities/main.json"),
+            include_str!("../capabilities/app-commands.json"),
+            include_str!("../capabilities/window-attention.json"),
+            include_str!("../capabilities/window-discussion.json"),
+            include_str!("../capabilities/window-chrome-windows.json"),
+            include_str!("../capabilities/window-chrome-macos.json"),
+        ] {
+            let (_, windows, _) = capability(json);
+            assert!(
+                windows
+                    .iter()
+                    .all(|window| window != DESIGN_CAPTURE && window != "*"),
+                "{windows:?}"
+            );
+        }
     }
 
     #[test]

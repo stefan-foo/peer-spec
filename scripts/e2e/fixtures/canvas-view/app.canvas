@@ -1,0 +1,60 @@
+{
+  "edges": [
+    {
+      "fromNode": "welcome",
+      "fromSide": "right",
+      "id": "step-start",
+      "label": "Get started",
+      "peerspec": { "from": "#start" },
+      "toNode": "sign-in",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "sign-in",
+      "fromSide": "right",
+      "id": "step-continue",
+      "label": "Continue",
+      "peerspec": { "from": "#continue" },
+      "toNode": "verify",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "verify",
+      "fromSide": "bottom",
+      "id": "step-verified",
+      "label": "Verified",
+      "peerspec": { "from": "#no-such-button" },
+      "toNode": "cart",
+      "toSide": "top"
+    },
+    {
+      "fromNode": "cart",
+      "fromSide": "right",
+      "id": "step-checkout",
+      "label": "Checkout",
+      "peerspec": { "from": "#checkout" },
+      "toNode": "payment",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "payment",
+      "fromSide": "right",
+      "id": "step-declined",
+      "label": "Card declined",
+      "toNode": "payment-failed",
+      "toSide": "left"
+    }
+  ],
+  "nodes": [
+    { "color": "5", "height": 1012, "id": "section-sign-in", "label": "Sign in", "type": "group", "width": 1659, "x": 0, "y": 0 },
+    { "color": "4", "height": 1012, "id": "section-checkout", "label": "Checkout", "type": "group", "width": 1659, "x": 0, "y": 1200 },
+    { "file": "screens/welcome.html", "height": 852, "id": "welcome", "type": "file", "width": 393, "x": 80, "y": 80 },
+    { "file": "screens/sign-in.html", "height": 852, "id": "sign-in", "type": "file", "width": 393, "x": 633, "y": 80 },
+    { "file": "screens/verify.html", "height": 852, "id": "verify", "type": "file", "width": 393, "x": 1186, "y": 80 },
+    { "file": "screens/cart.html", "height": 852, "id": "cart", "type": "file", "width": 393, "x": 80, "y": 1280 },
+    { "file": "screens/payment.html", "height": 852, "id": "payment", "type": "file", "width": 393, "x": 633, "y": 1280 },
+    { "file": "screens/payment.html", "height": 852, "id": "payment-failed", "subpath": "#payment-failed", "type": "file", "width": 393, "x": 1186, "y": 1280 },
+    { "height": 240, "id": "sticker", "type": "sticker", "width": 320, "x": 1800, "y": 80 }
+  ],
+  "peerspec": { "start": "welcome", "version": 1 }
+}

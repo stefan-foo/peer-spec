@@ -1,6 +1,6 @@
 # ADR-008 — Direct edits and arranging are own changes, written at once without a proposal
 
-Status: **Proposed (2026-10-24), revised 2026-10-25.** Follows D40, D44, D48–D51 and D54.
+Status: **Proposed (2026-10-24), revised 2026-10-25.** Follows D40, D44, D48–D51 and D54; guests' own changes cut by D60.
 
 ## Context
 
@@ -20,8 +20,9 @@ change card or message. An own change has its own operation row (`own_change_ope
 `creation_operations`), which exists only while the write runs or waits for recovery, and holds the specification's
 source reservation like an acceptance; acceptance's `source_operations` stay unchanged. Only the person's own focus
 in the app triggers a write (D50), and a screen showing an agent's result takes no own changes (D51). Agent changes
-keep needing reviewed acceptance; the invariant is reworded to say so. In a shared specification a guest's own change
-is sent to the host, which writes and records it.
+keep needing reviewed acceptance; the invariant is reworded to say so. In a shared specification guests make no own
+changes in this specification (D60, revised 2026-10-25): the earlier plan of a guest `OwnChange` command that the host
+writes and records under the guest's name is cut; a later specification can add it.
 
 ## Alternatives
 

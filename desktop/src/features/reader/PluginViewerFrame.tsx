@@ -163,7 +163,10 @@ export function PluginViewerFrame({
     if (readySignals === 0) return;
     // The frame has an opaque origin, so "*" is the only target origin that reaches it.
     frameRef.current?.contentWindow?.postMessage(
-      viewerLoadMessage({ path, source, revision }, appearance, { reference: canReference, refine: canRefine }),
+      viewerLoadMessage({ path, source, revision }, appearance, {
+        reference: canReference,
+        refine: canRefine,
+      }),
       "*",
     );
   }, [readySignals, path, source, revision, appearance, canReference, canRefine]);

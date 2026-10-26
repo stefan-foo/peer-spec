@@ -1,0 +1,568 @@
+{
+  "frame": {
+    "toHost": {
+      "message": {
+        "fields": {
+          "name": {
+            "limit": "maximumNameBytes",
+            "type": "string"
+          },
+          "payload": {
+            "type": "record"
+          }
+        },
+        "purpose": "A design-frame message (`messages`) and its payload."
+      }
+    },
+    "versionKey": "peerSpecProtocol"
+  },
+  "hostMessages": {
+    "applyTweaks": {
+      "fields": {
+        "tweaks": {
+          "items": "tweak",
+          "limit": "maximumTweaks",
+          "type": "array"
+        }
+      },
+      "purpose": "While a token of Tweaks is being changed, show the values on the root element, replacing the previous tweak preview; nothing is written."
+    },
+    "measure": {
+      "fields": {},
+      "purpose": "Report ready and boxes now."
+    },
+    "preview": {
+      "fields": {
+        "previews": {
+          "items": "stylePreview",
+          "limit": "maximumPlaces",
+          "type": "array"
+        }
+      },
+      "purpose": "While a value of the properties panel is being changed, show it on the elements at the offsets as an inline style, replacing the previous preview; nothing is written."
+    },
+    "revertPreviews": {
+      "fields": {},
+      "purpose": "Remove every previewed style and tweak, restoring the inline styles the design had."
+    },
+    "scrollTo": {
+      "fields": {
+        "x": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        },
+        "y": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        }
+      },
+      "purpose": "Scroll the document to x, y in CSS pixels at once (the other side of a rendered review scrolled); from then on the probe reports scroll."
+    },
+    "select": {
+      "fields": {
+        "offset": {
+          "limit": "maximumOffset",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "purpose": "After an own change reloaded the design, the selection is restored on the element at offset: the probe answers with a pick of the one element that carries it (shift and double false), which the host checks like any pick, or with nothing."
+    },
+    "selectRelative": {
+      "fields": {
+        "direction": {
+          "limit": "maximumNameBytes",
+          "type": "string",
+          "values": [
+            "parent",
+            "child"
+          ]
+        },
+        "offset": {
+          "limit": "maximumOffset",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "purpose": "The selection moved to the parent or first child of the element at offset (`[` and `]`): the probe answers with a pick of that element, which the host checks like any pick, or with nothing when there is none."
+    },
+    "setPlaces": {
+      "fields": {
+        "offsets": {
+          "items": "integer",
+          "limit": "maximumPlaces",
+          "type": "array"
+        }
+      },
+      "purpose": "The offsets whose boxes the probe reports in boxes (numbers and outlines are drawn by the host); an empty list stops the reports."
+    },
+    "setSteps": {
+      "fields": {
+        "steps": {
+          "items": "stepSelector",
+          "limit": "maximumSteps",
+          "type": "array"
+        }
+      },
+      "purpose": "The steps of a canvas that start from this screen, each with the CSS selector of its start element (peerspec.from); the probe answers with stepBoxes and reports them again when the layout changes. An empty list stops the reports."
+    },
+    "setTool": {
+      "fields": {
+        "tool": {
+          "limit": "maximumNameBytes",
+          "type": "string",
+          "values": [
+            "none",
+            "select",
+            "play",
+            "inert"
+          ]
+        }
+      },
+      "purpose": "The tool the design bar holds. With a tool other than none the design's own handlers do not receive the clicks and keys the tool uses; select reports hover, pick and clear; play reports stepClicked and missed."
+    }
+  },
+  "impliedTags": [
+    "html",
+    "head",
+    "body",
+    "tbody"
+  ],
+  "keys": {
+    "tool": [
+      "v",
+      "r",
+      "p",
+      "[",
+      "]",
+      "Enter"
+    ]
+  },
+  "limits": {
+    "maximumBlockedEntries": 50,
+    "maximumClassesBytes": 512,
+    "maximumContentCharacters": 10000,
+    "maximumDirectiveBytes": 64,
+    "maximumExcerptCharacters": 200,
+    "maximumGeometryMagnitude": 1000000,
+    "maximumIdentifierBytes": 256,
+    "maximumKeyBytes": 32,
+    "maximumNameBytes": 64,
+    "maximumOffset": 2097152,
+    "maximumPathSteps": 32,
+    "maximumPlaces": 24,
+    "maximumRoleBytes": 32,
+    "maximumSelectorBytes": 512,
+    "maximumSteps": 64,
+    "maximumStyleValueBytes": 200,
+    "maximumTagBytes": 64,
+    "maximumTokenNameBytes": 128,
+    "maximumTweaks": 64,
+    "maximumUrlBytes": 2048,
+    "viewIDLength": 32
+  },
+  "messages": {
+    "blocked": {
+      "fields": {
+        "entries": {
+          "items": "blockedRequest",
+          "limit": "maximumBlockedEntries",
+          "type": "array"
+        }
+      },
+      "purpose": "Loads the frame's content security policy refused (securitypolicyviolation), in the order they happened. The host adds them to the view's blocked list."
+    },
+    "boxes": {
+      "fields": {
+        "places": {
+          "items": "placeBounds",
+          "limit": "maximumPlaces",
+          "type": "array"
+        }
+      },
+      "purpose": "The boxes of the places the host set (setPlaces), by their offsets, after a resize, scroll or change of the document, or when measured. bounds is null when no element carries the offset; visible is false when it is not drawn (hidden or empty); styles are the element's computed styles now (null without an element), which the properties panel shows."
+    },
+    "clear": {
+      "fields": {
+        "shift": {
+          "type": "boolean"
+        }
+      },
+      "purpose": "With Select, a click on empty space (the document's background, or an element with no place): the host clears the selection unless Shift was held."
+    },
+    "hover": {
+      "fields": {
+        "bounds": {
+          "nullable": true,
+          "record": "bounds",
+          "type": "record"
+        },
+        "offset": {
+          "limit": "maximumOffset",
+          "minimum": 0,
+          "nullable": true,
+          "type": "integer"
+        }
+      },
+      "purpose": "With Select, the element under the pointer changed or moved: the offset of its place (itself or its nearest ancestor with a place of its own) and that place's box, or both null over nothing (the document's background)."
+    },
+    "key": {
+      "fields": {
+        "alt": {
+          "type": "boolean"
+        },
+        "code": {
+          "limit": "maximumKeyBytes",
+          "type": "string"
+        },
+        "control": {
+          "type": "boolean"
+        },
+        "key": {
+          "limit": "maximumKeyBytes",
+          "type": "string"
+        },
+        "meta": {
+          "type": "boolean"
+        },
+        "shift": {
+          "type": "boolean"
+        }
+      },
+      "purpose": "A key the frame does not keep: Esc, F6, F11, a Ctrl or Cmd shortcut, or a tool key while a tool is active. Keys that write are dropped by the host (D50)."
+    },
+    "link": {
+      "fields": {
+        "kind": {
+          "limit": "maximumNameBytes",
+          "type": "string",
+          "values": [
+            "fragment",
+            "design",
+            "other"
+          ]
+        },
+        "url": {
+          "limit": "maximumUrlBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "A link the probe kept from navigating the frame: a design path on the design origin (with its fragment), or any other URL. The host decides what it opens."
+    },
+    "missed": {
+      "fields": {},
+      "purpose": "In Play, a click on nothing that starts a step: the host briefly outlines the elements that do."
+    },
+    "pick": {
+      "fields": {
+        "bounds": {
+          "record": "bounds",
+          "type": "record"
+        },
+        "content": {
+          "limit": "maximumContentCharacters",
+          "limitIn": "characters",
+          "nullable": true,
+          "type": "string"
+        },
+        "double": {
+          "type": "boolean"
+        },
+        "name": {
+          "limit": "maximumExcerptCharacters",
+          "limitIn": "characters",
+          "type": "string"
+        },
+        "offset": {
+          "limit": "maximumOffset",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "items": "pathStep",
+          "limit": "maximumPathSteps",
+          "type": "array"
+        },
+        "reason": {
+          "limit": "maximumNameBytes",
+          "type": "string",
+          "values": [
+            "own",
+            "scriptMade",
+            "browserAdded"
+          ]
+        },
+        "role": {
+          "limit": "maximumRoleBytes",
+          "type": "string"
+        },
+        "shift": {
+          "type": "boolean"
+        },
+        "styles": {
+          "record": "computedStyles",
+          "type": "record"
+        },
+        "text": {
+          "limit": "maximumExcerptCharacters",
+          "limitIn": "characters",
+          "type": "string"
+        }
+      },
+      "purpose": "With Select, a click on an element: the offset of its place and why it is placed there, the clicked element's own path from the root (the last step is the element) and text excerpt, its whole text when it has no child elements (null otherwise, or when longer than the limit), the place's box, the clicked element's computed styles, accessible role and name (computed from markup), whether Shift was held, and whether the click is the second of a double-click (which opens the text field)."
+    },
+    "ready": {
+      "fields": {
+        "fontsReady": {
+          "type": "boolean"
+        },
+        "height": {
+          "limit": "maximumGeometryMagnitude",
+          "minimum": 0,
+          "type": "number"
+        },
+        "viewID": {
+          "limit": "viewIDLength",
+          "type": "string"
+        },
+        "width": {
+          "limit": "maximumGeometryMagnitude",
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "purpose": "The design loaded in its view: the view id the probe was served for, the document's size in CSS pixels, and whether its fonts finished loading. Sent again when the fonts finish."
+    },
+    "scroll": {
+      "fields": {
+        "x": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        },
+        "y": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        }
+      },
+      "purpose": "The document's scroll position changed, in CSS pixels (review scroll sync, REQ-186.1). Reported only after the host's first scrollTo, at most once per animation frame, and not for the position a scrollTo itself set."
+    },
+    "stepBoxes": {
+      "fields": {
+        "steps": {
+          "items": "stepBounds",
+          "limit": "maximumSteps",
+          "type": "array"
+        }
+      },
+      "purpose": "The boxes of the elements the steps the host set (setSteps) start from, by step, after the steps were set, a resize, scroll or change of the document, or when measured. bounds is null when the selector matches no element (or is not a valid selector); the host then draws the step from the screen's side, marked start element not found."
+    },
+    "stepClicked": {
+      "fields": {
+        "step": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "In Play, a click on an element that matches the selector of a step the host set (setSteps), or inside it: the step's id. The host shows the step's target screen only when the step leaves the screen it shows."
+    }
+  },
+  "probe": {
+    "offsetAttribute": "data-ps-at",
+    "path": "__peerspec/probe.js"
+  },
+  "protocolVersion": 1,
+  "records": {
+    "blockedRequest": {
+      "directive": {
+        "limit": "maximumDirectiveBytes",
+        "type": "string"
+      },
+      "kind": {
+        "limit": "maximumDirectiveBytes",
+        "type": "string",
+        "values": [
+          "script",
+          "style",
+          "font",
+          "image",
+          "media",
+          "connection",
+          "frame",
+          "form",
+          "worker",
+          "other"
+        ]
+      },
+      "url": {
+        "limit": "maximumUrlBytes",
+        "type": "string"
+      }
+    },
+    "bounds": {
+      "height": {
+        "limit": "maximumGeometryMagnitude",
+        "minimum": 0,
+        "type": "number"
+      },
+      "width": {
+        "limit": "maximumGeometryMagnitude",
+        "minimum": 0,
+        "type": "number"
+      },
+      "x": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "y": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      }
+    },
+    "computedStyles": {
+      "backgroundColor": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      },
+      "borderRadius": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      },
+      "color": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      },
+      "display": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      },
+      "fontFamily": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      },
+      "fontSize": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      },
+      "fontWeight": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      },
+      "gap": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      },
+      "height": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      },
+      "lineHeight": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      },
+      "margin": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      },
+      "padding": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      },
+      "width": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      }
+    },
+    "pathStep": {
+      "classes": {
+        "limit": "maximumClassesBytes",
+        "type": "string"
+      },
+      "id": {
+        "limit": "maximumIdentifierBytes",
+        "type": "string"
+      },
+      "tag": {
+        "limit": "maximumTagBytes",
+        "type": "string"
+      }
+    },
+    "placeBounds": {
+      "bounds": {
+        "nullable": true,
+        "record": "bounds",
+        "type": "record"
+      },
+      "offset": {
+        "limit": "maximumOffset",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "styles": {
+        "nullable": true,
+        "record": "computedStyles",
+        "type": "record"
+      },
+      "visible": {
+        "type": "boolean"
+      }
+    },
+    "stepBounds": {
+      "bounds": {
+        "nullable": true,
+        "record": "bounds",
+        "type": "record"
+      },
+      "step": {
+        "limit": "maximumIdentifierBytes",
+        "type": "string"
+      }
+    },
+    "stepSelector": {
+      "selector": {
+        "limit": "maximumSelectorBytes",
+        "type": "string"
+      },
+      "step": {
+        "limit": "maximumIdentifierBytes",
+        "type": "string"
+      }
+    },
+    "stylePreview": {
+      "offset": {
+        "limit": "maximumOffset",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "property": {
+        "limit": "maximumNameBytes",
+        "type": "string",
+        "values": [
+          "font-family",
+          "font-size",
+          "font-weight",
+          "line-height",
+          "color",
+          "background-color",
+          "padding",
+          "margin",
+          "gap",
+          "border-radius"
+        ]
+      },
+      "value": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      }
+    },
+    "tweak": {
+      "name": {
+        "limit": "maximumTokenNameBytes",
+        "type": "string"
+      },
+      "value": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      }
+    }
+  }
+}

@@ -37,8 +37,8 @@ use peer_spec_core::conversations::{
 use peer_spec_core::discussions::{DiscussionAnchor, SpecificationDiscussionAnchor};
 use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken};
 use peer_spec_core::preferences::{
-    AgentEditPreferences, DefaultModels, DocumentReading, InlineChatDefaults, ModelDefault,
-    ModelPickerState, PresentationPreferences, ReadingHistory,
+    AgentEditPreferences, DefaultModels, DesignLookAgainPreference, DocumentReading,
+    InlineChatDefaults, ModelDefault, ModelPickerState, PresentationPreferences, ReadingHistory,
 };
 use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::FrameMessage;
@@ -104,6 +104,7 @@ fn types() -> Types {
         .register::<AddProjectResult>()
         .register::<ProjectTrust>()
         .register::<PresentationPreferences>()
+        .register::<DesignLookAgainPreference>()
         .register::<ReadingHistory>()
         .register::<DocumentReading>()
         .register::<ChosenFolder>()
@@ -115,6 +116,31 @@ fn types() -> Types {
         .register::<peer_spec_core::OpenDocument>()
         .register::<ImageDocument>()
         .register::<FrameMessage>()
+        .register::<peer_spec_core::DesignViewRequest>()
+        .register::<peer_spec_core::DesignView>()
+        .register::<peer_spec_core::DesignReviewViews>()
+        .register::<peer_spec_core::DesignResults>()
+        .register::<peer_spec_core::ScreenOnCanvas>()
+        .register::<peer_spec_core::KeptVariation>()
+        .register::<peer_spec_core::CanvasDocument>()
+        .register::<peer_spec_core::ScreenPictureKey>()
+        .register::<peer_spec_core::DesignSystem>()
+        .register::<crate::commands::canvas::ShownCanvasPicture>()
+        .register::<peer_spec_core::design_protocol::DesignMessage>()
+        .register::<peer_spec_core::DesignViewAccounting>()
+        .register::<crate::design_capture::DesignPictureClip>()
+        .register::<peer_spec_core::DesignDraft>()
+        .register::<peer_spec_core::DesignDraftInput>()
+        .register::<peer_spec_core::DesignSubmitRequest>()
+        .register::<peer_spec_core::ShownDesignRequest>()
+        .register::<peer_spec_core::DesignRequestListing>()
+        .register::<peer_spec_core::agent::DesignComposerRequest>()
+        .register::<peer_spec_core::VersionHistory>()
+        .register::<peer_spec_core::HistoryScope>()
+        .register::<peer_spec_core::OwnChangeReceipt>()
+        .register::<peer_spec_core::DesignEdit>()
+        .register::<peer_spec_core::CustomProperty>()
+        .register::<peer_spec_core::ArrangeEdit>()
         .register::<PluginPackagePreview>()
         .register::<InstalledPlugin>()
         .register::<PluginViewer>()

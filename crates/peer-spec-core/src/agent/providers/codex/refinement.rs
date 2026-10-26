@@ -60,6 +60,7 @@ pub(in crate::agent) fn execute(
                 skills: !prepared.inputs.is_empty(),
                 ..ProtocolContract::default()
             },
+            design_pictures: false,
             policy,
             network: false,
             approvals: super::policy::Approvals::Never,
