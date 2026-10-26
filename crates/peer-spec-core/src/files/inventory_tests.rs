@@ -64,6 +64,31 @@ fn html_files_are_designs_and_listed() {
     );
 }
 
+/// `.canvas` files are canvases (SPEC-024 REQ-231.1), in any letter case: text for the
+/// byte-level rules and listed like other documents.
+#[test]
+fn canvas_files_are_canvases_and_listed() {
+    for (name, expected_canvas) in [
+        ("app.canvas", true),
+        ("flow.CANVAS", true),
+        ("app.canvas.json", false),
+        ("canvas", false),
+    ] {
+        assert_eq!(
+            matches!(kind(name), DocumentKind::Canvas),
+            expected_canvas,
+            "{name}"
+        );
+    }
+    assert!(kind("app.canvas").is_text());
+    let specification = Specification::new();
+    std::fs::write(specification.0.join("notes/app.canvas"), "{}").unwrap();
+    assert_eq!(
+        paths(&specification.inventory()),
+        ["README.md", "notes/Other.md", "notes/app.canvas"]
+    );
+}
+
 #[test]
 fn an_unreadable_entry_leaves_the_other_documents_readable() {
     let specification = Specification::new();

@@ -37,8 +37,8 @@ use peer_spec_core::conversations::{
 use peer_spec_core::discussions::{DiscussionAnchor, SpecificationDiscussionAnchor};
 use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken};
 use peer_spec_core::preferences::{
-    AgentEditPreferences, DefaultModels, DocumentReading, InlineChatDefaults, ModelDefault,
-    ModelPickerState, PresentationPreferences, ReadingHistory,
+    AgentEditPreferences, DefaultModels, DesignLookAgainPreference, DocumentReading,
+    InlineChatDefaults, ModelDefault, ModelPickerState, PresentationPreferences, ReadingHistory,
 };
 use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::FrameMessage;
@@ -103,6 +103,7 @@ fn types() -> Types {
         .register::<AddProjectResult>()
         .register::<ProjectTrust>()
         .register::<PresentationPreferences>()
+        .register::<DesignLookAgainPreference>()
         .register::<ReadingHistory>()
         .register::<DocumentReading>()
         .register::<ChosenFolder>()
@@ -117,6 +118,7 @@ fn types() -> Types {
         .register::<peer_spec_core::DesignViewRequest>()
         .register::<peer_spec_core::DesignView>()
         .register::<peer_spec_core::DesignReviewViews>()
+        .register::<peer_spec_core::CanvasDocument>()
         .register::<peer_spec_core::design_protocol::DesignMessage>()
         .register::<peer_spec_core::DesignViewAccounting>()
         .register::<crate::design_capture::DesignPictureClip>()

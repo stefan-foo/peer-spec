@@ -1412,6 +1412,12 @@ pub(super) fn build(
         .transpose()?;
     let mut manifest = input.manifest;
     manifest.sources = sources;
+    // A request sent from a canvas carries the map of the saved canvas (SPEC-024 REQ-231.5).
+    if manifest.specification_id.is_some()
+        && let Some(request) = manifest.design_request.as_mut()
+    {
+        request.freeze_canvas_map(&source_root, cancellation)?;
+    }
     manifest.selected_refinement = selected_refinement;
     manifest.review_comments = input
         .review_comments
@@ -3323,6 +3329,7 @@ Later.
         frozen.manifest.design_request = Some(DesignRequestContext {
             action: DesignAction::Polish,
             canvas: None,
+            canvas_map: None,
             viewport: DesignViewport {
                 width: 1280,
                 height: 800,
@@ -3393,6 +3400,7 @@ Later.
         screen.manifest.design_request = Some(DesignRequestContext {
             action: DesignAction::NewScreen,
             canvas: None,
+            canvas_map: None,
             viewport: DesignViewport {
                 width: 0,
                 height: 0,
@@ -3428,6 +3436,57 @@ Later.
                 .get("peerspec_design_guide")
                 .is_none()
         );
+    }
+
+    /// SPEC-024 REQ-231.5, REQ-187.2: a request sent from a canvas carries the map of the saved
+    /// canvas in its entry, and its guide adds the canvas format.
+    #[test]
+    fn a_canvas_request_carries_the_canvas_map_and_the_canvas_guide() {
+        use crate::design::request_context::DesignRequestContext;
+        use crate::design::requests::{DesignAction, DesignViewport};
+        let fixture = ProposalFixture::new();
+        std::fs::write(
+            fixture.root.join("spec/app.canvas"),
+            r#"{"nodes":[{"id":"map","type":"file","file":"screens/map.html","x":0,"y":0,"width":393,"height":852}],"edges":[]}"#,
+        )
+        .unwrap();
+        let app = fixture.app();
+        let mut frozen = request_edit_input(&fixture, &app);
+        frozen.manifest.design_request = Some(DesignRequestContext {
+            action: DesignAction::Describe,
+            canvas: Some("app.canvas".into()),
+            canvas_map: None,
+            viewport: DesignViewport {
+                width: 393,
+                height: 852,
+                name: None,
+            },
+            places: Vec::new(),
+            blocked_requests: Vec::new(),
+            pictures: Vec::new(),
+            missing_pictures: Vec::new(),
+            look_again: false,
+        });
+        let first = continued_turn(&fixture, &frozen, None, true);
+        let request: serde_json::Value = serde_json::from_str(
+            &untrusted_entry(&first.directory, "peerspec_design_request")
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(request["canvas"], "app.canvas");
+        assert_eq!(
+            request["canvas_map"],
+            "Canvas app.canvas. Play starts at screens/map.html.\n\
+             Screens outside sections:\n\
+             - screens/map.html, 393 × 852 (node \"map\")"
+        );
+        let context = first
+            .additional_context(EditingMeans::ConfinedCommands, None)
+            .unwrap();
+        let guide = context["peerspec_design_guide"]["value"].as_str().unwrap();
+        assert!(guide.starts_with(&crate::design::guide::design_guide(DesignAction::Describe)));
+        assert!(guide.contains("JSON Canvas 1.0") && guide.contains("\"peerspec\""));
     }
 
     /// SPEC-026 D8, SCN-426: after the first turn the agent receives every message it may read

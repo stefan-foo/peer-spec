@@ -324,6 +324,7 @@ pub(crate) fn kind(path: &str) -> DocumentKind {
         Some("png" | "jpg" | "jpeg" | "gif" | "webp") => DocumentKind::Image,
         Some("config" | "json" | "yaml" | "yml") => DocumentKind::SourceText,
         Some("html" | "htm") => DocumentKind::Design,
+        Some("canvas") => DocumentKind::Canvas,
         _ => DocumentKind::Unsupported,
     }
 }
