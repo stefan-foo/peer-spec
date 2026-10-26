@@ -1439,9 +1439,10 @@ pub(crate) fn release(connection: &Connection, run_id: &str) -> Result<(), Workb
 /// Replaces one file of a settled context's copy outside a turn (SPEC-024 D36, Keep this): the
 /// copy's `path` must still hold the bytes of digest `expected` (the pending proposal's after
 /// side); `bytes` are written through a fresh stage renamed over it. Returns the copy file as
-/// [`record_revision`] records it. Runs without the writer; the caller checks the record again in
-/// the transaction that records the revision, and a turn's preparation verifies the copy against
-/// whatever record it finds, so a revision that is never recorded leaves no trusted state behind.
+/// [`record_revision`] records it. The caller holds the writer and has checked
+/// [`require_carries`] in the transaction that records the revision, so no turn is admitted to the
+/// copy while it changes; a turn's preparation verifies the copy against whatever record it finds,
+/// so a revision that is never recorded leaves no trusted state behind.
 ///
 /// Errors: the copy no longer holds `expected` (`Conflict`), file-system failures (`Io`).
 pub(crate) fn replace_copy_file(
@@ -1474,21 +1475,18 @@ pub(crate) fn replace_copy_file(
     })
 }
 
-/// Records, in the caller's transaction, that the settled context `context_id` now carries
-/// `revision`, a version of its pending proposal `revised` whose copy file `written` was replaced
-/// by [`replace_copy_file`] (SPEC-024 D36). The record must still be `Collected` with `revised`
-/// and no running turn.
+/// The record of the settled context `context_id`, read in the caller's transaction, when it is
+/// `Collected` with its pending proposal `revised` and no running turn: the state Keep this may
+/// rewrite the copy in (SPEC-024 D36).
 ///
 /// Errors: `Conflict` when a turn holds the workspace ("still cooking") or the record no longer
 /// carries `revised`.
-pub(crate) fn record_revision(
+pub(crate) fn require_carries(
     connection: &Connection,
     context_id: &str,
     revised: &str,
-    revision: &str,
-    written: CopyFile,
-) -> Result<(), WorkbenchError> {
-    let Some(mut record) = load(connection, context_id)? else {
+) -> Result<WorkspaceRecord, WorkbenchError> {
+    let Some(record) = load(connection, context_id)? else {
         return Err(WorkbenchError::Conflict(
             "The agent’s copy no longer holds this result.".into(),
         ));
@@ -1498,12 +1496,27 @@ pub(crate) fn record_revision(
             "Your agent is still cooking. Try again when it’s done.".into(),
         ));
     }
-    if record.settled != SettledState::Collected || record.proposal_id.as_deref() != Some(revised)
-    {
+    if record.settled != SettledState::Collected || record.proposal_id.as_deref() != Some(revised) {
         return Err(WorkbenchError::Conflict(
             "The agent’s copy no longer holds this result.".into(),
         ));
     }
+    Ok(record)
+}
+
+/// Records, in the caller's transaction, that the settled context `context_id` now carries
+/// `revision`, a version of its pending proposal `revised` whose copy file `written` was replaced
+/// by [`replace_copy_file`] (SPEC-024 D36). The record must still pass [`require_carries`].
+///
+/// Errors: those of [`require_carries`].
+pub(crate) fn record_revision(
+    connection: &Connection,
+    context_id: &str,
+    revised: &str,
+    revision: &str,
+    written: CopyFile,
+) -> Result<(), WorkbenchError> {
+    let mut record = require_carries(connection, context_id, revised)?;
     record.proposal_id = Some(revision.to_owned());
     match record
         .copy
