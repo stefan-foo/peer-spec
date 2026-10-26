@@ -8,6 +8,7 @@ import type {
   DiscussionAnchor,
   DocumentEntry,
   DocumentSnapshot,
+  DocumentSelection,
   RenderedSelection,
   SpecificationRow,
   SubmitReceipt,
@@ -551,6 +552,62 @@ export function DocumentReader({
     },
     [shownRevision, specification.id, path, insertInOpenComposer],
   );
+  // Extension selections already name UTF-16 offsets of the saved source. They never use the
+  // renderer's span map; the core validates their revision and creates the same source anchors.
+  const viewerSelectionGeneration = useRef(0);
+  useEffect(
+    () => () => {
+      // Navigation, permission changes and unmounting invalidate pending presentation actions.
+      viewerSelectionGeneration.current += 1;
+    },
+    [specification.id, path, shownRevision, canComment, reattaching],
+  );
+  const referenceViewerSelection = useCallback(
+    async (selection: DocumentSelection) => {
+      if (shownRevision === null || !canComment || reattaching !== null || openId === null) {
+        throw new Error("Open a discussion or draft before referencing this element in chat.");
+      }
+      const generation = viewerSelectionGeneration.current;
+      const candidate = await passageReference(specification.id, path, shownRevision, selection);
+      if (viewerSelectionGeneration.current !== generation) {
+        throw new Error("The document or its permissions changed. Select the element again.");
+      }
+      await insertInOpenComposer(insertionForReference(candidate));
+    },
+    [shownRevision, canComment, reattaching, openId, specification.id, path, insertInOpenComposer],
+  );
+  const refineViewerSelection = useCallback(
+    async (selection: DocumentSelection) => {
+      if (shownRevision === null || !canComment || reattaching !== null) {
+        throw new Error("This document cannot start an agent draft right now.");
+      }
+      const generation = viewerSelectionGeneration.current;
+      const requireCurrent = () => {
+        if (viewerSelectionGeneration.current !== generation) {
+          throw new Error("The document or its permissions changed. Select the element again.");
+        }
+      };
+      const draft = await startInlineDiscussionDraft(
+        specification.id,
+        crypto.randomUUID(),
+        path,
+        shownRevision,
+        selection,
+      );
+      requireCurrent();
+      const preferences = { ...draft.composer_preferences, to: { kind: "own_agent" } as const };
+      if (!sameRecipient(preferences.to, draft.composer_preferences.to)) {
+        await saveComposerPreferences(draft.id, preferences);
+        requireCurrent();
+      }
+      const anchor = await readDraftAnchor(draft.id);
+      requireCurrent();
+      beginInlineDraft({ ...draft, composer_preferences: preferences }, anchor);
+      setPointedDraft(null);
+      openDraft(draft.id);
+    },
+    [shownRevision, canComment, reattaching, specification.id, path, beginInlineDraft, openDraft],
+  );
   // One repair request per saved diagram; another click focuses its retained draft or discussion.
   const repairDrafts = useRef(new Map<string, string>());
   const repairStarting = useRef(false);
@@ -1019,6 +1076,10 @@ export function DocumentReader({
             viewer={viewerSnapshot.viewer}
             title={document.title}
             document={{ path, source: viewerSnapshot.source, revision: viewerSnapshot.revision }}
+            onReference={
+              canComment && reattaching === null && openId !== null ? referenceViewerSelection : undefined
+            }
+            onRefine={canComment && reattaching === null ? refineViewerSelection : undefined}
           />
         )}
         {showsSource && (

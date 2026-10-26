@@ -4,6 +4,7 @@ import {
   isViewerReady,
   isViewerRequest,
   readViewerRequest,
+  readViewerSelection,
   viewerErrorResponse,
   viewerLoadMessage,
   viewerResultResponse,
@@ -26,11 +27,57 @@ describe("extension viewer messages", () => {
       version: 1,
       document,
       appearance: "dark",
+      capabilities: { reference: false, refine: false },
     });
   });
 
+  it("binds source actions to the loaded path and revision and rejects invalid UTF-16 boundaries", () => {
+    const document = { path: "order.demo.yaml", revision: "r1", source: "id: 🦊\n" };
+    const request = {
+      type: "peer-spec/selection",
+      id: "s1",
+      action: "refine",
+      path: document.path,
+      revision: "r1",
+      selection: { start_utf16: 0, end_utf16: document.source.length },
+    };
+    expect(readViewerSelection(request, document)).toEqual({
+      id: "s1",
+      action: "refine",
+      selection: { start_utf16: 0, end_utf16: document.source.length, kind: "Text" },
+    });
+    for (const changed of [{ path: "other.demo.yaml" }, { revision: "r0" }]) {
+      expect(readViewerSelection({ ...request, ...changed }, document)).toEqual(
+        viewerErrorResponse("s1", "The document changed. Select the element again in the current model."),
+      );
+    }
+    for (const selection of [
+      null,
+      {},
+      { start_utf16: -1, end_utf16: 3 },
+      { start_utf16: 2, end_utf16: 2 },
+      { start_utf16: 0, end_utf16: 99 },
+      { start_utf16: 0.5, end_utf16: 3 },
+      { start_utf16: 0, end_utf16: 5 },
+      { start_utf16: 5, end_utf16: 7 },
+    ]) {
+      expect(readViewerSelection({ ...request, selection }, document)).toEqual(
+        viewerErrorResponse("s1", "Select a nonempty passage of the displayed document."),
+      );
+    }
+    expect(readViewerSelection({ ...request, action: "submit" }, document)).toEqual(
+      viewerErrorResponse("s1", "This viewer action is not supported."),
+    );
+    expect(readViewerSelection({ ...request, id: "" }, document)).toBeNull();
+  });
+
   it("reads a request to forward", () => {
-    const read = readViewerRequest({ type: "peer-spec/request", id: "1", method: "simulate", params: { step: 2 } });
+    const read = readViewerRequest({
+      type: "peer-spec/request",
+      id: "1",
+      method: "simulate",
+      params: { step: 2 },
+    });
     expect(read).toEqual({ id: "1", method: "simulate", params: { step: 2 } });
     expect(read !== null && isViewerRequest(read)).toBe(true);
     expect(readViewerRequest({ type: "peer-spec/request", id: "2", method: "analyze" })).toEqual({
@@ -44,7 +91,9 @@ describe("extension viewer messages", () => {
     expect(readViewerRequest({ type: "peer-spec/ready" })).toBeNull();
     expect(readViewerRequest({ type: "peer-spec/request", method: "analyze" })).toBeNull();
     expect(readViewerRequest({ type: "peer-spec/request", id: "", method: "analyze" })).toBeNull();
-    expect(readViewerRequest({ type: "peer-spec/request", id: "x".repeat(65), method: "analyze" })).toBeNull();
+    expect(
+      readViewerRequest({ type: "peer-spec/request", id: "x".repeat(65), method: "analyze" }),
+    ).toBeNull();
     expect(readViewerRequest("peer-spec/request")).toBeNull();
   });
 
@@ -62,9 +111,9 @@ describe("extension viewer messages", () => {
     expect(large).toEqual(viewerErrorResponse("1", "The request parameters are larger than 1 MiB."));
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
-    expect(readViewerRequest({ type: "peer-spec/request", id: "1", method: "analyze", params: cyclic })).toEqual(
-      viewerErrorResponse("1", "The request parameters are not JSON."),
-    );
+    expect(
+      readViewerRequest({ type: "peer-spec/request", id: "1", method: "analyze", params: cyclic }),
+    ).toEqual(viewerErrorResponse("1", "The request parameters are not JSON."));
   });
 
   it("builds both response shapes", () => {
@@ -73,6 +122,10 @@ describe("extension viewer messages", () => {
       id: "1",
       result: { steps: [] },
     });
-    expect(viewerErrorResponse("1", "No.")).toEqual({ type: "peer-spec/response", id: "1", error: { message: "No." } });
+    expect(viewerErrorResponse("1", "No.")).toEqual({
+      type: "peer-spec/response",
+      id: "1",
+      error: { message: "No." },
+    });
   });
 });

@@ -1,6 +1,6 @@
-# End-to-end harness (Windows)
+# End-to-end tests
 
-Drives the real Peer Spec desktop window through the Chrome DevTools protocol (CDP): real mouse
+The Windows harness drives the real Peer Spec desktop window through the Chrome DevTools protocol (CDP): real mouse
 and keyboard input, script evaluation in the window and the reader frame, PNG screenshots and the
 console errors of every frame. Plain Node 24 ESM with the built-in `WebSocket` and `fetch`; no npm
 dependencies.
@@ -168,5 +168,7 @@ Modules: `cdp.mjs` (protocol connection), `window.mjs` (the window API: `evaluat
 fixture steps, including the To chip helpers `recipient` and `setRecipient`, and
 `scenarios/conversation-steps.mjs` the steps for talking to the scripted agent through the panel composer). A new scenario exports `name`, `description` and `run(app)`.
 
-Not covered: Linux (CEF too, untested) and macOS (system WebKit, no CDP), CI, the native folder
-dialog (paths are typed instead).
+Not covered by the CDP harness: Linux (CEF too, untested), macOS (system WebKit, no CDP), CI,
+and the native folder dialog (paths are typed instead). The macOS viewer integration test below
+uses system WebKit directly.
+
