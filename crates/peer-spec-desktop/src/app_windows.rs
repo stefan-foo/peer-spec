@@ -323,11 +323,16 @@ fn with_application_chrome<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
 }
 
 /// Allows packaged application pages and the configured development server. WebKit also reports
-/// subframe navigations here, so macOS must admit the exact packaged renderer document and
-/// extension HTML documents. Each frame remains opaque (`sandbox="allow-scripts"`), with its
+/// subframe navigations here, so macOS must admit the packaged renderer, design and extension
+/// documents. Each frame remains opaque (`sandbox="allow-scripts"`), with its
 /// own CSP and no Tauri IPC access.
 /// Tauri admits its isolation frame before calling this guard.
 fn is_allowed_navigation(url: &Url, development_server: Option<&Url>) -> bool {
+    #[cfg(target_os = "macos")]
+    if crate::content::is_design_navigation(url) {
+        return true;
+    }
+
     #[cfg(target_os = "macos")]
     if crate::content::is_plugin_viewer_navigation(url) {
         return true;
@@ -518,6 +523,28 @@ mod tests {
             "peerspec-plugin://localhost/event-demo//viewer.html",
             "peerspec-plugin://localhost/event-demo/..%2Fother%2Fviewer.html",
             "peerspec-plugin://localhost/event%2Fflow/viewer.html",
+        ] {
+            assert!(!is_allowed_navigation(&url(refused), None), "{refused}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn webkit_can_navigate_to_design_documents() {
+        for allowed in [
+            "peerspec-design://localhost/0123456789abcdef/.peer-spec/designs/screen.html",
+            "peerspec-design://localhost/view/designs/my%20screen.HTM#details",
+        ] {
+            assert!(is_allowed_navigation(&url(allowed), None), "{allowed}");
+        }
+        for refused in [
+            "peerspec-design://example.com/view/design.html",
+            "peerspec-design://localhost:1234/view/design.html",
+            "peerspec-design://user@localhost/view/design.html",
+            "peerspec-design://localhost/view/design.html?remote=true",
+            "peerspec-design://localhost/view/script.js",
+            "peerspec-design://localhost/view/..%2Fdesign.html",
+            "peerspec-design://localhost/design.html",
         ] {
             assert!(!is_allowed_navigation(&url(refused), None), "{refused}");
         }
