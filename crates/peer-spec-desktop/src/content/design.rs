@@ -26,11 +26,37 @@ use tauri::http::{Method, Request, Response, StatusCode, header};
 use tauri::{Manager as _, Runtime, UriSchemeContext, UriSchemeResponder};
 
 use super::origins;
+#[cfg(target_os = "macos")]
+use super::url::{decoded_segment, is_plain_url_of};
 use crate::app_windows::is_application_window;
 use crate::state::LaunchedWorkbench;
 
 /// Scheme of the design protocol.
 pub(crate) const DESIGN_SCHEME: &str = "peerspec-design";
+
+/// Admits design documents to WebKit's navigation guard. The core still checks the view's
+/// window, identity, path and revision before serving any content.
+#[cfg(target_os = "macos")]
+pub(crate) fn is_design_navigation(url: &tauri::Url) -> bool {
+    let mut without_fragment = url.clone();
+    without_fragment.set_fragment(None);
+    if !is_plain_url_of(&without_fragment, &origins::of_scheme(DESIGN_SCHEME))
+        || url.query().is_some()
+    {
+        return false;
+    }
+    let Some(segments) = url.path_segments().and_then(|segments| {
+        segments.map(decoded_segment).collect::<Option<Vec<_>>>()
+    }) else {
+        return false;
+    };
+    segments.len() >= 2
+        && segments.last().is_some_and(|name| {
+            name.rsplit_once('.').is_some_and(|(_, extension)| {
+                extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
+            })
+        })
+}
 
 const HTML: &str = "text/html; charset=utf-8";
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
