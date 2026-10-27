@@ -45,6 +45,8 @@ use asset_url::{
 };
 pub(crate) use design::{DESIGN_SCHEME, serve_design};
 #[cfg(target_os = "macos")]
+pub(crate) use design::is_design_navigation;
+#[cfg(target_os = "macos")]
 pub(crate) use plugin::is_plugin_viewer_navigation;
 pub(crate) use plugin::{PLUGIN_SCHEME, serve_plugin};
 
