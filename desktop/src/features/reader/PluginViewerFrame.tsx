@@ -176,7 +176,7 @@ export function PluginViewerFrame({
       ref={frameRef}
       className="plugin-viewer-frame"
       style={{ colorScheme: appearance }}
-      title={title}
+      aria-label={title}
       src={pluginViewerUrl(viewer)}
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
