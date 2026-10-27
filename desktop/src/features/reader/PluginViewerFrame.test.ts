@@ -25,6 +25,8 @@ it("hears only its own frame and returns action failures without allowing anothe
     h(PluginViewerFrame, { specificationId: "s1", viewer, title: "Order", document, onRefine: refine }),
   );
   const frame = query(view.container, "iframe") as HTMLIFrameElement;
+  expect(frame.getAttribute("aria-label")).toBe("Order");
+  expect(frame.hasAttribute("title")).toBe(false);
   const target = frame.contentWindow;
   if (target === null) throw new Error("The viewer has no window.");
   const reply = vi.spyOn(target, "postMessage");
