@@ -20,12 +20,6 @@ describe("modal Escape ownership", () => {
     view = mount(modal({ title: "Git", onCancel }, h("input", { type: "search" })));
     const key = pressKey(query(view.container, "input"), "Escape");
     expect(key.defaultPrevented).toBe(true);
-    // Browsers that support native Escape cancellation only dispatch it when keydown was not cancelled.
-    if (!key.defaultPrevented) {
-      act(() => {
-        query(view.container, "dialog").dispatchEvent(new Event("cancel", { cancelable: true }));
-      });
-    }
     expect(onCancel).toHaveBeenCalledOnce();
     expect(query(view.container, "dialog").hasAttribute("open")).toBe(true);
   });
