@@ -70,6 +70,14 @@ describe("useRepositoryOperation cancel failure", () => {
     await command.settle();
   });
 
+  it("requests cancellation when navigation removes the owner of a running command", async () => {
+    vi.mocked(cancelOperation).mockResolvedValue(null);
+    const command = startCommand();
+    view.rerender(h("div"));
+    expect(cancelOperation).toHaveBeenCalledExactlyOnceWith("operation-1");
+    await command.settle();
+  });
+
   it("does not outlive the command it was reported for", async () => {
     const command = startCommand();
     vi.mocked(cancelOperation).mockRejectedValueOnce(new Error("no connection"));

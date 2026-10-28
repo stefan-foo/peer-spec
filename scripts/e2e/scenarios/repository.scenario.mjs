@@ -126,6 +126,10 @@ export async function run(app) {
 
   await checkSearch(window);
   await checkCheckoutSheet(window);
+  await window.press("Escape");
+  await window.waitUntil("closing the expanded Git browser returns focus to the footer", () =>
+    window.evaluate(`document.querySelector(".repository-dialog") === null && document.activeElement?.classList.contains("sidebar-footer-button") === true`),
+  );
 }
 
 /** The visible rows of the dialog's list. */

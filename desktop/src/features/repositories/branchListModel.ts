@@ -4,14 +4,10 @@ import type { RepositoryBranch, RepositorySnapshot } from "../../generated/bindi
 export function branchRows(snapshot: RepositorySnapshot, query: string): RepositoryBranch[] {
   const locals = snapshot.branches.filter((branch) => !branch.remote);
   const upstreams = new Set(locals.flatMap((branch) => (branch.upstream === null ? [] : [branch.upstream])));
-  const names = new Set(locals.map((branch) => branch.name));
   const normalized = query.trim().toLocaleLowerCase();
   return snapshot.branches
     .filter((branch) => {
-      if (
-        branch.remote &&
-        (upstreams.has(branch.name) || names.has(branch.name.slice(branch.name.indexOf("/") + 1)))
-      ) {
+      if (branch.remote && upstreams.has(branch.name)) {
         return false;
       }
       return branch.name.toLocaleLowerCase().includes(normalized);

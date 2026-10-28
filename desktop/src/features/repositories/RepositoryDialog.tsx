@@ -1,4 +1,13 @@
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type Ref,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import {
   Button,
@@ -67,7 +76,13 @@ interface CommandFailure {
   settledRevision: { revision: string | undefined } | null;
 }
 
+/** The sidebar asks the owning surface to stop or close, without discarding an active command. */
+export interface RepositoryDialogHandle {
+  requestClose: () => void;
+}
+
 export interface RepositoryDialogProps {
+  ref?: Ref<RepositoryDialogHandle>;
   /** Footer entry opens a compact popover before the full Git dialog. */
   anchor?: RefObject<HTMLButtonElement | null>;
   project: ProjectRow;
@@ -88,6 +103,7 @@ export interface RepositoryDialogProps {
  * own the same explicit, cancellable commands and confirmation overlays. Reading never writes Git.
  */
 export function RepositoryDialog({
+  ref,
   project,
   entry,
   anchor,
@@ -117,7 +133,24 @@ export function RepositoryDialog({
   const [previewingDeletion, setPreviewingDeletion] = useState(false);
   const [checkingCheckout, setCheckingCheckout] = useState(false);
   const checkoutCancelled = useRef(false);
+  const restoreAnchorFocus = useRef(false);
   const operation = useRepositoryOperation();
+  useLayoutEffect(
+    () => () => {
+      // A read may settle after navigation removed the surface. It must never start a checkout.
+      checkoutCancelled.current = true;
+    },
+    [],
+  );
+
+  useEffect(
+    () => () => {
+      if (restoreAnchorFocus.current && anchor?.current?.isConnected === true) {
+        anchor.current.focus({ preventScroll: true });
+      }
+    },
+    [anchor],
+  );
 
   const readable = snapshot !== undefined && snapshot !== null;
   // The dialog opens on its search field. This effect runs after the modal dialog's own, which
@@ -315,9 +348,11 @@ export function RepositoryDialog({
     } else if (operation.running !== null) {
       operation.cancel();
     } else if (!previewingDeletion) {
+      restoreAnchorFocus.current = true;
       onClose();
     }
   };
+  useImperativeHandle(ref, () => ({ requestClose: closeOrStop }));
 
   const busy = entry.loading;
   const shownFailure = commandFailure?.message ?? entry.failure ?? recentFailure;
@@ -644,7 +679,6 @@ export function RepositoryDialog({
               event.preventDefault();
               event.stopPropagation();
               closeOrStop();
-              anchor.current?.focus();
             }
           }}
         >
