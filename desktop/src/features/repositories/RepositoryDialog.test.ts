@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-import { act, createElement as h } from "react";
+import { act, createElement as h, createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkbenchDataProvider } from "../../app/workbenchData";
 import { type Mounted, click, mount, pressKey, query } from "../../components/mountForTest";
 import type { ProjectRow, RepositorySnapshot } from "../../generated/bindings";
 import * as repositories from "../../ipc/repositories";
-import { RepositoryDialog } from "./RepositoryDialog";
+import { RepositoryDialog, type RepositoryDialogHandle } from "./RepositoryDialog";
 
 vi.mock("../../ipc/repositories", () => ({
   repositoryBranchPreview: vi.fn(),
@@ -76,6 +76,7 @@ const settle = async () => {
 };
 function open(compact = false) {
   const handlers = callbacks();
+  const handle = createRef<RepositoryDialogHandle>();
   const anchor = document.createElement("button");
   document.body.append(anchor);
   view = mount(
@@ -83,6 +84,7 @@ function open(compact = false) {
       WorkbenchDataProvider,
       null,
       h(RepositoryDialog, {
+        ref: handle,
         project,
         entry: { snapshot, loading: false, failure: null },
         ...handlers,
@@ -90,7 +92,7 @@ function open(compact = false) {
       }),
     ),
   );
-  return handlers;
+  return { ...handlers, handle, anchor };
 }
 beforeEach(() => {
   vi.resetAllMocks();
@@ -174,6 +176,88 @@ describe("Git navigation surfaces", () => {
     });
     expect(repositories.repositorySwitchCarry).not.toHaveBeenCalled();
     expect(repositories.switchRepositoryBranch).not.toHaveBeenCalled();
+  });
+  it("invalidates pending checkout reads when the owner removes the popover", async () => {
+    let release: (value: { reference: string; head: string; relative_paths: string[] }) => void = () => {};
+    vi.mocked(repositories.repositoryBranchPreview).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    open(true);
+    await settle();
+    click(query(view.container, '[data-reference="refs/heads/topic"]'));
+    await settle();
+    click(query(view.container, ".ps-menu-item"));
+    await settle();
+    view.rerender(h("div"));
+    await act(async () => {
+      release({ reference: "refs/heads/topic", head: "topic-head", relative_paths: [] });
+      await Promise.resolve();
+    });
+    expect(repositories.repositorySwitchCarry).not.toHaveBeenCalled();
+    expect(repositories.switchRepositoryBranch).not.toHaveBeenCalled();
+  });
+  it("routes a footer close request through checkout cancellation and keeps its owner mounted", async () => {
+    let release: (value: {
+      outside_changes: boolean;
+      conflicting: string[];
+      carried: number;
+    }) => void = () => {};
+    vi.mocked(repositories.repositorySwitchCarry).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    const handlers = open(true);
+    await settle();
+    click(query(view.container, '[data-reference="refs/heads/topic"]'));
+    await settle();
+    click(query(view.container, ".ps-menu-item"));
+    await settle();
+    act(() => {
+      handlers.handle.current?.requestClose();
+    });
+    expect(handlers.onClose).not.toHaveBeenCalled();
+    expect(view.container.querySelector(".repository-popover")).not.toBeNull();
+    await act(async () => {
+      release({ outside_changes: false, conflicting: [], carried: 0 });
+      await Promise.resolve();
+    });
+    expect(repositories.switchRepositoryBranch).not.toHaveBeenCalled();
+  });
+  it("returns focus to the footer after expanding and closing the full browser", async () => {
+    const handlers = open(true);
+    await settle();
+    const expand = [...view.container.querySelectorAll("button")].find(
+      (button) => button.textContent === "All branches and worktrees…",
+    );
+    if (expand === undefined) throw new Error("Missing expansion action");
+    click(expand);
+    await settle();
+    click(query(view.container, 'button[aria-label="Close Git"]'));
+    expect(handlers.onClose).toHaveBeenCalledOnce();
+    view.rerender(h("div"));
+    expect(document.activeElement).toBe(handlers.anchor);
+  });
+  it("keeps the parent popover when the worktree sheet takes focus", async () => {
+    const handlers = open(true);
+    await settle();
+    click(query(view.container, '[data-reference="refs/heads/topic"]'));
+    await settle();
+    const action = [...view.container.querySelectorAll(".ps-menu-item")].find(
+      (item) => item.querySelector(".ps-menu-label")?.textContent === "Check out in new worktree…",
+    );
+    if (!(action instanceof HTMLElement)) throw new Error("Missing worktree action");
+    click(action);
+    await settle();
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    expect(view.container.querySelector(".worktree-checkout-dialog")).not.toBeNull();
+    expect(handlers.onClose).not.toHaveBeenCalled();
   });
   it("uses Enter for checkout and preserves the revision contract", async () => {
     vi.mocked(repositories.switchRepositoryBranch).mockResolvedValue({
