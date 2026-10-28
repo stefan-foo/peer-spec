@@ -332,7 +332,6 @@
 .comment-composer .composer[data-presentation="inline"] {
   gap: var(--space-3);
   padding: 0;
-  border-top: 0;
 }
 
 /* The field takes a 1 px accent border while it has the focus, not the 2 px ring. */

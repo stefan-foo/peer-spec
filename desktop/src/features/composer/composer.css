@@ -7,9 +7,7 @@
   flex: 0 0 auto;
   flex-direction: column;
   gap: var(--space-2-5);
-  /* Compact: 6 px above, 10 px at the sides and 8 px below. */
-  padding: var(--space-2-5) var(--space-3-5) var(--space-3);
-  border-top: 1px solid var(--color-separator);
+  padding: var(--space-2-5) var(--space-3) var(--space-3);
 }
 
 /* The floating comment composer pads its own contents by 10 and keeps its rows tighter. */
