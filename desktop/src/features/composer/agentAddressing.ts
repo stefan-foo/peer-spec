@@ -2,7 +2,8 @@
  * The one place that maps what the person types or chooses to the To chip (SPEC-020 D2, REQ-128.4):
  * typed `/ask`, `/chat` and `/agent` at the start, `/ask` anywhere as a word of its own, a typed
  * `@agent`, the `@` and `/` suggestions, Alt+1 and Shift+Tab. A command or `@agent` sets To and
- * leaves the text; no agent token is written. `/ask` makes
+ * removes the command text; `/design` stays visible and requests edits from your agent. No agent
+ * token is written. `/ask` makes
  * the next message answer only (and sends it to your agent when To was Chat); `@person` only
  * mentions. Every function returns the new text and choice together; the composer session applies
  * both. Tokens of people come encoded by the core (`encode_peer_token`).
@@ -20,20 +21,21 @@ export interface Addressed {
 }
 
 /** The `/` commands at the start of a message. */
-export type AgentCommand = "ask" | "chat" | "agent";
+export type AgentCommand = "ask" | "chat" | "agent" | "design";
 
 /** The `/` commands, with their one-line description. */
 export const agentCommands: ReadonlyArray<{ command: AgentCommand; name: string; description: string }> = [
   { command: "ask", name: "/ask", description: "Answer only, never change" },
   { command: "chat", name: "/chat", description: "Send to the people here" },
   { command: "agent", name: "/agent", description: "Send to your agent" },
+  { command: "design", name: "/design", description: "Design screens and flows on a canvas" },
 ];
 
 const agentWord = "@agent";
 /** A typed `@agent` ended by a space or punctuation (so `@agents` and `@agent-x` stay text). */
 const typedAgent = /(?:^|[\s(])@agent(?=[\s.,!?:;)])/g;
 /** A typed command at the very start, ended by a space. */
-const typedCommand = /^\/(ask|chat|agent)\s/;
+const typedCommand = /^\/(ask|chat|agent|design)\s/;
 const askWord = "/ask";
 /** A typed `/ask` anywhere as a word of its own: after a space and ended by one (`/asks` stays text). */
 const typedAsk = /(?:^|\s)\/ask(?=\s)/g;
@@ -47,14 +49,19 @@ function removeTyped(projection: Projection, start: number, end: number): Projec
 
 /**
  * The draft after the person edited its text to `next`: a typed `/ask `, `/chat ` or `/agent ` at
- * the start becomes its command, and so does `/ask ` typed anywhere else as a word of its own; a
+ * the start becomes its command. `/design` stays in the text and requests editing when designs
+ * are available. `/ask ` typed anywhere else is also a command; a
  * typed `@agent` sets To to your agent. Runs on every keystroke, so the patterns are tried only when
  * their first characters are there.
  */
-export function addressEdit(previous: Addressed, next: Projection): Addressed {
+export function addressEdit(previous: Addressed, next: Projection, designs = true): Addressed {
   const state = { ...previous, projection: next };
   const command = next.text.startsWith("/") ? typedCommand.exec(next.text) : null;
-  if (command !== null && mentionAt(next, 0) === undefined) {
+  if (
+    command !== null &&
+    (command[1] !== "design" || (designs && !/^\/design\s/u.test(previous.projection.text))) &&
+    mentionAt(next, 0) === undefined
+  ) {
     return chooseCommand(state, command[1] as AgentCommand, 0, command[0].length);
   }
   if (next.text.includes(askWord)) {
@@ -106,6 +113,7 @@ export function choosePerson(
 /**
  * A command chosen (or typed) for `start..end` at the start; it leaves the text. `/chat` and
  * `/agent` set To; `/ask` asks for an answer only, from your agent unless another agent is To.
+ * `/design` keeps the command visible and requests editing from your own agent.
  */
 export function chooseCommand(
   state: Addressed,
@@ -113,6 +121,13 @@ export function chooseCommand(
   start: number,
   end: number,
 ): Addressed {
+  if (command === "design") {
+    return {
+      projection: replaceRange(state.projection, start, end, { text: "/design ", mentions: [] }),
+      to: ownAgent,
+      answerOnly: false,
+    };
+  }
   const projection = replaceRange(state.projection, start, end, { text: "", mentions: [] });
   switch (command) {
     case "chat":

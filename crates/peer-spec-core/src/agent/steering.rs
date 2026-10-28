@@ -302,6 +302,16 @@ pub(super) fn admit(
             "A turn supports at most 100 steering requests.".into(),
         ));
     }
+    // Steering bypasses turn capture, so a built-in command brings its guide with the steering
+    // input. The follow-up's stored source stays untouched for the transcript.
+    let body = if run.specification_id.is_some() && crate::design::guide::is_design_command(&body) {
+        format!(
+            "{}\n\n{body}",
+            crate::design::guide::design_guide(crate::design::requests::DesignAction::NewScreen)
+        )
+    } else {
+        body
+    };
     let templates = &prepared.templates;
     let body = if templates.steer.contains("{{repository_path}}")
         || templates.steer.contains("{{specification_path}}")
@@ -767,6 +777,22 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_design_command_steers_with_the_guide_and_keeps_the_transcript_source() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = running(&app, &fixture.run_id);
+        let body = "/design Connect checkout and confirmation";
+        let request = uuid::Uuid::new_v4().to_string();
+        app.steer_text(&run.run_id, &request, body).unwrap();
+        let claimed = claim(&app.writer().unwrap().store.connection, &run.run_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(claimed.source_body, body);
+        assert!(claimed.body.contains("JSON Canvas 1.0"));
+        assert!(claimed.body.contains(body));
     }
 
     #[test]

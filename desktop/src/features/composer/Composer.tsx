@@ -296,16 +296,17 @@ export function Composer({
   );
   // `/compact` acts only on a message to your own agent; to Chat or another person's agent it is text.
   const compactsOnSend = snapshot.to.kind === "own_agent";
+  const inProject = specificationId === null;
   // `@` and `/` set To (and `/compact` acts); the start composer always goes to the agent and has no To chip.
   const sources = useMemo(
     () =>
       starting
-        ? []
+        ? [commandSource(null, { designs: !inProject, addressing: false })]
         : [
             addressingSource(people, agents, snapshot.to),
-            commandSource(compactsOnSend ? { unavailable: compactReason } : null),
+            commandSource(compactsOnSend ? { unavailable: compactReason } : null, { designs: !inProject }),
           ],
-    [starting, people, agents, snapshot.to, compactsOnSend, compactReason],
+    [starting, people, agents, snapshot.to, compactsOnSend, compactReason, inProject],
   );
 
   const followUps = useFollowUps(conversationId);
@@ -364,7 +365,6 @@ export function Composer({
     event.target.value = "";
   };
   // A project discussion always goes to your agent (REQ-091.6).
-  const inProject = specificationId === null;
   const choices = recipientChoices(audience, agents, inProject);
   // The mode of a message to an agent: continue with the agent, or ask it for an answer only. It
   // switches with Answer only in the To menu and with Shift+Tab in the text field; a discussion

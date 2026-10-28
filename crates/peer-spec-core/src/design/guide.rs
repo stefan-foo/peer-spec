@@ -1,7 +1,7 @@
 //! The built-in design guide (SPEC-024 REQ-187.2): how an agent writes and changes designs that
 //! Peer Spec shows. It is application context (`peerspec_design_guide`), sent with the turns that
 //! act on a design request, look-again turns ([`look_again_guide`]), Design a screen and Add,
-//! and is not a prompt template a person edits. Each action adds its own instruction.
+//! and the `/design` chat command. Each action adds its own instruction.
 use super::requests::{
     ADD_STATES_WORDING, CHECK_SIZES_WORDING, DesignAction, FILL_CONTENT_WORDING, POLISH_WORDING,
 };
@@ -48,10 +48,15 @@ pub(crate) fn design_guide(action: DesignAction) -> String {
             "This request: \"{CHECK_SIZES_WORDING}\". Besides the request's size, the screen should work at 360 × 780 (small phone), 820 × 1180 (tablet) and 1440 × 900 (desktop) CSS pixels. Fix what breaks at those sizes (overflow and horizontal scrolling, clipped or overlapping text, touch targets under 44 pixels, lines too long to read) with fluid widths and media queries, and keep the screen unchanged at the request's size where it already works."
         ),
         DesignAction::NewScreen => {
-            "This request: write the screen the person describes as one new .html file, in a designs/ folder of the specification unless the person names another place. Change no other file.".to_owned()
+            "This request: follow the person's /design instruction. Read the specification and existing designs first. Create or refine the screens and states the person asks for, with each screen in a self-contained .html file in designs/ unless they name another place. For a flow, multiple screens or states, create or update a .canvas file in the specification so the whole journey is visible together: use file nodes for actual HTML screens, subpath fragments for their states, labelled edges for transitions and a peerspec.start screen for Play. Do not draw screens as text nodes or combine the whole journey into one HTML page. Use realistic fixture content, consistent tokens, readable spacing between screens and stable element ids for clickable transitions. Update only the design files, shared design assets and canvas needed for this request; keep unrelated specification text unchanged. Before finishing, parse the canvas JSON, verify every file node names a screen you wrote, every edge connects existing screen ids, every clickable selector exists and screens do not overlap. In your reply link the canvas and screens by relative path so the person can open and review them.".to_owned()
         }
     };
-    format!("{}\n\n{instruction}", guide_for(action))
+    let guide = format!("{}\n\n{instruction}", guide_for(action));
+    if action == DesignAction::NewScreen {
+        with_canvas_format(guide)
+    } else {
+        guide
+    }
 }
 
 /// What a look-again turn is told after the request's own instruction (SPEC-024 REQ-185.1): the
@@ -65,7 +70,7 @@ pub(crate) fn look_again_guide(action: DesignAction) -> String {
 }
 
 /// The canvas format (D39, ADR-007), told on turns whose request involves a canvas.
-const CANVAS_FORMAT: &str = "This request comes from a canvas: a .canvas file in JSON Canvas 1.0 that arranges the specification's screens on one board; canvas_map in the request lists its sections, screens and steps. The format:
+const CANVAS_FORMAT: &str = "Canvas files use JSON Canvas 1.0 to arrange the specification's screens on one board. When a request names an existing canvas, canvas_map lists its sections, screens and steps. The format:
 - \"nodes\" are drawn in array order, the first at the bottom. Every node has a unique \"id\", a \"type\" and integer \"x\", \"y\", \"width\" and \"height\" in CSS pixels.
 - A \"group\" node is a section with a \"label\"; the screens inside its box belong to it.
 - A \"file\" node is a screen: \"file\" is an .html design relative to the specification folder, \"width\" and \"height\" are the device size, and an optional \"subpath\" such as \"#payment-failed\" names the state the screen reads from its address's fragment.
@@ -76,7 +81,10 @@ Change the canvas only when the request asks to add, arrange or connect screens:
 
 /// `guide` with the canvas format, for a turn whose request involves a canvas (REQ-187.2).
 pub(crate) fn with_canvas_format(guide: String) -> String {
-    format!("{guide}\n\n{CANVAS_FORMAT}")
+    format!(
+        "{guide}\n\n{CANVAS_FORMAT}\n\nExample flow (replace these paths, states, ids and labels with the actual screens you write; file paths are relative to the specification folder, even when the canvas is in a subfolder):\n```json\n{}\n```",
+        include_str!("flow-example.canvas").trim_end()
+    )
 }
 
 /// What a new screen asked from a canvas (Add ▸ New screen…, REQ-237.2) changes besides its file:
@@ -98,7 +106,15 @@ fn guide_for(action: DesignAction) -> String {
 }
 
 /// The opening of the guide for a request that names no place (Design a screen, REQ-187.1).
-const NEW_SCREEN_OPENING: &str = "Peer Spec shows HTML designs as rendered pages in a sandboxed frame, at the size the person chose. The person's message describes a screen that does not exist yet.";
+const NEW_SCREEN_OPENING: &str = "Peer Spec shows HTML designs as rendered pages in a sandboxed frame, at the size the person chose. The person's message asks to create or refine screens and flows; it names no selected place on a design.";
+
+/// Whether a message invokes Peer Spec's built-in design command. Only a leading, complete
+/// `/design` word is a command; quoted examples, paths and longer command names remain text.
+pub(crate) fn is_design_command(body: &str) -> bool {
+    body.trim_start()
+        .strip_prefix("/design")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
 
 #[cfg(test)]
 #[path = "guide_tests.rs"]

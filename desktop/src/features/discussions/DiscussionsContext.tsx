@@ -108,8 +108,8 @@ export interface DiscussionActions {
   /** Starts an unposted specification-wide discussion and opens its composer in the panel. */
   newDiscussion: () => void;
   /**
-   * Design a screen… (REQ-187.1): starts an unposted discussion of `specificationId` that asks
-   * your agent for a new design, and opens its composer in the panel; the specification is shown
+   * Prefills `/design` in an unposted discussion of `specificationId` and opens its composer in
+   * the panel; the specification is shown
    * first when it is not. Does nothing where the window cannot select a specification. `canvas`
    * asks for the screen from a canvas of it (Add ▸ New screen…, REQ-237.2).
    */
@@ -318,7 +318,7 @@ function DiscussionsStateProvider({
     stores.anchors.set(anchors);
   }, [stores, anchors]);
 
-  // The specification a Design a screen request waits to start in, until the window shows it (or
+  // The specification a canvas design command waits to start in, until the window shows it (or
   // shows another one, which ends the wait), and the specification that was shown when it began.
   const pendingScreen = useRef<{ target: string; from: string | null; canvas: ScreenOnCanvas | null } | null>(
     null,
@@ -395,8 +395,8 @@ function DiscussionsStateProvider({
       );
     };
     /**
-     * Starts an unposted discussion of the shown specification; `screen` makes it a Design a screen
-     * request, from a canvas when it names one.
+     * Starts an unposted discussion of the shown specification; `screen` prefills `/design`,
+     * with the target canvas when it names one.
      */
     const startDiscussion = (screen: { canvas: ScreenOnCanvas | null } | null) => {
       if (specificationId === null) return;

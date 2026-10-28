@@ -67,7 +67,7 @@ export type SendKind = "default" | "steer";
 
 /** The commands a composer session uses, so a test can stand in for the host. */
 export interface ComposerApi extends SubmissionApi {
-  /** `submit_design_screen`: the first message of a Design a screen discussion ({@link ComposerSession.requestScreen}). */
+  /** Records the canvas target of a prefilled `/design` request before the turn is admitted. */
   submitDesignScreen: (request: SubmitRequest, canvas: ScreenOnCanvas | null) => Promise<SubmitReceipt>;
   /** `queue_follow_up`: keeps the draft for the next turn, or submits it when nothing runs. */
   queueFollowUp: (request: FollowUpRequest) => Promise<FollowUpReceipt>;
@@ -258,12 +258,6 @@ export interface ComposerSnapshot {
    * message, so it is not saved and a send clears it.
    */
   answerOnly: boolean;
-  /**
-   * The unposted discussion asks for a new design screen (Design a screen…): its first message is
-   * sent through `submit_design_screen`, to your own agent. Not saved: it belongs to this window's
-   * composer, as the choice to start the discussion that way did.
-   */
-  designScreen: boolean;
   /** The canvas and node of Add ▸ New screen… (REQ-237.2), whose proposal adds the screen's node too. */
   screenCanvas: ScreenOnCanvas | null;
   /**
@@ -427,7 +421,6 @@ export class ComposerSession {
       projection: { text: draft.body, mentions: [] },
       to: draft.composer_preferences.to,
       answerOnly: false,
-      designScreen: false,
       screenCanvas: null,
       toNotice: null,
       agents: [],
@@ -523,8 +516,8 @@ export class ComposerSession {
       ...(this.current.saveFailure === null ? {} : { saveFailure: null }),
     });
     this.scheduleSave();
-    // Typed `/ask`, `/chat`, `/agent` and `@agent` set To and leave the text (SPEC-020 D2).
-    const addressed = addressEdit(previous, projection);
+    // Addressing commands set To; the built-in `/design` command remains visible.
+    const addressed = addressEdit(previous, projection, this.current.draft.specification_id !== null);
     if (addressed.projection !== this.current.projection) this.patch({ projection: addressed.projection });
     this.applyAddressed(addressed);
     return true;
@@ -583,13 +576,16 @@ export class ComposerSession {
   }
 
   /**
-   * Makes this unposted discussion a Design a screen request (REQ-187.1): its first message is an
-   * editing request to your own agent, whose turn carries the design guide. The composer's
-   * presenter moves To to your agent once the draft is loaded, as the start composer does. Call it
-   * before the first send. `canvas` asks for the screen from a canvas (Add ▸ New screen…).
+   * Prefills the built-in `/design` command, with the canvas and selected node when Add asks for
+   * a new screen. The command and target remain in the saved draft and posted message.
    */
   requestScreen(canvas: ScreenOnCanvas | null = null): void {
-    this.patch({ designScreen: true, screenCanvas: canvas });
+    this.patch({ screenCanvas: canvas });
+    const target =
+      canvas === null
+        ? ""
+        : `Add a screen to the canvas ${JSON.stringify(canvas.canvas_path)}${canvas.beside === null ? "" : ` beside node ${JSON.stringify(canvas.beside)}`}. `;
+    this.setProjection({ text: `/design ${target}`, mentions: [] });
   }
 
   /** Turns `/ask` (answer only) on or off for the next message. */
@@ -1146,8 +1142,8 @@ export class ComposerSession {
     const { api } = this.deps;
     const { design } = this;
     if (design === null) {
-      const { designScreen, screenCanvas } = this.current;
-      return designScreen
+      const { screenCanvas } = this.current;
+      return screenCanvas !== null && /^\/design(?:\s|$)/u.test(draft.body)
         ? {
             submissionReceipt: api.submissionReceipt,
             submitAndAct: (request) => api.submitDesignScreen(request, screenCanvas),
@@ -1210,7 +1206,7 @@ export class ComposerSession {
     }
     this.frozen = null;
     // `/ask` belonged to the message just sent.
-    this.patch({ failure: null, answerOnly: false });
+    this.patch({ failure: null, answerOnly: false, screenCanvas: null });
     this.requestState();
   }
 
@@ -1255,7 +1251,7 @@ export class ComposerSession {
     if (this.design !== null) {
       // The core took the dialog's draft or made one: there is no draft here left to refresh.
       this.frozen = null;
-      this.patch({ failure: null, answerOnly: false });
+      this.patch({ failure: null, answerOnly: false, screenCanvas: null });
       this.deps.posted?.(this.draftId, receipt);
       this.posted?.(receipt);
       return;
@@ -1272,7 +1268,7 @@ export class ComposerSession {
     }
     this.frozen = null;
     // `/ask` belonged to the message just sent.
-    this.patch({ failure: null, answerOnly: false });
+    this.patch({ failure: null, answerOnly: false, screenCanvas: null });
     this.requestState();
     this.deps.posted?.(this.draftId, receipt);
     this.posted?.(receipt);

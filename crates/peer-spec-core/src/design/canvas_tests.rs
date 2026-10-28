@@ -546,3 +546,38 @@ fn a_screens_dependencies_revision_follows_its_linked_files() {
     .unwrap();
     assert_ne!(revisions().1, second, "the image appeared");
 }
+
+/// The exact example delivered to agents resolves to real screens and playable transitions.
+#[test]
+fn the_design_command_flow_example_opens_as_a_connected_canvas() {
+    let fixture = Fixture::new(&[
+        ("flows/app.canvas", include_str!("flow-example.canvas")),
+        (
+            "designs/sign-in.html",
+            "<h1>Sign in</h1><button id=\"sign-in\">Sign in</button><button id=\"retry\">Try again</button>",
+        ),
+        ("designs/home.html", "<h1>Home</h1>"),
+    ]);
+    let document = fixture.open("flows/app.canvas").unwrap();
+    let CanvasContent::Arranged(layout) = document.content else {
+        panic!("The built-in example must open as an arranged canvas");
+    };
+    assert!(layout.problems.is_empty(), "{:?}", layout.problems);
+    assert_eq!(layout.start.as_deref(), Some("sign-in"));
+    assert_eq!(layout.steps.len(), 3);
+    assert_eq!(layout.steps[0].start_element.as_deref(), Some("#sign-in"));
+    assert!(
+        layout
+            .nodes
+            .iter()
+            .filter_map(|node| match &node.kind {
+                CanvasNodeKind::Screen { resolution, .. } => Some(resolution),
+                _ => None,
+            })
+            .all(|resolution| matches!(resolution, ScreenResolution::Design { .. }))
+    );
+    assert!(layout.nodes.iter().any(|node| matches!(&node.kind,
+        CanvasNodeKind::Screen { state: Some(state), .. } if state == "error")));
+    let guide = crate::design::guide::design_guide(DesignAction::NewScreen);
+    assert!(guide.contains(include_str!("flow-example.canvas").trim_end()));
+}

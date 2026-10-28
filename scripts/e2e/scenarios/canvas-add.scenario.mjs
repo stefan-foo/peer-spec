@@ -1,11 +1,11 @@
 // SPEC-024 T6.6, adding to a canvas (SCN-566, the empty-canvas part of SCN-586; the canvas-view fixture): the
 // canvas bar's Add menu lists New screen…, Section and Existing HTML file…. New screen… with Welcome selected
-// opens the Design a screen composer, whose turn names the canvas and the screen beside; the agent (fake-codex)
+// prefills the /design command, whose turn names the canvas and the screen beside; the agent (fake-codex)
 // writes screens/paused.html and adds its node to the canvas. The result shows on the canvas with Before | After
 // (the new screen outlined "New" on After, absent on Before), Section and Existing HTML file… wait for the
 // decision, and Keep writes both files and the new screen stays. Add ▸ Section writes a section in free space;
 // Add ▸ Existing HTML file… lists the designs not on the canvas and adds the chosen one. An empty canvas shows
-// "Add a screen" at its centre, which opens the Design a screen composer. Light and dark at 1400 and 900 px
+// "Add a screen" at its centre, which prefills the /design command. Light and dark at 1400 and 900 px
 // with the result shown. Needs the fake-codex binary.
 
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -212,8 +212,8 @@ export async function run(app) {
   await chooseMenuEntry(window, "New screen…");
   const field = `${PANEL_THREAD} .composer textarea`;
   await window.waitForSelector(field, { timeout: 20_000 });
-  await window.waitUntil("the Design a screen composer", () =>
-    window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)})?.querySelector(".discussion-title")?.textContent === "Design a screen"`), { timeout: 10_000 });
+  await window.waitUntil("the /design composer", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(field)})?.value.startsWith('/design ')`), { timeout: 10_000 });
   await window.waitUntil("the composer to send to your agent", async () => (await recipient(window, PANEL_THREAD)) === "own_agent");
   await window.screenshot("02-new-screen-composer");
   await sendMessage(window, "A screen for a paused delivery");
@@ -293,7 +293,7 @@ export async function run(app) {
   await fit(window);
   await window.screenshot("09-existing-added");
 
-  // SCN-586 (empty canvas): Add a screen at the centre opens the Design a screen composer.
+  // SCN-586 (empty canvas): Add a screen at the centre prefills the /design command.
   for (const appearance of ["Light", "Dark"]) {
     await window.setAppearance(appearance);
     for (const width of [1400, 900]) {
@@ -314,8 +314,8 @@ export async function run(app) {
   await window.setAppearance("Light");
   await window.emulateViewport(1400, 820);
   await window.evaluate(`[...document.querySelectorAll(".canvas-empty button")].find((candidate) => candidate.textContent.trim() === "Add a screen").click()`);
-  await window.waitUntil("the Design a screen composer from the empty canvas", () =>
-    window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)})?.querySelector(".discussion-title")?.textContent === "Design a screen"`), { timeout: 10_000 });
+  await window.waitUntil("the /design composer from the empty canvas", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(field)})?.value.startsWith('/design ')`), { timeout: 10_000 });
   await window.screenshot("11-empty-composer");
   await window.emulateViewport(null);
 }
