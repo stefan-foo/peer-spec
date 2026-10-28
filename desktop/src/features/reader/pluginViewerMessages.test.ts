@@ -28,6 +28,7 @@ describe("extension viewer messages", () => {
       document,
       appearance: "dark",
       capabilities: { reference: false, refine: false },
+      pointerMode: null,
     });
   });
 

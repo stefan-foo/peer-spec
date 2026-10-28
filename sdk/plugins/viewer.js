@@ -7,7 +7,7 @@
  *   1. posts {type: "peer-spec/ready"} to the parent once, at startup;
  *   2. accepts {type: "peer-spec/load", version: 1, document, appearance} only
  *      from the parent window, and calls the onLoad callbacks with
- *      {document: {path, source, revision}, appearance, capabilities};
+ *      {document: {path, source, revision}, appearance, capabilities, pointerMode};
  *   3. sets document.documentElement.dataset.appearance to "light" or "dark";
  *   4. sends PeerSpecViewer.request(method, params) as {type: "peer-spec/request",
  *      id, method, params} and settles its promise with the parent's
@@ -66,6 +66,7 @@
       document: event.data.document,
       appearance: event.data.appearance,
       capabilities: event.data.capabilities || { reference: false, refine: false },
+      pointerMode: event.data.pointerMode === "own_agent" ? "own_agent" : null,
     };
     document.documentElement.dataset.appearance = latest.appearance;
     callbacks.forEach(function (callback) {

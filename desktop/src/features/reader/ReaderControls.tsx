@@ -74,12 +74,14 @@ export interface ReaderControls {
   positions: ReadingPositions;
   /**
    * The pointer mode of the shown document (REQ-090): C, A or E point at a word, an element or a
-   * selection to comment, ask or edit there; `null` outside it. Only a rendered Markdown document
-   * has one, and showing another document or its source leaves it.
+   * selection to comment or ask there; `null` outside it. Markdown supports both modes; extension
+   * viewers support agent pointing. Showing another document or its source leaves it.
    */
   pointerMode: PointerMode | null;
-  /** Whether the shown document can be pointed at: a Markdown document in Read. */
+  /** Whether the shown document supports pointing in Read. */
   canPoint: boolean;
+  /** Chat pointing needs rendered Markdown; extension viewers support agent drafts. */
+  canPointChat: boolean;
   setPointerMode: (mode: PointerMode | null) => void;
   /**
    * A heading or a cited line another view asked the reader to show (a `#` reference chip or a file
@@ -188,14 +190,19 @@ export function ReaderControlsProvider({
     },
     [document],
   );
-  const canPoint = document?.kind === "Markdown" && mode === "read";
+  const canPointChat = document?.kind === "Markdown" && mode === "read" && !viewerShown;
+  const canPoint = canPointChat || viewerShown;
   const shownKey = document === null ? null : modeKey(document.key);
   const pointerMode = canPoint && pointer !== null && pointer.document === shownKey ? pointer.mode : null;
   const setPointerMode = useCallback(
     (next: PointerMode | null) => {
-      setPointer(next === null || !canPoint || shownKey === null ? null : { document: shownKey, mode: next });
+      setPointer(
+        next === null || !canPoint || (next === "chat" && !canPointChat) || shownKey === null
+          ? null
+          : { document: shownKey, mode: next },
+      );
     },
-    [canPoint, shownKey],
+    [canPoint, canPointChat, shownKey],
   );
   // Another document, or this one's source, leaves the mode for good: coming back does not restore it.
   const pointerScope = canPoint ? shownKey : null;
@@ -305,6 +312,7 @@ export function ReaderControlsProvider({
       positions,
       pointerMode,
       canPoint,
+      canPointChat,
       setPointerMode,
       documentReveal,
       revealHeading,
@@ -331,6 +339,7 @@ export function ReaderControlsProvider({
       positions,
       pointerMode,
       canPoint,
+      canPointChat,
       setPointerMode,
       documentReveal,
       revealHeading,

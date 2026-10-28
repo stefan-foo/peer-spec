@@ -1136,6 +1136,7 @@ export function DocumentReader({
             viewer={viewerSnapshot.viewer}
             title={document.title}
             document={{ path, source: viewerSnapshot.source, revision: viewerSnapshot.revision }}
+            pointerMode={framePointerMode === "own_agent" ? "own_agent" : null}
             onReference={
               canComment && reattaching === null && openId !== null ? referenceViewerSelection : undefined
             }
