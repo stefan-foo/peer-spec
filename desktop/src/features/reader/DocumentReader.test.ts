@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   findOpen: false,
   closeFind: vi.fn(),
   readerMode: "read",
+  pointerMode: null as "chat" | "own_agent" | null,
   canFind: true,
 }));
 vi.mock("../../ipc/agentSettings", () => ({ effectiveDiagramRepairDefaults: mocks.defaults }));
@@ -90,7 +91,7 @@ vi.mock("./ReaderControls", () => ({
     positions,
     find: { open: mocks.findOpen, focusRequest: 0, step: null },
     closeFind: mocks.closeFind,
-    pointerMode: null,
+    pointerMode: mocks.pointerMode,
     setPointerMode: mocks.mode,
     documentReveal: mocks.documentReveal,
     takeDocumentReveal: mocks.takeDocumentReveal,
@@ -839,6 +840,7 @@ describe("reader extension viewer", () => {
 
   afterEach(() => {
     mocks.readerMode = "read";
+    mocks.pointerMode = null;
     mocks.openId = null;
   });
 
@@ -893,6 +895,27 @@ describe("reader extension viewer", () => {
     expect(mocks.openDraft).toHaveBeenCalledWith(repairDraft.id);
     expect(mocks.resolve).not.toHaveBeenCalled();
     expect(mocks.session).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("passes the toolbar's agent mode to the viewer without enabling it for read-only documents", async () => {
+    mocks.read.mockResolvedValue(viewerSnapshot);
+    mocks.pointerMode = "own_agent";
+    const view = mount(element());
+    await settle();
+    const frame = query(view.container, "iframe.plugin-viewer-frame") as HTMLIFrameElement;
+    const target = frame.contentWindow;
+    if (target === null) throw new Error("The viewer has no window.");
+    const reply = vi.spyOn(target, "postMessage");
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", { source: target, data: { type: "peer-spec/ready" } }),
+      );
+    });
+    expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ pointerMode: "own_agent" }), "*");
+    mocks.canComment = false;
+    view.rerender(element());
+    expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ pointerMode: null }), "*");
     view.unmount();
   });
 

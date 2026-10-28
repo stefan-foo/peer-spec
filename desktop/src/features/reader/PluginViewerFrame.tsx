@@ -24,6 +24,8 @@ export interface PluginViewerFrameProps {
   viewer: PluginViewer;
   title: string;
   document: ViewerDocument;
+  /** Enables agent pointing only while the reader permits source actions. */
+  pointerMode?: "own_agent" | null;
   /** Inserts a checked source passage into the open composer, when one is available. */
   onReference?: ((selection: DocumentSelection) => Promise<void>) | undefined;
   /** Opens an unsent agent draft anchored to a checked source passage. */
@@ -45,6 +47,7 @@ export function PluginViewerFrame({
   viewer,
   title,
   document,
+  pointerMode = null,
   onReference,
   onRefine,
 }: PluginViewerFrameProps): ReactElement {
@@ -163,13 +166,15 @@ export function PluginViewerFrame({
     if (readySignals === 0) return;
     // The frame has an opaque origin, so "*" is the only target origin that reaches it.
     frameRef.current?.contentWindow?.postMessage(
-      viewerLoadMessage({ path, source, revision }, appearance, {
-        reference: canReference,
-        refine: canRefine,
-      }),
+      viewerLoadMessage(
+        { path, source, revision },
+        appearance,
+        { reference: canReference, refine: canRefine },
+        canRefine ? pointerMode : null,
+      ),
       "*",
     );
-  }, [readySignals, path, source, revision, appearance, canReference, canRefine]);
+  }, [readySignals, path, source, revision, appearance, canReference, canRefine, pointerMode]);
 
   return (
     <iframe

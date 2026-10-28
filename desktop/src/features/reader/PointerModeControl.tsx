@@ -12,23 +12,27 @@ import "./reader.css";
  * The state is the reader's (`ReaderControls`); C, A and Escape in the document reach the same state.
  */
 export function PointerModeControl() {
-  const { pointerMode, canPoint, setPointerMode } = useReaderControls();
+  const { pointerMode, canPoint, canPointChat, setPointerMode } = useReaderControls();
   const { canComment } = useDiscussionScope();
   const available = canPoint && canComment;
   const active = pointerMode !== null;
-  const unavailable = canComment
-    ? "Open a Markdown document in Read to comment on it"
-    : "Viewers can read this specification but not comment on it";
+  const chatAvailable = canPointChat && canComment;
+  const iconAvailable = active || chatAvailable;
+  const unavailable = !canComment
+    ? "Viewers can read this specification but not comment on it"
+    : canPoint
+      ? "Use Your agent to discuss a component"
+      : "Open a Markdown document or diagram in Read to discuss it";
   return (
     <div
       className="pointer-mode-control"
       role="group"
-      aria-label="Point at the text to discuss it"
+      aria-label="Point at the document to discuss it"
       data-active={active || undefined}
     >
       <Tooltip
-        label={available ? (active ? "Leave pointer mode" : "Chat") : unavailable}
-        shortcut={available ? (active ? "Esc" : "C") : undefined}
+        label={iconAvailable ? (active ? "Leave pointer mode" : "Chat") : unavailable}
+        shortcut={iconAvailable ? (active ? "Esc" : "C") : undefined}
       >
         {({ ref, describedBy }) => (
           <button
@@ -38,7 +42,7 @@ export function PointerModeControl() {
             aria-label={active ? "Leave pointer mode" : "Chat"}
             aria-describedby={describedBy}
             aria-pressed={active}
-            disabled={!available}
+            disabled={!iconAvailable}
             onClick={() => {
               setPointerMode(active ? null : "chat");
             }}
@@ -47,26 +51,33 @@ export function PointerModeControl() {
           </button>
         )}
       </Tooltip>
-      {pointerModeChoices.map(({ mode, key, label }) => (
-        <Tooltip key={mode} label={available ? label : unavailable} shortcut={available ? key : undefined}>
-          {({ ref, describedBy }) => (
-            <button
-              ref={ref}
-              type="button"
-              className="pointer-mode-key"
-              aria-label={label}
-              aria-describedby={describedBy}
-              aria-pressed={pointerMode === mode}
-              disabled={!available}
-              onClick={() => {
-                setPointerMode(pointerMode === mode ? null : mode);
-              }}
-            >
-              {key}
-            </button>
-          )}
-        </Tooltip>
-      ))}
+      {pointerModeChoices.map(({ mode, key, label }) => {
+        const modeAvailable = mode === "chat" ? chatAvailable : available;
+        return (
+          <Tooltip
+            key={mode}
+            label={modeAvailable ? label : unavailable}
+            shortcut={modeAvailable ? key : undefined}
+          >
+            {({ ref, describedBy }) => (
+              <button
+                ref={ref}
+                type="button"
+                className="pointer-mode-key"
+                aria-label={label}
+                aria-describedby={describedBy}
+                aria-pressed={pointerMode === mode}
+                disabled={!modeAvailable}
+                onClick={() => {
+                  setPointerMode(pointerMode === mode ? null : mode);
+                }}
+              >
+                {key}
+              </button>
+            )}
+          </Tooltip>
+        );
+      })}
     </div>
   );
 }
