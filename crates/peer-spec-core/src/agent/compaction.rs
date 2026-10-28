@@ -461,7 +461,7 @@ impl Workbench {
         let stop = StopCheckpoint::from(cancellation);
         let repository = RepositoryContext::resolve_owner(&self.core, &owner)?;
         let data = self.core.directory();
-        let workspace = match owner {
+        let workspace = match &owner {
             DiscussionOwner::Specification { .. } => {
                 let path = workspace::working_directory(data, &target.context_id)?;
                 if !path.is_dir() {
@@ -473,14 +473,30 @@ impl Workbench {
             }
             DiscussionOwner::Project { .. } => None,
         };
-        let new_specification = match workspace {
-            Some(_) => None,
-            None => {
+        let direct_project = target.boundary["project_write_directory"].is_string()
+            || target.boundary["requested"]["project_write_directory"].is_string();
+        let project_directory = match &owner {
+            DiscussionOwner::Project { project_id } if direct_project => {
+                let (path, identity): (String, String) = self.core.reads()?.query_row(
+                    "SELECT path,identity FROM projects WHERE id=?1 AND opened=1",
+                    [project_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                crate::files::open_root(std::path::Path::new(&path), Some(&identity))?;
+                Some(crate::platform::canonicalize(std::path::Path::new(&path))?)
+            }
+            _ => None,
+        };
+        // A historical creation revision keeps its staging boundary even during compaction.
+        // A later ordinary project turn must still negotiate a new direct-write context.
+        let new_specification =
+            if matches!(&owner, DiscussionOwner::Project { .. }) && !direct_project {
                 let path = new_specification::path(data, &target.context_id)?;
                 std::fs::create_dir_all(&path)?;
                 Some(crate::platform::canonicalize(&path)?)
-            }
-        };
+            } else {
+                None
+            };
         let directory = data.join(DIRECTORY).join(uuid::Uuid::new_v4().to_string());
         let (capture, scratch) = capture::session_folders(&directory)?;
         // The session resumes with the extensions its next turn would get, so a changed set is
@@ -492,6 +508,7 @@ impl Workbench {
             scratch: &scratch,
             workspace: workspace.as_deref(),
             new_specification: new_specification.as_deref(),
+            project_directory: project_directory.as_deref(),
             extensions: &extensions,
         };
         let outcome = match provider {

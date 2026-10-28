@@ -55,6 +55,7 @@ pub(in crate::agent) fn execute(
             capture: &capture,
             workspace: None,
             new_specification: None,
+            project_directory: None,
             scratch: &scratch,
             contract: ProtocolContract {
                 skills: !prepared.inputs.is_empty(),

@@ -1,8 +1,8 @@
-//! A project discussion's `new-specification` folder (SPEC-026 D2): where its agent writes the
+//! A historical creation turn's `new-specification` folder (SPEC-026 D2): where its agent writes the
 //! files of a specification it proposes, at `new-specification/<root>/<folder>/…`.
 //!
 //! Layout: `<data dir>/agent-workspaces/<context id>/new-specification/`, beside the context's
-//! other workspaces. Before every project turn [`restore`] makes it hold exactly the discussion's
+//! other workspaces. Before a historical creation turn [`restore`] restores the discussion's
 //! Pending creation proposal's files, or nothing, so its contents always follow from durable
 //! state: a crash, a provider switch or storage maintenance (which may remove the folder of a
 //! context without a workspace record between turns) loses nothing a later turn needs. After a

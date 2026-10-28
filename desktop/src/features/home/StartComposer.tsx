@@ -11,7 +11,7 @@ import { chooseProjectReason, chosenProject, projectMenuActions } from "./startC
 
 /** The prompt of the empty start field on Home: two examples of what the agent can do (prototype). */
 const homePlaceholder =
-  'Tell the agent what you need, e.g. "Draft a spec for cash-out limits" or "Which specs still use offset paging?"';
+  'Tell the agent what you need, e.g. "Draft a spec for cash-out limits" or "Remove an obsolete folder"';
 
 /** The prompt of a project page's field. */
 function projectPlaceholder(label: string): string {
@@ -21,7 +21,7 @@ function projectPlaceholder(label: string): string {
 /**
  * The start composer of Home and a project page (SPEC-014 D11, SPEC-015 D6, REQ-076.3–076.5): the
  * discussion composer as a card with no mode control, because everything typed goes to the agent,
- * which answers or drafts a new specification. On Home the project it starts in is the first
+ * which answers or makes requested project changes. On Home the project it starts in is the first
  * control of its row; its menu lists every loaded project and ends with Open project…. A project
  * page passes no `onChooseProject`: its project is the page's. Posting creates a project discussion
  * through the composer's own path and calls `onPosted`, which opens it on its project page. Until

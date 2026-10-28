@@ -133,6 +133,7 @@ fn turn(
     stop: &StopCheckpoint,
     commands: &mpsc::Receiver<Command>,
 ) -> Result<output::FinalOutput, WorkbenchError> {
+    capture.verify_project_directory()?;
     let provider = configuration.model.provider;
     if provider.compact_context() == Capability::Unavailable && capture.compact_requested()? {
         return Err(unavailable(&format!(
