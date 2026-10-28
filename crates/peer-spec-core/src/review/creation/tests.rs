@@ -87,8 +87,8 @@ impl Fixture {
             },
         )
         .unwrap();
-        let receipt = app
-            .submit_and_act(SubmitRequest {
+        let receipt = crate::agent::with_legacy_project_creation(|| {
+            app.submit_and_act(SubmitRequest {
                 draft_id: draft.id,
                 draft_revision: draft.revision,
                 submission_id: uuid::Uuid::new_v4().to_string(),
@@ -98,7 +98,8 @@ impl Fixture {
                 choice: None,
                 refinement_id: None,
             })
-            .unwrap();
+            .unwrap()
+        });
         let id = match receipt.action {
             SubmitAction::TurnStarted { run_id } => run_id,
             other => panic!("{other:?}"),

@@ -85,6 +85,7 @@ pub(in crate::agent) fn turn(
             capture: &capture.directory,
             workspace: capture.workspace.as_deref(),
             new_specification: capture.new_specification.as_deref(),
+            project_directory: capture.project_directory.as_deref(),
             scratch: &capture.scratch,
             contract: ProtocolContract {
                 skills: !capture.skill_inputs.is_empty(),

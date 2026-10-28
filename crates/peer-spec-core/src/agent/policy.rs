@@ -5,12 +5,13 @@
 //! **Version 3** is the only policy this build runs: reads of everything the user can read
 //! except a per-OS credential catalog (with the user's additions and the store's own files)
 //! (D21, DR-05, DR-06); writes only to the context's workspace (the private specification copy,
-//! SPEC-016 DD-08) and the run's scratch; no network for commands unless the provider's web
-//! setting is on, which gives its commands the network too ([`RunContainment::new`]). Escalations
+//! SPEC-016 DD-08), or the selected registered project for project discussions, and the run's
+//! scratch; no network for commands unless the provider's web setting is on, which gives its commands the network too ([`RunContainment::new`]). Escalations
 //! beyond this reach the person as approval requests (`agent::approvals`), or the provider's
 //! reviewer with auto review on. A session without a workspace
-//! (a project discussion, prompt refinement) writes only to scratch. Peer Spec does not filter
-//! the environment: commands get what the provider builds from the user's own configuration;
+//! (prompt refinement) writes only to scratch. A historical project creation uses its staged
+//! new-specification folder; new project turns write ordinary project files directly. Peer Spec
+//! does not filter the environment: commands get what the provider builds from the user's own configuration;
 //! only `TMPDIR`, `TEMP` and `TMP` point to the run's scratch.
 //!
 //! A context keeps the version it recorded. Versions 1 and 2 (scratch-only writes) are no longer
@@ -54,7 +55,9 @@ const EXTENSION_ENTRIES: usize = 256;
 
 /// The containment policy (version 3) resolved for this host and data directory. See the module
 /// documentation. Where commands may write is the session's (its workspace and scratch), not the
-/// policy's: the policy is the same for every context on this host.
+/// policy's: the policy is the same for every context on this host. A project context records
+/// its selected project write directory in the provider boundary, so an older read-only context
+/// must restart before gaining direct project authority.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::agent) struct ContainmentPolicy {
     /// Absolute locations agent commands may not read, whether or not they exist now: the OS's

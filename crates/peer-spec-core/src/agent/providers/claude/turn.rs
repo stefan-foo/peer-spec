@@ -98,6 +98,8 @@ const CANCEL_GRACE: Duration = Duration::from_secs(5);
 pub(super) const HOOK_REQUEST_ID: &str = "peer-spec-hooks";
 /// The callback id Claude Code names when the question tool is called.
 const ASK_HOOK: &str = "ask_hook";
+/// Checks direct project file writes before provider approvals or its classifier can allow them.
+const PROJECT_WRITE_HOOK: &str = "project_write_hook";
 /// The run-details notice, and the denial reason, when Claude Code refuses the question hook.
 const HOOK_REFUSED_NOTICE: &str = "Claude Code did not accept Peer Spec's question hook, so the agent could not ask questions in this turn.";
 /// How long Claude Code waits for an answer before its hook times out (probe 3: one hour).
@@ -152,6 +154,7 @@ pub(in crate::agent) fn turn(
     let requested = boundary(
         capture.working_directory(),
         &capture.repository.root,
+        capture.project_directory.as_deref(),
         &policy,
         &mcp_servers,
     );
@@ -238,6 +241,13 @@ pub(in crate::agent) fn turn(
         requested,
         policy: &policy,
         grant,
+        project_authority: capture.project_directory.as_ref().map(|project| {
+            super::super::acp::file_authority::FileAuthority::new(
+                vec![project.clone()],
+                vec![project.clone(), folder.scratch.clone()],
+                &policy,
+            )
+        }),
         tools: turn_tools(grant, web),
         mcp_servers: &mcp_servers,
         web,
@@ -282,6 +292,7 @@ pub(in crate::agent) fn turn(
 pub(super) fn boundary(
     working_directory: &std::path::Path,
     repository_root: &std::path::Path,
+    project_directory: Option<&std::path::Path>,
     policy: &ContainmentPolicy,
     mcp_servers: &[McpServer],
 ) -> Value {
@@ -294,6 +305,9 @@ pub(super) fn boundary(
         "repository_root": repository_root,
         "settings_digest": crate::files::digest(read_rules.to_string().as_bytes()),
     });
+    if let Some(project) = project_directory {
+        boundary["project_write_directory"] = json!(project);
+    }
     extensions::add_to_boundary(&mut boundary, mcp_servers);
     boundary
 }
@@ -420,11 +434,40 @@ fn integrations(web: bool) -> Vec<IntegrationRecord> {
 
 /// The control request that registers the PreToolUse hook for the question tool, sent before
 /// the user message (probe 3).
-pub(super) fn hook_registration() -> Value {
-    json!({"type": "control_request", "request_id": HOOK_REQUEST_ID, "request": {
+pub(super) fn hook_registration(project: bool) -> Value {
+    let mut registration = json!({"type": "control_request", "request_id": HOOK_REQUEST_ID, "request": {
         "subtype": "initialize",
         "hooks": {"PreToolUse": [{"matcher": ASK_USER_QUESTION,
-            "hookCallbackIds": [ASK_HOOK], "timeout": ASK_HOOK_TIMEOUT_SECONDS}]}}})
+            "hookCallbackIds": [ASK_HOOK], "timeout": ASK_HOOK_TIMEOUT_SECONDS}]}}});
+    if project {
+        registration["request"]["hooks"]["PreToolUse"].as_array_mut().expect("hook list").push(
+            json!({"matcher":"Edit|Write", "hookCallbackIds":[PROJECT_WRITE_HOOK], "timeout":ASK_HOOK_TIMEOUT_SECONDS})
+        );
+    }
+    registration
+}
+
+/// A direct project file edit must name a canonical path within the selected project or scratch.
+fn project_write_allowed(
+    authority: &super::super::acp::file_authority::FileAuthority,
+    input: &Value,
+) -> bool {
+    matches!(input["tool_name"].as_str(), Some("Edit" | "Write"))
+        && input["tool_input"]["file_path"]
+            .as_str()
+            .is_some_and(|path| authority.allows(&json!({"locations":[{"path":path}]}), true))
+}
+
+fn project_write_response(request_id: &str, allowed: bool) -> Value {
+    if !allowed {
+        return denial(
+            request_id,
+            Some(HOOK_CALLBACK),
+            "This write is outside the selected project or targets a protected path.",
+        );
+    }
+    json!({"type":"control_response", "response":{"subtype":"success", "request_id":request_id,
+        "response":{"hookSpecificOutput":{"hookEventName":"PreToolUse", "permissionDecision":"allow"}}}})
 }
 
 /// A request of Claude Code the person has not answered yet: a question asked through the hook,
@@ -640,6 +683,8 @@ struct Live<'a> {
     requested: Value,
     policy: &'a ContainmentPolicy,
     grant: Grant<'a>,
+    /// Direct project turns validate each file edit against canonical selected-project paths.
+    project_authority: Option<super::super::acp::file_authority::FileAuthority>,
     /// The tools the turn named, which `system/init` must report (`invocation::turn_tools`).
     tools: Vec<&'static str>,
     /// The extensions' MCP servers the turn passed; `system/init` may report only these.
@@ -879,6 +924,11 @@ impl Live<'_> {
                     ..
                 } if request_id == HOOK_REQUEST_ID => {
                     self.live.hook_registered = false;
+                    if self.project_authority.is_some() {
+                        return Err(unavailable(
+                            "Claude Code refused the selected-project file boundary. No further project tools are allowed.",
+                        ));
+                    }
                     self.work_steps
                         .notice(state, &run.run_id, HOOK_REFUSED_NOTICE)?;
                 }
@@ -912,6 +962,17 @@ impl Live<'_> {
             && request["callback_id"] == ASK_HOOK
         {
             return self.deny(request_id, Some(HOOK_CALLBACK), HOOK_REFUSED_NOTICE);
+        }
+        if request["subtype"] == HOOK_CALLBACK && request["callback_id"] == PROJECT_WRITE_HOOK {
+            let allowed = self.initialized
+                && self.live.hook_registered
+                && self.interrupt.is_none()
+                && self
+                    .project_authority
+                    .as_ref()
+                    .is_some_and(|authority| project_write_allowed(authority, &request["input"]));
+            let response = project_write_response(request_id, allowed);
+            return self.live.process.send(&response, &Cancellation::new());
         }
         let asks = request["subtype"] == HOOK_CALLBACK
             && request["callback_id"] == ASK_HOOK
@@ -1470,5 +1531,88 @@ impl Live<'_> {
         self.interrupt
             .take()
             .map_or_else(Cancellation::cancelled, |(_, error)| error)
+    }
+}
+
+#[cfg(test)]
+mod project_write_tests {
+    use super::super::super::acp::file_authority::FileAuthority;
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn direct_project_file_hook_refuses_siblings_credentials_and_links() {
+        let base = crate::test_support::non_repository_temp_dir()
+            .join(format!("project-write-hook-{}", uuid::Uuid::new_v4()));
+        let project = base.join("repository/apps/selected");
+        let sibling = base.join("repository/apps/other");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        let project = crate::platform::canonicalize(&project).unwrap();
+        let sibling = crate::platform::canonicalize(&sibling).unwrap();
+        let policy = ContainmentPolicy {
+            denied_reads: vec![project.join("secret")],
+        };
+        let authority = FileAuthority::new(vec![project.clone()], vec![project.clone()], &policy);
+        let edit = |path: &Path| json!({"tool_name":"Write","tool_input":{"file_path":path}});
+        assert!(project_write_allowed(
+            &authority,
+            &edit(&project.join(".specs/New/requirements.md"))
+        ));
+        assert!(!project_write_allowed(
+            &authority,
+            &edit(&sibling.join("file.md"))
+        ));
+        assert!(!project_write_allowed(
+            &authority,
+            &edit(&project.join("secret/key"))
+        ));
+        assert!(!project_write_allowed(
+            &authority,
+            &json!({"tool_name":"Write", "tool_input":{}})
+        ));
+        #[cfg(unix)]
+        {
+            crate::platform::symlink(&sibling, project.join("escape")).unwrap();
+            assert!(!project_write_allowed(
+                &authority,
+                &edit(&project.join("escape/file.md"))
+            ));
+        }
+        let denied = project_write_response("outside", false);
+        assert_eq!(
+            denied["response"]["response"]["hookSpecificOutput"]["permissionDecision"],
+            "deny"
+        );
+        let registration = hook_registration(true);
+        assert_eq!(
+            registration["request"]["hooks"]["PreToolUse"][1]["matcher"],
+            "Edit|Write"
+        );
+        assert_eq!(
+            hook_registration(false)["request"]["hooks"]["PreToolUse"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn direct_project_claude_boundary_requires_a_new_context() {
+        let policy = ContainmentPolicy {
+            denied_reads: vec![],
+        };
+        let old = boundary(Path::new("/repo"), Path::new("/repo"), None, &policy, &[]);
+        let direct = boundary(
+            Path::new("/repo"),
+            Path::new("/repo"),
+            Some(Path::new("/repo")),
+            &policy,
+            &[],
+        );
+        assert_ne!(old, direct);
+        assert_eq!(direct["project_write_directory"], "/repo");
     }
 }

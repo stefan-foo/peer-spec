@@ -12,6 +12,7 @@ fn facts(intent: AgentActionIntent, means: EditingMeans) -> TurnFacts<'static> {
         intent,
         auto_accept: None,
         copy: Some(Path::new("/copy")),
+        project_directory: None,
         paths: true,
         specification: Some(Path::new("/repository/spec")),
         repository: Path::new("/repository"),
@@ -413,4 +414,25 @@ fn extension_notes_reach_a_context_once_per_text() {
     let (removed, sent, _) = turn(changed, extensions(None));
     assert_eq!(sent, Value::Null);
     assert_eq!(removed.extensions_digest, None);
+}
+
+#[test]
+fn project_turns_name_the_direct_boundary_and_ask_remains_answer_only() {
+    let project = Path::new("/repository/apps/selected");
+    let action = turn_context(&TurnFacts {
+        copy: None,
+        specification: None,
+        project_directory: Some(project),
+        ..facts(AgentActionIntent::Answer, EditingMeans::ConfinedCommands)
+    });
+    assert!(action.contains("Project (direct writes): /repository/apps/selected"));
+    assert!(action.contains("Repository (read-only outside the project): /repository"));
+    assert!(action.contains("/ask: answer only."));
+    let context = project_context("Selected", Some(project), &[".specs".into()], None);
+    assert!(
+        context
+            .contains("including creating, renaming or deleting files, folders and specifications")
+    );
+    assert!(context.contains("there is no creation proposal or special staging folder"));
+    assert!(context.contains("This discussion stays with the project"));
 }

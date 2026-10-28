@@ -8,6 +8,8 @@
 mod approvals;
 mod asks;
 mod capture;
+#[cfg(test)]
+pub(crate) use capture::with_legacy_project_creation;
 mod choice;
 mod compaction;
 mod composer;

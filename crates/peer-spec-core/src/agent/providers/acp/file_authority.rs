@@ -1,11 +1,11 @@
-//! The file authority of one ACP turn: which reported paths its file tools may read or edit.
+//! Canonical file authority shared by ACP, OpenCode server permissions and Claude project hooks.
 use crate::agent::{policy::ContainmentPolicy, unavailable};
 use crate::{WorkbenchError, platform};
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
-/// File tools may read the repository, the private copy and this capture; only the private copy,
-/// the creation folder and scratch may be edited. Canonical paths reject symlink escapes. An
+/// File tools read the granted roots; writes stay inside the private copy, selected project,
+/// historical creation folder and scratch as explicitly granted. Canonical paths reject symlink escapes. An
 /// approved shell command is outside this authority and carries an explicit unsandboxed warning.
 pub(in crate::agent) struct FileAuthority {
     reads: Vec<PathBuf>,
