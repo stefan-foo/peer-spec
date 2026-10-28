@@ -39,6 +39,18 @@ pub(crate) struct Area {
     pub height: u32,
 }
 
+/// Converts saved physical geometry to points for a destination monitor's scale.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn logical_geometry(area: Area, scale: f64) -> ((f64, f64), (f64, f64)) {
+    (
+        (f64::from(area.x) / scale, f64::from(area.y) / scale),
+        (
+            f64::from(area.width) / scale,
+            f64::from(area.height) / scale,
+        ),
+    )
+}
+
 impl Area {
     fn right(self) -> i64 {
         i64::from(self.x) + i64::from(self.width)
@@ -56,21 +68,23 @@ impl Area {
 }
 
 /// The rectangle to open the window at: `saved`, moved onto the monitor it overlaps most (the
-/// first monitor when it overlaps none) and clamped to that monitor's area. `None` without
+/// first monitor when it overlaps none) and clamped to that monitor's area. Returns the monitor's
+/// index too, so the host can apply the rectangle using that monitor's scale. `None` without
 /// monitors, which leaves the default placement.
-pub(crate) fn placement(saved: WindowState, monitors: &[Area]) -> Option<Area> {
+pub(crate) fn placement(saved: WindowState, monitors: &[Area]) -> Option<(Area, usize)> {
     let wanted = Area {
         x: saved.x,
         y: saved.y,
         width: saved.width,
         height: saved.height,
     };
-    let monitor = monitors
+    let (index, monitor) = monitors
         .iter()
         .copied()
-        .max_by_key(|monitor| monitor.overlap(wanted))
-        .filter(|monitor| monitor.overlap(wanted) > 0)
-        .or_else(|| monitors.first().copied())?;
+        .enumerate()
+        .max_by_key(|(_, monitor)| monitor.overlap(wanted))
+        .filter(|(_, monitor)| monitor.overlap(wanted) > 0)
+        .or_else(|| monitors.first().copied().map(|monitor| (0, monitor)))?;
     let width = wanted.width.min(monitor.width);
     let height = wanted.height.min(monitor.height);
     let (x, y) = if monitor.overlap(wanted) > 0 {
@@ -85,13 +99,16 @@ pub(crate) fn placement(saved: WindowState, monitors: &[Area]) -> Option<Area> {
             i64::from(monitor.y) + i64::from(monitor.height - height) / 2,
         )
     };
-    Some(Area {
-        // Both lie inside the monitor, whose coordinates are `i32`.
-        x: i32::try_from(x).ok()?,
-        y: i32::try_from(y).ok()?,
-        width,
-        height,
-    })
+    Some((
+        Area {
+            // Both lie inside the monitor, whose coordinates are `i32`.
+            x: i32::try_from(x).ok()?,
+            y: i32::try_from(y).ok()?,
+            width,
+            height,
+        },
+        index,
+    ))
 }
 
 fn path(data_directory: &Path) -> PathBuf {
@@ -249,7 +266,7 @@ mod tests {
     fn a_visible_window_keeps_its_rectangle() {
         assert_eq!(
             placement(state(100, 80, 1200, 800), &[LEFT]),
-            Some(area(100, 80, 1200, 800))
+            Some((area(100, 80, 1200, 800), 0))
         );
     }
 
@@ -257,7 +274,25 @@ mod tests {
     fn a_window_on_a_second_monitor_stays_there() {
         assert_eq!(
             placement(state(2000, 50, 1000, 700), &[LEFT, RIGHT]),
-            Some(area(2000, 50, 1000, 700))
+            Some((area(2000, 50, 1000, 700), 1))
+        );
+    }
+
+    #[test]
+    fn retina_placement_uses_the_destination_monitor_scale() {
+        let (placed, monitor) = placement(
+            state(-2400, 100, 2400, 1600),
+            &[LEFT, area(-3000, 0, 3000, 2000)],
+        )
+        .unwrap();
+        assert_eq!(monitor, 1);
+        assert_eq!(
+            logical_geometry(placed, 2.0),
+            ((-1200.0, 50.0), (1200.0, 800.0))
+        );
+        assert_eq!(
+            logical_geometry(placed, 1.0),
+            ((-2400.0, 100.0), (2400.0, 1600.0))
         );
     }
 
@@ -265,7 +300,7 @@ mod tests {
     fn a_window_partly_off_screen_is_moved_inside() {
         assert_eq!(
             placement(state(1500, 900, 1200, 800), &[LEFT]),
-            Some(area(720, 240, 1200, 800))
+            Some((area(720, 240, 1200, 800), 0))
         );
     }
 
@@ -273,7 +308,7 @@ mod tests {
     fn a_window_larger_than_its_monitor_shrinks_to_it() {
         assert_eq!(
             placement(state(-200, -100, 3000, 2000), &[LEFT]),
-            Some(area(0, 0, 1920, 1040))
+            Some((area(0, 0, 1920, 1040), 0))
         );
     }
 
@@ -281,7 +316,7 @@ mod tests {
     fn a_window_on_a_missing_monitor_is_centered_on_the_first() {
         assert_eq!(
             placement(state(5000, 3000, 1200, 800), &[LEFT]),
-            Some(area(360, 120, 1200, 800))
+            Some((area(360, 120, 1200, 800), 0))
         );
     }
 
