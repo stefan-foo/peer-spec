@@ -31,3 +31,20 @@ Still required on Windows: `pwsh scripts/run-desktop.ps1 -BuildOnly`, then
 `node scripts/e2e/run.mjs repository visible-specifications`.
 The integrating agent owns the final app build and native macOS visual checks; no visual property is
 claimed from these DOM tests.
+
+## Review corrections
+
+The footer now routes close requests to the mounted command owner: during checkout reads it cancels
+the pending continuation, and during Git it requests cancellation while keeping the controls visible.
+Unexpected removal invalidates checkout reads and asks the existing operation hook to cancel an
+in-flight Git command. The worktree sheet's focus/blur does not dismiss its parent popover. Explicitly
+closing an expanded browser restores the original footer anchor after removal.
+
+Remote deduplication uses a local branch's known configured upstream only; same-named branches on
+another remote remain searchable and usable.
+
+Validation after these corrections: `npm run typecheck` passed; focused Vitest
+`src/features/repositories/RepositoryDialog.test.ts`, `useRepositoryOperation.test.ts` and
+`branchListModel.test.ts` passed (3 files, 14 tests); focused ESLint passed. The repository e2e now also
+checks footer focus after closing the expanded browser; `node --check` passed, but the real Windows
+scenario remains unrun on this Mac.

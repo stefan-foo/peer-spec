@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useWorkbenchData } from "../../app/workbenchData";
 import type { OperationProgress } from "../../generated/bindings";
@@ -98,6 +98,15 @@ export function useRepositoryOperation(): RepositoryOperation {
       setCancelFailure(`Git could not be stopped: ${describeFailure(error)}`);
     });
   }, []);
+
+  // Unexpected navigation still requests cancellation. Normal dismissal keeps the surface mounted
+  // until its command settles, so progress, cancellation failures and leftover locks stay visible.
+  useEffect(
+    () => () => {
+      cancel();
+    },
+    [cancel],
+  );
 
   return { running, cancelFailure, run, cancel };
 }
