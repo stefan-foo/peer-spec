@@ -89,6 +89,9 @@ pub(in crate::agent) fn turn(
     let mut boundary = json!({"provider":kind.id(),"contract":1,"policy_version":policy.version(),
         "working_directory":capture.working_directory(),"repository_root":capture.repository.root,
         "denied_reads":policy.denied_reads});
+    if let Some(project) = &capture.project_directory {
+        boundary["project_write_directory"] = json!(project);
+    }
     extensions::add_to_boundary(&mut boundary, &mcp_servers);
     let continuation = continuity::load(&*state.reads()?, run)?;
     if continuation
@@ -177,6 +180,7 @@ pub(in crate::agent) fn turn(
         capture
             .workspace
             .iter()
+            .chain(capture.project_directory.iter())
             .chain(capture.new_specification.iter())
             .chain(std::iter::once(&capture.scratch))
             .cloned()

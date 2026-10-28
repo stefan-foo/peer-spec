@@ -29,9 +29,9 @@
 //! (`agent::approvals`); `auto` lets Claude Code's classifier decide it instead. Every grant
 //! denies the policy's credential locations with `Read` rules (Claude Code applies them to its
 //! search tools too). One `Edit` allow rule per writable folder (the workspace or
-//! `new-specification`, and scratch in every grant, SPEC-026 D3, probe 5) lets Edit and Write
+//! the selected project, or historical `new-specification`, and scratch in every grant) lets Edit and Write
 //! change them without asking. `Edit` and `Write` deny rules for the repository and the turn
-//! context folder keep the canonical specification out of reach in both modes: deny rules win
+//! context folder keep the canonical specification out of reach in specification discussions: deny rules win
 //! over an approval and over the classifier, so canonical files change only through reviewed
 //! acceptance. A turn whose writable folder lies inside one of them cannot be protected that way
 //! and is refused ([`Invocation::verify_protected`]). Under the former `dontAsk` contract a
@@ -141,7 +141,7 @@ impl Session {
 const READ_TOOLS: &[&str] = &["Read", "Grep", "Glob"];
 
 /// What a Claude Code turn may change (SPEC-016 DD-08, SPEC-026 D2, D3). Chosen per turn from the
-/// run's writable folder (its workspace, or a project discussion's `new-specification` folder)
+/// run's writable folder (its private copy, selected project or historical creation folder)
 /// and the user's "Allow Claude Code to run commands" setting, so a changed setting applies from
 /// the next turn: a session resumes with another tool set (proven), and the grant is not part of
 /// the context's boundary. Every grant may write the run's scratch with the edit tools.
@@ -263,6 +263,8 @@ pub(in crate::agent) struct Invocation<'a> {
     /// A project discussion's `new-specification` folder, added besides the working directory
     /// (D2); `None` in a specification discussion, whose workspace is the working directory.
     pub new_specification: Option<&'a Path>,
+    /// Direct project turns omit the enclosing repository from edit grants and added folders.
+    pub project_directory: Option<&'a Path>,
     pub instructions: &'a str,
     pub policy: &'a ContainmentPolicy,
     pub grant: Grant<'a>,
@@ -296,8 +298,12 @@ impl Invocation<'_> {
             "--permission-prompt-tool",
             "stdio",
         ]);
-        for directory in [self.repository, self.context, self.scratch]
+        for directory in self
+            .project_directory
+            .is_none()
+            .then_some(self.repository)
             .into_iter()
+            .chain([self.context, self.scratch])
             .chain(self.new_specification)
         {
             command.arg("--add-dir").arg(directory);
@@ -338,12 +344,10 @@ impl Invocation<'_> {
         arguments
     }
 
-    /// Refuses a turn whose writable folders lie inside the repository or the turn context
-    /// folder (a data directory inside the repository): their `Edit` and `Write` deny rules would
-    /// also deny the workspace, and without them the canonical specification could change through
-    /// an approval or the classifier.
+    /// Refuses a writable folder inside a protected context or, for specification turns, the
+    /// canonical repository. Project turns deliberately edit their selected project instead.
     pub(in crate::agent) fn verify_protected(&self) -> Result<(), crate::WorkbenchError> {
-        let protected = [self.repository, self.context];
+        let protected = self.protected_directories();
         if self
             .grant
             .writable()
@@ -355,6 +359,17 @@ impl Invocation<'_> {
             ));
         }
         Ok(())
+    }
+
+    /// A project turn edits its selected directory directly. Only its stable context stays
+    /// protected; other turns also protect the canonical repository.
+    fn protected_directories(&self) -> Vec<&Path> {
+        self.project_directory
+            .is_none()
+            .then_some(self.repository)
+            .into_iter()
+            .chain(std::iter::once(self.context))
+            .collect()
     }
 
     /// The inline `--settings` of the turn: [`Self::grant_settings`], with `WebSearch` and
@@ -402,9 +417,20 @@ impl Invocation<'_> {
     /// [`Grant::for_turn`] never gives commands to a workspace inside them.
     fn grant_settings(&self) -> Value {
         let mut deny = read_rules(self.policy);
-        for folder in [self.repository, self.context] {
+        for folder in self.protected_directories() {
             let rule = rule_path(folder);
             deny.extend([format!("Edit({rule}/**)"), format!("Write({rule}/**)")]);
+        }
+        if self.project_directory.is_some() {
+            for folder in &self.policy.denied_reads {
+                let rule = rule_path(folder);
+                deny.extend([
+                    format!("Edit({rule})"),
+                    format!("Edit({rule}/**)"),
+                    format!("Write({rule})"),
+                    format!("Write({rule}/**)"),
+                ]);
+            }
         }
         let mut permissions = json!({ "deny": deny });
         let mut allow: Vec<String> = self
@@ -423,12 +449,16 @@ impl Invocation<'_> {
             ..
         } = self.grant
         {
+            let mut filesystem = json!({"denyWrite": self.protected_directories()});
+            if self.project_directory.is_some() {
+                filesystem["allowWrite"] = json!(self.grant.writable());
+            }
             settings["sandbox"] = json!({
                 "enabled": true,
                 "failIfUnavailable": true,
                 "autoAllowBashIfSandboxed": true,
                 "allowUnsandboxedCommands": false,
-                "filesystem": {"denyWrite": [self.repository, self.context]},
+                "filesystem": filesystem,
             });
         }
         settings
@@ -559,6 +589,7 @@ mod tests {
             context: Path::new("/data/c/claude-turn/context"),
             scratch: Path::new(SCRATCH),
             new_specification,
+            project_directory: None,
             instructions: "i",
             policy: &policy,
             grant,
@@ -676,6 +707,7 @@ mod tests {
                 context: Path::new("/data/c/claude-turn/context"),
                 scratch,
                 new_specification: None,
+                project_directory: None,
                 instructions: "i",
                 policy: &policy,
                 grant: Grant::ScratchOnly { scratch },
@@ -888,6 +920,7 @@ mod tests {
             context: Path::new("/data/c/claude-turn/context"),
             scratch,
             new_specification: None,
+            project_directory: None,
             instructions: "i",
             policy: &policy,
             grant,
@@ -964,6 +997,7 @@ mod tests {
                 context: Path::new("/data/c/claude-turn/context"),
                 scratch: Path::new(SCRATCH),
                 new_specification: None,
+                project_directory: None,
                 instructions: "i",
                 policy: &policy,
                 grant: Grant::EditTools {
@@ -1008,6 +1042,7 @@ mod tests {
             context: Path::new("/data/c/claude-turn/context"),
             scratch: Path::new(SCRATCH),
             new_specification: None,
+            project_directory: None,
             instructions: "i",
             policy: &policy,
             grant: Grant::EditTools {
@@ -1102,5 +1137,68 @@ mod tests {
         let settings_at = rest.iter().position(|a| a == "--settings").unwrap() + 1;
         rest[settings_at] = without[settings_at].clone();
         assert_eq!(rest, without);
+    }
+    #[test]
+    fn direct_project_grants_omit_the_enclosing_repository_and_keep_protected_paths() {
+        let project = Path::new("/repo/apps/selected");
+        let scratch = Path::new(SCRATCH);
+        let policy = policy();
+        let session = Session::New("project".into());
+        let invocation = Invocation {
+            executable: Path::new("claude"),
+            model: "m",
+            effort: "low",
+            session: &session,
+            repository: Path::new("/repo"),
+            context: Path::new("/data/c/claude-turn/context"),
+            scratch,
+            new_specification: None,
+            project_directory: Some(project),
+            instructions: "project",
+            policy: &policy,
+            grant: Grant::with_sandbox(
+                Some(project),
+                scratch,
+                true,
+                Some(CommandSandbox::Seatbelt),
+                [
+                    Path::new("/data/c/claude-turn/context"),
+                    Path::new("/data/c/claude-turn/context"),
+                ],
+            ),
+            web: false,
+            permission_mode: PermissionMode::Auto,
+            mcp_servers: &[],
+        };
+        invocation.verify_protected().unwrap();
+        assert!(matches!(
+            invocation.grant,
+            Grant::Commands {
+                sandbox: Some(_),
+                ..
+            }
+        ));
+        let args: Vec<_> = invocation
+            .command()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(!args.windows(2).any(|pair| pair == ["--add-dir", "/repo"]));
+        let settings = invocation.settings();
+        let allow = settings["permissions"]["allow"].as_array().unwrap();
+        assert!(allow.contains(&json!("Edit(//repo/apps/selected/**)")));
+        assert!(!allow.contains(&json!("Edit(//repo/**)")));
+        let deny = settings["permissions"]["deny"].as_array().unwrap();
+        assert!(deny.contains(&json!("Edit(//data/c/claude-turn/context/**)")));
+        assert!(deny.contains(&json!("Edit(//home/a/.ssh/**)")));
+        assert!(!deny.contains(&json!("Edit(//repo/**)")));
+        assert_eq!(
+            settings["sandbox"]["filesystem"]["allowWrite"],
+            json!([project, scratch])
+        );
+        assert_eq!(
+            settings["sandbox"]["filesystem"]["denyWrite"],
+            json!(["/data/c/claude-turn/context"])
+        );
     }
 }

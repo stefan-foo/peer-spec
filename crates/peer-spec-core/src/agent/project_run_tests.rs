@@ -1,8 +1,7 @@
-//! SPEC-014 T4b: Ask turns in project discussions run from the repository root (SCN-265 core
-//! part), with the test-only fake provider. The capture holds no source, no editing job is
-//! created, Agent mode is refused with its typed error, and stop, questions, steering of an ended
-//! turn and follow-ups work as in a specification discussion. Project skill discovery (SCN-272
-//! core part) runs at the repository root with the scripted `fake-codex`.
+//! Project discussions use the selected project directly, keep their project ownership and
+//! preserve the ordinary turn lifecycle. Historical repository resolution and skill discovery
+//! still read the enclosing Git root. Direct edit/delete tests protect canonical filesystem
+//! effects, normal catalog naming and private-copy proposal retention for concurrent spec turns.
 use super::*;
 use crate::conversations::{ComposerRecipient, DiscussionOwner};
 use std::path::PathBuf;
@@ -139,6 +138,10 @@ fn started_run(action: &SubmitAction) -> String {
 
 /// Answers the fake provider's question of `run`.
 fn answer(app: &Workbench, run: &AgentRun) {
+    answer_with(app, run, "README");
+}
+
+fn answer_with(app: &Workbench, run: &AgentRun, text: &str) {
     let request = run.question_request.clone().unwrap();
     let draft = app
         .read_agent_question_draft(&run.run_id, &request.request_id)
@@ -150,7 +153,7 @@ fn answer(app: &Workbench, run: &AgentRun) {
             draft.revision,
             vec![AgentAnswer {
                 question_id: providers::fake::QUESTION.into(),
-                answers: vec!["README".into()],
+                answers: vec![text.into()],
             }],
         )
         .unwrap();
@@ -159,7 +162,7 @@ fn answer(app: &Workbench, run: &AgentRun) {
 }
 
 #[test]
-fn a_project_ask_runs_from_the_repository_root_with_no_captured_source() {
+fn a_project_ask_retains_the_repository_context_with_no_captured_source() {
     let fixture = ProjectRepository::new(crate::ProjectTrust::Trusted);
     fixture.configure_fake();
     let app = fixture.app();
@@ -176,8 +179,8 @@ fn a_project_ask_runs_from_the_repository_root_with_no_captured_source() {
     assert_eq!(waiting.owner().unwrap(), fixture.owner());
     assert_eq!(waiting.specification_id, None);
 
-    // The provider's working directory is the Git root above the project folder, the capture
-    // freezes the project and copies no source, and the reservation names the project.
+    // Repository context still describes the enclosing Git root. Direct project authority
+    // separately names the selected project; no source is copied and the lease names the project.
     let (manifest, reserved_project): (String, Option<String>) = {
         let state = app.writer().unwrap();
         (
@@ -233,7 +236,7 @@ fn a_project_ask_runs_from_the_repository_root_with_no_captured_source() {
     let run_directory = fixture.base.join("state/agent-runs").join(&first);
     assert!(!run_directory.join("capture/specification").exists());
 
-    // A follow-up waits for the running turn; Agent mode is refused for it too.
+    // A follow-up waits for the running turn and preserves the project discussion.
     let reply = app
         .start_reply_draft(&conversation_id, &uuid::Uuid::new_v4().to_string())
         .unwrap();
@@ -619,7 +622,7 @@ fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repositor
     let draft = fixture.draft("What should we specify first?");
 
     // A new project discussion goes to your agent (SPEC-020 D3), never queued; its turn
-    // proposes a specification (T8).
+    // makes requested changes directly in its selected project.
     let state = app.composer_state_for_draft(&draft.id).unwrap();
     assert_eq!(state.to, ComposerRecipient::OwnAgent);
     assert_eq!(state.agent_mode_unavailable, None);
@@ -662,4 +665,263 @@ fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repositor
     assert_eq!(state.to, ComposerRecipient::OwnAgent);
     assert!(!state.next_submission_queued);
     assert_eq!(state.send_unavailable, None);
+}
+
+/// Direct root turns use the selected nested project, not its enclosing repository. Creation
+/// follows ordinary catalog discovery and never changes the discussion's owner.
+#[test]
+fn direct_project_turns_edit_create_and_delete_without_creation_review() {
+    let fixture = ProjectRepository::new(crate::ProjectTrust::Trusted);
+    fixture.configure_fake();
+    let app = fixture.app();
+    let project = fixture.base.join("repo/product");
+    app.save_agent_prompt_templates(prompts::AgentPromptTemplates {
+        request_edit: "Project: {{specification_path}}\n{{comment}}".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    std::fs::create_dir_all(project.join("obsolete/nested")).unwrap();
+    std::fs::write(project.join("obsolete/nested/file.txt"), "old").unwrap();
+    std::fs::write(fixture.base.join("repo/outside.md"), "outside").unwrap();
+    let draft = fixture.draft("Create a specification and remove the obsolete folder");
+    let receipt = app
+        .submit_and_act(submit(&draft, ComposerRecipient::OwnAgent, false))
+        .unwrap();
+    let id = started_run(&receipt.action);
+    let waiting = await_run(app, &id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let script = serde_json::json!({"write":[
+        {"path":"notes.md", "text":"Updated directly\n"},
+        {"path":".specs/SPEC-folder-name/requirements.md", "text":"# A completely different heading\n"},
+        {"path":".specs/SPEC-folder-name/design.md", "text":"# Design\n"}
+    ], "delete":["obsolete"], "answer":"Created the specification and removed the obsolete folder."});
+    answer_with(app, &waiting, &script.to_string());
+    let completed = await_run(app, &id, |run| !run.status.is_active());
+    assert_eq!(
+        completed.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        completed.error
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("notes.md")).unwrap(),
+        "Updated directly\n"
+    );
+    assert!(!project.join("obsolete").exists());
+    assert_eq!(
+        std::fs::read_to_string(fixture.base.join("repo/outside.md")).unwrap(),
+        "outside"
+    );
+    assert!(
+        app.list_creation_proposals(&receipt.conversation_id)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(app.agent_run_proposal(&id).unwrap().is_none());
+    assert_eq!(
+        app.read_conversation(&receipt.conversation_id)
+            .unwrap()
+            .owner()
+            .unwrap(),
+        fixture.owner()
+    );
+    let catalog = app.refresh_project(&fixture.project_id).unwrap();
+    let spec = catalog.projects[0]
+        .specifications
+        .iter()
+        .find(|spec| spec.relative_path == ".specs/SPEC-folder-name")
+        .unwrap();
+    assert_eq!(spec.title, "SPEC-folder-name");
+    app.rename_specification(&spec.id, "My manual name")
+        .unwrap();
+    assert_eq!(
+        app.refresh_project(&fixture.project_id).unwrap().projects[0].specifications[0].title,
+        "My manual name"
+    );
+    let manifest: String = app
+        .core
+        .reads()
+        .unwrap()
+        .query_row(
+            "SELECT manifest FROM agent_captures WHERE run_id=?1",
+            [&id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(
+        manifest["project"]["write_directory"],
+        serde_json::json!(crate::platform::canonicalize(&project).unwrap())
+    );
+    assert!(
+        manifest["rendered_prompt"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!(
+                "Project: {}\n",
+                crate::platform::canonicalize(&project).unwrap().display()
+            ))
+    );
+    assert!(
+        !fixture
+            .base
+            .join("state/agent-workspaces")
+            .join(&completed.context_id)
+            .join("new-specification")
+            .exists()
+    );
+}
+
+#[test]
+fn direct_project_ask_does_not_apply_a_requested_edit_script() {
+    let fixture = ProjectRepository::new(crate::ProjectTrust::Trusted);
+    fixture.configure_fake();
+    let app = fixture.app();
+    let draft = fixture.draft("/ask What would you change?");
+    let receipt = app
+        .submit_and_act(submit(&draft, ComposerRecipient::OwnAgent, true))
+        .unwrap();
+    let id = started_run(&receipt.action);
+    let waiting = await_run(app, &id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    answer_with(app, &waiting, &serde_json::json!({"write":[{"path":"notes.md","text":"Should not be written"}],"delete":["notes.md"],"answer":"I would revise the notes."}).to_string());
+    let completed = await_run(app, &id, |run| !run.status.is_active());
+    assert_eq!(completed.status, AgentRunStatus::Completed);
+    assert_eq!(
+        std::fs::read_to_string(fixture.base.join("repo/product/notes.md")).unwrap(),
+        "# Notes\n"
+    );
+    assert!(
+        app.list_creation_proposals(&receipt.conversation_id)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn direct_project_edits_remain_discoverable_after_an_empty_reply_fails_the_run() {
+    let fixture = ProjectRepository::new(crate::ProjectTrust::Trusted);
+    fixture.configure_fake();
+    let app = fixture.app();
+    let receipt = app
+        .submit_and_act(submit(
+            &fixture.draft("Create a specification"),
+            ComposerRecipient::OwnAgent,
+            false,
+        ))
+        .unwrap();
+    let id = started_run(&receipt.action);
+    let waiting = await_run(app, &id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    answer_with(app, &waiting, &serde_json::json!({"write":[{"path":".specs/Created/requirements.md","text":"# Requirements\n"}], "answer":""}).to_string());
+    let failed = await_run(app, &id, |run| !run.status.is_active());
+    assert_eq!(failed.status, AgentRunStatus::Failed);
+    assert!(failed.error.is_some());
+    let catalog = app.refresh_project(&fixture.project_id).unwrap();
+    assert_eq!(catalog.projects[0].specifications[0].title, "Created");
+    assert!(
+        app.list_creation_proposals(&receipt.conversation_id)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// An already running specification turn retains its private-copy evidence after a root turn
+/// removes the canonical folder. Acceptance must not resurrect the deleted specification.
+#[test]
+fn direct_project_deletion_keeps_a_running_specification_turns_proposal() {
+    let fixture = ProjectRepository::new(crate::ProjectTrust::Trusted);
+    fixture.configure_fake();
+    let app = fixture.app();
+    let folder = fixture.base.join("repo/product/.specs/Concurrent");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("requirements.md"), "# Before\n").unwrap();
+    let spec = app.open_specification(folder.to_str().unwrap()).unwrap();
+    app.refresh_project(&fixture.project_id).unwrap();
+    let draft = app
+        .start_chat_draft(
+            &DiscussionOwner::specification(&spec.id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, "", "Revise requirements")
+        .unwrap();
+    let spec_receipt = app
+        .submit_and_act(submit(&draft, ComposerRecipient::OwnAgent, false))
+        .unwrap();
+    let spec_id = started_run(&spec_receipt.action);
+    let spec_waiting = await_run(app, &spec_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let root_receipt = app
+        .submit_and_act(submit(
+            &fixture.draft("Delete the Concurrent specification"),
+            ComposerRecipient::OwnAgent,
+            false,
+        ))
+        .unwrap();
+    let root_id = started_run(&root_receipt.action);
+    let root_waiting = await_run(app, &root_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    answer_with(
+        app,
+        &root_waiting,
+        &serde_json::json!({"delete":[".specs/Concurrent"],"answer":"Deleted Concurrent."})
+            .to_string(),
+    );
+    assert_eq!(
+        await_run(app, &root_id, |run| !run.status.is_active()).status,
+        AgentRunStatus::Completed
+    );
+    let catalog = app.refresh_project(&fixture.project_id).unwrap();
+    assert!(
+        !catalog.projects[0]
+            .specifications
+            .iter()
+            .find(|row| row.id == spec.id)
+            .unwrap()
+            .available
+    );
+    answer_with(app, &spec_waiting, &serde_json::json!({"write":[{"path":"requirements.md","text":"# Proposed revision\n"}],"answer":"Prepared a revision."}).to_string());
+    let completed = await_run(app, &spec_id, |run| !run.status.is_active());
+    assert_eq!(
+        completed.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        completed.error
+    );
+    let proposal = app
+        .agent_run_proposal(&spec_id)
+        .unwrap()
+        .expect("private-copy proposal retained");
+    let (_, entries) = app.proposal_entries(&proposal.proposal_id).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        crate::review::captured_object(
+            app.core.directory(),
+            entries[0].after_digest.as_deref().unwrap()
+        )
+        .unwrap(),
+        b"# Proposed revision\n"
+    );
+    assert!(
+        app.accept_proposal(
+            &proposal.proposal_id,
+            &proposal.group_digest,
+            &proposal.base_revision
+        )
+        .is_err()
+    );
+    assert!(!folder.exists());
+    assert_eq!(
+        app.list_proposals(&spec_receipt.conversation_id, 0)
+            .unwrap()
+            .len(),
+        1
+    );
 }

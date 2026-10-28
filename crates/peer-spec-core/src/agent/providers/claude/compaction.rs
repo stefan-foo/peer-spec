@@ -80,6 +80,7 @@ pub(in crate::agent) fn compact_context(
         != turn::boundary(
             place.working_directory(),
             &place.repository.root,
+            place.project_directory,
             &policy,
             &mcp_servers,
         )

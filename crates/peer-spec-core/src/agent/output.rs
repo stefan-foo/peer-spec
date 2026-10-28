@@ -56,14 +56,19 @@ impl FinalOutput {
         Ok(Self::Reply(reply))
     }
 
-    /// Commits the result: a project discussion's Request edit turn publishes the creation its
-    /// `new-specification` folder holds; every other turn the change its copy holds, if any.
+    /// Commits the answer and any private-copy proposal. Direct project changes are already on
+    /// disk; historical creation captures publish their retained staging-folder proposal.
     pub(crate) fn commit(&self, core: &CoreState, run: &AgentRun) -> Result<(), WorkbenchError> {
         match self {
             Self::Reply(_) | Self::EmptyReply
-                if run.project_id.is_some()
-                    && output_context(core, run)?.action.intent
-                        == super::AgentActionIntent::RequestEdit =>
+                if run.project_id.is_some() && {
+                    let context = output_context(core, run)?;
+                    context.action.intent == super::AgentActionIntent::RequestEdit
+                        && context
+                            .project
+                            .as_ref()
+                            .is_some_and(|project| project.write_directory.is_none())
+                } =>
             {
                 commit_creation(core, run, self)
             }
@@ -360,6 +365,8 @@ impl ReconciliationOutput {
 struct OutputContext {
     proposal_id: String,
     action: super::AgentAction,
+    #[serde(default)]
+    project: Option<super::capture::ProjectCapture>,
 }
 
 /// The verified output context of `run`'s capture.
@@ -392,7 +399,12 @@ struct TurnDerivation {
 fn derive_turn(core: &CoreState, run: &AgentRun) -> Result<Option<TurnDerivation>, WorkbenchError> {
     let context = output_context(core, run)?;
     let record = super::workspace::load(&*core.reads()?, &run.context_id)?;
-    if context.action.intent != super::AgentActionIntent::RequestEdit {
+    if context.action.intent != super::AgentActionIntent::RequestEdit
+        || context
+            .project
+            .as_ref()
+            .is_some_and(|project| project.write_directory.is_some())
+    {
         return Ok(None);
     }
     let record = record

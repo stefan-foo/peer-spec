@@ -13,11 +13,10 @@
 //! draft's specification and saved recipient (an unposted chat has no waiting request and no
 //! turn in progress). A reply draft of a posted discussion answers as its discussion.
 //!
-//! **Project discussions** (SPEC-014 T5). A project discussion has no specification editing
+//! **Project discussions**. A project discussion has no specification editing
 //! state: its turns are never queued (T4b), which is how a Parallel sessions specification admits
 //! them, and its provider readiness is read for the project's repository root. Agent mode there
-//! proposes a new specification for review (a creation proposal, SPEC-014 T6–T8), so it is
-//! offered as in a specification's discussion.
+//! changes its selected project directly and is offered as in a specification's discussion.
 //!
 //! **Visibility** (SPEC-018 T7). An unposted discussion of a shared or joined specification
 //! offers "Visible to: Everyone / Only me" (`offers_visibility_choice`); a guest's owner-only
@@ -138,7 +137,7 @@ pub struct ComposerState {
     pub selection: Option<ComposerSelection>,
     pub send_unavailable: Option<SendUnavailableReason>,
     /// Why the composer does not offer Agent mode (Edit), or `None` when it does. A
-    /// specification's discussion proposes edits and a project's proposes a new specification
+    /// specification's discussion proposes edits and a project's changes its project directly
     /// (SPEC-014 T8); a guest's owner-only discussion offers Ask only (SPEC-018 REQ-116.5).
     /// Interfaces read the offer from the core rather than assume it.
     pub agent_mode_unavailable: Option<AgentModeUnavailableReason>,

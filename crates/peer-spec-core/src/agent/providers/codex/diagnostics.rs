@@ -196,6 +196,7 @@ mod tests {
                 &repository,
                 None,
                 None,
+                None,
                 &root.join("scratch"),
                 &configuration,
                 &containment,

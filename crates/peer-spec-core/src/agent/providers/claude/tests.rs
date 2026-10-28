@@ -915,6 +915,7 @@ fn real_claude_commands_write_only_the_workspace() {
         context: &capture,
         scratch: &scratch,
         new_specification: None,
+        project_directory: None,
         instructions: "Peer Spec permission test.",
         policy: &policy,
         grant,
@@ -2412,4 +2413,108 @@ fn a_design_picture_is_a_base64_image_block_once() {
     let content = user(&claude.requests);
     assert_eq!(content.len(), 1, "{content:?}");
     assert!(design_entry(content[0]["text"].as_str().unwrap()).is_none());
+}
+
+/// Direct project file callbacks are checked before Full access can approve them. The process
+/// writes its selected project directly, while an outside file callback is denied without asking.
+#[test]
+fn direct_project_file_hook_enforces_the_boundary_under_full_access() {
+    let claude = Claude::new(json!({}));
+    let project = claude.fixture.root.join("project");
+    std::fs::create_dir(&project).unwrap();
+    let project = crate::platform::canonicalize(&project).unwrap();
+    let outside = claude.fixture.root.join("outside.md");
+    std::fs::write(&outside, "Keep outside unchanged").unwrap();
+    let id = claude
+        .app
+        .add_project(
+            project.to_str().unwrap(),
+            "Direct project",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap()
+        .project_id;
+    let callback = |path: &Path| {
+        json!({"subtype":"hook_callback","callback_id":"project_write_hook",
+        "input":{"tool_name":"Write","tool_input":{"file_path":path}}})
+    };
+    claude.rescript(json!({
+        "requests_before_ask":[callback(&project.join("created.md")),callback(&outside)],
+        "edits":{"write":[{"path":"created.md","text":"Direct project bytes\n"}]},
+        "output":"Updated the project directly.",
+    }));
+    claude
+        .app
+        .save_provider_approval_mode(
+            ProviderKind::ClaudeCode,
+            crate::agent::ApprovalMode::FullAccess,
+        )
+        .unwrap();
+    let draft = claude
+        .app
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::project(&id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+    let draft = claude
+        .app
+        .save_draft(&draft.id, draft.revision, "", "Write the project file")
+        .unwrap();
+    let receipt = claude
+        .app
+        .submit_and_act(crate::agent::SubmitRequest {
+            draft_id: draft.id,
+            draft_revision: draft.revision,
+            submission_id: uuid::Uuid::new_v4().to_string(),
+            content_digest: "direct-project-hook".into(),
+            to: crate::conversations::ComposerRecipient::OwnAgent,
+            answer_only: false,
+            choice: None,
+            refinement_id: None,
+        })
+        .unwrap();
+    let crate::agent::SubmitAction::TurnStarted { run_id } = receipt.action else {
+        panic!("expected a project turn")
+    };
+    let completed = claude.await_run(&run_id, |run| !run.status.is_active());
+    assert_eq!(
+        completed.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        completed.error
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("created.md")).unwrap(),
+        "Direct project bytes\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside).unwrap(),
+        "Keep outside unchanged"
+    );
+    assert!(
+        claude
+            .app
+            .list_creation_proposals(&receipt.conversation_id)
+            .unwrap()
+            .is_empty()
+    );
+    let requests = lines(&claude.requests);
+    let response = |id: &str| {
+        requests
+            .iter()
+            .find(|line| line["response"]["request_id"] == id)
+            .unwrap()["response"]["response"]["hookSpecificOutput"]["permissionDecision"]
+            .clone()
+    };
+    assert_eq!(response("other-0"), "allow");
+    assert_eq!(response("other-1"), "deny");
+    let initialization = requests
+        .iter()
+        .find(|line| line["request"]["subtype"] == "initialize")
+        .unwrap();
+    assert_eq!(
+        initialization["request"]["hooks"]["PreToolUse"][1]["matcher"],
+        "Edit|Write"
+    );
 }
