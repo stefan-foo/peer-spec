@@ -22,11 +22,71 @@ fn main() {
     refuse_development_release();
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").expect("Cargo sets CARGO_CFG_TARGET_OS");
+    if target_os == "macos" {
+        build_macos_capture();
+    }
     if (target_os == "windows" || target_os == "linux")
         && let Err(refusal) = check_cef_distribution()
     {
         panic!("{refusal}");
     }
+}
+
+/// Builds the small WebKit snapshot bridge with the same macOS Command Line Tools required
+/// by the desktop build. This uses only system frameworks and adds no third-party dependency.
+fn build_macos_capture() {
+    use std::process::Command;
+
+    const SOURCE: &str = "src/design_capture/macos.m";
+    println!("cargo::rerun-if-changed={SOURCE}");
+    println!("cargo::rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+    let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
+    let object = output.join("design_capture_macos.o");
+    let archive = output.join("libpeer_spec_capture.a");
+    let architecture = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        Ok("x86_64") => "x86_64",
+        other => panic!("unsupported macOS architecture: {other:?}"),
+    };
+    let deployment = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "14.0".into());
+    let compiled = Command::new("xcrun")
+        .args([
+            "--sdk",
+            "macosx",
+            "clang",
+            "-c",
+            "-fobjc-arc",
+            "-fblocks",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-arch",
+            architecture,
+        ])
+        .arg(format!("-mmacosx-version-min={deployment}"))
+        .arg(SOURCE)
+        .arg("-o")
+        .arg(&object)
+        .status()
+        .expect("macOS Command Line Tools provide clang");
+    assert!(
+        compiled.success(),
+        "the WebKit snapshot bridge must compile"
+    );
+    let archived = Command::new("xcrun")
+        .args(["ar", "crs"])
+        .arg(&archive)
+        .arg(&object)
+        .status()
+        .expect("macOS Command Line Tools provide ar");
+    assert!(
+        archived.success(),
+        "the WebKit snapshot bridge must archive"
+    );
+    println!("cargo::rustc-link-search=native={}", output.display());
+    println!("cargo::rustc-link-lib=static=peer_spec_capture");
+    println!("cargo::rustc-link-lib=framework=AppKit");
+    println!("cargo::rustc-link-lib=framework=WebKit");
 }
 
 /// Tauri decides "development" by the `tauri/custom-protocol` feature, not by the Cargo profile

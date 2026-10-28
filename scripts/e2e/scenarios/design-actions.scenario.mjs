@@ -1,5 +1,5 @@
 // SPEC-024 T5.8 (REQ-179.8, REQ-181.1, D37): the strip's More menu. On a selected button More lists Add states, Fill
-// with realistic content, Check at other sizes, Link to screen… and Remove; the menu and the strip fit inside the
+// with realistic content, Check at other sizes and Link to screen…; the menu and the strip fit inside the
 // window light and dark at 1400 and 900 px. Add states sent with the field empty posts "Add the empty, loading and
 // error states" and its turn (fake-codex) carries the design request and the action's guide; Fill with realistic
 // content sends the field's words after its wording; Check at other sizes names the sizes in its guide. On a single
@@ -22,7 +22,7 @@ export const description =
 
 const STRIP = `${DIALOG} .design-tool-strip`;
 const MENU = '[role="menu"][aria-label="More"]';
-const MORE_ENTRIES = ["Add states", "Fill with realistic content", "Check at other sizes", "Link to screen…", "Remove"];
+const MORE_ENTRIES = ["Add states", "Fill with realistic content", "Check at other sizes", "Link to screen…"];
 
 const check = (condition, message) => {
   if (!condition) throw new StepFailure(message);
@@ -34,11 +34,11 @@ const turnStarts = (requests) =>
     : [];
 
 /** Selects `selector` in the design and waits for the dialog on it, with the field focused. */
-async function select(window, selector, quote) {
+async function select(window, selector, quote, { request = true } = {}) {
   await showPanelList(window);
   await window.waitUntil(`${selector} in the design`, () => inDesign(window, `document.querySelector(${JSON.stringify(selector)}) !== null`).catch(() => false), { timeout: 20_000 });
-  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false);
-  await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
+  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false, { request });
+  if (request) await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
 }
 
 /** Opens the strip's More menu (clicked in the page: the dialog may still be settling after a resize). */
@@ -184,8 +184,9 @@ export async function run(app) {
 
   // Remove takes the element out of the file at once, without the agent.
   const turns = turnStarts(requests).length;
-  await select(window, "#back", "Button “Back”");
-  await chooseMore(window, "Remove");
+  await select(window, "#back", "Button “Back”", { request: false });
+  check(await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}) === null`), "Remove opened an agent request.");
+  await window.clickByName("Remove", { role: "button" });
   await window.waitUntil("#back to leave the file", () => !read().includes('id="back"'), { timeout: 20_000 });
   await window.waitUntil("#back to leave the design", () => inDesign(window, `document.getElementById("back") === null`).catch(() => false), { timeout: 20_000 });
   check(read().includes('id="pay"'), "Remove took more than the element.");

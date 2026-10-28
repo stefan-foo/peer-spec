@@ -1,7 +1,7 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 import { commandShortcutLabel } from "../../app/appCommands";
-import { Icon, IconButton, MenuButton } from "../../components";
+import { Button, Icon, IconButton, MenuButton } from "../../components";
 import type { DesignViewAccounting } from "../../generated/bindings";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import { BlockedPopover, BlockedRequests, blockedLabel } from "./BlockedRequests";
@@ -12,7 +12,7 @@ import { SizeControl } from "./SizeControl";
 export type BarTool = "select" | "area";
 
 /** The design bar folds its controls into a menu below this width, in CSS pixels. */
-const compactBarBelow = 470;
+const compactBarBelow = 560;
 
 /** A control of the bar that may be unavailable, and why. */
 export interface BarAction {
@@ -51,6 +51,7 @@ export function DesignBar({
   accounting,
   edits,
   tweaksAnchor,
+  exportPicture,
 }: {
   floating: boolean;
   canComment: boolean;
@@ -69,6 +70,7 @@ export function DesignBar({
   edits: BarEdits;
   /** Where the Tweaks popover is anchored: around the Tweaks button. */
   tweaksAnchor: RefObject<HTMLSpanElement | null>;
+  exportPicture: BarAction;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const moreAnchor = useRef<HTMLSpanElement>(null);
@@ -95,6 +97,18 @@ export function DesignBar({
   const { tweaks, undo, redo } = edits;
   const tools = (
     <>
+      {canComment && (
+        <Button
+          size="small"
+          variant="borderless"
+          aria-pressed={activeTool === null}
+          onClick={() => {
+            if (activeTool !== null) onToggleTool(activeTool);
+          }}
+        >
+          Interact
+        </Button>
+      )}
       {canComment && (
         <IconButton
           size="small"
@@ -169,6 +183,12 @@ export function DesignBar({
           open={moreOpen}
           onOpenChange={setMoreOpen}
           actions={[
+            {
+              label: "Export PNG…",
+              disabled: exportPicture.disabled,
+              title: exportPicture.unavailable ?? undefined,
+              onSelect: exportPicture.onClick,
+            },
             ...(accounting !== null && hasBlocked
               ? [
                   {
@@ -200,6 +220,14 @@ export function DesignBar({
   ) : (
     <>
       <SizeControl size={size} scale={scale} onChange={onSizeChange} />
+      <IconButton
+        size="small"
+        label="Export PNG…"
+        icon={<Icon name="image" size={14} />}
+        disabled={exportPicture.disabled}
+        unavailable={exportPicture.unavailable}
+        onClick={exportPicture.onClick}
+      />
       <IconButton
         size="small"
         label={fullScreenLabel}

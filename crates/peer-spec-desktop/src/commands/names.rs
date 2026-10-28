@@ -87,6 +87,7 @@ macro_rules! application_commands {
             documents::describe_image,
             content::check_frame_message,
             design::register_design_view,
+            design::export_design_picture,
             design::end_design_view,
             design::check_design_message,
             design::design_view_accounting,

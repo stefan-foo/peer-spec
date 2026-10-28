@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { StepFailure } from "../window.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject, FIXTURE_SPECIFICATION, PANEL_TOGGLE, panelState, selectedFileTab, setRecipient } from "./fixture-project.mjs";
-import { chooseMenuEntry, DIALOG, DIALOG_FIELD, dialogState, TRAY } from "./design-steps.mjs";
+import { chooseMenuEntry, DIALOG, DIALOG_FIELD, dialogState, openDesignRequest, TRAY } from "./design-steps.mjs";
 import { openCanvasDocument } from "./canvas-view.scenario.mjs";
 
 export const name = "canvas-select";
@@ -267,6 +267,7 @@ export async function run(app) {
   await pickOnScreen(window, "sign-in", "#title", "the dialog on Sign in's heading", () => dialogOpen(window));
   let dialog = await dialogState(window);
   check(dialog.quote.includes(signIn), `The quote line reads ${JSON.stringify(dialog.quote)}; expected it to name ${signIn}.`);
+  check(await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}) === null`), "Selecting a canvas element opened an agent request.");
   await pickOnScreen(window, "verify", "#title", "Verify's heading to join the request", async () => (await dialogState(window))?.quote === "2 elements on 2 screens", { shift: true });
   check(await window.evaluate(`document.querySelector(${JSON.stringify(TRAY)}) !== null`), "The kept place on Sign in is not in the tray.");
   const drawnMarks = () =>
@@ -279,6 +280,7 @@ export async function run(app) {
     throw new StepFailure(`${error.message} Drawn: ${JSON.stringify(await drawnMarks())}.`);
   });
   await window.screenshot("01-two-screens");
+  await openDesignRequest(window);
   await setRecipient(window, DIALOG, "own_agent");
   await window.click(DIALOG_FIELD);
   await window.type("Make these headings match");
@@ -319,6 +321,7 @@ export async function run(app) {
     "The area is not drawn on both screens.",
   );
   await window.screenshot("03-area-across-screens");
+  await openDesignRequest(window);
   await window.click(DIALOG_FIELD);
   await window.type("Line these up");
   await window.press("Enter");
@@ -350,6 +353,7 @@ export async function run(app) {
   const canvasFile = join(specificationDirectory, CANVAS);
   const beforeLink = readFileSync(canvasFile, "utf8");
   await pickOnScreen(window, "sign-in", "#continue", "the dialog on Sign in's Continue", () => dialogOpen(window));
+  await openDesignRequest(window);
   const linkEntry = await window.waitUntil("Link to screen… in More", () =>
     window.evaluate(`(() => {
       const menu = '[role="menu"][aria-label="More"]';
