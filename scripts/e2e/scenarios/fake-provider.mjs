@@ -202,8 +202,8 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * `localImages` makes the schema advertise the `localImage` turn input, and a model may list its `inputModalities`
  * (`["text", "image"]`; without them the core does not know whether it reads images).
  * `threadSteps` are fake-codex steps run on `thread/start` and `thread/resume` before they respond; a
- * project discussion uses them to write into its new-specification folder, the third runtime workspace
- * root, as `${/params/runtimeWorkspaceRoots/2}/<root>/<folder>/<relative path>`.
+ * project discussion writes ordinary files in its selected project (its process working directory).
+ * Historical creation fixtures used the third runtime workspace root for staged files.
  * `accountRules` are fake-codex rules matched before all others, for a scenario that scripts the
  * sign-in (`account/read`, `account/login/start`, `account/logout`); see `codexKeyAccount`.
  * `answers` (`[{ contains, finalText, workspaceSteps }]`) answer a turn whose prompt contains `contains` with

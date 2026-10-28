@@ -42,10 +42,13 @@ pub(super) struct Capture {
     /// the private specification copy the provider works in and may write. `None` for a run
     /// without a workspace (a project discussion).
     pub workspace: Option<PathBuf>,
-    /// The context's `new-specification` folder in a project discussion (SPEC-026 D2), made
+    /// A historical project creation's `new-specification` folder (SPEC-026 D2), made
     /// equal to the Pending creation before the turn and writable by the provider; `None` in a
     /// specification discussion.
     pub new_specification: Option<PathBuf>,
+    /// The registered project directory this turn may change directly; absent for specification
+    /// discussions and admissions recorded before direct project editing.
+    pub project_directory: Option<PathBuf>,
     /// The active extensions' agent notes and tools, read once when the run's capture was
     /// prepared (SPEC-031 §5); empty when none contributes either.
     pub extensions: AgentExtensions,
@@ -412,11 +415,14 @@ impl PromptInput {
 }
 
 /// The project a project discussion's run belongs to, frozen at admission (SPEC-014 §4.3). The
-/// capture copies no source; the agent reads the live repository read-only.
+/// capture copies no source; new turns change only the selected registered project.
 #[derive(Clone, Serialize, Deserialize)]
-struct ProjectCapture {
+pub(super) struct ProjectCapture {
     project_id: String,
     project_identity: String,
+    /// Direct project authority frozen at admission. Missing in historical creation captures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) write_directory: Option<PathBuf>,
     /// The project's label at admission, named in the run's scope context.
     label: String,
     /// Configured specification roots at admission (project-relative), in configuration order.
@@ -485,6 +491,7 @@ impl FrozenInput {
         self.manifest
             .project
             .as_ref()
+            .filter(|project| project.write_directory.is_none())
             .map(|project| project.pending_creation.as_ref())
     }
 
@@ -1092,6 +1099,9 @@ pub(super) fn freeze_prepared(
     let refinement = if let Some(project) = &mut owner_input.project {
         project.pending_creation =
             crate::review::creation::pending(&state.store.connection, conversation_id)?;
+        if refinement_proposal_id.is_some() {
+            project.write_directory = None;
+        }
         if refinement_proposal_id.is_some_and(|id| {
             project
                 .pending_creation
@@ -1358,6 +1368,7 @@ fn project_input(
             label,
             roots: serde_json::from_str(&roots)?,
             pending_creation: None,
+            write_directory: project_write_directory(&path),
         }),
         source_path: path,
         source_identity: identity,
@@ -1396,6 +1407,24 @@ pub(super) fn build(
     repository.verify()?;
     let source_root =
         files::open_root(Path::new(&input.source_path), Some(&input.source_identity))?;
+    let project_directory = input
+        .manifest
+        .project
+        .as_ref()
+        .and_then(|project| project.write_directory.clone());
+    if let Some(project) = &project_directory {
+        if project != Path::new(&input.source_path) {
+            return Err(WorkbenchError::Conflict(
+                "The project write directory differs from its admitted source.".into(),
+            ));
+        }
+        if storage_directory.starts_with(project) {
+            return Err(WorkbenchError::Unavailable(
+                "Move Peer Spec’s data directory outside this project before starting its agent."
+                    .into(),
+            ));
+        }
+    }
     let run_root = storage_directory.join("agent-runs").join(run_id);
     let (directory, scratch) = session_folders(&run_root)?;
     // The specification files are the workspace's base, read once by its synchronization
@@ -1484,9 +1513,9 @@ pub(super) fn build(
         })?;
     let specification_path = workspace
         .as_ref()
-        .map_or(repository.working_directory.as_path(), |workspace| {
-            workspace.path.as_path()
-        });
+        .map(|workspace| workspace.path.as_path())
+        .or(project_directory.as_deref())
+        .unwrap_or(repository.working_directory.as_path());
     let render = |template: &str, request: &str| {
         super::prompts::render(
             template,
@@ -1576,6 +1605,7 @@ pub(super) fn build(
         repository,
         workspace: working_directory,
         new_specification: None,
+        project_directory,
         extensions: AgentExtensions::default(),
         delivered: std::sync::OnceLock::new(),
     })
@@ -1603,7 +1633,7 @@ pub(super) fn session_folders(root: &Path) -> Result<(PathBuf, PathBuf), Workben
 }
 
 /// Where a provider session of an agent context runs: the repository, the folders the provider
-/// reads (`capture`) and writes (`scratch`, the context's workspace or `new-specification`
+/// reads (`capture`) and writes (`scratch`, a private copy, selected project or `new-specification`
 /// folder), and the extensions whose agent tools it gets. A turn takes it from its capture
 /// ([`Capture::place`]); Compact now derives it for the context without a run (`compaction`), with
 /// a capture and scratch of its own.
@@ -1614,14 +1644,25 @@ pub(super) struct SessionPlace<'a> {
     pub scratch: &'a Path,
     pub workspace: Option<&'a Path>,
     pub new_specification: Option<&'a Path>,
+    /// The selected registered project, whose files are changed directly.
+    pub project_directory: Option<&'a Path>,
     pub extensions: &'a AgentExtensions,
 }
 
 impl<'a> SessionPlace<'a> {
     /// The provider's working directory: the context's workspace when there is one, else the
-    /// repository context's working directory (a project discussion's repository root).
+    /// selected project, or the repository context for a historical staging turn.
     pub(super) fn working_directory(&self) -> &'a Path {
-        self.workspace.unwrap_or(&self.repository.working_directory)
+        self.workspace
+            .or(self.project_directory)
+            .unwrap_or(&self.repository.working_directory)
+    }
+
+    /// The folder this context may edit: its private specification copy or selected project.
+    pub(super) fn writable_directory(&self) -> Option<&'a Path> {
+        self.workspace
+            .or(self.project_directory)
+            .or(self.new_specification)
     }
 
     /// The extensions' MCP servers of a session here, rooted in its working directory (SPEC-031
@@ -1632,6 +1673,18 @@ impl<'a> SessionPlace<'a> {
 }
 
 impl Capture {
+    /// Refuses a replaced direct-project directory before any provider receives its write grant.
+    pub(super) fn verify_project_directory(&self) -> Result<(), WorkbenchError> {
+        if let Some(directory) = &self.project_directory {
+            let manifest: Manifest = serde_json::from_str(&self.manifest)?;
+            let project = manifest.project.ok_or_else(|| {
+                WorkbenchError::Conflict("Direct project authority has no captured project.".into())
+            })?;
+            files::open_root(directory, Some(&project.project_identity))?;
+        }
+        Ok(())
+    }
+
     /// Where this turn's provider session runs.
     pub(super) fn place(&self) -> SessionPlace<'_> {
         SessionPlace {
@@ -1640,12 +1693,13 @@ impl Capture {
             scratch: &self.scratch,
             workspace: self.workspace.as_deref(),
             new_specification: self.new_specification.as_deref(),
+            project_directory: self.project_directory.as_deref(),
             extensions: &self.extensions,
         }
     }
 
     /// The provider's working directory: the context's workspace when the run holds one, else the
-    /// repository context's working directory (a project discussion's repository root).
+    /// selected project, or the repository context for a historical staging turn.
     pub(super) fn working_directory(&self) -> &Path {
         self.place().working_directory()
     }
@@ -1711,6 +1765,7 @@ impl Capture {
                 && intent == AgentActionIntent::RequestEdit)
                 .then_some(manifest.automatically_apply_edits),
             copy: self.workspace.as_deref(),
+            project_directory: self.project_directory.as_deref(),
             paths: delivery.paths,
             specification,
             repository,
@@ -1739,25 +1794,26 @@ impl Capture {
         );
         // A project discussion has no specification and no captured source (SPEC-014 §4.5).
         if let Some(project) = &manifest.project {
-            let creation = (intent == AgentActionIntent::RequestEdit)
-                .then(|| {
-                    let folder = self.new_specification.as_deref().ok_or_else(|| {
-                        WorkbenchError::RecoveryRequired(
-                            "This project turn has no new-specification folder. Ask the agent again."
-                                .into(),
-                        )
-                    })?;
-                    Ok::<_, WorkbenchError>(super::instructions::CreationFacts {
-                        folder,
-                        roots: &project.roots,
-                        pending: project.pending_creation.is_some(),
-                    })
+            let creation = (intent == AgentActionIntent::RequestEdit
+                && project.write_directory.is_none())
+            .then(|| {
+                let folder = self.new_specification.as_deref().ok_or_else(|| {
+                    WorkbenchError::RecoveryRequired(
+                        "This project turn has no new-specification folder. Ask the agent again."
+                            .into(),
+                    )
+                })?;
+                Ok::<_, WorkbenchError>(super::instructions::CreationFacts {
+                    folder,
+                    roots: &project.roots,
+                    pending: project.pending_creation.is_some(),
                 })
-                .transpose()?;
+            })
+            .transpose()?;
             context.insert(
                 "peerspec_project".into(),
                 serde_json::json!({"kind":"application","value":
-                    super::instructions::project_context(&project.label, creation.as_ref())}),
+                    super::instructions::project_context(&project.label, project.write_directory.as_deref(), &project.roots, creation.as_ref())}),
             );
         }
         if let Some(sent) = &manifest.repository_instructions {
@@ -1987,9 +2043,9 @@ impl Capture {
         )
     }
 
-    /// The repository instructions of this turn. The working directory is outside the
-    /// repository only in a workspace, so only then are its instruction files supplied (SPEC-016
-    /// REQ-105.5). They are referenced when the context holds them unchanged (`held`) and some
+    /// Repository instructions for private-copy and direct project turns. Direct project
+    /// captures include the selected folder so providers need no broader directory grant to
+    /// read ancestor rules. They are referenced when held unchanged and some
     /// file is named; otherwise their text is written to [`REPOSITORY_INSTRUCTIONS_FILE`].
     /// Returns them with their digest.
     fn repository_instructions(
@@ -1997,10 +2053,13 @@ impl Capture {
         held: Option<&str>,
         denied_reads: &[PathBuf],
     ) -> Result<Option<(SentRepositoryInstructions, String)>, WorkbenchError> {
-        if self.workspace.is_none() {
-            return Ok(None);
-        }
-        let instructions = self.repository.instructions(denied_reads)?;
+        let instructions = match (self.workspace.as_ref(), self.project_directory.as_ref()) {
+            (_, Some(project)) => self
+                .repository
+                .project_instructions(project, denied_reads)?,
+            (Some(_), None) => self.repository.instructions(denied_reads)?,
+            (None, None) => return Ok(None),
+        };
         if instructions.text.is_empty() {
             return Ok(None);
         }
@@ -3676,4 +3735,30 @@ Later.
             serde_json::json!([{"from": "Anna's agent", "body": "Anna's agent answers"}])
         );
     }
+}
+
+/// Freezes the authority of an older project admission for historical creation regression tests.
+#[cfg(test)]
+pub(crate) fn with_legacy_project_creation<T>(action: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            LEGACY_PROJECT_CREATION.with(|legacy| legacy.set(self.0));
+        }
+    }
+    let _restore = Restore(LEGACY_PROJECT_CREATION.with(|legacy| legacy.replace(true)));
+    action()
+}
+
+#[cfg(test)]
+thread_local! {
+    static LEGACY_PROJECT_CREATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn project_write_directory(path: &str) -> Option<PathBuf> {
+    #[cfg(test)]
+    if LEGACY_PROJECT_CREATION.with(std::cell::Cell::get) {
+        return None;
+    }
+    Some(PathBuf::from(path))
 }

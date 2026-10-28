@@ -188,18 +188,36 @@ impl RepositoryContext {
         &self,
         denied_reads: &[PathBuf],
     ) -> Result<RepositoryInstructions, WorkbenchError> {
-        let relative = self
-            .working_directory
-            .strip_prefix(&self.root)
-            .map_err(|_| {
-                WorkbenchError::Conflict(
-                    "The agent working directory is outside its repository.".into(),
-                )
-            })?;
+        self.read_instructions(&self.working_directory, false, denied_reads)
+    }
+
+    /// Root-to-project instructions for direct project turns, including the selected folder.
+    /// Capturing them does not grant the provider access to an enclosing writable directory.
+    pub(crate) fn project_instructions(
+        &self,
+        project: &Path,
+        denied_reads: &[PathBuf],
+    ) -> Result<RepositoryInstructions, WorkbenchError> {
+        self.read_instructions(project, true, denied_reads)
+    }
+
+    fn read_instructions(
+        &self,
+        directory: &Path,
+        include_directory: bool,
+        denied_reads: &[PathBuf],
+    ) -> Result<RepositoryInstructions, WorkbenchError> {
+        let relative = directory.strip_prefix(&self.root).map_err(|_| {
+            WorkbenchError::Conflict(
+                "The agent working directory is outside its repository.".into(),
+            )
+        })?;
         let root = files::open_root(&self.root, Some(&self.identity))?;
         let mut folders: Vec<Vec<String>> = vec![Vec::new()];
         let mut components: Vec<_> = relative.components().collect();
-        components.pop();
+        if !include_directory {
+            components.pop();
+        }
         for component in components {
             let mut next = folders[folders.len() - 1].clone();
             next.push(component.as_os_str().to_string_lossy().into_owned());
@@ -233,8 +251,9 @@ impl RepositoryContext {
                 ) {
                     Ok(bytes) => {
                         total += bytes.len() as u64;
+                        let access = if include_directory { "" } else { " (read-only)" };
                         sections.push(format!(
-                            "Repository instructions from {shown} (read-only):\n{}",
+                            "Repository instructions from {shown}{access}:\n{}",
                             String::from_utf8_lossy(&bytes)
                         ));
                         included.push(shown);
@@ -505,6 +524,32 @@ mod tests {
             crate::platform::canonicalize(&base.join("project")).unwrap()
         );
         drop(app);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+    #[test]
+    fn direct_project_instructions_include_ancestors_and_selected_folder_with_denied_reads_kept() {
+        let base = crate::test_support::non_repository_temp_dir()
+            .join(format!("project-instructions-{}", uuid::Uuid::new_v4()));
+        let project = base.join("repo/apps/selected");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir(base.join("repo/.git")).unwrap();
+        std::fs::write(base.join("repo/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(base.join("repo/AGENTS.md"), "Repository rules").unwrap();
+        std::fs::write(base.join("repo/apps/CLAUDE.md"), "Ancestor rules").unwrap();
+        std::fs::write(project.join("AGENTS.md"), "Selected project rules").unwrap();
+        let (project, identity) = files::canonical_directory(&project).unwrap();
+        let repository = RepositoryContext::resolve_project(&project, &identity, false).unwrap();
+        let instructions = repository.project_instructions(&project, &[]).unwrap();
+        assert_eq!(
+            instructions.files,
+            ["AGENTS.md", "apps/CLAUDE.md", "apps/selected/AGENTS.md"]
+        );
+        assert!(instructions.text.contains("Selected project rules"));
+        let denied = repository
+            .project_instructions(&project, &[repository.root.join("apps/CLAUDE.md")])
+            .unwrap();
+        assert_eq!(denied.files, ["AGENTS.md", "apps/selected/AGENTS.md"]);
+        assert!(!denied.text.contains("Ancestor rules"));
         std::fs::remove_dir_all(base).unwrap();
     }
 }
