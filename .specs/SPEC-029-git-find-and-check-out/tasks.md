@@ -24,3 +24,19 @@ interface tasks because it splits the large file. Version 2 tasks are written wh
 
 Not validated yet: T2–T10. When the work lands, record what ran, what did not and the exact commands
 still to run, in this table's last column and in `evidence/`.
+
+## Authorized existing-feature redesign (2026-10-28)
+
+This increment implements the current Git navigation surfaces, rather than all remaining tasks:
+footer popover with the existing T1 read facts and recents; shared branch matching/order/deduplication,
+worktree-folder badges and row menus; existing checkout preflight feedback; Branches/Worktrees dialog,
+new-branch source selection, existing worktree sheet and progress/cancellation; palette access to the
+existing Git dialog. `BranchList`, `WorktreesTab`, `BranchPreview` and `RepositoryRoute` separate the
+presentation while the dialog/popover share the same command owner.
+
+The user explicitly retained deletion safeguards: **T3 and the destructive behavior of T7/REQ-211 are
+not implemented**. No new Git command, schema or provider behavior is introduced. T2/T8 change-time
+reads and picker ordering, and T9's separate palette switch step, remain unimplemented. Existing
+visible-specification choices and their ordering are preserved. Version 2/SPEC-030 remains excluded.
+
+Validation for this subset is recorded in `evidence/existing-feature-redesign-2026-10-28.md`.
