@@ -138,6 +138,11 @@ Viewers can offer source actions for a selected element. The load callback also 
 `capabilities: {reference, refine}`; use these booleans to enable the corresponding controls. They can change while
 the document revision stays the same. An older host omitting them makes both false.
 
+The load callback also receives optional `pointerMode: "own_agent" | null`. When it is `"own_agent"`,
+activating a diagram element should call `refine` with its source range. Normal selection should continue
+when it is null or absent. Mode changes arrive as loads without changing the source revision; preserve
+the diagram, zoom and reading position. Check `capabilities.refine` before enabling agent pointing.
+
 ```js
 // Offsets are JavaScript string indices in document.source; the end is exclusive.
 await PeerSpecViewer.reference({ start_utf16: start, end_utf16: end });

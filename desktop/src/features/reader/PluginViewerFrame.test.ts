@@ -118,3 +118,27 @@ it("advertises available actions and bounds pending source actions", async () =>
   expect(reply).toHaveBeenCalledWith({ type: "peer-spec/response", id: "0", result: null }, "*");
   view.unmount();
 });
+
+it("updates agent pointing without reloading the document and disables it when source actions are unavailable", () => {
+  const props = { specificationId: "s1", viewer, title: "Order", document, onRefine: vi.fn() };
+  const view = mount(h(PluginViewerFrame, props));
+  const frame = query(view.container, "iframe") as HTMLIFrameElement;
+  const target = frame.contentWindow;
+  if (target === null) throw new Error("The viewer has no window.");
+  const reply = vi.spyOn(target, "postMessage");
+  act(() => {
+    window.dispatchEvent(new MessageEvent("message", { source: target, data: { type: "peer-spec/ready" } }));
+  });
+  expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ document, pointerMode: null }), "*");
+  view.rerender(h(PluginViewerFrame, { ...props, pointerMode: "own_agent" }));
+  expect(reply).toHaveBeenLastCalledWith(
+    expect.objectContaining({ document, pointerMode: "own_agent" }),
+    "*",
+  );
+  view.rerender(h(PluginViewerFrame, { ...props, pointerMode: "own_agent", onRefine: undefined }));
+  expect(reply).toHaveBeenLastCalledWith(
+    expect.objectContaining({ pointerMode: null, capabilities: { reference: false, refine: false } }),
+    "*",
+  );
+  view.unmount();
+});

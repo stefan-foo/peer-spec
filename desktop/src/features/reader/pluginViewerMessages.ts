@@ -14,6 +14,8 @@ export interface ViewerLoadMessage {
   document: ViewerDocument;
   appearance: "light" | "dark";
   capabilities: ViewerCapabilities;
+  /** Agent pointing in the reader; absent in older hosts. */
+  pointerMode?: "own_agent" | null;
 }
 
 /** Source actions currently available in the containing reader. */
@@ -61,8 +63,9 @@ export function viewerLoadMessage(
   document: ViewerDocument,
   appearance: ViewerLoadMessage["appearance"],
   capabilities: ViewerCapabilities = { reference: false, refine: false },
+  pointerMode: ViewerLoadMessage["pointerMode"] = null,
 ): ViewerLoadMessage {
-  return { type: "peer-spec/load", version: 1, document, appearance, capabilities };
+  return { type: "peer-spec/load", version: 1, document, appearance, capabilities, pointerMode };
 }
 
 /**
