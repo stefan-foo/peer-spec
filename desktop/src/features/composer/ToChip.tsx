@@ -98,10 +98,6 @@ export function ToChip({
         }}
       >
         <span className="composer-chip-name">{name}</span>
-        {/* Where the row is tight the name gives way to this short form (see composer.css). */}
-        <span className="composer-to-initial" aria-hidden="true">
-          {shortRecipientName(name)}
-        </span>
         <Icon name="menu" size={12} />
       </button>
       {open && (
@@ -119,10 +115,4 @@ export function ToChip({
       )}
     </span>
   );
-}
-
-/** The chip's name where the row is tight: "Your agent" is "Agent", any other name is kept (and truncated by the chip). */
-export function shortRecipientName(name: string): string {
-  const short = name.trim().replace(/^your\s+/i, "");
-  return short.charAt(0).toUpperCase() + short.slice(1);
 }

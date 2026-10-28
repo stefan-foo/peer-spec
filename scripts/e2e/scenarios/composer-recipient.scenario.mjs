@@ -45,6 +45,43 @@ const QUESTION = "What about timeouts?";
 
 const placeholder = (window) => window.evaluate(`document.querySelector(${JSON.stringify(FIELD)}).placeholder`);
 
+/** Keep the recipient readable in the real narrow panel and the expanded thread. */
+async function checkRecipientRoom(window) {
+  const check = async (state) => {
+    const problem = await window.evaluate(`(() => {
+      const chip = document.querySelector(${JSON.stringify(`${PANEL_THREAD} ${TO_CHIP}`)});
+      const name = chip.querySelector(".composer-chip-name");
+      if (!name.checkVisibility() || name.textContent !== "Your agent" || name.scrollWidth > name.clientWidth + 1) {
+        return "Your agent is hidden or shortened";
+      }
+      const pill = chip.closest(".composer-send-pill").getBoundingClientRect();
+      const row = chip.closest(".composer-controls").getBoundingClientRect();
+      if (pill.left < row.left - 1 || pill.right > row.right + 1 || Math.abs(pill.height - 28) > 1) {
+        return "the send pill overflows its row or lost its 28 px height";
+      }
+      return null;
+    })()`);
+    if (problem !== null) throw new StepFailure(`${state}: ${problem}.`);
+    await window.screenshot(`recipient-room-${state}`);
+  };
+  try {
+    for (const appearance of ["Light", "Dark"]) {
+      await window.setAppearance(appearance);
+      for (const width of [1400, 1000]) {
+        await window.emulateViewport(width);
+        await check(`${appearance.toLowerCase()}-${width}`);
+      }
+      await window.clickByName("Expand discussion", { role: "button" });
+      await window.waitForName("Collapse discussion", { role: "button" });
+      await check(`${appearance.toLowerCase()}-expanded`);
+      await window.clickByName("Collapse discussion", { role: "button" });
+      await window.waitForName("Expand discussion", { role: "button" });
+    }
+  } finally {
+    await window.emulateViewport(null);
+  }
+}
+
 export async function run(app) {
   const { window } = app;
   await addFixtureProject(app);
@@ -64,6 +101,7 @@ export async function run(app) {
   await startDiscussion(window);
   await expectRecipient(window, "own_agent");
   await expectNoOldControls(window);
+  await checkRecipientRoom(window);
   // The placeholder says what the next message does and the key that matters; there is no hint row.
   const agentPlaceholder = "Message your agent · /ask for an answer only";
   if ((await placeholder(window)) !== agentPlaceholder) {
