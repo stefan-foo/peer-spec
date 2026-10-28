@@ -3,8 +3,18 @@ import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useLayo
 import { useAppCommand } from "../../app/appCommands";
 import { inTextField } from "../../app/textFields";
 import { Button, InlineNotice } from "../../components";
-import type { DesignLink, OwnChangeReceipt, ShownDesignRequest, SpecificationRow } from "../../generated/bindings";
-import { type DesignTool, designRequestPlaces, postToDesignFrame } from "../../ipc/design";
+import type {
+  DesignLink,
+  OwnChangeReceipt,
+  ShownDesignRequest,
+  SpecificationRow,
+} from "../../generated/bindings";
+import {
+  type DesignTool,
+  designRequestPlaces,
+  exportDesignPicture,
+  postToDesignFrame,
+} from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
 import { setProjectTrust } from "../../ipc/projects";
 import { openExternalLink } from "../../ipc/references";
@@ -105,6 +115,8 @@ export function DesignSurface({
   const [linkPopover, setLinkPopover] = useState<LinkPopover | null>(null);
   const [trustFailure, setTrustFailure] = useState<string | null>(null);
   const [linkFailure, setLinkFailure] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportFailure, setExportFailure] = useState<string | null>(null);
   const surface = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const linkAnchor = useRef<HTMLSpanElement>(null);
@@ -477,6 +489,13 @@ export function DesignSurface({
       accounting={accounting}
       edits={editing.bar}
       tweaksAnchor={editing.tweaks.anchor}
+      exportPicture={{
+        disabled: view === null || exporting,
+        unavailable: exporting ? "Exporting the design" : null,
+        onClick: () => {
+          void exportPicture();
+        },
+      }}
     />
   );
 
@@ -501,6 +520,26 @@ export function DesignSurface({
     },
     [path],
   );
+  const exportPicture = async () => {
+    if (view === null || exporting) return;
+    setExporting(true);
+    setExportFailure(null);
+    const stageNode = stage.current;
+    try {
+      if (stageNode === null) throw new Error("The design is not visible.");
+      stageNode.setAttribute("data-exporting", "");
+      await pictures(async (clips) => {
+        const clip = clips[0];
+        if (clip === undefined) throw new Error("The design is not visible.");
+        await exportDesignPicture(view.view_id, clip);
+      });
+    } catch (error: unknown) {
+      setExportFailure(describeFailure(error));
+    } finally {
+      stageNode?.removeAttribute("data-exporting");
+      setExporting(false);
+    }
+  };
   const placement = useStagePlacement(frameBox, stage, [
     layout?.width,
     layout?.height,
@@ -594,8 +633,18 @@ export function DesignSurface({
         </InlineNotice>
       )}
       {openInBrowserFailure !== null && (
-        <InlineNotice title="Couldn’t open the design in the browser" onDismiss={dismissOpenInBrowserFailure}>
+        <InlineNotice title="Couldn’t open the design" onDismiss={dismissOpenInBrowserFailure}>
           {openInBrowserFailure}
+        </InlineNotice>
+      )}
+      {exportFailure !== null && (
+        <InlineNotice
+          title="Couldn’t export the design"
+          onDismiss={() => {
+            setExportFailure(null);
+          }}
+        >
+          {exportFailure}
         </InlineNotice>
       )}
       {failure !== null && <InlineNotice title="Couldn’t show the design">{failure}</InlineNotice>}
@@ -727,6 +776,9 @@ export function DesignSurface({
             }}
             onSelectParent={() => {
               moveSelection("[");
+            }}
+            onSelectChild={() => {
+              moveSelection("]");
             }}
             onPosted={selection.posted}
             pictures={pictures}

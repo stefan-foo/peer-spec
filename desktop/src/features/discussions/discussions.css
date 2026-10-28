@@ -526,6 +526,7 @@
 
 .discussion-thread .composer {
   padding-inline: max(var(--space-3), calc((100% - var(--thread-column-width, 70ch)) / 2));
+  background: var(--color-content);
 }
 
 /*

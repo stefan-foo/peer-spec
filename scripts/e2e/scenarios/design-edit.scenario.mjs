@@ -339,7 +339,7 @@ export async function run(app) {
 
   // SCN-567: an element made by the design's script is refused with the reason; Text is disabled with it.
   await pick(window, "#made", "the dialog on the script's paragraph", async () => (await dialogState(window))?.reason !== null && (await dialogOpen(window)));
-  const textAction = await window.evaluate(`(() => { const button = [...document.querySelectorAll(".design-tool-strip button")].find((candidate) => candidate.textContent === "Text"); return { disabled: button.disabled, title: button.title }; })()`);
+  const textAction = await window.evaluate(`(() => { const button = [...document.querySelectorAll(".design-selection-actions button")].find((candidate) => candidate.textContent === "Text"); return { disabled: button.disabled, title: button.title }; })()`);
   check(textAction.disabled && textAction.title === "Made by the design’s script; ask the agent", `Text on a stand-in is ${JSON.stringify(textAction)}.`);
   await openPanel(window);
   const beforeStandIn = read(app);

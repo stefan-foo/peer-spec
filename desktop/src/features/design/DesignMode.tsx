@@ -3,6 +3,7 @@ import { type ReactNode, createContext, useCallback, useContext, useMemo, useSta
 import { useAppCommand } from "../../app/appCommands";
 import { openDesignInBrowser } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
+import { openDocumentExternally } from "../../ipc/references";
 import { useSharing } from "../collaboration/useSharing";
 import { useReaderControls } from "../reader/ReaderControls";
 import { type DesignSize, declaredWidthSize, fitWidth } from "./designSizes";
@@ -58,7 +59,9 @@ export interface DesignMode {
   updateUndoStack: (specificationId: string, path: string, update: (stack: UndoStack) => UndoStack) => void;
   /** Opens the shown design's saved file in the default web browser (the Design menu). */
   openInBrowser: () => void;
-  /** Why the last Open in browser failed, or `null`; the design surface shows it. */
+  /** Reveals the saved HTML in the platform file manager. */
+  revealFile: () => void;
+  /** Why opening or revealing the saved design failed, or `null`; the design surface shows it. */
   openInBrowserFailure: string | null;
   dismissOpenInBrowserFailure: () => void;
   /** Records the viewport width a design declares (`null` when it declares none), as its view registers. */
@@ -216,6 +219,13 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
   const dismissOpenInBrowserFailure = useCallback(() => {
     setOpenInBrowserFailure(null);
   }, []);
+  const revealFile = useCallback(() => {
+    if (document?.kind !== "Design") return;
+    setOpenInBrowserFailure(null);
+    openDocumentExternally(document.key.specificationId, document.key.path, true).catch((error: unknown) => {
+      setOpenInBrowserFailure(describeFailure(error));
+    });
+  }, [document]);
 
   const specificationId = document?.key.specificationId;
   const sizeFor = useCallback(
@@ -285,6 +295,7 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
       undoStack,
       updateUndoStack,
       openInBrowser,
+      revealFile,
       openInBrowserFailure,
       dismissOpenInBrowserFailure,
       declareViewportWidth,
@@ -317,6 +328,7 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
       undoStack,
       updateUndoStack,
       openInBrowser,
+      revealFile,
       openInBrowserFailure,
       dismissOpenInBrowserFailure,
       declareViewportWidth,

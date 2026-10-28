@@ -158,7 +158,7 @@ export async function run(app) {
         await leaveDesignMode(guest);
         await openShownDesign(guest, SELECT);
         if ((await guest.evaluate(`document.querySelector(${JSON.stringify(SELECT_TOOL)})?.getAttribute("aria-pressed")`)) !== "true") await enterDesignMode(guest);
-        await pickElement(guest, "#pay", "the dialog on the pay button", async () => (await dialogState(guest))?.quote.includes("Button “Pay”") ?? false);
+        await pickElement(guest, "#pay", "the dialog on the pay button", async () => (await dialogState(guest))?.quote.includes("Button “Pay”") ?? false, { request: true });
         await setRecipient(guest, DIALOG, "chat");
         await guest.click(DIALOG_FIELD);
         await guest.type(REQUEST_WORDS);

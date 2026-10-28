@@ -27,6 +27,7 @@ import {
   installSelectFixture,
   layoutProblems,
   openDesign,
+  openDesignRequest,
 } from "./design-steps.mjs";
 
 export const name = "design-area";
@@ -99,13 +100,15 @@ export async function run(app) {
   const to = { x: heading.left + 340, y: heading.bottom - 4 };
   await dragOverDesign(window, from, to);
   await window.waitUntil("the dialog on the area", () => dialogOpen(window), { timeout: 5_000 });
+  check(await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}) === null`), "Selecting an area opened an agent request.");
+  await openDesignRequest(window);
   const dialog = await dialogState(window);
   check(dialog.quote === "Area·select.html", `The quote line reads ${JSON.stringify(dialog.quote)}.`);
   check(JSON.stringify(dialog.starters) === JSON.stringify(AREA_STARTERS), `The starters are ${JSON.stringify(dialog.starters)}.`);
   await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
   const strip = await window.evaluate(`[...document.querySelectorAll("${DIALOG} .design-tool-strip button")].map((button) => button.textContent)`);
   check(JSON.stringify(strip) === JSON.stringify(["Describe", "Variations", "Another place", "More"]), `The strip offers ${JSON.stringify(strip)}.`);
-  check(await window.evaluate(`document.querySelector("${DIALOG} .design-selection-parent") === null`), "An area offers Select parent.");
+  check(await window.evaluate(`document.querySelector('${DIALOG} button[aria-label="Select parent"]') === null`), "An area offers Select parent.");
   const placeholder = await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}).placeholder`);
   check(placeholder === "Comment, or ask the agent about this area…", `The placeholder reads ${JSON.stringify(placeholder)}.`);
   check(await window.evaluate(`document.querySelector('.design-mark[data-kind="selection"][data-area]') !== null`), "The area is not drawn.");

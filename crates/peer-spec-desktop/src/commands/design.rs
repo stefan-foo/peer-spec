@@ -19,8 +19,9 @@ use peer_spec_core::design_protocol::DesignMessage;
 use peer_spec_core::discussions::{DiscussionAnchor, ElementReattachmentRequest};
 use peer_spec_core::{
     CanvasDocument, CustomProperty, DesignDraft, DesignDraftInput, DesignEdit, DesignPlaceTarget,
-    DesignResults, KeptVariation, DesignReviewViews, DesignSubmitRequest, DesignView, DesignViewAccounting, DesignViewRequest,
-    Lane, MAXIMUM_PICTURES, OwnChangeReceipt, ShownDesignRequest, WorkbenchError, WorkbenchFailure,
+    DesignResults, DesignReviewViews, DesignSubmitRequest, DesignView, DesignViewAccounting,
+    DesignViewRequest, KeptVariation, Lane, MAXIMUM_PICTURES, OwnChangeReceipt, ShownDesignRequest,
+    WorkbenchError, WorkbenchFailure,
 };
 use tauri::State;
 
@@ -28,6 +29,62 @@ use super::{submit, workbench};
 use crate::content::DESIGN_SCHEME;
 use crate::design_capture::{DesignCapture, DesignPictureClip};
 use crate::state::LaunchedWorkbench;
+
+/// Captures the visible design without interface controls, then lets the person save its PNG
+/// with the native file dialog. The view must belong to this window. Cancellation writes nothing;
+/// image bytes remain in process and never pass through renderer IPC.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn export_design_picture(
+    launched: State<'_, LaunchedWorkbench>,
+    capture: State<'_, DesignCapture>,
+    window: tauri::WebviewWindow,
+    view_id: String,
+    clip: DesignPictureClip,
+) -> Result<(), WorkbenchFailure> {
+    workbench(&launched)?
+        .design_view_accounting(window.label(), &view_id)
+        .map_err(super::failure)?;
+    let name = std::path::Path::new(&clip.screen_path)
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| {
+            super::failure(WorkbenchError::InvalidInput(
+                "The design has no file name.".into(),
+            ))
+        })?;
+    let name = format!("{name}.png");
+    let scale = window.scale_factor().map_err(|error| {
+        super::failure(WorkbenchError::Unavailable(format!(
+            "The window’s scale could not be read: {error}"
+        )))
+    })?;
+    let capture = capture.inner().clone();
+    let webview = tauri::Webview::clone(window.as_ref());
+    let bytes =
+        tauri::async_runtime::spawn_blocking(move || capture.capture_png(&webview, scale, clip))
+            .await
+            .map_err(|error| {
+                super::failure(WorkbenchError::Unavailable(format!(
+                    "The picture could not be taken: {error}"
+                )))
+            })?
+            .map_err(|error| super::failure(WorkbenchError::Unavailable(error.to_string())))?;
+    let chosen = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_title("Export design as PNG")
+        .set_file_name(&name)
+        .add_filter("PNG image", &["png"])
+        .save_file()
+        .await;
+    if let Some(file) = chosen {
+        file.write(&bytes).await.map_err(|error| {
+            super::failure(WorkbenchError::Unavailable(format!(
+                "The PNG could not be saved: {error}"
+            )))
+        })?;
+    }
+    Ok(())
+}
 
 /// Registers a view of a design for the calling window's frames and returns the URL to load.
 /// The core reads the design once to check its revision; nothing is written.
@@ -359,7 +416,10 @@ pub async fn retry_design_request(
     message_id: String,
 ) -> Result<(), WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    submit(Lane::Mutation, move |_| workbench.retry_design_request(&message_id)).await
+    submit(Lane::Mutation, move |_| {
+        workbench.retry_design_request(&message_id)
+    })
+    .await
 }
 
 /// Keep this on a variation result (REQ-230.4, D36): rewrites the agent's copy to alternative

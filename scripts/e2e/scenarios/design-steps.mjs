@@ -176,14 +176,24 @@ export async function enterDesignMode(window) {
   await window.waitUntil("the frame to hold the Select tool", () => inDesign(window, `document.readyState === "complete"`));
 }
 
-/** Clicks the design element `selector` with the real mouse (Shift held for `shift`) and waits for `done`. */
-export async function pickElement(window, selector, description, done, { shift = false } = {}) {
+/** Opens the selected place's request explicitly, leaving its direct-edit tools independent. */
+export async function openDesignRequest(window) {
+  await window.waitForSelector(DIALOG);
+  if (await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}) === null`)) {
+    await window.click(`${DIALOG} .design-selection-actions button[aria-expanded="false"]`);
+  }
+  await window.waitForSelector(DIALOG_FIELD);
+}
+
+/** Clicks a design element and waits for `done`; `request` also opens its discussion composer. */
+export async function pickElement(window, selector, description, done, { shift = false, request = false } = {}) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const point = await designElementPoint(window, selector);
     await window.hoverAt(point.x, point.y);
     await window.clickAt(point.x, point.y, { shift });
     try {
       await window.waitUntil(description, done, { timeout: 4_000 });
+      if (request) await openDesignRequest(window);
       return;
     } catch (error) {
       if (attempt === 3) throw error;
@@ -246,7 +256,7 @@ export const dialogState = (window) =>
       reason: dialog.querySelector(".design-selection-reason")?.textContent ?? null,
       starters: [...dialog.querySelectorAll(".design-starters button")].map((button) => button.textContent),
       value: field?.value ?? null,
-      focused: document.activeElement === field,
+      focused: field !== null && document.activeElement === field,
     };
   })()`);
 
