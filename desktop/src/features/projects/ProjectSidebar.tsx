@@ -122,7 +122,7 @@ type OpenDialog =
   | { kind: "locations"; project: ProjectRow }
   | { kind: "new_specification"; projectId: string }
   | { kind: "visibility"; project: ProjectRow }
-  | { kind: "repository"; projectId: string }
+  | { kind: "repository"; projectId: string; anchor?: RefObject<HTMLButtonElement | null> }
   | null;
 
 function toggled(set: ReadonlySet<string>, id: string, member: boolean): ReadonlySet<string> {
@@ -1093,8 +1093,13 @@ export function ProjectSidebar({
             <RepositoryFooter
               project={selectedProject}
               entry={selectedRepository}
-              onOpen={() => {
-                setDialog({ kind: "repository", projectId: selectedProject.id });
+              open={dialog?.kind === "repository" && dialog.projectId === selectedProject.id}
+              onOpen={(anchor) => {
+                if (dialog?.kind === "repository") setDialog(null);
+                else {
+                  repositories.refresh(selectedProject.id);
+                  setDialog({ kind: "repository", projectId: selectedProject.id, anchor });
+                }
               }}
             />
           )}
@@ -1183,6 +1188,7 @@ export function ProjectSidebar({
       )}
       {dialog?.kind === "repository" && repositoryProject !== undefined && (
         <RepositoryDialog
+          {...(dialog.anchor === undefined ? {} : { anchor: dialog.anchor })}
           project={repositoryProject}
           entry={
             repositories.entries.get(repositoryProject.id) ?? {

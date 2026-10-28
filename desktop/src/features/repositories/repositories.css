@@ -20,7 +20,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  /* Wide enough for the three buttons that sit under a list; the native sheet is 600. */
+  /* Keep the branch route and worktree paths readable in a compact sheet. */
   --modal-width: 520px;
 }
 
@@ -347,4 +347,84 @@
 .repository-deletion-path {
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+/* The footer entry keeps the same command owner when expanded into the Git dialog. */
+.repository-popover {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  margin: 0;
+  padding: var(--space-3);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  color: var(--text);
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-popover);
+  box-shadow: var(--elevation-popover);
+  font-size: var(--font-size-callout);
+}
+.repository-route,
+.repository-route-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.repository-route-names {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.repository-route-meta {
+  color: var(--text-2);
+  font-size: var(--font-size-caption);
+}
+.repository-dialog .repository-heading,
+.repository-popover .repository-heading {
+  min-width: 0;
+}
+.repository-branch-list,
+.repository-worktree-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+.repository-branch-list > .ps-list,
+.repository-worktree-list > .ps-list {
+  flex: 1 1 auto;
+}
+.repository-popover .repository-list {
+  height: 180px;
+  flex: 0 0 auto;
+}
+.repository-row mark {
+  color: inherit;
+  background: var(--surface-selected);
+  font-weight: var(--font-weight-semibold);
+}
+.repository-row-status {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.repository-new-branch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.repository-new-branch-row {
+  flex-wrap: wrap;
+}
+.repository-blocked-files {
+  max-height: 180px;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
