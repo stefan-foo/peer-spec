@@ -86,7 +86,7 @@ async function waitForAlternative(window, index) {
 async function requestVariations(window) {
   await showPanelList(window);
   await window.waitUntil("#pay in the design", () => inDesign(window, `document.getElementById("pay") !== null`).catch(() => false), { timeout: 20_000 });
-  await pickElement(window, "#pay", "the dialog on #pay", async () => (await dialogState(window))?.quote.includes("Button “") ?? false);
+  await pickElement(window, "#pay", "the dialog on #pay", async () => (await dialogState(window))?.quote.includes("Button “") ?? false, { request: true });
   await setRecipient(window, DIALOG, "own_agent");
   const strip = await window.evaluate(`[...document.querySelectorAll("${DIALOG} .design-tool-strip button")].map((button) => button.textContent)`);
   check(strip.includes("Variations"), `The strip offers ${JSON.stringify(strip)}.`);

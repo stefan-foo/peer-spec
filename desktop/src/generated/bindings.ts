@@ -1417,7 +1417,7 @@ export type ComposerState = {
 	send_unavailable: SendUnavailableReason | null,
 	/**
 	 *  Why the composer does not offer Agent mode (Edit), or `None` when it does. A
-	 *  specification's discussion proposes edits and a project's proposes a new specification
+	 *  specification's discussion proposes edits and a project's changes its project directly
 	 *  (SPEC-014 T8); a guest's owner-only discussion offers Ask only (SPEC-018 REQ-116.5).
 	 *  Interfaces read the offer from the core rather than assume it.
 	 */

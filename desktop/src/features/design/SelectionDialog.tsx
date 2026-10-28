@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { Icon, IconButton } from "../../components";
+import { Button, Icon, IconButton } from "../../components";
 import type { DesignComponent, DesignSystem, SubmitReceipt } from "../../generated/bindings";
 import { designComposerState, sendDesignRequest } from "../../ipc/design";
 import { Composer } from "../composer/Composer";
@@ -64,14 +64,14 @@ export interface DialogDesignSystem {
 }
 
 /**
- * The selection dialog (SPEC-024 REQ-179.6, design §24): the comment box of comment anywhere under
- * the selected element. Its quote line names the element and the design (“Button “Pay” · select.html”),
- * its field takes the keyboard on every selection the person made (C1), the To chip, attachments and Send are the composer's own, and
- * Enter sends. The tool strip sits at its side (below it in a narrow design); the starters show
- * while the field is empty. The composer is the unposted inline discussion on the element; with
+ * The selected element's controls, with direct edits independent of the discussion composer.
+ * Discuss opens the request field explicitly; selection and parent/child navigation keep the
+ * keyboard in the design. The quote line names the element and design. In a request, the To chip,
+ * attachments and Send belong to the composer, with agent actions beside it and starters while
+ * the field is empty. The composer is the unposted inline discussion on the element; with
  * `design` its Send posts the design request: the kept places, the note and this selection as
  * the last place. For your own agent, the model menu holds the request's look-again switch (D14).
- * Escape closes the dialog and keeps unsent words with the element. On an area
+ * Escape closes the selection and keeps unsent words with the element. On an area
  * (REQ-236) the quote line reads “Area · ‹design›”, and the strip has no element actions and the
  * line no parent control.
  */
@@ -87,6 +87,7 @@ export function SelectionDialog({
   onCancel,
   onAnotherPlace,
   onSelectParent,
+  onSelectChild,
   onPosted,
   keepCompanions,
   edits = {},
@@ -117,6 +118,8 @@ export function SelectionDialog({
   onAnotherPlace: () => void;
   /** The ↑ control and `[`: selects the parent of the selected element (REQ-179.1). */
   onSelectParent: () => void;
+  /** Selects the first child with its own source location. */
+  onSelectChild: () => void;
   onPosted: (receipt: SubmitReceipt) => void;
   /** Keeps the other screens' parts of an area drawn across screens before the send (REQ-236.1). */
   keepCompanions?: (choices: DraftChoices) => Promise<boolean>;
@@ -138,10 +141,18 @@ export function SelectionDialog({
   const registry = useComposerRegistry();
   const session = registry.session(draft);
   const snapshot = useComposerSnapshot(session);
+  // Direct editing keeps the keyboard in the design. The composer opens only on request.
+  const [requestOpen, setRequestOpen] = useState(componentRequest !== null);
   const root = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const narrow = placement.stage.width < narrowBelow;
-  const width = Math.max(0, Math.min(narrow ? composerWidth : dialogWidth, placement.stage.width - 2 * dialogMargin));
+  const width = Math.max(
+    0,
+    Math.min(
+      requestOpen ? (narrow ? composerWidth : dialogWidth) : 420,
+      placement.stage.width - 2 * dialogMargin,
+    ),
+  );
   const { anchor, stage, reservedBottom } = placement;
 
   useLayoutEffect(() => {
@@ -245,6 +256,7 @@ export function SelectionDialog({
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (cancelsOnEscape(event)) {
       event.preventDefault();
+      event.stopPropagation();
       onCancel();
     }
   };
@@ -256,7 +268,7 @@ export function SelectionDialog({
       ? undefined
       : componentActions(designSystem.system, element.tag, specificationId, advice.canSend ? null : advice.help);
   // Style, Text and Component act on an element; an area or a whole screen has none (REQ-179.8).
-  const elementActions = element === null ? {} : { ...edits, component };
+  const elementActions = component === undefined ? {} : { component };
   /** Sends the field's words (or nothing) as a strip action (D37). */
   const sendAs = (request: StripRequest) => {
     sendingAs.current = request;
@@ -315,8 +327,8 @@ export function SelectionDialog({
       ref={root}
       className="comment-composer design-selection-dialog"
       role="dialog"
-      aria-label="New discussion"
-      data-narrow={narrow || undefined}
+      aria-label={requestOpen ? "New discussion" : "Design selection"}
+      data-narrow={!requestOpen || narrow || undefined}
       data-draft-id={draft.id}
       style={{
         width,
@@ -339,32 +351,92 @@ export function SelectionDialog({
             <span className="comment-composer-target">{quote}</span>
           )}
           {reason !== null && <span className="design-selection-reason">{reason}</span>}
-          {element !== null && (
-            <span className="design-selection-parent">
-              <IconButton
-                size="mini"
-                label="Select parent"
-                shortcut="["
-                icon={<Icon name="parentElement" size={10} />}
-                onClick={onSelectParent}
-              />
-            </span>
-          )}
+          <span className="design-selection-parent">
+            {element !== null && (
+              <>
+                <IconButton
+                  size="mini"
+                  label="Select parent"
+                  shortcut="["
+                  icon={<Icon name="parentElement" size={10} />}
+                  onClick={onSelectParent}
+                />
+                <IconButton
+                  size="mini"
+                  label="Select child"
+                  shortcut="]"
+                  icon={<Icon name="disclosureExpanded" size={10} />}
+                  onClick={onSelectChild}
+                />
+              </>
+            )}
+            <IconButton
+              size="mini"
+              label={requestOpen ? "Close request" : "Clear selection"}
+              icon={<Icon name="close" size={10} />}
+              onClick={() => {
+                if (requestOpen) setRequestOpen(false);
+                else onCancel();
+              }}
+            />
+          </span>
         </p>
-        <Composer
-          draft={draft}
-          presentation="inline"
-          placeholder={
-            componentRequest?.action === "ComponentEdit"
-              ? `What should change in ${componentRequest.component}?`
-              : `Comment, or ask the agent about this ${element !== null ? "element" : place.kind === "screen" ? "screen" : "area"}…`
-          }
-          focusRequest={snapshot.loaded && !selection.restored ? 1 + starterTicks : starterTicks}
-          design={design}
-          lookAgain={lookAgain}
-          onPosted={onPosted}
-        />
-        {empty && (
+        <div className="design-selection-actions" role="toolbar" aria-label="Selection actions">
+          <Button
+            size="small"
+            variant="borderless"
+            aria-expanded={requestOpen}
+            onClick={() => {
+              setRequestOpen((open) => !open);
+            }}
+          >
+            <Icon name="agent" size={14} />
+            Discuss…
+          </Button>
+          {element !== null &&
+            (["style", "text", "remove"] as const).map((name) => {
+              const action = edits[name];
+              if (action === undefined) return null;
+              return (
+                <Button
+                  key={name}
+                  size="small"
+                  variant="borderless"
+                  disabled={action.disabled}
+                  title={action.unavailable ?? undefined}
+                  onClick={action.onClick}
+                >
+                  {name === "style" ? "Style" : name === "text" ? "Text" : "Remove"}
+                </Button>
+              );
+            })}
+          {!requestOpen && (
+            <Button
+              size="small"
+              variant="borderless"
+              disabled={places >= maximumPlaces}
+              onClick={onAnotherPlace}
+            >
+              Another place
+            </Button>
+          )}
+        </div>
+        {requestOpen && (
+          <Composer
+            draft={draft}
+            presentation="inline"
+            placeholder={
+              componentRequest?.action === "ComponentEdit"
+                ? `What should change in ${componentRequest.component}?`
+                : `Comment, or ask the agent about this ${element !== null ? "element" : place.kind === "screen" ? "screen" : "area"}…`
+            }
+            focusRequest={snapshot.loaded && !selection.restored ? 1 + starterTicks : starterTicks}
+            design={design}
+            lookAgain={lookAgain}
+            onPosted={onPosted}
+          />
+        )}
+        {requestOpen && empty && (
           <Starters
             kind={place.kind}
             onChoose={(text) => {
@@ -374,7 +446,7 @@ export function SelectionDialog({
           />
         )}
       </div>
-      {stripped}
+      {requestOpen && stripped}
     </div>
   );
 }

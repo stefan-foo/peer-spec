@@ -432,6 +432,27 @@ button.design-badge {
   margin-inline-start: auto;
 }
 
+.design-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+/* A PNG export contains the design alone; agent request pictures retain their place marks. */
+.design-stage[data-exporting]
+  :is(
+    .design-overlay,
+    .design-result-bar,
+    .design-result-failure,
+    .design-cooking,
+    .design-floating-bar,
+    .design-side-panel,
+    .design-area-layer
+  ) {
+  opacity: 0;
+}
+
 .design-tool-strip {
   display: flex;
   flex: 0 0 auto;

@@ -466,8 +466,8 @@ function CanvasView({
     if (screen !== null) openScreen(screen);
   };
 
-  /** The dialog's ↑: the selected element's screen selects its parent (REQ-179.1). */
-  const selectParent = () => {
+  /** The selection header navigates the element’s source parent and first child in its screen. */
+  const selectRelative = (direction: "parent" | "child") => {
     const open = requestSelection.selection;
     const element = open === null ? null : elementOf(open.place);
     const node = open?.place.input.screen_node ?? null;
@@ -475,7 +475,7 @@ function CanvasView({
     if (element !== null && target !== null && target !== undefined) {
       postToDesignFrame(target, {
         name: "selectRelative",
-        payload: { offset: element.offset, direction: "parent" },
+        payload: { offset: element.offset, direction },
       });
     }
   };
@@ -848,7 +848,12 @@ function CanvasView({
               requestSelection.anotherPlace();
               stage.current?.focus({ preventScroll: true });
             }}
-            onSelectParent={selectParent}
+            onSelectParent={() => {
+              selectRelative("parent");
+            }}
+            onSelectChild={() => {
+              selectRelative("child");
+            }}
             onPosted={requestSelection.posted}
             keepCompanions={requestSelection.keepCompanions}
             pictures={canvasSelection.pictures}

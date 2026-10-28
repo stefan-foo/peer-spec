@@ -84,6 +84,7 @@
     "allow-describe-image",
     "allow-check-frame-message",
     "allow-register-design-view",
+    "allow-export-design-picture",
     "allow-end-design-view",
     "allow-check-design-message",
     "allow-design-view-accounting",

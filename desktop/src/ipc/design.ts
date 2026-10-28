@@ -24,6 +24,11 @@ import type {
 } from "../generated/bindings";
 import { call } from "./host";
 
+/** Saves the visible design as PNG through the native file dialog; cancellation writes nothing. */
+export function exportDesignPicture(viewId: string, clip: DesignPictureClip): Promise<void> {
+  return call("export_design_picture", { view_id: viewId, clip });
+}
+
 /**
  * `design_look_again`: whether a new design request looks again at the agent's result, the person's
  * default on this device (on until turned off, SPEC-024 REQ-185.5).

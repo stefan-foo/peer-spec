@@ -8,10 +8,10 @@
 //! ([`CapturePlan`]), the size policy ([`capture_screen`]: the longest edge and the 3.75 MiB
 //! limit, JPEG when PNG is too large), the matching of DevTools replies to requests
 //! ([`PendingReplies`]) and the reasons a picture is missing ([`CaptureFailure`]). The engine
-//! transport is in `cef` (Windows and Linux). macOS has no capture yet: every picture is
-//! missing with its reason (REQ-190.2). Capture is reachable only from the `send_design_request`
-//! command and the core's look-again notice ([`look_again`]: the agent's copy rendered in an
-//! off-screen capture window), never from a frame.
+//! transport is in `cef` (Windows and Linux) and `macos` (a snapshot of the app's WebKit view,
+//! without access to the desktop). The core's look-again notice ([`look_again`]) renders the
+//! agent's copy in an off-screen capture window on platforms that support it. Frames cannot
+//! call capture commands.
 //!
 //! Depends on `peer-spec-core` for the limits and image headers; the core decides what it
 //! accepts and checks every picture again.
@@ -19,6 +19,8 @@
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod cef;
 mod look_again;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(target_os = "windows")]
 pub(crate) mod no_activate;
 
@@ -125,6 +127,20 @@ impl DesignCapture {
             .collect()
     }
 
+    /// Captures one visible design as PNG for an explicit file export, without the attachment
+    /// byte limit or JPEG fallback. The shared edge limit still applies and output is bounded
+    /// to 32 MiB. Call off the main thread, which delivers the engine's reply.
+    pub(crate) fn capture_png(
+        &self,
+        webview: &tauri::Webview,
+        device_scale: f64,
+        clip: DesignPictureClip,
+    ) -> Result<Vec<u8>, CaptureFailure> {
+        simulated_failure()?;
+        let plan = CapturePlan::new(&clip, device_scale)?;
+        export_png(&plan, self.engine(webview)?)
+    }
+
     /// How to take one screenshot of `webview`, or why it cannot be taken at all.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     fn engine(
@@ -136,8 +152,19 @@ impl DesignCapture {
         Ok(move |request: &ScreenshotRequest| engine.screenshot(request))
     }
 
+    /// How to take one screenshot of the app's WebKit view, without screen-recording access.
+    #[cfg(target_os = "macos")]
+    fn engine(
+        &self,
+        webview: &tauri::Webview,
+    ) -> Result<impl Fn(&ScreenshotRequest) -> Result<Vec<u8>, CaptureFailure>, CaptureFailure>
+    {
+        let engine = macos::Engine::new(webview);
+        Ok(move |request: &ScreenshotRequest| engine.screenshot(request))
+    }
+
     /// How to take one screenshot of `webview`: never, on a platform without capture.
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     fn engine(
         &self,
         _webview: &tauri::Webview,
@@ -172,7 +199,7 @@ pub(crate) enum CaptureFailure {
     TooLarge,
     /// The image is wider or taller than [`MAXIMUM_PICTURE_EDGE`] pixels.
     TooWide { width: u32, height: u32 },
-    /// This platform cannot capture yet (macOS, REQ-190).
+    /// This capture path is unavailable on the current platform.
     #[cfg_attr(any(target_os = "windows", target_os = "linux"), allow(dead_code))]
     Unsupported,
     /// The debug-only failure switch is on.
@@ -319,6 +346,38 @@ pub(crate) fn capture_screen(
     plan: &CapturePlan,
     mut take: impl FnMut(&ScreenshotRequest) -> Result<Vec<u8>, CaptureFailure>,
 ) -> Result<Vec<u8>, CaptureFailure> {
+    let (mut bytes, mut request) = capture_png_screen(plan, &mut take)?;
+    if bytes.len() as u64 > peer_spec_core::attachments::MAX_IMAGE_BYTES {
+        request.format = ImageFormat::Jpeg;
+        bytes = take(&request)?;
+        pixel_size(&bytes)?;
+        if bytes.len() as u64 > peer_spec_core::attachments::MAX_IMAGE_BYTES {
+            return Err(CaptureFailure::TooLarge);
+        }
+    }
+    Ok(bytes)
+}
+
+/// File exports remain PNG and may exceed the smaller request-attachment limit.
+fn export_png(
+    plan: &CapturePlan,
+    mut take: impl FnMut(&ScreenshotRequest) -> Result<Vec<u8>, CaptureFailure>,
+) -> Result<Vec<u8>, CaptureFailure> {
+    let (bytes, _) = capture_png_screen(plan, &mut take)?;
+    if bytes.len() > 32 * 1024 * 1024 {
+        return Err(CaptureFailure::Refused(
+            "the PNG is larger than 32 MiB".into(),
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Takes the PNG and corrects its scale once when the engine reports another backing scale.
+/// Returns the corrected request so the attachment policy can retry it as JPEG if necessary.
+fn capture_png_screen(
+    plan: &CapturePlan,
+    take: &mut impl FnMut(&ScreenshotRequest) -> Result<Vec<u8>, CaptureFailure>,
+) -> Result<(Vec<u8>, ScreenshotRequest), CaptureFailure> {
     let mut request = ScreenshotRequest {
         clip: plan.clip,
         scale: plan.scale,
@@ -334,15 +393,10 @@ pub(crate) fn capture_screen(
     if width.max(height) > MAXIMUM_PICTURE_EDGE {
         return Err(CaptureFailure::TooWide { width, height });
     }
-    if bytes.len() as u64 > peer_spec_core::attachments::MAX_IMAGE_BYTES {
-        request.format = ImageFormat::Jpeg;
-        bytes = take(&request)?;
-        pixel_size(&bytes)?;
-        if bytes.len() as u64 > peer_spec_core::attachments::MAX_IMAGE_BYTES {
-            return Err(CaptureFailure::TooLarge);
-        }
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err(CaptureFailure::Unreadable);
     }
-    Ok(bytes)
+    Ok((bytes, request))
 }
 
 /// Whether a captured side is the planned one, allowing the engine's rounding of one pixel.

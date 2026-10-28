@@ -89,6 +89,39 @@ fn a_png_of_the_planned_size_is_taken_once() {
     assert_eq!(requests[0].scale, 0.8);
 }
 
+#[test]
+fn png_exports_keep_png_above_the_attachment_limit() {
+    let plan = CapturePlan::new(&clip(1200.0, 2400.0, 1.0), 1.0).unwrap();
+    let mut formats = Vec::new();
+    let bytes = export_png(&plan, |request| {
+        formats.push(request.format);
+        Ok(png(1200, 2400, LIMIT + 1))
+    })
+    .unwrap();
+    assert_eq!(bytes.len(), LIMIT + 1);
+    assert_eq!(formats, [ImageFormat::Png]);
+}
+
+#[test]
+fn png_exports_refuse_images_over_the_export_limit() {
+    let plan = CapturePlan::new(&clip(100.0, 100.0, 1.0), 1.0).unwrap();
+    assert_eq!(
+        export_png(&plan, |_| Ok(png(100, 100, 32 * 1024 * 1024 + 1))),
+        Err(CaptureFailure::Refused(
+            "the PNG is larger than 32 MiB".into()
+        ))
+    );
+}
+
+#[test]
+fn a_png_request_does_not_accept_a_different_image_format() {
+    let plan = CapturePlan::new(&clip(100.0, 100.0, 1.0), 1.0).unwrap();
+    assert_eq!(
+        capture_png_screen(&plan, &mut |_| Ok(jpeg(100, 100, 1000))),
+        Err(CaptureFailure::Unreadable)
+    );
+}
+
 /// The engine drew at another device scale than the window reported (page zoom): the second
 /// capture corrects the scale by the measured ratio.
 #[test]

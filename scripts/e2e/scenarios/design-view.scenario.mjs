@@ -115,8 +115,8 @@ async function foldProbe(window) {
 }
 
 /**
- * The design bar (D66): the tools Select, Area (T4.7), Tweaks, Undo and Redo (T3.3) at its start; at its end the
- * size control, then full screen, then the blocked-requests shield last.
+ * The design bar: Interact, Select, Area, Tweaks, Undo and Redo at its start; at its end the
+ * size control, Export PNG, full screen and the blocked-requests shield last.
  */
 async function assertBarOrder(window, where) {
   const order = await window.evaluate(`(() => {
@@ -133,15 +133,16 @@ async function assertBarOrder(window, where) {
   const barRight = await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_BAR)}).getBoundingClientRect().right`);
   const labels = order.map((entry) => entry.label);
   check(
-    order.length === 8 &&
-      JSON.stringify(labels.slice(0, 5)) === JSON.stringify(["Select", "Area", "Tweaks", "Undo", "Redo"]) &&
-      /×|Fit width/.test(order[5].text) &&
-      labels[6] === "Full screen" &&
-      /requests? blocked$/.test(labels[7]),
-    `${where}: the design bar holds ${JSON.stringify(labels)}; expected Select, Area, Tweaks, Undo, Redo, size, Full screen, blocked requests.`,
+    order.length === 10 &&
+      JSON.stringify(labels.slice(0, 6)) === JSON.stringify(["Interact", "Select", "Area", "Tweaks", "Undo", "Redo"]) &&
+      /×|Fit width/.test(order[6].text) &&
+      labels[7] === "Export PNG…" &&
+      labels[8] === "Full screen" &&
+      /requests? blocked$/.test(labels[9]),
+    `${where}: the design bar holds ${JSON.stringify(labels)}; expected Interact, Select, Area, Tweaks, Undo, Redo, size, Export PNG, Full screen, blocked requests.`,
   );
   check(order.every((entry, index) => index === 0 || order[index - 1].left < entry.left), `${where}: the bar's controls are out of order.`);
-  check(barRight - order[7].right <= 20 && order[7].icon, `${where}: the shield is not at the end of the bar with its icon.`);
+  check(barRight - order[9].right <= 20 && order[9].icon, `${where}: the shield is not at the end of the bar with its icon.`);
 }
 
 /** The page has no horizontal scroll anywhere that matters. */
@@ -310,7 +311,7 @@ export async function run(app) {
   );
   const labels = menu.map((entry) => entry.label);
   check(
-    JSON.stringify(labels) === JSON.stringify(["Open in browser", "Version history…", "Show source"]),
+    JSON.stringify(labels) === JSON.stringify(["Open in browser", "Reveal design file", "Version history…", "Show source"]),
     `The design menu lists ${JSON.stringify(menu)}.`,
   );
   check(menu.every((entry) => !entry.disabled), `The design menu holds a disabled item: ${JSON.stringify(menu)}.`);
@@ -342,8 +343,9 @@ export async function run(app) {
   await window.press("d", { ctrl: true, shift: true });
   await window.waitUntil("the Discussions panel to hide", async () => (await panelState(window)) === "hidden");
   await assertBarOrder(window, "Design mode");
-  // Select is on when design mode starts and takes the design's clicks; the checks below click the design itself.
-  await window.click(`${DESIGN_BAR} button[aria-label="Select"]`);
+  // Interact releases Select so the checks below exercise the design's own buttons and links.
+  await window.clickByName("Interact", { role: "button" });
+  check(await window.evaluate(`document.querySelector('${DESIGN_BAR} button[aria-label="Select"]')?.getAttribute("aria-pressed") === "false"`), "Interact left Select active.");
   const list = await blockedList(window);
   const has = (kind, fragment) => list.some((entry) => entry.kind === kind && entry.url.includes(fragment));
   check(has("Connection", "api.example.com"), `The blocked fetch is not listed: ${JSON.stringify(list)}.`);

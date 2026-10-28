@@ -146,6 +146,7 @@
   // clicks and keys the tool uses (REQ-179.2).
   let tool = "none";
   let places = [];
+  let selectedElement = null;
 
   // Places (design §5, REQ-179.4): an element's place is its own `data-ps-at` when no other
   // element carries the same offset, else its nearest ancestor's.
@@ -398,6 +399,7 @@
     return Array.from(text).length > limits.maximumContentCharacters ? null : text;
   }
   function reportPick(target, place, shift, double) {
+    selectedElement = place.element;
     send("pick", {
       offset: place.offset,
       reason: place.reason,
@@ -458,8 +460,19 @@
     const target = targetOf(event);
     const place = target === null ? null : placeOf(target);
     if (place === null) {
+      selectedElement = null;
       send("clear", { shift: event.shiftKey });
       return;
+    }
+    // Alt-click climbs through containers even when their children fill their entire box.
+    // Repeating it inside the current selection climbs another level each time.
+    if (event.altKey) {
+      const from = selectedElement !== null && selectedElement.contains(target) ? selectedElement : place.element;
+      const parent = relativeOf(from, "parent") || placeOf(from);
+      if (parent !== null) {
+        reportPick(parent.element, parent, event.shiftKey, false);
+        return;
+      }
     }
     reportPick(target, place, event.shiftKey, event.detail === 2);
   }, true);
@@ -584,6 +597,7 @@
       case "setTool":
         if (!tools.has(payload.tool)) return;
         tool = payload.tool;
+        if (tool === "none") selectedElement = null;
         if (tool !== "select") pointer = null;
         scheduleHover();
         break;

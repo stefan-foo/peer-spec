@@ -15,7 +15,8 @@ import "./design.css";
  * guest, D60) and Show source, which switches to the source view. It shows for designs only (D67).
  */
 export function DesignButton() {
-  const { designMode, enter, done, openInBrowser, historyAvailable, toggleHistory } = useDesignMode();
+  const { designMode, enter, done, openInBrowser, revealFile, historyAvailable, toggleHistory } =
+    useDesignMode();
   const { setMode } = useReaderControls();
   const [menuOpen, setMenuOpen] = useState(false);
   // Design mode is for who may start discussions on the specification (REQ-178.5); a Viewer
@@ -43,6 +44,7 @@ export function DesignButton() {
         onOpenChange={setMenuOpen}
         actions={[
           { label: "Open in browser", onSelect: openInBrowser },
+          { label: "Reveal design file", onSelect: revealFile },
           ...(historyAvailable
             ? [
                 {
