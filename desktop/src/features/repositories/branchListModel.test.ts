@@ -46,6 +46,18 @@ describe("Git branch navigation", () => {
       "upstream/review",
     ]);
   });
+  it("keeps same-named branches from a different remote reachable", () => {
+    const multipleRemotes = {
+      ...snapshot,
+      branches: [
+        branch("topic", { upstream: "origin/topic" }),
+        branch("origin/topic", { remote: true }),
+        branch("upstream/topic", { remote: true }),
+      ],
+    };
+    expect(branchRows(multipleRemotes, "").map((row) => row.name)).toEqual(["topic", "upstream/topic"]);
+    expect(branchRows(multipleRemotes, "upstream/topic").map((row) => row.name)).toEqual(["upstream/topic"]);
+  });
   it("uses the holding worktree folder and only offers supported checkout actions", () => {
     const held = branch("feature/review", { worktree_path: "C:\\work\\review-copy" });
     expect(branchBadge(held, "/repo")).toBe("review-copy");

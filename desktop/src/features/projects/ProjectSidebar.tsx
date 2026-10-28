@@ -38,7 +38,7 @@ import { HomeSidebarRow } from "../home/HomeSidebarRow";
 import { RecoveryBadge } from "../recovery/RecoveryBlockerList";
 import { placesNeedingRecovery } from "../recovery/recoveryModel";
 import { useRecovery } from "../recovery/useRecoveryBlockers";
-import { RepositoryDialog } from "../repositories/RepositoryDialog";
+import { RepositoryDialog, type RepositoryDialogHandle } from "../repositories/RepositoryDialog";
 import { LinkedCheckoutFooter } from "../collaboration/CodeContext";
 import { JoinRequestDot } from "../collaboration/JoinRequestDot";
 import { useJoinRequests } from "../collaboration/JoinRequests";
@@ -342,6 +342,7 @@ export function ProjectSidebar({
     );
   }, [presentation, selection]);
 
+  const repositoryDialog = useRef<RepositoryDialogHandle>(null);
   const repositories = useRepositories(selectedProject?.id);
   const recoveryBlockers = useRecovery().blockers;
   const needsRecovery = useMemo(() => placesNeedingRecovery(recoveryBlockers), [recoveryBlockers]);
@@ -1095,7 +1096,7 @@ export function ProjectSidebar({
               entry={selectedRepository}
               open={dialog?.kind === "repository" && dialog.projectId === selectedProject.id}
               onOpen={(anchor) => {
-                if (dialog?.kind === "repository") setDialog(null);
+                if (dialog?.kind === "repository") repositoryDialog.current?.requestClose();
                 else {
                   repositories.refresh(selectedProject.id);
                   setDialog({ kind: "repository", projectId: selectedProject.id, anchor });
@@ -1188,6 +1189,7 @@ export function ProjectSidebar({
       )}
       {dialog?.kind === "repository" && repositoryProject !== undefined && (
         <RepositoryDialog
+          ref={repositoryDialog}
           {...(dialog.anchor === undefined ? {} : { anchor: dialog.anchor })}
           project={repositoryProject}
           entry={
