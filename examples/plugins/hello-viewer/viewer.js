@@ -108,6 +108,16 @@
       if (latest !== null) callback(latest);
     },
 
+    /** Requests agent pointing or leaves it; the host confirms the mode through the next load. */
+    setPointerMode: function (mode) {
+      if (mode !== null && mode !== "own_agent") throw new TypeError("Unsupported pointer mode");
+      if (latest === null || (mode !== null && latest.capabilities.refine !== true)) return;
+      window.parent.postMessage({
+        type: "peer-spec/pointer-mode", mode: mode,
+        path: latest.document.path, revision: latest.document.revision,
+      }, "*");
+    },
+
     /** Inserts a source passage ({start_utf16, end_utf16}) into the open chat composer. */
     reference: function (selection) {
       return selectionAction("reference", selection);

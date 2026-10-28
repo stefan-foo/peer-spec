@@ -68,6 +68,23 @@ export function viewerLoadMessage(
   return { type: "peer-spec/load", version: 1, document, appearance, capabilities, pointerMode };
 }
 
+/** A viewer can change pointing only for the exact document it is currently displaying. */
+export function readViewerPointerMode(
+  data: unknown,
+  document: ViewerDocument,
+): { mode: "own_agent" | null } | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { type, path, revision, mode } = data as Record<string, unknown>;
+  if (
+    type !== "peer-spec/pointer-mode" ||
+    path !== document.path ||
+    revision !== document.revision ||
+    (mode !== null && mode !== "own_agent")
+  )
+    return null;
+  return { mode };
+}
+
 /**
  * Reads a viewer action against the exact source it was shown. The frame cannot supply another
  * document or invented source text; the core checks this revision again when creating the anchor.

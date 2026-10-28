@@ -913,6 +913,20 @@ describe("reader extension viewer", () => {
       );
     });
     expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ pointerMode: "own_agent" }), "*");
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: target,
+          data: {
+            type: "peer-spec/pointer-mode",
+            path: "card.hello.json",
+            revision: "v1",
+            mode: null,
+          },
+        }),
+      );
+    });
+    expect(mocks.mode).toHaveBeenLastCalledWith(null);
     mocks.canComment = false;
     view.rerender(element());
     expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ pointerMode: null }), "*");
