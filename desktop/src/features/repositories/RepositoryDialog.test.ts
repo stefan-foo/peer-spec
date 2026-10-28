@@ -240,6 +240,7 @@ describe("Git navigation surfaces", () => {
     click(query(view.container, 'button[aria-label="Close Git"]'));
     expect(handlers.onClose).toHaveBeenCalledOnce();
     view.rerender(h("div"));
+    await settle();
     expect(document.activeElement).toBe(handlers.anchor);
   });
   it("keeps the parent popover when the worktree sheet takes focus", async () => {

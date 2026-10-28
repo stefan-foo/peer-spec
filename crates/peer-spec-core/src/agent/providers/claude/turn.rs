@@ -435,16 +435,15 @@ fn integrations(web: bool) -> Vec<IntegrationRecord> {
 /// The control request that registers the PreToolUse hook for the question tool, sent before
 /// the user message (probe 3).
 pub(super) fn hook_registration(project: bool) -> Value {
-    let mut registration = json!({"type": "control_request", "request_id": HOOK_REQUEST_ID, "request": {
-        "subtype": "initialize",
-        "hooks": {"PreToolUse": [{"matcher": ASK_USER_QUESTION,
-            "hookCallbackIds": [ASK_HOOK], "timeout": ASK_HOOK_TIMEOUT_SECONDS}]}}});
+    let mut hooks = vec![json!({"matcher": ASK_USER_QUESTION,
+        "hookCallbackIds": [ASK_HOOK], "timeout": ASK_HOOK_TIMEOUT_SECONDS})];
     if project {
-        registration["request"]["hooks"]["PreToolUse"].as_array_mut().expect("hook list").push(
+        hooks.push(
             json!({"matcher":"Edit|Write", "hookCallbackIds":[PROJECT_WRITE_HOOK], "timeout":ASK_HOOK_TIMEOUT_SECONDS})
         );
     }
-    registration
+    json!({"type": "control_request", "request_id": HOOK_REQUEST_ID, "request": {
+        "subtype": "initialize", "hooks": {"PreToolUse": hooks}}})
 }
 
 /// A direct project file edit must name a canonical path within the selected project or scratch.
