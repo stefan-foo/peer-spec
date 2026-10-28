@@ -213,6 +213,7 @@ pub(in crate::agent) fn turn(
         capture
             .workspace
             .iter()
+            .chain(capture.project_directory.iter())
             .chain(capture.new_specification.iter())
             .chain(std::iter::once(&capture.scratch))
             .cloned()
@@ -328,9 +329,13 @@ pub(super) fn message_id() -> String {
 /// context bound over ACP, contract 1, is not resumed here), its paths and its containment
 /// policy. A turn binds it; Compact now (`super::compaction`) requires it.
 pub(super) fn boundary(policy: &ContainmentPolicy, place: &SessionPlace<'_>) -> Value {
-    json!({"provider":PROVIDER.id(),"contract":2,"policy_version":policy.version(),
+    let mut boundary = json!({"provider":PROVIDER.id(),"contract":2,"policy_version":policy.version(),
         "working_directory":place.working_directory(),"repository_root":place.repository.root,
-        "denied_reads":policy.denied_reads})
+        "denied_reads":policy.denied_reads});
+    if let Some(project) = place.project_directory {
+        boundary["project_write_directory"] = json!(project);
+    }
+    boundary
 }
 
 /// Waits, at most [`CONNECT_LIMIT`], for `events` to connect: the stream is live only, so nothing

@@ -124,6 +124,7 @@ pub(in crate::agent) fn compact_context(
             capture: place.capture,
             workspace: place.workspace,
             new_specification: place.new_specification,
+            project_directory: place.project_directory,
             scratch: place.scratch,
             contract: ProtocolContract {
                 compaction: true,

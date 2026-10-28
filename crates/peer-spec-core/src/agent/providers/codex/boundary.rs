@@ -54,6 +54,7 @@ pub(in crate::agent) fn requested(
         &place.repository.root,
         place.workspace.map(|_| Path::new("/peer-workspace")),
         place.new_specification,
+        place.project_directory,
         Path::new("/peer-scratch"),
         configuration,
         policy,
@@ -71,10 +72,12 @@ pub(in crate::agent) fn requested(
         .as_object_mut()
         .ok_or_else(refused)?
         .remove("debug_diagnostics");
-    Ok(
-        json!({"version":2,"configuration":configuration,"repository":place.repository,
-        "cwd":place.working_directory(),"overrides":stable}),
-    )
+    let mut requested = json!({"version":2,"configuration":configuration,"repository":place.repository,
+        "cwd":place.working_directory(),"overrides":stable});
+    if let Some(project) = place.project_directory {
+        requested["project_write_directory"] = json!(project);
+    }
+    Ok(requested)
 }
 
 impl Boundary {
@@ -143,7 +146,7 @@ pub(in crate::agent) fn runtime_workspace_roots(
     policy::runtime_workspace_roots(
         &place.repository.root,
         place.capture,
-        place.workspace.or(place.new_specification),
+        place.writable_directory(),
         configuration,
     )
 }
@@ -177,4 +180,167 @@ fn security_request(value: &Value) -> Result<Value, WorkbenchError> {
             .is_some_and(|key| key == "model_reasoning_effort" || PER_TURN_OVERRIDES.contains(&key))
     });
     Ok(value)
+}
+
+#[cfg(test)]
+mod project_write_tests {
+    use super::*;
+    use crate::agent::extensions::AgentExtensions;
+    use crate::agent::repository::RepositoryContext;
+
+    #[test]
+    fn direct_project_permissions_are_scoped_and_refuse_an_old_context() {
+        let base = crate::test_support::non_repository_temp_dir()
+            .join(format!("project-boundary-{}", uuid::Uuid::new_v4()));
+        let project = base.join("repo/apps/selected");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(base.join("repo/.git")).unwrap();
+        std::fs::write(base.join("repo/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        let (project, identity) = crate::files::canonical_directory(&project).unwrap();
+        let repository = RepositoryContext::resolve_project(&project, &identity, false).unwrap();
+        let capture = base.join("capture");
+        let scratch = base.join("scratch");
+        let extensions = AgentExtensions::default();
+        let old = SessionPlace {
+            repository: &repository,
+            capture: &capture,
+            scratch: &scratch,
+            workspace: None,
+            new_specification: None,
+            project_directory: None,
+            extensions: &extensions,
+        };
+        let direct = SessionPlace {
+            project_directory: Some(&project),
+            ..old
+        };
+        let configuration = AgentConfiguration {
+            executable_path: "/fixture".into(),
+            model: crate::agent::ModelRef::codex("m"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: false,
+            plugins_enabled: false,
+            skills_enabled: false,
+            debug_diagnostics: false,
+        };
+        let policy = ContainmentPolicy {
+            denied_reads: vec![],
+        };
+        let previous = Boundary {
+            requested: requested(&configuration, &old, &[], &policy).unwrap(),
+            input_version: 1,
+            effective: Value::Null,
+            instruction_sources: vec![],
+        };
+        let current = requested(&configuration, &direct, &[], &policy).unwrap();
+        assert_eq!(current["project_write_directory"], json!(project));
+        assert!(matches!(
+            previous.verify_requested(&current),
+            Err(WorkbenchError::ContextRefused(_))
+        ));
+        assert_eq!(direct.working_directory(), project);
+        let overrides = policy::run_overrides(
+            vec![],
+            &capture,
+            &repository.root,
+            None,
+            None,
+            Some(&project),
+            &scratch,
+            &configuration,
+            &policy,
+            false,
+        )
+        .unwrap();
+        let permissions = &overrides
+            .iter()
+            .find(|(name, _)| name == "permissions")
+            .unwrap()
+            .1;
+        let value: toml::Value = toml::from_str(&format!("permissions={permissions}")).unwrap();
+        let entries = value["permissions"]["peer-ask"]["filesystem"]
+            .as_table()
+            .unwrap();
+        assert_eq!(
+            entries[repository.root.to_str().unwrap()].as_str(),
+            Some("read")
+        );
+        assert_eq!(entries[project.to_str().unwrap()].as_str(), Some("write"));
+        assert_eq!(
+            entries
+                .values()
+                .filter(|value| value.as_str() == Some("write"))
+                .count(),
+            2
+        );
+        // Most projects are registered at the Git root itself. Its write grant replaces the
+        // read entry, producing valid TOML rather than duplicate exact-path keys.
+        let at_root = SessionPlace {
+            project_directory: Some(&repository.root),
+            ..old
+        };
+        assert_eq!(
+            runtime_workspace_roots(&at_root, &configuration).unwrap(),
+            vec![repository.root.clone(), capture.clone()]
+        );
+        assert_eq!(
+            runtime_workspace_roots(&direct, &configuration).unwrap(),
+            vec![repository.root.clone(), capture.clone(), project.clone()]
+        );
+        let root_request = requested(&configuration, &at_root, &[], &policy).unwrap();
+        assert!(matches!(
+            previous.verify_requested(&root_request),
+            Err(WorkbenchError::ContextRefused(_))
+        ));
+        let root_permissions = root_request["overrides"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry[0] == "permissions")
+            .unwrap()[1]
+            .as_str()
+            .unwrap();
+        let root_profile: toml::Value =
+            toml::from_str(&format!("permissions={root_permissions}")).unwrap();
+        assert_eq!(
+            root_profile["permissions"]["peer-ask"]["filesystem"]
+                [repository.root.to_str().unwrap()]
+            .as_str(),
+            Some("write")
+        );
+        #[cfg(target_os = "macos")]
+        {
+            let temporary = Path::new("/private/tmp")
+                .join(format!("peer-selected-project-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&temporary).unwrap();
+            let (temporary, identity) = crate::files::canonical_directory(&temporary).unwrap();
+            let temporary_repository =
+                RepositoryContext::resolve_project(&temporary, &identity, false).unwrap();
+            let temporary_place = SessionPlace {
+                repository: &temporary_repository,
+                project_directory: Some(&temporary),
+                ..old
+            };
+            requested(&configuration, &temporary_place, &[], &policy)
+                .expect("a selected user project may live in global temp");
+            let private_copy = policy::run_overrides(
+                vec![],
+                &capture,
+                &temporary_repository.root,
+                Some(&temporary),
+                None,
+                None,
+                &scratch,
+                &configuration,
+                &policy,
+                false,
+            );
+            assert!(
+                private_copy.is_err(),
+                "the same path must still be refused for a private app-owned copy"
+            );
+            std::fs::remove_dir_all(temporary).unwrap();
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
 }

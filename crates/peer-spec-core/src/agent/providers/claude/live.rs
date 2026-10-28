@@ -97,13 +97,21 @@ impl<'a> SessionLaunch<'a> {
             context: &folder.context,
             scratch: &folder.scratch,
             new_specification: place.new_specification,
+            project_directory: place.project_directory,
             instructions: continuity::DEVELOPER_INSTRUCTIONS,
             policy,
             grant: Grant::for_turn(
-                place.workspace.or(place.new_specification),
+                place.writable_directory(),
                 &folder.scratch,
                 settings.claude_commands,
-                [&place.repository.root, &folder.context],
+                [
+                    place
+                        .project_directory
+                        .map_or(place.repository.root.as_path(), |_| {
+                            folder.context.as_path()
+                        }),
+                    &folder.context,
+                ],
             ),
             web: settings.claude_web,
             permission_mode: PermissionMode::for_turn(settings.claude_approvals),
@@ -264,7 +272,10 @@ impl Lease<'_> {
                     invocation.scratch,
                     "Claude Code",
                 )?;
-                process.send(&super::turn::hook_registration(), stop.cancellation())?;
+                process.send(
+                    &super::turn::hook_registration(invocation.project_directory.is_some()),
+                    stop.cancellation(),
+                )?;
                 self.live.insert(LiveProcess {
                     process,
                     launch: identity,

@@ -44,6 +44,8 @@ pub(super) struct TurnFacts<'a> {
     pub auto_accept: Option<bool>,
     /// The private copy the turn works in, when it holds one.
     pub copy: Option<&'a Path>,
+    /// The selected project whose files this context may change directly.
+    pub project_directory: Option<&'a Path>,
     /// Whether the turn states the copy, specification and repository paths: the context's first
     /// turn, after they changed or after a compaction (SPEC-026 D7).
     pub paths: bool,
@@ -98,10 +100,18 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
                 specification.display()
             ));
         }
-        lines.push(format!(
-            "Repository (read-only): {}",
-            facts.repository.display()
-        ));
+        if let Some(project) = facts.project_directory {
+            lines.push(format!("Project (direct writes): {}", project.display()));
+            lines.push(format!(
+                "Repository (read-only outside the project): {}",
+                facts.repository.display()
+            ));
+        } else {
+            lines.push(format!(
+                "Repository (read-only): {}",
+                facts.repository.display()
+            ));
+        }
     }
     lines.push(format!("Scratch: {}", facts.scratch.display()));
     lines.push(format!("Turn context: {}", facts.turn_context.display()));
@@ -125,6 +135,17 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
             ),
             EditingMeans::UnconfinedCommands => lines.push(
                 "Commands are not sandboxed on this computer: write only inside the copy and scratch, and change nothing else.".into(),
+            ),
+            EditingMeans::EditTools | EditingMeans::ConfinedCommands => {}
+        }
+    }
+    if facts.project_directory.is_some() {
+        match facts.means {
+            EditingMeans::EditTools if facts.intent != AgentActionIntent::Answer => lines.push(
+                "You have edit tools but no commands, so you cannot delete or rename folders. Ask the person to enable commands for this provider when those operations are required.".into(),
+            ),
+            EditingMeans::UnconfinedCommands => lines.push(
+                "Commands are not sandboxed on this computer: write only inside the selected project and scratch.".into(),
             ),
             EditingMeans::EditTools | EditingMeans::ConfinedCommands => {}
         }
@@ -159,7 +180,19 @@ pub(super) struct CreationFacts<'a> {
 
 /// The context of a project discussion's turn (`peerspec_project`); with `creation`, the creation
 /// contract of a turn that may propose a new specification.
-pub(super) fn project_context(label: &str, creation: Option<&CreationFacts<'_>>) -> String {
+pub(super) fn project_context(
+    label: &str,
+    directory: Option<&Path>,
+    roots: &[String],
+    creation: Option<&CreationFacts<'_>>,
+) -> String {
+    if let Some(directory) = directory {
+        return format!(
+            "Project discussion \"{label}\": your working directory is the selected project, {}. Make requested changes directly within this directory, including creating, renaming or deleting files, folders and specifications. Existing specifications may already be present. A skill creates ordinary project files; there is no creation proposal or special staging folder. Specification roots, relative to this project: {}. Peer Spec discovers new specification folders by their folder names. This discussion stays with the project. A message marked /ask gets an answer only, with no file changes. Only the selected project and scratch are writable. Paths outside the selected project are read-only; do not request escalation to write outside the project.",
+            directory.display(),
+            roots.join(", ")
+        );
+    }
     let mut text = format!(
         "Project discussion \"{label}\": no specification exists yet; the repository is read-only and paths are repository-relative."
     );
