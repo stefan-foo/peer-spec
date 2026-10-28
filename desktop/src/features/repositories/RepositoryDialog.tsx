@@ -1,7 +1,6 @@
 import {
   type Ref,
   type RefObject,
-  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -146,7 +145,11 @@ export function RepositoryDialog({
   useEffect(
     () => () => {
       if (restoreAnchorFocus.current && anchor?.current?.isConnected === true) {
-        anchor.current.focus({ preventScroll: true });
+        const button = anchor.current;
+        // Child modal cleanup must remove its inert background before the footer can take focus.
+        queueMicrotask(() => {
+          if (button.isConnected) button.focus({ preventScroll: true });
+        });
       }
     },
     [anchor],
@@ -178,15 +181,7 @@ export function RepositoryDialog({
   const selectedBranch = branches.find((branch) => branch.reference === shownReference);
 
   const working = operation.running !== null || previewingDeletion || checkingCheckout;
-  const dismissPopover = useCallback(() => {
-    onClose();
-  }, [onClose]);
-  useDismissOnOutsidePress(
-    compact && overlay === null && !working,
-    popover,
-    anchor ?? noAnchor,
-    dismissPopover,
-  );
+  useDismissOnOutsidePress(compact && overlay === null && !working, popover, anchor ?? noAnchor, onClose);
   useAnchoredOverlay(compact, popover, anchor ?? noAnchor, "start", 6);
   useEffect(() => {
     const refreshOnFocus = () => {
@@ -534,15 +529,17 @@ export function RepositoryDialog({
             !snapshot.branches.some(
               (branch) => branch.name.toLocaleLowerCase() === query.trim().toLocaleLowerCase(),
             ) && (
-              <Button
-                disabled={working}
-                onClick={() => {
-                  setNewBranch(query.trim());
-                  newBranchFrom(current.reference);
-                }}
-              >
-                Create branch “{query.trim()}” from {current.name}…
-              </Button>
+              <div className="repository-create-branch">
+                <Button
+                  disabled={working}
+                  onClick={() => {
+                    setNewBranch(query.trim());
+                    newBranchFrom(current.reference);
+                  }}
+                >
+                  Create branch “{query.trim()}” from {current.name}…
+                </Button>
+              </div>
             )}
           <div className="repository-actions">
             <Button

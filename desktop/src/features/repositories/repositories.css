@@ -76,8 +76,11 @@
 /* The row's trailing state ("Current", "In worktree"): never wraps or shrinks. */
 .repository-row-status {
   flex: 0 0 auto;
+  max-width: 45%;
+  overflow: hidden;
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -198,6 +201,7 @@
 
 .repository-new-branch-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
   padding-top: var(--space-2);
@@ -410,18 +414,17 @@
   background: var(--surface-selected);
   font-weight: var(--font-weight-semibold);
 }
-.repository-row-status {
-  max-width: 45%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .repository-new-branch {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
 }
-.repository-new-branch-row {
-  flex-wrap: wrap;
+.repository-create-branch > .ps-button {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: start;
 }
 .repository-blocked-files {
   max-height: 180px;

@@ -126,6 +126,7 @@ export async function run(app) {
 
   await checkSearch(window);
   await checkCheckoutSheet(window);
+  await checkBranchCreationLabel(window);
   await window.press("Escape");
   await window.waitUntil("closing the expanded Git browser returns focus to the footer", () =>
     window.evaluate(`document.querySelector(".repository-dialog") === null && document.activeElement?.classList.contains("sidebar-footer-button") === true`),
@@ -134,6 +135,22 @@ export async function run(app) {
 
 /** The visible rows of the dialog's list. */
 const listedRows = (window) => window.evaluate(`document.querySelectorAll('.repository-list [role="option"]').length`);
+
+/** Long names stay readable in the creation action without crossing the sheet. */
+async function checkBranchCreationLabel(window) {
+  await window.click(".repository-dialog .ps-search-input");
+  await retype(window, `feature/${"readable-name-".repeat(12)}`);
+  await window.waitForSelector(".repository-create-branch");
+  const room = await window.evaluate(`(() => {
+    const button = document.querySelector('.repository-create-branch > button');
+    const box = button.getBoundingClientRect();
+    const sheet = button.closest('dialog').getBoundingClientRect();
+    return box.left >= sheet.left && box.right <= sheet.right && button.scrollWidth <= button.clientWidth + 1;
+  })()`);
+  if (!room) throw new StepFailure("The long branch-creation label is clipped or overflows the Git dialog.");
+  await window.screenshot("08-long-branch-creation");
+  await retype(window, "");
+}
 
 /** Replaces the text of the focused field. */
 async function retype(window, text) {
