@@ -1,4 +1,5 @@
 import {
+  type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
@@ -30,6 +31,7 @@ interface ModalDialogProps {
 
 /** The `<dialog>` handlers that {@link useModalDialog} returns; spread them on the dialog. */
 export interface ModalDialogHandlers {
+  onKeyDown: (event: KeyboardEvent<HTMLDialogElement>) => void;
   onCancel: (event: SyntheticEvent<HTMLDialogElement>) => void;
   onClose: (event: SyntheticEvent<HTMLDialogElement>) => void;
   onPointerDown: (event: PointerEvent<HTMLDialogElement>) => void;
@@ -52,11 +54,12 @@ function outsideDialog(event: MouseEvent<HTMLDialogElement>): boolean {
  * Opens `dialogRef` as a modal on mount and closes it on unmount. The native `<dialog>` traps focus
  * and restores it on close. For dialogs whose layout does not fit {@link ModalDialog}.
  *
- * Returns the dialog's `onCancel` and `onClose` handlers, which turn Escape into a request:
- * `onCancel` is called for it unless `busy`, so work is not abandoned. Chromium closes a dialog on
- * a second Escape even though the first was cancelled; the sheet is then shown again, and the
- * close is a request like the first Escape. Our own close on unmount, or one that reopened, is
- * not a request.
+ * Escape is handled while bubbling from the dialog's own controls, including in WebKit hosts that
+ * do not dispatch native `cancel`. Handled keys, menus and nested dialogs keep their own Escape.
+ * The key's native default is prevented so a browser does not also send `cancel` for that press.
+ * `onCancel` is called unless `busy`, so work is not abandoned. Native `cancel` and `close` remain
+ * supported: a closed-but-mounted dialog is reopened until its owner handles the request.
+ * Closing on unmount does not request another cancellation.
  *
  * With `dismissOnOutsidePress` a press that starts and ends outside the dialog (on its backdrop) is
  * a request too, so text selected in the dialog and released outside does not dismiss it.
@@ -84,6 +87,17 @@ export function useModalDialog(
   }, [dialogRef]);
 
   return {
+    onKeyDown: (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+      const target = event.target;
+      const ownsEscape =
+        target instanceof Element &&
+        target.closest('dialog, [role="dialog"], [role="alertdialog"]') === event.currentTarget &&
+        target.closest('[role="menu"]') === null;
+      event.preventDefault();
+      event.stopPropagation();
+      if (ownsEscape && !busy) onCancel();
+    },
     onCancel: (event) => {
       event.preventDefault();
       if (!busy) onCancel();

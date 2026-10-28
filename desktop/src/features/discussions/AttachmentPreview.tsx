@@ -118,8 +118,11 @@ export function AttachmentPreview({
       className="attachment-preview"
       aria-label={`Preview of ${current.name}`}
       tabIndex={-1}
-      onKeyDown={onKeyDown}
       {...handlers}
+      onKeyDown={(event) => {
+        onKeyDown(event);
+        handlers.onKeyDown(event);
+      }}
     >
       <div className="attachment-preview-bar">
         <span className="attachment-preview-name" title={current.name}>
