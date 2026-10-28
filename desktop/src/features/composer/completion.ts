@@ -106,7 +106,7 @@ export function itemPresentation(item: CompletionItem): {
     case "command":
       return {
         name: item.name,
-        note: "",
+        note: item.command === "design" ? "Peer Spec" : "",
         description: item.description,
         title: item.description,
         unavailable: null,
@@ -200,15 +200,23 @@ export function addressingSource(
 /**
  * The `/` source: `/ask`, `/chat` and `/agent` with their descriptions, then `/compact` when
  * `compact` offers it (the message goes to your agent), greyed out with its `unavailable` reason.
+ * Specification chats also offer `/design`; a start composer hides the addressing commands.
  */
-export function commandSource(compact: { unavailable: string | null } | null): LocalCompletionSource {
+export function commandSource(
+  compact: { unavailable: string | null } | null,
+  options: { designs?: boolean; addressing?: boolean } = {},
+): LocalCompletionSource {
   return {
     trigger: "/",
     items: (query) => {
       const typed = query.toLocaleLowerCase();
       return [
         ...agentCommands
-          .filter((command) => command.name.slice(1).startsWith(typed))
+          .filter(
+            (command) =>
+              (command.command === "design" ? options.designs === true : options.addressing !== false) &&
+              command.name.slice(1).startsWith(typed),
+          )
           .map((command) => ({ kind: "command", ...command }) as const),
         ...(compact !== null && compactCommand.name.slice(1).startsWith(typed)
           ? [{ kind: "compact", unavailable: compact.unavailable } as const]

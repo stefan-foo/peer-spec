@@ -1,11 +1,5 @@
-// SPEC-024 T2.7 (REQ-187.1 to .3, D65, D67; SCN-484 with the rendered change card of T5.2, SCN-586 without the
-// empty-canvas part): Design a screen… is the last item of a specification's ⋯ menu in the navigator and
-// the only design control of a specification without designs (this one and a backend-only one show no
-// Designs group). It opens a composer for a new discussion ("Design a screen", "Describe the screen") that
-// sends to your agent; the turn carries the design guide and no design request; the scripted agent's new
-// `designs/settings.html` arrives as an added file of an ordinary proposal whose card renders it (only the
-// after side, at its declared 393 px width, REQ-186), and after Accept the Documents
-// pop-up lists it in a "Designs" group and it opens rendered. Needs the fake-codex binary.
+// The built-in /design chat command remains visible and delivers the design and canvas guide.
+// The generated screen is reviewed and accepted through the ordinary proposal flow.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 
 import { StepFailure } from "../window.mjs";
-import { sendMessage, waitForCards } from "./conversation-steps.mjs";
+import { sendMessage, startDiscussion, waitForCards } from "./conversation-steps.mjs";
 import { DESIGN_BAR, DESIGN_BUTTON, DESIGN_FRAME, chooseMenuEntry, inDesign } from "./design-steps.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import {
@@ -29,7 +23,7 @@ import {
 
 export const name = "design-create";
 export const description =
-  "Design a screen… in the specification menu starts a request to your agent with the design guide; the new design arrives as an added file, and after Accept the Documents pop-up lists it under Designs and it opens rendered; a backend-only specification shows only the menu item";
+  "/design in chat delivers the built-in guide, stays in the transcript and produces a reviewable screen; the specification menu has no redundant design action";
 
 const SETTINGS = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "design-create", "settings.html"), "utf8");
 const DESIGN = "designs/settings.html";
@@ -132,26 +126,23 @@ export async function run(app) {
   const none = await designControls(window);
   check(!none.button && !none.bar, `A specification without designs shows design controls: ${JSON.stringify(none)}.`);
 
-  // REQ-187.1: Design a screen… is the last item of the specification's ⋯ menu.
   const items = await openSpecificationMenu(window, "E2E-001");
-  check(items.at(-1) === "Design a screen…", `The specification menu reads ${JSON.stringify(items)}; expected Design a screen… last.`);
-  check(items.filter((label) => /design/i.test(label)).length === 1, `The specification menu holds more than one design item: ${JSON.stringify(items)}.`);
-  await shot(window, "01-menu");
-  await chooseMenuEntry(window, "Design a screen…");
-
-  // The composer of a new discussion that is a screen request, sending to your agent.
+  check(!items.includes("Design a screen…"), "The obsolete specification-menu entry is still present.");
+  await window.press("Escape");
+  await startDiscussion(window);
   const field = `${PANEL_THREAD} .composer textarea`;
-  await window.waitForSelector(field, { timeout: 20_000 });
-  await window.waitUntil("the composer to name the request", () =>
-    window.evaluate(`(() => {
-      const thread = document.querySelector(${JSON.stringify(PANEL_THREAD)});
-      return thread?.querySelector(".discussion-title")?.textContent === "Design a screen"
-        && document.querySelector(${JSON.stringify(field)})?.placeholder === "Describe the screen";
-    })()`),
-  );
+  await window.type("/des");
+  await window.waitUntil("the built-in design command", () =>
+    window.evaluate(`document.querySelector('.skill-popup-name')?.textContent === '/design'`));
+  await shot(window, "01-command");
+  await window.press("Enter");
+  await window.waitUntil("the selected command to stay in the field", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(field)})?.value === '/design '`));
   await window.waitUntil("the composer to send to your agent", async () => (await recipient(window, PANEL_THREAD)) === "own_agent");
   await shot(window, "02-composer");
   await sendMessage(window, "A settings screen with a profile form");
+  await window.waitUntil("the command in the transcript", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)})?.textContent.includes('/design A settings screen')`));
 
   // The turn carries the design guide for a new screen and no design request (REQ-187.2); the new file
   // arrives as an added file of an ordinary proposal (REQ-187.1, SCN-484).
@@ -161,7 +152,7 @@ export async function run(app) {
   }, { timeout: 60_000 });
   const guide = contexts[0].peerspec_design_guide;
   check(guide?.kind === "application", `The turn holds no design guide: ${JSON.stringify(Object.keys(contexts[0]))}.`);
-  check(guide.value.includes("does not exist yet") && guide.value.includes("new .html file"), "The guide does not describe a new screen.");
+  check(guide.value.includes("self-contained .html file") && guide.value.includes("JSON Canvas 1.0"), "The guide does not describe a new screen.");
   check(contexts[0].peerspec_design_request === undefined, "The turn holds a design request although it names no place.");
   const [card] = await waitForCards(window, 1, (cards) => cards[0].buttons.includes("Accept"), "the change card with Accept");
   const text = await window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .proposal-card`)}).innerText`);
@@ -209,7 +200,7 @@ export async function run(app) {
   check(!documents.includes("Designs"), `A backend-only specification lists a Designs group: ${JSON.stringify(documents)}.`);
   await window.press("Escape");
   const only = await openSpecificationMenu(window, "E2E-002");
-  check(only.at(-1) === "Design a screen…", `The backend-only menu reads ${JSON.stringify(only)}; expected Design a screen… last.`);
+  check(!only.includes("Design a screen…"), "The backend-only menu still has the obsolete design action.");
   await shot(window, "06-backend-only-menu");
   await window.press("Escape");
 

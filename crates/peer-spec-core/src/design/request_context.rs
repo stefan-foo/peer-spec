@@ -22,7 +22,7 @@ use super::source_map::SourceMap;
 use crate::WorkbenchError;
 use crate::anchors::StandIn;
 use crate::discussions::retained_source;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -162,9 +162,7 @@ impl DesignRequestContext {
             super::guide::design_guide(self.action)
         };
         match (&self.canvas, self.action) {
-            (Some(_), DesignAction::NewScreen) => {
-                super::guide::new_screen_on_canvas(super::guide::with_canvas_format(guide))
-            }
+            (Some(_), DesignAction::NewScreen) => super::guide::new_screen_on_canvas(guide),
             (Some(_), _) => super::guide::with_canvas_format(guide),
             (None, _) => guide,
         }
@@ -321,7 +319,7 @@ pub(crate) fn request_context(
             None => (message_id.to_owned(), false),
         };
     let Some(request) = stored_request(connection, &request_message)? else {
-        return Ok(None);
+        return command_context(connection, message_id);
     };
     let places = request
         .places
@@ -341,6 +339,45 @@ pub(crate) fn request_context(
         pictures,
         missing_pictures,
         look_again,
+    }))
+}
+
+/// Derives the placeless command context from the stored human message, including replies and
+/// delivered follow-ups. Keeping the command in the message makes it survive draft restoration,
+/// retries and restarts without another persisted mode or schema change.
+fn command_context(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<Option<DesignRequestContext>, WorkbenchError> {
+    let body: Option<String> = connection
+        .query_row(
+            "SELECT v.body FROM messages m
+             JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
+             JOIN conversations c ON c.id=m.conversation_id
+             WHERE m.id=?1 AND m.actor='local-human' AND c.specification_id IS NOT NULL",
+            [message_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if !body.as_deref().is_some_and(super::guide::is_design_command) {
+        return Ok(None);
+    }
+    Ok(Some(DesignRequestContext {
+        action: DesignAction::NewScreen,
+        component: None,
+        canvas: None,
+        beside: None,
+        canvas_map: None,
+        viewport: DesignViewport {
+            width: 0,
+            height: 0,
+            name: None,
+        },
+        places: Vec::new(),
+        blocked_requests: Vec::new(),
+        pictures: Vec::new(),
+        missing_pictures: Vec::new(),
+        look_again: false,
     }))
 }
 

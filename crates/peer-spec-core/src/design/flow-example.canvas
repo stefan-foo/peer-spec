@@ -1,0 +1,14 @@
+{
+  "nodes": [
+    {"id": "sign-in-flow", "type": "group", "label": "Sign in", "x": 0, "y": 0, "width": 1480, "height": 1020},
+    {"id": "sign-in", "type": "file", "file": "designs/sign-in.html", "x": 40, "y": 100, "width": 393, "height": 852},
+    {"id": "error", "type": "file", "file": "designs/sign-in.html", "subpath": "#error", "x": 520, "y": 100, "width": 393, "height": 852},
+    {"id": "home", "type": "file", "file": "designs/home.html", "x": 1000, "y": 100, "width": 393, "height": 852}
+  ],
+  "edges": [
+    {"id": "success", "fromNode": "sign-in", "toNode": "home", "fromSide": "bottom", "toSide": "bottom", "label": "Valid credentials", "peerspec": {"from": "#sign-in"}},
+    {"id": "failure", "fromNode": "sign-in", "toNode": "error", "fromSide": "right", "toSide": "left", "label": "Invalid credentials"},
+    {"id": "retry", "fromNode": "error", "toNode": "sign-in", "fromSide": "top", "toSide": "top", "label": "Try again", "peerspec": {"from": "#retry"}}
+  ],
+  "peerspec": {"version": 1, "start": "sign-in"}
+}
