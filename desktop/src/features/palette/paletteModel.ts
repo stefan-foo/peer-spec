@@ -66,6 +66,7 @@ export const paletteCommands: readonly AppCommand[] = [
   "toggle_sidebar",
   "add_project",
   "refresh_project",
+  "show_repositories",
   "rename_project",
   "close_project",
   "zoom_in",
