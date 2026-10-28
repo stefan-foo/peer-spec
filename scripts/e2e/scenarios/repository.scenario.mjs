@@ -68,8 +68,22 @@ export async function run(app) {
   const { window } = app;
   commitExtraSpecifications(app.projectDirectory);
   addLinkedWorktrees(app.projectDirectory);
+  const beforeBrowse = spawnSync("git", ["status", "--porcelain"], {cwd: app.projectDirectory, encoding: "utf8"});
+  if (beforeBrowse.status !== 0) throw new StepFailure("Could not inspect the fixture checkout.");
   await addFixtureProject(app);
   await window.clickByName(`Git branches and worktrees for ${FIXTURE_PROJECT_NAME}, main`, { role: "button" });
+  await window.waitForSelector(".repository-popover");
+  await window.waitUntil("the footer popover search to be focused", () =>
+    window.evaluate(`document.activeElement?.getAttribute("aria-label") === "Find branch"`),
+  );
+  const passive = spawnSync("git", ["status", "--porcelain"], {cwd: app.projectDirectory, encoding: "utf8"});
+  if (passive.status !== 0 || passive.stdout !== beforeBrowse.stdout) throw new StepFailure("Opening Git changed the fixture checkout.");
+  await window.screenshot("00-git-popover");
+  await window.press("Escape");
+  await window.waitUntil("Escape returns focus to the footer", () => window.evaluate(`document.activeElement?.classList.contains("sidebar-footer-button") ?? false`));
+  await window.clickByName(`Git branches and worktrees for ${FIXTURE_PROJECT_NAME}, main`, { role: "button" });
+  await window.waitForSelector(".repository-popover");
+  await window.clickByName("All branches and worktrees…", { role: "button" });
   await window.waitForSelector(".repository-dialog");
   // The dialog opens on its search field, so typing finds a branch or worktree at once.
   await window.waitUntil("the Git dialog's search field to be focused", () =>
