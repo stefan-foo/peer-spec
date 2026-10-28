@@ -120,6 +120,7 @@ fn run_probe(
         &fixture.repository(),
         Some(&fixture.workspace()),
         None,
+        None,
         &fixture.scratch(),
         configuration,
         &probe_policy,
@@ -446,7 +447,7 @@ fn list_models(transport: &mut Transport) -> Result<Vec<AgentModel>, WorkbenchEr
 }
 /// The `-c` overrides of a turn's provider process under `policy` (SPEC-016 DD-08): the
 /// `peer-ask` permission profile (reads, a `deny` entry per denied location, writes only to the
-/// context's `workspace`, a project discussion's `new_specification` folder (SPEC-026 D2) and the
+/// private `workspace`, the selected `project_directory`, historical `new_specification` and the
 /// run's scratch, and network for commands exactly when `network` is set: the provider's web
 /// setting), the reasoning effort and the integration switches of `configuration`. A process
 /// serves one turn, so a changed web setting applies from the next turn. A session without either folder (prompt refinement) writes only to scratch. The environment of agent commands is whatever Codex
@@ -457,6 +458,7 @@ pub(in crate::agent) fn run_overrides(
     repository: &Path,
     workspace: Option<&Path>,
     new_specification: Option<&Path>,
+    project_directory: Option<&Path>,
     scratch: &Path,
     configuration: &AgentConfiguration,
     policy: &ContainmentPolicy,
@@ -479,14 +481,20 @@ pub(in crate::agent) fn run_overrides(
     let mut entries = filesystem_entries(
         capture,
         repository,
-        workspace.into_iter().chain(new_specification),
+        workspace
+            .into_iter()
+            .chain(new_specification)
+            .chain(project_directory),
         scratch,
         global_skills_root.as_deref(),
     );
     if configuration.skills_enabled
         && let Some(root) = personal_agent_skills_root()?
     {
-        entries.push((root.to_string_lossy().into_owned(), "read"));
+        let path = root.to_string_lossy().into_owned();
+        if !entries.iter().any(|(existing, _)| existing == &path) {
+            entries.push((path, "read"));
+        }
     }
     for denied in &policy.denied_reads {
         let denied = denied.to_string_lossy().into_owned();
@@ -648,7 +656,7 @@ pub(in crate::agent) fn with_web_access(
 }
 
 /// The runtime workspace roots a thread advertises: the repository, the capture, the context's
-/// workspace (the private specification copy, SPEC-016) when the session has one, and the enabled
+/// writable directory (the private copy or selected project) when distinct, and the enabled
 /// skill roots. Membership never grants writes; the permission profile does ([`run_overrides`]).
 pub(in crate::agent) fn runtime_workspace_roots(
     repository: &Path,
@@ -657,7 +665,11 @@ pub(in crate::agent) fn runtime_workspace_roots(
     configuration: &AgentConfiguration,
 ) -> Result<Vec<PathBuf>, WorkbenchError> {
     let mut roots = vec![repository.to_owned(), capture.to_owned()];
-    roots.extend(workspace.map(Path::to_owned));
+    if let Some(workspace) = workspace
+        && !roots.iter().any(|root| root == workspace)
+    {
+        roots.push(workspace.to_owned());
+    }
     if configuration.skills_enabled
         && let Some(skills) = configured_global_skills_root()?
         && !roots.contains(&skills)
@@ -749,22 +761,27 @@ fn filesystem_entries<'a>(
     scratch: &Path,
     global_skills_root: Option<&Path>,
 ) -> Vec<(String, &'static str)> {
-    // The user authorizes account-wide reads. Only the context's workspace (the private
-    // specification copy, SPEC-016 REQ-105.2), a project discussion's new-specification folder
-    // (SPEC-026 D2) and managed scratch are writable, including temporary files: Transport points
+    // The writable folder is a private specification copy, the selected project, or a
+    // historical creation staging folder. Transport points
     // the temporary-folder variables at scratch instead of granting global-temp writes.
+    let writable: Vec<_> = writable.into_iter().collect();
     let mut entries = vec![
         (":root".to_owned(), "read"),
         (":minimal".into(), "read"),
         (capture.to_string_lossy().into_owned(), "read"),
-        (repository.to_string_lossy().into_owned(), "read"),
     ];
+    if !writable.contains(&repository) {
+        entries.push((repository.to_string_lossy().into_owned(), "read"));
+    }
     for folder in writable {
         entries.push((folder.to_string_lossy().into_owned(), "write"));
     }
     entries.push((scratch.to_string_lossy().into_owned(), "write"));
     if let Some(root) = global_skills_root {
-        entries.push((root.to_string_lossy().into_owned(), "read"));
+        let path = root.to_string_lossy().into_owned();
+        if !entries.iter().any(|(existing, _)| existing == &path) {
+            entries.push((path, "read"));
+        }
     }
     entries
 }
@@ -1010,6 +1027,7 @@ mod tests {
                 &base.join("repository"),
                 workspace,
                 None,
+                None,
                 &base.join("scratch"),
                 &configuration(Path::new("/fixture"), true),
                 &catalog(vec![base.join("denied")]),
@@ -1053,6 +1071,7 @@ mod tests {
                 &base.join("repository"),
                 Some(Path::new("/private/tmp/workspace")),
                 None,
+                None,
                 &base.join("scratch"),
                 &configuration(Path::new("/fixture"), true),
                 &catalog(Vec::new()),
@@ -1073,6 +1092,7 @@ mod tests {
                 &base.join("capture"),
                 &base.join("repository"),
                 Some(&base.join("workspace")),
+                None,
                 None,
                 &base.join("scratch"),
                 &configuration(Path::new("/fixture"), true),
@@ -1169,6 +1189,7 @@ mod tests {
             &base.join("repository"),
             Some(&base.join("workspace")),
             None,
+            None,
             &base.join("scratch"),
             &configuration(Path::new("/fixture"), true),
             &catalog(vec![denied.clone()]),
@@ -1200,6 +1221,7 @@ mod tests {
                 &base.join("capture"),
                 &base.join("repository"),
                 Some(&base.join("workspace")),
+                None,
                 None,
                 &base.join("scratch"),
                 &configuration(Path::new("/fixture"), true),
@@ -1619,6 +1641,7 @@ mod tests {
             &base.join("repository"),
             None,
             None,
+            None,
             &base.join("scratch"),
             &configuration,
             &catalog(Vec::new()),
@@ -1806,6 +1829,7 @@ mod tests {
             &repository,
             Some(&workspace),
             None,
+            None,
             &base.join("scratch"),
             &configuration,
             &policy,
@@ -1934,6 +1958,7 @@ mod tests {
             &base.join("repository"),
             Some(&base.join("workspace")),
             None,
+            None,
             &base.join("scratch"),
             &configuration(Path::new("/fixture/provider"), mcp_servers_enabled),
             &catalog(Vec::new()),
@@ -1957,6 +1982,7 @@ mod tests {
                 &base.join("capture"),
                 &base.join("repository"),
                 Some(&base.join("workspace")),
+                None,
                 None,
                 &base.join("scratch"),
                 &configuration(Path::new("/fixture/provider"), enabled),

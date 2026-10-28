@@ -42,7 +42,7 @@
 //!
 //! Steps: `{"respond": <result>}`, `{"error": <error>}`, `{"emit": <frame>}`, `{"sleep_ms": n}`,
 //! `{"wait_file": "<path>"}`, `{"touch": "<path>"}`, `{"write": {"path": ..., "contents": ...}}` (creating the file's folders),
-//! `{"delete": "<path>"}`, `{"rename": {"from": ..., "to": ...}}` (creating the target's folders),
+//! `{"delete": "<file or folder>"}`, `{"rename": {"from": ..., "to": ...}}` (creating the target's folders),
 //! `{"read": true}` (consume one line, recorded in `requests`; with `{"read": "frame"}` the line
 //! becomes the frame of the following steps), `{"exit": code}`,
 //! `{"hold_stdout": {"seconds": n, "pid_file": "<path>"}}` (start a descendant that inherits
@@ -322,7 +322,12 @@ impl Server {
             }
             "delete" => {
                 let path = text_of(&expand(argument, frame));
-                std::fs::remove_file(path).unwrap_or_else(|_| fail("cannot delete a file"));
+                if Path::new(&path).is_dir() {
+                    std::fs::remove_dir_all(path)
+                        .unwrap_or_else(|_| fail("cannot delete a folder"));
+                } else {
+                    std::fs::remove_file(path).unwrap_or_else(|_| fail("cannot delete a file"));
+                }
             }
             "rename" => {
                 let argument = expand(argument, frame);

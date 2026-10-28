@@ -65,7 +65,10 @@ pub(in crate::agent) fn turn(
     let reply = ask(state, run, stop, commands)?;
     let manifest: Value = serde_json::from_str(&capture.manifest)?;
     let request_edit = manifest["action"]["intent"] == "RequestEdit";
-    if let Some(folder) = capture.new_specification.as_deref()
+    if let Some(folder) = capture
+        .project_directory
+        .as_deref()
+        .or(capture.new_specification.as_deref())
         && request_edit
     {
         {
@@ -129,7 +132,12 @@ fn edit_folder(root: &std::path::Path, reply: &str, default: Value) -> Result<()
         std::fs::write(target, write["text"].as_str().unwrap_or_default())?;
     }
     for delete in script["delete"].as_array().into_iter().flatten() {
-        std::fs::remove_file(path(delete)?)?;
+        let target = path(delete)?;
+        if target.is_dir() {
+            std::fs::remove_dir_all(target)?;
+        } else {
+            std::fs::remove_file(target)?;
+        }
     }
     for rename in script["rename"].as_array().into_iter().flatten() {
         let target = path(&rename[1])?;

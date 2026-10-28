@@ -23,8 +23,7 @@ use crate::WorkbenchError;
 use crate::agent::policy::{ContainmentPolicy, IntegrationRecord, PropertyRecord};
 use crate::agent::{
     AgentConfiguration, AgentModel, InputSupport, ModelRef, choice, extensions::McpServer,
-    images_unreadable, probe,
-    stop::StopCheckpoint,
+    images_unreadable, probe, stop::StopCheckpoint,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -33,17 +32,19 @@ use std::path::Path;
 pub(in crate::agent) struct SessionTarget<'a> {
     pub configuration: &'a AgentConfiguration,
     /// The provider's working directory: the context's workspace when it has one, else the
-    /// specification folder inside its repository or a project's repository root.
+    /// specification folder inside its repository or the selected registered project.
     pub working_directory: &'a Path,
     pub repository_root: &'a Path,
     /// The run's application-owned capture directory, readable by the provider.
     pub capture: &'a Path,
-    /// The context's workspace (SPEC-016 DD-08), writable by the provider; `None` for a session
-    /// without one (a project discussion, prompt refinement).
+    /// The app-owned private specification copy, writable by the provider; absent for project
+    /// discussions, historical creation staging and prompt refinement.
     pub workspace: Option<&'a Path>,
     /// A project discussion's `new-specification` folder (SPEC-026 D2), writable by the
     /// provider; `None` otherwise.
     pub new_specification: Option<&'a Path>,
+    /// The selected user project, distinct from app-owned copies and permitted under temp.
+    pub project_directory: Option<&'a Path>,
     /// The run's scratch, the provider's other writable directory.
     pub scratch: &'a Path,
     /// What the session needs of the installed Codex. Its `images` are the person's own images,
@@ -139,6 +140,7 @@ pub(in crate::agent) fn open(
         target.repository_root,
         target.workspace,
         target.new_specification,
+        target.project_directory,
         target.scratch,
         configuration,
         target.policy,
