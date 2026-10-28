@@ -9,6 +9,7 @@ import {
   isViewerRequest,
   maxRequestsInFlight,
   readViewerRequest,
+  readViewerPointerMode,
   readViewerSelection,
   type ViewerDocument,
   type ViewerResponseMessage,
@@ -26,6 +27,8 @@ export interface PluginViewerFrameProps {
   document: ViewerDocument;
   /** Enables agent pointing only while the reader permits source actions. */
   pointerMode?: "own_agent" | null;
+  /** Handles mode shortcuts from the sandbox; the reader retains mode ownership. */
+  onPointerModeRequest?: ((mode: "own_agent" | null) => void) | undefined;
   /** Inserts a checked source passage into the open composer, when one is available. */
   onReference?: ((selection: DocumentSelection) => Promise<void>) | undefined;
   /** Opens an unsent agent draft anchored to a checked source passage. */
@@ -48,6 +51,7 @@ export function PluginViewerFrame({
   title,
   document,
   pointerMode = null,
+  onPointerModeRequest,
   onReference,
   onRefine,
 }: PluginViewerFrameProps): ReactElement {
@@ -56,10 +60,24 @@ export function PluginViewerFrame({
   // Counts the ready signals, so a frame that reloads is answered again.
   const [readySignals, setReadySignals] = useState(0);
   // What a request is about: the document shown when it arrives.
-  const requestTarget = useRef({ specificationId, viewer, document, onReference, onRefine });
+  const requestTarget = useRef({
+    specificationId,
+    viewer,
+    document,
+    onReference,
+    onRefine,
+    onPointerModeRequest,
+  });
   useEffect(() => {
-    requestTarget.current = { specificationId, viewer, document, onReference, onRefine };
-  }, [specificationId, viewer, document, onReference, onRefine]);
+    requestTarget.current = {
+      specificationId,
+      viewer,
+      document,
+      onReference,
+      onRefine,
+      onPointerModeRequest,
+    };
+  }, [specificationId, viewer, document, onReference, onRefine, onPointerModeRequest]);
 
   useEffect(() => {
     let inFlight = 0;
@@ -76,6 +94,13 @@ export function PluginViewerFrame({
         return;
       }
       const target = requestTarget.current;
+      const pointing = readViewerPointerMode(event.data, target.document);
+      if (pointing !== null) {
+        if (pointing.mode === null || target.onRefine !== undefined) {
+          target.onPointerModeRequest?.(pointing.mode);
+        }
+        return;
+      }
       const selection = readViewerSelection(event.data, target.document);
       if (selection !== null) {
         if ("type" in selection) {

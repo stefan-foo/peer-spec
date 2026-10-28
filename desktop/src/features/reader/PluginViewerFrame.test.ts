@@ -142,3 +142,47 @@ it("updates agent pointing without reloading the document and disables it when s
   );
   view.unmount();
 });
+
+it("routes current-frame pointer shortcuts to the reader and refuses entering when actions are unavailable", () => {
+  const changeMode = vi.fn();
+  const props = {
+    specificationId: "s1",
+    viewer,
+    title: "Order",
+    document,
+    onRefine: vi.fn(),
+    onPointerModeRequest: changeMode,
+  };
+  const view = mount(h(PluginViewerFrame, props));
+  const frame = query(view.container, "iframe") as HTMLIFrameElement;
+  const data = {
+    type: "peer-spec/pointer-mode",
+    path: document.path,
+    revision: document.revision,
+    mode: null,
+  };
+  act(() => {
+    window.dispatchEvent(new MessageEvent("message", { source: window, data }));
+    window.dispatchEvent(
+      new MessageEvent("message", { source: frame.contentWindow, data: { ...data, revision: "stale" } }),
+    );
+  });
+  expect(changeMode).not.toHaveBeenCalled();
+  act(() => {
+    window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data }));
+    window.dispatchEvent(
+      new MessageEvent("message", { source: frame.contentWindow, data: { ...data, mode: "own_agent" } }),
+    );
+  });
+  expect(changeMode.mock.calls).toEqual([[null], ["own_agent"]]);
+  view.rerender(h(PluginViewerFrame, { ...props, onRefine: undefined }));
+  changeMode.mockClear();
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", { source: frame.contentWindow, data: { ...data, mode: "own_agent" } }),
+    );
+    window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data }));
+  });
+  expect(changeMode.mock.calls).toEqual([[null]]);
+  view.unmount();
+});
