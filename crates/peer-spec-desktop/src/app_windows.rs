@@ -28,7 +28,7 @@
 
 use tauri::webview::NewWindowResponse;
 use tauri::{
-    App, AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, Url, WebviewUrl,
+    App, AppHandle, Manager, PhysicalPosition, Runtime, Url, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
@@ -77,8 +77,8 @@ pub(crate) fn create_main(app: &App) -> tauri::Result<()> {
         .state::<LaunchedWorkbench>()
         .opened_data_directory()
         .and_then(|directory| window_state::load(&directory));
-    let monitors: Vec<Area> = app
-        .available_monitors()?
+    let available_monitors = app.available_monitors()?;
+    let monitors: Vec<Area> = available_monitors
         .iter()
         .map(|monitor| {
             let work = monitor.work_area();
@@ -91,7 +91,9 @@ pub(crate) fn create_main(app: &App) -> tauri::Result<()> {
         })
         .collect();
     let restored = saved.and_then(|state| window_state::placement(state, &monitors));
-    app.manage(WindowStateTracker::starting_at(restored));
+    app.manage(WindowStateTracker::starting_at(
+        restored.map(|(area, _)| area),
+    ));
 
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Peer Spec")
@@ -104,11 +106,22 @@ pub(crate) fn create_main(app: &App) -> tauri::Result<()> {
         // the handler the content frame (crate::content) receives no script but its own.
         .disable_drag_drop_handler();
     let window = with_application_chrome(builder).build()?;
-    if let Some(area) = restored {
-        // Position first: moving onto a monitor with another scale factor rescales the window,
-        // so the saved physical size is applied once the window is on its monitor.
-        window.set_position(PhysicalPosition::new(area.x, area.y))?;
-        window.set_size(PhysicalSize::new(area.width, area.height))?;
+    if let Some((area, monitor_index)) = restored {
+        // Applying physical geometry during macOS startup can use a transient window scale.
+        // Use logical geometry derived from the destination screen instead.
+        #[cfg(target_os = "macos")]
+        {
+            let scale = available_monitors[monitor_index].scale_factor();
+            let ((x, y), (width, height)) = window_state::logical_geometry(area, scale);
+            window.set_position(tauri::LogicalPosition::new(x, y))?;
+            window.set_size(tauri::LogicalSize::new(width, height))?;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = monitor_index;
+            window.set_position(PhysicalPosition::new(area.x, area.y))?;
+            window.set_size(tauri::PhysicalSize::new(area.width, area.height))?;
+        }
     }
     if saved.is_some_and(|state| state.maximized) {
         window.maximize()?;
