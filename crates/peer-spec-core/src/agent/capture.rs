@@ -3358,7 +3358,10 @@ Later.
         freeze(
             &app.writer().unwrap(),
             &fixture.conversation_id,
-            1,
+            app.conversation_snapshot(&fixture.conversation_id)
+                .unwrap()
+                .conversation
+                .message_version,
             &configuration,
             None,
             (AgentActionIntent::RequestEdit, &selected.id),
@@ -3567,7 +3570,7 @@ Later.
             guide,
             crate::design::guide::design_guide(DesignAction::NewScreen)
         );
-        assert!(guide.contains("does not exist yet") && guide.contains("new .html file"));
+        assert!(guide.contains("screens and flows") && guide.contains("self-contained .html file"));
         assert!(matches!(
             untrusted_entry(&first.directory, "peerspec_design_request"),
             Ok(None)
@@ -3575,6 +3578,46 @@ Later.
         let held = first.delivered().unwrap().clone();
         assert!(held.design_request_digest.is_none() && held.design_guide_digest.is_some());
         let second = continued_turn(&fixture, &screen, Some(held), true);
+        assert!(
+            second
+                .additional_context(EditingMeans::ConfinedCommands, None)
+                .unwrap()
+                .get("peerspec_design_guide")
+                .is_none()
+        );
+    }
+
+    /// A command posted as an ordinary reply gets the built-in guide through normal capture,
+    /// with its visible source intact and no hidden draft mode or design request row.
+    #[test]
+    fn a_design_command_reply_receives_the_canvas_guide_and_keeps_its_text() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let draft = app
+            .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let body = "/design Show sign-in, failure and retry as one flow";
+        let draft = app.save_draft(&draft.id, draft.revision, "", body).unwrap();
+        app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let frozen = request_edit_input(&fixture, &app);
+        let first = continued_turn(&fixture, &frozen, None, true);
+        let context = first
+            .additional_context(EditingMeans::ConfinedCommands, None)
+            .unwrap();
+        let guide = context["peerspec_design_guide"]["value"].as_str().unwrap();
+        assert!(guide.contains("JSON Canvas 1.0") && guide.contains("For a flow"));
+        assert!(guide.contains("file paths are relative to the specification folder"));
+        assert!(context.get("peerspec_design_request").is_none());
+        assert_eq!(
+            app.latest_human_message(&fixture.conversation_id)
+                .unwrap()
+                .unwrap()
+                .body,
+            body
+        );
+        let held = first.delivered().unwrap().clone();
+        let second = continued_turn(&fixture, &frozen, Some(held), true);
         assert!(
             second
                 .additional_context(EditingMeans::ConfinedCommands, None)

@@ -207,7 +207,7 @@ export function SkillInput({
   // Where the suggestions are attached: the modal dialog around the input, if any, else the window.
   const [popupHost, setPopupHost] = useState<HTMLElement | null>(null);
   // Where the caret goes after the text was changed by something other than typing.
-  const pendingCaret = useRef<number | null>(null);
+  const pendingCaret = useRef<number | null>(focusRequest > 0 ? projection.text.length : null);
   const open = completion.token !== null;
 
   const follow = useCallback(

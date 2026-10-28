@@ -87,11 +87,13 @@ describe("SkillInput", () => {
     suggestedPrompt = "Yes, make this change",
     readOnly = false,
     disabled = false,
+    focusRequest = 0,
   }: {
     text?: string;
     suggestedPrompt?: string | null;
     readOnly?: boolean;
     disabled?: boolean;
+    focusRequest?: number;
   } = {}) {
     const session = offlineSession();
     session.setProjection({ text, mentions: [] });
@@ -107,7 +109,7 @@ describe("SkillInput", () => {
         placeholder: "Message your agent",
         suggestedPrompt,
         catalog: () => Promise.reject(new Error("no host in this test")),
-        focusRequest: 0,
+        focusRequest,
         onSend: send,
         onFailure: () => undefined,
       });
@@ -115,6 +117,15 @@ describe("SkillInput", () => {
     const view = mount(h(Input));
     return { view, session, send, field: queryOf(view.container, "textarea", HTMLTextAreaElement) };
   }
+
+  it("places typing after a prefilled design command when the composer first takes focus", () => {
+    const prefix = '/design Add a screen to the canvas "app.canvas". ';
+    const { view, field } = suggestedInput({ text: prefix, focusRequest: 1 });
+    expect(document.activeElement).toBe(field);
+    field.setRangeText("A confirmation screen");
+    expect(field.value).toBe(`${prefix}A confirmation screen`);
+    view.unmount();
+  });
 
   it("offers a reply as a placeholder and accepts it as an editable draft with Tab, without sending", () => {
     const { view, session, send, field } = suggestedInput();

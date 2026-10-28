@@ -112,6 +112,36 @@ describe("the / list (SCN-364)", () => {
     ).toEqual(["/ask", "/chat", "/agent"]);
   });
 
+  it("offers the built-in design command in specification chats, including the start composer", () => {
+    const item = commandSource(null, { designs: true }).items("des")[0];
+    expect(item).toMatchObject({ kind: "command", command: "design" });
+    if (item === undefined) throw new Error("Design command missing");
+    expect(itemPresentation(item).description).toBe("Design screens and flows on a canvas");
+    expect(commandSource(null).items("des")).toEqual([]);
+    expect(commandSource(null, { designs: true, addressing: false }).items("")).toEqual([item]);
+  });
+
+  it("keeps a typed or selected design command visible and addresses an editing request to your agent", () => {
+    const typed = type({ ...toChat(""), answerOnly: true }, "/design Show the checkout flow");
+    expect(typed).toEqual({
+      projection: plain("/design Show the checkout flow"),
+      to: ownAgent,
+      answerOnly: false,
+    });
+    expect(chooseCommand(toChat("/des"), "design", 0, 4)).toEqual({
+      projection: plain("/design "),
+      to: ownAgent,
+      answerOnly: false,
+    });
+    const prefix = type(type(toChat(""), "/desig"), "n");
+    expect(prefix).toEqual(toChat("/design"));
+    expect(type(prefix, "er")).toEqual(toChat("/designer"));
+    expect(type(prefix, " ").to).toEqual(ownAgent);
+    expect(type({ ...typed, to: chat }, " for review").to).toEqual(chat);
+    expect(type(toChat(""), "/designer leave this as text").to).toEqual(chat);
+    expect(addressEdit(toChat(""), plain("/design A screen"), false).to).toEqual(chat);
+  });
+
   it("sets To with /chat and /agent, and both leave the text", () => {
     const agent = type(toChat(""), "/agent tighten REQ-012");
     expect(agent).toEqual({ projection: plain("tighten REQ-012"), to: ownAgent, answerOnly: false });

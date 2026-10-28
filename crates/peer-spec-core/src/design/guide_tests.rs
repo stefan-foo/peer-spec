@@ -6,9 +6,7 @@ use super::*;
 #[test]
 fn the_canvas_format_follows_the_action_guide() {
     let guide = with_canvas_format(design_guide(DesignAction::Describe));
-    let (action, format) = guide
-        .split_once("\n\nThis request comes from a canvas")
-        .unwrap();
+    let (action, format) = guide.split_once("\n\nCanvas files use").unwrap();
     assert_eq!(action, design_guide(DesignAction::Describe));
     for expected in [
         "JSON Canvas 1.0",
@@ -36,5 +34,22 @@ fn the_variations_guide_names_the_markup_the_core_checks() {
         "each must stand on its own",
     ] {
         assert!(guide.contains(expected), "{expected}");
+    }
+}
+
+/// The command is a complete leading word, never an incidental mention or a path prefix.
+#[test]
+fn design_command_boundaries() {
+    for body in ["/design", "/design Checkout", " /design\nCheckout"] {
+        assert!(is_design_command(body), "{body}");
+    }
+    for body in [
+        "/designer Checkout",
+        "/design/app.canvas",
+        "Use /design",
+        "`/design`",
+        "",
+    ] {
+        assert!(!is_design_command(body), "{body}");
     }
 }

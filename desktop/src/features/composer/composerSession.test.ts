@@ -199,6 +199,20 @@ describe("Draft autosave", () => {
   });
 });
 
+describe("Design commands", () => {
+  it("prefills the canvas command and target as saved text, without a separate composer mode", async () => {
+    const host = fakeApi();
+    const session = await readySession(host);
+    session.setTo(chat);
+    session.requestScreen({ canvas_path: "flows/app.canvas", beside: "checkout" });
+    expect(session.getSnapshot().to).toEqual(ownAgent);
+    expect(session.getProjection().text).toBe(
+      '/design Add a screen to the canvas "flows/app.canvas" beside node "checkout". ',
+    );
+    expect(session.getSnapshot().answerOnly).toBe(false);
+  });
+});
+
 describe("Continue conversation", () => {
   it("captures the displayed discussion revision and the newest comment, and admits once", async () => {
     const host = fakeApi();
@@ -595,6 +609,30 @@ describe("the To chip", () => {
     expect(submitted.map((request) => request.to)).toEqual([ownAgent, ownAgent, chat]);
     // Chat runs no agent (REQ-128.2).
     expect(submitted[2]).toMatchObject({ choice: null, answer_only: false });
+  });
+
+  it("saves the canvas command as message text and uses its target only for the first send", async () => {
+    const { session, host, submitted } = await postingSession();
+    const savedBodies: string[] = [];
+    const save = host.api.saveDraft;
+    host.api.saveDraft = (id, revision, title, body) => {
+      savedBodies.push(body);
+      return save(id, revision, title, body);
+    };
+    const canvasSend = vi.fn((request: SubmitRequest) => host.api.submitAndAct(request));
+    host.api.submitDesignScreen = canvasSend;
+    const canvas = { canvas_path: "app.canvas", beside: "checkout" };
+    session.requestScreen(canvas);
+    await session.submit();
+    session.setProjection({ text: "/design Refine the confirmation screen", mentions: [] });
+    await session.submit();
+    expect(canvasSend).toHaveBeenCalledExactlyOnceWith(submitted[0], canvas);
+    expect(submitted).toHaveLength(2);
+    expect(savedBodies).toEqual([
+      '/design Add a screen to the canvas "app.canvas" beside node "checkout". ',
+      "/design Refine the confirmation screen",
+    ]);
+    expect(session.getSnapshot().failure).toBeNull();
   });
 
   it("sends a message under /ask as an Answer turn, once, and /ask leaves the text", async () => {

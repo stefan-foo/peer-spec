@@ -139,15 +139,15 @@ The panel's ⋯ menu holds **Clear history…**, which asks first and then remov
 
 Focused checks: `node scripts/e2e/run.mjs design-history`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::views own_changes local_history`; `npx vitest run src/features/design/versionHistoryModel.test.ts` from `desktop/`.
 
-## Design a screen
+## Design screens and flows from chat
 
-A specification with no design shows no design control. The one way in is **Design a screen…**, the last item of the specification's ⋯ menu in the navigator. It selects the specification and opens a new discussion in the Discussions panel, titled "Design a screen", whose field reads "Describe the screen". Send it to your agent like any request: the turn carries the built-in design guide (self-contained screens, colours and spacing as custom properties, states from the address's fragment, no API calls, the allowed hosts), and no design request, because nothing is selected yet.
+Type **`/design`** at the start of a specification chat message, or choose it from the **/** command list. For example: `/design Show the checkout flow, including payment failure and retry`. The command selects your agent with editing enabled and stays visible in the draft and posted message. It works in a new discussion, an existing discussion and the specification's start composer. Messages sent while an agent works use the normal follow-up or steering delivery. Project chats do not offer this command.
 
-The new `.html` arrives as an added file of an ordinary proposal in the discussion's change card, and you accept or reject it like any other change. After Accept it opens as a design. From then on the **Documents** pop-up lists the specification's designs in their own **Designs** group; a specification without designs has no such group.
+The turn receives Peer Spec's built-in design guide across providers: self-contained HTML screens, shared tokens, fragment-addressed states, fixture data, the sandbox's restrictions, and the canvas format with a complete example. For a flow, multiple screens or states, the guide asks the agent to create or update a `.canvas` board with actual HTML file nodes, labelled transitions, clickable elements and a start screen for Play. Canvas file paths are relative to the specification folder, even when the canvas itself is in a subfolder. A screen's error or empty state can appear beside its default state using the same HTML file and a different fragment.
 
-Before you accept, the change card shows the new design rendered (see [Rendered review of design changes](agent-and-proposals.md#rendered-review-of-design-changes-desktop)); a change to an existing design shows it before and after, side by side.
+The files arrive together as an ordinary proposal for review. Accept the change, then open its canvas from **Documents** to view the whole flow, select places across screens, arrange it or use **Play**. The agent is asked to link its canvas and screens in its reply. The specification menu no longer has a separate **Design a screen…** action or a special design discussion mode. A specification without designs still has no design-mode controls.
 
-Focused checks: `node scripts/e2e/run.mjs design-create design-review`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::requests agent::capture`.
+Focused checks: `./scripts/test-core.sh -p peer-spec-core --lib -- design:: agent::capture agent::steering`; from `desktop/`, `npm run typecheck` and `npx vitest run src/features/composer`; on Windows after rebuilding, `node scripts/e2e/run.mjs design-create canvas-add`.
 
 ## Canvases
 
@@ -183,7 +183,7 @@ Focused checks: after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e
 
 **Add** in the canvas bar holds:
 
-- **New screen…** opens a "Design a screen" discussion from the canvas, sent to your agent. Its turn names the canvas and the selected screen or section the new screen goes beside, and asks the agent to write the new `.html` and add its node to the canvas.
+- **New screen…** opens a normal discussion with `/design` and the canvas target prefilled, sent to your agent. Its turn names the canvas and the selected screen or section the new screen goes beside, and asks the agent to write the new `.html` and add its node to the canvas.
 - **Section** adds an empty section ("Section ‹n›") in free space, at the middle of the view when that is free, else right of everything.
 - **Existing HTML file…** lists the specification's designs not on the canvas yet and adds the chosen one as a screen next to the selected screen, inside the selected section, or in free space.
 
