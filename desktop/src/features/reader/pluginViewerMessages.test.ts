@@ -4,6 +4,7 @@ import {
   isViewerReady,
   isViewerRequest,
   readViewerRequest,
+  readViewerPointerMode,
   readViewerSelection,
   viewerErrorResponse,
   viewerLoadMessage,
@@ -129,4 +130,20 @@ describe("extension viewer messages", () => {
       error: { message: "No." },
     });
   });
+});
+
+it("accepts pointer changes only for the current document and supported modes", () => {
+  const document = { path: "model.demo.yaml", revision: "r1", source: "model" };
+  const request = { type: "peer-spec/pointer-mode", path: document.path, revision: "r1", mode: null };
+  expect(readViewerPointerMode(request, document)).toEqual({ mode: null });
+  expect(readViewerPointerMode({ ...request, mode: "own_agent" }, document)).toEqual({ mode: "own_agent" });
+  for (const invalid of [
+    null,
+    { ...request, path: "other.demo.yaml" },
+    { ...request, revision: "r0" },
+    { ...request, mode: "chat" },
+    { ...request, mode: undefined },
+  ]) {
+    expect(readViewerPointerMode(invalid, document)).toBeNull();
+  }
 });

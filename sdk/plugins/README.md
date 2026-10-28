@@ -142,6 +142,10 @@ The load callback also receives optional `pointerMode: "own_agent" | null`. When
 activating a diagram element should call `refine` with its source range. Normal selection should continue
 when it is null or absent. Mode changes arrive as loads without changing the source revision; preserve
 the diagram, zoom and reading position. Check `capabilities.refine` before enabling agent pointing.
+Use `PeerSpecViewer.setPointerMode("own_agent")` to request agent pointing or `setPointerMode(null)`
+to leave it. This sends `peer-spec/pointer-mode` with the displayed path and revision; the host accepts
+only its own frame and current document, and confirms the mode in a load. Older hosts ignore the request.
+Handle A and Escape after local dialogs and menus, and keep A available for typing in text fields.
 
 ```js
 // Offsets are JavaScript string indices in document.source; the end is exclusive.
