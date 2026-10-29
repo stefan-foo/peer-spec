@@ -761,7 +761,12 @@ export function Composer({
                     steer: steerShortcut,
                     lineBreak: lineBreakShortcut,
                   })}
-                  icon={<Icon name={snapshot.answerOnly ? "sendForAnswer" : "send"} size={12} />}
+                  icon={
+                    <Icon
+                      name={snapshot.answerOnly ? "sendForAnswer" : "send"}
+                      size={snapshot.answerOnly ? 14 : 12}
+                    />
+                  }
                   data-answer-only={snapshot.answerOnly ? "true" : undefined}
                   disabled={!advice.canSend}
                   onClick={send}

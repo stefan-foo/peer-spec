@@ -52,6 +52,12 @@ describe("composer approvals chip", () => {
     expect(chip.getAttribute("title")).toContain("Approvals: Ask");
     click(chip);
     expect(entries().map((entry) => entry.textContent)).toEqual(["Ask", "Auto review", "Full access"]);
+    const icons = entries().map((entry) => entry.querySelector(".ps-menu-icon"));
+    expect(icons.every((icon) => icon?.getAttribute("aria-hidden") === "true")).toBe(true);
+    // Each mode has its own icon; the selected menu entry matches the chip.
+    const glyphs = icons.map((icon) => icon?.querySelector("path")?.getAttribute("d"));
+    expect(new Set(glyphs).size).toBe(3);
+    expect(chip.querySelector("path")?.getAttribute("d")).toBe(glyphs[0]);
     const item = (label: string) => entries().find((entry) => entry.textContent === label);
     expect(item("Ask")?.getAttribute("aria-checked")).toBe("true");
     expect(
