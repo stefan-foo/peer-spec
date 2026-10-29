@@ -38,7 +38,7 @@ export interface QuestionSnapshot {
   saving: boolean;
   submitting: boolean;
   failure: string | null;
-  /** The form is shown only for a live request that was not answered yet (retained drafts stay stored). */
+  /** Unanswered live requests and retained asynchronous questions keep their form. */
   showsForm: boolean;
   /** Answers can be edited. */
   canEdit: boolean;
@@ -288,7 +288,7 @@ export class QuestionSession {
       saving: this.saving !== null,
       submitting: this.submitting,
       failure: this.failure,
-      showsForm: live && !saved.submitted,
+      showsForm: (live || isAsyncMessageRequest(saved.request)) && !saved.submitted,
       canEdit,
       postsWithoutAgent: isAsyncMessageRequest(saved.request) && !live,
       canSubmit: canEdit && saved.request.questions.every((question) => isAnswered(values[question.id])),
