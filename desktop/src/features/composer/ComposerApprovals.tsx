@@ -49,6 +49,7 @@ export function ComposerApprovals({ provider }: { provider: ProviderKind | null 
     return {
       id: `approvals:${choice}`,
       label: approvalModeLabels[choice],
+      icon: approvalIcons[choice],
       checked: mode === choice,
       disabled: approvals.busy || unavailable,
       title: unavailable && mode !== null ? approvalModeUnavailable(provider, choice) : undefined,
@@ -88,7 +89,7 @@ export function ComposerApprovals({ provider }: { provider: ProviderKind | null 
           }
         }}
       >
-        <Icon name={mode === null ? approvalIcons.full_access : approvalIcons[mode]} size={14} />
+        <Icon name={mode === null ? "warning" : approvalIcons[mode]} size={14} />
       </button>
       {open && (
         <MenuPopup

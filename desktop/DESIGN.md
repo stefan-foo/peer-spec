@@ -278,7 +278,7 @@ Forced colors mode (Windows high contrast) maps focus, selection and borders to 
   padding, a neutral hover fill, the check mark at the end in the accent, separators and
   right-aligned shortcuts. Entry kinds: a **header** (11.5 px, 600, tertiary; not focusable), an
   entry with a **second line** (`description`, its accessible description), a **destructive** entry
-  in red, a trailing glyph (a switch drawn as a span for on/off rows, with `menuitemcheckbox`
+  in red, an optional decorative leading icon (the approval menu repeats its closed lock, checked shield and open lock), a trailing glyph (a switch drawn as a span for on/off rows, with `menuitemcheckbox`
   semantics on its action), and an inline **control**
   (for example reasoning segments) that Up and Down reach as one stop while Left and Right stay
   inside it. A filter field can carry its own placeholder and the opening shortcut as a key cap. An entry with a
@@ -393,11 +393,12 @@ status). Phosphor is closer to SF Symbols:
 Lucide was better only for the ellipsis dots and the upright pin. Phosphor's npm package has had
 no release since 2025-05, so instead of a dependency the geometry of the 54 glyphs in use (Copy and ArrowSquareOut, for the attachment preview, in the regular weight only) is copied
 unmodified into `src/components/icons/phosphor.ts`, with the MIT licence beside it
-(`PHOSPHOR-LICENSE.txt`), and recorded in `supply-chain/approvals.toml`. Nothing is hand-drawn except
-the one glyph Phosphor's vendored set lacks: `attach`, the composer's paperclip (attachments), drawn as one
-stroked centre line on a 16-unit grid at the stroked Phosphor weight (1.5 px at 16 px; the path is the
-attachments mockup's, `design/attachments/attachments-proposal.html`) in `Icon.tsx`. To
-add a glyph, copy its `regular` and `fill` paths from the package's `dist/defs/<Name>.es.js`.
+(`PHOSPHOR-LICENSE.txt`), and recorded in `supply-chain/approvals.toml`. Small glyphs the vendored set lacks are drawn as stroked centre lines on a 16-unit grid at the
+stroked Phosphor weight (1.5 px at 16 px) in `Icon.tsx`: the paperclip, design controls, plain
+answer-only question mark, checked approval shield and open approval lock. Ask keeps the closed
+Phosphor lock. The answer-only question mark is 14 px inside Send; the ordinary arrow stays 12 px.
+To add another vendored glyph, copy its `regular` and `fill` paths from the package's
+`dist/defs/<Name>.es.js`.
 
 ## Improvements over the Swift app
 
