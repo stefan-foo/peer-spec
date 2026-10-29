@@ -35,7 +35,7 @@ export function AgentRunArea({
   const singleWorker = snapshot.state?.editing_action === "SubmitWork";
   const active = run !== null && isActiveStatus(run.status);
   const shown = run !== null && (!singleWorker || active || run.error !== null) ? run : null;
-  const { sessions: questions, failure: questionFailure } = useQuestionSessions(shown);
+  const { sessions: questions, failure: questionFailure } = useQuestionSessions(run);
   const { pendingAction: pending, stopFailure, runFailureActionFailure } = snapshot;
   const compacting = snapshot.compactionOperation !== null;
   // Only a turn in progress has a status line; an ended turn says nothing here ("Stopped", "Interrupted").
@@ -45,6 +45,8 @@ export function AgentRunArea({
   const nothing =
     !compacting &&
     shown === null &&
+    !questions.some((question) => question.getSnapshot().showsForm) &&
+    questionFailure === null &&
     readFailure === null &&
     pending === null &&
     stopFailure === null &&
@@ -86,24 +88,23 @@ export function AgentRunArea({
             !isProvisionalPlaceholder(shown.provisional_text) && (
               <ProvisionalText text={shown.provisional_text} />
             )}
-          {active && questionFailure !== null && (
-            <InlineNotice density="compact" title="Couldn’t read the questions">
-              {questionFailure}
-            </InlineNotice>
-          )}
-          {active &&
-            questions.map((question) => (
-              <QuestionForm
-                key={question.key}
-                session={question}
-                stopDisabled={snapshot.stopping}
-                onStop={() => {
-                  void session.stopRun();
-                }}
-              />
-            ))}
         </>
       )}
+      {questionFailure !== null && (
+        <InlineNotice density="compact" title="Couldn’t read the questions">
+          {questionFailure}
+        </InlineNotice>
+      )}
+      {questions.map((question) => (
+        <QuestionForm
+          key={question.key}
+          session={question}
+          stopDisabled={snapshot.stopping}
+          onStop={() => {
+            void session.stopRun();
+          }}
+        />
+      ))}
       {runFailureActionFailure !== null && (
         <InlineNotice density="compact">{runFailureActionFailure}</InlineNotice>
       )}

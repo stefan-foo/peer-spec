@@ -237,8 +237,10 @@ describe("QuestionSession saving and sending", () => {
     form.setAnswer("c", 0, "y");
 
     expect(form.getSnapshot().postsWithoutAgent).toBe(true);
+    expect(form.getSnapshot().showsForm).toBe(true);
     expect(form.getSnapshot().canSubmit).toBe(true);
     await form.submit();
     expect(host.calls.answer).toHaveLength(1);
+    expect(form.getSnapshot().showsForm).toBe(false);
   });
 });

@@ -36,7 +36,7 @@ export class QuestionRegistry {
 
   constructor(private readonly deps: QuestionDeps = hostDeps) {}
 
-  /** Applies the core's drafts of the active `run`: shows the sessions of its requests, creating those not seen yet. */
+  /** Applies the core's retained drafts of `run`, creating sessions for requests not seen yet. */
   sync(run: AgentRun, drafts: readonly AgentQuestionDraft[]): QuestionSession[] {
     const active = isActiveStatus(run.status);
     const known = new Set(drafts.map((draft) => questionKey(draft.run_id, draft.request.request_id)));
@@ -105,7 +105,7 @@ export function QuestionSessionsProvider({ children }: { children: ReactNode }) 
 }
 
 /**
- * The question sessions of the run `run` while its provider turn is in progress: its retained
+ * The question sessions of the run `run`, including after its provider turn ends: its retained
  * requests, read again when the run's state or its live request changes. Reading a retained
  * question never restarts its provider or submits what was typed.
  */
@@ -127,8 +127,7 @@ export function useQuestionSessions(run: AgentRun | null): {
   });
   const runId = run?.run_id ?? null;
   const active = run !== null && isActiveStatus(run.status);
-  const key =
-    run === null || !active ? null : `${run.run_id}/${run.status}/${run.question_request?.request_id ?? ""}`;
+  const key = run === null ? null : `${run.run_id}/${run.status}/${run.question_request?.request_id ?? ""}`;
 
   useEffect(() => {
     if (runId !== null && !active) registry.runEnded(runId);
