@@ -27,6 +27,8 @@ impl Fixture {
         let root = std::env::temp_dir().join(format!("peer-references-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("repo/specs/change/details")).unwrap();
         std::fs::create_dir_all(root.join("repo/src")).unwrap();
+        #[cfg(unix)]
+        let root = std::fs::canonicalize(root).unwrap();
         std::fs::create_dir(root.join("repo/.git")).unwrap();
         // A repository marker: an empty `.git` folder is none, and the search would go on to a
         // Git repository above the temporary folder (a user profile that is a Git root).
@@ -318,9 +320,73 @@ fn citations_reject_ambiguity_missing_lines_escapes_and_symlinks() {
     );
 }
 
+#[test]
+fn outside_citations_require_confirmation_and_keep_file_safety_checks() {
+    let f = Fixture::new();
+    let outside = f.root.join("outside.md");
+    std::fs::write(&outside, "First\nSecond\n").unwrap();
+    let check = |citation: &str| {
+        let ReferenceTarget::OutsideRepository {
+            path,
+            line: 2,
+            reveal_only: false,
+        } = f.resolve(citation).unwrap()
+        else {
+            panic!("expected outside confirmation")
+        };
+        assert_eq!(
+            Path::new(&path).canonicalize().unwrap(),
+            outside.canonicalize().unwrap()
+        );
+    };
+    check("../../../outside.md#L2");
+    // Absolute Windows paths are outside the existing citation grammar (drive ':' and '\\').
+    #[cfg(unix)]
+    check(&format!("{}:2", outside.display()));
+    std::fs::write(f.root.join("launch.COMMAND"), b"\0").unwrap();
+    assert!(matches!(
+        f.resolve("../../../launch.COMMAND:999").unwrap(),
+        ReferenceTarget::OutsideRepository {
+            reveal_only: true,
+            line: 999,
+            ..
+        }
+    ));
+    assert!(matches!(
+        f.resolve("../../../outside.md:999"),
+        Err(WorkbenchError::NotFound(_))
+    ));
+    std::fs::write(f.root.join("binary.md"), b"text\0binary").unwrap();
+    assert!(matches!(
+        f.resolve("../../../binary.md:1"),
+        Err(WorkbenchError::InvalidEncoding(_))
+    ));
+    symlink(&outside, f.root.join("linked.md"));
+    symlink(&f.root, f.root.join("linked-dir"));
+    std::fs::create_dir_all(f.root.join("node_modules")).unwrap();
+    std::fs::write(f.root.join("node_modules/hidden.md"), "hidden\n").unwrap();
+    std::fs::create_dir(f.root.join("folder.md")).unwrap();
+    for citation in [
+        "../../../linked.md:1",
+        "../../../linked-dir/outside.md:1",
+        "../../../node_modules/hidden.md:1",
+        "../../../folder.md:1",
+        "../../../missing.md:1",
+    ] {
+        assert!(f.resolve(citation).is_err(), "{citation}");
+    }
+    // Confirmation resolves again; a destination removed since the first click is unavailable.
+    std::fs::remove_file(outside).unwrap();
+    assert!(matches!(
+        f.resolve("../../../outside.md:2"),
+        Err(WorkbenchError::NotFound(_))
+    ));
+}
+
 /// SPEC-014 §4.6 (DD-17): in a project discussion a citation is repository-relative only; a file
 /// inside a registered specification of the project opens that specification; escapes, excluded
-/// directories, symlinks and bare specification filenames are refused.
+/// directories, symlinks and bare specification filenames are refused. Outside-repository files
+/// now require a separate confirmation rather than acquiring authority from another project.
 #[test]
 fn project_citations_resolve_against_the_repository_root() {
     struct ProjectFixture {
@@ -333,6 +399,8 @@ fn project_citations_resolve_against_the_repository_root() {
         std::env::temp_dir().join(format!("peer-project-references-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(root.join("repo/specs/change")).unwrap();
     std::fs::create_dir_all(root.join("repo/src")).unwrap();
+    #[cfg(unix)]
+    let root = std::fs::canonicalize(root).unwrap();
     std::fs::create_dir(root.join("repo/.git")).unwrap();
     std::fs::write(root.join("repo/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
     std::fs::write(root.join("repo/specs/change/README.md"), "# Change\n").unwrap();
@@ -384,13 +452,27 @@ fn project_citations_resolve_against_the_repository_root() {
         Err(WorkbenchError::NotFound(_))
     ));
     std::fs::write(f.root.join("outside.md"), "outside\n").unwrap();
-    for citation in ["../outside.md:1", "src/../../outside.md:1", ".git/config:1"] {
+    for citation in ["../outside.md:1", "src/../../outside.md:1"] {
         assert!(
-            matches!(resolve(citation), Err(WorkbenchError::InvalidInput(_))),
+            matches!(
+                resolve(citation),
+                Ok(ReferenceTarget::OutsideRepository {
+                    reveal_only: false,
+                    ..
+                })
+            ),
             "{citation}"
         );
     }
-    assert!(resolve(&format!("{}#L1", f.root.join("outside.md").display())).is_err());
+    assert!(matches!(
+        resolve(".git/config:1"),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    #[cfg(unix)]
+    assert!(matches!(
+        resolve(&format!("{}#L1", f.root.join("outside.md").display())),
+        Ok(ReferenceTarget::OutsideRepository { .. })
+    ));
     // A valid file in another registered project still has no authority in this owner.
     std::fs::create_dir_all(f.root.join("other-repo/.git")).unwrap();
     std::fs::write(f.root.join("other-repo/file.rs"), "fn other() {}\n").unwrap();
@@ -402,11 +484,8 @@ fn project_citations_resolve_against_the_repository_root() {
         )
         .unwrap();
     assert!(
-        resolve(&format!(
-            "{}#L1",
-            f.root.join("other-repo/file.rs").display()
-        ))
-        .is_err()
+        resolve("../other-repo/file.rs#L1")
+            .is_ok_and(|target| matches!(target, ReferenceTarget::OutsideRepository { .. }))
     );
     symlink(f.root.join("outside.md"), f.root.join("repo/src/linked.md"));
     assert!(resolve("src/linked.md:1").is_err());

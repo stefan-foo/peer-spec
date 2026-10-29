@@ -5,10 +5,19 @@ import { call } from "./host";
  * `open_reference`: resolves a clicked file citation (`path:line` or `path#Lline`) in the
  * discussion's owner. The host reveals a launcher in the file manager and opens a
  * repository text file with the saved macOS application or system association; a `Specification` target is returned
- * unopened, for the reader to show.
+ * unopened, for the reader to show. An `OutsideRepository` target stays unopened until the
+ * person confirms its path; the host resolves the citation again before acting on that path.
  */
-export function openReference(owner: DiscussionOwner, reference: string): Promise<ReferenceTarget> {
-  return call("open_reference", { owner, reference });
+export function openReference(
+  owner: DiscussionOwner,
+  reference: string,
+  confirmedOutsidePath?: string,
+): Promise<ReferenceTarget> {
+  return call("open_reference", {
+    owner,
+    reference,
+    ...(confirmedOutsidePath === undefined ? {} : { confirmed_outside_path: confirmedOutsidePath }),
+  });
 }
 
 /** Explicitly opens or reveals the shown inventory document through the core's T1.26 policy. */

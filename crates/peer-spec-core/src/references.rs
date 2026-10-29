@@ -1,4 +1,5 @@
-//! Message file citations are inert until clicked. Resolution stays inside the originating repository.
+//! Message file citations are inert until clicked. Destinations outside the originating repository
+//! require a separate confirmation before an interface may open or reveal them.
 use crate::{
     Cancellation, DocumentKind, Workbench, WorkbenchError, agent::repository::RepositoryContext,
     conversations::DiscussionOwner, files, renderer_protocol::MAXIMUM_REFERENCE_PATH_BYTES,
@@ -28,6 +29,13 @@ pub enum ReferenceTarget {
     OpenInEditor { path: String, line: u32 },
     /// An executable or launcher file; interfaces only reveal it, never open it.
     RevealOnly { path: String },
+    /// A checked file outside the originating repository. Return it unopened so the interface
+    /// can show the path and ask for confirmation; `reveal_only` retains the launcher policy.
+    OutsideRepository {
+        path: String,
+        line: u32,
+        reveal_only: bool,
+    },
 }
 
 /// Executable, script, installer and launcher types that are reveal-only on every OS, compared
@@ -241,9 +249,9 @@ impl Workbench {
     }
 
     /// Resolves a clicked reference against its discussion's owner and live repository.
-    /// Refuses ambiguous paths, escapes, symlinks, binary/oversize files and missing lines as
-    /// typed errors. Launcher types outside specification text resolve to `RevealOnly` without
-    /// reading their content.
+    /// Refuses ambiguous paths, symlinks, binary/oversize files and missing lines as typed errors.
+    /// Files outside the repository resolve to `OutsideRepository` and require confirmation.
+    /// Launcher types resolve without reading their content and may only be revealed.
     ///
     /// In a specification discussion a path is tried against the specification folder first, then
     /// the repository, and a bare filename may name a document of the specification. In a project
@@ -286,11 +294,9 @@ impl Workbench {
         let root = files::open_root(&context.root, None)?;
         let path = Path::new(cited_path);
         let absolute = normalize(&context.root.join(path))?;
-        let relative = absolute.strip_prefix(&context.root).map_err(|_| {
-            WorkbenchError::InvalidInput(
-                "The reference is outside the originating repository.".into(),
-            )
-        })?;
+        let Ok(relative) = absolute.strip_prefix(&context.root) else {
+            return outside_repository_reference(&absolute, line, cancellation);
+        };
         if relative
             .components()
             .any(|c| c.as_os_str().to_str().is_some_and(files::skipped))
@@ -362,11 +368,9 @@ impl Workbench {
         };
         for base in bases {
             let absolute = normalize(&base.join(path))?;
-            let relative = absolute.strip_prefix(&context.root).map_err(|_| {
-                WorkbenchError::InvalidInput(
-                    "The reference is outside the originating repository.".into(),
-                )
-            })?;
+            let Ok(relative) = absolute.strip_prefix(&context.root) else {
+                return outside_repository_reference(&absolute, line, cancellation);
+            };
             // Explicitly opened specifications retain their own inventory authority even when
             // an ancestor would be excluded from an ordinary repository scan (for example .build).
             let inventory_relative = absolute.strip_prefix(&origin.path).unwrap_or(relative);
@@ -488,6 +492,53 @@ impl Workbench {
             line,
         })
     }
+}
+
+/// Checks an explicitly cited destination from its filesystem root without following links or
+/// searching outside the repository. The result grants no launch authority; confirmation must
+/// resolve the original citation again before opening it.
+fn outside_repository_reference(
+    target: &Path,
+    line: u32,
+    cancellation: &Cancellation,
+) -> Result<ReferenceTarget, WorkbenchError> {
+    cancellation.check()?;
+    let filesystem_root = target
+        .ancestors()
+        .last()
+        .filter(|root| root.is_absolute())
+        .ok_or_else(|| {
+            WorkbenchError::InvalidInput("The reference needs an absolute destination.".into())
+        })?;
+    let relative = files::spec_path_below(filesystem_root, target)?;
+    if relative.names().any(files::skipped) {
+        return Err(WorkbenchError::InvalidInput(
+            "The reference is in an excluded directory.".into(),
+        ));
+    }
+    let root = files::open_root(filesystem_root, None)?;
+    let file = files::open_relative(&root, &relative, false)?;
+    if !file.metadata()?.is_file() {
+        return Err(WorkbenchError::InvalidInput(
+            "The reference is not a regular file.".into(),
+        ));
+    }
+    let reveal_only = is_reveal_only(target);
+    if !reveal_only {
+        let bytes = files::read_verified_with_cancellation(
+            &root,
+            &relative,
+            files::TEXT_LIMIT,
+            cancellation,
+        )?;
+        line_range(text_source(&bytes, "reference")?, line)?;
+    }
+    cancellation.check()?;
+    Ok(ReferenceTarget::OutsideRepository {
+        path: files::path_string(target)?,
+        line,
+        reveal_only,
+    })
 }
 
 /// Decodes verified bytes as UTF-8 text without NUL, the citation policy's text check. `subject`
