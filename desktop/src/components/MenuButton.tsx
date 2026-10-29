@@ -12,7 +12,7 @@ import {
 
 import { type OverlayAlign, useAnchoredOverlay, useDismissOnOutsidePress } from "./anchoredOverlay";
 import { type ButtonVariant, type ControlSize, IconButton } from "./Button";
-import { Icon } from "./icons/Icon";
+import { Icon, type IconName } from "./icons/Icon";
 
 import "./MenuButton.css";
 
@@ -30,6 +30,8 @@ const submenuHoverDelayMilliseconds = 250;
 interface MenuEntry {
   /** Sentence-case label; a trailing ellipsis when the action asks for more input. */
   label: string;
+  /** A decorative leading icon; the label remains the accessible name. */
+  icon?: IconName;
   /** Identifies the entry when another entry of the menu can share its label; defaults to the label. */
   id?: string;
   disabled?: boolean;
@@ -534,6 +536,11 @@ function MenuPanel({
             }
           }}
         >
+          {action.icon !== undefined && (
+            <span className="ps-menu-icon" aria-hidden="true">
+              <Icon name={action.icon} size={16} />
+            </span>
+          )}
           <span className="ps-menu-label">
             {action.label}
             {action.description !== undefined && (
