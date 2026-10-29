@@ -23,15 +23,21 @@ use crate::state::LaunchedWorkbench;
 ///
 /// On macOS the saved external application is used; IntelliJ receives the verified line and
 /// chooses an already-open containing project. Other platforms keep their system association.
+/// An outside-repository target is returned unopened unless `confirmed_outside_path` exactly
+/// matches its freshly resolved path, as shown in the interface's confirmation dialog.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn open_reference(
     launched: State<'_, LaunchedWorkbench>,
     owner: DiscussionOwner,
     reference: String,
+    confirmed_outside_path: Option<String>,
 ) -> Result<ReferenceTarget, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     let (target, application) = submit(Lane::Interactive, move |cancellation| {
-        let target = workbench.resolve_reference(&owner, &reference, &cancellation)?;
+        let target = confirmed_reference_target(
+            workbench.resolve_reference(&owner, &reference, &cancellation)?,
+            confirmed_outside_path.as_deref(),
+        )?;
         let application = if matches!(&target, ReferenceTarget::OpenInEditor { .. }) {
             editor_application(&workbench)?
         } else {
@@ -136,7 +142,9 @@ async fn perform_target(
     application: String,
 ) -> Result<ReferenceTarget, WorkbenchFailure> {
     let action = match &target {
-        ReferenceTarget::Specification { .. } => return Ok(target),
+        ReferenceTarget::Specification { .. } | ReferenceTarget::OutsideRepository { .. } => {
+            return Ok(target);
+        }
         ReferenceTarget::OpenInEditor { path, .. } if reveal => {
             ShellAction::Reveal(PathBuf::from(path))
         }
@@ -173,6 +181,77 @@ async fn perform_target(
     })?
     .map_err(failure)?;
     Ok(target)
+}
+
+/// A confirmation authorizes only the outside path the person saw, for this opening attempt.
+fn confirmed_reference_target(
+    target: ReferenceTarget,
+    confirmed_outside_path: Option<&str>,
+) -> Result<ReferenceTarget, WorkbenchError> {
+    let Some(confirmed_path) = confirmed_outside_path else {
+        return Ok(target);
+    };
+    match target {
+        ReferenceTarget::OutsideRepository {
+            path,
+            line,
+            reveal_only,
+        } if path == confirmed_path => {
+            if reveal_only {
+                Ok(ReferenceTarget::RevealOnly { path })
+            } else {
+                Ok(ReferenceTarget::OpenInEditor { path, line })
+            }
+        }
+        _ => Err(WorkbenchError::Conflict(
+            "The reference destination changed. Click the link again to confirm it.".into(),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outside_reference_requires_confirmation_of_the_same_path() {
+        let outside = |reveal_only| ReferenceTarget::OutsideRepository {
+            path: "/other/file.rs".into(),
+            line: 2,
+            reveal_only,
+        };
+        assert_eq!(
+            confirmed_reference_target(outside(false), None).unwrap(),
+            outside(false)
+        );
+        assert_eq!(
+            confirmed_reference_target(outside(false), Some("/other/file.rs")).unwrap(),
+            ReferenceTarget::OpenInEditor {
+                path: "/other/file.rs".into(),
+                line: 2
+            },
+        );
+        assert_eq!(
+            confirmed_reference_target(outside(true), Some("/other/file.rs")).unwrap(),
+            ReferenceTarget::RevealOnly {
+                path: "/other/file.rs".into()
+            },
+        );
+        assert!(matches!(
+            confirmed_reference_target(outside(false), Some("/other/changed.rs")),
+            Err(WorkbenchError::Conflict(_)),
+        ));
+        assert!(matches!(
+            confirmed_reference_target(
+                ReferenceTarget::OpenInEditor {
+                    path: "/repo/file.rs".into(),
+                    line: 2
+                },
+                Some("/other/file.rs"),
+            ),
+            Err(WorkbenchError::Conflict(_)),
+        ));
+    }
 }
 
 /// Reads only the platform's supported saved editor; Windows/Linux retain their shell association.

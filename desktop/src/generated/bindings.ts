@@ -5022,7 +5022,7 @@ export type ReferenceTarget =
 	revision: string,
 	start_utf8: number,
 	end_utf8: number,
-} }) & { OpenInEditor?: never; RevealOnly?: never } | 
+} }) & { OpenInEditor?: never; OutsideRepository?: never; RevealOnly?: never } | 
 /**
  *  A checked file safe to open externally: a repository citation with its verified line, or
  *  an inventory document (including images and empty files) with line 1 as its opening point.
@@ -5030,11 +5030,20 @@ export type ReferenceTarget =
 ({ OpenInEditor: {
 	path: string,
 	line: number,
-} }) & { RevealOnly?: never; Specification?: never } | 
+} }) & { OutsideRepository?: never; RevealOnly?: never; Specification?: never } | 
 /**  An executable or launcher file; interfaces only reveal it, never open it. */
 ({ RevealOnly: {
 	path: string,
-} }) & { OpenInEditor?: never; Specification?: never };
+} }) & { OpenInEditor?: never; OutsideRepository?: never; Specification?: never } | 
+/**
+ *  A checked file outside the originating repository. Return it unopened so the interface
+ *  can show the path and ask for confirmation; `reveal_only` retains the launcher policy.
+ */
+({ OutsideRepository: {
+	path: string,
+	line: number,
+	reveal_only: boolean,
+} }) & { OpenInEditor?: never; RevealOnly?: never; Specification?: never };
 
 /**  An agent edit the host refused, with the reason to show. */
 export type RefusedProposal = {

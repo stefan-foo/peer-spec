@@ -29,7 +29,7 @@ import {
 import { reattachDiscussion, resolveRenderedSelection } from "../../ipc/discussions";
 import { describeImage, listDocuments, readDocument } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
-import { openDocumentExternally, openExternalLink, openReference } from "../../ipc/references";
+import { openDocumentExternally, openExternalLink } from "../../ipc/references";
 import { isCollaborating } from "../collaboration/collaborationModel";
 import { useOwnKeyPin, useSavedDisplayName, useSharing } from "../collaboration/useSharing";
 import { useComposerRegistry } from "../composer/ComposerSessions";
@@ -64,6 +64,7 @@ import { useReaderControls } from "./ReaderControls";
 import { LazySourceView } from "./LazySourceView";
 import { PluginViewerFrame } from "./PluginViewerFrame";
 import { useDocumentDiscussions } from "./useDocumentDiscussions";
+import { useFileReference } from "./useFileReference";
 
 /** The window’s recorded readings as the content surface restores and updates them. */
 const persistedReading: ContentReading = {
@@ -107,6 +108,7 @@ export function DocumentReader({
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
   const path = document.relative_path;
+  const { openReference, confirmation: referenceConfirmation } = useFileReference();
   const composers = useComposerRegistry();
   const controls = useReaderControls();
   const {
@@ -270,7 +272,7 @@ export function DocumentReader({
         },
       );
     },
-    [specification.id, path, onOpenDocument],
+    [specification.id, path, onOpenDocument, openReference],
   );
   // A web or mail link opens in the system's default application; the core checks it again.
   const openExternal = useCallback((url: string) => {
@@ -307,7 +309,7 @@ export function DocumentReader({
         openExternal(link.url);
       }
     },
-    [specification.id, openExternal],
+    [specification.id, openExternal, openReference],
   );
   const revealed = useCallback((serial: number) => {
     setReveal((current) => (current?.serial === serial ? null : current));
@@ -1080,6 +1082,7 @@ export function DocumentReader({
           {linkFailure}
         </InlineNotice>
       )}
+      {referenceConfirmation}
       {showsSource && document.kind === "Canvas" && (
         <CanvasSourceNotice
           specificationId={specification.id}
