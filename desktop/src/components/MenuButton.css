@@ -63,9 +63,12 @@
 .ps-menu-item[data-destructive] {
   color: var(--color-destructive);
 }
+.ps-menu-icon,
 .ps-menu-check {
   display: inline-flex;
   flex: none;
+}
+.ps-menu-check {
   color: var(--accent);
 }
 /* Unchecked choices keep the room of the mark, so the menu is as wide whichever is checked. */
