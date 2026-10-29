@@ -7,7 +7,8 @@ Peer Spec is a desktop application for authoring and reviewing implementation sp
 - Implement only the increment the user authorizes. A task plan, design or proposed plan is not authorization to implement it, and a proposed dependency list is not authorization to install it. Ordinary requests (bug fixes, small features, UX fixes, refactors, simplifications) need no specification: implement them directly.
 - New external dependencies (Cargo, npm, vendored JS, tools) require user approval. Keep exact versions and record licenses when approved.
 - Stop and ask before changing anything ambiguous that affects contracts, persistence, security, provider behavior or scope. Proceed on minor ambiguity with the safest assumption and state it.
-- Never push. Commit only when appropriate or asked. Preserve other people's uncommitted work.
+- Commit only when appropriate or asked. Push only when the user explicitly requests it, including explicit invocation of the project [implement workflow](.agents/skills/implement/SKILL.md), which authorizes committing the task, merging to `main` and pushing it. Preserve other people's uncommitted work.
+- Agent-created commits, including merge commits, use the locally configured Git identity (do not override it). Do not add assistant, co-author or sign-off attribution; do not rewrite existing commits to change their identity.
 - Report validation honestly: what ran, what was skipped and why, and the exact command still to run.
 - Do not modify the parent workspace or sibling projects.
 
