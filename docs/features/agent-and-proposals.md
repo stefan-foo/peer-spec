@@ -341,7 +341,9 @@ The user input contains the rendered template and selected comment once. Require
 
 ## Agent questions
 
-Blocking and asynchronous agent questions appear as option dialogs with descriptions and optional free text. Multiple requests can remain visible; an asynchronous question does not pause the agent. RPC questions retain drafts after expiry. Question forms disappear after successful submission, provider resolution/timeout, or any terminal run state, including asynchronous questions. Retained answer drafts remain stored. Live async answers use confirmed turn steering. Compatible Codex updates are checked by protocol discovery and disposable permission tests, replacing the exact alpha-build hash gate.
+Blocking and asynchronous agent questions appear as option dialogs with descriptions and optional free text. Multiple requests can remain visible; an asynchronous question does not pause the agent. Unanswered asynchronous questions remain available after the run ends and when you reopen the discussion, with any answers you already typed. **Post answers** saves those answers as a comment without starting the agent; use **Ask agent** on the comment to continue. Submitted questions disappear. RPC question forms disappear after provider resolution/timeout or a terminal run state; their answer drafts remain stored. Live async answers use confirmed turn steering. Compatible Codex updates are checked by protocol discovery and disposable permission tests, replacing the exact alpha-build hash gate.
+
+Focused validation from `desktop/`: `npx vitest run src/features/agent/questionSession.test.ts src/features/agent/AgentRunArea.test.ts` and `npm run typecheck`.
 
 ## Question navigation
 
