@@ -20,10 +20,10 @@ import {
 } from "../../ipc/discussions";
 import { listDocuments } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
-import { openReference } from "../../ipc/references";
 
 import { RunInput } from "../agent/RunInput";
 import { ContentSurface } from "../reader/ContentSurface";
+import { useFileReference } from "../reader/useFileReference";
 import { FindBar, type FindTarget } from "../reader/FindBar";
 import { copyFrameText } from "../reader/frameCopy";
 import { type ReaderControls, useReaderControls } from "../reader/ReaderControls";
@@ -390,6 +390,7 @@ export function DiscussionThread({
     },
     [specificationId, onOpenDocument, revealHeading],
   );
+  const { openReference, confirmation: referenceConfirmation } = useFileReference();
   // File authority belongs to the discussion owner, including project discussions.
   const openCitation = useCallback(
     (path: string, line: number) => {
@@ -421,7 +422,7 @@ export function DiscussionThread({
         },
       );
     },
-    [discussions.owner, onOpenDocument, revealCitedLine],
+    [discussions.owner, onOpenDocument, revealCitedLine, openReference],
   );
   const noReveal = useCallback(() => undefined, []);
   // Sending a message brings the transcript to its end, wherever the reader had scrolled to.
@@ -835,6 +836,7 @@ export function DiscussionThread({
           onEndInView={setEndVisible}
         />
       </div>
+      {referenceConfirmation}
       {preview !== null && (
         <AttachmentPreview
           images={preview.images}

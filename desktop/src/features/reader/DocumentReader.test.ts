@@ -290,14 +290,17 @@ describe("reader file citations", () => {
     });
     expect(onOpenDocument).toHaveBeenLastCalledWith("s1", "design.md");
     onOpenDocument.mockClear();
-    mocks.openReference.mockRejectedValueOnce(new Error("The citation is outside this repository."));
+    mocks.openReference.mockResolvedValueOnce({
+      OutsideRepository: { path: "/other/private.rs", line: 1, reveal_only: false },
+    });
     await act(async () => {
       citation()("/other/private.rs", 1);
       await Promise.resolve();
     });
-    expect(view.container.textContent).toContain("The citation is outside this repository.");
+    expect(view.container.textContent).toContain("File outside this repository");
+    expect(view.container.textContent).toContain("Open in native app");
     expect(onOpenDocument).not.toHaveBeenCalled();
-    // The reader forwards an inert locator; it never invents a host path or opens a refused target.
+    // The first click forwards only the locator; the dialog holds the separately checked path.
     expect(mocks.openReference).toHaveBeenLastCalledWith(
       { Specification: { specification_id: "s1" } },
       "/other/private.rs#L1",
