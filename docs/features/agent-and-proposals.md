@@ -16,6 +16,18 @@ Provider model discovery begins at app startup, while agent turns still require 
 
 In the desktop app (SPEC-014 D12) the app starts one model discovery when it opens (and after Retry or Start fresh), in the background; quitting cancels it. Every window uses that result: a composer opened while it runs shows "Loading models…" and then the models, without a Choose model step and without starting Codex a second time, and a window opened later has them at once. The host schedules the discovery when it opens the data folder (`Workbench::schedule_launch_discovery`), so a window that asks before it starts waits for it as for a running one: Settings > Providers shows "Checking providers…", never "The providers have not been checked yet" with Check providers, which only appears when no discovery ran or the launch produced no setup. When Codex cannot start, the composer shows the reason as before. **Refresh models** stays manual, and its result is what later windows show. Opening a view never starts a discovery. Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core launch_discovery` (Windows), and from `desktop/` `npx vitest run src/features/composer`.
 
+## Model capacity and retry
+
+When Codex reports that the selected model is at capacity, the discussion shows its error message
+and a visible **Retrying in 10s** countdown. Peer Spec makes one retry when the countdown ends.
+**Retry now** is available during the countdown and uses that same retry immediately. Stop cancels
+the pending retry. If the retry fails, the failure stays visible and further attempts require the
+existing manual **Retry** action. Changing discussions does not restart the countdown.
+
+Focused core validation: `./scripts/test-core.sh -p peer-spec-core capacity_` (macOS) or
+`pwsh scripts/test-core.ps1 -p peer-spec-core capacity_` (Windows). From `desktop/`, run
+`npx vitest run src/features/agent/CapacityRetryNotice.test.ts src/features/agent/AgentRunArea.test.ts`.
+
 ## Codex executable discovery
 
 Codex executable discovery runs without a shell, in a fixed order: the saved path, `$CODEX_INSTALL_DIR/codex`, the official installer locations, the app process’s `PATH`, package-manager locations, then the npm package layout.

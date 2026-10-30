@@ -88,6 +88,26 @@ body {
   background: color-mix(in srgb, LinkText 14%, Canvas);
 }
 .discussion-message.is-agent .discussion-bubble { padding: 2px 0; }
+.discussion-message.is-own.is-question-answers { max-width: 100%; align-self: stretch; }
+.discussion-message.is-own.is-question-answers:not(.is-agent) > .discussion-bubble { padding: 0; background: none; border-radius: 0; }
+.discussion-question-answers { min-width: 0; }
+.discussion-transcript .question-answers-title { margin: 3px 0 4px; color: color-mix(in srgb, CanvasText 65%, Canvas); font-size: 12px; font-weight: 600; }
+.discussion-question-answer { margin-top: 3px; border: 1px solid color-mix(in srgb, CanvasText 18%, Canvas); border-radius: 6px; background: transparent; overflow: hidden; }
+.discussion-question-answer > summary { display: grid; grid-template-columns: minmax(0, 1fr) 12px; gap: 2px 8px; padding: 6px 8px; cursor: pointer; list-style: none; }
+.discussion-question-answer > summary::-webkit-details-marker { display: none; }
+.discussion-question-answer > summary::after { content: "›"; grid-column: 2; grid-row: 1; align-self: center; justify-self: center; color: color-mix(in srgb, CanvasText 65%, Canvas); }
+.discussion-question-answer[open] > summary::after { transform: rotate(90deg); }
+.discussion-question-answer > summary:hover { background: transparent; }
+.discussion-question-answer > summary:focus-visible { outline: 2px solid LinkText; outline-offset: -3px; border-radius: 8px; }
+.question-answer-heading { grid-column: 1; font-size: 12px; font-weight: 600; color: color-mix(in srgb, CanvasText 65%, Canvas); overflow-wrap: anywhere; }
+.question-answer-preview { grid-column: 1 / -1; display: grid; gap: 2px; min-width: 0; font-size: 13px; line-height: 1.4; }
+.question-preview, .answer-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; overflow-wrap: anywhere; }
+.question-preview { font-weight: 500; }
+.answer-preview { color: color-mix(in srgb, CanvasText 65%, Canvas); }
+.discussion-question-answer[open] .question-answer-preview { display: none; }
+.question-answer-detail { padding: 0 8px 8px; overflow-wrap: anywhere; }
+.discussion-transcript .question-answer-detail .question-answer-label { margin: 10px 0 3px; font-size: 12px; color: color-mix(in srgb, CanvasText 65%, Canvas); }
+.question-answer-text { white-space: pre-wrap; }
 /* The name line: 11.5 px in a bubble; an agent's 13 px. Its texts share a baseline; the model
    (11 px metadata) and the label of a message to an agent sit at its right end. */
 .discussion-message header { display: flex; gap: 6px; align-items: baseline; margin-bottom: 1px; font-size: 11.5px; line-height: 1.4; }
