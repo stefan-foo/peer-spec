@@ -57,7 +57,7 @@ describe("answers", () => {
     expect(deliveryLabel(null)).toBeNull();
     expect(deliveryLabel("Queued")).toBeNull();
     expect(deliveryLabel("Delivered")).toBeNull();
-    expect(deliveryLabel("Posted")).toContain("Answers posted");
+    expect(deliveryLabel("Posted")).toBe("Answers sent");
     expect(deliveryLabel("Uncertain")).toContain("answers retained");
   });
 

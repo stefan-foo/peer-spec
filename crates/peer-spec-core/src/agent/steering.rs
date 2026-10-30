@@ -517,6 +517,16 @@ impl Pull {
     }
 }
 
+/// Posted messages whose delivery to this run was confirmed; unconfirmed requests stay out.
+pub(super) fn delivered_messages(
+    db: &Connection,
+    run_id: &str,
+) -> Result<Vec<String>, WorkbenchError> {
+    Ok(db.prepare("SELECT message_id FROM agent_steering WHERE run_id=?1 AND status='Delivered' ORDER BY ordinal")?
+        .query_map([run_id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
 /// Records a `Sending` request's outcome in one transaction, with what it means for its message:
 /// `Delivered` posts the follow-up row with its id, removes the row and adds the message to the
 /// context's sent messages; `Rejected` makes a follow-up row
@@ -755,6 +765,11 @@ mod tests {
         let unsent = app.steer_text(&run.run_id, &queued, "Second").unwrap();
         run.status = AgentRunStatus::Interrupted;
         persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+        assert!(
+            app.conversation_work_steps(&run.conversation_id).unwrap()[0]
+                .steered_messages
+                .is_empty()
+        );
         let retired = app.agent_steering(&sending).unwrap().unwrap();
         assert_eq!(retired.status, AgentSteeringStatus::Uncertain);
         assert_eq!(retired.detail.as_deref(), Some(ENDED_UNCONFIRMED));

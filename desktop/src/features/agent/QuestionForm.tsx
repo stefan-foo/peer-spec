@@ -19,8 +19,7 @@ import { allowsOtherAnswer, questionTitle } from "./runPresentation";
  * The agent's question form (`agent.md` §5, `conversations-review.md` §8): one question at a time
  * with its position, the provider's options as numbered rows (choosing one marks it; Next
  * advances), "Something else…" and a free-text answer where the question allows one, Previous and
- * Next, then the explicit Send answers (or Post
- * answers, when the turn that asked has ended and the answers become a comment). Editing saves
+ * Next, then the explicit Send answers, including when the turn that asked has ended. Editing saves
  * the answers after a pause and never delivers them; the delivery caption and a failed save's
  * Retry save say where the answers stand. The form is the same session in every presentation.
  */
@@ -211,7 +210,7 @@ export function QuestionForm({
         {state.deliveryLabel !== null && (
           <span className="agent-question-delivery">{state.deliveryLabel}</span>
         )}
-        {state.failure !== null && (
+        {state.failure !== null && state.canEdit && (
           <IconButton
             size="small"
             label="Retry save"
@@ -241,22 +240,18 @@ export function QuestionForm({
             Next
           </Button>
         )}
-        {state.canEdit && questionIndex + 1 >= questions.length && (
+        {((state.canEdit && questionIndex + 1 >= questions.length) || state.saved.continuation_pending) && (
           <Button
             size="small"
             variant="prominent"
             disabled={!state.canSubmit}
-            title={
-              state.postsWithoutAgent
-                ? "Post these answers as a comment. This does not start the agent."
-                : "Send these saved answers to the current question"
-            }
+            title="Send these answers and continue with your agent"
             onClick={() => {
               void session.submit();
             }}
           >
             <Icon name="send" size={12} />
-            {state.postsWithoutAgent ? "Post answers" : "Send answers"}
+            {state.saved.continuation_pending ? "Retry continuation" : "Send answers"}
           </Button>
         )}
       </div>

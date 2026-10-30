@@ -260,8 +260,17 @@ export type AgentQuestion = {
 	is_other?: boolean,
 };
 
+/**  One immutable question and the person's submitted answers, ordered as the provider asked. */
+export type AgentQuestionAnswer = {
+	header: string,
+	question: string,
+	answers: string[],
+};
+
 /**  Versioned local input for one immutable question request; submission is a separate operation. */
 export type AgentQuestionDraft = {
+	/**  Submitted answers were definitely not delivered and still need continuation admission. */
+	continuation_pending?: boolean,
 	run_id: string,
 	request: AgentQuestionRequest,
 	revision: number,
@@ -1660,6 +1669,13 @@ export type ConversationRunWorkSteps = {
 	 *  before the provider reported it (REQ-113.3, "Opus 5.5 · High").
 	 */
 	reasoning_effort: string,
+	/**
+	 *  Submitted question forms with their posted message identities, including older runs.
+	 *  Local evidence only; shared messages without this device's receipts keep their text.
+	 */
+	question_answers?: PostedQuestionAnswers[],
+	/**  Local message identities with confirmed steering delivery to this run. */
+	steered_messages?: string[],
 };
 
 /**  One conversation with the derived state its interface needs, read in one consistent snapshot. */
@@ -4231,6 +4247,15 @@ export type PluginViewer = {
 	entry: string,
 	/**  Whether the viewer may ask its program ([`Workbench::plugin_request`]). */
 	requests: boolean,
+};
+
+/**
+ *  The structured question answers behind one posted human message. Derived from the retained
+ *  request and submission receipt; the message's original text remains the agent's input.
+ */
+export type PostedQuestionAnswers = {
+	message_id: string,
+	questions: AgentQuestionAnswer[],
 };
 
 /**  One present person. */

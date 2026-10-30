@@ -203,6 +203,261 @@ fn streamed_answer_case(stop: bool) {
 }
 
 #[test]
+fn async_answers_admitted_after_terminal_continue_once_without_steering() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let mut run = app.agent_run(&fixture.run_id).unwrap();
+    let original_model = run.requested_model.clone();
+    let original_effort = run.requested_reasoning_effort.clone();
+    let configuration = AgentConfiguration {
+        executable_path: crate::test_support::absolute("/missing/peer-question-continuation"),
+        model: original_model.clone(),
+        reasoning_effort: original_effort.clone(),
+        mcp_servers_enabled: true,
+        plugins_enabled: true,
+        skills_enabled: true,
+        debug_diagnostics: false,
+    };
+    std::fs::write(
+        fixture.root.join("state/settings.toml"),
+        format!(
+            r#"[provider]
+model_provider = "codex"
+model = "different-default"
+reasoning_effort = "low"
+[provider.codex]
+enabled = true
+executable_path = {:?}
+"#,
+            configuration.executable_path
+        ),
+    )
+    .unwrap();
+    let capture = {
+        let guard = app.writer().unwrap();
+        capture::prepare(
+            &guard,
+            &run.conversation_id,
+            run.captured_message_version,
+            &run.run_id,
+            &configuration,
+        )
+        .unwrap()
+    };
+    run.capture = AgentCaptureState::Ready {
+        digest: capture.digest.clone(),
+    };
+    capture
+        .write_turn_context(
+            &continuity::Continuation::new_context(),
+            false,
+            true,
+            &[],
+            InputSupport::Supported,
+        )
+        .unwrap();
+    let events_sent = fixture.root.join("async-terminal-events-sent");
+    let release_ack = fixture.root.join("async-terminal-release-ack");
+    let requests = fixture.root.join("async-terminal-requests");
+    let (thread, turn) = ("fixture-thread", "fixture-turn");
+    let event = |method: &str, mut params: Value| {
+        params["threadId"] = json!(thread);
+        json!({"emit": {"method": method, "params": params}})
+    };
+    let question = |id: &str, title: &str| {
+        event(
+            "item/completed",
+            json!({"turnId": turn, "item": {"id": id, "type": "agentMessage",
+                "delivery": "async", "text": "Answer when ready",
+                "questions": [{"title": title, "options": ["Brief", "Detailed"]}]}}),
+        )
+    };
+    let executable = crate::test_support::fake_provider::install(
+        &fixture.root,
+        "async-terminal-provider",
+        &json!({"requests": requests, "default": [], "rules": [
+            {"method": "initialize", "steps": [{"respond": {}}]},
+            {"method": "turn/start", "steps": [
+                event("turn/started", json!({"turn": {"id": turn}})),
+                question("scope-choice", "Scope"),
+                question("format-choice", "Format"),
+                event("item/completed", json!({"turnId": turn, "item": {"id": "final",
+                    "type": "agentMessage", "phase": "final_answer", "text": "Finished before answers"}})),
+                event("turn/completed", json!({"turn": {"id": turn, "status": "completed"}})),
+                {"emit": {"id": 991, "method": "fixture/terminalBarrier",
+                    "params": {"threadId": thread, "turnId": turn}}},
+                {"read": true},
+                {"touch": events_sent},
+                {"wait_file": release_ack},
+                {"respond": {"turn": {"id": turn}}}
+            ]}
+        ]}),
+    );
+    let cancellation = Cancellation::new();
+    let mut transport = Transport::spawn(
+        &executable,
+        &fixture.root,
+        &capture.scratch,
+        &[],
+        &(&cancellation).into(),
+        false,
+    )
+    .unwrap();
+    {
+        let guard = app.writer().unwrap();
+        continuity::pending(&guard.store.connection, &run).unwrap();
+    }
+    let rpc = transport
+        .begin_request("turn/start", json!({"input": []}))
+        .unwrap();
+    let initial_messages = app.list_messages(&run.conversation_id, 0).unwrap().len();
+    let (sender, receiver) = mpsc::sync_channel(4);
+    let state = app.core.clone();
+    let cancel = cancellation.clone();
+    let worker_run = run.clone();
+    let worker = std::thread::spawn(move || {
+        let mut run = worker_run;
+        drive_turn(
+            &state,
+            &mut run,
+            &capture,
+            &StopCheckpoint::from(&cancel),
+            &receiver,
+            transport,
+            "fixture-thread".into(),
+            rpc,
+        )
+        .and_then(|completed| finish(&state, &run, &completed))
+    });
+    let phase = Arc::new(WorkerPhase::default());
+    app.agents.active.lock().unwrap().insert(
+        run.run_id.clone(),
+        ActiveRun {
+            side_ask: false,
+            answer: true,
+            editing_worker: false,
+            phase: phase.clone(),
+            conversation_id: run.conversation_id.clone(),
+            specification_id: run.specification_id.clone(),
+            cancellation,
+            commands: sender,
+            worker,
+        },
+    );
+    wait_for(|| events_sent.exists());
+    let mut submitted = Vec::new();
+    for request_id in ["async:scope-choice", "async:format-choice"] {
+        let saved = app
+            .save_agent_question_draft(
+                &run.run_id,
+                request_id,
+                0,
+                vec![AgentAnswer {
+                    question_id: "0".into(),
+                    answers: vec!["Brief".into()],
+                }],
+            )
+            .unwrap();
+        app.answer_agent_questions(&run.run_id, request_id, saved.revision)
+            .unwrap();
+        wait_for(|| {
+            app.read_agent_question_draft(&run.run_id, request_id)
+                .unwrap()
+                .delivery
+                == Some(AgentAnswerDelivery::Posted)
+        });
+        submitted.push((request_id, saved.revision));
+    }
+    let answer_messages: Vec<String> = app
+        .list_agent_question_drafts(&run.run_id)
+        .unwrap()
+        .into_iter()
+        .map(|draft| draft.answer_message_id.unwrap())
+        .collect();
+    let continuation_id: String = app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .query_row(
+            "SELECT admission_id FROM agent_answers WHERE run_id=?1 AND request_id='async:format-choice'",
+            [&run.run_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    std::fs::write(&release_ack, []).unwrap();
+    wait_for(|| {
+        app.agents.active.lock().unwrap()[&run.run_id]
+            .worker
+            .is_finished()
+    });
+    let worker = app
+        .agents
+        .active
+        .lock()
+        .unwrap()
+        .remove(&run.run_id)
+        .unwrap();
+    worker.worker.join().unwrap().unwrap();
+    assert_eq!(
+        app.agent_run(&run.run_id).unwrap().status,
+        AgentRunStatus::Completed
+    );
+    phase.settling();
+    app.resume_posted_question_answers(&run.run_id, true)
+        .unwrap();
+    let continuation = app.agent_run(&continuation_id).unwrap();
+    assert_eq!(continuation.requested_model, original_model);
+    assert_eq!(continuation.requested_reasoning_effort, original_effort);
+    let action = app.agent_action(&continuation_id).unwrap();
+    assert_eq!(action.intent, AgentActionIntent::Answer);
+    assert_eq!(action.trigger_message_id, answer_messages[1]);
+    let input: String = app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .query_row(
+            "SELECT input FROM agent_admissions WHERE run_id=?1",
+            [&continuation_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let input: Value = serde_json::from_str(&input).unwrap();
+    for message_id in &answer_messages {
+        assert!(
+            input["manifest"]["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|message| { message["id"].as_str() == Some(message_id.as_str()) })
+        );
+    }
+    app.resume_posted_question_answers(&run.run_id, true)
+        .unwrap();
+    for (request_id, revision) in submitted {
+        app.answer_agent_questions(&run.run_id, request_id, revision)
+            .unwrap();
+    }
+    assert_eq!(app.list_agent_runs(&run.conversation_id).unwrap().len(), 2);
+    assert_eq!(
+        app.list_messages(&run.conversation_id, 0).unwrap().len(),
+        initial_messages + 3
+    );
+    let frames: Vec<Value> = std::fs::read_to_string(&requests)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(
+        frames
+            .iter()
+            .any(|frame| frame["id"] == 991 && frame["error"]["code"] == -32601)
+    );
+    assert!(!frames.iter().any(|frame| frame["method"] == "turn/steer"));
+}
+
+#[test]
 fn steering_and_overlapping_async_dialogs_survive_terminal_before_ack() {
     steering_terminal_case(true, false);
     steering_terminal_case(false, false);
@@ -410,6 +665,14 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
     assert_eq!(
         app.read_conversation(&run.conversation_id).unwrap().title,
         "Provider thread title"
+    );
+    let receipt = app.agent_steering(&request).unwrap().unwrap();
+    let evidence = app.conversation_work_steps(&run.conversation_id).unwrap();
+    assert_eq!(
+        evidence
+            .iter()
+            .any(|run| run.steered_messages.contains(&receipt.message_id)),
+        acknowledge || async_terminal,
     );
     assert_eq!(
         app.agent_steering(&request).unwrap().unwrap().status,
