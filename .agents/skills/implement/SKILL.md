@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Implement an explicitly requested Peer Spec change, validate it, commit with the local Git identity, merge to main and push. Run only when the user explicitly invokes implement; larger changes also run the project simplify and code-review -fix workflows.
+description: Implement an explicitly requested Peer Spec change, validate it, commit with the local Git identity, merge to main, push and remove the task-owned implementation worktree. Run only when the user explicitly invokes implement; larger changes also run the project simplify and code-review -fix workflows.
 ---
 
 # Implement
@@ -96,5 +96,11 @@ Do not rewrite pre-existing history or other people's commits to change their id
 - Push only `main` to its configured remote, with a normal fast-forward push. Never force-push,
   bypass protections or publish unrelated branches. On a concurrent remote update, fetch,
   integrate and verify the changed scope; stop if access or unresolved decisions block progress.
-- Verify that remote `main` names the intended commit, report the commit IDs and validation,
-  and clean up only task-owned temporary worktrees that are no longer needed. Preserve caches.
+- Verify that remote `main` names the intended commit before removing any task worktree.
+- Remove the task-owned implementation worktree and any task-owned temporary worker worktrees
+  after successful publication. Run cleanup from a retained checkout, using `git worktree remove`
+  without force. Verify that each worktree has no uncommitted or untracked work and preserve
+  build caches before removal. Never remove the primary checkout or unrelated worktrees. If
+  safe removal is blocked, retain the worktree and report its path and the blocker.
+- Confirm the removed worktrees are absent from `git worktree list`. Report the commit IDs,
+  validation and worktree cleanup outcome.
