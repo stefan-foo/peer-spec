@@ -43,19 +43,104 @@ pub(in crate::agent) fn drive_turn(
     transport: Transport,
     thread_id: String,
     start_id: u64,
+    mut start_params: Value,
 ) -> Result<output::FinalOutput, WorkbenchError> {
+    let may_retry = capacity_retry_available(state, run)?;
     run.status = AgentRunStatus::Running;
     let work_steps = crate::agent::work_steps::begin(state, &run.run_id)?;
     persist(state, run)?;
     let mut session = TurnSession::new(transport, thread_id, start_id, work_steps);
     session.reconciliation_output = capture.is_reconciliation()?;
-    let result = session.drive(state, run, capture, stop, commands);
+    let mut result = session.drive(state, run, capture, stop, commands);
+    if result.is_err() && may_retry && session.capacity_confirmed {
+        if let Some(message) = session.capacity_message.clone() {
+            session.decode_preview(run);
+            session.work_steps.flush(state, &run.run_id)?;
+            session.context_usage.flush(state, &run.run_id)?;
+            let retry = wait_for_capacity_retry(state, run, stop, message);
+            run.capacity_retry = None;
+            retry?;
+            stop.check_now()?;
+            persist(state, run)?;
+            // The previous provider turn is confirmed terminal. A new session owns the new
+            // turn identity; old notifications cannot become output of this attempt.
+            let work_steps = crate::agent::work_steps::begin(state, &run.run_id)?;
+            {
+                let guard = state.writer()?;
+                continuity::pending(&guard.store.connection, run)?;
+            }
+            start_params["clientUserMessageId"] = json!(uuid::Uuid::new_v4().to_string());
+            let start_id = session
+                .transport
+                .begin_request("turn/start", start_params)?;
+            session = TurnSession::new(session.transport, session.thread_id, start_id, work_steps);
+            session.reconciliation_output = capture.is_reconciliation()?;
+            result = session.drive(state, run, capture, stop, commands);
+        }
+    }
     if result.is_err() {
         session.decode_preview(run);
     }
     session.work_steps.flush(state, &run.run_id)?;
     session.context_usage.flush(state, &run.run_id)?;
     result
+}
+
+/// One automatic allowance belongs to the original action, including later manual admissions.
+fn capacity_retry_available(state: &CoreState, run: &AgentRun) -> Result<bool, WorkbenchError> {
+    Ok(!state.reads()?.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_runs r JOIN agent_admissions a ON a.run_id=r.id JOIN agent_admissions current ON current.run_id=?2 WHERE r.conversation_id=?1 AND json_extract(r.snapshot,'$.capacity_retry_used')=1 AND json_extract(a.input,'$.manifest.action.trigger_message_id')=json_extract(current.input,'$.manifest.action.trigger_message_id') AND json_extract(a.input,'$.manifest.action.intent')=json_extract(current.input,'$.manifest.action.intent'))",
+        rusqlite::params![run.conversation_id, run.run_id], |row| row.get::<_, bool>(0),
+    )?)
+}
+
+/// The owned worker keeps its reservation and observes cancellation throughout the wait.
+/// The durable request flag makes Retry now work from another window/workbench too.
+fn wait_for_capacity_retry(
+    state: &Arc<CoreState>,
+    run: &mut AgentRun,
+    stop: &StopCheckpoint,
+    message: String,
+) -> Result<(), WorkbenchError> {
+    {
+        let guard = state.writer()?;
+        let transaction = guard.store.connection.unchecked_transaction()?;
+        steering::finish(&transaction, &run.run_id)?;
+        questions::finish(&transaction, &run.run_id)?;
+        run.question_request = None;
+        run.status = AgentRunStatus::Running;
+        transaction.execute(
+            "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.capacity_retry_used',json('true'),'$.capacity_retry_requested',json('false')) WHERE id=?1", [&run.run_id],
+        )?;
+        transaction.commit()?;
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        stop.check()?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let seconds = remaining
+            .as_secs()
+            .saturating_add(u64::from(remaining.subsec_nanos() != 0)) as u32;
+        if run
+            .capacity_retry
+            .as_ref()
+            .map(|retry| retry.remaining_seconds)
+            != Some(seconds)
+        {
+            run.capacity_retry = Some(CapacityRetry {
+                message: message.clone(),
+                remaining_seconds: seconds,
+            });
+            persist(state, run)?;
+        }
+        let requested = state.reads()?.query_row(
+            "SELECT COALESCE(json_extract(snapshot,'$.capacity_retry_requested'),0) FROM agent_runs WHERE id=?1", [&run.run_id], |row| row.get::<_, bool>(0),
+        )?;
+        if requested || remaining.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(100)));
+    }
 }
 
 /// The outcome of taking one provider frame.
@@ -122,6 +207,9 @@ struct TurnSession {
     completed_async_items: HashSet<String>,
     pending_async_answers: HashMap<u64, (String, Instant)>,
     terminal_received: bool,
+    capacity_message: Option<String>,
+    capacity_confirmed: bool,
+    capacity_terminal_deadline: Option<Instant>,
     output: OutputStream,
     work_steps: crate::agent::work_steps::TurnWorkSteps,
     /// The turn's latest context usage report (SPEC-012 D5), persisted like the work steps.
@@ -190,6 +278,9 @@ impl TurnSession {
             completed_async_items: HashSet::new(),
             pending_async_answers: HashMap::new(),
             terminal_received: false,
+            capacity_message: None,
+            capacity_confirmed: false,
+            capacity_terminal_deadline: None,
             output: OutputStream::default(),
             work_steps,
             context_usage: crate::agent::usage::TurnContextUsage::new(),
@@ -517,6 +608,16 @@ impl TurnSession {
         state: &Arc<CoreState>,
         run: &AgentRun,
     ) -> Result<(), WorkbenchError> {
+        if self
+            .capacity_terminal_deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            return Err(unavailable(
+                self.capacity_message
+                    .as_deref()
+                    .unwrap_or("Codex model is at capacity."),
+            ));
+        }
         if self.start_timed_out() {
             return Err(unavailable(
                 "Codex did not acknowledge turn/start within 30 seconds. Delivery remains uncertain; no retry was sent.",
@@ -598,6 +699,10 @@ impl TurnSession {
             || !self.pending_async_answers.is_empty()
         {
             return Ok(None);
+        }
+        if let Some(message) = &self.capacity_message {
+            self.capacity_confirmed = true;
+            return Err(unavailable(message));
         }
         self.decode_preview(run);
         self.work_steps.flush(state, &run.run_id)?;
@@ -691,6 +796,9 @@ impl TurnSession {
         state: &Arc<CoreState>,
         run: &mut AgentRun,
     ) -> Result<output::FinalOutput, WorkbenchError> {
+        if let Some(message) = &self.capacity_message {
+            return Err(unavailable(message));
+        }
         // A confirmed answer remains valid if only a later steering receipt was lost.
         self.decode_preview(run);
         self.work_steps.flush(state, &run.run_id)?;
@@ -768,6 +876,13 @@ impl TurnSession {
         if let Some(error) = &frame.error {
             let guard = state.writer()?;
             continuity::clear_pending(&guard.store.connection, run)?;
+            if let Some(message) = transport::capacity_message(error)
+                .or_else(|| transport::capacity_message(&error["data"]))
+            {
+                self.capacity_message = Some(message.clone());
+                self.capacity_confirmed = true;
+                return Err(unavailable(&message));
+            }
             return Err(transport::rpc_rejection("turn/start", error));
         }
         let response = frame
@@ -1097,6 +1212,15 @@ impl TurnSession {
                 let status = params["turn"]["status"]
                     .as_str()
                     .ok_or_else(|| unavailable("Provider terminal status is missing."))?;
+                if status == "failed" {
+                    self.capacity_message = transport::capacity_message(&params["turn"]["error"])
+                        .or_else(|| self.capacity_message.take());
+                    if self.capacity_message.is_some() {
+                        self.terminal_received = true;
+                        self.capacity_terminal_deadline = None;
+                        return Ok(());
+                    }
+                }
                 if status != "completed" {
                     return Err(unavailable(&format!(
                         "Codex turn ended with status {status}. {} Retained output is provisional.",
@@ -1108,6 +1232,12 @@ impl TurnSession {
                 self.terminal_received = true;
             }
             "error" if params["willRetry"] != true => {
+                if let Some(message) = transport::capacity_message(&params["error"]) {
+                    self.capacity_message = Some(message);
+                    self.capacity_terminal_deadline =
+                        Some(Instant::now() + Duration::from_secs(30));
+                    return Ok(());
+                }
                 return Err(unavailable(&format!(
                     "Codex reported a turn error. {} Retained output is provisional.",
                     transport::turn_failure_guidance(&params["error"])
@@ -1246,6 +1376,60 @@ fn async_question_request(item: &Value) -> Result<AgentQuestionRequest, Workbenc
 mod tests {
     use super::*;
     use crate::review::test_support::ProposalFixture;
+
+    #[test]
+    fn capacity_retry_budget_follows_manual_admissions_of_the_same_action() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let original = app.agent_run(&fixture.run_id).unwrap();
+        let admission = |run: &AgentRun, message: &str, intent: &str| {
+            let input =
+                json!({"manifest":{"action":{"trigger_message_id":message,"intent":intent}}})
+                    .to_string();
+            let guard = app.writer().unwrap();
+            guard
+                .store
+                .connection
+                .execute(
+                    "INSERT OR REPLACE INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
+                    rusqlite::params![run.run_id, input, crate::files::digest(input.as_bytes())],
+                )
+                .unwrap();
+        };
+        admission(&original, "first-message", "RequestEdit");
+        assert!(capacity_retry_available(&app.core, &original).unwrap());
+        app.writer().unwrap().store.connection.execute("UPDATE agent_runs SET snapshot=json_set(snapshot,'$.capacity_retry_used',json('true')) WHERE id=?1",[&original.run_id]).unwrap();
+        let mut manual = original.clone();
+        manual.run_id = uuid::Uuid::new_v4().to_string();
+        app.writer()
+            .unwrap()
+            .store
+            .connection
+            .execute(
+                "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+                rusqlite::params![
+                    manual.run_id,
+                    manual.conversation_id,
+                    serde_json::to_string(&manual).unwrap()
+                ],
+            )
+            .unwrap();
+        admission(&manual, "first-message", "RequestEdit");
+        assert!(
+            !capacity_retry_available(&app.core, &manual).unwrap(),
+            "manual retries must not rearm the countdown"
+        );
+        admission(&manual, "next-message", "RequestEdit");
+        assert!(
+            capacity_retry_available(&app.core, &manual).unwrap(),
+            "a new message has its own allowance"
+        );
+        admission(&manual, "first-message", "Answer");
+        assert!(
+            capacity_retry_available(&app.core, &manual).unwrap(),
+            "a different action has its own allowance"
+        );
+    }
 
     #[test]
     fn codex_error_guidance_is_safe_and_only_terminal_events_fail_the_owned_turn() {

@@ -4,6 +4,7 @@ import { Button, Icon, InlineNotice } from "../../components";
 import type { AgentRun } from "../../generated/bindings";
 import type { ComposerSession, ComposerSnapshot } from "../composer/composerSession";
 import { QuestionForm } from "./QuestionForm";
+import { CapacityRetryNotice } from "./CapacityRetryNotice";
 import { useQuestionSessions } from "./QuestionSessions";
 import { isActiveStatus, isProvisionalPlaceholder, statusLabel } from "./runPresentation";
 
@@ -67,6 +68,9 @@ export function AgentRunArea({
             Compacting…
           </span>
         </div>
+      )}
+      {shown?.capacity_retry != null && (
+        <CapacityRetryNotice key={shown.run_id} runId={shown.run_id} retry={shown.capacity_retry} />
       )}
       {showRunLine && (
         <div className="agent-run-line" data-active>

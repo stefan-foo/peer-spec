@@ -709,6 +709,9 @@ pub struct AgentRun {
     #[serde(default)]
     pub provisional_html: Option<String>,
     pub error: Option<String>,
+    /// A confirmed Codex capacity refusal waiting for its one automatic retry.
+    #[serde(default)]
+    pub capacity_retry: Option<CapacityRetry>,
     pub question_request: Option<AgentQuestionRequest>,
     pub capture: AgentCaptureState,
     /// Workspace files the turn's derived proposal left out, with the reason (SPEC-016
@@ -738,6 +741,15 @@ pub struct AgentRun {
     /// snapshots written before automatic fixes.
     #[serde(default)]
     pub correction: Option<RunCorrection>,
+}
+
+/// The owned run worker's visible countdown; navigation never starts or resets it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CapacityRetry {
+    /// Exact, bounded capacity message from Codex, presented as plain text.
+    pub message: String,
+    pub remaining_seconds: u32,
 }
 
 /// Which automatic fix a run makes ("Fixing problems (attempt 2 of 3)", SPEC-031 D44).

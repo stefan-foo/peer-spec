@@ -358,6 +358,8 @@ export type AgentRun = {
 	 */
 	provisional_html?: string | null,
 	error: string | null,
+	/**  A confirmed Codex capacity refusal waiting for its one automatic retry. */
+	capacity_retry?: CapacityRetry | null,
 	question_request: AgentQuestionRequest | null,
 	capture: AgentCaptureState,
 	/**
@@ -883,6 +885,13 @@ export type Capability =
 "Available" | 
 /**  The provider cannot perform it; the action is refused before any provider starts. */
 "Unavailable";
+
+/**  The owned run worker's visible countdown; navigation never starts or resets it. */
+export type CapacityRetry = {
+	/**  Exact, bounded capacity message from Codex, presented as plain text. */
+	message: string,
+	remaining_seconds: number,
+};
 
 /**  The ordered, filtered and projected catalog of one published generation. */
 export type CatalogPresentation = {
