@@ -249,6 +249,7 @@ macro_rules! application_commands {
             agent_runs::conversation_work_steps,
             agent_runs::find_agent_run,
             agent_runs::stop_agent,
+            agent_runs::retry_capacity_run,
             agent_runs::dismiss_run_failure,
             agent_runs::reset_agent_context,
             agent_runs::compact_agent_context,

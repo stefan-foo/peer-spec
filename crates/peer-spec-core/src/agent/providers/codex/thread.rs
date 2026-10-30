@@ -175,9 +175,9 @@ pub(in crate::agent) fn turn(
     if let Some(schema) = output_schema {
         params["outputSchema"] = schema;
     }
-    let start_id = transport.begin_request("turn/start", params)?;
+    let start_id = transport.begin_request("turn/start", params.clone())?;
     drive_turn(
-        state, run, capture, stop, commands, transport, thread_id, start_id,
+        state, run, capture, stop, commands, transport, thread_id, start_id, params,
     )
 }
 

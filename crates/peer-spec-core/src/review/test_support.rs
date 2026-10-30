@@ -110,6 +110,7 @@ impl ProposalFixture {
             effective_reasoning_effort: None,
             provisional_text: "Suggested change".into(),
             provisional_html: None,
+            capacity_retry: None,
             error: None,
             question_request: None,
             capture: crate::agent::AgentCaptureState::Ready {

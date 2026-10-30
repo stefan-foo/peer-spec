@@ -346,8 +346,8 @@ pub(super) fn posted_answers(
         .collect()
 }
 
-/// A command left in the worker's channel was never delivered. Preserve that distinction from
-/// a consumed command whose acknowledgement was lost, which remains Uncertain.
+/// Retains an admitted command known not to have reached its provider turn, including stale
+/// question ownership after a session replacement. Lost acknowledgements remain Uncertain.
 pub(super) fn retain_unsent_answer(
     connection: &Connection,
     run_id: &str,

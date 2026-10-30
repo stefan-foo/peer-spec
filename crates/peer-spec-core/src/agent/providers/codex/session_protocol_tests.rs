@@ -125,6 +125,7 @@ fn streamed_answer_case(stop: bool) {
             transport,
             "fixture-thread".into(),
             rpc,
+            json!({}),
         )
         .and_then(|output| finish(&worker_state, &run, &output));
         (run, outcome)
@@ -326,6 +327,7 @@ executable_path = {:?}
             transport,
             "fixture-thread".into(),
             rpc,
+            json!({"input": []}),
         )
         .and_then(|completed| finish(&state, &run, &completed))
     });
@@ -542,6 +544,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
             transport,
             "fixture-thread".into(),
             rpc,
+            json!({}),
         );
         if let Ok(completed) = &outcome {
             let guard = state.writer().unwrap();
@@ -954,6 +957,7 @@ fn a_reported_compaction_clears_what_the_context_received() {
         transport,
         thread.into(),
         rpc,
+        json!({}),
     )
     .unwrap();
     let delivered: Option<String> = app
@@ -1094,5 +1098,441 @@ fn a_design_picture_reaches_codex_as_a_local_image_only_for_a_model_listing_imag
         } else {
             assert!(images.is_empty(), "{sent}");
         }
+    }
+}
+
+#[test]
+fn capacity_retry_runs_once_after_ten_seconds_and_retains_exact_failure() {
+    capacity_retry_case("automatic");
+}
+
+#[test]
+fn capacity_retry_now_consumes_countdown_and_does_not_retry_again() {
+    capacity_retry_case("manual");
+}
+
+#[test]
+fn capacity_retry_countdown_can_be_stopped_without_another_request() {
+    capacity_retry_case("stop");
+}
+
+#[test]
+fn capacity_retry_can_complete_successfully() {
+    capacity_retry_case("success");
+}
+
+#[test]
+fn async_answers_queued_during_capacity_retry_continue_without_replaying_delivered_answers() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let mut run = app.agent_run(&fixture.run_id).unwrap();
+    let configuration = AgentConfiguration {
+        executable_path: crate::test_support::absolute("/missing/peer-capacity-continuation"),
+        model: run.requested_model.clone(),
+        reasoning_effort: run.requested_reasoning_effort.clone(),
+        mcp_servers_enabled: true,
+        plugins_enabled: true,
+        skills_enabled: true,
+        debug_diagnostics: false,
+    };
+    std::fs::write(fixture.root.join("state/settings.toml"), format!(
+        "[provider]\nmodel_provider = \"codex\"\nmodel = \"fixture\"\nreasoning_effort = \"high\"\n[provider.codex]\nenabled = true\nexecutable_path = {:?}\n",
+        configuration.executable_path)).unwrap();
+    let capture = {
+        let guard = app.writer().unwrap();
+        capture::prepare(
+            &guard,
+            &run.conversation_id,
+            run.captured_message_version,
+            &run.run_id,
+            &configuration,
+        )
+        .unwrap()
+    };
+    run.capture = AgentCaptureState::Ready {
+        digest: capture.digest.clone(),
+    };
+    capture
+        .write_turn_context(
+            &continuity::Continuation::new_context(),
+            false,
+            true,
+            &[],
+            InputSupport::Supported,
+        )
+        .unwrap();
+    let requests = fixture.root.join("capacity-answer-requests");
+    let first_seen = fixture.root.join("capacity-answer-first-seen");
+    let retry_started = fixture.root.join("capacity-answer-retry-started");
+    let release_retry = fixture.root.join("capacity-answer-release-retry");
+    let thread = "fixture-thread";
+    let question = |id: &str| {
+        json!({"emit":{"method":"item/completed","params":{"threadId":thread,
+            "turnId":"first-turn","item":{"id":id,"type":"agentMessage",
+                "delivery":"async","text":"Answer when ready",
+                "questions":[{"title":id,"options":["Brief","Detailed"]}]}}}})
+    };
+    let error = json!({"message":"The model `fixture` is currently at capacity. Please try again later.",
+        "codexErrorInfo":"serverOverloaded"});
+    let executable = crate::test_support::fake_provider::install(
+        &fixture.root,
+        "capacity-answer-provider",
+        &json!({"requests":requests,"default":[],"rules":[
+            {"method":"initialize","steps":[{"respond":{}}]},
+            {"method":"turn/start","when":[{"exists":first_seen}],"steps":[
+                {"respond":{"turn":{"id":"retry-turn"}}},
+                {"touch":retry_started},
+                {"wait_file":release_retry},
+                {"emit":{"method":"item/completed","params":{"threadId":thread,
+                    "turnId":"retry-turn","item":{"id":"final","type":"agentMessage",
+                        "phase":"final_answer","text":"Retry succeeded."}}}},
+                {"emit":{"method":"turn/completed","params":{"threadId":thread,
+                    "turn":{"id":"retry-turn","status":"completed"}}}}
+            ]},
+            {"method":"turn/start","steps":[
+                {"respond":{"turn":{"id":"first-turn"}}},
+                question("delivered-choice"), question("countdown-choice"),
+                {"read":"frame"}, {"respond":{"turnId":"first-turn"}},
+                {"emit":{"method":"error","params":{"threadId":thread,"turnId":"first-turn",
+                    "willRetry":false,"error":error}}},
+                {"emit":{"method":"turn/completed","params":{"threadId":thread,
+                    "turn":{"id":"first-turn","status":"failed","error":error}}}},
+                {"touch":first_seen}
+            ]}
+        ]}),
+    );
+    let cancellation = Cancellation::new();
+    let mut transport = Transport::spawn(
+        &executable,
+        &fixture.root,
+        &capture.scratch,
+        &[],
+        &(&cancellation).into(),
+        false,
+    )
+    .unwrap();
+    continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+    let start = json!({"threadId":thread,"input":[],"clientUserMessageId":run.run_id});
+    let rpc = transport
+        .begin_request("turn/start", start.clone())
+        .unwrap();
+    let (sender, receiver) = mpsc::sync_channel(4);
+    let state = app.core.clone();
+    let cancel = cancellation.clone();
+    let worker_run = run.clone();
+    let worker = std::thread::spawn(move || {
+        let mut run = worker_run;
+        let completed = drive_turn(
+            &state,
+            &mut run,
+            &capture,
+            &StopCheckpoint::from(&cancel),
+            &receiver,
+            transport,
+            thread.into(),
+            rpc,
+            start,
+        )?;
+        crate::agent::runner::close_commands(&state, &run.run_id, receiver)?;
+        finish(&state, &run, &completed)
+    });
+    app.agents.active.lock().unwrap().insert(
+        run.run_id.clone(),
+        ActiveRun {
+            side_ask: false,
+            answer: true,
+            editing_worker: false,
+            phase: Default::default(),
+            conversation_id: run.conversation_id.clone(),
+            specification_id: run.specification_id.clone(),
+            cancellation,
+            commands: sender,
+            worker,
+        },
+    );
+    wait_for(|| app.list_agent_question_drafts(&run.run_id).unwrap().len() == 2);
+    let submit = |request_id: &str| {
+        let saved = app
+            .save_agent_question_draft(
+                &run.run_id,
+                request_id,
+                0,
+                vec![AgentAnswer {
+                    question_id: "0".into(),
+                    answers: vec!["Brief".into()],
+                }],
+            )
+            .unwrap();
+        app.answer_agent_questions(&run.run_id, request_id, saved.revision)
+            .unwrap();
+        saved.revision
+    };
+    submit("async:delivered-choice");
+    wait_for(|| app.agent_run(&run.run_id).unwrap().capacity_retry.is_some());
+    assert_eq!(
+        app.read_agent_question_draft(&run.run_id, "async:delivered-choice")
+            .unwrap()
+            .delivery,
+        Some(AgentAnswerDelivery::Delivered)
+    );
+    let revision = submit("async:countdown-choice");
+    assert_eq!(
+        app.read_agent_question_draft(&run.run_id, "async:countdown-choice")
+            .unwrap()
+            .delivery,
+        Some(AgentAnswerDelivery::Queued)
+    );
+    app.retry_capacity_run(&run.run_id).unwrap();
+    wait_for(|| retry_started.exists());
+    // Keep the retried provider turn open: the session itself must consume and retain the
+    // stale command, rather than let the shared terminal drain recover it by chance.
+    wait_for(|| {
+        app.read_agent_question_draft(&run.run_id, "async:countdown-choice")
+            .unwrap()
+            .delivery
+            == Some(AgentAnswerDelivery::Posted)
+    });
+    assert!(app.agent_run(&run.run_id).unwrap().status.is_active());
+    std::fs::write(&release_retry, []).unwrap();
+    wait_for(|| {
+        app.agents.active.lock().unwrap()[&run.run_id]
+            .worker
+            .is_finished()
+    });
+    let worker = app
+        .agents
+        .active
+        .lock()
+        .unwrap()
+        .remove(&run.run_id)
+        .unwrap();
+    worker.worker.join().unwrap().unwrap();
+    let pending = app
+        .read_agent_question_draft(&run.run_id, "async:countdown-choice")
+        .unwrap();
+    assert_eq!(pending.delivery, Some(AgentAnswerDelivery::Posted));
+    assert!(pending.continuation_pending);
+    let answer_message = pending.answer_message_id.unwrap();
+    let continuation_id: String = app.writer().unwrap().store.connection.query_row(
+        "SELECT admission_id FROM agent_answers WHERE run_id=?1 AND request_id='async:countdown-choice'",
+        [&run.run_id], |row| row.get(0)).unwrap();
+    app.settle_follow_ups(&run.run_id, false, &WorkerPhase::default());
+    let continuation = app.agent_run(&continuation_id).unwrap();
+    assert_eq!(continuation.requested_model, run.requested_model);
+    assert_eq!(
+        continuation.requested_reasoning_effort,
+        run.requested_reasoning_effort
+    );
+    let action = app.agent_action(&continuation_id).unwrap();
+    assert_eq!(action.intent, AgentActionIntent::Answer);
+    assert_eq!(action.trigger_message_id, answer_message);
+    app.answer_agent_questions(&run.run_id, "async:countdown-choice", revision)
+        .unwrap();
+    app.settle_follow_ups(&run.run_id, false, &WorkerPhase::default());
+    assert_eq!(app.list_agent_runs(&run.conversation_id).unwrap().len(), 2);
+    assert_eq!(
+        app.read_agent_question_draft(&run.run_id, "async:delivered-choice")
+            .unwrap()
+            .delivery,
+        Some(AgentAnswerDelivery::Delivered)
+    );
+    let frames: Vec<Value> = std::fs::read_to_string(&requests)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        frames
+            .iter()
+            .filter(|frame| frame["method"] == "turn/start")
+            .count(),
+        2
+    );
+    let steers: Vec<_> = frames
+        .iter()
+        .filter(|frame| frame["method"] == "turn/steer")
+        .collect();
+    assert_eq!(
+        steers.len(),
+        1,
+        "only the answer delivered before capacity is steered"
+    );
+    assert!(
+        steers[0]["params"]["input"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("delivered-choice")
+    );
+}
+
+fn capacity_retry_case(mode: &str) {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let mut run = app.agent_run(&fixture.run_id).unwrap();
+    let config = AgentConfiguration {
+        executable_path: "/fixture".into(),
+        model: ModelRef::codex("fixture"),
+        reasoning_effort: "high".into(),
+        mcp_servers_enabled: true,
+        plugins_enabled: true,
+        skills_enabled: true,
+        debug_diagnostics: false,
+    };
+    let capture = {
+        let guard = app.writer().unwrap();
+        capture::prepare(
+            &guard,
+            &run.conversation_id,
+            run.captured_message_version,
+            &run.run_id,
+            &config,
+        )
+        .unwrap()
+    };
+    run.capture = AgentCaptureState::Ready {
+        digest: capture.digest.clone(),
+    };
+    capture
+        .write_turn_context(
+            &continuity::Continuation::new_context(),
+            false,
+            true,
+            &[],
+            InputSupport::Supported,
+        )
+        .unwrap();
+    let message = "The model `fixture` is currently at capacity. Please try again later.";
+    let requests = fixture.root.join("capacity-requests");
+    let first_seen = fixture.root.join("capacity-first-seen");
+    let thread = "fixture-thread";
+    let failed = |turn: &str| {
+        let mut steps = vec![json!({"respond":{"turn":{"id":turn}}})];
+        if mode == "manual" && turn == "first-turn" {
+            steps.push(
+                json!({"emit":{"id":91,"method":"item/tool/requestUserInput","params":{
+                    "threadId":thread,"turnId":turn,"itemId":"question","questions":[{
+                        "id":"choice","header":"Choice","question":"Continue?","options":null
+                    }]
+                }}}),
+            );
+        }
+        steps.extend([
+            json!({"emit":{"method":"error","params":{"threadId":thread,"turnId":turn,"willRetry":false,"error":{"message":message,"codexErrorInfo":"serverOverloaded"}}}}),
+            json!({"emit":{"method":"turn/completed","params":{"threadId":thread,"turn":{"id":turn,"status":"failed","error":{"message":message,"codexErrorInfo":"serverOverloaded"}}}}}),
+            json!({"touch":first_seen}),
+        ]);
+        json!(steps)
+    };
+    let second = if mode == "success" {
+        json!([
+            {"respond":{"turn":{"id":"retry-turn"}}},
+            {"emit":{"method":"item/completed","params":{"threadId":thread,"turnId":"retry-turn","item":{"id":"final","type":"agentMessage","phase":"final_answer","text":"Retry succeeded."}}}},
+            {"emit":{"method":"turn/completed","params":{"threadId":thread,"turn":{"id":"retry-turn","status":"completed"}}}}
+        ])
+    } else {
+        failed("retry-turn")
+    };
+    let executable = crate::test_support::fake_provider::install(
+        &fixture.root,
+        "capacity-provider",
+        &json!({
+            "requests":requests,"default":[],"rules":[
+                {"method":"initialize","steps":[{"respond":{}}]},
+                {"method":"turn/start","when":[{"exists":first_seen}],"steps":second},
+                {"method":"turn/start","steps":failed("first-turn")}
+            ]
+        }),
+    );
+    let cancellation = Cancellation::new();
+    let stop = crate::agent::stop::StopCheckpoint::from(&cancellation);
+    let mut transport = Transport::spawn(
+        &executable,
+        &fixture.root,
+        &capture.scratch,
+        &[],
+        &stop,
+        false,
+    )
+    .unwrap();
+    continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+    let params = json!({"threadId":thread,"input":[],"clientUserMessageId":run.run_id});
+    let rpc = transport
+        .begin_request("turn/start", params.clone())
+        .unwrap();
+    let (_sender, receiver) = mpsc::sync_channel(1);
+    let core = app.core.clone();
+    let worker = std::thread::spawn(move || {
+        let outcome = drive_turn(
+            &core,
+            &mut run,
+            &capture,
+            &stop,
+            &receiver,
+            transport,
+            thread.into(),
+            rpc,
+            params,
+        );
+        (run, outcome)
+    });
+    wait_for(|| {
+        app.agent_run(&fixture.run_id)
+            .unwrap()
+            .capacity_retry
+            .is_some()
+    });
+    let waiting = app.agent_run(&fixture.run_id).unwrap();
+    let countdown = waiting.capacity_retry.unwrap();
+    assert_eq!(countdown.message, message);
+    assert_eq!(countdown.remaining_seconds, 10);
+    assert_eq!(waiting.status, AgentRunStatus::Running);
+    assert!(waiting.question_request.is_none());
+    let began = Instant::now();
+    match mode {
+        "stop" => cancellation.cancel(),
+        "automatic" => {
+            wait_for(|| {
+                app.agent_run(&fixture.run_id)
+                    .unwrap()
+                    .capacity_retry
+                    .is_some_and(|r| r.remaining_seconds < 10)
+            });
+        }
+        _ => {
+            app.retry_capacity_run(&fixture.run_id).unwrap();
+            app.retry_capacity_run(&fixture.run_id).unwrap();
+        }
+    }
+    let (run, outcome) = worker.join().unwrap();
+    assert!(run.capacity_retry.is_none());
+    if mode == "automatic" {
+        assert!(began.elapsed() >= Duration::from_secs(9));
+    } else {
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+    match mode {
+        "stop" => assert!(matches!(outcome, Err(crate::WorkbenchError::Cancelled(_)))),
+        "success" => assert!(outcome.is_ok(), "{:?}", outcome.err()),
+        _ => {
+            let error = outcome.err().unwrap().to_string();
+            assert!(error.contains(message), "{error}");
+        }
+    }
+    let frames: Vec<Value> = std::fs::read_to_string(&requests)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let starts: Vec<_> = frames
+        .iter()
+        .filter(|frame| frame["method"] == "turn/start")
+        .collect();
+    assert_eq!(starts.len(), if mode == "stop" { 1 } else { 2 });
+    if starts.len() == 2 {
+        assert_eq!(starts[0]["params"]["input"], starts[1]["params"]["input"]);
+        assert_ne!(
+            starts[0]["params"]["clientUserMessageId"],
+            starts[1]["params"]["clientUserMessageId"]
+        );
     }
 }
