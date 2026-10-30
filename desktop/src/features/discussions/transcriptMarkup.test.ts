@@ -39,19 +39,21 @@ const message = (overrides: Partial<Message>): Message => ({
 });
 
 describe("transcriptMarkup", () => {
-  it("distinguishes confirmed steering and keeps ongoing work after chronological messages", () => {
+  it("uses regular message bubbles for in-turn input and keeps ongoing work after chronological messages", () => {
     const markup = transcriptMarkup(
       [message({ id: "prompt" }), message({ id: "steer", html: "<p>Check rollback too</p>" })],
       new Map(),
       new Map(),
       false,
       {
-        steeredMessages: new Set(["steer"]),
         working: { runId: "live", work: workLineModel("Running", [], Date.now()) },
       },
     );
-    expect(markup.match(/is-steering/g)).toHaveLength(1);
-    expect(markup).toContain("Steered the agent");
+    expect(markup).toContain('<article id="message-prompt" class="discussion-message is-own"');
+    expect(markup).toContain('<article id="message-steer" class="discussion-message is-own"');
+    expect(markup).toContain('<div class="discussion-message-body"><p>Check rollback too</p></div>');
+    expect(markup).not.toContain("is-steering");
+    expect(markup).not.toContain("Steered the agent");
     expect(markup.indexOf('id="message-prompt"')).toBeLessThan(markup.indexOf('id="message-steer"'));
     expect(markup.indexOf('id="message-steer"')).toBeLessThan(markup.indexOf('id="work-live"'));
   });
