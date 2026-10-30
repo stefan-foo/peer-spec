@@ -641,6 +641,23 @@ pub struct AgentAnswer {
     pub question_id: String,
     pub answers: Vec<String>,
 }
+/// One immutable question and the person's submitted answers, ordered as the provider asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentQuestionAnswer {
+    pub header: String,
+    pub question: String,
+    pub answers: Vec<String>,
+}
+
+/// The structured question answers behind one posted human message. Derived from the retained
+/// request and submission receipt; the message's original text remains the agent's input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PostedQuestionAnswers {
+    pub message_id: String,
+    pub questions: Vec<AgentQuestionAnswer>,
+}
 /// Distinguishes local admission from confirmed provider delivery or a posted-only response.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -655,6 +672,9 @@ pub enum AgentAnswerDelivery {
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentQuestionDraft {
+    /// Submitted answers were definitely not delivered and still need continuation admission.
+    #[serde(default)]
+    pub continuation_pending: bool,
     pub run_id: String,
     pub request: AgentQuestionRequest,
     pub revision: i64,

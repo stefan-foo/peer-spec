@@ -67,6 +67,13 @@ pub struct ConversationRunWorkSteps {
     /// The reasoning level the run used: the provider's effective one, else the requested one
     /// before the provider reported it (REQ-113.3, "Opus 5.5 · High").
     pub reasoning_effort: String,
+    /// Submitted question forms with their posted message identities, including older runs.
+    /// Local evidence only; shared messages without this device's receipts keep their text.
+    #[serde(default)]
+    pub question_answers: Vec<super::PostedQuestionAnswers>,
+    /// Local message identities with confirmed steering delivery to this run.
+    #[serde(default)]
+    pub steered_messages: Vec<String>,
 }
 
 /// A provider item identity is retained privately to join start, detail and completion events.
@@ -142,6 +149,8 @@ impl Workbench {
                 .transpose()?
                 .map(|steps| steps.into_iter().map(|record| record.step).collect());
             Ok(ConversationRunWorkSteps {
+                question_answers: super::questions::posted_answers(&reads, &run_id)?,
+                steered_messages: super::steering::delivered_messages(&reads, &run_id)?,
                 run_id,
                 status,
                 steps,

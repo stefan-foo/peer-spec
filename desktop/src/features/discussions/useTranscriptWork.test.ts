@@ -86,7 +86,15 @@ function Probe({
     "pre",
     null,
     JSON.stringify(
-      state === null ? null : { ...state, work: [...state.work], reasoning: [...state.reasoning] },
+      state === null
+        ? null
+        : {
+            ...state,
+            work: [...state.work],
+            reasoning: [...state.reasoning],
+            questionAnswers: [...state.questionAnswers],
+            steeredMessages: [...state.steeredMessages],
+          },
     ),
   );
 }
@@ -103,6 +111,27 @@ beforeEach(() => {
 });
 
 describe("transcript work and streamed activity", () => {
+  it("associates retained question answers with their posted message independently of the run's reply", async () => {
+    const questions = [{ header: "Scope", question: "Which files?", answers: ["README.md"] }];
+    vi.mocked(conversationWorkSteps).mockResolvedValue([
+      {
+        ...batch,
+        status: "Completed",
+        steered_messages: ["steer-1"],
+        question_answers: [{ message_id: "answers-1", questions }],
+      },
+    ]);
+    const view = mount(h(Probe, { messages: [answer] }));
+    await settle();
+    const state = JSON.parse(view.container.textContent) as {
+      questionAnswers: unknown;
+      steeredMessages: unknown;
+    };
+    expect(state.questionAnswers).toEqual([["answers-1", questions]]);
+    expect(state.steeredMessages).toEqual(["steer-1"]);
+    view.unmount();
+  });
+
   it("follows an admitted Preparing turn before a work batch or first step arrives", async () => {
     vi.mocked(conversationWorkSteps).mockResolvedValue([]);
     const view = mount(h(Probe));

@@ -97,6 +97,45 @@ afterEach(() => {
 });
 
 describe("retained questions above the composer", () => {
+  it("keeps an immutable posted answer actionable when continuation admission failed", async () => {
+    stored = {
+      ...stored,
+      is_live: false,
+      submitted: true,
+      delivery: "Posted",
+      continuation_pending: true,
+      answers: [{ question_id: "scope", answers: ["Narrow"] }],
+      answer_message_id: "answer",
+    };
+    vi.mocked(answerAgentQuestions).mockImplementation(() => {
+      stored = { ...stored, continuation_pending: false };
+      return Promise.resolve(null);
+    });
+    vi.mocked(answerAgentQuestions).mockRejectedValueOnce(new Error("Provider disabled"));
+    view = mount(area("Completed"));
+    await settle();
+    const retry = [...view.container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Retry continuation",
+    );
+    expect(retry?.disabled).toBe(false);
+    expect(query(view.container, ".agent-question-option").hasAttribute("disabled")).toBe(true);
+    await act(async () => {
+      retry?.click();
+      await Promise.resolve();
+    });
+    expect(view.container.textContent).toContain("Provider disabled");
+    expect(view.container.querySelector('[aria-label="Retry save"]')).toBeNull();
+    expect(retry?.disabled).toBe(false);
+    await act(async () => {
+      retry?.click();
+      await Promise.resolve();
+    });
+    expect(answerAgentQuestions).toHaveBeenCalledTimes(2);
+    expect(answerAgentQuestions).toHaveBeenLastCalledWith("run", "async:question", 0);
+    expect(saveAgentQuestionDraft).not.toHaveBeenCalled();
+    expect(view.container.querySelector(".agent-question")).toBeNull();
+  });
+
   it.each<AgentRunStatus>(["Completed", "Failed", "Stopped", "Interrupted"])(
     "keeps typed answers available when the run becomes %s, then hides the submitted form",
     async (status) => {
@@ -110,7 +149,7 @@ describe("retained questions above the composer", () => {
       expect(view.container.textContent).toContain("Which scope?");
       expect(query(view.container, ".agent-question-option").getAttribute("aria-pressed")).toBe("true");
       const post = [...view.container.querySelectorAll("button")].find(
-        (button) => button.textContent === "Post answers",
+        (button) => button.textContent === "Send answers",
       );
       expect(post?.disabled).toBe(false);
       expect(view.container.textContent).not.toContain("Stop");

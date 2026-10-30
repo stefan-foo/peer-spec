@@ -1,6 +1,7 @@
 import { formatBytes } from "../../components/formatBytes";
 import type {
   AgentModel,
+  AgentQuestionAnswer,
   Attachment,
   Message,
   MessageSync,
@@ -266,6 +267,10 @@ export interface TranscriptMarkers {
    * REQ-113.3). Another person's answers have none until the message carries it.
    */
   reasoning?: ReadonlyMap<string, string> | undefined;
+  /** Messages with locally confirmed steering delivery. */
+  steeredMessages?: ReadonlySet<string> | undefined;
+  /** Submitted question forms keyed by their human message, read from retained run evidence. */
+  questionAnswers?: ReadonlyMap<string, readonly AgentQuestionAnswer[]> | undefined;
   /** This device's own key pin (`own_key_pin`), which colours your own messages in a shared specification. */
   ownPin?: string | null;
   /**
@@ -446,6 +451,25 @@ function missingPicturesMarkup(message: Message): string {
 /** The work of an answer whose run is not known: nothing to show. */
 const unknownWork = workLineModel(null, null, 0);
 
+/** Compact disclosures keep submitted question/answer pairs distinct from ordinary prompts. */
+function questionAnswersMarkup(messageId: string, questions: readonly AgentQuestionAnswer[]): string {
+  const cards = questions
+    .map((item, index) => {
+      const question = escapeText(item.question);
+      const answer = escapeText(item.answers.join("\n"));
+      const label = `${String(index + 1)}${item.header === "" ? "" : ` · ${item.header}`}`;
+      return (
+        `<details id="question-answer-${escapeText(messageId)}-${String(index)}" class="discussion-question-answer">` +
+        `<summary><span class="question-answer-heading">${escapeText(label)}</span>` +
+        `<span class="question-answer-preview"><span class="question-preview">${question}</span><span class="answer-preview">${answer}</span></span></summary>` +
+        `<div class="question-answer-detail"><p class="question-answer-label">Question</p><p class="question-answer-text">${question}</p>` +
+        `<p class="question-answer-label">Your answer</p><p class="question-answer-text">${answer}</p></div></details>`
+      );
+    })
+    .join("");
+  return `<section class="discussion-question-answers" aria-label="Answers to agent questions"><p class="question-answers-title">${String(questions.length)} ${questions.length === 1 ? "question answered" : "questions answered"}</p>${cards}</section>`;
+}
+
 function messageMarkup(
   message: Message,
   previous: Message | undefined,
@@ -457,6 +481,8 @@ function messageMarkup(
   byId: ReadonlyMap<string, Message>,
   checkouts: ReadonlyMap<string, string> | undefined,
   modelNames: ReadonlyMap<string, string> | undefined,
+  questionAnswers: readonly AgentQuestionAnswer[] | undefined,
+  steered: boolean,
 ): string {
   // Peer Spec's own messages (the look-again pass, REQ-185.6) sit unboxed like an agent's answer, with
   // a quiet name line and none of an agent's work, model or instructions.
@@ -483,6 +509,8 @@ function messageMarkup(
     app ? "is-agent is-app" : agent ? "is-agent" : own ? "is-own" : "is-person",
   ];
   if (agent && own) classes.push("is-own");
+  if (questionAnswers !== undefined) classes.push("is-question-answers");
+  if (steered) classes.push("is-steering");
   if (message.attachments.length > 0) classes.push("has-attachments");
   if (message.attachments.length > 0 && message.body.trim() === "") classes.push("has-no-text");
   let avatar = "";
@@ -508,10 +536,11 @@ function messageMarkup(
   const replyingMarkup =
     replying === null ? "" : `<span class="discussion-replying">${escapeText(replying)}</span>`;
   const agentWork = work.get(message.id) ?? unknownWork;
+  const steering = steered ? '<span class="discussion-steering-label">Steered the agent</span>' : "";
   const header =
     `<header title="${escapeText(authorTitle)}"><strong>${escapeText(author)}</strong>${replyingMarkup}` +
     (model === null ? "" : workMeta(model, agentWork)) +
-    `${syncMarkup}${label}</header>`;
+    `${syncMarkup}${label}${steering}</header>`;
   // A request or steer says where it stands in its own bubble (REQ-115.7, SPEC-020 D6); only the owner's
   // decision is a card under the message.
   const owner = message.agent_request?.agent_owner;
@@ -527,7 +556,9 @@ function messageMarkup(
       : `<time class="discussion-message-time" datetime="${instant.datetime}" title="${escapeText(instant.full)}"></time>`;
   const instructions = agent && own ? '<span class="discussion-instructions">Instructions sent</span>' : "";
   const actions = `<div class="discussion-message-actions">${time}${instructions}</div>`;
-  const body = `<div class="discussion-message-body">${agent ? staticWorkMarkup(message.id, agentWork) : ""}${message.html}</div>`;
+  const messageBody =
+    questionAnswers === undefined ? message.html : questionAnswersMarkup(message.id, questionAnswers);
+  const body = `<div class="discussion-message-body">${agent ? staticWorkMarkup(message.id, agentWork) : ""}${messageBody}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed under their name; people's messages are bubbles with the avatar beside.
   return `${open}${avatar}${attachmentsMarkup(message.attachments, pictureScreens(message))}<div class="discussion-bubble">${header}${body}${missingPicturesMarkup(message)}${status}</div>${actions}</article>`;
@@ -597,6 +628,8 @@ export function transcriptMarkup(
         byId,
         markers.checkouts,
         markers.modelNames,
+        markers.questionAnswers?.get(message.id),
+        markers.steeredMessages?.has(message.id) === true,
       ),
     )
     .join("");

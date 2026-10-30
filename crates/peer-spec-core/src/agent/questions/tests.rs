@@ -419,9 +419,33 @@ fn legacy_question_metadata_keeps_blocking_and_freeform_semantics() {
     assert!(request.questions[0].is_other);
 }
 
-#[test]
-fn terminal_async_answers_post_once_without_a_provider_worker() {
+/// A completed asynchronous question with the immutable action capture a real run retains.
+fn terminal_async_fixture() -> Fixture {
     let f = Fixture::new();
+    let configuration = crate::agent::AgentConfiguration {
+        executable_path: crate::test_support::absolute("/missing/peer-question-codex"),
+        model: f.run.requested_model.clone(),
+        reasoning_effort: "high".into(),
+        mcp_servers_enabled: true,
+        plugins_enabled: true,
+        skills_enabled: true,
+        debug_diagnostics: false,
+    };
+    std::fs::write(
+        f.root.join("state/settings.toml"),
+        format!(
+            r#"[provider]
+model_provider = "codex"
+model = "fixture"
+reasoning_effort = "high"
+[provider.codex]
+enabled = true
+executable_path = {:?}
+"#,
+            configuration.executable_path
+        ),
+    )
+    .unwrap();
     {
         let state = f.app().writer().unwrap();
         let mut run = f.run.clone();
@@ -430,11 +454,37 @@ fn terminal_async_answers_post_once_without_a_provider_worker() {
         request.is_async_message = true;
         request.is_blocking = false;
         record(&state.store.connection, &run).unwrap();
+        let captured = capture::prepare(
+            &state,
+            &run.conversation_id,
+            run.captured_message_version,
+            &run.run_id,
+            &configuration,
+        )
+        .unwrap();
+        run.capture = crate::agent::AgentCaptureState::Ready {
+            digest: captured.digest.clone(),
+        };
         run.status = AgentRunStatus::Completed;
         run.question_request = None;
         persistence::save(&state.store.connection, &run).unwrap();
         finish(&state.store.connection, &run.run_id).unwrap();
     }
+    f
+}
+
+#[test]
+fn terminal_async_answers_start_the_next_turn_once() {
+    for status in [AgentRunStatus::Completed, AgentRunStatus::Stopped] {
+        assert_terminal_answers_start_once(status);
+    }
+}
+
+fn assert_terminal_answers_start_once(status: AgentRunStatus) {
+    let f = terminal_async_fixture();
+    let mut original = f.app().agent_run(&f.run.run_id).unwrap();
+    original.status = status;
+    persistence::save(&f.app().writer().unwrap().store.connection, &original).unwrap();
     let saved = f
         .app()
         .save_agent_question_draft(&f.run.run_id, "async:item-1", 0, f.answers())
@@ -461,10 +511,74 @@ fn terminal_async_answers_post_once_without_a_provider_worker() {
     assert_eq!(messages[1].actor, "local-human");
     assert!(messages[1].body.contains("Choose scope"));
     assert!(messages[1].body.contains("Markdown 🚀"));
-    assert!(f.app().agents.active.lock().unwrap().is_empty());
+    let next = f
+        .app()
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .query_row(
+            "SELECT id FROM agent_runs WHERE conversation_id=?1 AND id<>?2",
+            params![f.run.conversation_id, f.run.run_id],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap();
+    let action = f.app().agent_action(&next).unwrap();
+    assert_eq!(action.trigger_message_id, messages[1].id);
+    assert_eq!(action.intent, crate::agent::AgentActionIntent::Answer);
+    let batch = f
+        .app()
+        .conversation_work_steps(&f.run.conversation_id)
+        .unwrap();
+    let answered = &batch
+        .iter()
+        .find(|run| run.run_id == f.run.run_id)
+        .unwrap()
+        .question_answers;
+    assert_eq!(answered.len(), 1);
+    assert_eq!(answered[0].message_id, messages[1].id);
+    assert_eq!(answered[0].questions[0].question, "Choose scope");
     assert_eq!(
-        f.app().agent_run(&f.run.run_id).unwrap().status,
-        AgentRunStatus::Completed
+        answered[0].questions[0].answers,
+        ["This specification only"]
+    );
+    assert_eq!(answered[0].questions[1].answers, ["Markdown 🚀"]);
+    assert_eq!(f.app().agent_run(&f.run.run_id).unwrap().status, status);
+}
+
+#[test]
+fn a_refused_continuation_keeps_the_question_unsubmitted_and_posts_nothing() {
+    let f = terminal_async_fixture();
+    let saved = f
+        .app()
+        .save_agent_question_draft(&f.run.run_id, "async:item-1", 0, f.answers())
+        .unwrap();
+    f.app()
+        .save_provider_program(
+            crate::agent::ProviderKind::Codex,
+            crate::agent::ProviderProgram {
+                enabled: false,
+                executable_path: None,
+            },
+        )
+        .unwrap();
+    assert!(
+        f.app()
+            .answer_agent_questions(&f.run.run_id, "async:item-1", saved.revision)
+            .is_err()
+    );
+    let retained = f
+        .app()
+        .read_agent_question_draft(&f.run.run_id, "async:item-1")
+        .unwrap();
+    assert!(!retained.submitted);
+    assert_eq!(retained.answers, saved.answers);
+    assert_eq!(
+        f.app()
+            .list_messages(&f.run.conversation_id, 0)
+            .unwrap()
+            .len(),
+        1
     );
 }
 
@@ -511,4 +625,259 @@ fn live_async_answers_post_and_queue_atomically_then_record_delivery() {
     finish(&state.store.connection, &f.run.run_id).unwrap();
     let draft = load(&state.store.connection, &f.run.run_id, "async:item-2").unwrap();
     assert_eq!(draft.delivery, Some(AgentAnswerDelivery::Delivered));
+}
+
+#[test]
+fn unconsumed_async_answers_remain_retryable_after_stop_and_continuation_refusal() {
+    let f = terminal_async_fixture();
+    let queue = f.attach_queue();
+    let mut run = f.app().agent_run(&f.run.run_id).unwrap();
+    run.status = AgentRunStatus::Running;
+    persistence::save(&f.app().writer().unwrap().store.connection, &run).unwrap();
+    let saved = f
+        .app()
+        .save_agent_question_draft(&run.run_id, "async:item-1", 0, f.answers())
+        .unwrap();
+    f.app()
+        .answer_agent_questions(&run.run_id, "async:item-1", saved.revision)
+        .unwrap();
+    // Provider terminal cleanup can precede the shared runner's final command drain.
+    finish(&f.app().writer().unwrap().store.connection, &run.run_id).unwrap();
+    runner::close_commands(&f.app().core, &run.run_id, queue).unwrap();
+    assert_eq!(
+        f.app()
+            .read_agent_question_draft(&run.run_id, "async:item-1")
+            .unwrap()
+            .delivery,
+        Some(AgentAnswerDelivery::Posted)
+    );
+    // A second answer cannot commit into the now-closed channel while the snapshot still runs.
+    let mut request_run = run.clone();
+    let mut request = f.run.question_request.clone().unwrap();
+    request.request_id = "async:late".into();
+    request.is_async_message = true;
+    request_run.question_request = Some(request);
+    record(&f.app().writer().unwrap().store.connection, &request_run).unwrap();
+    let late = f
+        .app()
+        .save_agent_question_draft(&run.run_id, "async:late", 0, f.answers())
+        .unwrap();
+    assert!(
+        f.app()
+            .answer_agent_questions(&run.run_id, "async:late", late.revision)
+            .is_err()
+    );
+    assert!(
+        !f.app()
+            .read_agent_question_draft(&run.run_id, "async:late")
+            .unwrap()
+            .submitted
+    );
+    run.status = AgentRunStatus::Stopped;
+    persistence::save(&f.app().writer().unwrap().store.connection, &run).unwrap();
+    f.app()
+        .agents
+        .active
+        .lock()
+        .unwrap()
+        .get(&run.run_id)
+        .unwrap()
+        .phase
+        .settling();
+    f.app()
+        .resume_posted_question_answers(&run.run_id, true)
+        .unwrap();
+    assert!(
+        f.app()
+            .read_agent_question_draft(&run.run_id, "async:item-1")
+            .unwrap()
+            .continuation_pending
+    );
+    f.app()
+        .save_provider_program(
+            crate::agent::ProviderKind::Codex,
+            crate::agent::ProviderProgram {
+                enabled: false,
+                executable_path: None,
+            },
+        )
+        .unwrap();
+    assert!(
+        f.app()
+            .answer_agent_questions(&run.run_id, "async:item-1", saved.revision)
+            .is_err()
+    );
+    let pending = f
+        .app()
+        .read_agent_question_draft(&run.run_id, "async:item-1")
+        .unwrap();
+    assert!(pending.continuation_pending);
+    assert_eq!(
+        f.app()
+            .list_messages(&run.conversation_id, 0)
+            .unwrap()
+            .len(),
+        2
+    );
+    f.app()
+        .save_provider_program(
+            crate::agent::ProviderKind::Codex,
+            crate::agent::ProviderProgram {
+                enabled: true,
+                executable_path: Some(crate::test_support::absolute(
+                    "/missing/peer-question-codex",
+                )),
+            },
+        )
+        .unwrap();
+    f.app()
+        .answer_agent_questions(&run.run_id, "async:item-1", saved.revision)
+        .unwrap();
+    assert!(
+        !f.app()
+            .read_agent_question_draft(&run.run_id, "async:item-1")
+            .unwrap()
+            .continuation_pending
+    );
+    assert_eq!(
+        f.app()
+            .list_messages(&run.conversation_id, 0)
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+/// A definitely-unsent receipt already posted by the live-answer admission boundary.
+fn posted_unsent_fixture() -> (Fixture, AgentQuestionDraft) {
+    let f = terminal_async_fixture();
+    let saved = f
+        .app()
+        .save_agent_question_draft(&f.run.run_id, "async:item-1", 0, f.answers())
+        .unwrap();
+    {
+        let state = f.app().writer().unwrap();
+        let transaction = state.store.connection.unchecked_transaction().unwrap();
+        let message = uuid::Uuid::new_v4().to_string();
+        crate::conversations::post_question_answer(
+            &transaction,
+            &f.run.conversation_id,
+            &message,
+            &answer_text(&saved.request, &saved.answers),
+        )
+        .unwrap();
+        transaction.execute("INSERT INTO agent_answers(run_id,request_id,answers,admission_id,delivery,message_id) VALUES(?1,?2,?3,?4,'posted',?5)",
+            params![f.run.run_id, saved.request.request_id, serde_json::to_string(&saved.answers).unwrap(), uuid::Uuid::new_v4().to_string(), message]).unwrap();
+        transaction.commit().unwrap();
+    }
+    (f, saved)
+}
+
+#[test]
+fn continuation_waits_for_existing_design_check_and_resumes_at_its_settlement() {
+    let (f, _) = posted_unsent_fixture();
+    let trigger = f.app().list_messages(&f.run.conversation_id, 0).unwrap()[0]
+        .id
+        .clone();
+    f.app().writer().unwrap().store.connection.execute(
+        "INSERT INTO design_checks(run_id,message_id,kind,state) VALUES(?1,?2,'Check','Pending')", params![f.run.run_id, trigger]).unwrap();
+    f.app()
+        .settle_follow_ups(&f.run.run_id, false, &super::super::WorkerPhase::default());
+    {
+        let state = f.app().writer().unwrap();
+        let check: String = state
+            .store
+            .connection
+            .query_row(
+                "SELECT state FROM design_checks WHERE run_id=?1",
+                [&f.run.run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            check, "Pending",
+            "answer continuation must not skip the design check"
+        );
+        assert_eq!(
+            state
+                .store
+                .connection
+                .query_row(
+                    "SELECT count(*) FROM agent_runs WHERE conversation_id=?1",
+                    [&f.run.conversation_id],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+            1
+        );
+        // The normal design skip/completion path settles follow-ups after its check is no longer pending.
+        state.store.connection.execute("UPDATE design_checks SET state='Skipped',reason='Fixture screenshot unavailable' WHERE run_id=?1", [&f.run.run_id]).unwrap();
+    }
+    f.app()
+        .settle_follow_ups(&f.run.run_id, false, &super::super::WorkerPhase::default());
+    assert!(
+        !f.app()
+            .read_agent_question_draft(&f.run.run_id, "async:item-1")
+            .unwrap()
+            .continuation_pending
+    );
+    assert_eq!(
+        f.app()
+            .writer()
+            .unwrap()
+            .store
+            .connection
+            .query_row(
+                "SELECT count(*) FROM agent_runs WHERE conversation_id=?1",
+                [&f.run.conversation_id],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        2
+    );
+}
+
+#[test]
+fn another_admitted_turn_claims_posted_answers_without_replaying_them() {
+    let (f, saved) = posted_unsent_fixture();
+    let messages = f.app().list_messages(&f.run.conversation_id, 0).unwrap();
+    assert!(
+        f.app()
+            .read_agent_question_draft(&f.run.run_id, "async:item-1")
+            .unwrap()
+            .continuation_pending
+    );
+    let conversation = f.app().read_conversation(&f.run.conversation_id).unwrap();
+    f.app()
+        .begin_agent_action(
+            &f.run.conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+            conversation.message_version,
+            &messages[0].id,
+            crate::agent::AgentActionIntent::Answer,
+            None,
+        )
+        .unwrap();
+    let retained = f
+        .app()
+        .read_agent_question_draft(&f.run.run_id, "async:item-1")
+        .unwrap();
+    assert!(!retained.continuation_pending);
+    f.app()
+        .answer_agent_questions(&f.run.run_id, "async:item-1", saved.revision)
+        .unwrap();
+    assert_eq!(
+        f.app()
+            .writer()
+            .unwrap()
+            .store
+            .connection
+            .query_row(
+                "SELECT count(*) FROM agent_runs WHERE conversation_id=?1",
+                [&f.run.conversation_id],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        2
+    );
 }

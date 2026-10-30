@@ -107,7 +107,7 @@ export function deliveryLabel(delivery: AgentAnswerDelivery | null): string | nu
     case "Uncertain":
       return "Delivery uncertain · answers retained";
     case "Posted":
-      return "Answers posted · use Ask agent on the comment to continue";
+      return "Answers sent";
   }
 }
 

@@ -39,6 +39,60 @@ const message = (overrides: Partial<Message>): Message => ({
 });
 
 describe("transcriptMarkup", () => {
+  it("distinguishes confirmed steering and keeps ongoing work after chronological messages", () => {
+    const markup = transcriptMarkup(
+      [message({ id: "prompt" }), message({ id: "steer", html: "<p>Check rollback too</p>" })],
+      new Map(),
+      new Map(),
+      false,
+      {
+        steeredMessages: new Set(["steer"]),
+        working: { runId: "live", work: workLineModel("Running", [], Date.now()) },
+      },
+    );
+    expect(markup.match(/is-steering/g)).toHaveLength(1);
+    expect(markup).toContain("Steered the agent");
+    expect(markup.indexOf('id="message-prompt"')).toBeLessThan(markup.indexOf('id="message-steer"'));
+    expect(markup.indexOf('id="message-steer"')).toBeLessThan(markup.indexOf('id="work-live"'));
+  });
+  it("presents submitted questions as compact disclosures with full escaped questions and answers", () => {
+    const markup = transcriptMarkup(
+      [message({ html: "<p>Ordinary prompt body</p>" })],
+      new Map(),
+      new Map(),
+      false,
+      {
+        working: { runId: "resumed", work: workLineModel("Running", [], Date.now()) },
+        questionAnswers: new Map([
+          [
+            "m1",
+            [
+              {
+                header: "Rollback",
+                question: "Keep <result> & certainty?",
+                answers: ["Use <rollback>", "Keep the history"],
+              },
+              { header: "", question: "What happens next?", answers: ["Continue"] },
+            ],
+          ],
+        ]),
+      },
+    );
+    expect(markup).toContain("is-question-answers");
+    expect(markup).toContain("2 questions answered");
+    expect(markup).toContain('<details id="question-answer-m1-0" class="discussion-question-answer">');
+    expect(markup).toContain("1 · Rollback");
+    expect(markup).toContain("Keep &lt;result&gt; &amp; certainty?");
+    expect(markup).toContain("Use &lt;rollback&gt;\nKeep the history");
+    expect(markup).toContain("Your answer");
+    expect(markup).not.toContain("Ordinary prompt body");
+    expect(markup).not.toContain("<rollback>");
+    expect(markup).not.toContain(" open");
+    expect(markup.indexOf("Keep &lt;result&gt;")).toBeLessThan(markup.indexOf("What happens next?"));
+    expect(markup.indexOf('id="work-resumed"')).toBeGreaterThan(markup.indexOf('id="question-answer-m1-1"'));
+    expect(markup).toContain("Cooking");
+  });
+
   it("keeps suggested replies out of the answer and offers only the latest own-agent answer's first prompt", () => {
     const answer = message({
       author: { Provider: { provider: "codex", model: "gpt" } },

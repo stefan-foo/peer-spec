@@ -1175,6 +1175,16 @@
     if (message) revealMessageTime(message);
   });
 
+  // Submitted question cards use native disclosures. Retain the person's open cards while new
+  // messages arrive, just as work disclosures retain their state through transcript refreshes.
+  const openedQuestionAnswers = new Set();
+  documentRoot.addEventListener("toggle", event => {
+    const card = event.target;
+    if (!(card instanceof HTMLDetailsElement) || !card.matches(".discussion-question-answer[id^='question-answer-']")) return;
+    if (card.open) openedQuestionAnswers.add(card.id);
+    else openedQuestionAnswers.delete(card.id);
+  }, true);
+
   window.peerSpecRender = async function (markup, generationID, discussionMarkers, preservePosition = false, savedPosition = null) {
     stopSelectionScroll();
     const nextMarkup = String(markup);
@@ -1199,8 +1209,12 @@
     if (!preservePosition) {
       openedWork.clear();
       shownFailedWork.clear();
+      openedQuestionAnswers.clear();
     }
     else carryRunningWork(stage);
+    stage.querySelectorAll("details.discussion-question-answer").forEach(card => {
+      card.open = openedQuestionAnswers.has(card.id);
+    });
     installWorkToggles(stage);
     installSuggestedReplies(stage);
     installAttachments(stage);
@@ -1226,7 +1240,13 @@
     while (stage.firstChild) content.appendChild(stage.firstChild);
     // A work toggle that had focus is replaced with the rest of the transcript and takes focus again.
     const focusedWork = document.activeElement?.closest?.(".discussion-work-toggle")?.peerSpecWork?.id;
+    const focusedQuestion = preservePosition
+      ? document.activeElement?.closest?.("details.discussion-question-answer > summary")?.parentElement?.id
+      : null;
     documentRoot.replaceChildren(content);
+    if (focusedQuestion) {
+      document.getElementById(focusedQuestion)?.querySelector(":scope > summary")?.focus({ preventScroll: true });
+    }
     if (focusedWork) {
       for (const toggle of documentRoot.querySelectorAll(".discussion-work-toggle")) {
         if (toggle.peerSpecWork?.id === focusedWork) toggle.focus({ preventScroll: true });

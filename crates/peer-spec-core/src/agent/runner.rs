@@ -38,6 +38,7 @@ pub(super) fn execute(
 ) -> Result<(), WorkbenchError> {
     let stop = StopCheckpoint::for_run(state.clone(), &run.run_id, &cancellation);
     let outcome = turn(&state, &mut run, &configuration, &capture, &stop, &commands);
+    close_commands(&state, &run.run_id, commands)?;
     run.question_request = None;
     let outcome = outcome
         .and_then(|output| finish(&state, &run, &output))
@@ -72,6 +73,32 @@ pub(super) fn execute(
         scheduling::settle_mode_transition(&state.store, specification_id)?;
     }
     persistence::publish_run(&state, &run.run_id)
+}
+
+/// Ends command admission under the writer. Commands still queued were never delivered;
+/// submissions racing the terminal commit fail their send and retain their input.
+pub(super) fn close_commands(
+    state: &CoreState,
+    run_id: &str,
+    commands: mpsc::Receiver<Command>,
+) -> Result<(), WorkbenchError> {
+    let guard = state.writer()?;
+    while let Ok(command) = commands.try_recv() {
+        if let Command::Answers {
+            request_id,
+            admission_id,
+        } = command
+        {
+            questions::retain_unsent_answer(
+                &guard.store.connection,
+                run_id,
+                &request_id,
+                &admission_id,
+            )?;
+        }
+    }
+    drop(commands);
+    Ok(())
 }
 
 /// Ends `run` with `error`: `Stopped` when a stop was requested for it, through its token or its

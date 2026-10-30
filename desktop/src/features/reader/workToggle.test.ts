@@ -69,6 +69,29 @@ const toggle = () => document.querySelector<HTMLElement>(".discussion-work-toggl
 const work = () => document.querySelector(".discussion-work");
 
 describe("an agent's work toggle", () => {
+  it("retains expanded question-answer cards across transcript refreshes and resets them for another document", async () => {
+    const card =
+      '<details id="question-answer-m1-0" class="discussion-question-answer"><summary>1 · Scope</summary><p>Full question and answer</p></details>';
+    await rendererWindow.peerSpecRender(transcript(card), "conversation", {});
+    const detail = document.querySelector<HTMLDetailsElement>(".discussion-question-answer");
+    expect(detail?.open).toBe(false);
+    if (detail === null) throw new Error("The question card was removed by the renderer");
+    detail.open = true;
+    detail.dispatchEvent(new Event("toggle"));
+    detail.querySelector("summary")?.focus();
+
+    await rendererWindow.peerSpecRender(
+      transcript(`${card}<p>A new agent reply</p>`),
+      "conversation",
+      {},
+      true,
+    );
+    expect(document.querySelector<HTMLDetailsElement>(".discussion-question-answer")?.open).toBe(true);
+    expect(document.activeElement).toBe(document.querySelector(".discussion-question-answer > summary"));
+    await rendererWindow.peerSpecRender(transcript(card), "another-conversation", {}, false);
+    expect(document.querySelector<HTMLDetailsElement>(".discussion-question-answer")?.open).toBe(false);
+  });
+
   it("accepts the transcript producer's live work for an unposted agent answer", async () => {
     const model = workLineModel(
       "Running",
