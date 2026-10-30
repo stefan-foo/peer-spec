@@ -9,6 +9,7 @@
 import type {
   AgentSkill,
   EncodedPeerToken,
+  ExtensionCommand,
   PersonAgent,
   PersonRef,
   ReferenceCandidate,
@@ -29,6 +30,7 @@ export type CompletionItem =
   /** A person with their token as the core encoded it. */
   | { kind: "person"; person: PersonRef; token: EncodedPeerToken }
   | { kind: "command"; command: AgentCommand; name: string; description: string }
+  | { kind: "extensionCommand"; command: ExtensionCommand }
   /** `/compact`, an action sent on its own; `unavailable` greys it out with the reason. */
   | { kind: "compact"; unavailable: string | null }
   /** A requirement, heading or file of the specification, with its reference as the core encoded it. */
@@ -38,7 +40,7 @@ export type CompletionItem =
 export interface LocalCompletionSource {
   trigger: Exclude<CompletionTrigger, "$" | "#">;
   /** The rows for what was typed after the trigger, in the order shown. */
-  items: (query: string) => ReadonlyArray<CompletionItem>;
+  items: (query: string, start?: number) => ReadonlyArray<CompletionItem>;
 }
 
 /** A row's identity among the rows shown. */
@@ -54,6 +56,8 @@ export function itemKey(item: CompletionItem): string {
       return `person:${item.person.id}`;
     case "command":
       return `command:${item.command}`;
+    case "extensionCommand":
+      return `extensionCommand:${item.command.plugin_id}:${item.command.name}`;
     case "compact":
       return "compact";
     case "reference":
@@ -109,6 +113,14 @@ export function itemPresentation(item: CompletionItem): {
         note: item.command === "design" ? "Peer Spec" : "",
         description: item.description,
         title: item.description,
+        unavailable: null,
+      };
+    case "extensionCommand":
+      return {
+        name: item.command.label,
+        note: item.command.plugin_name,
+        description: item.command.description,
+        title: `${item.command.plugin_name}: ${item.command.description}`,
         unavailable: null,
       };
     case "compact":
@@ -208,7 +220,8 @@ export function commandSource(
 ): LocalCompletionSource {
   return {
     trigger: "/",
-    items: (query) => {
+    items: (query, start = 0) => {
+      if (start !== 0) return [];
       const typed = query.toLocaleLowerCase();
       return [
         ...agentCommands
@@ -226,9 +239,24 @@ export function commandSource(
   };
 }
 
+/** Extension commands match their local name, namespace or extension name. */
+export function extensionCommandItems(
+  commands: readonly ExtensionCommand[],
+  query: string,
+): CompletionItem[] {
+  const typed = query.toLocaleLowerCase();
+  return commands
+    .filter((command) =>
+      [command.label.slice(1), command.name, command.plugin_name].some((name) =>
+        name.toLocaleLowerCase().startsWith(typed),
+      ),
+    )
+    .map((command) => ({ kind: "extensionCommand", command }));
+}
+
 /** What the empty list says for a trigger. */
 export function emptyListText(trigger: CompletionTrigger, loading: boolean): string {
   if (trigger === "$") return loading ? "Loading skills…" : "No matching skills";
   if (trigger === "#") return loading ? "Loading references…" : "No matching references";
-  return trigger === "@" ? "No one matches" : "No matching command";
+  return trigger === "@" ? "No one matches" : loading ? "Loading commands…" : "No matching command";
 }

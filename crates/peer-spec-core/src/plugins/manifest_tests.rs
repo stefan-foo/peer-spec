@@ -303,3 +303,36 @@ fn a_view_extension_needs_a_viewer_with_an_html_entry() {
     }
     parse(&VALID.replace("\"viewer.html\"", "\"pages/Viewer.HTML\"")).unwrap();
 }
+
+#[test]
+fn extension_commands_support_viewers_and_reject_ambiguous_or_incomplete_workflows() {
+    let command = "\n[[contributes.commands]]\nname = \"design\"\ndescription = \"Design the model\"\ninstructions = \"Inspect and validate the requested model.\"\n";
+    let manifest = parse(&format!("{VALID}{command}")).unwrap();
+    assert_eq!(manifest.commands.len(), 1);
+    assert!(manifest.program.is_none());
+    assert!(refusal(&format!("{VALID}{command}{command}")).contains("declared twice"));
+    assert!(
+        refusal(&format!(
+            "{VALID}{}",
+            command.replace("name = \"design\"", "name = \"/design\"")
+        ))
+        .contains("not valid")
+    );
+    assert!(
+        refusal(&format!(
+            "{VALID}{}",
+            command.replace("description = \"Design the model\"", "description = \"\"")
+        ))
+        .contains("empty")
+    );
+    assert!(
+        refusal(&format!(
+            "{VALID}{}",
+            command.replace(
+                "instructions = \"Inspect and validate the requested model.\"",
+                "instructions = \"\""
+            )
+        ))
+        .contains("empty")
+    );
+}

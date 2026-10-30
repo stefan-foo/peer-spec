@@ -147,6 +147,12 @@ body {
 /* SPEC-018 §4.1: an agent or person token reads as link-coloured text on the baseline, with no icon or pill;
    a token that names the reader is highlighted for them. */
 .peer-token { color: LinkText; font-weight: 500; }
+/* Extension commands retain their namespaced label in the transcript and remain inert. */
+.peer-command {
+  color: var(--accent, LinkText);
+  background: color-mix(in srgb, var(--accent, LinkText) 14%, transparent);
+  border-radius: 3px;
+}
 .peer-token.is-reader { background: color-mix(in srgb, LinkText 16%, transparent); border-radius: 3px; padding: 0 2px; }
 /* SPEC-018 §10: a `#` reference is an accent chip that opens its target; one whose target is gone (or could not be
    checked) is struck through and greyed, and opens nothing. */

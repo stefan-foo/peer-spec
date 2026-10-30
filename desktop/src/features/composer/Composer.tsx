@@ -14,7 +14,12 @@ import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { Button, Icon, IconButton, InlineNotice, useFocusAfterBusy } from "../../components";
 import type { Draft, FollowUp, SubmitReceipt } from "../../generated/bindings";
-import { discoverSkills, rankReferences, referenceCandidates } from "../../ipc/composer";
+import {
+  discoverSkills,
+  listExtensionCommands,
+  rankReferences,
+  referenceCandidates,
+} from "../../ipc/composer";
 import { AgentRunArea } from "../agent/AgentRunArea";
 import { useActivityPresenter } from "../editing/ActivityPresenter";
 import { EditingReceipt } from "../editing/EditingReceipt";
@@ -55,7 +60,7 @@ import {
 } from "./agentAddressing";
 import { ownAgent, ownerOf, recipientChoices, recipientName, recipientUnavailableText } from "./recipient";
 import { ToChip } from "./ToChip";
-import { type CompletionItem, addressingSource, commandSource } from "./completion";
+import { type CompletionItem, addressingSource, commandSource, extensionCommandItems } from "./completion";
 import { useAddressablePeople } from "./addressablePeople";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { type DesignSending, draftOwner } from "./composerSession";
@@ -258,24 +263,33 @@ export function Composer({
   const starting = presentation === "start";
   const showsAgentControls = starting || snapshot.to.kind === "own_agent" || activeRunId !== null;
 
-  // `#` lists the specification's requirements, headings and files (SPEC-018 §10); a project has none.
+  // `/` reads enabled extension commands without starting programs; `#` lists specification references.
   const catalogs = useMemo<CatalogCompletionSource[]>(
-    () =>
-      specificationId === null
+    () => [
+      {
+        trigger: "/",
+        discover: () =>
+          listExtensionCommands().then((commands) => ({
+            diagnostic: null,
+            rank: (query) => Promise.resolve(extensionCommandItems(commands, query)),
+          })),
+      },
+      ...(specificationId === null
         ? []
         : [
             {
-              trigger: "#",
+              trigger: "#" as const,
               discover: () =>
                 referenceCandidates(specificationId).then((candidates) => ({
                   diagnostic: null,
-                  rank: (query) =>
+                  rank: (query: string) =>
                     rankReferences(candidates, query).then((found) =>
                       found.map((reference) => ({ kind: "reference", reference }) as const),
                     ),
                 })),
             },
-          ],
+          ]),
+    ],
     [specificationId],
   );
 
@@ -412,6 +426,7 @@ export function Composer({
           // An action, not an address: it leaves To and is handled when sent.
           return { ...state, projection: chooseCompact(state.projection, start, end) };
         case "skill":
+        case "extensionCommand":
         case "reference":
           return state;
       }

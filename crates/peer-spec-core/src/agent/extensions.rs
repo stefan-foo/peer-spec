@@ -1,4 +1,4 @@
-//! What the active program extensions give agent sessions (SPEC-031 §5): their agent notes, as
+//! What explicitly selected extensions give agent sessions: their agent notes, as
 //! one digest-gated turn context entry (`capture`), and their agent tools, as MCP servers each
 //! provider adds to its session.
 //!
@@ -25,6 +25,10 @@ pub(in crate::agent) struct AgentExtensions {
     notes: Vec<(String, String)>,
     /// `(id, program)` of each extension whose program serves agent tools.
     tools: Vec<(String, PathBuf)>,
+    /// Current command instructions, never replayed as a fresh request on later turns.
+    commands: Vec<(String, String)>,
+    /// Explicitly selected workflows need their declared tools, including on follow-up turns.
+    command_tools: bool,
 }
 
 /// One extension's MCP server as a provider starts it over stdio: `command` with `args`, no extra
@@ -40,16 +44,71 @@ pub(in crate::agent) struct McpServer {
 }
 
 impl AgentExtensions {
-    /// The extensions active in `state`'s data directory now.
-    ///
-    /// Errors: the extension registry cannot be read.
-    pub(in crate::agent) fn read(state: &CoreState) -> Result<Self, WorkbenchError> {
-        Ok(Self::from_programs(state.plugin_claims()?.programs()))
+    /// Resolves human invocations and specifically associated documents against one claims snapshot.
+    /// Installed programs alone never contribute notes or tools. Missing required commands refuse
+    /// the turn before any provider starts; implicit documents activate only their current owner.
+    pub(in crate::agent) fn read(
+        state: &CoreState,
+        human_bodies: &[&str],
+        current_body: Option<&str>,
+        document_paths: &[String],
+    ) -> Result<Self, WorkbenchError> {
+        let claims = state.plugin_claims()?;
+        let mut ids = std::collections::BTreeSet::new();
+        let mut command_tools = false;
+        for body in human_bodies {
+            for invocation in crate::extension_commands::decode(body)? {
+                // Historical invocation retains availability only while its contribution remains enabled.
+                let Ok(claim) = crate::extension_commands::resolve(&claims, &invocation) else {
+                    continue;
+                };
+                ids.insert(claim.plugin_id.clone());
+                command_tools |= claims
+                    .program(&claim.plugin_id)
+                    .is_some_and(|program| program.agent_tools);
+            }
+        }
+        let mut commands = Vec::new();
+        if let Some(body) = current_body {
+            for invocation in crate::extension_commands::decode(body)? {
+                let claim = crate::extension_commands::resolve(&claims, &invocation)?;
+                ids.insert(claim.plugin_id.clone());
+                command_tools |= claims
+                    .program(&claim.plugin_id)
+                    .is_some_and(|program| program.agent_tools);
+                let label = format!("/{}:{}", invocation.plugin_id, invocation.name);
+                if !commands.iter().any(|(known, _)| known == &label) {
+                    commands.push((label, claim.command.instructions.clone()));
+                }
+            }
+        }
+        for path in document_paths {
+            if let Some(viewer) = claims.viewer(path) {
+                ids.insert(viewer.plugin_id.clone());
+            }
+        }
+        let selected = claims
+            .programs()
+            .iter()
+            .filter(|program| ids.contains(&program.id))
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut result = Self::from_programs(&selected);
+        result.commands = commands;
+        result.command_tools = command_tools;
+        Ok(result)
+    }
+
+    /// Whether an explicitly selected workflow requires tools unsupported by a provider.
+    pub(in crate::agent) fn requires_command_tools(&self) -> bool {
+        self.command_tools
     }
 
     /// The notes and tools of `programs`, which are sorted by id.
     pub(in crate::agent) fn from_programs(programs: &[ActiveProgram]) -> Self {
         Self {
+            commands: Vec::new(),
+            command_tools: false,
             notes: programs
                 .iter()
                 .filter_map(|program| Some((program.name.clone(), program.agent_note.clone()?)))
@@ -62,15 +121,21 @@ impl AgentExtensions {
         }
     }
 
-    /// The text of the `peerspec_extensions` entry: "Installed extensions:" then one
-    /// `<name>: <note>` line per extension. `None` when no extension has a note.
+    /// The active extensions' notes and the current human command instructions, for the
+    /// digest-gated `peerspec_extensions` entry. No text when neither is present.
     pub(in crate::agent) fn note(&self) -> Option<String> {
-        if self.notes.is_empty() {
+        if self.notes.is_empty() && self.commands.is_empty() {
             return None;
         }
-        let mut text = String::from("Installed extensions:");
+        let mut text = String::from("Extensions active for this work:");
         for (name, note) in &self.notes {
             text.push_str(&format!("\n{name}: {note}"));
+        }
+        if !self.commands.is_empty() {
+            text.push_str("\n\nCommands invoked in the current human message:");
+            for (label, instructions) in &self.commands {
+                text.push_str(&format!("\n{label}: {instructions}"));
+            }
         }
         Some(text)
     }
@@ -95,8 +160,8 @@ impl AgentExtensions {
     }
 }
 
-/// Adds the names of `servers` to a continuity `boundary` object as `mcp_servers`, so a changed
-/// set of extension servers is refused as a new context (SPEC-031 §5). With no servers the
+/// Adds the names of `servers` to a continuity `boundary` object as `mcp_servers`, so providers
+/// can restart with replay when only the extension tools change. With no servers the
 /// boundary stays exactly as it was before extensions existed (the no-extension invariant).
 pub(in crate::agent) fn add_to_boundary(boundary: &mut Value, servers: &[McpServer]) {
     if !servers.is_empty() {
@@ -132,6 +197,68 @@ mod tests {
         }
     }
 
+    #[test]
+    fn activation_requires_human_selection_or_associated_document_and_retains_only_availability() {
+        let fixture = crate::review::test_support::ProposalFixture::new();
+        let app = fixture.app();
+        crate::plugins::test_support::install_program(
+            &app,
+            &fixture.root,
+            "flow",
+            "Flow",
+            ".demo.yaml",
+        );
+        crate::plugins::test_support::install_program(
+            &app,
+            &fixture.root,
+            "other",
+            "Other",
+            ".other.yaml",
+        );
+        let inactive = AgentExtensions::read(&app.core, &[], None, &[]).unwrap();
+        assert!(inactive.note().is_none());
+        assert!(inactive.servers(Path::new("/copy")).unwrap().is_empty());
+        let body = "[/flow:design](peer-command:flow/design)";
+        let active = AgentExtensions::read(&app.core, &[body], Some(body), &[]).unwrap();
+        let note = active.note().unwrap();
+        assert!(
+            note.contains("Flow: Flow note.") && note.contains("/flow:design: Use the flow tools"),
+            "{note}"
+        );
+        assert!(!note.contains("Other"));
+        assert!(active.requires_command_tools());
+        assert_eq!(active.servers(Path::new("/copy")).unwrap().len(), 1);
+        let follow_up =
+            AgentExtensions::read(&app.core, &[body, "Continue"], Some("Continue"), &[]).unwrap();
+        assert!(follow_up.requires_command_tools());
+        assert!(!follow_up.note().unwrap().contains("Commands invoked"));
+        let document =
+            AgentExtensions::read(&app.core, &[], None, &["models/orders.demo.yaml".into()])
+                .unwrap();
+        assert_eq!(document.servers(Path::new("/copy")).unwrap().len(), 1);
+        assert!(!document.requires_command_tools());
+        let inert =
+            AgentExtensions::read(&app.core, &["> /flow:design\n\n`/flow:design`"], None, &[])
+                .unwrap();
+        assert!(inert.note().is_none());
+        app.set_plugin_enabled("flow", false).unwrap();
+        let disabled_history =
+            AgentExtensions::read(&app.core, &[body], Some("Continue"), &[]).unwrap();
+        assert!(disabled_history.note().is_none());
+        assert!(
+            disabled_history
+                .servers(Path::new("/copy"))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            AgentExtensions::read(&app.core, &[body], Some(body), &[])
+                .unwrap_err()
+                .to_string()
+                .contains("unavailable")
+        );
+    }
+
     /// Extensions without agent tools or notes give a session nothing; the others give one
     /// server each, rooted in the session's working directory, and one note line each, in id
     /// order.
@@ -152,7 +279,7 @@ mod tests {
         assert_eq!(
             both.note().as_deref(),
             Some(
-                "Installed extensions:\na-flow name: Use the flow tools.\nb-notes name: Notes only."
+                "Extensions active for this work:\na-flow name: Use the flow tools.\nb-notes name: Notes only."
             )
         );
         let program_path = |id: &str| {

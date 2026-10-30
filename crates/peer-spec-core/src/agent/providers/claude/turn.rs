@@ -158,14 +158,8 @@ pub(in crate::agent) fn turn(
         &policy,
         &mcp_servers,
     );
-    let continuation = continuity::load(&*state.reads()?, run)?;
-    if continuation
-        .boundary
-        .as_ref()
-        .is_some_and(|previous| previous != &requested)
-    {
-        return Err(continuity::refused());
-    }
+    let continuation =
+        continuity::load(&*state.reads()?, run)?.for_extension_boundary(&requested)?;
     capture.write_turn_context(
         &continuation,
         continuation.thread_id.is_some(),
@@ -285,10 +279,10 @@ pub(in crate::agent) fn turn(
 }
 
 /// The context boundary a Claude Code session keeps: resuming it with another contract, policy,
-/// working directory (the workspace), repository, deny list or set of extension MCP servers is
-/// refused (D20, SPEC-031 §5). A context without extension servers records none, as before
-/// extensions existed. The grant is not part of it: a session resumes with another tool set
-/// (proven), so the commands setting applies from the next turn (SPEC-016, changed 2026-10-14).
+/// working directory (the workspace), repository or deny list is refused. A changed extension
+/// MCP server set opens a replacement session with the local discussion replayed. A context
+/// without extension servers records none, as before extensions existed. The grant is not part
+/// of it: a session resumes with another tool set (proven), so the commands setting applies from the next turn (SPEC-016, changed 2026-10-14).
 pub(super) fn boundary(
     working_directory: &std::path::Path,
     repository_root: &std::path::Path,

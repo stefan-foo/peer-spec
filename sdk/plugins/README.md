@@ -91,6 +91,40 @@ text = "This project uses the example viewer (*.hello.json)."   # 1 to 1,000 cha
   malformed `changes` list (more entries, a missing or extra `before`, an unknown `change`) makes the whole answer
   malformed: the proposal cannot be accepted, as when the program does not answer.
 
+### Agent commands and activation
+
+Both view and program extensions can declare slash workflows:
+
+```toml
+[[contributes.commands]]
+name = "design"
+description = "Design or refine an example document"
+instructions = "Inspect the relevant model, establish its rules and outcomes, then validate the requested changes."
+```
+
+The app namespaces this as `/hello-viewer:design` using the manifest's `id`. Names use the extension ID
+syntax, are unique within that extension, and cannot collide with built-in `/design`. Descriptions are
+nonempty single-line text of at most 1,024 characters; instructions are nonempty single-line text of at
+most 8,000 characters. Commands require a new app that recognizes `contributes.commands`; older packages
+without the contribution remain readable. Older apps reject the unknown contribution explicitly.
+
+The slash menu always shows the extension's name. A selected command is stored as a canonical Markdown
+link in the existing message body, so drafts, copy/paste, editing and history retain its identity. A typed
+`/extension-id:command` outside code, links and quotes invokes the same workflow. Missing or disabled
+selections in the current request are refused before the agent starts. Turning off or removing an extension
+ends activation from historical commands without changing their messages.
+
+Installation and enabling alone do not supply agent notes or tools. A human command activates its
+extension for the discussion's follow-up turns; only the current invocation supplies its command task
+instructions. An agent request anchored to, or explicitly referencing, a document activates the enabled
+extension that owns that document's suffix. Opening a document starts no program. Other extension notes
+and tools stay absent. Commands aimed at a live turn must be queued for the next turn so their tools can
+be loaded safely. If the tools change, a normal turn starts a fresh provider session and replays the
+captured discussion while retaining its local history. Compact now may require that normal turn first.
+Native OpenCode 2.x receives notes only for document work; an explicitly selected command whose extension
+contributes tools is refused with a provider alternative. Codex, Claude Code and OpenCode ACP support
+these tools. Existing source, sandbox and review boundaries still apply.
+
 Package limits: zip at most 32 MiB, at most 2,000 files, at most 64 MiB uncompressed; no symlinks. File names are
 UTF-8 and use `/` between parts: no empty, `.` or `..` part, no leading `/`, and no `\` or `:` anywhere. Two names
 that differ only by letter case (`Viewer.html` and `viewer.html`) are refused, because some file systems treat them as

@@ -499,9 +499,9 @@ impl Workbench {
             };
         let directory = data.join(DIRECTORY).join(uuid::Uuid::new_v4().to_string());
         let (capture, scratch) = capture::session_folders(&directory)?;
-        // The session resumes with the extensions its next turn would get, so a changed set is
-        // refused like that turn (SPEC-031 §5).
-        let extensions = super::extensions::AgentExtensions::read(&self.core)?;
+        // Compact resumes only compatible tools. A changed set needs a normal turn first,
+        // which can restart the provider and replay the captured discussion.
+        let extensions = capture::extensions_for_conversation(&self.core, conversation_id)?;
         let place = SessionPlace {
             repository: &repository,
             capture: &capture,

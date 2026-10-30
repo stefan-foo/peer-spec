@@ -12,6 +12,8 @@
 import type {
   AgentSkill,
   EncodedPeerToken,
+  ExtensionCommand,
+  LocatedExtensionCommand,
   LocatedPeerToken,
   LocatedSkillMention,
   LocatedSpecReference,
@@ -97,8 +99,15 @@ export function projectBody(
   located: readonly LocatedSkillMention[],
   peers: readonly LocatedPeerToken[] = [],
   references: readonly LocatedSpecReference[] = [],
+  commands: readonly LocatedExtensionCommand[] = [],
 ): Projection {
   const found: Found[] = [
+    ...commands.map((command) => ({
+      start: command.start_utf16,
+      end: command.end_utf16,
+      shown: command.label,
+      path: `Extension: ${command.plugin_id}`,
+    })),
     ...located.map((mention) => ({
       start: mention.start_utf16,
       end: mention.end_utf16,
@@ -146,14 +155,17 @@ export function mayHoldReference(text: string): boolean {
   return text.includes("](peer-ref:");
 }
 
-/**
- * Where the skill mentions, the agent and person tokens and the `#` references of a text come
- * from: the core's codecs.
- */
+/** Whether text contains a canonical extension command selection. */
+export function mayHoldExtensionCommand(text: string): boolean {
+  return text.includes("](peer-command:");
+}
+
+/** Core codecs used by inputs, restored drafts and message copy. */
 export interface MentionLocators {
   skills: (text: string) => Promise<LocatedSkillMention[]>;
   peers: (text: string) => Promise<LocatedPeerToken[]>;
   references: (text: string) => Promise<LocatedSpecReference[]>;
+  commands?: (text: string) => Promise<LocatedExtensionCommand[]>;
 }
 
 /**
@@ -163,12 +175,16 @@ export interface MentionLocators {
  */
 export async function locateProjection(body: string, locate: MentionLocators): Promise<Projection> {
   if (body.trim() === "") return projectBody(body, []);
-  const [skills, peers, references] = await Promise.all([
+  if (mayHoldExtensionCommand(body) && locate.commands === undefined) {
+    throw new Error("Extension command selections could not be read.");
+  }
+  const [skills, peers, references, commands] = await Promise.all([
     locate.skills(body),
     mayHoldPeerToken(body) ? locate.peers(body) : [],
     mayHoldReference(body) ? locate.references(body) : [],
+    mayHoldExtensionCommand(body) && locate.commands !== undefined ? locate.commands(body) : [],
   ]);
-  return projectBody(body, skills, peers, references);
+  return projectBody(body, skills, peers, references, commands);
 }
 
 /** `first`, then `separator`, then `second`, with every mention of both kept at its new place. */
@@ -315,6 +331,21 @@ export function insertionForSkill(skill: Pick<AgentSkill, "name" | "path" | "men
   return {
     text: `${shown} `,
     mentions: [{ start: 0, end: shown.length, source: skill.mention, path: skill.path }],
+  };
+}
+
+/** A selected command retains the core's namespaced identity while showing its compact label. */
+export function insertionForExtensionCommand(command: ExtensionCommand): Insertion {
+  return {
+    text: `${command.label} `,
+    mentions: [
+      {
+        start: 0,
+        end: command.label.length,
+        source: command.source,
+        path: `Extension: ${command.plugin_name}`,
+      },
+    ],
   };
 }
 

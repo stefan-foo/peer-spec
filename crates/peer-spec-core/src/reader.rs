@@ -73,6 +73,16 @@ fn render(source: &str, readers: Option<(&PeerTokenReader, &MessageReferences)>)
             && quoted == 0
             && let Some((tokens, references)) = readers
         {
+            if let Some(label) = crate::extension_commands::canonical_label(dest_url) {
+                replaced = Some("</span>");
+                return Event::Html(
+                    format!(
+                        "<span class=\"peer-command\" title=\"Extension command\">{}",
+                        escape(&label)
+                    )
+                    .into(),
+                );
+            }
             if let Some(pin) = crate::peer_tokens::target(dest_url) {
                 replaced = Some("</span>");
                 return Event::Html(token_element(tokens, &pin, &source[range]).into());
@@ -828,6 +838,30 @@ mod tests {
     use crate::platform::NameCase;
     use crate::spec_path::SpecPath;
     use crate::{Cancellation, files};
+
+    #[test]
+    fn extension_commands_are_highlighted_in_messages_but_inert_in_code_and_quotes() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch("CREATE TABLE people(id TEXT, label TEXT, is_self INTEGER, pin TEXT);")
+            .unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("peer-command-reader-{}", uuid::Uuid::new_v4()));
+        let tokens = crate::peer_tokens::PeerTokenReader::load(&connection, &directory).unwrap();
+        let references = crate::spec_references::MessageReferences::without_specification();
+        let command = "[/event-demo:design](peer-command:event-demo/design)";
+        let source = format!(
+            "{command}\n\n`{command}`\n\n> {command}\n\n[wrong](peer-command:not/valid/path)"
+        );
+        let html = super::render_discussion_message(&source, &tokens, &references);
+        assert_eq!(html.matches("class=\"peer-command\"").count(), 1, "{html}");
+        assert!(html.contains(">/event-demo:design</span>"), "{html}");
+        assert!(
+            !html.contains("href="),
+            "command display never navigates: {html}"
+        );
+        assert!(html.contains("<code>"), "{html}");
+    }
 
     /// SCN-175 and the one path rule: links and images resolve to `/`-separated inventory paths
     /// on every OS, a backslash never separates, and letter case follows the folder's rule.

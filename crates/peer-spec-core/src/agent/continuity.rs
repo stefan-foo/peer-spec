@@ -184,6 +184,30 @@ impl Continuation {
             delivered: Delivered::default(),
         }
     }
+
+    /// Keeps a verified session when its boundary matches, or replays the local transcript into
+    /// a new session when only extension MCP servers changed. All other boundary changes fail
+    /// closed. The old durable binding stays intact until the replacement session is verified.
+    pub(super) fn for_extension_boundary(self, requested: &Value) -> Result<Self, WorkbenchError> {
+        let Some(previous) = &self.boundary else {
+            return Ok(self);
+        };
+        if previous == requested {
+            return Ok(self);
+        }
+        let without_servers = |boundary: &Value| -> Result<Value, WorkbenchError> {
+            let mut boundary = boundary.clone();
+            boundary
+                .as_object_mut()
+                .ok_or_else(refused)?
+                .remove("mcp_servers");
+            Ok(boundary)
+        };
+        if without_servers(previous)? != without_servers(requested)? {
+            return Err(refused());
+        }
+        Ok(Self::new_context())
+    }
 }
 
 /// The typed refusal of a context the provider cannot resume ([`WorkbenchError::ContextRefused`]).
@@ -321,8 +345,20 @@ pub(super) fn bind(
     if changed != 1 {
         return Err(refused());
     }
-    let changed = transaction.execute("UPDATE agent_continuity SET provider_thread_id=?2,boundary=?3,pending_run_id=NULL,provider=?5 WHERE context_id=?1 AND pending_run_id=?4",
-        params![run.context_id, id, serde_json::to_string(boundary)?, run.run_id, run.requested_model.provider.id()])?;
+    let changed = transaction.execute(
+        "UPDATE agent_continuity SET
+        sent_messages=CASE WHEN provider_thread_id IS NOT ?2 THEN '[]' ELSE sent_messages END,
+        delivered=CASE WHEN provider_thread_id IS NOT ?2 THEN NULL ELSE delivered END,
+        provider_thread_id=?2,boundary=?3,pending_run_id=NULL,provider=?5
+        WHERE context_id=?1 AND pending_run_id=?4",
+        params![
+            run.context_id,
+            id,
+            serde_json::to_string(boundary)?,
+            run.run_id,
+            run.requested_model.provider.id()
+        ],
+    )?;
     if changed != 1 {
         return Err(refused());
     }
@@ -407,6 +443,36 @@ pub(super) fn owns_discussion(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extension_tool_changes_replay_history_but_security_changes_are_refused() {
+        let previous = json!({"provider":"claude-code", "policy_version":3,
+            "working_directory":"/copy", "mcp_servers":["peerspec-flow"]});
+        let continuation = || Continuation {
+            thread_id: Some("old-session".into()),
+            boundary: Some(previous.clone()),
+            sent_messages: json!([["message", 1]]),
+            delivered: Delivered {
+                review_note: true,
+                ..Delivered::default()
+            },
+        };
+        let same = continuation().for_extension_boundary(&previous).unwrap();
+        assert_eq!(same.thread_id.as_deref(), Some("old-session"));
+        assert!(same.delivered.review_note);
+        let mut changed = previous.clone();
+        changed["mcp_servers"] = json!(["peerspec-flow", "peerspec-other"]);
+        let fresh = continuation().for_extension_boundary(&changed).unwrap();
+        assert!(fresh.thread_id.is_none());
+        assert!(fresh.boundary.is_none());
+        assert_eq!(fresh.sent_messages, json!([]));
+        assert_eq!(fresh.delivered, Delivered::default());
+        changed["working_directory"] = json!("/another-copy");
+        assert!(matches!(
+            continuation().for_extension_boundary(&changed),
+            Err(WorkbenchError::ContextRefused(_))
+        ));
+    }
 
     /// SCN-225: the instructions describe the policy commands run under and name no integration,
     /// so a disabled one is never suggested; they describe the private copy (REQ-105.6).

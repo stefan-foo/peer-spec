@@ -118,7 +118,7 @@ pub(in crate::agent) fn turn(
     let mut transport = opened.transport;
     capture.repository.verify()?;
     stop.check()?;
-    let response = open_thread(
+    let (response, resumed) = open_thread(
         state,
         run,
         configuration,
@@ -135,7 +135,9 @@ pub(in crate::agent) fn turn(
         .as_str()
         .ok_or_else(continuity::refused)?
         .to_owned();
-    compaction::maintain(state, run, capture, &thread_id, &mut transport, stop)?;
+    if resumed {
+        compaction::maintain(state, run, capture, &thread_id, &mut transport, stop)?;
+    }
     run.effective_model = response["model"].as_str().map(ModelRef::codex);
     run.effective_reasoning_effort = response["reasoningEffort"].as_str().map(str::to_owned);
     stop.check()?;
@@ -222,7 +224,9 @@ mod input_tests {
     }
 }
 
-/// Establishes continuity before any user turn; never substitutes start for a rejected resume.
+/// Establishes continuity before any user turn. Only a verified change of extension tools opens
+/// a replacement session with the local transcript; a rejected resume never becomes a start.
+/// Returns the verified response and whether the thread resumed (a new thread needs no compaction).
 ///
 /// The continuity fence set before `thread/start` or `thread/resume` is cleared whenever that
 /// request fails before a response was processed: an explicit rejection, a stop, a timeout or a
@@ -251,7 +255,7 @@ fn open_thread(
     approvals: policy::Approvals,
     image_input: InputSupport,
     transport: &mut Transport,
-) -> Result<Value, WorkbenchError> {
+) -> Result<(Value, bool), WorkbenchError> {
     let mut continuation = continuity::load(&*state.reads()?, run)?;
     if capture.compact_requested()? {
         // The worker context is compacted before this turn (`compaction::maintain`), so the turn
@@ -266,13 +270,16 @@ fn open_thread(
         integration_settings,
         policy,
     )?;
-    let previous: Option<Boundary> = continuation
+    let mut previous: Option<Boundary> = continuation
         .boundary
         .clone()
         .map(serde_json::from_value)
         .transpose()?;
     if let Some(boundary) = &previous {
-        boundary.verify_requested(&requested)?;
+        if boundary.extension_tools_changed(&requested)? {
+            continuation = continuity::Continuation::new_context();
+            previous = None;
+        }
     }
     capture.write_turn_context(
         &continuation,
@@ -342,7 +349,7 @@ fn open_thread(
             crate::conversations::publish_changed(&state, &run.conversation_id)?;
         }
     }
-    Ok(response)
+    Ok((response, continuation.thread_id.is_some()))
 }
 
 /// The requested boundary of a thread at `place` ([`boundary::requested`]) with the digest of

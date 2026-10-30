@@ -287,6 +287,11 @@ pub(super) fn admit(
     if sending {
         return Err(sending_refusal());
     }
+    if !crate::extension_commands::decode(&body)?.is_empty() {
+        return Err(WorkbenchError::Conflict(
+            "Extension commands need a new turn to load their instructions and tools. Queue this message to send after the current turn instead of choosing Steer now.".into(),
+        ));
+    }
     if body.len() > 256 * 1024 {
         return Err(WorkbenchError::Limit(
             "A steering message is limited to 256 KiB.".into(),
@@ -791,6 +796,28 @@ mod tests {
             claim(&app.writer().unwrap().store.connection, &run.run_id)
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn extension_commands_refuse_live_steering_without_losing_or_posting_the_request() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = running(&app, &fixture.run_id);
+        let request = uuid::Uuid::new_v4().to_string();
+        let before = app.list_messages(&run.conversation_id, 0).unwrap().len();
+        let error = app
+            .steer_text(
+                &run.run_id,
+                &request,
+                "[/flow:design](peer-command:flow/design) Check retries",
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("Queue this message"), "{error}");
+        assert!(app.agent_steering(&request).unwrap().is_none());
+        assert_eq!(
+            app.list_messages(&run.conversation_id, 0).unwrap().len(),
+            before
         );
     }
 

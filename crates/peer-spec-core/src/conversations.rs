@@ -1498,7 +1498,7 @@ pub(crate) fn first_message_title(
 /// Uses the opening sentence (or its first 80 Unicode characters) as the provisional name; a
 /// selected skill reads as its `$name`, not its link.
 fn initial_title(body: &str) -> String {
-    let normalized = crate::skill_mentions::readable(body)
+    let normalized = crate::extension_commands::readable(&crate::skill_mentions::readable(body))
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");

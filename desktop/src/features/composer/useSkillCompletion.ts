@@ -43,10 +43,10 @@ const sameToken = (a: CompletionToken | null, b: CompletionToken | null): boolea
 export type SkillCatalogSource = (operationId: string) => Promise<SkillCatalog>;
 
 /** The triggers whose rows come from a catalog the core discovers and ranks. */
-export type CatalogTrigger = Extract<CompletionTrigger, "$" | "#">;
+export type CatalogTrigger = Extract<CompletionTrigger, "$" | "#" | "/">;
 
 function isCatalogTrigger(trigger: CompletionTrigger): trigger is CatalogTrigger {
-  return trigger === "$" || trigger === "#";
+  return trigger === "$" || trigger === "#" || trigger === "/";
 }
 
 /** A discovered catalog: the core ranks it for each query; `diagnostic` names entries it could not read. */
@@ -55,7 +55,7 @@ export interface RankedCatalog {
   diagnostic: string | null;
 }
 
-/** A catalog source beside the skills: `#` references (SPEC-018 §10). */
+/** A catalog source beside skills: specification references or installed extension commands. */
 export interface CatalogCompletionSource {
   trigger: CatalogTrigger;
   /** Discovers the catalog; `operationId` identifies a cancellable discovery. */
@@ -67,13 +67,14 @@ const noCatalogs: ReadonlyArray<CatalogCompletionSource> = [];
 
 /**
  * The suggestions of one text input (a composer, or the refiner's instructions). `$` lists skills
- * and `#` the `catalogs` given for it: a catalog is discovered from its source when a token of its
+ * and `#` or `/` the `catalogs` given for it: a catalog is discovered from its source when a token of its
  * trigger is typed (skill discovery starts the provider's metadata discovery, so it never happens
  * because a view rendered), and again after a failed discovery when the next token starts. Ranking
  * is the core's; the matches shown stay until the answer for the newest query arrives, and a
  * superseded answer is dropped. `local` adds the box's own sources (`@`, `/`), whose rows follow
  * the query at once. A new `sourceKey` (the composer's model moved to another provider) discards
- * the skills discovered for the previous one, cancelling a discovery still running.
+ * the skills discovered for the previous one, cancelling a discovery still running. Slash commands
+ * are read from the registry for each editing interaction and merged with the built-in commands.
  */
 export function useCompletion(
   source: SkillCatalogSource,
@@ -101,6 +102,7 @@ export function useCompletion(
   const shown = useRef<CompletionToken | null>(null);
   const discovery = useRef(new Map<CatalogTrigger, string>());
   const failed = useRef<Set<CatalogTrigger>>(new Set());
+  const commandsDiscovered = useRef(false);
   const ranking = useRef(0);
 
   // Closing the composer cancels a discovery still running, which ends the provider child with it.
@@ -114,7 +116,12 @@ export function useCompletion(
   );
 
   const discover = useCallback((trigger: CatalogTrigger) => {
-    if (discovery.current.has(trigger) || failed.current.has(trigger)) return;
+    if (
+      discovery.current.has(trigger) ||
+      failed.current.has(trigger) ||
+      (trigger === "/" && commandsDiscovered.current)
+    )
+      return;
     const discoverCatalog =
       trigger === "$"
         ? (operation: string) =>
@@ -136,6 +143,7 @@ export function useCompletion(
         // A discovery for a previous source key was dropped.
         if (discovery.current.get(trigger) !== operation) return;
         discovery.current.delete(trigger);
+        if (trigger === "/") commandsDiscovered.current = true;
         setLoading((current) => ({ ...current, [trigger]: false }));
         setDiscovered((current) => ({ ...current, [trigger]: catalog }));
         setDiagnostics((current) => ({ ...current, [trigger]: catalog.diagnostic }));
@@ -175,7 +183,12 @@ export function useCompletion(
     if (shown.current?.trigger === "$") discover("$");
   }, [sourceKey, discover]);
 
-  const catalogTrigger = token !== null && isCatalogTrigger(token.trigger) ? token.trigger : null;
+  const catalogTrigger =
+    token !== null &&
+    isCatalogTrigger(token.trigger) &&
+    (token.trigger === "$" || catalogs.some((entry) => entry.trigger === token.trigger))
+      ? token.trigger
+      : null;
   const catalogQuery = catalogTrigger === null || token === null ? null : token.query;
   const catalog = catalogTrigger === null ? undefined : discovered[catalogTrigger];
   useEffect(() => {
@@ -205,9 +218,12 @@ export function useCompletion(
     setRanked([]);
   }
   const matches = useMemo<ReadonlyArray<CompletionItem>>(() => {
-    if (localSource !== undefined && localQuery !== null) return localSource.items(localQuery);
+    if (localSource !== undefined && localQuery !== null) {
+      const items = localSource.items(localQuery, token?.start);
+      return catalogTrigger === "/" ? [...items, ...ranked] : items;
+    }
     return ranked;
-  }, [localSource, localQuery, ranked]);
+  }, [localSource, localQuery, ranked, catalogTrigger, token?.start]);
   const track = useCallback(
     (text: string, caret: number, blocked: boolean) => {
       const found = blocked ? null : findCompletionToken(text, caret, triggers);
@@ -215,6 +231,20 @@ export function useCompletion(
         // The next token starts afresh: Escape no longer applies, and a failed discovery may be retried.
         dismissed.current = null;
         failed.current.clear();
+        // Extensions can be enabled or removed while this composer stays open. A fresh slash
+        // token reads the registry again; this never starts an extension or a provider.
+        if (commandsDiscovered.current || discovery.current.has("/")) {
+          discovery.current.delete("/");
+          commandsDiscovered.current = false;
+          setDiscovered((current) => {
+            if (current["/"] === undefined) return current;
+            const next = { ...current };
+            delete next["/"];
+            return next;
+          });
+          setLoading((current) => ({ ...current, "/": false }));
+          setRanked([]);
+        }
         ranking.current += 1;
         shown.current = null;
         setToken(null);
@@ -226,8 +256,10 @@ export function useCompletion(
       shown.current = found;
       setToken(found);
       // A local list starts on its first row whenever what was typed changes it; a catalog when ranked.
-      if (isCatalogTrigger(found.trigger)) discover(found.trigger);
-      else setSelectedIndex(0);
+      if (isCatalogTrigger(found.trigger)) {
+        if (found.trigger === "/") setSelectedIndex(0);
+        discover(found.trigger);
+      } else setSelectedIndex(0);
     },
     [discover, triggers],
   );
