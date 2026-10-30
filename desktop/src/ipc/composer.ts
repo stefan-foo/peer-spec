@@ -11,6 +11,8 @@ import type {
   DocumentSelection,
   Draft,
   EncodedPeerToken,
+  ExtensionCommand,
+  LocatedExtensionCommand,
   LocatedPeerToken,
   LocatedSkillMention,
   LocatedSpecReference,
@@ -292,4 +294,14 @@ export function declineAgentRequest(messageId: string): Promise<null> {
  */
 export function steerAgentWithMessage(messageId: string): Promise<SteerWithMessage> {
   return call("steer_agent_with_message", { message_id: messageId });
+}
+
+/** Lists enabled extension commands without starting their programs or a provider. */
+export function listExtensionCommands(): Promise<ExtensionCommand[]> {
+  return call("list_extension_commands", {});
+}
+
+/** Locates persisted command selections in source text without requiring an installed extension. */
+export function locateExtensionCommands(body: string): Promise<LocatedExtensionCommand[]> {
+  return call("locate_extension_commands", { body });
 }

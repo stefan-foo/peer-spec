@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { fire, mount, pressKey, queryOf } from "../../components/mountForTest";
 import type { Draft } from "../../generated/bindings";
+import { sourceOf } from "./mentionProjection";
 import { ComposerSession } from "./composerSession";
 import { SkillInput } from "./SkillInput";
 
@@ -50,6 +51,7 @@ function offlineSession(): ComposerSession {
         compactAgentContext: never,
         stopAgent: never,
         locateSkillMentions: never,
+        locateExtensionCommands: never,
         locatePeerTokens: never,
         locateReferences: never,
         prepareSkillMentions: never,
@@ -82,6 +84,51 @@ function mountInput(send: () => void, submitsOnReturn = true, readOnly = false) 
 }
 
 describe("SkillInput", () => {
+  it("inserts an extension command as highlighted text with its canonical source", () => {
+    const session = offlineSession();
+    session.setProjection({ text: "/ev", mentions: [] });
+    const command = {
+      plugin_id: "event-demo",
+      plugin_name: "Event demo viewer",
+      name: "design",
+      label: "/event-demo:design",
+      description: "Design a sample view",
+      source: "[/event-demo:design](peer-command:event-demo/design)",
+    };
+    const sources = [
+      { trigger: "/" as const, items: () => [{ kind: "extensionCommand" as const, command }] },
+    ];
+    function Input() {
+      const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+      return h(SkillInput, {
+        editor: session,
+        projection: snapshot.projection,
+        disabled: false,
+        label: "Message",
+        placeholder: "Message",
+        catalog: () => Promise.resolve({ skills: [], diagnostics: [] }),
+        sources,
+        focusRequest: 0,
+        onSend: vi.fn(),
+        onFailure: vi.fn(),
+      });
+    }
+    const view = mount(h(Input));
+    const field = queryOf(view.container, "textarea", HTMLTextAreaElement);
+    vi.spyOn(field, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 300, 360, 80));
+    act(() => {
+      field.focus();
+      field.setSelectionRange(3, 3);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(document.body.textContent).toContain("Event demo viewer");
+    pressKey(field, "Enter");
+    expect(field.value).toBe("/event-demo:design ");
+    expect(view.container.querySelector("mark")?.textContent).toBe(command.label);
+    expect(sourceOf(session.getProjection())).toBe(`${command.source} `);
+    view.unmount();
+  });
+
   function suggestedInput({
     text = "",
     suggestedPrompt = "Yes, make this change",

@@ -16,6 +16,7 @@ import type {
   FollowUpReceipt,
   FollowUpRequest,
   InlineChatDefaults,
+  LocatedExtensionCommand,
   LocatedPeerToken,
   LocatedSpecReference,
   LocatedSkillMention,
@@ -45,6 +46,7 @@ import {
   joinProjections,
   locateProjection,
   mayHoldReference,
+  mayHoldExtensionCommand,
   projectBody,
   sourceOf,
 } from "./mentionProjection";
@@ -116,6 +118,7 @@ export interface ComposerApi extends SubmissionApi {
   compactAgentContext: (operationId: string, conversationId: string) => Promise<CompactionOutcome>;
   stopAgent: (runId: string) => Promise<unknown>;
   locateSkillMentions: (body: string) => Promise<LocatedSkillMention[]>;
+  locateExtensionCommands: (body: string) => Promise<LocatedExtensionCommand[]>;
   locatePeerTokens: (body: string) => Promise<LocatedPeerToken[]>;
   locateReferences: (body: string) => Promise<LocatedSpecReference[]>;
   /** The body as it is sent to `provider`: typed `$name`s of its skills pinned, every selection checked. */
@@ -478,14 +481,16 @@ export class ComposerSession {
     let located: LocatedSkillMention[] = [];
     let peers: LocatedPeerToken[] = [];
     let references: LocatedSpecReference[] = [];
+    let commands: LocatedExtensionCommand[] = [];
     let failure: string | null = null;
     if (body.trim() !== "") {
       try {
         located = await this.deps.api.locateSkillMentions(body);
         if (mayHoldPeerToken(body)) peers = await this.deps.api.locatePeerTokens(body);
         if (mayHoldReference(body)) references = await this.deps.api.locateReferences(body);
+        if (mayHoldExtensionCommand(body)) commands = await this.deps.api.locateExtensionCommands(body);
       } catch (error: unknown) {
-        failure = `The draft’s skill selections, tags and references could not be read: ${describeFailure(error)} They are shown as text.`;
+        failure = `The draft’s selections, tags and references could not be read: ${describeFailure(error)} They are shown as text.`;
       }
     }
     if (this.current.loaded) return;
@@ -494,7 +499,7 @@ export class ComposerSession {
       loaded: true,
       failure,
       // Text typed before the mentions were located stays as it is.
-      ...(typed ? {} : { projection: projectBody(body, located, peers, references) }),
+      ...(typed ? {} : { projection: projectBody(body, located, peers, references, commands) }),
     });
     this.requestState();
   }
@@ -997,7 +1002,7 @@ export class ComposerSession {
         this.patch({ failure: "Message not sent: the draft could not be saved. Your draft is kept." });
         return;
       }
-      const checked = await this.checkSkills();
+      const checked = await this.prepareSelections();
       if (!checked) return;
       await this.submitFrozen();
     } finally {
@@ -1030,13 +1035,16 @@ export class ComposerSession {
    * Pinned skill selections must still match the provider's current discovery (a damaged or changed one is
    * refused). A message to your agent with a typed `$name` of one of the model's skills takes that skill as a
    * selection, saved into the draft before it is sent, so it shows in the transcript like a chosen one.
+   * Extension commands are validated and canonicalized by the same core preparation call without
+   * discovering provider skills for a command-only body.
    */
-  private async checkSkills(): Promise<boolean> {
+  private async prepareSelections(): Promise<boolean> {
     const body = this.current.draft.body;
     try {
       const located = await this.deps.api.locateSkillMentions(body);
       const mayType = this.frozen?.to.kind === "own_agent" && body.includes("$");
-      if (located.length === 0 && !mayType) return true;
+      const mayInvokeCommand = this.frozen?.to.kind === "own_agent" && body.includes("/");
+      if (located.length === 0 && !mayType && !mayInvokeCommand) return true;
       // The provider the message is sent to: the explicit choice, else the one the core would use (as the `$` list shows).
       const provider = this.current.model?.model.provider ?? this.state?.selection?.model.provider ?? null;
       const prepared = await this.deps.api.prepareSkillMentions(
@@ -1056,7 +1064,7 @@ export class ComposerSession {
       return true;
     } catch (error: unknown) {
       this.patch({
-        failure: `Skill selection could not be validated: ${describeFailure(error)} Your draft is retained; select the skill again.`,
+        failure: `A selection could not be validated: ${describeFailure(error)} Your draft is retained; select it again.`,
       });
       return false;
     }
@@ -1551,6 +1559,7 @@ export class ComposerSession {
         skills: (text) => api.locateSkillMentions(text),
         peers: (text) => api.locatePeerTokens(text),
         references: (text) => api.locateReferences(text),
+        commands: (text) => api.locateExtensionCommands(text),
       });
     } catch {
       return projectBody(body, []);

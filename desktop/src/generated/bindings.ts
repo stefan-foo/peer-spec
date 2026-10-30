@@ -3080,6 +3080,16 @@ export type ExcludedReason =
  */
 "OutsideCreationFolder";
 
+/**  A selectable command of an enabled extension; `source` is its persisted Markdown identity. */
+export type ExtensionCommand = {
+	plugin_id: string,
+	plugin_name: string,
+	name: string,
+	description: string,
+	label: string,
+	source: string,
+};
+
 /**  One message waiting for the discussion's turn to end. */
 export type FollowUp = {
 	id: string,
@@ -3717,6 +3727,17 @@ export type LocalWorktree = {
 	project_label: string | null,
 	/**  It is the checkout this device's agents read for the specification. */
 	current: boolean,
+};
+
+/**  A command's source range for presentation; locating never requires the extension to be installed. */
+export type LocatedExtensionCommand = {
+	plugin_id: string,
+	name: string,
+	label: string,
+	start_utf8: number,
+	end_utf8: number,
+	start_utf16: number,
+	end_utf16: number,
 };
 
 /**

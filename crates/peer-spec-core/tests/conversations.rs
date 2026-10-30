@@ -1865,3 +1865,30 @@ fn an_untrusted_project_takes_project_drafts_but_no_turns() {
     );
     assert_eq!(app.read_draft(&saved.id).unwrap().conversation_id, None);
 }
+
+#[test]
+fn extension_commands_keep_their_source_in_history_and_compact_labels_in_titles() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let draft = app
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &id(),
+        )
+        .unwrap();
+    let body = "[/event-demo:design](peer-command:event-demo/design) Check retries";
+    let draft = app.save_draft(&draft.id, draft.revision, "", body).unwrap();
+    let posted = app
+        .submit_message(&draft.id, draft.revision, &id())
+        .unwrap();
+    assert_eq!(
+        app.read_conversation(&posted.conversation_id)
+            .unwrap()
+            .title,
+        "/event-demo:design Check retries"
+    );
+    assert_eq!(
+        app.list_messages(&posted.conversation_id, 0).unwrap()[0].body,
+        body
+    );
+}

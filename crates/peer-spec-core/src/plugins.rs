@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-mod manifest;
+pub(crate) mod manifest;
 mod package;
 mod program;
 mod registry;
@@ -124,6 +124,14 @@ pub(crate) struct ActiveProgram {
     pub agent_note: Option<String>,
 }
 
+/// A workflow contributed by any enabled extension, independent of whether it ships a program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CommandClaim {
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub command: manifest::CommandContribution,
+}
+
 /// A file of an active extension, served to the viewer frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginAsset {
@@ -144,6 +152,7 @@ pub(crate) struct Claims {
     active: Vec<String>,
     /// Sorted by id.
     programs: Vec<ActiveProgram>,
+    commands: Vec<CommandClaim>,
 }
 
 impl Claims {
@@ -201,7 +210,22 @@ impl Claims {
             })
             .collect();
         programs.sort_by(|left, right| left.id.cmp(&right.id));
+        let commands = active
+            .iter()
+            .flat_map(|(_, manifest)| {
+                manifest
+                    .commands
+                    .iter()
+                    .cloned()
+                    .map(|command| CommandClaim {
+                        plugin_id: manifest.id.clone(),
+                        plugin_name: manifest.name.clone(),
+                        command,
+                    })
+            })
+            .collect();
         Ok(Self {
+            commands,
             viewers,
             validators,
             active: active
@@ -245,6 +269,11 @@ impl Claims {
     /// uninstall), which also publishes `SettingsChanged { area: Plugins }`.
     pub(crate) fn programs(&self) -> &[ActiveProgram] {
         &self.programs
+    }
+
+    /// The slash workflows of all active extensions, including viewers with no program.
+    pub(crate) fn commands(&self) -> &[CommandClaim] {
+        &self.commands
     }
 
     /// The active program extension `plugin_id`, if it is one.

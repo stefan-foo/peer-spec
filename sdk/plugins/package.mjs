@@ -36,7 +36,7 @@ const MAX_AGENT_NOTE_CHARACTERS = 1000;
 // The [program] keys, each `<os>-<arch>` as the core names this computer (std::env::consts).
 const PROGRAM_SYSTEMS = ["windows-x86_64", "macos-aarch64", "linux-x86_64"];
 // [[contributes.<point>]] arrays and [contributes.<point>] tables.
-const ARRAY_POINTS = ["viewers", "validators"];
+const ARRAY_POINTS = ["viewers", "validators", "commands"];
 const TABLE_POINTS = ["agent_tools", "agent_notes"];
 
 class PackageError extends Error {
@@ -257,6 +257,7 @@ export function validateManifest(parsed, packagePaths) {
   };
   const viewerTables = [];
   const validatorTables = [];
+  const commandTables = [];
   let programTable = null;
   let agentTools = null;
   let agentNotes = null;
@@ -269,7 +270,9 @@ export function validateManifest(parsed, packagePaths) {
     const point = table.name.slice("contributes.".length);
     if (ARRAY_POINTS.includes(point)) {
       if (!table.array) problems.push(`contributes.${point} must be written [[contributes.${point}]] (line ${table.line})`);
-      else (point === "viewers" ? viewerTables : validatorTables).push(table);
+      else if (point === "viewers") viewerTables.push(table);
+      else if (point === "validators") validatorTables.push(table);
+      else commandTables.push(table);
     } else if (TABLE_POINTS.includes(point)) {
       if (table.array) problems.push(`contributes.${point} must be written [contributes.${point}] (line ${table.line})`);
       else if (point === "agent_tools") agentTools = table;
@@ -376,6 +379,29 @@ export function validateManifest(parsed, packagePaths) {
     }
   }
 
+  const commands = [];
+  const names = new Set();
+  for (const table of commandTables) {
+    unknownKeys(table, ["name", "description", "instructions"], "[[contributes.commands]]");
+    const name = table.values.get("name");
+    const description = table.values.get("description");
+    const instructions = table.values.get("instructions");
+    if (typeof name !== "string" || !ID_PATTERN.test(name)) {
+      problems.push("contributes.commands.name must use 1 to 64 lowercase letters, digits and hyphens, starting with a letter or digit");
+    } else if (names.has(name)) {
+      problems.push(`command "${name}" is declared twice`);
+    }
+    names.add(name);
+    for (const [field, value, limit] of [["description", description, MAX_DESCRIPTION_CHARACTERS], ["instructions", instructions, 8000]]) {
+      if (typeof value !== "string" || value.trim() === "") problems.push(`contributes.commands.${field} needs a non-empty string`);
+      else {
+        const problem = textProblem(`contributes.commands.${field}`, value, limit);
+        if (problem) problems.push(problem);
+      }
+    }
+    commands.push({ name, description, instructions });
+  }
+
   // Like the core, only this computer's program must be in the package; another system's is checked when the package
   // is installed there.
   const system = currentSystem();
@@ -385,7 +411,7 @@ export function validateManifest(parsed, packagePaths) {
     }
   }
   if (problems.length > 0) throw new PackageError(problems);
-  return { id, name, version, publisher, viewers, program, validators, agentTools: agentTools !== null, agentNote };
+  return { id, name, version, publisher, viewers, program, validators, agentTools: agentTools !== null, agentNote, commands };
 }
 
 /** This computer's [program] key as the core names it (`std::env::consts::OS`-`ARCH`), such as `windows-x86_64`. */

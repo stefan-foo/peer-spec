@@ -84,7 +84,7 @@ pub(in crate::agent) fn turn(
     // Web access is not part of the boundary: each turn starts its own process and Peer Spec
     // decides the web tools' permission requests by this turn's switch, so a session resumes
     // with the switch changed (as Claude Code's does). The extensions' MCP servers are, when
-    // there are any (SPEC-031 §5): a changed set needs a new context.
+    // there are any: a changed set opens a replacement session and replays the local discussion.
     let mcp_servers = capture.place().mcp_servers()?;
     let mut boundary = json!({"provider":kind.id(),"contract":1,"policy_version":policy.version(),
         "working_directory":capture.working_directory(),"repository_root":capture.repository.root,
@@ -93,14 +93,8 @@ pub(in crate::agent) fn turn(
         boundary["project_write_directory"] = json!(project);
     }
     extensions::add_to_boundary(&mut boundary, &mcp_servers);
-    let continuation = continuity::load(&*state.reads()?, run)?;
-    if continuation
-        .boundary
-        .as_ref()
-        .is_some_and(|previous| previous != &boundary)
-    {
-        return Err(continuity::refused());
-    }
+    let continuation =
+        continuity::load(&*state.reads()?, run)?.for_extension_boundary(&boundary)?;
     let mut client = Client::start(
         kind,
         command,

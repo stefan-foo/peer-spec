@@ -1291,9 +1291,8 @@ fn without_extensions_acp_sessions_carry_no_mcp_servers() {
     );
 }
 
-/// SPEC-031 §5: an extension with agent tools and a note gives every session of the context its
-/// stdio MCP server, rooted in the turn's working directory, and records it in the boundary; the
-/// note is sent on the context's first turn and not repeated while it is unchanged.
+/// Explicit command activation gives the context its extension's MCP server and instructions;
+/// a follow-up retains those tools without repeating unchanged notes.
 #[test]
 fn an_extension_gives_acp_sessions_its_server_and_note_once() {
     let provider = FakeAgent::new(script(completed("OpenCode answer.")));
@@ -1304,6 +1303,7 @@ fn an_extension_gives_acp_sessions_its_server_and_note_once() {
         "Flow",
         ".demo.yaml",
     );
+    follow_up(&provider, "/flow:design Create a model.");
     assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
     follow_up(&provider, "Continue.");
     assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
@@ -1323,22 +1323,23 @@ fn an_extension_gives_acp_sessions_its_server_and_note_once() {
     let prompts = prompt_texts(&provider);
     assert!(
         prompts[0].contains(
-            "<peerspec_extensions kind=\"application\">\nInstalled extensions:\nFlow: Flow note.\n</peerspec_extensions>"
+            "<peerspec_extensions kind=\"application\">\nExtensions active for this work:\nFlow: Flow note."
         ),
         "{}",
         prompts[0]
     );
     assert!(
-        !prompts[1].contains("peerspec_extensions"),
+        prompts[1].contains("Flow: Flow note.")
+            && !prompts[1].contains("Commands invoked in the current human message"),
         "{}",
         prompts[1]
     );
 }
 
-/// SPEC-031 §5 (D6): turning on an extension with agent tools during a conversation changes the
-/// context's server set, so its next turn is refused instead of resuming the session.
+/// Activating extension tools midway opens a replacement session with the local discussion,
+/// then follow-ups resume that replacement.
 #[test]
-fn a_new_extension_server_refuses_the_acp_context() {
+fn an_extension_command_restarts_the_acp_session_with_the_transcript() {
     let provider = FakeAgent::new(script(completed("OpenCode answer.")));
     assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
     crate::plugins::test_support::install_program(
@@ -1348,9 +1349,20 @@ fn a_new_extension_server_refuses_the_acp_context() {
         "Flow",
         ".demo.yaml",
     );
-    follow_up(&provider, "Continue.");
-    let refused = answered(&provider);
-    assert_eq!(refused.status, AgentRunStatus::Failed);
-    assert!(refused.context_refused, "{:?}", refused.error);
+    follow_up(&provider, "/flow:design Design a model.");
+    let activated = answered(&provider);
+    assert_eq!(
+        activated.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        activated.error
+    );
     assert!(params_of(&provider, "session/load").is_empty());
+    assert_eq!(turn_sessions(&provider).len(), 2);
+    let prompts = prompt_texts(&provider);
+    assert!(prompts[1].contains("OpenCode answer."), "{}", prompts[1]);
+    assert!(prompts[1].contains("Design a model."), "{}", prompts[1]);
+    follow_up(&provider, "Continue with the model.");
+    assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
+    assert_eq!(params_of(&provider, "session/load").len(), 1);
 }
