@@ -1444,6 +1444,7 @@ impl Workbench {
             effective_reasoning_effort: None,
             provisional_text: String::new(),
             provisional_html: None,
+            capacity_retry: None,
             error: None,
             question_request: None,
             capture: AgentCaptureState::Pending,
@@ -1616,6 +1617,21 @@ impl Workbench {
         );
         drop(active);
         Ok(run)
+    }
+
+    /// Consumes the pending capacity countdown now. The owning worker performs the single
+    /// retry; repeated clicks cannot admit another run. A late click is a conflict.
+    pub fn retry_capacity_run(&self, run_id: &str) -> Result<(), WorkbenchError> {
+        crate::conversations::valid_id(run_id)?;
+        let state = self.writer()?;
+        let changed = state.store.connection.execute(
+            "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.capacity_retry_requested',json('true')) WHERE id=?1 AND json_extract(snapshot,'$.status')='Running' AND json_type(snapshot,'$.capacity_retry')='object'",
+            [run_id],
+        )?;
+        if changed == 0 {
+            return Err(WorkbenchError::Conflict("The capacity retry is no longer waiting.".into()));
+        }
+        persistence::publish_run(&state, run_id)
     }
 
     /// Wakes the worker of `run_id` to claim newly committed steering. The `Queued` row is the

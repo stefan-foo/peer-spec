@@ -305,6 +305,22 @@ pub(in crate::agent) fn rpc_rejection(method: &str, error: &Value) -> WorkbenchE
     ).trim())
 }
 
+/// Recognizes only a model-capacity refusal. Its bounded message belongs to the run's
+/// user-facing evidence, never the diagnostics stream or arbitrary additional details.
+pub(super) fn capacity_message(error: &Value) -> Option<String> {
+    let message = error["message"].as_str()?;
+    if message.is_empty()
+        || message.len() > 8192
+        || message
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return None;
+    }
+    let lower = message.to_ascii_lowercase();
+    (lower.contains("model") && lower.contains("at capacity")).then(|| message.to_owned())
+}
+
 /// The guidance for a failed turn: [`error_guidance`], else a generic account and configuration hint.
 pub(super) fn turn_failure_guidance(error: &Value) -> &'static str {
     error_guidance(error)
@@ -370,6 +386,23 @@ mod tests {
     use crate::Cancellation;
     use crate::test_support::fake_provider;
     use std::path::PathBuf;
+
+    #[test]
+    fn capacity_message_retains_only_bounded_model_capacity_errors() {
+        let message = "The model `gpt-fixture` is currently at capacity. Please try again later.";
+        assert_eq!(
+            capacity_message(&json!({"message":message})).as_deref(),
+            Some(message)
+        );
+        for error in [
+            json!({"message":"SECRET","codexErrorInfo":"serverOverloaded"}),
+            json!({"message":"Rate limit exceeded for model fixture"}),
+            json!({"message":format!("model at capacity {}", "x".repeat(8192))}),
+            json!({"message":"model at capacity\u{1b}[2J"}),
+        ] {
+            assert_eq!(capacity_message(&error), None);
+        }
+    }
 
     #[test]
     fn codex_error_guidance_keeps_safe_categories_without_private_payloads() {

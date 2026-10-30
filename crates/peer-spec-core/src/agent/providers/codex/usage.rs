@@ -180,6 +180,7 @@ mod tests {
             transport,
             THREAD.into(),
             start_id,
+            json!({}),
         )
         .unwrap();
         crate::agent::runner::finish(&app.core, &run, &output).unwrap();
