@@ -21,6 +21,7 @@ mod digest;
 pub mod discussions;
 pub mod domain;
 pub mod execution;
+pub mod extension_commands;
 mod files;
 pub mod heading_anchor;
 mod instrumentation;

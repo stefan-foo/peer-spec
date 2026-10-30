@@ -3,6 +3,7 @@ import { type ReactNode, createContext, useContext, useEffect, useMemo, useSyncE
 import type { AgentRun, Draft, SubmitReceipt } from "../../generated/bindings";
 import {
   composerStateForDraft,
+  locateExtensionCommands,
   locatePeerTokens,
   locateReferences,
   locateSkillMentions,
@@ -61,6 +62,7 @@ const hostApi: ComposerApi = {
   compactAgentContext,
   stopAgent,
   locateSkillMentions,
+  locateExtensionCommands,
   locatePeerTokens,
   locateReferences,
   prepareSkillMentions,

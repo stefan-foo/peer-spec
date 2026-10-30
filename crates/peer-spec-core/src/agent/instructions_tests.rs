@@ -386,19 +386,28 @@ fn extension_notes_reach_a_context_once_per_text() {
         continuity::Delivered::default(),
         extensions(Some("Use flow_read.")),
     );
-    assert_eq!(sent, entry("Installed extensions:\nFlow: Use flow_read."));
+    assert_eq!(
+        sent,
+        entry("Extensions active for this work:\nFlow: Use flow_read.")
+    );
     let (held, sent, _) = turn(first.clone(), extensions(Some("Use flow_read.")));
     assert_eq!(sent, Value::Null);
     assert_eq!(held, first);
     let (changed, sent, _) = turn(held, extensions(Some("Use flow_trace.")));
-    assert_eq!(sent, entry("Installed extensions:\nFlow: Use flow_trace."));
+    assert_eq!(
+        sent,
+        entry("Extensions active for this work:\nFlow: Use flow_trace.")
+    );
     assert_ne!(changed.extensions_digest, first.extensions_digest);
     // A compaction clears the record (`continuity::compacted`): the notes are stated again.
     let (_, sent, _) = turn(
         continuity::Delivered::default(),
         extensions(Some("Use flow_trace.")),
     );
-    assert_eq!(sent, entry("Installed extensions:\nFlow: Use flow_trace."));
+    assert_eq!(
+        sent,
+        entry("Extensions active for this work:\nFlow: Use flow_trace.")
+    );
 
     let (without, sent, turn_context) = turn(continuity::Delivered::default(), extensions(None));
     assert_eq!(sent, Value::Null);

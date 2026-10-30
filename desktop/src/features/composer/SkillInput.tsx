@@ -12,7 +12,12 @@ import {
 
 import type { AgentSkill } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
-import { locatePeerTokens, locateReferences, locateSkillMentions } from "../../ipc/composer";
+import {
+  locateExtensionCommands,
+  locatePeerTokens,
+  locateReferences,
+  locateSkillMentions,
+} from "../../ipc/composer";
 import { type CompletionItem, type LocalCompletionSource, itemPresentation } from "./completion";
 import { composerHeight } from "./composerHeight";
 import { ImeGuard } from "./imeGuard";
@@ -20,10 +25,12 @@ import {
   type Projection,
   editProjectionAt,
   insertionForReference,
+  insertionForExtensionCommand,
   insertionForSkill,
   isChip,
   locateProjection,
   mayHoldReference,
+  mayHoldExtensionCommand,
   mentionAt,
   replaceRange,
   sourceOfRange,
@@ -189,7 +196,7 @@ export function SkillInput({
   onFiles?: (files: File[]) => void;
   /** The composer's own suggestions beside the skills (`@`, `/`). */
   sources?: ReadonlyArray<LocalCompletionSource>;
-  /** Catalogs the core discovers and ranks beside the skills (`#` references). */
+  /** Catalogs beside skills: `#` references and `/` extension commands. */
   catalogs?: ReadonlyArray<CatalogCompletionSource>;
   /**
    * A suggestion of `sources` was chosen for the typed `start..end`; returns where the caret goes,
@@ -309,8 +316,11 @@ export function SkillInput({
     if (itemPresentation(item).unavailable !== null) return;
     const { start, end } = completion.token;
     if (item.kind === "skill") chooseSkill(item.skill, start, end);
-    else if (item.kind === "reference") {
-      const insertion = insertionForReference(item.reference);
+    else if (item.kind === "reference" || item.kind === "extensionCommand") {
+      const insertion =
+        item.kind === "reference"
+          ? insertionForReference(item.reference)
+          : insertionForExtensionCommand(item.command);
       apply(replaceRange(editor.getProjection(), start, end, insertion), start + insertion.text.length);
     } else {
       const caret = onChooseItem?.(item, start, end) ?? null;
@@ -434,7 +444,12 @@ export function SkillInput({
       onFiles(Array.from(event.clipboardData.files));
       return;
     }
-    if (!text.includes(mentionMarker) && !mayHoldPeerToken(text) && !mayHoldReference(text)) {
+    if (
+      !text.includes(mentionMarker) &&
+      !mayHoldPeerToken(text) &&
+      !mayHoldReference(text) &&
+      !mayHoldExtensionCommand(text)
+    ) {
       // Plain text pastes as the browser does; the edit is picked up by the change event.
       return;
     }
@@ -448,6 +463,7 @@ export function SkillInput({
       skills: locateSkillMentions,
       peers: locatePeerTokens,
       references: locateReferences,
+      commands: locateExtensionCommands,
     }).then(
       (insertion) => {
         const current = editor.getProjection();

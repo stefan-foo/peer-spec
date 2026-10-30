@@ -266,6 +266,11 @@ pub(in crate::agent) fn turn(
         stop.cancellation(),
     )?;
     if transport == Transport::Server {
+        if capture.extensions.requires_command_tools() {
+            return Err(unavailable(
+                "This extension needs agent tools, which Peer Spec cannot provide to OpenCode 2 yet. Choose Codex, Claude Code or OpenCode 1 for this message. No prompt was sent.",
+            ));
+        }
         let lease = checkout(state, &executable, stop.cancellation())?;
         let models = server::catalog::models(&lease.server)?;
         let agent = server::turn::Agent {

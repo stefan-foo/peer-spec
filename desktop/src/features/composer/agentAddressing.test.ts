@@ -95,9 +95,10 @@ describe("the @ list (SCN-363)", () => {
 });
 
 describe("the / list (SCN-364)", () => {
-  it("opens only at the start of the message and offers /ask, /chat and /agent", () => {
+  it("offers built-in commands only at the start while slash completion also opens within text", () => {
     expect(findCompletionToken("/", 1, ["$", "@", "/"])).toMatchObject({ trigger: "/", query: "" });
-    expect(findCompletionToken("see /", 5, ["$", "@", "/"])).toBeNull();
+    expect(findCompletionToken("see /", 5, ["$", "@", "/"])).toMatchObject({ trigger: "/", start: 4 });
+    expect(commandSource({ unavailable: null }).items("", 4)).toEqual([]);
     expect(
       commandSource({ unavailable: null })
         .items("")

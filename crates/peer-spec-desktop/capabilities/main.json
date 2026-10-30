@@ -192,6 +192,8 @@
     "allow-prepare-skill-mentions",
     "allow-rank-skills",
     "allow-locate-skill-mentions",
+    "allow-list-extension-commands",
+    "allow-locate-extension-commands",
     "allow-locate-peer-tokens",
     "allow-reference-candidates",
     "allow-rank-references",

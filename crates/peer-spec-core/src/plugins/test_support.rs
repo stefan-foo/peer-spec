@@ -20,7 +20,7 @@ pub(crate) fn program_entry(id: &str) -> String {
 /// requests, with agent tools and a note, and a program for this computer only.
 pub(crate) fn program_manifest(id: &str, name: &str, suffix: &str) -> String {
     format!(
-        "schema_version = 1\nid = \"{id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\npublisher = \"Tests\"\nkind = \"program\"\n\n[program]\n{system} = \"{program}\"\n\n[[contributes.viewers]]\nsuffix = \"{suffix}\"\nentry = \"viewer.html\"\nrequests = true\n\n[[contributes.validators]]\nsuffix = \"{suffix}\"\n\n[contributes.agent_tools]\n\n[contributes.agent_notes]\ntext = \"{name} note.\"\n",
+        "schema_version = 1\nid = \"{id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\npublisher = \"Tests\"\nkind = \"program\"\n\n[program]\n{system} = \"{program}\"\n\n[[contributes.viewers]]\nsuffix = \"{suffix}\"\nentry = \"viewer.html\"\nrequests = true\n\n[[contributes.validators]]\nsuffix = \"{suffix}\"\n\n[contributes.agent_tools]\n\n[contributes.agent_notes]\ntext = \"{name} note.\"\n\n[[contributes.commands]]\nname = \"design\"\ndescription = \"Design a flow\"\ninstructions = \"Use the flow tools to design the model.\"\n",
         system = current_system(),
         program = program_entry(id),
     )

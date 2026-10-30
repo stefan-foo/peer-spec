@@ -2192,7 +2192,7 @@ fn prepare_run(
         )?;
         let mut capture = capture;
         // The turn's provider session gets the extensions active now (SPEC-031 §5).
-        capture.extensions = extensions::AgentExtensions::read(&state)?;
+        capture.extensions = capture.read_extensions(&state)?;
         // A project discussion's folder starts every turn from its Pending creation (D2).
         capture.new_specification = pending_creation
             .map(|pending| {

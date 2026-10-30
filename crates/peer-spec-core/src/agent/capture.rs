@@ -17,6 +17,21 @@ use std::path::{Path, PathBuf};
 
 pub(in crate::agent) mod attachments;
 
+/// Extension context for Compact now, selected from the last published run's immutable input.
+pub(super) fn extensions_for_conversation(
+    state: &crate::CoreState,
+    conversation_id: &str,
+) -> Result<AgentExtensions, WorkbenchError> {
+    let manifest: Option<String> = state.reads()?.query_row(
+        "SELECT c.manifest FROM agent_runs r JOIN agent_captures c ON c.run_id=r.id WHERE r.conversation_id=?1 ORDER BY r.ordinal DESC LIMIT 1",
+        [conversation_id], |row| row.get(0),
+    ).optional()?;
+    match manifest {
+        Some(text) => serde_json::from_str::<Manifest>(&text)?.read_extensions(state, false),
+        None => Ok(AgentExtensions::default()),
+    }
+}
+
 /// One fully copied capture becomes provider input only after its manifest transaction commits.
 pub(super) struct Capture {
     pub directory: PathBuf,
@@ -95,7 +110,147 @@ struct CapturedMessage {
     ask_answer: bool,
 }
 
+/// The latest explicitly revised human request for one immutable message version. Frozen from
+/// published captures at admission (and queued dispatch), solely for extension activation; neither
+/// the transcript nor the earlier run's evidence is rewritten.
+#[derive(Clone, Serialize, Deserialize)]
+struct InstructionRevision {
+    message_id: String,
+    message_version: i64,
+    body: String,
+}
+
+/// Reads only visible message revisions from this conversation. SQLite selects the latest published
+/// revision for each identity; returned evidence stays within the capture's 8 MiB text limit.
+fn instruction_revisions(
+    connection: &rusqlite::Connection,
+    conversation_id: &str,
+    messages: &[CapturedMessage],
+) -> Result<Vec<InstructionRevision>, WorkbenchError> {
+    let visible = serde_json::to_string(
+        &messages
+            .iter()
+            .map(|message| (&message.id, message.version))
+            .collect::<Vec<_>>(),
+    )?;
+    let mut statement = connection.prepare(
+        "WITH revisions AS (
+            SELECT json_extract(c.manifest,'$.action.trigger_message_id') AS message_id,
+                json_extract(c.manifest,'$.action.trigger_message_version') AS message_version,
+                json_extract(c.manifest,'$.submitted_instruction') AS body,
+                row_number() OVER (PARTITION BY json_extract(c.manifest,'$.action.trigger_message_id'),
+                    json_extract(c.manifest,'$.action.trigger_message_version') ORDER BY r.ordinal DESC) AS latest
+            FROM agent_runs r JOIN agent_captures c ON c.run_id=r.id
+            WHERE r.conversation_id=?1 AND json_extract(c.manifest,'$.instruction_revised_by_user')=1
+                AND EXISTS(SELECT 1 FROM json_each(?2) v
+                    WHERE json_extract(v.value,'$[0]')=json_extract(c.manifest,'$.action.trigger_message_id')
+                    AND json_extract(v.value,'$[1]')=json_extract(c.manifest,'$.action.trigger_message_version'))
+        ) SELECT message_id,message_version,body FROM revisions WHERE latest=1 ORDER BY message_id,message_version"
+    )?;
+    let rows = statement.query_map(params![conversation_id, visible], |row| {
+        Ok(InstructionRevision {
+            message_id: row.get(0)?,
+            message_version: row.get(1)?,
+            body: row.get(2)?,
+        })
+    })?;
+    let mut bytes = 0usize;
+    let mut revisions = Vec::new();
+    for row in rows {
+        let revision = row?;
+        bytes += revision.body.len();
+        if bytes > 8 * 1024 * 1024 {
+            return Err(WorkbenchError::Limit(
+                "Revised instruction history exceeds 8 MiB.".into(),
+            ));
+        }
+        revisions.push(revision);
+    }
+    Ok(revisions)
+}
+
 impl Manifest {
+    /// Keeps the same selection rule for ordinary runs, queued runs and compact context.
+    fn read_extensions(
+        &self,
+        state: &crate::CoreState,
+        invoke_current: bool,
+    ) -> Result<AgentExtensions, WorkbenchError> {
+        let trigger = self.trigger_message();
+        let revised_trigger = trigger.and_then(|message| self.revised_instruction(message));
+        let human_request = if self.instruction_revised_by_user
+            || revised_trigger.is_some()
+            || trigger.is_some_and(CapturedMessage::is_human)
+        {
+            let submitted = self.submitted_instruction.as_deref();
+            let effective = if self.instruction_revised_by_user {
+                submitted.or(revised_trigger)
+            } else {
+                revised_trigger.or(submitted)
+            };
+            effective.or_else(|| trigger.map(|message| message.body.as_str()))
+        } else {
+            None
+        };
+        // Automatic follow-up work keeps the original activation, but does not invoke its task again.
+        let current_body =
+            if invoke_current && self.correction.is_none() && self.reconciliation.is_none() {
+                human_request
+            } else {
+                None
+            };
+        // An edited queued instruction replaces the request, not its immutable transcript evidence.
+        let mut bodies = self
+            .messages
+            .iter()
+            .filter_map(|message| {
+                if self.submitted_instruction.is_some()
+                    && message.id == self.action.trigger_message_id
+                    && message.version == self.action.trigger_message_version
+                {
+                    return None;
+                }
+                self.revised_instruction(message)
+                    .or_else(|| message.is_human().then_some(message.body.as_str()))
+            })
+            .collect::<Vec<_>>();
+        if self.submitted_instruction.is_some()
+            && let Some(body) = human_request
+        {
+            bodies.push(body);
+        }
+        let mut paths = Vec::new();
+        if let Some(evidence) = &self.inline_evidence {
+            let anchor: crate::anchors::SourceAnchor = serde_json::from_str(evidence)?;
+            paths.push(anchor.relative_path().to_owned());
+        }
+        // Only explicit human references count, never the presence of a source in the copy.
+        for body in &bodies {
+            for reference in crate::spec_references::decode(body) {
+                use crate::spec_references::SpecReferenceTarget;
+                match reference.target {
+                    SpecReferenceTarget::File(path)
+                    | SpecReferenceTarget::Heading { path, .. }
+                    | SpecReferenceTarget::Passage { path, .. } => {
+                        paths.push(path.as_str().to_owned())
+                    }
+                    SpecReferenceTarget::Requirement(_) => {}
+                }
+            }
+        }
+        AgentExtensions::read(state, &bodies, current_body, &paths)
+    }
+
+    /// A prior human revision supersedes command meaning while the transcript keeps its source.
+    fn revised_instruction(&self, message: &CapturedMessage) -> Option<&str> {
+        self.instruction_revisions
+            .iter()
+            .find(|revision| {
+                revision.message_id == message.id && revision.message_version == message.version
+            })
+            .map(|revision| revision.body.as_str())
+    }
+
     /// The triggering message at the version the turn was admitted for.
     fn trigger_message(&self) -> Option<&CapturedMessage> {
         self.messages.iter().find(|message| {
@@ -316,6 +471,15 @@ pub(super) struct Manifest {
     delegated_jobs: Vec<serde_json::Value>,
     #[serde(default)]
     submitted_instruction: Option<String>,
+    /// Only an explicit queued-instruction edit grants human provenance to a replacement of an
+    /// app-authored trigger. Older captures default to false; copying a trigger at queue admission
+    /// never grants that authority. The flag does not change the immutable transcript's authorship.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    instruction_revised_by_user: bool,
+    /// Explicit prior human revisions, limited to message versions this capture may read. Older
+    /// captures have none and retain their original transcript meaning.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    instruction_revisions: Vec<InstructionRevision>,
     #[serde(default)]
     intervening_source_operations: Vec<serde_json::Value>,
     /// New ordered sessions may refresh their originating transcript at explicit dispatch.
@@ -641,6 +805,8 @@ impl FrozenInput {
             messages.push(trigger);
         }
         self.manifest.message_version = conversation.message_version;
+        self.manifest.instruction_revisions =
+            instruction_revisions(&state.store.connection, &conversation.id, &messages)?;
         self.manifest.messages = messages;
         Ok(())
     }
@@ -697,6 +863,7 @@ impl FrozenInput {
             |row| row.get(0),
         )?);
         self.manifest.submitted_instruction = Some(instruction.into());
+        self.manifest.instruction_revised_by_user = true;
         self.manifest.proposal_id = uuid::Uuid::new_v4().to_string();
         Ok(())
     }
@@ -1121,6 +1288,8 @@ pub(super) fn freeze_prepared(
     };
     let (intent, trigger_id) = action_request;
     let messages = capture_messages(&state.store.connection, conversation_id, trigger_id)?;
+    let instruction_revisions =
+        instruction_revisions(&state.store.connection, conversation_id, &messages)?;
     let trigger = messages
         .iter()
         .find(|message| message.id == trigger_id && (message.is_human() || message.is_peer_spec()))
@@ -1258,6 +1427,8 @@ pub(super) fn freeze_prepared(
             worker_checkpoint: Vec::new(),
             delegated_jobs,
             submitted_instruction: None,
+            instruction_revised_by_user: false,
+            instruction_revisions,
             intervening_source_operations: Vec::new(),
             queued_session_context: false,
             provisional_title,
@@ -1673,6 +1844,15 @@ impl<'a> SessionPlace<'a> {
 }
 
 impl Capture {
+    /// Chooses extension context only from human requests and this discussion's source association.
+    pub(super) fn read_extensions(
+        &self,
+        state: &crate::CoreState,
+    ) -> Result<AgentExtensions, WorkbenchError> {
+        let manifest: Manifest = serde_json::from_str(&self.manifest)?;
+        manifest.read_extensions(state, true)
+    }
+
     /// Refuses a replaced direct-project directory before any provider receives its write grant.
     pub(super) fn verify_project_directory(&self) -> Result<(), WorkbenchError> {
         if let Some(directory) = &self.project_directory {
@@ -1928,7 +2108,9 @@ impl Capture {
             serde_json::from_value(continuation.sent_messages.clone())?;
         manifest.messages.retain(|message| {
             !continuing
-                || ((manifest.queued_session_context || !message.is_own_answer())
+                || ((manifest.queued_session_context
+                    || receipts.is_empty()
+                    || !message.is_own_answer())
                     && !receipts.contains(&(message.id.clone(), message.version)))
         });
         manifest.turn_files = attachments::deliver(
@@ -3302,6 +3484,365 @@ Later.
             read(&own),
             ids(&[&own, &from_ana, &ana_agent, &earlier_cy, &request])
         );
+    }
+
+    #[test]
+    fn extension_activation_uses_only_human_commands_or_specific_source_associations() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        crate::plugins::test_support::install_program(
+            &app,
+            &fixture.root,
+            "flow",
+            "Flow",
+            ".demo.yaml",
+        );
+        let mut input = request_edit_input(&fixture, &app);
+        input
+            .manifest
+            .messages
+            .iter_mut()
+            .for_each(|message| message.body = "Continue".into());
+        // A model's presence in the specification never activates its extension.
+        input.manifest.sources.push(Source {
+            relative_path: "models/existing.demo.yaml".into(),
+            digest: "test".into(),
+            identity: "test".into(),
+            size: 0,
+        });
+        assert!(
+            input
+                .manifest
+                .read_extensions(&app.core, true)
+                .unwrap()
+                .note()
+                .is_none()
+        );
+        let mut answer = input.manifest.messages[0].clone();
+        answer.id = "agent-answer".into();
+        answer.actor = "codex".into();
+        answer.body = "/flow:design".into();
+        input.manifest.messages.push(answer);
+        assert!(
+            input
+                .manifest
+                .read_extensions(&app.core, true)
+                .unwrap()
+                .note()
+                .is_none()
+        );
+        input.manifest.messages[0].body = "[#model](peer-ref:file/models/orders.demo.yaml)".into();
+        let associated = input.manifest.read_extensions(&app.core, true).unwrap();
+        assert!(associated.note().unwrap().contains("Flow note."));
+        assert_eq!(associated.servers(Path::new("/copy")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn edited_queued_extension_instructions_replace_activation_without_changing_history() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        crate::plugins::test_support::install_program(
+            &app,
+            &fixture.root,
+            "flow",
+            "Flow",
+            ".demo.yaml",
+        );
+        let mut input = request_edit_input(&fixture, &app);
+        input
+            .revise_instruction("/flow:design Design retries", &app.writer().unwrap().store)
+            .unwrap();
+        let active = input.manifest.read_extensions(&app.core, true).unwrap();
+        assert_eq!(active.servers(Path::new("/copy")).unwrap().len(), 1);
+        assert!(active.note().unwrap().contains("/flow:design"));
+        let trigger = input
+            .manifest
+            .messages
+            .iter_mut()
+            .find(|message| message.id == input.manifest.action.trigger_message_id)
+            .unwrap();
+        trigger.body = "/flow:design Original queued task".into();
+        input
+            .revise_instruction("Explain the current approach", &app.writer().unwrap().store)
+            .unwrap();
+        app.set_plugin_enabled("flow", false).unwrap();
+        let removed = input.manifest.read_extensions(&app.core, true).unwrap();
+        assert!(removed.note().is_none());
+        assert!(removed.servers(Path::new("/copy")).unwrap().is_empty());
+        assert!(
+            input
+                .manifest
+                .read_extensions(&app.core, false)
+                .unwrap()
+                .note()
+                .is_none()
+        );
+        assert!(
+            input
+                .manifest
+                .trigger_message()
+                .unwrap()
+                .body
+                .contains("Original queued task")
+        );
+        input
+            .revise_instruction(
+                "/flow:design Use the disabled command",
+                &app.writer().unwrap().store,
+            )
+            .unwrap();
+        assert!(
+            input
+                .manifest
+                .read_extensions(&app.core, true)
+                .unwrap_err()
+                .to_string()
+                .contains("unavailable")
+        );
+    }
+
+    #[test]
+    fn automatic_extension_fixes_retain_tools_without_reinvoking_the_human_command() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        crate::plugins::test_support::install_program(
+            &app,
+            &fixture.root,
+            "flow",
+            "Flow",
+            ".demo.yaml",
+        );
+        let mut input = request_edit_input(&fixture, &app);
+        input
+            .revise_instruction("/flow:design Design retries", &app.writer().unwrap().store)
+            .unwrap();
+        input.correct(Some(super::super::corrections::Correction {
+            prompt: "Fix only the reported validator errors".into(),
+            evidence: super::super::corrections::CorrectionEvidence {
+                root_run_id: "root".into(),
+                origin_run_id: "origin".into(),
+                proposal_id: "proposal".into(),
+                run: crate::agent::RunCorrection {
+                    attempt: 1,
+                    limit: 3,
+                },
+            },
+        }));
+        let automatic = input.manifest.read_extensions(&app.core, true).unwrap();
+        assert_eq!(automatic.servers(Path::new("/copy")).unwrap().len(), 1);
+        assert!(!automatic.note().unwrap().contains("Commands invoked"));
+        input
+            .revise_instruction(
+                "/flow:design Revise the design",
+                &app.writer().unwrap().store,
+            )
+            .unwrap();
+        assert!(
+            input
+                .manifest
+                .read_extensions(&app.core, true)
+                .unwrap()
+                .note()
+                .unwrap()
+                .contains("Commands invoked")
+        );
+        input.manifest.reconciliation = Some(ReconciliationEvidence {
+            origin_run_id: "origin".into(),
+            proposal_id: "proposal".into(),
+            eligible_paths: vec!["model.demo.yaml".into()],
+        });
+        let reconciliation = input.manifest.read_extensions(&app.core, true).unwrap();
+        assert_eq!(reconciliation.servers(Path::new("/copy")).unwrap().len(), 1);
+        assert!(!reconciliation.note().unwrap().contains("Commands invoked"));
+    }
+
+    #[test]
+    fn queued_app_authored_commands_require_an_explicit_human_instruction_revision() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        crate::plugins::test_support::install_program(
+            &app,
+            &fixture.root,
+            "flow",
+            "Flow",
+            ".demo.yaml",
+        );
+        let mut input = request_edit_input(&fixture, &app);
+        for message in &mut input.manifest.messages {
+            message.actor = crate::conversations::Actor::PeerSpec.to_stored();
+            message.body = "/flow:design App-authored text".into();
+        }
+        input
+            .prepare_queued(
+                super::super::scheduling::EditingMode::SingleWorker,
+                super::super::scheduling::EditingOptions::default(),
+            )
+            .unwrap();
+        assert!(
+            input
+                .manifest
+                .read_extensions(&app.core, true)
+                .unwrap()
+                .note()
+                .is_none()
+        );
+        // Legacy captures have no revision provenance and must remain inert for app-authored text.
+        let mut legacy = serde_json::to_value(&input.manifest).unwrap();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("instruction_revised_by_user");
+        let legacy: Manifest = serde_json::from_value(legacy).unwrap();
+        assert!(
+            legacy
+                .read_extensions(&app.core, true)
+                .unwrap()
+                .note()
+                .is_none()
+        );
+        input
+            .revise_instruction(
+                "/flow:design Human's explicit replacement",
+                &app.writer().unwrap().store,
+            )
+            .unwrap();
+        let revised = input.manifest.read_extensions(&app.core, true).unwrap();
+        assert!(revised.note().unwrap().contains("Commands invoked"));
+        assert_eq!(revised.servers(Path::new("/copy")).unwrap().len(), 1);
+        assert!(
+            input
+                .manifest
+                .trigger_message()
+                .unwrap()
+                .body
+                .contains("App-authored text")
+        );
+    }
+
+    #[test]
+    fn published_human_revisions_preserve_extension_activation_in_fresh_admissions_and_corrections()
+    {
+        for (original, revised, expects_tools) in [
+            ("Explain retries", "/flow:design Design retries", true),
+            (
+                "/flow:design Original design request",
+                "Explain retries without designing",
+                false,
+            ),
+        ] {
+            let fixture = ProposalFixture::new();
+            let app = fixture.app();
+            crate::plugins::test_support::install_program(
+                &app,
+                &fixture.root,
+                "flow",
+                "Flow",
+                ".demo.yaml",
+            );
+            crate::agent::output::action_tests::reply(&app, &fixture.conversation_id, original);
+            let mut revised_input = request_edit_input(&fixture, &app);
+            revised_input
+                .revise_instruction(revised, &app.writer().unwrap().store)
+                .unwrap();
+            let published_id = uuid::Uuid::new_v4().to_string();
+            let published = build(
+                &fixture.root.join("state"),
+                &published_id,
+                revised_input,
+                None,
+                &Cancellation::new(),
+                &|| Ok(()),
+            )
+            .unwrap();
+            // Publish the real built capture as prepare_run does, without invoking a provider.
+            let mut run = app.agent_run(&fixture.run_id).unwrap();
+            run.run_id = published_id.clone();
+            {
+                let state = app.writer().unwrap();
+                let tx = rusqlite::Transaction::new_unchecked(
+                    &state.store.connection,
+                    rusqlite::TransactionBehavior::Immediate,
+                )
+                .unwrap();
+                tx.execute(
+                    "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+                    params![
+                        published_id,
+                        fixture.conversation_id,
+                        serde_json::to_string(&run).unwrap()
+                    ],
+                )
+                .unwrap();
+                tx.execute(
+                    "INSERT INTO agent_captures(run_id,manifest,digest) VALUES(?1,?2,?3)",
+                    params![published_id, published.manifest, published.digest],
+                )
+                .unwrap();
+                tx.commit().unwrap();
+            }
+            if !expects_tools {
+                app.set_plugin_enabled("flow", false).unwrap();
+            }
+            // A fresh freeze reads the persisted revision; it does not reuse the edited input.
+            let mut fresh = request_edit_input(&fixture, &app);
+            fresh
+                .prepare_queued(
+                    super::super::scheduling::EditingMode::SingleWorker,
+                    super::super::scheduling::EditingOptions::default(),
+                )
+                .unwrap();
+            let active = fresh.manifest.read_extensions(&app.core, true).unwrap();
+            assert_eq!(
+                !active.servers(Path::new("/copy")).unwrap().is_empty(),
+                expects_tools
+            );
+            fresh.correct(Some(super::super::corrections::Correction {
+                prompt: "Fix reported validator errors".into(),
+                evidence: super::super::corrections::CorrectionEvidence {
+                    root_run_id: published_id.clone(),
+                    origin_run_id: published_id.clone(),
+                    proposal_id: "proposal".into(),
+                    run: crate::agent::RunCorrection {
+                        attempt: 1,
+                        limit: 3,
+                    },
+                },
+            }));
+            let correction = fresh.manifest.read_extensions(&app.core, true).unwrap();
+            assert_eq!(
+                !correction.servers(Path::new("/copy")).unwrap().is_empty(),
+                expects_tools
+            );
+            assert!(
+                !correction
+                    .note()
+                    .unwrap_or_default()
+                    .contains("Commands invoked")
+            );
+            crate::agent::output::action_tests::reply(&app, &fixture.conversation_id, "Continue");
+            let follow_up = request_edit_input(&fixture, &app);
+            let active = follow_up.manifest.read_extensions(&app.core, true).unwrap();
+            assert_eq!(
+                !active.servers(Path::new("/copy")).unwrap().is_empty(),
+                expects_tools
+            );
+            assert!(
+                !active
+                    .note()
+                    .unwrap_or_default()
+                    .contains("Commands invoked")
+            );
+            assert_eq!(
+                follow_up
+                    .manifest
+                    .messages
+                    .iter()
+                    .find(|message| message.body == original)
+                    .unwrap()
+                    .body,
+                original
+            );
+        }
     }
 
     /// A Request edit capture of the fixture's discussion with a workspace, built from `frozen`,

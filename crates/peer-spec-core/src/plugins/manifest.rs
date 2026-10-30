@@ -35,7 +35,14 @@ const TOP_LEVEL_KEYS: [&str; 9] = [
     "program",
     "contributes",
 ];
-const CONTRIBUTION_POINTS: [&str; 4] = ["viewers", "validators", "agent_tools", "agent_notes"];
+const CONTRIBUTION_POINTS: [&str; 5] = [
+    "viewers",
+    "validators",
+    "agent_tools",
+    "agent_notes",
+    "commands",
+];
+const COMMAND_KEYS: [&str; 3] = ["name", "description", "instructions"];
 const VIEWER_KEYS: [&str; 3] = ["suffix", "entry", "requests"];
 const VALIDATOR_KEYS: [&str; 1] = ["suffix"];
 /// `[contributes.agent_tools]` is an empty table.
@@ -68,6 +75,8 @@ pub(crate) struct Manifest {
     pub agent_tools: bool,
     /// The text of `[contributes.agent_notes]`.
     pub agent_note: Option<String>,
+    /// Explicit slash workflows, in manifest order; never activated by installation alone.
+    pub commands: Vec<CommandContribution>,
 }
 
 impl Manifest {
@@ -81,6 +90,16 @@ impl Manifest {
     pub(crate) fn current_program(&self) -> Option<&str> {
         self.program.as_ref()?.for_system(&current_system())
     }
+}
+
+/// One namespaced slash workflow. Names are unique within the extension; instructions are sent
+/// only for a current human invocation, while the extension stays available on follow-ups.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CommandContribution {
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
 }
 
 /// One `[[contributes.viewers]]` entry: files whose name ends with `suffix` are drawn by the
@@ -144,6 +163,8 @@ struct RawContributes {
     validators: Vec<RawValidator>,
     agent_tools: Option<RawAgentTools>,
     agent_notes: Option<RawAgentNotes>,
+    #[serde(default)]
+    commands: Vec<CommandContribution>,
 }
 
 #[derive(Deserialize)]
@@ -204,6 +225,7 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
         for (point, keys) in [
             ("viewers", VIEWER_KEYS.as_slice()),
             ("validators", VALIDATOR_KEYS.as_slice()),
+            ("commands", COMMAND_KEYS.as_slice()),
         ] {
             if let Some(toml::Value::Array(entries)) = points.get(point) {
                 for entry in entries {
@@ -301,6 +323,29 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
         .agent_notes
         .map(|note| require_text("contributes.agent_notes.text", note.text, AGENT_NOTE_LIMIT))
         .transpose()?;
+    let mut commands: Vec<CommandContribution> = Vec::new();
+    for command in raw.contributes.commands {
+        require_id(&command.name)?;
+        if commands.iter().any(|known| known.name == command.name) {
+            return Err(invalid(&format!(
+                "The command `{}` is declared twice.",
+                command.name
+            )));
+        }
+        commands.push(CommandContribution {
+            name: command.name,
+            description: require_text(
+                "contributes.commands.description",
+                command.description,
+                DESCRIPTION_LIMIT,
+            )?,
+            instructions: require_text(
+                "contributes.commands.instructions",
+                command.instructions,
+                8000,
+            )?,
+        });
+    }
     Ok(Manifest {
         id: raw.id,
         name,
@@ -312,6 +357,7 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
         validators,
         agent_tools: raw.contributes.agent_tools.is_some(),
         agent_note,
+        commands,
     })
 }
 

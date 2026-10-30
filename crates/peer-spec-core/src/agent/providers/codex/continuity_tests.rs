@@ -196,7 +196,7 @@ fn establish_with(
         &mut transport,
     );
     provider.assert_thread_requests();
-    opened
+    opened.map(|(response, _)| response)
 }
 
 #[test]
@@ -868,11 +868,10 @@ fn changed_instructions_resume_the_codex_context_and_are_sent_once() {
     assert_eq!(update(&after_capture), None);
 }
 
-/// SPEC-031 §5 (D6): the extensions' MCP servers are part of the `-c` overrides the boundary
-/// keeps, so a context bound without them is refused when they appear (and the other way round);
-/// without extension servers the requested boundary is the one before extensions existed.
+/// Extension-owned MCP overrides can change through a new session; all other containment
+/// settings still require an explicit reset. Without tools the old boundary stays readable.
 #[test]
-fn a_changed_extension_server_set_refuses_the_codex_context() {
+fn extension_tool_changes_preserve_other_codex_security_checks() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let run = app.agent_run(&fixture.run_id).unwrap();
@@ -894,7 +893,13 @@ fn a_changed_extension_server_set_refuses_the_codex_context() {
     let mut unchanged = switch_off.clone();
     policy::add_mcp_servers(&mut unchanged, &[], false).unwrap();
     let requested = |overrides: &[(String, String)]| {
-        boundary::requested(&configuration(), &capture.place(), overrides, &policy).unwrap()
+        let mut requested =
+            boundary::requested(&configuration(), &capture.place(), overrides, &policy).unwrap();
+        if overrides == with_tools {
+            requested["extension_mcp_servers"] = json!([{"name":"peerspec-flow",
+                "command":"/extensions/flow/event-demo", "args":["mcp","--root","/copy"]}]);
+        }
+        requested
     };
     assert_eq!(requested(&unchanged), requested(&switch_off));
     let response = establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
@@ -912,12 +917,90 @@ fn a_changed_extension_server_set_refuses_the_codex_context() {
         .verify_requested(&requested(&switch_off))
         .unwrap();
     for (bound, next) in [(&switch_off, &with_tools), (&with_tools, &switch_off)] {
-        let error = recorded(bound)
-            .verify_requested(&requested(next))
-            .unwrap_err();
         assert!(
-            matches!(error, WorkbenchError::ContextRefused(_)),
-            "{error}"
+            recorded(bound)
+                .extension_tools_changed(&requested(next))
+                .unwrap()
         );
+        let mut unsafe_next = requested(next);
+        unsafe_next["cwd"] = json!("/different");
+        assert!(matches!(
+            recorded(bound).extension_tools_changed(&unsafe_next),
+            Err(WorkbenchError::ContextRefused(_))
+        ));
+        let mut user_server_changed = requested(next);
+        user_server_changed["overrides"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!([
+                "mcp_servers.user-docs",
+                "{command=\"/another-provider\",args=[]}"
+            ]));
+        assert!(matches!(
+            recorded(bound).extension_tools_changed(&user_server_changed),
+            Err(WorkbenchError::ContextRefused(_))
+        ));
     }
+}
+
+#[test]
+fn replacing_extension_tools_replays_the_discussion_and_clears_old_receipts() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let provider = Provider::new(&fixture.root, "ok");
+    let capture = captured(&app, &run);
+    establish(&app, &run, &capture, &provider).unwrap();
+    {
+        let state = app.writer().unwrap();
+        let db = &state.store.connection;
+        continuity::pending(db, &run).unwrap();
+        continuity::acknowledged(db, &run, &capture).unwrap();
+        let mut boundary: Value = serde_json::from_str(
+            &db.query_row(
+                "SELECT boundary FROM agent_continuity WHERE context_id=?1",
+                [&run.context_id],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        // Represent an earlier turn that held extension tools, then remove them on the next one.
+        boundary["requested"]["extension_mcp_servers"] = json!([{"name":"peerspec-flow",
+            "command":"/extensions/flow", "args":["mcp","--root","/copy"]}]);
+        boundary["requested"]["overrides"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!([
+                "mcp_servers.peerspec-flow",
+                "{command=\"/extensions/flow\",args=[]}"
+            ]));
+        db.execute(
+            "UPDATE agent_contexts SET provider_thread_id='earlier-session' WHERE context_id=?1",
+            [&run.context_id],
+        )
+        .unwrap();
+        db.execute("UPDATE agent_continuity SET provider_thread_id='earlier-session', boundary=?2 WHERE context_id=?1",
+            params![run.context_id, serde_json::to_string(&boundary).unwrap()]).unwrap();
+    }
+    let next = next(&app, &run);
+    let fresh = captured(&app, &next);
+    establish(&app, &next, &fresh, &provider).unwrap();
+    let input: Value =
+        serde_json::from_slice(&std::fs::read(fresh.directory.join("turn-context.json")).unwrap())
+            .unwrap();
+    assert_eq!(input["messages"].as_array().unwrap().len(), 2);
+    let loaded = continuity::load(&app.writer().unwrap().store.connection, &next).unwrap();
+    assert_eq!(loaded.thread_id.as_deref(), Some("fixture-thread"));
+    assert_eq!(loaded.sent_messages, json!([]));
+    assert_eq!(loaded.delivered, continuity::Delivered::default());
+    let calls = std::fs::read_to_string(&provider.requests).unwrap();
+    let methods: Vec<_> = calls
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter_map(|frame| frame["method"].as_str().map(str::to_owned))
+        .filter(|method| method.starts_with("thread/"))
+        .collect();
+    assert_eq!(methods, ["thread/start", "thread/start"]);
 }

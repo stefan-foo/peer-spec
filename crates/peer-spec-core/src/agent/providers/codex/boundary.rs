@@ -77,6 +77,17 @@ pub(in crate::agent) fn requested(
     if let Some(project) = place.project_directory {
         requested["project_write_directory"] = json!(project);
     }
+    let servers = place.mcp_servers()?;
+    if !servers.is_empty() {
+        requested["extension_mcp_servers"] = json!(
+            servers
+                .iter()
+                .map(|server| {
+                    json!({"name":server.name,"command":server.command,"args":server.args})
+                })
+                .collect::<Vec<_>>()
+        );
+    }
     Ok(requested)
 }
 
@@ -96,6 +107,19 @@ impl Boundary {
         Err(WorkbenchError::ContextRefused(
             "The repository or agent permission settings changed. Start a new agent context explicitly.".into(),
         ))
+    }
+
+    /// Whether only the app-supplied extension tools changed. A replacement session may replay
+    /// the discussion in that case; every other security setting still requires an explicit reset.
+    pub fn extension_tools_changed(&self, requested: &Value) -> Result<bool, WorkbenchError> {
+        if security_request(&self.requested)? == security_request(requested)? {
+            return Ok(false);
+        }
+        if without_extension_tools(&self.requested)? == without_extension_tools(requested)? {
+            return Ok(true);
+        }
+        self.verify_requested(requested)?;
+        Ok(false)
     }
 
     pub fn from_response(
@@ -156,6 +180,7 @@ fn security_request(value: &Value) -> Result<Value, WorkbenchError> {
     let mut value = value.clone();
     let object = value.as_object_mut().ok_or_else(refused)?;
     object.remove("effectiveSettingsDigest");
+    object.remove("extension_mcp_servers");
     let config = object
         .get_mut("configuration")
         .and_then(Value::as_object_mut)
@@ -179,6 +204,51 @@ fn security_request(value: &Value) -> Result<Value, WorkbenchError> {
             .as_str()
             .is_some_and(|key| key == "model_reasoning_effort" || PER_TURN_OVERRIDES.contains(&key))
     });
+    Ok(value)
+}
+
+/// Removes only extension overrides explicitly recorded by this app. User MCP configuration,
+/// integration switches and the rest of the containment boundary remain comparable. Old records
+/// without extension identities are kept intact rather than guessing which servers they held.
+fn without_extension_tools(requested: &Value) -> Result<Value, WorkbenchError> {
+    let mut value = security_request(requested)?;
+    let servers = requested
+        .get("extension_mcp_servers")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    let names = servers
+        .as_array()
+        .ok_or_else(refused)?
+        .iter()
+        .map(|server| {
+            server["name"]
+                .as_str()
+                .filter(|name| name.starts_with("peerspec-"))
+                .ok_or_else(refused)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let overrides = value["overrides"].as_array_mut().ok_or_else(refused)?;
+    overrides.retain(|entry| {
+        !names
+            .iter()
+            .any(|name| entry[0].as_str() == Some(format!("mcp_servers.{name}").as_str()))
+    });
+    for entry in overrides {
+        if entry[0] != "mcp_servers" {
+            continue;
+        }
+        let text = entry[1].as_str().ok_or_else(refused)?;
+        let mut parsed: toml::Table =
+            toml::from_str(&format!("servers = {text}")).map_err(|_| refused())?;
+        let table = parsed
+            .get_mut("servers")
+            .and_then(toml::Value::as_table_mut)
+            .ok_or_else(refused)?;
+        for name in &names {
+            table.remove(*name);
+        }
+        entry[1] = serde_json::to_value(table)?;
+    }
     Ok(value)
 }
 

@@ -2,7 +2,7 @@
  * Completion tokens around the caret (`conversations-review.md` §7, `SkillCompletionToken`; SPEC-018
  * design §4.2): a trigger character, then letters, digits and `-_:./`. `$` (skills), `@` (who to
  * address) and `#` (references, §10) start the text or follow whitespace (`@` and `#` also an
- * opening parenthesis); `/` (an agent command) only starts the message. The characters after the caret that continue the token are
+ * opening parenthesis); `/` (an extension command) can also follow whitespace. Built-in commands are offered only at the message start. The characters after the caret that continue the token are
  * replaced too. Ranges are UTF-16 code units, the textarea's coordinates.
  */
 export interface SkillToken {
@@ -28,7 +28,6 @@ const leadingTokenCharacters = /^[\p{L}\p{M}\p{N}\-_:./]*/u;
 /** Whether `trigger` may open a list at `index` of `text`. */
 function opensAt(trigger: CompletionTrigger, text: string, index: number): boolean {
   if (index === 0) return true;
-  if (trigger === "/") return false;
   const before = text.charAt(index - 1);
   return /\s/u.test(before) || ((trigger === "@" || trigger === "#") && before === "(");
 }

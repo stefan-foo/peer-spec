@@ -276,6 +276,9 @@ impl Workbench {
     ) -> Result<String, WorkbenchError> {
         let _temporary_files = self.temporary_files_lease()?;
         cancellation.check()?;
+        let prepared_commands =
+            crate::extension_commands::prepare(body, self.core.plugin_claims()?.as_ref())?;
+        let body = prepared_commands.as_str();
         let selections = skill_mentions::decode(body)?;
         let typed = skill_mentions::typed_names(body);
         if selections.is_empty() && typed.is_empty() {

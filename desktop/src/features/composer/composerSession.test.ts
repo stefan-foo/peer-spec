@@ -135,9 +135,10 @@ function fakeApi() {
     },
     stopAgent: never,
     locateSkillMentions: () => Promise.resolve([]),
+    locateExtensionCommands: () => Promise.resolve([]),
     locatePeerTokens: () => Promise.resolve([]),
     locateReferences: () => Promise.resolve([]),
-    prepareSkillMentions: never,
+    prepareSkillMentions: (_operation, _owner, _provider, body) => Promise.resolve(body),
     refinePrompt: never,
     cancelOperation: never,
   };
@@ -162,6 +163,37 @@ async function readySession(host: ReturnType<typeof fakeApi>) {
 }
 
 describe("Draft autosave", () => {
+  it("restores a selected extension command from saved draft source", async () => {
+    const host = fakeApi();
+    const source = "[/event-demo:design](peer-command:event-demo/design)";
+    host.api.locateExtensionCommands = vi.fn(() =>
+      Promise.resolve([
+        {
+          plugin_id: "event-demo",
+          name: "design",
+          label: "/event-demo:design",
+          start_utf8: 0,
+          end_utf8: source.length,
+          start_utf16: 0,
+          end_utf16: source.length,
+        },
+      ]),
+    );
+    const session = new ComposerSession(
+      { ...draft, body: `${source} Retry handling` },
+      {
+        api: host.api,
+        newId: () => "id",
+        later: () => () => undefined,
+      },
+      { Specification: { specification_id: "s1" } },
+    );
+    await session.load();
+    expect(session.getProjection().text).toBe("/event-demo:design Retry handling");
+    expect(session.getProjection().mentions[0]?.source).toBe(source);
+    expect(host.api.locateExtensionCommands).toHaveBeenCalledOnce();
+  });
+
   it("restarts the wait on every edit and saves once, with the newest text, after typing pauses", async () => {
     const host = fakeApi();
     const saves: string[] = [];
@@ -595,6 +627,40 @@ describe("the To chip", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     return { session, host, submitted, preferences };
   }
+
+  it("pins typed extension commands before submitting and retains the draft when validation fails", async () => {
+    const { session, host, submitted } = await postingSession();
+    const source = "[/event-demo:design](peer-command:event-demo/design)";
+    const bodies: string[] = [];
+    const save = host.api.saveDraft;
+    host.api.saveDraft = (id, revision, title, body) => {
+      bodies.push(body);
+      return save(id, revision, title, body);
+    };
+    host.api.prepareSkillMentions = vi.fn(() => Promise.resolve(`${source} Retries`));
+    host.api.locateExtensionCommands = () =>
+      Promise.resolve([
+        {
+          plugin_id: "event-demo",
+          name: "design",
+          label: "/event-demo:design",
+          start_utf8: 0,
+          end_utf8: source.length,
+          start_utf16: 0,
+          end_utf16: source.length,
+        },
+      ]);
+    session.setProjection({ text: "/event-demo:design Retries", mentions: [] });
+    await session.submit();
+    expect(bodies).toEqual(["/event-demo:design Retries", `${source} Retries`]);
+    expect(submitted).toHaveLength(1);
+    host.api.prepareSkillMentions = vi.fn().mockRejectedValue(new Error("Event demo viewer is disabled"));
+    session.setProjection({ text: "/event-demo:design Failures", mentions: [] });
+    await session.submit();
+    expect(submitted).toHaveLength(1);
+    expect(session.getProjection().text).toBe("/event-demo:design Failures");
+    expect(session.getSnapshot().failure).toContain("Event demo viewer is disabled");
+  });
 
   it("stays where it was put: every message goes to your agent as a Request edit until Chat is chosen (SCN-392)", async () => {
     const { session, submitted } = await postingSession();

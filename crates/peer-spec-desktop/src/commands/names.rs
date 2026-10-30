@@ -193,6 +193,8 @@ macro_rules! application_commands {
             composer::prepare_skill_mentions,
             composer::rank_skills,
             composer::locate_skill_mentions,
+            composer::list_extension_commands,
+            composer::locate_extension_commands,
             composer::locate_peer_tokens,
             composer::reference_candidates,
             composer::rank_references,

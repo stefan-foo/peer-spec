@@ -16,6 +16,7 @@ use peer_spec_core::conversations::{
     ComposerPreferences, DiscussionOwner, DiscussionVisibility, Draft,
 };
 use peer_spec_core::discussions::DiscussionAnchor;
+use peer_spec_core::extension_commands::{self, ExtensionCommand, LocatedExtensionCommand};
 use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken};
 use peer_spec_core::skill_mentions::{self, LocatedSkillMention};
 use peer_spec_core::spec_references::{self, LocatedSpecReference, ReferenceCandidate};
@@ -633,4 +634,29 @@ mod tests {
             .is_err()
         );
     }
+}
+
+/// Lists enabled extension workflows without starting a program.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_extension_commands(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<Vec<ExtensionCommand>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.list_extension_commands()
+    })
+    .await
+}
+
+/// Locates canonical and typed namespaced commands for presentation only.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn locate_extension_commands(
+    launched: State<'_, LaunchedWorkbench>,
+    body: String,
+) -> Result<Vec<LocatedExtensionCommand>, WorkbenchFailure> {
+    let _ = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        extension_commands::locate(&body)
+    })
+    .await
 }
