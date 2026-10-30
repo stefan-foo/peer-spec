@@ -632,6 +632,183 @@ fn the_pictures_start_one_look_again_turn_before_the_waiting_follow_ups() {
     assert!(fixture.peer_spec_messages(&conversation_id).len() == 1);
 }
 
+/// A look-again capture keeps its priority without claiming an explicit, definitely-unsent
+/// answer continuation merely because that answer is present in its context.
+#[test]
+fn posted_question_answers_wait_for_the_actual_look_again_turn_before_continuing() {
+    let fixture = Fixture::new();
+    let (conversation_id, run) = fixture.pending_check();
+    let request_id = "async:retained-choice";
+    let answer_message = id();
+    let continuation_id = id();
+    let request = crate::agent::AgentQuestionRequest {
+        request_id: request_id.into(),
+        is_blocking: false,
+        is_async_message: true,
+        approval: None,
+        questions: vec![crate::agent::AgentQuestion {
+            id: "scope".into(),
+            header: "Scope".into(),
+            question: "Which scope should the next change use?".into(),
+            options: Vec::new(),
+            is_secret: false,
+            is_other: true,
+        }],
+    };
+    let answers = vec![AgentAnswer {
+        question_id: "scope".into(),
+        answers: vec!["This screen only".into()],
+    }];
+    // Retain the receipt a live answer admitted but never delivered before terminal settlement.
+    // The origin already has its normal pending check, which must keep its existing priority.
+    {
+        let state = fixture.app.writer().unwrap();
+        let transaction = state.store.connection.unchecked_transaction().unwrap();
+        transaction
+            .execute(
+                "INSERT INTO agent_question_drafts(run_id,request_id,request,answers,resolved)
+                 VALUES(?1,?2,?3,?4,1)",
+                params![
+                    run.run_id,
+                    request_id,
+                    serde_json::to_string(&request).unwrap(),
+                    serde_json::to_string(&answers).unwrap()
+                ],
+            )
+            .unwrap();
+        crate::conversations::post_question_answer(
+            &transaction,
+            &conversation_id,
+            &answer_message,
+            "Answers to the agent's questions:\n\nWhich scope should the next change use?\nThis screen only\n",
+        )
+        .unwrap();
+        transaction
+            .execute(
+                "INSERT INTO agent_answers(run_id,request_id,answers,admission_id,delivery,message_id)
+                 VALUES(?1,?2,?3,?4,'posted',?5)",
+                params![
+                    run.run_id,
+                    request_id,
+                    serde_json::to_string(&answers).unwrap(),
+                    continuation_id,
+                    answer_message
+                ],
+            )
+            .unwrap();
+        transaction.commit().unwrap();
+    }
+    fixture
+        .app
+        .settle_follow_ups(&run.run_id, false, &crate::agent::WorkerPhase::default());
+    assert_eq!(fixture.check_row(&run.run_id).0, "Pending");
+    assert_eq!(
+        fixture.app.list_agent_runs(&conversation_id).unwrap().len(),
+        1
+    );
+    assert!(
+        fixture
+            .app
+            .read_agent_question_draft(&run.run_id, request_id)
+            .unwrap()
+            .continuation_pending
+    );
+
+    fixture
+        .app
+        .attach_look_again_pictures(&run.run_id, captured())
+        .unwrap();
+    assert_eq!(fixture.check_row(&run.run_id).0, "Posted");
+    let check_turn = await_question(&fixture.app, &fixture.look_again_turn(&run.run_id).run_id);
+    assert_eq!(check_turn.context_id, run.context_id);
+    assert_eq!(
+        fixture.app.list_agent_runs(&conversation_id).unwrap().len(),
+        2
+    );
+    assert!(
+        fixture
+            .app
+            .find_agent_run(&continuation_id)
+            .unwrap()
+            .is_none()
+    );
+    // The real automatic turn captures the posted answer as context. That must not claim the
+    // person's still-pending continuation or remove its explicit intent.
+    let check_input: String = fixture.query(
+        "SELECT input FROM agent_admissions WHERE run_id=?1",
+        &check_turn.run_id,
+    );
+    let check_input: Value = serde_json::from_str(&check_input).unwrap();
+    assert!(
+        check_input["manifest"]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| { message["id"].as_str() == Some(answer_message.as_str()) })
+    );
+    assert!(
+        fixture
+            .app
+            .read_agent_question_draft(&run.run_id, request_id)
+            .unwrap()
+            .continuation_pending
+    );
+
+    let check_turn = answer_and_end(&fixture.app, check_turn, edit_design("navy"));
+    let continuation = next_run(
+        &fixture.app,
+        &conversation_id,
+        &[&run.run_id, &check_turn.run_id],
+    );
+    assert_eq!(continuation.run_id, continuation_id);
+    assert_eq!(continuation.requested_model, run.requested_model);
+    assert_eq!(
+        continuation.requested_reasoning_effort,
+        run.requested_reasoning_effort
+    );
+    let action = fixture.app.agent_action(&continuation.run_id).unwrap();
+    assert_eq!(action.intent, AgentActionIntent::RequestEdit);
+    assert_eq!(action.trigger_message_id, answer_message);
+    assert_eq!(fixture.check_row(&run.run_id).0, "Posted");
+    assert_eq!(
+        fixture.app.look_again_check(&check_turn.run_id).unwrap(),
+        None
+    );
+    assert!(
+        !fixture
+            .app
+            .read_agent_question_draft(&run.run_id, request_id)
+            .unwrap()
+            .continuation_pending
+    );
+    answer(&fixture.app, continuation, json!({}));
+    fixture
+        .app
+        .answer_agent_questions(&run.run_id, request_id, 0)
+        .unwrap();
+    fixture.app.settle_follow_ups(
+        &check_turn.run_id,
+        false,
+        &crate::agent::WorkerPhase::default(),
+    );
+    assert_eq!(
+        fixture.app.list_agent_runs(&conversation_id).unwrap().len(),
+        3
+    );
+    assert_eq!(
+        fixture
+            .app
+            .list_messages(&conversation_id, 0)
+            .unwrap()
+            .iter()
+            .filter(|message| message.id == answer_message)
+            .count(),
+        1,
+        "the retained answer is never reposted"
+    );
+    assert_eq!(fixture.peer_spec_messages(&conversation_id).len(), 1);
+}
+
 /// REQ-185.2: the look-again turn's edits revise the pending proposal; after the first proposal
 /// was decided they form a new one.
 #[test]

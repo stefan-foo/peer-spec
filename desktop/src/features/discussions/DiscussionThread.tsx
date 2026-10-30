@@ -325,6 +325,8 @@ export function DiscussionThread({
       : transcriptMarkup(messages, workLines, messageSpans, shared, {
           working,
           reasoning,
+          questionAnswers: work?.questionAnswers,
+          steeredMessages: work?.steeredMessages,
           ownPin,
           checkouts,
           peerTurns,

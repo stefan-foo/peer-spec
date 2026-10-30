@@ -42,8 +42,6 @@ export interface QuestionSnapshot {
   showsForm: boolean;
   /** Answers can be edited. */
   canEdit: boolean;
-  /** An asynchronous question whose turn ended: submitting posts the answers as a comment. */
-  postsWithoutAgent: boolean;
   /** Every question has a nonempty answer, and nothing is being sent. */
   canSubmit: boolean;
   deliveryLabel: string | null;
@@ -288,11 +286,16 @@ export class QuestionSession {
       saving: this.saving !== null,
       submitting: this.submitting,
       failure: this.failure,
-      showsForm: (live || isAsyncMessageRequest(saved.request)) && !saved.submitted,
+      showsForm:
+        ((live || isAsyncMessageRequest(saved.request)) && !saved.submitted) ||
+        saved.continuation_pending === true,
       canEdit,
-      postsWithoutAgent: isAsyncMessageRequest(saved.request) && !live,
-      canSubmit: canEdit && saved.request.questions.every((question) => isAnswered(values[question.id])),
-      deliveryLabel: deliveryLabel(saved.delivery),
+      canSubmit:
+        (saved.continuation_pending === true && !this.submitting) ||
+        (canEdit && saved.request.questions.every((question) => isAnswered(values[question.id]))),
+      deliveryLabel: saved.continuation_pending
+        ? "Answers retained · continuation needed"
+        : deliveryLabel(saved.delivery),
       hasUnsavedInput: this.hasUnsavedInput(),
     };
   }

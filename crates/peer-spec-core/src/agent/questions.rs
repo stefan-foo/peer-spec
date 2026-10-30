@@ -2,8 +2,10 @@
 //! Provider delivery remains in the run worker; saving or reading input never starts that worker.
 use super::AgentAnswerDelivery;
 use super::{
-    AgentAnswer, AgentQuestionDraft, AgentQuestionRequest, AgentRun, ApprovalMode, approvals,
+    AgentAnswer, AgentChoice, AgentQuestionAnswer, AgentQuestionDraft, AgentQuestionRequest,
+    AgentRun, ApprovalMode, PostedQuestionAnswers, TurnPreparation, approvals, capture,
     persistence, runner,
+    submission::{Effect, started_or_queued},
 };
 use crate::{Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -121,6 +123,13 @@ fn load(
         .as_ref()
         .map(|(value, _)| parse_delivery(value))
         .transpose()?;
+    let continuation_pending = !run.status.is_active()
+        && delivery == Some(AgentAnswerDelivery::Posted)
+        && pending_continuation(connection, run_id)?
+            .iter()
+            .any(|(_, message_id)| {
+                receipt.as_ref().and_then(|(_, id)| id.as_ref()) == Some(message_id)
+            });
     Ok(AgentQuestionDraft {
         run_id: run_id.into(),
         request: serde_json::from_str(&row.0)?,
@@ -130,6 +139,7 @@ fn load(
         is_live: !row.3 && run.status.is_active(),
         delivery,
         answer_message_id: receipt.and_then(|(_, message_id)| message_id),
+        continuation_pending,
     })
 }
 
@@ -287,6 +297,100 @@ fn answer_text(request: &AgentQuestionRequest, answers: &[AgentAnswer]) -> Strin
     text
 }
 
+/// Reads submitted payloads, never mutable draft input, for the transcript's question cards.
+pub(super) fn posted_answers(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<Vec<PostedQuestionAnswers>, WorkbenchError> {
+    let mut query = connection.prepare(
+        "SELECT a.message_id,d.request,a.answers FROM agent_question_drafts d
+         JOIN agent_answers a ON a.run_id=d.run_id AND a.request_id=d.request_id
+         WHERE d.run_id=?1 AND a.message_id IS NOT NULL ORDER BY d.ordinal",
+    )?;
+    query
+        .query_map([run_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .map(|row| {
+            let (message_id, request, answers) = row?;
+            let request: AgentQuestionRequest = serde_json::from_str(&request)?;
+            let answers: Vec<AgentAnswer> = serde_json::from_str(&answers)?;
+            let questions = request
+                .questions
+                .into_iter()
+                .map(|question| {
+                    let answer = answers
+                        .iter()
+                        .find(|answer| answer.question_id == question.id)
+                        .ok_or_else(|| {
+                            WorkbenchError::RecoveryRequired(
+                                "A submitted question has no retained answer.".into(),
+                            )
+                        })?;
+                    Ok(AgentQuestionAnswer {
+                        header: question.header,
+                        question: question.question,
+                        answers: answer.answers.clone(),
+                    })
+                })
+                .collect::<Result<Vec<_>, WorkbenchError>>()?;
+            Ok(PostedQuestionAnswers {
+                message_id,
+                questions,
+            })
+        })
+        .collect()
+}
+
+/// A command left in the worker's channel was never delivered. Preserve that distinction from
+/// a consumed command whose acknowledgement was lost, which remains Uncertain.
+pub(super) fn retain_unsent_answer(
+    connection: &Connection,
+    run_id: &str,
+    request_id: &str,
+    admission_id: &str,
+) -> Result<(), WorkbenchError> {
+    connection.execute("UPDATE agent_answers SET delivery='posted'
+        WHERE run_id=?1 AND request_id=?2 AND admission_id=?3 AND delivery IN ('queued','uncertain')
+        AND message_id IS NOT NULL AND EXISTS(SELECT 1 FROM agent_question_drafts d
+            WHERE d.run_id=?1 AND d.request_id=?2 AND json_extract(d.request,'$.is_async_message')=1)",
+        params![run_id, request_id, admission_id])?;
+    Ok(())
+}
+
+/// Definitely-unsent posted answers that no continuation has claimed. Addressing and admission
+/// commit together, so several answers can be captured by one continuation without replay.
+/// An ordinary human-triggered admission also claims its frozen input; automatic checks/fixes
+/// merely reading the same transcript do not satisfy the requested conversation continuation.
+fn pending_continuation(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<Vec<(String, String)>, WorkbenchError> {
+    Ok(connection
+        .prepare(
+            "SELECT a.admission_id,a.message_id FROM agent_answers a
+        JOIN messages m ON m.id=a.message_id
+        WHERE a.run_id=?1 AND a.delivery='posted' AND m.addressed_agent_owner IS NULL
+        AND NOT EXISTS(SELECT 1 FROM agent_runs r WHERE r.id=a.admission_id)
+        AND NOT EXISTS(SELECT 1 FROM agent_admissions captured
+            JOIN agent_runs r ON r.id=captured.run_id
+            JOIN messages trigger ON trigger.id=json_extract(captured.input,'$.manifest.action.trigger_message_id'),
+            json_each(captured.input,'$.manifest.messages') input_message
+            WHERE r.conversation_id=m.conversation_id AND trigger.actor='local-human'
+            AND json_extract(captured.input,'$.manifest.correction') IS NULL
+            AND json_extract(captured.input,'$.manifest.reconciliation') IS NULL
+            AND json_extract(input_message.value,'$.id')=m.id
+            AND json_extract(input_message.value,'$.version')>=m.version)
+        ORDER BY m.ordinal",
+        )?
+        .query_map([run_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?)
+}
+
 /// Returns the exact question/answer text admitted for an explicit async response.
 pub(super) fn formatted_answers(
     connection: &Connection,
@@ -385,7 +489,125 @@ impl Workbench {
         Ok(saved)
     }
 
-    /// Equal retries acknowledge the admitted payload; they never enqueue it again or restart a provider.
+    /// Retries pending answer admissions after ordinary or look-again settlement. A pending
+    /// design check retains its existing priority; its own settlement revisits the answers.
+    pub(super) fn resume_conversation_question_answers(
+        &self,
+        settled_run: &str,
+    ) -> Result<(), WorkbenchError> {
+        let origins = {
+            let reads = self.core.reads()?;
+            let run = persistence::load(&reads, settled_run)?
+                .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
+            if run.status != super::AgentRunStatus::Completed
+                || crate::design::look_again::pending_in_conversation(&reads, &run.conversation_id)?
+            {
+                return Ok(());
+            }
+            reads
+                .prepare(
+                    "SELECT DISTINCT r.id FROM agent_runs r JOIN agent_answers a ON a.run_id=r.id
+                JOIN messages m ON m.id=a.message_id
+                WHERE r.conversation_id=?1 AND json_extract(r.snapshot,'$.status')='Completed'
+                AND a.delivery='posted' AND m.addressed_agent_owner IS NULL ORDER BY r.ordinal",
+                )?
+                .query_map([&run.conversation_id], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        for origin in origins {
+            self.resume_posted_question_answers(&origin, true)?;
+        }
+        Ok(())
+    }
+
+    /// Continues definitely-unsent answers after terminal settlement, using their existing
+    /// message and receipt identity. Automatic settlement never restarts a stopped/closing run;
+    /// explicit retry keeps admission errors visible on the retained question form.
+    pub(super) fn resume_posted_question_answers(
+        &self,
+        run_id: &str,
+        automatic: bool,
+    ) -> Result<(), WorkbenchError> {
+        let run = {
+            let reads = self.core.reads()?;
+            let run = persistence::load(&reads, run_id)?
+                .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
+            if run.status.is_active()
+                || (automatic && run.status != super::AgentRunStatus::Completed)
+                || pending_continuation(&reads, run_id)?.is_empty()
+            {
+                return Ok(());
+            }
+            run
+        };
+        let turn = TurnPreparation::prepare(
+            &self.core,
+            capture::AdmissionContext::prepare(&self.core, &run.conversation_id),
+            Some(AgentChoice {
+                model: run.requested_model.clone(),
+                reasoning_effort: run.requested_reasoning_effort.clone(),
+                integrations: None,
+            }),
+        );
+        let state = self.writer()?;
+        if self.agents.is_closing()
+            || (automatic
+                && crate::execution::recover_lock(&self.agents.active)
+                    .get(run_id)
+                    .is_some_and(|worker| worker.cancellation.is_cancelled()))
+        {
+            return Ok(());
+        }
+        let current = persistence::load(&state.store.connection, run_id)?
+            .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
+        if current.status.is_active()
+            || (automatic && current.status != super::AgentRunStatus::Completed)
+        {
+            return Ok(());
+        }
+        if automatic
+            && crate::design::look_again::pending_in_conversation(
+                &state.store.connection,
+                &current.conversation_id,
+            )?
+        {
+            return Ok(());
+        }
+        let transaction = state.store.connection.unchecked_transaction()?;
+        let pending = pending_continuation(&transaction, run_id)?;
+        let Some((admission_id, message_id)) = pending.last() else {
+            return Ok(());
+        };
+        let intent = capture::identity(&state, &current)?.action.intent;
+        let conversation =
+            crate::conversations::required_conversation(&transaction, &current.conversation_id)?;
+        for (_, message_id) in &pending {
+            crate::conversations::mark_sent_to_own_agent(&transaction, message_id, intent)?;
+        }
+        let (_, effect) = started_or_queued(
+            self.act(
+                &state,
+                &transaction,
+                admission_id,
+                (
+                    &current.conversation_id,
+                    message_id,
+                    conversation.message_version,
+                ),
+                intent,
+                None,
+                Some(turn),
+            )?,
+            None,
+        );
+        transaction.commit()?;
+        persistence::publish_run(&state, run_id)?;
+        self.apply_effect(state, effect)
+    }
+
+    /// Equal retries acknowledge the admitted payload without duplicating messages or runs.
+    /// An asynchronous answer steers its live turn, or atomically posts and admits the next turn
+    /// with the originating run's intent and model. Admission failure retains the unanswered form.
     /// An Allow all answer a live turn takes also saves the run's provider as full access, once
     /// the answer is admitted (`approvals::ALLOW_ALL`).
     pub fn answer_agent_questions(
@@ -394,6 +616,29 @@ impl Workbench {
         request_id: &str,
         expected_draft_revision: i64,
     ) -> Result<(), WorkbenchError> {
+        // The turn may finish before the writer is acquired. Prepare a possible continuation
+        // outside the writer; live answers never consume it or surface its admission errors.
+        let turn = {
+            let reads = self.core.reads()?;
+            let run = persistence::load(&reads, run_id)?
+                .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
+            let draft = load(&reads, run_id, request_id)?;
+            drop(reads);
+            if draft.request.is_async_message && !draft.submitted {
+                self.await_ended_turns(&run.conversation_id)?;
+            }
+            (draft.request.is_async_message && !draft.submitted).then(|| {
+                TurnPreparation::prepare(
+                    &self.core,
+                    capture::AdmissionContext::prepare(&self.core, &run.conversation_id),
+                    Some(AgentChoice {
+                        model: run.requested_model,
+                        reasoning_effort: run.requested_reasoning_effort,
+                        integrations: None,
+                    }),
+                )
+            })
+        };
         let state = self.writer()?;
         let saved_run = persistence::load(&state.store.connection, run_id)?
             .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
@@ -410,7 +655,12 @@ impl Workbench {
         let answers = draft.answers;
         if let Some(previous) = submitted_answers(&state.store.connection, run_id, request_id)? {
             return if previous == answers {
-                Ok(())
+                if draft.continuation_pending {
+                    drop(state);
+                    self.resume_posted_question_answers(run_id, false)
+                } else {
+                    Ok(())
+                }
             } else {
                 Err(WorkbenchError::Conflict(
                     "Different answers were already submitted for this question.".into(),
@@ -455,12 +705,36 @@ impl Workbench {
             params![run_id, request_id, serde_json::to_string(&answers)?, admission_id, delivery, message_id],
         )?;
         if let Some(worker) = worker {
-            worker.commands.try_send(runner::Command::Answers { request_id: request_id.into(), admission_id })
+            worker.commands.try_send(runner::Command::Answers { request_id: request_id.into(), admission_id: admission_id.clone() })
                 .map_err(|_| WorkbenchError::Conflict("This response could not be queued. Your input is retained; recheck the live request.".into()))?;
         }
         let live = worker.is_some();
-        transaction.commit()?;
         drop(active);
+        let effect = if !live && let Some(message_id) = message_id {
+            let conversation =
+                crate::conversations::required_conversation(&transaction, &run.conversation_id)?;
+            let intent = capture::identity(&state, &run)?.action.intent;
+            let (_, effect) = started_or_queued(
+                self.act(
+                    &state,
+                    &transaction,
+                    &admission_id,
+                    (
+                        &run.conversation_id,
+                        &message_id,
+                        conversation.message_version,
+                    ),
+                    intent,
+                    None,
+                    turn,
+                )?,
+                None,
+            );
+            effect
+        } else {
+            Effect::None
+        };
+        transaction.commit()?;
         persistence::publish_run(&state, run_id)?;
         if live && approvals::switches_to_full_access(&draft.request, &answers) {
             // Only an answer a live turn takes switches the provider. A failed save leaves the
@@ -472,6 +746,6 @@ impl Workbench {
             )?;
             state.publish_settings_changed(crate::SettingsArea::Agent)?;
         }
-        Ok(())
+        self.apply_effect(state, effect)
     }
 }

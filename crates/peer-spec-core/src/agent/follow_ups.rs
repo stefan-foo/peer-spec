@@ -692,6 +692,12 @@ impl Workbench {
     /// told to stop, so a run that completed anyway counts as stopped. A failure is logged with
     /// its code only; the follow-ups then stay as stored and are held at the next start.
     pub(crate) fn settle_follow_ups(&self, run_id: &str, stopped: bool, phase: &WorkerPhase) {
+        if !stopped && let Err(error) = self.resume_conversation_question_answers(run_id) {
+            crate::diagnostics_log::warning(
+                "agent.questions",
+                format_args!("retained answers await continuation ({})", error.code()),
+            );
+        }
         if let Err(error) = self.deliver_or_hold(run_id, stopped, phase) {
             crate::diagnostics_log::warning(
                 "agent.follow_ups",

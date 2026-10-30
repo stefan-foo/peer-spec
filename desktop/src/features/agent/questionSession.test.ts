@@ -225,7 +225,7 @@ describe("QuestionSession saving and sending", () => {
     expect(host.calls.answer).toEqual([]);
   });
 
-  it("posts the answers of an asynchronous question after its turn ended", async () => {
+  it("sends the answers of an asynchronous question after its turn ended", async () => {
     const asynchronous = draft({
       request: { ...draft().request, is_blocking: false, is_async_message: true },
     });
@@ -236,11 +236,32 @@ describe("QuestionSession saving and sending", () => {
     form.setAnswer("b", 0, "x");
     form.setAnswer("c", 0, "y");
 
-    expect(form.getSnapshot().postsWithoutAgent).toBe(true);
     expect(form.getSnapshot().showsForm).toBe(true);
     expect(form.getSnapshot().canSubmit).toBe(true);
     await form.submit();
     expect(host.calls.answer).toHaveLength(1);
     expect(form.getSnapshot().showsForm).toBe(false);
+  });
+  it("retries continuation of immutable posted answers without saving or reposting input", async () => {
+    const posted = draft({
+      request: { ...draft().request, is_blocking: false, is_async_message: true },
+      submitted: true,
+      delivery: "Posted",
+      continuation_pending: true,
+      answers: [
+        { question_id: "a", answers: ["Narrow"] },
+        { question_id: "b", answers: ["x"] },
+        { question_id: "c", answers: ["y"] },
+      ],
+    });
+    const host = fakeHost(posted);
+    const { session: form } = session(host, manualTimers(), posted);
+    form.runChanged(false);
+    expect(form.getSnapshot().showsForm).toBe(true);
+    expect(form.getSnapshot().canEdit).toBe(false);
+    expect(form.getSnapshot().canSubmit).toBe(true);
+    await form.submit();
+    expect(host.calls.answer).toHaveLength(1);
+    expect(host.calls.save).toBe(0);
   });
 });
