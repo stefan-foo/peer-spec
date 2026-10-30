@@ -36,11 +36,12 @@ const snapshot = {
   stopping: false,
 } as ComposerSnapshot;
 
-function area(status: AgentRunStatus) {
+function area(status: AgentRunStatus, capacityRetry: AgentRun["capacity_retry"] = null) {
   const run = {
     run_id: "run",
     status,
     error: null,
+    capacity_retry: capacityRetry,
     question_request: stored.is_live ? stored.request : null,
     provisional_text: "",
   } as AgentRun;
@@ -134,6 +135,18 @@ describe("retained questions above the composer", () => {
     expect(answerAgentQuestions).toHaveBeenLastCalledWith("run", "async:question", 0);
     expect(saveAgentQuestionDraft).not.toHaveBeenCalled();
     expect(view.container.querySelector(".agent-question")).toBeNull();
+  });
+
+  it("shows the capacity countdown while the run is active and removes it after retry begins", async () => {
+    vi.mocked(listAgentQuestionDrafts).mockResolvedValue([]);
+    view = mount(area("Running", { message: "Model is at capacity", remaining_seconds: 10 }));
+    await settle();
+    expect(view.container.textContent).toContain("Model is at capacity");
+    expect(view.container.textContent).toContain("Retrying in 10s");
+    expect(view.container.textContent).toContain("Retry now");
+    view.rerender(area("Running"));
+    expect(view.container.textContent).not.toContain("Retrying in");
+    expect(view.container.textContent).not.toContain("Retry now");
   });
 
   it.each<AgentRunStatus>(["Completed", "Failed", "Stopped", "Interrupted"])(

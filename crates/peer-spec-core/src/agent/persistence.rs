@@ -784,9 +784,11 @@ pub(super) fn run_proposal_id(
 }
 
 /// Snapshot keys the run's typed value does not carry: the work steps, the context usage
-/// (SPEC-012 D4) and why its session takes no steered messages (SPEC-016 DD-13a). The turn records
-/// them; [`save`] keeps whichever exist when it rewrites the run.
-const RECORDED_KEYS: [&str; 3] = [
+/// (SPEC-012 D4), steering availability (SPEC-016 DD-13a), and the capacity retry request/budget.
+/// The turn records them; [`save`] keeps whichever exist when it rewrites the run.
+const RECORDED_KEYS: [&str; 5] = [
+    "$.capacity_retry_requested",
+    "$.capacity_retry_used",
     "$.work_steps",
     "$.context_usage",
     super::steering::UNAVAILABLE_KEY,
@@ -820,6 +822,11 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
     // The rendered preview is a presentation of `provisional_text`, never stored.
     let stored = AgentRun {
         provisional_html: None,
+        capacity_retry: if run.status.is_active() {
+            run.capacity_retry.clone()
+        } else {
+            None
+        },
         ..run.clone()
     };
     connection.execute(
