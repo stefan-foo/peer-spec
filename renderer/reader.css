@@ -910,26 +910,3 @@ html.reader-overview-scrolling::-webkit-scrollbar { width: 0; }
 .discussion-chooser button:hover, .discussion-chooser button:focus-visible {
   background: color-mix(in srgb, Highlight 20%, Canvas);
 }
-
-/* Confirmed in-turn steering stays chronological, with a quieter distinct bubble. */
-.discussion-message.is-own.is-steering:not(.is-agent) .discussion-bubble {
-  background: color-mix(in srgb, LinkText 7%, Canvas);
-  color: CanvasText;
-  border-inline-start: 2px solid color-mix(in srgb, LinkText 50%, Canvas);
-}
-.discussion-steering-label {
-  margin-inline-start: 8px;
-  font-size: 11px;
-  font-weight: 400;
-  color: color-mix(in srgb, CanvasText 65%, Canvas);
-}
-
-.discussion-message.is-own.is-steering header:not(:has(> .discussion-addressed)) {
-  position: static;
-  width: auto;
-  height: auto;
-  overflow: visible;
-  clip-path: none;
-  white-space: normal;
-}
-.discussion-message.is-steering .discussion-steering-label { margin-inline-start: 0; }

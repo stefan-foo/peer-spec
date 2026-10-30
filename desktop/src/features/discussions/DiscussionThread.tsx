@@ -326,7 +326,6 @@ export function DiscussionThread({
           working,
           reasoning,
           questionAnswers: work?.questionAnswers,
-          steeredMessages: work?.steeredMessages,
           ownPin,
           checkouts,
           peerTurns,
