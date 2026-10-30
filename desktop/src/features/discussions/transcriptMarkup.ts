@@ -267,8 +267,6 @@ export interface TranscriptMarkers {
    * REQ-113.3). Another person's answers have none until the message carries it.
    */
   reasoning?: ReadonlyMap<string, string> | undefined;
-  /** Messages with locally confirmed steering delivery. */
-  steeredMessages?: ReadonlySet<string> | undefined;
   /** Submitted question forms keyed by their human message, read from retained run evidence. */
   questionAnswers?: ReadonlyMap<string, readonly AgentQuestionAnswer[]> | undefined;
   /** This device's own key pin (`own_key_pin`), which colours your own messages in a shared specification. */
@@ -482,7 +480,6 @@ function messageMarkup(
   checkouts: ReadonlyMap<string, string> | undefined,
   modelNames: ReadonlyMap<string, string> | undefined,
   questionAnswers: readonly AgentQuestionAnswer[] | undefined,
-  steered: boolean,
 ): string {
   // Peer Spec's own messages (the look-again pass, REQ-185.6) sit unboxed like an agent's answer, with
   // a quiet name line and none of an agent's work, model or instructions.
@@ -510,7 +507,6 @@ function messageMarkup(
   ];
   if (agent && own) classes.push("is-own");
   if (questionAnswers !== undefined) classes.push("is-question-answers");
-  if (steered) classes.push("is-steering");
   if (message.attachments.length > 0) classes.push("has-attachments");
   if (message.attachments.length > 0 && message.body.trim() === "") classes.push("has-no-text");
   let avatar = "";
@@ -536,11 +532,10 @@ function messageMarkup(
   const replyingMarkup =
     replying === null ? "" : `<span class="discussion-replying">${escapeText(replying)}</span>`;
   const agentWork = work.get(message.id) ?? unknownWork;
-  const steering = steered ? '<span class="discussion-steering-label">Steered the agent</span>' : "";
   const header =
     `<header title="${escapeText(authorTitle)}"><strong>${escapeText(author)}</strong>${replyingMarkup}` +
     (model === null ? "" : workMeta(model, agentWork)) +
-    `${syncMarkup}${label}${steering}</header>`;
+    `${syncMarkup}${label}</header>`;
   // A request or steer says where it stands in its own bubble (REQ-115.7, SPEC-020 D6); only the owner's
   // decision is a card under the message.
   const owner = message.agent_request?.agent_owner;
@@ -629,7 +624,6 @@ export function transcriptMarkup(
         markers.checkouts,
         markers.modelNames,
         markers.questionAnswers?.get(message.id),
-        markers.steeredMessages?.has(message.id) === true,
       ),
     )
     .join("");

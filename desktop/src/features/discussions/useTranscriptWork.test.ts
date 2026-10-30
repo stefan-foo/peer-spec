@@ -93,7 +93,6 @@ function Probe({
             work: [...state.work],
             reasoning: [...state.reasoning],
             questionAnswers: [...state.questionAnswers],
-            steeredMessages: [...state.steeredMessages],
           },
     ),
   );
@@ -125,10 +124,8 @@ describe("transcript work and streamed activity", () => {
     await settle();
     const state = JSON.parse(view.container.textContent) as {
       questionAnswers: unknown;
-      steeredMessages: unknown;
     };
     expect(state.questionAnswers).toEqual([["answers-1", questions]]);
-    expect(state.steeredMessages).toEqual(["steer-1"]);
     view.unmount();
   });
 

@@ -161,9 +161,6 @@ export function useTranscriptWork(
       id: conversationId,
       work: current?.work ?? noWork,
       reasoning: current?.reasoning ?? noReasoning,
-      steeredMessages: new Set(
-        [...(current?.runs.values() ?? [])].flatMap((run) => run.steered_messages ?? []),
-      ),
       questionAnswers: new Map(
         [...(current?.runs.values() ?? [])].flatMap((run) =>
           (run.question_answers ?? []).map((group) => [group.message_id, group.questions] as const),
