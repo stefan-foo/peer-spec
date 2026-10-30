@@ -37,6 +37,11 @@ export function stopAgent(runId: string): Promise<AgentRun> {
   return call("stop_agent", { run_id: runId });
 }
 
+/** Consumes the pending capacity retry now; the core owns its single retry allowance. */
+export function retryCapacityRun(runId: string): Promise<null> {
+  return call("retry_capacity_run", { run_id: runId });
+}
+
 /**
  * `dismiss_run_failure`: the person acknowledged the failure of their own failed or interrupted
  * run, so its discussion no longer needs them; the run stays unchanged. Repeating it changes nothing.

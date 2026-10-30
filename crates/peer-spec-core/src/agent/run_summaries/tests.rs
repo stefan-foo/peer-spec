@@ -31,6 +31,7 @@ fn insert_run(
         effective_reasoning_effort: None,
         provisional_text: String::new(),
         provisional_html: None,
+        capacity_retry: None,
         error: None,
         question_request: None,
         capture: AgentCaptureState::Pending,

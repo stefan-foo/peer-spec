@@ -102,6 +102,16 @@ pub async fn stop_agent(
     submit(Lane::Control, move |_| workbench.stop_agent(&run_id)).await
 }
 
+/// Runs the owned capacity retry now, consuming its pending countdown.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn retry_capacity_run(
+    launched: State<'_, LaunchedWorkbench>,
+    run_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Control, move |_| workbench.retry_capacity_run(&run_id)).await
+}
+
 /// Dismisses the failure of the person's own failed or interrupted run, so its discussion no
 /// longer needs them; the run stays in the history unchanged. A queued request's failed run
 /// (any ordered mode, the Single worker's too) runs again and its queue resumes. Repeating it

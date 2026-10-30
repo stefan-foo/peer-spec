@@ -125,6 +125,7 @@ fn streamed_answer_case(stop: bool) {
             transport,
             "fixture-thread".into(),
             rpc,
+            json!({}),
         )
         .and_then(|output| finish(&worker_state, &run, &output));
         (run, outcome)
@@ -287,6 +288,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
             transport,
             "fixture-thread".into(),
             rpc,
+            json!({}),
         );
         if let Ok(completed) = &outcome {
             let guard = state.writer().unwrap();
@@ -691,6 +693,7 @@ fn a_reported_compaction_clears_what_the_context_received() {
         transport,
         thread.into(),
         rpc,
+        json!({}),
     )
     .unwrap();
     let delivered: Option<String> = app
@@ -831,5 +834,197 @@ fn a_design_picture_reaches_codex_as_a_local_image_only_for_a_model_listing_imag
         } else {
             assert!(images.is_empty(), "{sent}");
         }
+    }
+}
+
+#[test]
+fn capacity_retry_runs_once_after_ten_seconds_and_retains_exact_failure() {
+    capacity_retry_case("automatic");
+}
+
+#[test]
+fn capacity_retry_now_consumes_countdown_and_does_not_retry_again() {
+    capacity_retry_case("manual");
+}
+
+#[test]
+fn capacity_retry_countdown_can_be_stopped_without_another_request() {
+    capacity_retry_case("stop");
+}
+
+#[test]
+fn capacity_retry_can_complete_successfully() {
+    capacity_retry_case("success");
+}
+
+fn capacity_retry_case(mode: &str) {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let mut run = app.agent_run(&fixture.run_id).unwrap();
+    let config = AgentConfiguration {
+        executable_path: "/fixture".into(),
+        model: ModelRef::codex("fixture"),
+        reasoning_effort: "high".into(),
+        mcp_servers_enabled: true,
+        plugins_enabled: true,
+        skills_enabled: true,
+        debug_diagnostics: false,
+    };
+    let capture = {
+        let guard = app.writer().unwrap();
+        capture::prepare(
+            &guard,
+            &run.conversation_id,
+            run.captured_message_version,
+            &run.run_id,
+            &config,
+        )
+        .unwrap()
+    };
+    run.capture = AgentCaptureState::Ready {
+        digest: capture.digest.clone(),
+    };
+    capture
+        .write_turn_context(
+            &continuity::Continuation::new_context(),
+            false,
+            true,
+            &[],
+            InputSupport::Supported,
+        )
+        .unwrap();
+    let message = "The model `fixture` is currently at capacity. Please try again later.";
+    let requests = fixture.root.join("capacity-requests");
+    let first_seen = fixture.root.join("capacity-first-seen");
+    let thread = "fixture-thread";
+    let failed = |turn: &str| {
+        let mut steps = vec![json!({"respond":{"turn":{"id":turn}}})];
+        if mode == "manual" && turn == "first-turn" {
+            steps.push(
+                json!({"emit":{"id":91,"method":"item/tool/requestUserInput","params":{
+                    "threadId":thread,"turnId":turn,"itemId":"question","questions":[{
+                        "id":"choice","header":"Choice","question":"Continue?","options":null
+                    }]
+                }}}),
+            );
+        }
+        steps.extend([
+            json!({"emit":{"method":"error","params":{"threadId":thread,"turnId":turn,"willRetry":false,"error":{"message":message,"codexErrorInfo":"serverOverloaded"}}}}),
+            json!({"emit":{"method":"turn/completed","params":{"threadId":thread,"turn":{"id":turn,"status":"failed","error":{"message":message,"codexErrorInfo":"serverOverloaded"}}}}}),
+            json!({"touch":first_seen}),
+        ]);
+        json!(steps)
+    };
+    let second = if mode == "success" {
+        json!([
+            {"respond":{"turn":{"id":"retry-turn"}}},
+            {"emit":{"method":"item/completed","params":{"threadId":thread,"turnId":"retry-turn","item":{"id":"final","type":"agentMessage","phase":"final_answer","text":"Retry succeeded."}}}},
+            {"emit":{"method":"turn/completed","params":{"threadId":thread,"turn":{"id":"retry-turn","status":"completed"}}}}
+        ])
+    } else {
+        failed("retry-turn")
+    };
+    let executable = crate::test_support::fake_provider::install(
+        &fixture.root,
+        "capacity-provider",
+        &json!({
+            "requests":requests,"default":[],"rules":[
+                {"method":"initialize","steps":[{"respond":{}}]},
+                {"method":"turn/start","when":[{"exists":first_seen}],"steps":second},
+                {"method":"turn/start","steps":failed("first-turn")}
+            ]
+        }),
+    );
+    let cancellation = Cancellation::new();
+    let stop = crate::agent::stop::StopCheckpoint::from(&cancellation);
+    let mut transport = Transport::spawn(
+        &executable,
+        &fixture.root,
+        &capture.scratch,
+        &[],
+        &stop,
+        false,
+    )
+    .unwrap();
+    continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+    let params = json!({"threadId":thread,"input":[],"clientUserMessageId":run.run_id});
+    let rpc = transport
+        .begin_request("turn/start", params.clone())
+        .unwrap();
+    let (_sender, receiver) = mpsc::sync_channel(1);
+    let core = app.core.clone();
+    let worker = std::thread::spawn(move || {
+        let outcome = drive_turn(
+            &core,
+            &mut run,
+            &capture,
+            &stop,
+            &receiver,
+            transport,
+            thread.into(),
+            rpc,
+            params,
+        );
+        (run, outcome)
+    });
+    wait_for(|| {
+        app.agent_run(&fixture.run_id)
+            .unwrap()
+            .capacity_retry
+            .is_some()
+    });
+    let waiting = app.agent_run(&fixture.run_id).unwrap();
+    let countdown = waiting.capacity_retry.unwrap();
+    assert_eq!(countdown.message, message);
+    assert_eq!(countdown.remaining_seconds, 10);
+    assert_eq!(waiting.status, AgentRunStatus::Running);
+    assert!(waiting.question_request.is_none());
+    let began = Instant::now();
+    match mode {
+        "stop" => cancellation.cancel(),
+        "automatic" => {
+            wait_for(|| {
+                app.agent_run(&fixture.run_id)
+                    .unwrap()
+                    .capacity_retry
+                    .is_some_and(|r| r.remaining_seconds < 10)
+            });
+        }
+        _ => {
+            app.retry_capacity_run(&fixture.run_id).unwrap();
+            app.retry_capacity_run(&fixture.run_id).unwrap();
+        }
+    }
+    let (run, outcome) = worker.join().unwrap();
+    assert!(run.capacity_retry.is_none());
+    if mode == "automatic" {
+        assert!(began.elapsed() >= Duration::from_secs(9));
+    } else {
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+    match mode {
+        "stop" => assert!(matches!(outcome, Err(crate::WorkbenchError::Cancelled(_)))),
+        "success" => assert!(outcome.is_ok(), "{:?}", outcome.err()),
+        _ => {
+            let error = outcome.err().unwrap().to_string();
+            assert!(error.contains(message), "{error}");
+        }
+    }
+    let frames: Vec<Value> = std::fs::read_to_string(&requests)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let starts: Vec<_> = frames
+        .iter()
+        .filter(|frame| frame["method"] == "turn/start")
+        .collect();
+    assert_eq!(starts.len(), if mode == "stop" { 1 } else { 2 });
+    if starts.len() == 2 {
+        assert_eq!(starts[0]["params"]["input"], starts[1]["params"]["input"]);
+        assert_ne!(
+            starts[0]["params"]["clientUserMessageId"],
+            starts[1]["params"]["clientUserMessageId"]
+        );
     }
 }

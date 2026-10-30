@@ -3,6 +3,7 @@ import { type ReactElement, useEffect, useState } from "react";
 import { Button, InlineNotice } from "../../components";
 import type { EditingJob } from "../../generated/bindings";
 import { ProvisionalText } from "../agent/AgentRunArea";
+import { CapacityRetryNotice } from "../agent/CapacityRetryNotice";
 import { QuestionForm } from "../agent/QuestionForm";
 import { useQuestionSessions } from "../agent/QuestionSessions";
 import { isActiveStatus, isProvisionalPlaceholder } from "../agent/runPresentation";
@@ -106,6 +107,9 @@ export function JobDetail({
         </p>
       )}
       {failure !== null && <InlineNotice severity={diagnosticSeverity(job.state)}>{failure}</InlineNotice>}
+      {job.run.capacity_retry != null && (
+        <CapacityRetryNotice key={job.run.run_id} runId={job.run.run_id} retry={job.run.capacity_retry} />
+      )}
       {job.run.provisional_text !== "" && (active || !isProvisionalPlaceholder(job.run.provisional_text)) && (
         <ProvisionalText text={job.run.provisional_text} />
       )}
