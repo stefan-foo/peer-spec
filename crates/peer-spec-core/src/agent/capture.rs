@@ -4035,6 +4035,7 @@ Later.
             pictures: Vec::new(),
             missing_pictures: Vec::new(),
             look_again: false,
+            project: false,
         });
         let guide = |capture: &Capture| {
             capture
@@ -4108,6 +4109,7 @@ Later.
             pictures: Vec::new(),
             missing_pictures: Vec::new(),
             look_again: false,
+            project: false,
         });
         let first = continued_turn(&fixture, &screen, None, true);
         let context = first
@@ -4205,6 +4207,7 @@ Later.
             pictures: Vec::new(),
             missing_pictures: Vec::new(),
             look_again: false,
+            project: false,
         });
         let first = continued_turn(&fixture, &frozen, None, true);
         let request: serde_json::Value = serde_json::from_str(

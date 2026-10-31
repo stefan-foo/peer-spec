@@ -53,3 +53,20 @@ fn design_command_boundaries() {
         assert!(!is_design_command(body), "{body}");
     }
 }
+
+/// A project chat's `/design` has no specification yet: its guide asks for one under a
+/// specification root first, then keeps the ordinary flow rules and the canvas format.
+#[test]
+fn the_project_design_guide_creates_the_specification_its_designs_belong_to() {
+    let guide = project_design_guide();
+    for expected in [
+        "create a new specification",
+        "specification roots",
+        "self-contained .html file in its designs/ folder",
+        "For a flow, multiple screens or states",
+        "JSON Canvas 1.0",
+    ] {
+        assert!(guide.contains(expected), "{expected}");
+    }
+    assert_ne!(guide, design_guide(DesignAction::NewScreen));
+}

@@ -104,23 +104,22 @@ describe("the / list (SCN-364)", () => {
       commandSource({ unavailable: null })
         .items("")
         .map((item) => itemPresentation(item).name),
-    ).toEqual(["/ask", "/chat", "/agent", "/compact"]);
+    ).toEqual(["/ask", "/chat", "/agent", "/design", "/compact"]);
     expect(commandSource({ unavailable: null }).items("e")).toEqual([]);
     // Only a message to your own agent compacts; to Chat or another person's agent `/compact` is text.
     expect(
       commandSource(null)
         .items("")
         .map((item) => itemPresentation(item).name),
-    ).toEqual(["/ask", "/chat", "/agent"]);
+    ).toEqual(["/ask", "/chat", "/agent", "/design"]);
   });
 
-  it("offers the built-in design command in specification chats, including the start composer", () => {
-    const item = commandSource(null, { designs: true }).items("des")[0];
+  it("offers the built-in design command in every chat, including project chats and the start composer", () => {
+    const item = commandSource(null).items("des")[0];
     expect(item).toMatchObject({ kind: "command", command: "design" });
     if (item === undefined) throw new Error("Design command missing");
     expect(itemPresentation(item).description).toBe("Design screens and flows on a canvas");
-    expect(commandSource(null).items("des")).toEqual([]);
-    expect(commandSource(null, { designs: true, addressing: false }).items("")).toEqual([item]);
+    expect(commandSource(null, { addressing: false }).items("")).toEqual([item]);
   });
 
   it("keeps a typed or selected design command visible and addresses an editing request to your agent", () => {
@@ -141,7 +140,6 @@ describe("the / list (SCN-364)", () => {
     expect(type(prefix, " ").to).toEqual(ownAgent);
     expect(type({ ...typed, to: chat }, " for review").to).toEqual(chat);
     expect(type(toChat(""), "/designer leave this as text").to).toEqual(chat);
-    expect(addressEdit(toChat(""), plain("/design A screen"), false).to).toEqual(chat);
   });
 
   it("sets To with /chat and /agent, and both leave the text; /chat drops /ask", () => {
@@ -237,8 +235,8 @@ describe("/ask anywhere and the mode toggle", () => {
 });
 
 describe("the command words the box highlights", () => {
-  const both = { designs: true, compacts: true };
-  const none = { designs: false, compacts: false };
+  const both = { compacts: true };
+  const none = { compacts: false };
 
   it("marks /ask as a word of its own, a leading /design and /compact alone", () => {
     expect(commandSpans(plain("/ask why? and /ask again"), none)).toEqual([
@@ -250,7 +248,6 @@ describe("the command words the box highlights", () => {
   });
 
   it("leaves the commands that do not act as plain text", () => {
-    expect(commandSpans(plain("/design a login"), none)).toEqual([]);
     expect(commandSpans(plain("/compact"), none)).toEqual([]);
     expect(commandSpans(plain("/compact now"), both)).toEqual([]);
     expect(commandSpans(plain("/asks /designs"), both)).toEqual([]);

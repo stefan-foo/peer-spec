@@ -530,7 +530,7 @@ export class ComposerSession {
     });
     this.scheduleSave();
     // Addressing commands set To; the built-in `/design` command remains visible.
-    const addressed = addressEdit(previous, projection, this.current.draft.specification_id !== null);
+    const addressed = addressEdit(previous, projection);
     if (addressed.projection !== this.current.projection) this.patch({ projection: addressed.projection });
     this.applyAddressed(addressed);
     return true;
