@@ -8,12 +8,14 @@ mod addressed;
 pub(crate) mod agent_requests;
 pub(crate) mod deletion;
 mod drafts;
+pub(crate) mod excerpt_replies;
 mod export;
 mod inbox;
 mod marks;
 pub(crate) mod preferences;
 pub(crate) mod retraction;
 pub(crate) mod shared;
+pub(crate) mod side_chats;
 mod snapshot;
 mod summaries;
 mod visibility;
@@ -27,6 +29,7 @@ pub use agent_requests::{
 pub(crate) use agent_requests::{discussion_people, upgrade_to_31, upgrade_to_32};
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
 pub(crate) use drafts::{TransientDraft, TransientInlineAnchor, append_to_reply};
+pub use excerpt_replies::{ExcerptReply, MAX_EXCERPT_CHARACTERS, MAX_EXCERPT_REPLIES};
 pub use inbox::{
     DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
     DiscussionInboxRow,
@@ -363,6 +366,9 @@ pub struct Draft {
     pub body: String,
     /// The files this revision carries, in order; a submission posts them with its text.
     pub attachments: Vec<crate::attachments::Attachment>,
+    /// The excerpts this revision replies to, in the order they were added; a submission posts
+    /// them with its text, and the revision after a submission has none.
+    pub excerpt_replies: Vec<ExcerptReply>,
 }
 
 impl Draft {
@@ -473,6 +479,8 @@ pub struct Message {
     pub suggested_replies: Vec<String>,
     /// The files posted with the message, in order; every version of the message has them.
     pub attachments: Vec<crate::attachments::Attachment>,
+    /// The excerpts the message replies to, in order; immutable, every version has them (D16).
+    pub excerpt_replies: Vec<ExcerptReply>,
     /// For a design request's message, the screen of each picture and the attachment that holds
     /// it, or why it is missing (SPEC-024 REQ-183); empty for every other message.
     pub design_pictures: Vec<crate::design::requests::MessageDesignPicture>,
@@ -615,6 +623,7 @@ impl Workbench {
             title: String::new(),
             body: String::new(),
             attachments: Vec::new(),
+            excerpt_replies: Vec::new(),
         };
         draft.composer_preferences = self.new_draft_preferences(&state.store.connection, &draft)?;
         state.transient_drafts.insert(
@@ -684,6 +693,7 @@ impl Workbench {
             title: conversation.title,
             body: String::new(),
             attachments: Vec::new(),
+            excerpt_replies: Vec::new(),
         };
         transaction.commit()?;
         state.transient_drafts.insert(
@@ -767,8 +777,8 @@ impl Workbench {
 
     /// Retains nonblank saved versions. Clearing unposted input returns it to
     /// memory only; a cleared posted composer retains its immutable submissions. Each new
-    /// revision keeps the attachments of the one it follows, and a draft with attachments keeps
-    /// blank text as a saved revision.
+    /// revision keeps the attachments and excerpt replies of the one it follows, and a draft with
+    /// either keeps blank text as a saved revision.
     pub fn save_draft(
         &self,
         draft_id: &str,
@@ -800,8 +810,11 @@ impl Workbench {
             return Err(stale_draft());
         }
         let revision = next_version(expected_revision)?;
-        // Blank text keeps a draft that still has attachments.
-        if body.trim().is_empty() && draft.attachments.is_empty() {
+        // Blank text keeps a draft that still has attachments or excerpt replies.
+        if body.trim().is_empty()
+            && draft.attachments.is_empty()
+            && draft.excerpt_replies.is_empty()
+        {
             let live =
                 drafts::clear_durable(&state.store, &transaction, draft, revision, title, body)?;
             transaction.commit()?;
@@ -821,6 +834,14 @@ impl Workbench {
             },
             crate::attachments::Holder::Draft { draft_id, revision },
             None,
+        )?;
+        excerpt_replies::copy(
+            &transaction,
+            crate::attachments::Holder::Draft {
+                draft_id,
+                revision: expected_revision,
+            },
+            crate::attachments::Holder::Draft { draft_id, revision },
         )?;
         transaction.execute(
             "UPDATE drafts SET revision=?2 WHERE id=?1",
@@ -902,7 +923,20 @@ pub(crate) fn post_submission(
             revision: draft_revision,
         },
     )?;
-    valid_text(&title, &body, draft_attachments.is_empty())?;
+    let replies = excerpt_replies::list(
+        transaction,
+        crate::attachments::Holder::Draft {
+            draft_id,
+            revision: draft_revision,
+        },
+    )?;
+    valid_text(
+        &title,
+        &body,
+        draft_attachments.is_empty() && replies.is_empty(),
+    )?;
+    // Checked again on post: a source may have been withdrawn since the draft took it.
+    excerpt_replies::require_sources(transaction, draft.conversation_id.as_deref(), &replies)?;
     // A blank initial title uses the first comment until Codex supplies a thread name; a
     // message that is only attachments uses the first file's name.
     let title = if title.trim().is_empty()
@@ -1014,14 +1048,12 @@ pub(crate) fn reply_text(
         )
         .optional()?
         .ok_or_else(|| conflict("The submitted draft version does not exist."))?;
-    let attached = !crate::attachments::list(
-        connection,
-        crate::attachments::Holder::Draft {
-            draft_id,
-            revision: draft_revision,
-        },
-    )?
-    .is_empty();
+    let holder = crate::attachments::Holder::Draft {
+        draft_id,
+        revision: draft_revision,
+    };
+    let attached = !crate::attachments::list(connection, holder)?.is_empty()
+        || !excerpt_replies::list(connection, holder)?.is_empty();
     valid_text(&title, &body, !attached)?;
     Ok((conversation_id, title, body))
 }
@@ -1409,18 +1441,17 @@ pub(crate) fn load_draft(
     let draft = connection.query_row(
         "SELECT d.id,d.specification_id,d.conversation_id,d.revision,COALESCE(c.title,v.title),v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences),d.project_id,COALESCE(c.visibility,d.visibility)
          FROM drafts d JOIN draft_versions v ON v.draft_id=d.id AND v.revision=d.revision LEFT JOIN conversations c ON c.id=d.conversation_id WHERE d.id=?1", [id],
-        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,project_id:r.get(8)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)?,visibility:r.get(9)?,attachments:Vec::new() }),
+        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,project_id:r.get(8)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)?,visibility:r.get(9)?,attachments:Vec::new(),excerpt_replies:Vec::new() }),
     ).optional()?;
     let Some(mut draft) = draft else {
         return Ok(None);
     };
-    draft.attachments = crate::attachments::list(
-        connection,
-        crate::attachments::Holder::Draft {
-            draft_id: id,
-            revision: draft.revision,
-        },
-    )?;
+    let holder = crate::attachments::Holder::Draft {
+        draft_id: id,
+        revision: draft.revision,
+    };
+    draft.attachments = crate::attachments::list(connection, holder)?;
+    draft.excerpt_replies = excerpt_replies::list(connection, holder)?;
     Ok(Some(draft))
 }
 pub(crate) fn required_draft(connection: &Connection, id: &str) -> Result<Draft, WorkbenchError> {
@@ -1571,9 +1602,11 @@ fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
 }
 /// The columns [`message_row`] maps, over `messages m`, one of its versions `v`, that version's
 /// person `p` and the owner `a` of the agent the message addressed ([`PERSON_JOIN`]).
-/// The last two columns are the message's attachments as a JSON array
-/// ([`crate::attachments::from_json`]) and its design pictures as one
-/// ([`crate::design::requests::message_pictures_from_json`]), each NULL for a message without any.
+/// The last three columns are the message's attachments as a JSON array
+/// ([`crate::attachments::from_json`]), its design pictures as one
+/// ([`crate::design::requests::message_pictures_from_json`]) and its excerpt replies as one, with
+/// whether each source was withdrawn ([`excerpt_replies::from_json`]), each NULL for a message
+/// without any.
 pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,p.pin,m.sync,m.addressed_action,a.id,a.label,a.is_self,a.pin,o.outcome,op.id,op.label,op.is_self,op.pin,m.replies_to,
      EXISTS(SELECT 1 FROM messages answer WHERE answer.replies_to=m.id),
      CASE WHEN p.is_self AND v.actor<>'local-human'
@@ -1590,6 +1623,12 @@ pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.ver
                FROM design_pictures g LEFT JOIN message_attachments l
                  ON l.message_id=g.message_id AND l.ordinal=g.attachment_ordinal
                WHERE g.message_id=m.id ORDER BY g.ordinal) d
+         HAVING count(*)>0),
+     (SELECT json_group_array(json_object(
+             'source_message_id',e.source_message_id,'excerpt',e.excerpt,'note',e.note,
+             'source_withdrawn',json(CASE WHEN EXISTS(SELECT 1 FROM messages s WHERE s.id=e.source_message_id)
+                 THEN 'false' ELSE 'true' END)))
+         FROM (SELECT * FROM message_excerpt_replies WHERE message_id=m.id ORDER BY ordinal) e
          HAVING count(*)>0)";
 /// Joins the person of message version `v` as `p`, the addressed agent's owner as `a` and the
 /// owner's outcome `o` with its owner `op`.
@@ -1671,6 +1710,18 @@ fn message_row(
                 .map_err(|error| {
                     rusqlite::Error::FromSqlConversionFailure(
                         26,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?
+                .unwrap_or_default(),
+            excerpt_replies: r
+                .get::<_, Option<String>>(27)?
+                .map(|listed| excerpt_replies::from_json(&listed))
+                .transpose()
+                .map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        27,
                         rusqlite::types::Type::Text,
                         Box::new(error),
                     )
@@ -1971,9 +2022,11 @@ pub(crate) fn post_question_answer(
     post_human_message(connection, conversation_id, message_id, body, false)
 }
 
-/// Like [`post_question_answer`], a message of the own person that keeps the `attachments` that
-/// `from` (a draft revision or a follow-up) lists. The text may be blank when there is at least
-/// one attachment: a message needs words or a file, never neither.
+/// Like [`post_question_answer`], a message of the own person that keeps the `attachments` and the
+/// excerpt replies that `from` (a draft revision or a follow-up) lists. The text may be blank when
+/// there is at least one attachment or excerpt reply: a message needs words, a file or an excerpt
+/// reply, never none. The caller checked the excerpt replies' sources
+/// ([`excerpt_replies::require_sources`]) where a refusal is still possible.
 pub(crate) fn post_attached_message(
     connection: &Connection,
     conversation_id: &str,
@@ -1982,19 +2035,17 @@ pub(crate) fn post_attached_message(
     from: crate::attachments::Holder<'_>,
     attachments: &[crate::attachments::Attachment],
 ) -> Result<(), WorkbenchError> {
+    let replied = !excerpt_replies::list(connection, from)?.is_empty();
     post_human_message(
         connection,
         conversation_id,
         message_id,
         body,
-        !attachments.is_empty(),
+        !attachments.is_empty() || replied,
     )?;
-    crate::attachments::copy(
-        connection,
-        from,
-        crate::attachments::Holder::Message(message_id),
-        None,
-    )
+    let message = crate::attachments::Holder::Message(message_id);
+    crate::attachments::copy(connection, from, message, None)?;
+    excerpt_replies::copy(connection, from, message)
 }
 
 /// Posts a message of Peer Spec itself ([`Actor::PeerSpec`], SPEC-024 REQ-185.6) inside the
