@@ -1,0 +1,572 @@
+<title>Reply and side chats</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: one column of sections, each a short rule list beside a live-looking Peer Spec mock at the app's compact density. */
+/* Tokens mirror desktop/src/theme/tokens.css. */
+:root{
+  --paper:#ffffff; --chrome:#f5f6f8; --raised:#ffffff; --hover:rgba(20,30,50,.05); --selected:rgba(20,30,50,.12);
+  --line:#e2e4e9; --text:#1c1e22; --text-2:#565b64; --text-3:#656a74;
+  --accent:#0b62d6; --accent-on:#ffffff; --accent-soft:#e6effc; --sel:rgba(11,98,214,.26);
+  --attention:#a55a00; --attention-soft:#fbf0dc; --good:#17663a; --good-soft:#e4f3ea; --bad:#9e403d; --bad-soft:#f8e8e7;
+  --code:#eef0f3; --mark:rgba(255,196,0,.38); --fieldb:rgba(0,0,0,.14);
+  --shadow:0 0 0 .5px rgba(0,0,0,.12),0 8px 24px rgba(0,0,0,.16);
+  --font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
+  --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --paper:#1b1c1f; --chrome:#222327; --raised:#2b2d32; --hover:rgba(255,255,255,.06); --selected:rgba(255,255,255,.09);
+  --line:#33353b; --text:#e7e8eb; --text-2:#a9adb5; --text-3:#979ca5;
+  --accent:#4a9bff; --accent-on:#08162b; --accent-soft:#1f3350; --sel:rgba(74,155,255,.32);
+  --attention:#f0a845; --attention-soft:#3a2f1a; --good:#86dca8; --good-soft:#1b3326; --bad:#e0918c; --bad-soft:#3b2524;
+  --code:#2a2c31; --mark:rgba(240,168,69,.30); --fieldb:rgba(255,255,255,.14);
+  --shadow:0 0 0 .5px rgba(0,0,0,.6),0 8px 24px rgba(0,0,0,.45); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --paper:#1b1c1f; --chrome:#222327; --raised:#2b2d32; --hover:rgba(255,255,255,.06); --selected:rgba(255,255,255,.09);
+  --line:#33353b; --text:#e7e8eb; --text-2:#a9adb5; --text-3:#979ca5;
+  --accent:#4a9bff; --accent-on:#08162b; --accent-soft:#1f3350; --sel:rgba(74,155,255,.32);
+  --attention:#f0a845; --attention-soft:#3a2f1a; --good:#86dca8; --good-soft:#1b3326; --bad:#e0918c; --bad-soft:#3b2524;
+  --code:#2a2c31; --mark:rgba(240,168,69,.30); --fieldb:rgba(255,255,255,.14);
+  --shadow:0 0 0 .5px rgba(0,0,0,.6),0 8px 24px rgba(0,0,0,.45); color-scheme:dark}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--chrome);color:var(--text);font-family:var(--font);font-size:15px;line-height:1.55;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0 80px}
+.wrap{max-width:1180px;margin:0 auto}
+header.top{padding-block:36px 4px}
+h1{font-size:28px;line-height:1.2;margin:0 0 8px;letter-spacing:-.01em;text-wrap:balance}
+h2{font-size:20px;line-height:1.3;margin:0 0 6px;text-wrap:balance}
+p{margin:0 0 10px;max-width:68ch}
+.lede{font-size:16px;color:var(--text-2)}
+nav.toc{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--chrome);border-bottom:1px solid var(--line);margin-inline:-16px;padding:8px 16px;display:flex;gap:2px;flex-wrap:wrap}
+@media(max-width:700px){nav.toc{position:static}}
+nav.toc a{color:var(--text-2);text-decoration:none;padding:3px 9px;border-radius:6px;font-size:13px}
+nav.toc a:hover{background:var(--hover);color:var(--text)}
+section{padding-block:30px 6px;border-top:1px solid var(--line);margin-top:24px}
+.eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3);margin-bottom:4px;font-weight:600}
+.cols{display:grid;grid-template-columns:minmax(0,.75fr) minmax(0,1.25fr);gap:28px;align-items:start}
+@media(max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}}
+.rules{margin:0;padding-left:18px;font-size:14px;max-width:62ch}
+.rules li{margin-bottom:6px}
+.cap{font-size:12px;color:var(--text-3);margin:6px 2px 0}
+code{font-family:var(--mono);font-size:.86em;background:var(--code);padding:1px 5px;border-radius:4px}
+.stage{overflow-x:auto;padding:2px}
+.q{background:var(--attention-soft);border:1px solid color-mix(in srgb,var(--attention) 35%,var(--line));border-radius:8px;padding:11px 14px;min-width:0}
+.q .qid{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--attention)}
+.q b{display:block}
+.q .ans{display:block;margin-top:4px;font-size:13.5px;color:var(--text-2)}
+.q .ans strong{color:var(--text)}
+.qgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px;margin-top:10px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+/* ---------- Mock app at the desktop's compact density (13px body) ---------- */
+.app{font-size:13px;line-height:1.45;background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);overflow:hidden;color:var(--text);position:relative}
+.bar{display:flex;align-items:center;gap:6px;height:38px;padding:0 10px;border-bottom:1px solid var(--line);background:var(--paper)}
+.bar .t{font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar .sub{color:var(--text-3);font-weight:400}
+.ib{width:24px;height:24px;border-radius:5px;display:inline-grid;place-items:center;color:var(--text-2);flex:none}
+.ib:hover{background:var(--hover)}
+.ib svg{width:15px;height:15px}
+.backlink{display:flex;align-items:center;gap:2px;color:var(--accent);font-weight:400;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tx{padding:12px 14px;display:flex;flex-direction:column;gap:14px}
+.msg .who{display:flex;gap:6px;align-items:baseline;font-size:12px;color:var(--text-2)}
+.msg .who b{color:var(--text);font-weight:600}
+.msg .who .meta{margin-left:auto;color:var(--text-3)}
+.msg .body{margin-top:2px}
+.msg .body p{margin:0 0 6px;max-width:none}
+.own{align-self:flex-end;max-width:84%}
+.own .bubble{background:var(--accent-soft);border-radius:12px 12px 4px 12px;padding:7px 11px}
+.own .who{justify-content:flex-end}
+.sel{background:var(--sel);border-radius:2px}
+.hl{background:var(--mark);border-radius:2px;box-shadow:0 0 0 2px var(--mark)}
+.msg.flash{border-radius:8px;box-shadow:0 0 0 2px var(--mark);padding:4px 6px;margin:-4px -6px}
+.tick{font-family:var(--mono);font-size:12px;background:var(--code);padding:0 4px;border-radius:3px}
+.selbar{position:absolute;display:flex;background:var(--raised);border-radius:8px;box-shadow:var(--shadow);padding:3px;gap:2px;font-size:12.5px;white-space:nowrap;z-index:3}
+.selbar span{padding:3px 9px;border-radius:5px;display:flex;align-items:center;gap:5px}
+.selbar span:hover,.selbar span.hov{background:var(--hover)}
+.selbar span.off{color:var(--text-3)}
+.selbar i{width:1px;background:var(--line);margin:3px 1px}
+.tip{position:absolute;background:var(--text);color:var(--paper);font-size:11.5px;padding:3px 7px;border-radius:5px;white-space:nowrap;z-index:4}
+.pop{position:absolute;background:var(--raised);border-radius:10px;box-shadow:var(--shadow);padding:8px;z-index:3;display:flex;flex-direction:column;gap:6px}
+.quote{border-left:2px solid var(--text-3);padding-left:8px;color:var(--text-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.field{border:1px solid var(--fieldb);border-radius:7px;padding:5px 8px;background:var(--paper);min-height:30px;color:var(--text)}
+.field .ph{color:var(--text-3)}
+.caret{display:inline-block;width:1px;height:14px;background:var(--text);vertical-align:-2px;margin-left:1px}
+.row{display:flex;align-items:center;gap:6px}
+.btn{font-size:12px;padding:3px 10px;border-radius:5px;border:1px solid var(--line);background:var(--raised);color:var(--text)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-on)}
+.hint{font-size:11.5px;color:var(--text-3)}
+.composer{margin:0 12px 12px;border:1px solid var(--fieldb);border-radius:10px;background:var(--paper)}
+.composer .input{padding:8px 10px 4px;min-height:44px}
+.composer .input .ph{color:var(--text-3)}
+.composer .ctl{display:flex;align-items:center;gap:6px;padding:4px 6px 6px;color:var(--text-2);font-size:12px}
+.composer .ctl .sp{flex:1}
+.ring{width:14px;height:14px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--text-3)}
+.pill{display:flex;border-radius:99px;overflow:hidden;font-size:12px}
+.pill .to{background:var(--selected);padding:3px 9px;color:var(--text)}
+.pill .go{background:var(--accent);color:var(--accent-on);padding:3px 9px}
+.chips{display:flex;flex-direction:column;gap:6px;padding:8px 8px 0}
+.chip{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;background:var(--chrome);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.chip .quote{grid-column:1}
+.chip .note{grid-column:1;color:var(--text)}
+.chip .note.empty{color:var(--text-3);font-style:italic}
+.chip .acts{grid-column:2;grid-row:1/span 2;display:flex;gap:2px;align-self:start}
+.chip.editing{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.qcard{border-left:2px solid var(--text-3);padding:1px 0 1px 8px;color:var(--text-2);font-size:12.5px;cursor:default}
+.qcard:hover{color:var(--text)}
+.qnote{margin:2px 0 6px}
+.sclinks{display:flex;flex-direction:column;gap:2px;margin-top:4px}
+.sclink{display:inline-flex;align-items:center;gap:5px;color:var(--accent);font-size:12.5px;width:max-content;max-width:100%}
+.sclink .dot{width:6px;height:6px;border-radius:50%;background:var(--attention)}
+.sclink.more{color:var(--text-2)}
+.excerpthead{margin:10px 14px 0;padding:8px 10px;background:var(--chrome);border-radius:8px;font-size:12.5px}
+.excerpthead .from{font-size:11.5px;color:var(--text-3);margin-bottom:3px}
+.vis{display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:2px 8px;border-radius:5px;background:var(--selected)}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 5px minmax(0,1fr)}
+.divider{background:var(--line);position:relative;cursor:col-resize}
+.divider::after{content:"";position:absolute;inset:40% 1px;border-radius:2px;background:var(--text-3);opacity:.5}
+.col{min-width:0;display:flex;flex-direction:column;background:var(--paper)}
+.doc{background:var(--paper);padding:14px 18px;color:var(--text-2);font-size:12.5px;min-width:0}
+.doc h4{margin:0 0 8px;color:var(--text);font-size:15px}
+.doc .ln{height:7px;border-radius:3px;background:var(--code);margin:8px 0}
+.win{display:grid}
+.list{display:flex;flex-direction:column;padding:6px}
+.grp{font-size:11px;font-weight:600;color:var(--text-3);letter-spacing:.04em;padding:8px 8px 4px}
+.lrow{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:2px 8px;padding:6px 8px;border-radius:6px;align-items:baseline}
+.lrow.sel{background:var(--selected)}
+.lrow .mk{width:7px;height:7px;border-radius:50%;align-self:center}
+.lrow .mk.need{background:var(--attention)}
+.lrow .tt{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lrow .tt.read{font-weight:400}
+.lrow .st{font-size:12px;color:var(--text-3);white-space:nowrap}
+.lrow .st.q{color:var(--attention);background:none;border:0;padding:0}
+.lrow .l2{grid-column:2/4;color:var(--text-2);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lrow.child{margin-left:22px;position:relative}
+.lrow.child::before{content:"";position:absolute;left:-12px;top:-2px;height:18px;width:9px;border-left:1px solid var(--line);border-bottom:1px solid var(--line);border-bottom-left-radius:5px}
+.place{color:var(--text-3);font-size:12px}
+.dialog{max-width:420px;padding:16px 18px;margin:18px auto;background:var(--raised);border-radius:12px;box-shadow:var(--shadow)}
+.dialog h5{font-size:14px;margin:0 0 8px}
+.dialog ul{margin:0 0 12px;padding-left:18px;color:var(--text-2)}
+.btn.danger{background:var(--bad);border-color:var(--bad);color:#fff}
+.menu{position:absolute;background:var(--raised);border-radius:10px;box-shadow:var(--shadow);padding:4px;font-size:12.5px;z-index:3;min-width:220px}
+.menu div{padding:4px 10px;border-radius:5px}
+.menu div:hover{background:var(--hover)}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:12px;font-size:13.5px}
+.flow .node{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.flow .node b{display:block;margin-bottom:4px}
+.flow .node.yes{border-color:color-mix(in srgb,var(--good) 50%,var(--line))}
+.flow .node.yes b{color:var(--good)}
+.flow .node.no b{color:var(--text-2)}
+.flow ul{margin:0;padding-left:18px;color:var(--text-2)}
+.card{position:absolute;display:flex;flex-direction:column;background:var(--paper);border-radius:10px;box-shadow:var(--shadow);z-index:2;min-width:0;overflow:hidden}
+.card .grip{position:absolute;left:0;top:0;bottom:0;width:5px;cursor:col-resize}
+.card .gripb{position:absolute;left:0;right:0;bottom:0;height:5px;cursor:row-resize}
+.card .gripb::after{content:"";position:absolute;left:46%;bottom:2px;width:28px;height:2px;border-radius:2px;background:var(--text-3);opacity:.5}
+.card .tx{overflow:hidden}
+.split.side{grid-template-columns:minmax(0,1fr) 5px minmax(0,.62fr)}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:14px;margin-top:16px}
+.thumb{min-width:0}
+.thumb .lbl{font-size:12.5px;font-weight:600;margin-bottom:6px}
+.thumb .lbl .rec{font-weight:600;color:var(--good);background:var(--good-soft);border-radius:99px;padding:1px 7px;font-size:11px;margin-left:4px}
+.mini{position:relative;height:190px;border:1px solid var(--line);border-radius:8px;background:var(--paper);overflow:hidden}
+.mini .mdoc{position:absolute;inset:0 110px 0 0;padding:10px}
+.mini .mdoc i{display:block;height:5px;border-radius:3px;background:var(--code);margin:7px 0}
+.mini .mpanel{position:absolute;top:0;bottom:0;right:0;width:110px;border-left:1px solid var(--line);background:var(--paper)}
+.mini .mmsg{position:absolute;left:8px;right:8px;height:22px;border-radius:4px;background:var(--hl,var(--mark))}
+.mini .mbox{position:absolute;left:6px;right:6px;bottom:6px;height:22px;border:1px solid var(--fieldb);border-radius:6px}
+.mini .mcard{position:absolute;right:116px;width:92px;border-radius:7px;background:var(--paper);box-shadow:var(--shadow)}
+.mini .mcard .mbox{left:5px;right:5px}
+.mini .mcard .mq{position:absolute;left:6px;right:6px;top:6px;height:12px;border-left:2px solid var(--text-3);background:var(--chrome)}
+.mini .guide{position:absolute;left:0;right:0;height:0;border-top:1px dashed var(--accent)}
+.narrow{max-width:380px}
+.mid{max-width:760px}
+</style>
+
+<div class="wrap">
+<header class="top">
+  <div class="eyebrow">SPEC-033 · visual proposal · 2026-10-31</div>
+  <h1>Reply to an excerpt and side chats</h1>
+  <p class="lede">Select text in any posted message. <b>Reply</b> attaches your note about that excerpt to your next message. <b>Start a side chat</b> opens a new discussion about it beside the thread, and its agent already knows the conversation.</p>
+</header>
+
+<nav class="toc" aria-label="Sections">
+  <a href="#bar">1 Selection bar</a><a href="#box">2 Reply box</a><a href="#chips">3 Message box</a><a href="#sent">4 Sent message</a>
+  <a href="#side">5 Side chat</a><a href="#stacked">6 Narrow</a><a href="#expanded">7 Expanded</a><a href="#window">8 Window</a>
+  <a href="#list">9 List</a><a href="#delete">10 Delete</a><a href="#agent">11 Agent context</a><a href="#open">Open questions</a>
+</nav>
+
+<!-- 1 -->
+<section id="bar">
+  <div class="cols">
+    <div>
+      <div class="eyebrow">1 · Selection bar</div>
+      <h2>Select text in a message</h2>
+      <ul class="rules">
+        <li>Works in any posted message: your agent's, another person's agent's, yours, other people's.</li>
+        <li>Same bar as the document's selection bar, placed just above the selection.</li>
+        <li>No bar for a selection across messages, in work steps, the name line or a turn that is still cooking.</li>
+        <li>Inside a side chat the bar has <b>Reply</b> only.</li>
+        <li>Above 4,000 characters both actions are greyed, with a tooltip.</li>
+      </ul>
+    </div>
+    <div class="stage">
+      <div class="app narrow" style="min-height:250px" aria-label="Panel thread with selection bar">
+        <div class="bar"><span class="ib" title="Back to list"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 3 5 8l5 5"/></svg></span><span class="t">Model cache in demo tests</span><span class="ib">⋯</span></div>
+        <div class="tx">
+          <div class="msg">
+            <div class="who"><b>Agent</b><span class="meta">Opus 5.5 · High · 1m 12s ›</span></div>
+            <div class="body">
+              <p>A pick named any other way lands in <span class="tick">--origin ikea</span>.</p>
+              <p><b>Tests.</b> The quick suite gives 47 passed, 1 failed. <span class="sel">The failure is <span class="tick">builds_home_and_demo</span>, which needs <span class="tick">coffee_machine_drip</span> in your model cache.</span> I didn't change the code behind it.</p>
+            </div>
+          </div>
+        </div>
+        <div class="selbar" style="left:58px;top:128px"><span class="hov">Reply</span><i></i><span>Start a side chat</span></div>
+      </div>
+      <p class="cap">Panel, 380 px. The bar sits 32 px above the selection's top-left edge, clamped inside the thread.</p>
+      <div class="app narrow" style="min-height:120px;margin-top:14px" aria-label="Too long selection">
+        <div class="tx"><div class="msg"><div class="body"><p><span class="sel">…a long selection over many paragraphs of an agent answer, more than 4,000 characters…</span></p></div></div></div>
+        <div class="selbar" style="left:20px;top:8px"><span class="off">Reply</span><i></i><span class="off">Start a side chat</span></div>
+        <div class="tip" style="left:20px;top:44px">Select less text to reply</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 2 -->
+<section id="box">
+  <div class="cols">
+    <div>
+      <div class="eyebrow">2 · Reply box</div>
+      <h2>Write your reply at the excerpt</h2>
+      <ul class="rules">
+        <li><b>Reply</b> opens a small popover at the selection with the excerpt and a field that has the focus.</li>
+        <li><kbd>Enter</kbd> adds it to the message box, <kbd>Shift+Enter</kbd> inserts a new line, <kbd>Escape</kbd> or a click outside closes it.</li>
+        <li>The note may be empty; the excerpt alone is then attached.</li>
+        <li>Nothing is sent and no agent starts.</li>
+        <li>The box flips above the excerpt when there is no room below it.</li>
+      </ul>
+    </div>
+    <div class="stage">
+      <div class="app narrow" style="min-height:300px" aria-label="Inline reply box">
+        <div class="bar"><span class="ib"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 3 5 8l5 5"/></svg></span><span class="t">Model cache in demo tests</span><span class="ib">⋯</span></div>
+        <div class="tx">
+          <div class="msg">
+            <div class="who"><b>Agent</b><span class="meta">Opus 5.5 · High</span></div>
+            <div class="body"><p><b>Tests.</b> The quick suite gives 47 passed, 1 failed. <span class="sel">The failure is <span class="tick">builds_home_and_demo</span>, which needs <span class="tick">coffee_machine_drip</span> in your model cache.</span></p></div>
+          </div>
+        </div>
+        <div class="pop" style="left:14px;right:14px;top:142px">
+          <div class="quote">The failure is builds_home_and_demo, which needs coffee_machine_drip in your model cache.</div>
+          <div class="field">Is this in the fixtures, or only on my machine?<span class="caret"></span></div>
+          <div class="row"><span class="hint">Enter to add · Esc to cancel</span><span style="flex:1"></span><span class="btn">Cancel</span><span class="btn pri">Add</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 -->
+<section id="chips">
+  <div class="cols">
+    <div>
+      <div class="eyebrow">3 · Message box</div>
+      <h2>Replies wait as chips</h2>
+      <ul class="rules">
+        <li>Each reply is a chip above the text, in the attachments row, in the order you added them (at most 20).</li>
+        <li>Click a chip to edit its note in the same popover; <b>Remove</b> (×) deletes it.</li>
+        <li>Chips are saved with the draft through navigation and restart.</li>
+        <li>Send works with chips alone. It works for Chat, Your agent and Answer only.</li>
+      </ul>
+    </div>
+    <div class="stage">
+      <div class="app narrow" aria-label="Composer with excerpt chips">
+        <div class="composer" style="margin-top:12px">
+          <div class="chips">
+            <div class="chip"><div class="quote">which needs coffee_machine_drip in your model cache</div><div class="note">Is this in the fixtures, or only on my machine?</div><div class="acts"><span class="ib" title="Remove">×</span></div></div>
+            <div class="chip editing"><div class="quote">A pick named any other way lands in --origin ikea.</div><div class="note empty">No note</div><div class="acts"><span class="ib" title="Remove">×</span></div></div>
+          </div>
+          <div class="input">And can we skip it on CI?<span class="caret"></span></div>
+          <div class="ctl"><span class="ib" title="Attach">＋</span><span class="ib" title="Ask">🔒︎</span><span class="sp"></span><span class="ring"></span><span>Opus 5.5 · High</span><span class="pill"><span class="to">Your agent</span><span class="go">➤</span></span></div>
+        </div>
+      </div>
+      <p class="cap">The second chip is being edited (its popover is open at the original excerpt in the transcript).</p>
+    </div>
+  </div>
+</section>
+
+<!-- 4 -->
+<section id="sent">
+  <div class="cols">
+    <div>
+      <div class="eyebrow">4 · Sent message</div>
+      <h2>Quote cards lead back</h2>
+      <ul class="rules">
+        <li>Your message shows each excerpt as a quote card, with its note under it, before your text.</li>
+        <li>Clicking a card scrolls to the source message and briefly highlights the excerpt. If the excerpt is no longer found there, the whole message is highlighted.</li>
+        <li>Copy and <b>Copy complete discussion as Markdown</b> write <code>&gt; excerpt</code>, then the note.</li>
+        <li>The agent receives each excerpt, whose message it came from and your note.</li>
+      </ul>
+    </div>
+    <div class="stage">
+      <div class="app narrow" style="min-height:330px" aria-label="Transcript with quote cards">
+        <div class="tx">
+          <div class="msg">
+            <div class="who"><b>Agent</b><span class="meta">Opus 5.5 · High</span></div>
+            <div class="body"><p><b>Tests.</b> The quick suite gives 47 passed, 1 failed. The failure is <span class="tick">builds_home_and_demo</span>, <span class="hl">which needs <span class="tick">coffee_machine_drip</span> in your model cache</span>.</p></div>
+          </div>
+          <div class="msg own">
+            <div class="who"><b>You</b></div>
+            <div class="bubble">
+              <div class="qcard">which needs coffee_machine_drip in your model cache</div>
+              <div class="qnote">Is this in the fixtures, or only on my machine?</div>
+              <div class="qcard">A pick named any other way lands in --origin ikea.</div>
+              <div style="height:6px"></div>
+              And can we skip it on CI?
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="cap">After a click on the first card: the transcript scrolled up and the excerpt flashes for about a second (no flash with Reduce Motion, a steady tint instead).</p>
+    </div>
+  </div>
+</section>
+
+<!-- 5 -->
+<section id="side">
+  <div class="eyebrow">5 · Side chat beside the thread</div>
+  <h2>A small floating card next to the discussions panel</h2>
+  <div class="cols" style="margin-bottom:14px">
+    <ul class="rules">
+      <li>The side chat floats as a small card beside the discussions panel, over the document, 8 px from the panel. Its bottom lines up with the panel's bottom, so the two message boxes sit on one line.</li>
+      <li>It is shorter and narrower than the parent: 320 × 480 px at first. Drag its left or top edge to resize it; the size is remembered.</li>
+      <li>It can only be closed: × or Escape. No pin, float, expand or open in window in its bar. Closing never deletes.</li>
+      <li>The document doesn't move, and the panel keeps its width. Clicking the document or the parent doesn't close it.</li>
+    </ul>
+    <ul class="rules">
+      <li>The parent stays usable: scroll, select, write. Each keeps its own scroll, composer and draft.</li>
+      <li>The excerpt sits at the top; clicking it scrolls the parent to the message.</li>
+      <li>To starts on Your agent. Model and reasoning are copied from the parent.</li>
+      <li>A <b>Side chat · ‹title›</b> link appears under the parent message once posted; a dot means it needs you. At most one side chat is shown. Opening another replaces it, and opening a discussion never opens its side chats by itself.</li>
+    </ul>
+  </div>
+  <div class="stage">
+    <div class="app" style="min-width:960px;height:430px" aria-label="Document with discussions panel and floating side chat card">
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) 380px;height:100%">
+        <div class="doc" style="position:relative"><h4>requirements.md</h4>
+          <div class="ln" style="width:92%"></div><div class="ln" style="width:80%"></div><div class="ln" style="width:88%"></div><div class="ln" style="width:60%"></div><div class="ln" style="width:85%"></div><div class="ln" style="width:70%"></div><div class="ln" style="width:90%"></div><div class="ln" style="width:76%"></div><div class="ln" style="width:83%"></div><div class="ln" style="width:58%"></div>
+          <div class="card" style="width:300px;bottom:0;height:350px;right:8px">
+            <div class="grip" title="Drag to resize"></div><div class="gripb" style="top:0;bottom:auto" title="Drag to resize"></div>
+            <div class="bar"><span class="t">Why the model cache matters <span class="sub">· side chat</span></span><span class="ib">⋯</span><span class="ib" title="Close side chat">×</span></div>
+            <div class="excerpthead"><div class="from">From <b>Model cache in demo tests</b> · Agent</div><div class="quote">The failure is builds_home_and_demo, which needs coffee_machine_drip in your model cache.</div></div>
+            <div class="tx" style="flex:1">
+              <div class="msg own"><div class="who"><b>You</b></div><div class="bubble">Why would the cache matter for a unit test?</div></div>
+              <div class="msg"><div class="who"><b>Agent</b><span class="meta">Opus 5.5 · 18s ›</span></div><div class="body"><p>The demo build loads every model the home scene names. Without the cache entry it downloads it, and the quick suite runs offline…</p></div></div>
+            </div>
+            <div class="composer"><div class="input"><span class="ph">Ask about this excerpt…</span></div><div class="ctl"><span class="ib">＋</span><span class="sp"></span><span class="pill"><span class="to">Your agent</span><span class="go">➤</span></span></div></div>
+          </div>
+        </div>
+        <div class="col" style="border-left:1px solid var(--line)">
+          <div class="bar"><span class="ib"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 3 5 8l5 5"/></svg></span><span class="t">Model cache in demo tests</span><span class="ib">⋯</span></div>
+          <div class="tx" style="flex:1">
+            <div class="msg">
+              <div class="who"><b>Agent</b><span class="meta">Opus 5.5 · High</span></div>
+              <div class="body"><p><b>Tests.</b> The quick suite gives 47 passed, 1 failed. <span class="hl">The failure is <span class="tick">builds_home_and_demo</span>, which needs <span class="tick">coffee_machine_drip</span> in your model cache.</span> I didn't change the code behind it.</p></div>
+              <div class="sclinks"><span class="sclink">↳ Side chat · Why the model cache matters <span class="dot" title="Needs you"></span></span></div>
+            </div>
+            <div class="msg own"><div class="who"><b>You</b></div><div class="bubble">Let's fix the cache first.</div></div>
+          </div>
+          <div class="composer"><div class="input"><span class="ph">Message your agent…</span></div><div class="ctl"><span class="ib">＋</span><span class="sp"></span><span>Opus 5.5 · High</span><span class="pill"><span class="to">Your agent</span><span class="go">➤</span></span></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="cap">Panel docked at the right, 380 px; the card floats over the document beside it, with rounded corners and the floating shadow. With the panel floating, the card floats beside the floating panel in the same way. Right after <b>Start a side chat</b>, the card shows the excerpt header, an empty transcript and the focused message box. In a shared specification an unposted side chat also shows the visibility chip (<span class="vis">Only me ▾</span>) left of the message box; see Q1.</p>
+  <h3 style="font-size:15px;margin:22px 0 2px">Vertical position of the card</h3>
+  <p style="font-size:14px;color:var(--text-2)">The dashed line marks what each option aligns.</p>
+  <div class="thumbs">
+    <div class="thumb"><div class="lbl">A · Top level with the message</div>
+      <div class="mini"><div class="mdoc"><i style="width:90%"></i><i style="width:70%"></i><i style="width:85%"></i><i style="width:60%"></i></div>
+        <div class="mpanel"><div class="mmsg" style="top:58px"></div><div class="mbox"></div></div>
+        <div class="guide" style="top:58px"></div>
+        <div class="mcard" style="top:58px;height:110px"><div class="mq"></div><div class="mbox"></div></div></div>
+      <p class="cap">Shows where it came from, but the card's position changes with each message and its message box floats mid-height.</p></div>
+    <div class="thumb"><div class="lbl">B · Bottoms aligned<span class="rec">Chosen</span></div>
+      <div class="mini"><div class="mdoc"><i style="width:90%"></i><i style="width:70%"></i><i style="width:85%"></i><i style="width:60%"></i></div>
+        <div class="mpanel"><div class="mmsg" style="top:58px"></div><div class="mbox"></div></div>
+        <div class="guide" style="bottom:17px"></div>
+        <div class="mcard" style="bottom:0;height:120px"><div class="mq"></div><div class="mbox"></div></div></div>
+      <p class="cap">Both message boxes on one line, always in the same place; resizing grows it upwards. The excerpt at its top links back to the message.</p></div>
+    <div class="thumb"><div class="lbl">C · Full panel height</div>
+      <div class="mini"><div class="mdoc"><i style="width:90%"></i><i style="width:70%"></i><i style="width:85%"></i><i style="width:60%"></i></div>
+        <div class="mpanel"><div class="mmsg" style="top:58px"></div><div class="mbox"></div></div>
+        <div class="mcard" style="top:8px;bottom:0"><div class="mq"></div><div class="mbox"></div></div></div>
+      <p class="cap">Most room for answers, but it reads like a second docked panel, which the card should not be.</p></div>
+  </div>
+</section>
+
+<!-- 6 -->
+<section id="stacked">
+  <div class="cols">
+    <div>
+      <div class="eyebrow">6 · Narrow window</div>
+      <h2>Stacked when the card doesn't fit</h2>
+      <ul class="rules">
+        <li>Only when the card can't fit at its minimum size (280 × 320 px) without covering the whole parent does the side chat replace the parent.</li>
+        <li>Its bar then has a back link with the parent's title instead of ×. Back or Escape opens the parent at the message.</li>
+        <li>Widening the window again brings back the card.</li>
+        <li>A deleted parent: the bar reads <b>Parent deleted</b>, not a link; Back returns to the list.</li>
+      </ul>
+    </div>
+    <div class="stage" style="display:flex;gap:16px;flex-wrap:wrap">
+      <div class="app" style="width:340px" aria-label="Stacked side chat">
+        <div class="bar"><span class="backlink"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 3 5 8l5 5"/></svg>Model cache in demo tests</span><span style="flex:1"></span><span class="ib">⋯</span></div>
+        <div class="excerpthead"><div class="from">Side chat · <b>Why the model cache matters</b></div><div class="quote">The failure is builds_home_and_demo, which needs coffee_machine_drip in your model cache.</div></div>
+        <div class="tx"><div class="msg own"><div class="who"><b>You</b></div><div class="bubble">Why would the cache matter for a unit test?</div></div></div>
+      </div>
+      <div class="app" style="width:340px" aria-label="Side chat with deleted parent">
+        <div class="bar"><span class="ib"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 3 5 8l5 5"/></svg></span><span class="t">Why the model cache matters</span><span class="ib">⋯</span></div>
+        <div class="excerpthead"><div class="from">Parent deleted</div><div class="quote">The failure is builds_home_and_demo, which needs coffee_machine_drip in your model cache.</div></div>
+        <div class="tx"><div class="msg own"><div class="who"><b>You</b></div><div class="bubble">Why would the cache matter for a unit test?</div></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 7 -->
+<section id="expanded">
+  <div class="eyebrow">7 · Expanded browser</div>
+  <h2>A column in the margin</h2>
+  <p>With discussions full screen (Ctrl+Shift+Enter) there is room, so the side chat is not a floating card. It is a calm column in the empty space beside the reading column.</p>
+  <div class="stage">
+    <div class="app" style="min-width:980px;height:360px" aria-label="Expanded browser with side chat column in the margin">
+      <div style="display:grid;grid-template-columns:220px minmax(0,1fr) 300px;height:100%">
+        <div class="col" style="border-right:1px solid var(--line);background:var(--chrome)"><div class="bar" style="background:var(--chrome)"><span class="t">Discussions</span></div><div class="list"><div class="lrow sel"><span class="mk"></span><span class="tt">Model cache in demo tests</span><span class="st">5 min</span></div><div class="lrow child"><span class="mk need"></span><span class="tt">Why the model cache…</span><span class="st">now</span></div><div class="lrow"><span class="mk"></span><span class="tt read">Units in the plan</span><span class="st">2 h</span></div></div></div>
+        <div class="col"><div class="bar"><span class="t">Model cache in demo tests</span><span class="ib">⤡</span></div>
+          <div class="tx" style="max-width:440px;margin:0 auto;flex:1"><div class="msg"><div class="who"><b>Agent</b><span class="meta">Opus 5.5 · High</span></div><div class="body"><p>The quick suite gives 47 passed, 1 failed. <span class="hl">The failure is builds_home_and_demo, which needs coffee_machine_drip in your model cache.</span></p><div class="sclinks"><span class="sclink">↳ Side chat · Why the model cache matters</span></div></div></div></div>
+          <div class="composer" style="max-width:440px;width:100%;margin:0 auto 12px"><div class="input"><span class="ph">Message your agent…</span></div></div>
+        </div>
+        <div class="col" style="border-left:1px solid var(--line);position:relative"><div class="grip" style="position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:col-resize"></div>
+          <div class="bar"><span class="t">Why the model cache matters</span><span class="ib">⋯</span><span class="ib" title="Close side chat">×</span></div>
+          <div class="excerpthead"><div class="quote">The failure is builds_home_and_demo, which needs coffee_machine_drip in your model cache.</div></div>
+          <div class="tx" style="flex:1"><div class="msg"><div class="who"><b>Agent</b></div><div class="body"><p>The demo build loads every model the home scene names…</p></div></div></div>
+          <div class="composer"><div class="input"><span class="ph">Ask about this excerpt…</span></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="cap">The side chat takes the empty margin right of the centred reading column, at full height, covering nothing. When the margin is too narrow the reading column moves left, then narrows to 360 px. Same × and Escape; no pin.</p>
+</section>
+
+<!-- 8 -->
+<section id="window">
+  <div class="cols">
+    <div>
+      <div class="eyebrow">8 · Discussion window</div>
+      <h2>The same card in a window</h2>
+      <ul class="rules">
+        <li>A side chat started in an <b>Open in window</b> window floats as the same card over the window's right part. The window keeps its size.</li>
+        <li>Only at the window's smallest sizes, where the card would cover the whole thread, does it open stacked with the back link.</li>
+        <li>Escape in a stacked side chat returns to the parent. There is no list in a window.</li>
+      </ul>
+    </div>
+    <div class="stage">
+      <div class="app mid" style="height:340px" aria-label="Discussion window with side chat card">
+        <div class="bar" style="background:var(--chrome)"><span class="t" style="font-weight:400;text-align:center">Model cache in demo tests</span><span class="ib">–</span><span class="ib">□</span><span class="ib">×</span></div>
+        <div style="position:relative;height:calc(100% - 38px)">
+          <div class="tx" style="max-width:380px"><div class="msg"><div class="who"><b>Agent</b></div><div class="body"><p>…<span class="hl">which needs coffee_machine_drip in your model cache.</span></p><div class="sclinks"><span class="sclink">↳ Side chat · Why the model cache matters</span></div></div></div></div>
+          <div class="card" style="width:290px;top:12px;bottom:12px;right:12px"><div class="gripb"></div>
+            <div class="bar"><span class="t">Why the model cache matters</span><span class="ib">⋯</span><span class="ib">×</span></div>
+            <div class="excerpthead"><div class="quote">The failure is builds_home_and_demo, which needs coffee_machine_drip…</div></div>
+            <div class="tx" style="flex:1"><div class="msg own"><div class="bubble">Why would the cache matter?</div></div></div>
+          </div>
+        </div>
+      </div>
+      <p class="cap">The window title stays the parent's.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 9 -->
+<section id="list">
+  <div class="cols">
+    <div>
+      <div class="eyebrow">9 · Discussion list</div>
+      <h2>Side chats sit under their parent</h2>
+      <ul class="rules">
+        <li>A side chat's row is indented directly under its parent's row when both are in the same group.</li>
+        <li>Otherwise it is a normal row in its own group with “Side chat of ‹parent›” as its place. This covers a different group, a parent filtered out, a parent deleted or on a later page.</li>
+        <li>Under one parent, side chats are ordered newest activity first. In Document order they follow their parent.</li>
+        <li>Up and Down move through them like any row. Opening one shows it with its parent beside it.</li>
+      </ul>
+    </div>
+    <div class="stage">
+      <div class="app narrow" aria-label="Discussion list with side chats">
+        <div class="bar"><span class="t">Discussions</span><span class="ib">＋</span><span class="ib">⋯</span></div>
+        <div class="list">
+          <div class="grp">Needs you</div>
+          <div class="lrow"><span class="mk need"></span><span class="tt">Retry rules for payments</span><span class="st q">Question</span><span class="l2">Agent: Should a declined card retry once?</span></div>
+          <div class="lrow"><span class="mk need"></span><span class="tt">Why the model cache matters</span><span class="st q">Approval</span><span class="l2">Side chat of Model cache in demo tests</span></div>
+          <div class="grp">Open</div>
+          <div class="lrow sel"><span class="mk"></span><span class="tt">Model cache in demo tests</span><span class="st">5 min</span><span class="l2">You: Let's fix the cache first.</span></div>
+          <div class="lrow child"><span class="mk"></span><span class="tt read">Skip the drip model on CI?</span><span class="st">12 min</span><span class="l2">Agent: Yes, mark it with the offline tag…</span></div>
+          <div class="lrow child"><span class="mk"></span><span class="tt read">Origin naming</span><span class="st">1 h</span><span class="l2">You: Is “Inter IKEA” enough?</span></div>
+          <div class="lrow"><span class="mk"></span><span class="tt read">Units in the plan</span><span class="st">2 h</span><span class="l2">Agent: Centimetres everywhere.</span></div>
+          <div class="lrow"><span class="mk"></span><span class="tt read">Lighting fixtures</span><span class="st">3 h</span><span class="l2"><span class="place">Side chat · parent deleted</span></span></div>
+        </div>
+      </div>
+      <p class="cap">“Why the model cache matters” needs you, so it shows in Needs you with its parent named, not under the parent.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 10 -->
+<section id="delete">
+  <div class="cols">
+    <div>
+      <div class="eyebrow">10 · Parent message and delete</div>
+      <h2>Links, overflow and deleting</h2>
+      <ul class="rules">
+        <li>A message shows up to three side-chat links. More collapse into <b>N more side chats</b>, which opens a menu.</li>
+        <li>An Only me side chat's link shows only on its owner's screen.</li>
+        <li>Deleting a parent keeps its side chats. Its dialog says how many stay.</li>
+        <li>Resolving, reopening or renaming a parent leaves its side chats as they are.</li>
+      </ul>
+    </div>
+    <div class="stage">
+      <div class="app narrow" style="min-height:190px" aria-label="Side chat links overflow">
+        <div class="tx"><div class="msg"><div class="who"><b>Agent</b></div><div class="body"><p>…which needs coffee_machine_drip in your model cache.</p>
+          <div class="sclinks"><span class="sclink">↳ Side chat · Why the model cache matters</span><span class="sclink">↳ Side chat · Skip the drip model on CI?</span><span class="sclink">↳ Side chat · Fixture size</span><span class="sclink more">2 more side chats ▾</span></div></div></div></div>
+        <div class="menu" style="left:30px;top:150px"><div>Side chat · Cache path on Windows</div><div>Side chat · Who owns the fixtures</div></div>
+      </div>
+      <div class="dialog" role="dialog" aria-label="Delete discussion">
+        <h5>Delete “Model cache in demo tests”?</h5>
+        <ul><li>14 messages and 1 draft are deleted.</li><li>3 agent runs and 2 proposals stay in history.</li><li>2 side chats stay. They keep the quoted excerpt.</li></ul>
+        <div class="row" style="justify-content:flex-end"><span class="btn">Cancel</span><span class="btn danger">Delete</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 11 -->
+<section id="agent">
+  <div class="eyebrow">11 · Agent context (not visible, but decides cost)</div>
+  <h2>How the side chat's agent learns the conversation</h2>
+  <div class="flow" style="margin-top:10px">
+    <div class="node yes"><b>Fork (Codex, Claude Code)</b>The first turn copies the parent's provider session under a new id. The copy has the whole parent conversation, and the provider can reuse its cached start. The parent's session is untouched.</div>
+    <div class="node no"><b>Transcript (everything else)</b>A new session receives the parent's messages, then the side chat's. This covers OpenCode and ACP, a parent without a session, a different provider, One session mode, a busy parent, and a fork the provider refused.</div>
+    <div class="node"><b>Both</b>A short preamble names the parent, the excerpt and its author, and says the answers stay in the side chat. Later turns resume the side chat's own session.</div>
+  </div>
+  <p class="cap">The run's details record which way it started (forked or transcript). Nothing in the UI changes.</p>
+</section>
+
+<!-- Open -->
+<section id="open">
+  <div class="eyebrow">Settled questions</div>
+  <h2>Answered on 2026-11-01</h2>
+  <div class="qgrid">
+    <div class="q"><span class="qid">Q1 · accepted</span><b>Private side chats</b><span class="ans">A side chat starts Only me in a shared specification, where the choice exists. A side chat of an Only me discussion is always Only me. Elsewhere it follows the usual default.</span></div>
+    <div class="q"><span class="qid">Q2 · accepted</span><b>Claude Code fork</b><span class="ans">Probe the installed Claude Code first; if the fork can't find the parent from the side chat's folder, Claude Code side chats get the parent's transcript.</span></div>
+    <div class="q"><span class="qid">Q3 · accepted</span><b>Withdrawn source message</b><span class="ans">The quote card stays and reads “Message withdrawn”, without a link. Being quoted doesn't block withdrawing.</span></div>
+  </div>
+</section>
+</div>

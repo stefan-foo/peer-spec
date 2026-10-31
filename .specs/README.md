@@ -7,8 +7,8 @@ Each specification keeps `requirements.md`, `design.md`, `tasks.md`, and where n
 
 The primary application is the Tauri desktop app (`desktop/`, SPEC-008). The Swift macOS app and
 `crates/peer-spec-ffi` are frozen and not updated for core changes. IDs are never reused or renumbered (SPEC-003 to
-SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-248,
-SCN-585.
+SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-261,
+SCN-589.
 
 ## Decide next
 
@@ -22,6 +22,7 @@ What is waiting on you, in a suggested order. Each line names the decision, not 
 | 4a | [SPEC-028](SPEC-028-remote-reach-and-mobile/requirements.md) Remote reach and mobile | Answer Q1–Q14 (who runs the relay, Android or iOS first, may the phone accept changes, dependencies); then design and tasks; then authorize I1. |
 | 4c | [SPEC-029](SPEC-029-git-find-and-check-out/requirements.md) Git, version 1: find and check out | T1 (core read facts) done 2026-10-24. Answer Q1–Q3, then authorize T2. Commit and push and the rest are version 2 (design in `desktop/design/git-final-2026-10-24.md`). |
 | 4d | [SPEC-030](SPEC-030-git-save-share-and-review-changes/requirements.md) Git, version 2: save, send and review changes | Drafted 2026-10-24 (requirements, design, tasks, 2 ADRs). After SPEC-029. Answer Q1–Q6 (hooks environment, identity, remote, single-file specifications, reset past pushed commits, hooks for other commands); approve the hooks rule change (ADR-001); then authorize T1. |
+| 4e | [SPEC-033](SPEC-033-message-reply-and-side-chat/requirements.md) Reply to an excerpt and side chats | Drafted 2026-11-01 (requirements, design, tasks, ADR-001, visual proposal; D1–D21 settled, review folded in). Approve the spec, then authorize T0–T7 on one branch. |
 | 6 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) ACP providers | Decisions settled (D1–D9). Next: design and tasks; after SPEC-022. |
 | 7 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) Guest change cards | Re-specify on SPEC-020's card format, or drop. |
 | 8 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Updater | Hosting decision (also gates the SPEC-022 catalog). |
