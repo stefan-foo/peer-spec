@@ -32,11 +32,11 @@ export function CapacityRetryNotice({
   }
 
   return (
-    <div className="agent-pending agent-capacity-retry">
+    <div className="agent-capacity-retry">
       <InlineNotice severity="warning" density="compact">
         {retry.message}
       </InlineNotice>
-      <div className="agent-pending-actions">
+      <div className="agent-capacity-retry-actions">
         <span role="status">
           {busy || retry.remaining_seconds === 0
             ? "Retrying…"

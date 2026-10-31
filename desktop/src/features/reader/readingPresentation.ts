@@ -62,6 +62,16 @@ export interface FramePresentation {
   widthPercent: number | null;
 }
 
+/** The width setting of `kind`: a document's line width or a discussion's width. */
+function kindWidth(
+  reading: ReadingPreferences,
+  kind: ReadingKind,
+): Pick<FramePresentation, "measure" | "widthPercent"> {
+  return kind === "document"
+    ? { measure: reading.reader_measure, widthPercent: reading.reader_width_percent }
+    : { measure: reading.discussion_measure, widthPercent: reading.discussion_width_percent };
+}
+
 /**
  * The reading preferences as the renderer frame receives them: the font, size and line spacing
  * every frame shares, and the width of `kind` (a document's line width or a discussion's width).
@@ -75,8 +85,7 @@ export function framePresentation(
     fontFamily: readerFontStack(reading.reader_font, fonts),
     monospaceFamily: fonts.monospaceFamily,
     fontSize: reading.reader_size,
-    measure: kind === "document" ? reading.reader_measure : reading.discussion_measure,
-    widthPercent: kind === "document" ? reading.reader_width_percent : reading.discussion_width_percent,
+    ...kindWidth(reading, kind),
     lineSpacing: reading.reader_line_spacing,
   };
 }
@@ -97,7 +106,6 @@ export function columnWidth(measure: FrameMeasure, percent: number | null): stri
 
 /** The column width of `kind` as a CSS length, capped by its available area. */
 export function readingColumnWidth(reading: ReadingPreferences, kind: ReadingKind): string {
-  return kind === "document"
-    ? columnWidth(reading.reader_measure, reading.reader_width_percent)
-    : columnWidth(reading.discussion_measure, reading.discussion_width_percent);
+  const { measure, widthPercent } = kindWidth(reading, kind);
+  return columnWidth(measure, widthPercent);
 }
