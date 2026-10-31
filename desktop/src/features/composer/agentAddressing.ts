@@ -9,6 +9,7 @@
  * both. Tokens of people come encoded by the core (`encode_peer_token`).
  */
 import type { EncodedPeerToken, PersonRef } from "../../generated/bindings";
+import { isCompactCommand } from "./compactCommand";
 import { type ComposerRecipient, chat, ownAgent, personAgent } from "./recipient";
 import { type Projection, insertionForPeer, mentionAt, replaceRange } from "./mentionProjection";
 
@@ -36,6 +37,8 @@ const agentWord = "@agent";
 const typedAgent = /(?:^|[\s(])@agent(?=[\s.,!?:;)])/g;
 /** A typed command at the very start, ended by a space. */
 const typedCommand = /^\/(chat|agent|design)\s/;
+/** `/design` at the very start, ended by whitespace. */
+const typedDesign = /^\/design(?=\s)/;
 const askWord = "/ask";
 /** `/ask` as a word of its own: at the start or after a space and ended by one (`/asks` stays text). */
 const typedAsk = /(?:^|\s)\/ask(?=\s)/g;
@@ -58,6 +61,35 @@ function askWords(projection: Projection): number[] {
 /** Whether the text asks for an answer only: it holds `/ask` as a word of its own. */
 export function answersOnly(projection: Projection): boolean {
   return askWords(projection).length > 0;
+}
+
+/** A run `start..end` of the displayed text. */
+export interface TextSpan {
+  start: number;
+  end: number;
+}
+
+/**
+ * The words of the text that act as commands, in order, for the composer to highlight like an
+ * extension command's mention: `/ask` anywhere as a word of its own, a leading `/design` when
+ * `designs` keeps it, and the draft that is `/compact` alone when `compacts` lets it act. `/chat` and
+ * `/agent` leave no text, so they have no span. A mention's own text never counts.
+ */
+export function commandSpans(
+  projection: Projection,
+  options: { designs: boolean; compacts: boolean },
+): TextSpan[] {
+  const spans = askWords(projection).map((start) => ({ start, end: start + askWord.length }));
+  const design = options.designs && projection.text.startsWith("/") ? typedDesign.exec(projection.text) : null;
+  if (design !== null && mentionAt(projection, 0) === undefined) {
+    spans.push({ start: 0, end: design[0].length });
+  }
+  const compact = options.compacts && isCompactCommand(projection.text);
+  if (compact) {
+    const start = projection.text.indexOf("/");
+    spans.push({ start, end: start + projection.text.trim().length });
+  }
+  return spans.sort((first, second) => first.start - second.start);
 }
 
 /** `projection` without its `/ask` words (each with the space after it). */
