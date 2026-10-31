@@ -878,12 +878,14 @@ export function DiscussionThread({
               </span>
               <Button
                 size="small"
+                variant="borderless"
                 title="Send again"
                 disabled={retrying === message.id}
                 onClick={() => {
                   retry(message.id);
                 }}
               >
+                <Icon name="refresh" size={12} />
                 Retry
               </Button>
             </li>

@@ -345,6 +345,29 @@ describe("Edit on a queued request", () => {
   });
 });
 
+describe("Stopping the discussion's turn", () => {
+  it("drops why a Stop failed once that turn has ended", async () => {
+    const host = fakeApi();
+    const running = (activeRunId: string | null) =>
+      Promise.resolve({
+        conversation: { message_version: 7 },
+        active_run_id: activeRunId,
+        latest_run_id: "r1",
+      } as ConversationSnapshot);
+    host.api.conversationSnapshot = () => running("r1");
+    host.api.stopAgent = () => Promise.reject(failure("conflict", "The provider did not answer."));
+    const session = await readySession(host);
+
+    await session.stopRun();
+    expect(session.getSnapshot().stopFailure).toContain("The provider did not answer.");
+
+    host.api.conversationSnapshot = () => running(null);
+    session.requestState();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(session.getSnapshot().stopFailure).toBeNull();
+  });
+});
+
 describe("Sending while the discussion's turn runs", () => {
   /** A discussion whose own turn `r1` is running; records what each send asked the core. */
   async function runningSession() {

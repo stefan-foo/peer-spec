@@ -1,4 +1,4 @@
-//! Agent runs of a discussion: a run's snapshot, Stop, the retained questions with their saved
+//! Agent runs of a discussion: Stop, the retained questions with their saved
 //! answers and delivery, steering delivery, an explicit action on a posted comment, the result a
 //! run published, Compact now, and the containment view Settings shows. The core owns every rule (run states,
 //! the stop request, question drafts and their revision check, answer delivery, the steering
@@ -9,7 +9,7 @@
 
 use peer_spec_core::agent::instructions::AgentRunInput;
 use peer_spec_core::agent::{
-    AgentAction, AgentActionIntent, AgentAnswer, AgentQuestionDraft, AgentRun, CompactionOutcome,
+    AgentActionIntent, AgentAnswer, AgentQuestionDraft, AgentRun, CompactionOutcome,
     ConversationRunWorkSteps, Enforcement, RunContainment, RunWorkStep,
 };
 use peer_spec_core::conversations::Message;
@@ -74,19 +74,6 @@ pub async fn conversation_work_steps(
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| {
         workbench.conversation_work_steps(&conversation_id)
-    })
-    .await
-}
-
-/// The run's snapshot, or `null` when no run has this identity. An error is not absence.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn find_agent_run(
-    launched: State<'_, LaunchedWorkbench>,
-    run_id: String,
-) -> Result<Option<AgentRun>, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| {
-        workbench.find_agent_run(&run_id)
     })
     .await
 }
@@ -179,16 +166,6 @@ pub async fn compact_agent_context(
         },
     )
     .await
-}
-
-/// The action a run was admitted for: its intent and the exact posted comment version.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn agent_action(
-    launched: State<'_, LaunchedWorkbench>,
-    run_id: String,
-) -> Result<AgentAction, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| workbench.agent_action(&run_id)).await
 }
 
 /// The suggestion this exact run published, or `null`: a completed answer without suggestions and
