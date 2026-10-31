@@ -1,7 +1,6 @@
 import { ChangeFollowingStore } from "../../app/changeFollowingStore";
 import type { EntityCache } from "../../app/entityCache";
 import { withEntry, without } from "../../app/immutableCollections";
-import { ValueStore } from "../../app/valueStore";
 import type {
   ChangeNotice,
   ProposalDetail,
@@ -20,7 +19,6 @@ import {
   rejectProposal,
   revertProposal,
 } from "../../ipc/review";
-import { createdPaths } from "./reviewEntries";
 import {
   type Decision,
   type DecisionRequest,
@@ -65,12 +63,6 @@ const hostApi: ReviewApi = {
     }
   },
 };
-
-/** A document an accepted suggestion created, which the window offers to open. */
-export interface CreatedFile {
-  specificationId: string;
-  path: string;
-}
 
 /** What every view of one discussion's suggestions shows. */
 export interface ReviewView {
@@ -131,7 +123,6 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
     readonly conversationId: string,
     cache: EntityCache,
     private readonly api: ReviewApi = hostApi,
-    private readonly created: (files: readonly CreatedFile[]) => void = () => undefined,
   ) {
     super(cache, emptyView);
   }
@@ -394,14 +385,6 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
       try {
         await this.fetchPresentation(proposalId);
         confirmed = true;
-        if (accepting) {
-          const specificationId = displayed.detail.summary.specification_id;
-          this.created(
-            createdPaths(displayed.detail, decision.kind === "acceptBlock" ? decision.blockId : null).map(
-              (path) => ({ specificationId, path }),
-            ),
-          );
-        }
       } catch (error: unknown) {
         // The shown evidence is out of date, so it is not shown; the failure offers another read.
         this.set({
@@ -494,9 +477,6 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
 /** The reviews of one window, one per discussion, created when first asked for. */
 export class ReviewStore {
   private readonly reviews = new Map<string, DiscussionReview>();
-  /** Documents accepted suggestions created and the window has not offered or dismissed yet. */
-  readonly createdFiles = new ValueStore<readonly CreatedFile[]>([]);
-
   constructor(
     private readonly cache: EntityCache,
     private readonly api: ReviewApi = hostApi,
@@ -505,9 +485,7 @@ export class ReviewStore {
   of(conversationId: string): DiscussionReview {
     let review = this.reviews.get(conversationId);
     if (review === undefined) {
-      review = new DiscussionReview(conversationId, this.cache, this.api, (files) => {
-        if (files.length > 0) this.createdFiles.update((current) => [...current, ...files]);
-      });
+      review = new DiscussionReview(conversationId, this.cache, this.api);
       this.reviews.set(conversationId, review);
     }
     return review;

@@ -524,14 +524,6 @@
   flex: 0 0 auto;
 }
 
-/* The offer to open documents an accepted suggestion created. */
-.review-offer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-
 /* An added or deleted file shown whole: tinted like added and removed diff rows. */
 .proposal-whole-file {
   flex: 0 1 auto;
