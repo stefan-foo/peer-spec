@@ -68,6 +68,8 @@
     "allow-set-plugin-enabled",
     "allow-uninstall-plugin",
     "allow-plugin-request",
+    "allow-plugin-preferences",
+    "allow-save-plugin-preferences",
     "allow-cancel-operation",
     "allow-latest-change-sequence",
     "allow-follow-changes",
