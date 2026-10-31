@@ -71,6 +71,8 @@ macro_rules! application_commands {
             plugins::set_plugin_enabled,
             plugins::uninstall_plugin,
             plugins::plugin_request,
+            plugins::plugin_preferences,
+            plugins::save_plugin_preferences,
             operations::cancel_operation,
             changes::latest_change_sequence,
             changes::follow_changes,
