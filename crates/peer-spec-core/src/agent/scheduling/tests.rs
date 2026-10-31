@@ -3060,3 +3060,122 @@ fn captured_digest(fixture: &ProposalFixture, run_id: &str, path: &str) -> Strin
         .unwrap()
         .to_owned()
 }
+
+/// Posts `text` with one attached file as a reply in `conversation`.
+fn post_reply_with_file(app: &Workbench, conversation: &str, text: &str) {
+    let draft = app
+        .start_reply_draft(conversation, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, &draft.title, text)
+        .unwrap();
+    let draft = app
+        .add_draft_attachment(&draft.id, draft.revision, "notes.txt", b"Kept notes")
+        .unwrap();
+    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+}
+
+fn bodies(app: &Workbench, conversation: &str) -> Vec<String> {
+    app.list_messages(conversation, 0)
+        .unwrap()
+        .into_iter()
+        .map(|message| message.body)
+        .collect()
+}
+
+/// Edit on a request that has not started takes its message back: the message leaves the
+/// discussion, its text and file go into the reply draft and the job is Skipped. Sending the
+/// draft posts the text once, not a second copy beside the first.
+#[test]
+fn take_back_moves_a_waiting_request_into_the_draft_and_posts_it_once() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let chat = new_conversation(&app, &fixture.specification_id, "Earlier comment");
+    post_reply_with_file(&app, &chat, "Tighten the cancellation rules");
+    let job = enqueue(&app, &chat, None);
+    let before = app.editing_activity(&fixture.specification_id).unwrap();
+    let waiting = job_of(&before, &job.run_id);
+    assert!(waiting.can_take_back);
+    let title = app.read_conversation(&chat).unwrap().title;
+    let reply = app
+        .start_reply_draft(&chat, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+
+    let draft = app
+        .take_back_queued_edit(&job.run_id, waiting.version, &reply.id, reply.revision)
+        .unwrap();
+
+    assert_eq!(draft.body, "Tighten the cancellation rules");
+    assert_eq!(draft.attachments.len(), 1);
+    assert_eq!(bodies(&app, &chat), ["Earlier comment"]);
+    assert_eq!(app.read_conversation(&chat).unwrap().title, title);
+    let after = app.editing_activity(&fixture.specification_id).unwrap();
+    let skipped = job_of(&after, &job.run_id);
+    assert_eq!(skipped.state, EditingJobState::Skipped);
+    assert_eq!(skipped.run.status, AgentRunStatus::Stopped);
+    assert_eq!(skipped.submitted_at, waiting.submitted_at);
+    // A repeated Edit finds nothing waiting and changes nothing.
+    assert!(matches!(
+        app.take_back_queued_edit(&job.run_id, skipped.version, &draft.id, draft.revision),
+        Err(WorkbenchError::Conflict(_))
+    ));
+
+    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let messages = app.list_messages(&chat, 0).unwrap();
+    let sent: Vec<_> = messages
+        .iter()
+        .filter(|message| message.body == "Tighten the cancellation rules")
+        .collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].attachments.len(), 1);
+    assert_eq!(messages.len(), 2);
+}
+
+/// A request that started or ended, and one in a discussion others may hold, keep their message:
+/// Edit is refused with a conflict and nothing changes.
+#[test]
+fn take_back_refuses_a_settled_request_and_a_shared_discussion_without_changes() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let failed_chat = new_conversation(&app, &fixture.specification_id, "Failed request");
+    let failed = enqueue(&app, &failed_chat, None);
+    ended(&app, &failed, "Failed", AgentRunStatus::Failed);
+    let shared_chat = new_conversation(&app, &fixture.specification_id, "Shared request");
+    let shared = enqueue(&app, &shared_chat, None);
+    fixture
+        .database()
+        .execute(
+            "INSERT INTO shares(specification_id,session,epoch,general_access,auto_apply,join_mode,enrollment_port,data_port,started_at_ms,state,disclosed_after_ordinal)
+             VALUES(?1,?2,?3,'people',0,'secured',1,2,0,'ended',0)",
+            params![
+                fixture.specification_id,
+                uuid::Uuid::new_v4().to_string(),
+                uuid::Uuid::new_v4().to_string()
+            ],
+        )
+        .unwrap();
+    let before = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(!job_of(&before, &failed.run_id).can_take_back);
+    assert!(!job_of(&before, &shared.run_id).can_take_back);
+
+    for (chat, job) in [(&failed_chat, &failed), (&shared_chat, &shared)] {
+        let reply = app
+            .start_reply_draft(chat, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let version = job_of(&before, &job.run_id).version;
+        assert!(matches!(
+            app.take_back_queued_edit(&job.run_id, version, &reply.id, reply.revision),
+            Err(WorkbenchError::Conflict(_))
+        ));
+        assert_eq!(app.read_draft(&reply.id).unwrap().revision, reply.revision);
+        assert_eq!(app.read_draft(&reply.id).unwrap().body, "");
+    }
+    assert_eq!(bodies(&app, &failed_chat), ["Failed request"]);
+    assert_eq!(bodies(&app, &shared_chat), ["Shared request"]);
+    let after = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(job_of(&after, &failed.run_id).state, EditingJobState::Failed);
+    assert_eq!(job_of(&after, &shared.run_id).state, EditingJobState::Queued);
+    assert_eq!(after.revision, before.revision);
+}

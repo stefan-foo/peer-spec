@@ -7,6 +7,7 @@
 //! as `EditingChanged` notices and nothing here polls.
 
 use peer_spec_core::agent::scheduling::{EditingActivity, EditingMode, EditingOptions};
+use peer_spec_core::conversations::Draft;
 use peer_spec_core::{Lane, WorkbenchFailure};
 use tauri::State;
 
@@ -128,6 +129,24 @@ pub async fn cancel_queued_edit(
     let workbench = workbench(&launched)?;
     submit(Lane::Control, move |_| {
         workbench.cancel_queued_edit(&job_id, version)
+    })
+    .await
+}
+
+/// Takes a waiting request back to edit (Edit on a request that has not started): withdraws it,
+/// removes its posted message from the discussion and puts the text and attachments into the
+/// discussion's reply draft `draft_id`, in one core transaction. Returns the saved draft.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn take_back_queued_edit(
+    launched: State<'_, LaunchedWorkbench>,
+    job_id: String,
+    version: i64,
+    draft_id: String,
+    expected_draft_revision: i64,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.take_back_queued_edit(&job_id, version, &draft_id, expected_draft_revision)
     })
     .await
 }

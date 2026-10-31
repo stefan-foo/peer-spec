@@ -241,9 +241,8 @@ pub async fn submission_receipt(
     .await
 }
 
-/// Keeps a saved reply-draft revision as a follow-up of the discussion's running turn (appended
-/// to the last waiting one with the same mode and choice), or submits it now when nothing runs or
-/// waits; idempotent by `submission_id` like `submit_and_act`.
+/// Keeps a saved reply-draft revision as a follow-up row of its own of the discussion's running
+/// turn, or submits it now when nothing runs or waits; idempotent by `submission_id` like `submit_and_act`.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn queue_follow_up(
     launched: State<'_, LaunchedWorkbench>,

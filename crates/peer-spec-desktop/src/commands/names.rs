@@ -276,6 +276,7 @@ macro_rules! application_commands {
             editing_activity::pause_editing_queue,
             editing_activity::resume_editing_queue,
             editing_activity::cancel_queued_edit,
+            editing_activity::take_back_queued_edit,
             editing_activity::retry_editing_job,
             editing_activity::next_worker_context,
             editing_activity::revise_queued_edit,

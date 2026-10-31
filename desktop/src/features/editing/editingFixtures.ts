@@ -38,6 +38,7 @@ export function job(id: string, overrides: Partial<EditingJob> = {}): EditingJob
     can_move_earlier: false,
     can_move_later: false,
     can_resume: false,
+    can_take_back: true,
     can_revise: false,
     can_retry: false,
     prerequisite_choices: [],

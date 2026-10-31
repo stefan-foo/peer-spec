@@ -55,6 +55,7 @@ fn job(id: &str, mode: EditingMode, state: EditingJobState, requires: Option<&st
         can_revise: false,
         can_retry: false,
         can_resume: false,
+        can_take_back: false,
         prerequisite_choices: Vec::new(),
     }
 }

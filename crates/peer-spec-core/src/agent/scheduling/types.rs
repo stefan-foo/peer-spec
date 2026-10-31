@@ -158,6 +158,10 @@ pub struct EditingJob {
     pub can_move_later: bool,
     /// A stopped ordered job whose run is confirmed `Stopped`, inside its continuation window.
     pub can_resume: bool,
+    /// `take_back_queued_edit` may take this waiting request back to edit, judged from its
+    /// trigger: the person's own message in a discussion nobody else may hold, still unanswered
+    /// (`conversations::retraction`). The command also refuses a message another run uses.
+    pub can_take_back: bool,
 }
 /// Current and saved policy plus an ordered, attributable view of this specification's editing work.
 #[derive(Clone, Debug, serde::Serialize)]

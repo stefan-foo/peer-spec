@@ -395,6 +395,13 @@ pub(super) fn activity(
         let run =
             persistence::load(&state.store.connection, &effective_run_id)?.ok_or_else(stale)?;
         let frozen = persistence::admission(&state.store.connection, &job_id)?;
+        let taken_back = status == "Skipped" && diagnostic.as_deref() == Some(super::TAKEN_BACK);
+        // Edit takes back the trigger of a request that has not started (`take_back_queued_edit`).
+        let can_take_back = matches!(status.as_str(), "Queued" | "NeedsResubmission")
+            && crate::conversations::retraction::may_retract(
+                &state.store.connection,
+                frozen.trigger_message_id(),
+            )?;
         let proposal_id = state
             .store
             .connection
@@ -407,7 +414,7 @@ pub(super) fn activity(
             .flatten();
         let mut job = EditingJob {
             instruction: frozen.instruction()?.to_owned(),
-            submitted_at: frozen.submitted_at(&state.store)?,
+            submitted_at: frozen.submitted_at(&state.store, taken_back)?,
             submission_order: state.store.connection.query_row(
                 "SELECT ordinal FROM agent_runs WHERE id=?1",
                 [&job_id],
@@ -431,6 +438,7 @@ pub(super) fn activity(
             can_revise: false,
             can_retry: false,
             can_resume: false,
+            can_take_back,
             prerequisite_choices: Vec::new(),
         };
         if job.mode == EditingMode::ParallelSessions
@@ -471,7 +479,7 @@ pub(super) fn activity(
             .optional()?
             .flatten();
         let mut job = EditingJob {
-            submitted_at: input.submitted_at(&state.store)?,
+            submitted_at: input.submitted_at(&state.store, false)?,
             submission_order: state.store.connection.query_row(
                 "SELECT ordinal FROM agent_runs WHERE id=?1",
                 [&origin],
@@ -496,6 +504,7 @@ pub(super) fn activity(
             can_revise: false,
             can_retry: false,
             can_resume: false,
+            can_take_back: false,
             prerequisite_choices: Vec::new(),
         };
         if !job.run.status.is_active() {
