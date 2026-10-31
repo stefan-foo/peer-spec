@@ -867,11 +867,18 @@ impl FrozenInput {
         self.manifest.proposal_id = uuid::Uuid::new_v4().to_string();
         Ok(())
     }
-    /// Older admissions use the exact triggering message time. A deleted discussion may have
-    /// legitimately removed that version; its retained activity then has no recorded time.
+    /// The message that started this turn.
+    pub(super) fn trigger_message_id(&self) -> &str {
+        &self.manifest.action.trigger_message_id
+    }
+
+    /// Older admissions use the exact triggering message time. A deleted discussion, or a
+    /// trigger the person took back to edit (`trigger_taken_back`), may have legitimately
+    /// removed that version; its retained activity then has no recorded time.
     pub(super) fn submitted_at(
         &self,
         store: &crate::storage::Store,
+        trigger_taken_back: bool,
     ) -> Result<Option<String>, WorkbenchError> {
         if let Some(time) = &self.submitted_at {
             return Ok(Some(time.clone()));
@@ -887,7 +894,7 @@ impl FrozenInput {
                 |row| row.get(0),
             )
             .optional()?;
-        if recorded_at.is_some() {
+        if recorded_at.is_some() || trigger_taken_back {
             return Ok(recorded_at);
         }
         let deleted: bool = store.connection.query_row(

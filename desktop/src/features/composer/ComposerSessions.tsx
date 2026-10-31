@@ -30,6 +30,7 @@ import {
 import { addDraftAttachment, removeDraftAttachment } from "../../ipc/attachments";
 import { conversationSnapshot } from "../../ipc/discussions";
 import { editFollowUp, queueFollowUp } from "../../ipc/followUps";
+import { takeBackQueuedEdit } from "../../ipc/editingActivity";
 import { cancelOperation } from "../../ipc/projects";
 import {
   type ComposerApi,
@@ -45,6 +46,7 @@ const hostApi: ComposerApi = {
   submissionReceipt,
   queueFollowUp,
   editFollowUp,
+  takeBackQueuedEdit,
   saveDraft,
   addDraftAttachment,
   removeDraftAttachment,

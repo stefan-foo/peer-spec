@@ -432,12 +432,6 @@ pub(crate) fn from_json(text: &str) -> Result<Vec<Attachment>, serde_json::Error
     serde_json::from_str(text)
 }
 
-/// Whether `existing` and `adding` together stay within [`MAX_ATTACHMENTS`] and
-/// [`MAX_TOTAL_BYTES`].
-pub(crate) fn fits(existing: &[Attachment], adding: &[Attachment]) -> bool {
-    require_fits(existing, adding).is_ok()
-}
-
 fn require_fits(existing: &[Attachment], adding: &[Attachment]) -> Result<(), WorkbenchError> {
     if existing.len() + adding.len() > MAX_ATTACHMENTS {
         return Err(WorkbenchError::Limit(format!(

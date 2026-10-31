@@ -28,8 +28,11 @@ export function EditingReceipt({
   /** The newest visible receipt, selected by the composer for its status and activity action. */
   job: EditingJob | null;
   conversationId: string | null;
-  /** Puts a withdrawn request's text back into this composer (Edit on a pending item). */
-  onEditQueued?: (instruction: string) => void;
+  /**
+   * Takes a waiting request back into this composer's draft (Edit on a pending item); resolves
+   * whether it was taken back.
+   */
+  onEditQueued?: (job: EditingJob) => Promise<boolean>;
 }): ReactElement | null {
   const presenter = useActivityPresenter();
   const { activity, actions, busy } = editing;
@@ -40,9 +43,8 @@ export function EditingReceipt({
   if (pending.length === 0 && !retry && !paused) return null;
 
   const edit = (queued: EditingJob): void => {
-    void actions.remove(queued).then((took) => {
-      if (took) onEditQueued?.(queued.instruction);
-    });
+    if (onEditQueued === undefined) return;
+    void actions.takeBack(() => onEditQueued(queued));
   };
 
   return (

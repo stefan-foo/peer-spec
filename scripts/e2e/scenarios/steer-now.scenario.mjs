@@ -186,8 +186,8 @@ export async function run(app) {
     `button[aria-label^='Steer with follow-up “Also look']`,
   );
   await window.waitUntil(
-    "the first row to show Sending",
-    async () => (await rows(window))[0]?.includes("Sending") ?? false,
+    "the first row to show Sending (or Sent, once the provider has it)",
+    async () => /Sending|Sent, waiting/u.test((await rows(window))[0] ?? ""),
   );
   const listed = await rows(window);
   if (!listed[1]?.includes("Queued · Agent"))

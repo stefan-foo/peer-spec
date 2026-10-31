@@ -63,7 +63,7 @@ fn queued_id(receipt: &FollowUpReceipt) -> String {
 }
 
 #[test]
-fn text_with_the_same_choices_is_appended_retries_replay_and_the_draft_is_cleared() {
+fn every_message_is_a_follow_up_of_its_own_retries_replay_and_the_draft_is_cleared() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let _turn = running(&app, &fixture);
@@ -72,13 +72,6 @@ fn text_with_the_same_choices_is_appended_retries_replay_and_the_draft_is_cleare
     let receipt = app
         .queue_follow_up(request(&first, &id, FollowUpMode::Agent))
         .unwrap();
-    assert!(matches!(
-        receipt,
-        FollowUpReceipt::Queued {
-            appended: false,
-            ..
-        }
-    ));
     assert_eq!(
         app.queue_follow_up(request(&first, &id, FollowUpMode::Agent))
             .unwrap(),
@@ -91,6 +84,7 @@ fn text_with_the_same_choices_is_appended_retries_replay_and_the_draft_is_cleare
         (first.revision + 1, "")
     );
 
+    // The same mode and choice still make a row of their own: messages never merge.
     let second = app
         .save_draft(
             &cleared.id,
@@ -99,22 +93,25 @@ fn text_with_the_same_choices_is_appended_retries_replay_and_the_draft_is_cleare
             "and the rules",
         )
         .unwrap();
-    let appended = app
+    let own = app
         .queue_follow_up(request(
             &second,
             &uuid::Uuid::new_v4().to_string(),
             FollowUpMode::Agent,
         ))
         .unwrap();
-    assert!(matches!(
-        appended,
-        FollowUpReceipt::Queued { appended: true, .. }
-    ));
-    assert_eq!(queued_id(&appended), queued_id(&receipt));
+    assert_ne!(queued_id(&own), queued_id(&receipt));
     let listed = follow_ups(&app, &fixture);
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].body, "Check the README\n\nand the rules");
-    assert_eq!(listed[0].state, FollowUpState::Waiting);
+    assert_eq!(
+        listed
+            .iter()
+            .map(|follow_up| (follow_up.body.as_str(), &follow_up.state))
+            .collect::<Vec<_>>(),
+        [
+            ("Check the README", &FollowUpState::Waiting),
+            ("and the rules", &FollowUpState::Waiting)
+        ]
+    );
 
     // A reused identity with other text is refused.
     let draft = app.read_draft(&first.id).unwrap();
@@ -803,9 +800,8 @@ fn names(attachments: &[crate::attachments::Attachment]) -> Vec<&str> {
     attachments.iter().map(|item| item.name.as_str()).collect()
 }
 
-/// A follow-up keeps its draft's attachments; appending merges them while they fit a message,
-/// else the text waits as its own row; Edit takes them back into the draft, and delivery posts
-/// them with the message.
+/// A follow-up keeps its draft's attachments as a row of its own; Edit takes them back into the
+/// draft, and delivery posts them with the message.
 #[test]
 fn follow_ups_carry_attachments_to_the_message_they_post() {
     let fixture = ProposalFixture::new();
@@ -828,47 +824,23 @@ fn follow_ups_carry_attachments_to_the_message_they_post() {
         .save_draft(&cleared.id, cleared.revision, &cleared.title, "Second")
         .unwrap();
     let second = attach(&app, second, "two.txt", b"two");
-    let appended = app
-        .queue_follow_up(request(
-            &second,
-            &uuid::Uuid::new_v4().to_string(),
-            FollowUpMode::Agent,
-        ))
-        .unwrap();
-    assert_eq!(queued_id(&appended), first);
-    assert_eq!(
-        names(&follow_ups(&app, &fixture)[0].attachments),
-        ["one.txt", "two.txt"]
-    );
-
-    let cleared = app.read_draft(&draft.id).unwrap();
-    let mut third = app
-        .save_draft(&cleared.id, cleared.revision, &cleared.title, "Third")
-        .unwrap();
-    for index in 0..9 {
-        third = attach(
-            &app,
-            third,
-            &format!("{index}.txt"),
-            index.to_string().as_bytes(),
-        );
-    }
     let own = queued_id(
         &app.queue_follow_up(request(
-            &third,
+            &second,
             &uuid::Uuid::new_v4().to_string(),
             FollowUpMode::Agent,
         ))
         .unwrap(),
     );
-    assert_ne!(own, first, "eleven attachments do not fit one message");
+    assert_ne!(own, first, "every message is a row of its own");
     let listed = follow_ups(&app, &fixture);
-    assert_eq!(listed[1].attachments.len(), 9);
+    assert_eq!(names(&listed[0].attachments), ["one.txt"]);
+    assert_eq!(names(&listed[1].attachments), ["two.txt"]);
     let cleared = app.read_draft(&draft.id).unwrap();
     let edited = app
         .edit_follow_up(&own, listed[1].version, &cleared.id, cleared.revision)
         .unwrap();
-    assert_eq!(edited.body, "Third");
+    assert_eq!(edited.body, "Second");
     assert_eq!(edited.attachments, listed[1].attachments);
     assert_eq!(follow_ups(&app, &fixture).len(), 1);
 
@@ -879,8 +851,8 @@ fn follow_ups_carry_attachments_to_the_message_they_post() {
         .latest_human_message(&fixture.conversation_id)
         .unwrap()
         .unwrap();
-    assert_eq!(posted.body, "First\n\nSecond");
-    assert_eq!(names(&posted.attachments), ["one.txt", "two.txt"]);
+    assert_eq!(posted.body, "First");
+    assert_eq!(names(&posted.attachments), ["one.txt"]);
     let runs = app.list_agent_runs(&fixture.conversation_id).unwrap();
     await_terminal(&app, &runs[0].run_id);
     assert!(

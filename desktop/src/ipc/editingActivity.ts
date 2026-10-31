@@ -1,4 +1,4 @@
-import type { EditingActivity, EditingMode, EditingOptions } from "../generated/bindings";
+import type { Draft, EditingActivity, EditingMode, EditingOptions } from "../generated/bindings";
 import { call } from "./host";
 
 /** `editing_activity`: the specification's mode, queue and effective options. Starts no provider. */
@@ -81,6 +81,25 @@ export function nextWorkerContext(
  */
 export function cancelQueuedEdit(jobId: string, version: number): Promise<null> {
   return call("cancel_queued_edit", { job_id: jobId, version });
+}
+
+/**
+ * `take_back_queued_edit`: takes a waiting request back to edit. The core withdraws it, removes
+ * its posted message and puts the text and attachments into the reply draft `draftId`, and
+ * returns the saved draft.
+ */
+export function takeBackQueuedEdit(
+  jobId: string,
+  version: number,
+  draftId: string,
+  expectedDraftRevision: number,
+): Promise<Draft> {
+  return call("take_back_queued_edit", {
+    job_id: jobId,
+    version,
+    draft_id: draftId,
+    expected_draft_revision: expectedDraftRevision,
+  });
 }
 
 /**

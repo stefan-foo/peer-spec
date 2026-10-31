@@ -5,10 +5,9 @@
 //!
 //! - **Queue** ([`Workbench::queue_follow_up`]) takes a saved reply-draft revision in one
 //!   transaction, idempotently by its submission identity like `submit_and_act`: the text and
-//!   attachments move into the list and the draft is cleared as a submission clears it. Text with
-//!   the same mode and choice as the last waiting follow-up is appended to it after a blank line,
-//!   its attachments after that follow-up's while they stay within a message's limits, so what is
-//!   shown is exactly what will be posted. When the discussion has neither a turn nor waiting
+//!   attachments move into the list and the draft is cleared as a submission clears it. Every
+//!   message is a row of its own, posted as its own message and turn, so what is shown is exactly
+//!   what will be posted. When the discussion has neither a turn nor waiting
 //!   follow-ups, the call is a plain `submit_and_act` and its receipt says so. A composer steer
 //!   (`steer`) is queued as its own row and handed to the running turn in the same transaction,
 //!   as Steer now on that row would; with no turn running it is submitted now.
@@ -223,8 +222,8 @@ pub struct FollowUpRequest {
     #[cfg_attr(feature = "specta", specta(type = Option<AgentChoice>))]
     pub choice: Option<AgentChoice>,
     /// Steer now: hand the text to the discussion's running turn at once (SPEC-016 DD-13a)
-    /// instead of keeping it until the turn ends. It is still a row of its own, never appended,
-    /// so a confirmed cancel returns it to the list and the turn's end delivers it.
+    /// instead of keeping it until the turn ends. It is still a row of its own, so a confirmed
+    /// cancel returns it to the list and the turn's end delivers it.
     pub steer: bool,
 }
 
@@ -248,14 +247,13 @@ impl FollowUpRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum FollowUpReceipt {
-    /// The text waits as `follow_up_id`; `appended` when it joined the last waiting follow-up.
+    /// The text waits as a follow-up row of its own, `follow_up_id`.
     Queued {
         submission_id: String,
         draft_id: String,
         draft_revision: i64,
         conversation_id: String,
         follow_up_id: String,
-        appended: bool,
     },
     /// Nothing was running or waiting: the text was posted and acted on now (`submit_and_act`).
     Submitted { receipt: SubmitReceipt },
@@ -457,48 +455,22 @@ impl Workbench {
                 revision: request.draft_revision,
             },
         )?;
-        // Attachments that would take the last follow-up over a message's limits make a row of
-        // their own instead.
-        let (follow_up_id, appended) = match follow_ups.last() {
-            Some(last)
-                if !request.steer
-                    && last.state == FollowUpState::Waiting
-                    && last.mode == mode
-                    && last.choice == request.choice
-                    && crate::attachments::fits(&last.attachments, &attachments) =>
-            {
-                let joined = match (last.body.trim().is_empty(), body.trim().is_empty()) {
-                    (_, true) => last.body.clone(),
-                    (true, false) => body.clone(),
-                    (false, false) => format!("{}\n\n{body}", last.body),
-                };
-                require_size(&joined)?;
-                transaction.execute(
-                    "UPDATE discussion_follow_ups SET body=?2,version=version+1 WHERE id=?1",
-                    params![last.id, joined],
-                )?;
-                (last.id.clone(), true)
-            }
-            _ => {
-                if follow_ups.len() >= MAX_FOLLOW_UPS {
-                    return Err(WorkbenchError::Limit(format!(
-                        "A discussion keeps at most {MAX_FOLLOW_UPS} follow-ups. Send or remove one first."
-                    )));
-                }
-                require_size(&body)?;
-                let id = uuid::Uuid::new_v4().to_string();
-                let choice = request
-                    .choice
-                    .as_ref()
-                    .map(serde_json::to_string)
-                    .transpose()?;
-                transaction.execute(
-                    "INSERT INTO discussion_follow_ups(id,conversation_id,body,mode,choice) VALUES(?1,?2,?3,?4,?5)",
-                    params![id, conversation_id, body, mode.stored(), choice],
-                )?;
-                (id, false)
-            }
-        };
+        if follow_ups.len() >= MAX_FOLLOW_UPS {
+            return Err(WorkbenchError::Limit(format!(
+                "A discussion keeps at most {MAX_FOLLOW_UPS} follow-ups. Send or remove one first."
+            )));
+        }
+        require_size(&body)?;
+        let follow_up_id = uuid::Uuid::new_v4().to_string();
+        let choice = request
+            .choice
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        transaction.execute(
+            "INSERT INTO discussion_follow_ups(id,conversation_id,body,mode,choice) VALUES(?1,?2,?3,?4,?5)",
+            params![follow_up_id, conversation_id, body, mode.stored(), choice],
+        )?;
         crate::attachments::append(&transaction, Holder::FollowUp(&follow_up_id), &attachments)?;
         // A turn that ended meanwhile leaves the row waiting: its end delivers it.
         let steered = match steering {
@@ -527,7 +499,6 @@ impl Workbench {
             draft_revision: request.draft_revision,
             conversation_id: conversation_id.clone(),
             follow_up_id,
-            appended,
         };
         transaction.execute(
             "INSERT INTO discussion_follow_up_receipts(submission_id,content_digest,conversation_id,receipt) VALUES(?1,?2,?3,?4)",
@@ -1184,7 +1155,7 @@ pub(crate) fn publish_follow_ups(
 
 /// Keeps `body` as a follow-up row of its own in `conversation_id` inside the caller's
 /// transaction, for another person's message the owner's agent takes while its turn runs
-/// (SPEC-018 REQ-115.7, `agent::requests`). Never appended to another row, so a steer can carry
+/// (SPEC-018 REQ-115.7, `agent::requests`). A row of its own like every follow-up, so a steer can carry
 /// it. Refused like a queued follow-up: too many follow-ups or too much text.
 pub(super) fn keep_for_turn(
     connection: &Connection,

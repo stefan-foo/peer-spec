@@ -1,6 +1,6 @@
 // An ask beside a cooking turn on the real window: an Agent turn of the fake Codex is held, the
 // person writes `/ask …` in the reply composer (the To chip says answer only and the word
-// leaves the text) and sends it with Enter; the ask is answered and posted while the turn is still
+// stays in the text and the posted message) and sends it with Enter; the ask is answered while the turn is still
 // cooking, and the turn ends with its own answer once released. Needs fake-codex.exe.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -40,19 +40,20 @@ export async function run(app) {
   await window.waitForSelector(FIELD);
   await setRecipient(window, PANEL_THREAD, "own_agent");
 
-  // `/ask` as a whole word switches the composer to Ask and leaves the text.
+  // `/ask` as a whole word switches the composer to Ask and stays in the text.
   await window.click(FIELD);
   await window.type(`/ask ${QUESTION}`);
   await window.waitUntil("the To chip to say answer only", () =>
     window.evaluate(`document.querySelector(${JSON.stringify(TO)})?.getAttribute("aria-label")?.endsWith("answer only") === true`),
   );
   const field = await window.evaluate(`document.querySelector(${JSON.stringify(FIELD)}).value`);
-  if (field.includes("/ask")) throw new StepFailure(`The /ask word stayed in the text: ${JSON.stringify(field)}.`);
+  if (field !== `/ask ${QUESTION}`) throw new StepFailure(`The /ask word did not stay in the text: ${JSON.stringify(field)}.`);
   await window.waitUntil("Send to be enabled", async () => (await sendButton(window, PANEL_THREAD))?.disabled === false);
   await window.screenshot("01-ask-typed-during-turn");
   await window.press("Enter");
 
-  // The ask is answered while the agent turn keeps cooking.
+  // The posted message keeps `/ask`, and the ask is answered while the agent turn keeps cooking.
+  await transcriptShows(window, `/ask ${QUESTION}`);
   await transcriptShows(window, ANSWER);
   const status = await runStatus(window, turn.submission_id);
   if (status !== "Running") throw new StepFailure(`The agent turn is ${status} after the ask was answered, not Running.`);

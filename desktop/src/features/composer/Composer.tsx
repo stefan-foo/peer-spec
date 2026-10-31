@@ -452,11 +452,12 @@ export function Composer({
           editing={editing}
           job={receiptJob}
           conversationId={conversationId}
-          onEditQueued={(instruction) => {
-            void session.restoreQueued(instruction).then(() => {
-              setReturnedFocus((count) => count + 1);
-            });
-          }}
+          onEditQueued={(queued) =>
+            session.takeBackQueued(queued).then((taken) => {
+              if (taken) setReturnedFocus((count) => count + 1);
+              return taken;
+            })
+          }
         />
       )}
       <AgentRunArea session={session} snapshot={snapshot} run={run} readFailure={runReadFailure} />

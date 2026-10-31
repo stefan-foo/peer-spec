@@ -274,6 +274,8 @@
     "allow-pause-editing-queue",
     "allow-resume-editing-queue",
     "allow-cancel-queued-edit",
+    "allow-take-back-queued-edit",
+    "allow-retry-capacity-run",
     "allow-retry-design-request",
     "allow-keep-design-variation",
     "allow-retry-editing-job",

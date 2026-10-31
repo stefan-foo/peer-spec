@@ -93,8 +93,8 @@ export function PendingItemList({
 
 /**
  * A discussion's waiting requests as pending items right above its composer: each runs on its
- * own when the queue reaches it. Before it starts, **Edit** takes it out of the queue and puts its
- * text back into the composer as a draft, and **Remove** takes it out of the queue; neither pauses
+ * own when the queue reaches it. Before it starts, **Edit** takes it out of the queue and its
+ * message out of the discussion, and puts the text back into the composer as a draft; **Remove** takes it out of the queue; neither pauses
  * anything. The queue position is the core's. Renders nothing without waiting requests.
  */
 export function PendingRequests({
@@ -106,7 +106,10 @@ export function PendingRequests({
   /** The discussion's waiting requests, in queue order. */
   jobs: readonly EditingJob[];
   busy: boolean;
-  /** Withdraws the request and returns its text to the composer; absent where no composer can take it. */
+  /**
+   * Takes the request back into the composer, its message out of the discussion; absent where no
+   * composer can take it. Unavailable for a request the core cannot take back (`can_take_back`).
+   */
   onEdit?: (job: EditingJob) => void;
   onRemove: (job: EditingJob) => void;
 }): ReactElement | null {
@@ -116,7 +119,10 @@ export function PendingRequests({
     if (onEdit !== undefined) {
       actions.push({
         label: `Edit queued request “${excerpt}”`,
-        title: "Take this request out of the queue and edit it in the composer",
+        title: job.can_take_back
+          ? "Take this request out of the queue and edit it in the composer"
+          : "Its message stays in the discussion, so it can't be edited here. Remove the request instead.",
+        disabled: !job.can_take_back,
         kind: "icon",
         icon: "rename",
         onSelect: () => {
