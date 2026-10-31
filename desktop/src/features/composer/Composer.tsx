@@ -55,6 +55,7 @@ import {
   chooseCommand,
   chooseOtherAgent,
   choosePerson,
+  commandSpans,
   toggleAnswerOnly,
   toggleChat,
 } from "./agentAddressing";
@@ -632,6 +633,9 @@ export function Composer({
             sources={sources}
             catalogs={catalogs}
             onChooseItem={chooseItem}
+            commandWords={(projection) =>
+              commandSpans(projection, { designs: !inProject, compacts: !starting && compactsOnSend })
+            }
           />
           {/* Refine prompt shows over the input's bottom corner while it has text and is hovered or focused. */}
           {showsAgentControls && hasText && (
