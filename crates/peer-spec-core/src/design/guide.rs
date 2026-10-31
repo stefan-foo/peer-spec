@@ -1,7 +1,8 @@
 //! The built-in design guide (SPEC-024 REQ-187.2): how an agent writes and changes designs that
 //! Peer Spec shows. It is application context (`peerspec_design_guide`), sent with the turns that
 //! act on a design request, look-again turns ([`look_again_guide`]), Design a screen and Add,
-//! and the `/design` chat command. Each action adds its own instruction.
+//! and the `/design` chat command, in a specification or a project chat
+//! ([`project_design_guide`]). Each action adds its own instruction.
 use super::requests::{
     ADD_STATES_WORDING, CHECK_SIZES_WORDING, DesignAction, FILL_CONTENT_WORDING, POLISH_WORDING,
 };
@@ -47,9 +48,9 @@ pub(crate) fn design_guide(action: DesignAction) -> String {
         DesignAction::CheckSizes => format!(
             "This request: \"{CHECK_SIZES_WORDING}\". Besides the request's size, the screen should work at 360 × 780 (small phone), 820 × 1180 (tablet) and 1440 × 900 (desktop) CSS pixels. Fix what breaks at those sizes (overflow and horizontal scrolling, clipped or overlapping text, touch targets under 44 pixels, lines too long to read) with fluid widths and media queries, and keep the screen unchanged at the request's size where it already works."
         ),
-        DesignAction::NewScreen => {
-            "This request: follow the person's /design instruction. Read the specification and existing designs first. Create or refine the screens and states the person asks for, with each screen in a self-contained .html file in designs/ unless they name another place. For a flow, multiple screens or states, create or update a .canvas file in the specification so the whole journey is visible together: use file nodes for actual HTML screens, subpath fragments for their states, labelled edges for transitions and a peerspec.start screen for Play. Do not draw screens as text nodes or combine the whole journey into one HTML page. Use realistic fixture content, consistent tokens, readable spacing between screens and stable element ids for clickable transitions. Update only the design files, shared design assets and canvas needed for this request; keep unrelated specification text unchanged. Before finishing, parse the canvas JSON, verify every file node names a screen you wrote, every edge connects existing screen ids, every clickable selector exists and screens do not overlap. In your reply link the canvas and screens by relative path so the person can open and review them.".to_owned()
-        }
+        DesignAction::NewScreen => format!(
+            "This request: follow the person's /design instruction. Read the specification and existing designs first. Create or refine the screens and states the person asks for, with each screen in a self-contained .html file in designs/ unless they name another place. {DESIGN_COMMAND_FLOW}"
+        ),
     };
     let guide = format!("{}\n\n{instruction}", guide_for(action));
     if action == DesignAction::NewScreen {
@@ -58,6 +59,22 @@ pub(crate) fn design_guide(action: DesignAction) -> String {
         guide
     }
 }
+
+/// How a `/design` turn shows a flow and checks its work, in a specification or a project chat.
+const DESIGN_COMMAND_FLOW: &str = "For a flow, multiple screens or states, create or update a .canvas file in the specification so the whole journey is visible together: use file nodes for actual HTML screens, subpath fragments for their states, labelled edges for transitions and a peerspec.start screen for Play. Do not draw screens as text nodes or combine the whole journey into one HTML page. Use realistic fixture content, consistent tokens, readable spacing between screens and stable element ids for clickable transitions. Update only the design files, shared design assets and canvas needed for this request; keep unrelated specification text unchanged. Before finishing, parse the canvas JSON, verify every file node names a screen you wrote, every edge connects existing screen ids, every clickable selector exists and screens do not overlap. In your reply link the canvas and screens by relative path so the person can open and review them.";
+
+/// The guide of a `/design` message in a project chat, which has no specification of its own:
+/// the turn writes a new specification with its designs (or designs for the specification the
+/// person names), then follows the ordinary `/design` flow and canvas rules inside its folder.
+pub(crate) fn project_design_guide() -> String {
+    with_canvas_format(format!(
+        "{}\n\n{NEW_SPECIFICATION_DESIGN} {DESIGN_COMMAND_FLOW}",
+        guide_for(DesignAction::NewScreen)
+    ))
+}
+
+/// The project chat's `/design` instruction before [`DESIGN_COMMAND_FLOW`].
+const NEW_SPECIFICATION_DESIGN: &str = "This request: follow the person's /design instruction in this project chat. Unless the person names an existing specification of the project, create a new specification for it: one new folder under one of the project's specification roots, named and laid out like the project's existing specifications, with the documents they have (at least requirements and a design document) written from the person's message. Read the existing specifications and their designs first. Then design inside that specification's folder: create the screens and states the person asks for, each in a self-contained .html file in its designs/ folder, and refer to the canvas or screens from its design document.";
 
 /// What a look-again turn is told after the request's own instruction (SPEC-024 REQ-185.1): the
 /// pictures show its copy after its change, and it fixes what is wrong once.

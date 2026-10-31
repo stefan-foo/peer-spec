@@ -52,7 +52,7 @@ describe("extension commands", () => {
       { name: "/event-demo:design", note: "Event demo viewer" },
       { name: "/other:design", note: "Other extension" },
     ]);
-    const builtin = commandSource(null, { designs: true }).items("design")[0];
+    const builtin = commandSource(null).items("design")[0];
     expect(builtin && itemPresentation(builtin)).toMatchObject({ name: "/design", note: "Peer Spec" });
     expect(extensionCommandItems([flow, other], "event-demo:")).toEqual([items[0]]);
   });
@@ -92,7 +92,7 @@ describe("extension commands", () => {
         rank: (query: string) => Promise.resolve(extensionCommandItems([flow], query)),
       }),
     );
-    const local = [commandSource(null, { designs: true })];
+    const local = [commandSource(null)];
     const catalogs = [{ trigger: "/" as const, discover }];
     let completion: Completion | null = null;
     const current = (): Completion => {

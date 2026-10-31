@@ -473,6 +473,7 @@ fn a_canvas_request_freezes_the_canvas_map() {
         pictures: Vec::new(),
         missing_pictures: Vec::new(),
         look_again: false,
+        project: false,
     };
     let mut on_canvas = context(Some("app.canvas"));
     on_canvas
