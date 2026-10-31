@@ -1,6 +1,7 @@
 ---
 name: code-review
 description: Review an explicitly selected local diff, branch or pull request for concrete bugs and instruction violations. Run only when explicitly invoked; -fix or --fix applies verified fixes and reruns affected checks. Uses independent reviewers when the change warrants them.
+disable-model-invocation: true
 ---
 
 # Code review
