@@ -613,6 +613,18 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
       '<span class="visually-hidden" role="status">The agent is fixing problems (attempt 2 of 3)</span>',
     );
     expect(fixing).not.toContain("Cooking…");
+    // A turn that waits for the person's answer or approval says so and runs no clock.
+    const waiting = transcriptMarkup([message({})], new Map(), new Map(), false, {
+      working: {
+        runId: "run-1",
+        work: workLineModel("WaitingForAnswers", steps, Date.parse("2026-10-05T10:00:42Z")),
+      },
+    });
+    expect(waiting).toContain('<span class="discussion-work-label">Waiting for you</span>');
+    expect(waiting).toContain('<span class="visually-hidden" role="status">The agent is waiting for you</span>');
+    expect(waiting).toContain('<div class="discussion-work is-running is-waiting" id="work-run-1">');
+    expect(waiting).not.toContain("Cooking…");
+    expect(waiting).not.toContain("discussion-work-clock");
     const nextWork = {
       ...working,
       work: workLineModel(

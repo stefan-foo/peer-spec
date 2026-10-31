@@ -125,7 +125,7 @@ describe("retained questions above the composer", () => {
       await Promise.resolve();
     });
     expect(view.container.textContent).toContain("Provider disabled");
-    expect(view.container.querySelector('[aria-label="Retry save"]')).toBeNull();
+    expect(view.container.textContent).not.toContain("Retry save");
     expect(retry?.disabled).toBe(false);
     await act(async () => {
       retry?.click();
@@ -147,6 +147,13 @@ describe("retained questions above the composer", () => {
     view.rerender(area("Running"));
     expect(view.container.textContent).not.toContain("Retrying in");
     expect(view.container.textContent).not.toContain("Retry now");
+  });
+
+  it("leaves out the waiting status line while a question form says what the run waits for", async () => {
+    view = mount(area("WaitingForAnswers"));
+    await settle();
+    expect(view.container.textContent).toContain("Which scope?");
+    expect(view.container.querySelector(".agent-run-status")).toBeNull();
   });
 
   it.each<AgentRunStatus>(["Completed", "Failed", "Stopped", "Interrupted"])(

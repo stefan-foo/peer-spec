@@ -40,13 +40,6 @@ export type AddressedAction =
 /**  Propose changes for review (submitted as `Agent`). */
 "edit";
 
-/**  Retained action metadata names the exact posted human message version in an immutable capture. */
-export type AgentAction = {
-	intent: AgentActionIntent,
-	trigger_message_id: string,
-	trigger_message_version: number,
-};
-
 /**  Explicit discussion actions separate answering from authoring immutable review suggestions. */
 export type AgentActionIntent = "Answer" | "RequestEdit" | 
 /**  Uses the personal session to prepare an explicit, reviewable worker handoff without source edits. */

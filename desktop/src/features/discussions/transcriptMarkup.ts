@@ -139,15 +139,23 @@ function fixedProblems(correction: RunCorrection): string {
 
 /**
  * A running turn's disclosure below its name, "Starting…" while the provider starts the turn and
- * "Cooking…" after, or what an automatic fix does ("Fixing problems (attempt 1 of 3)"); no clock is
- * invented before a step has begun.
+ * "Cooking…" after, or what an automatic fix does ("Fixing problems (attempt 1 of 3)"); "Waiting for
+ * you" while a question or approval waits for the person. No clock is invented before a step has
+ * begun, and none runs while the turn waits for the person.
  */
-function runningSummary(startedAt: number | null, starting: boolean, fixing: RunCorrection | null): string {
+function runningSummary(model: WorkLineModel): string {
+  const { startedAt, starting, waiting, fixing } = model;
   const clock =
-    startedAt === null
+    startedAt === null || waiting
       ? ""
       : ` <time class="discussion-work-clock" datetime="${new Date(startedAt).toISOString()}" aria-hidden="true"></time>`;
-  const label = starting ? "Starting…" : fixing === null ? "Cooking…" : `Fixing ${fixedProblems(fixing)}`;
+  const label = starting
+    ? "Starting…"
+    : waiting
+      ? "Waiting for you"
+      : fixing === null
+        ? "Cooking…"
+        : `Fixing ${fixedProblems(fixing)}`;
   return `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${label}</span>${clock}</span></p>`;
 }
 
@@ -171,7 +179,9 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
   const stopped = model.stopped !== null;
   const doing = model.starting
     ? "The agent is starting"
-    : model.fixing === null
+    : model.waiting
+      ? "The agent is waiting for you"
+      : model.fixing === null
       ? "The agent is cooking"
       : `The agent is fixing ${fixedProblems(model.fixing)}`;
   const status = model.active
@@ -184,7 +194,7 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
   // A settled turn's own line: "Failed" for a failure, "Stopped after 41s" for a stop.
   const settledLabel = failed ? model.summary : model.stopped;
   const summary = model.active
-    ? runningSummary(model.startedAt, model.starting, model.fixing)
+    ? runningSummary(model)
     : settledLabel !== null
       ? `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${escapeText(settledLabel)}</span></span></p>`
       : "";
@@ -196,7 +206,15 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
       : stopped && model.interim !== null
         ? `<div class="discussion-work-interim">${plainTextMarkup(model.interim)}</div>`
         : "";
-  const state = model.active ? " is-running" : failed ? " is-failed" : stopped ? " is-stopped" : "";
+  const state = model.active
+    ? model.waiting
+      ? " is-running is-waiting"
+      : " is-running"
+    : failed
+      ? " is-failed"
+      : stopped
+        ? " is-stopped"
+        : "";
   const failure = model.failure === null ? "" : failureMarkup(model.failure, actions);
   return `<div class="discussion-work${state}" id="work-${escapeText(runId)}">${summary}${status}<ol class="discussion-work-steps">${model.steps
     .map(workStepMarkup)

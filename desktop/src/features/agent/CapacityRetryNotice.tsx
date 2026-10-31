@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 
-import { Button, InlineNotice } from "../../components";
+import { Button, Icon, InlineNotice } from "../../components";
 import type { AgentRun } from "../../generated/bindings";
 import { retryCapacityRun } from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
@@ -43,6 +43,7 @@ export function CapacityRetryNotice({
             : `Retrying in ${String(retry.remaining_seconds)}s`}
         </span>
         <Button size="small" variant="borderless" disabled={busy} onClick={() => void retryNow()}>
+          <Icon name="refresh" size={12} />
           Retry now
         </Button>
       </div>

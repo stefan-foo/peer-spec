@@ -48,7 +48,7 @@ describe("FollowUpList", () => {
     );
     const items = view.container.querySelectorAll("li");
     expect(items).toHaveLength(2);
-    expect(items[0]?.textContent).toContain("Queued · Agent");
+    expect(items[0]?.textContent).toContain("Queued");
     expect(items[1]?.textContent).toContain("Not sent");
     expect(query(items[1] as HTMLElement, "[data-held='true']").getAttribute("title")).toBe(
       "Not sent · Four agent conversations are already active.",
@@ -155,7 +155,7 @@ describe("FollowUpList", () => {
     for (const button of Array.from((first as HTMLElement).querySelectorAll("button"))) {
       expect(button.disabled).toBe(true);
     }
-    expect(second?.textContent).toContain("Queued · Agent");
+    expect(second?.textContent).toContain("Queued");
     expect(
       (query(second as HTMLElement, "button[aria-label^='Steer with']") as HTMLButtonElement).disabled,
     ).toBe(false);
@@ -204,7 +204,7 @@ describe("FollowUpList", () => {
     );
     const row = query(view.container, "li");
     expect(row.textContent).toContain("image.png, notes.pdf");
-    expect(row.textContent).toContain("Queued · Agent · 2 files");
+    expect(row.textContent).toContain("Queued · 2 files");
     const steer = query(row, "button[aria-label^='Steer with']") as HTMLButtonElement;
     expect(steer.disabled).toBe(true);
     expect(steer.title).toMatch(/Attachments can’t steer a running turn/);
