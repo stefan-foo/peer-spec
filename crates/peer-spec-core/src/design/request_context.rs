@@ -62,6 +62,10 @@ pub(crate) struct DesignRequestContext {
     /// its pictures show the agent's copy, and the turn receives the look-again guide.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub look_again: bool,
+    /// The `/design` command was sent in a project chat: the turn writes the specification its
+    /// designs belong to ([`super::guide::project_design_guide`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub project: bool,
 }
 
 /// One picture of a design message as the context freezes it: which attachment it is and what
@@ -152,10 +156,14 @@ struct ImageEntry<'a> {
 }
 
 impl DesignRequestContext {
-    /// The design guide this turn receives (`peerspec_design_guide`, REQ-187.2): the action's
-    /// guide, with the look-again instruction on a look-again turn, the canvas format for a
-    /// request from a canvas and, for a new screen sent from one, where its node goes.
+    /// The design guide this turn receives (`peerspec_design_guide`, REQ-187.2): a project
+    /// chat's `/design` guide, else the action's guide, with the look-again instruction on a
+    /// look-again turn, the canvas format for a request from a canvas and, for a new screen sent
+    /// from one, where its node goes.
     pub(crate) fn guide(&self) -> String {
+        if self.project {
+            return super::guide::project_design_guide();
+        }
         let guide = if self.look_again {
             super::guide::look_again_guide(self.action)
         } else {
@@ -339,29 +347,32 @@ pub(crate) fn request_context(
         pictures,
         missing_pictures,
         look_again,
+        project: false,
     }))
 }
 
 /// Derives the placeless command context from the stored human message, including replies and
-/// delivered follow-ups. Keeping the command in the message makes it survive draft restoration,
-/// retries and restarts without another persisted mode or schema change.
+/// delivered follow-ups, in a specification or a project chat. Keeping the command in the message
+/// makes it survive draft restoration, retries and restarts without another persisted mode or
+/// schema change.
 fn command_context(
     connection: &Connection,
     message_id: &str,
 ) -> Result<Option<DesignRequestContext>, WorkbenchError> {
-    let body: Option<String> = connection
+    let message: Option<(String, bool)> = connection
         .query_row(
-            "SELECT v.body FROM messages m
+            "SELECT v.body, c.specification_id IS NULL FROM messages m
              JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
              JOIN conversations c ON c.id=m.conversation_id
-             WHERE m.id=?1 AND m.actor='local-human' AND c.specification_id IS NOT NULL",
+             WHERE m.id=?1 AND m.actor='local-human'",
             [message_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    if !body.as_deref().is_some_and(super::guide::is_design_command) {
+    let Some((_, project)) = message.filter(|(body, _)| super::guide::is_design_command(body))
+    else {
         return Ok(None);
-    }
+    };
     Ok(Some(DesignRequestContext {
         action: DesignAction::NewScreen,
         component: None,
@@ -378,6 +389,7 @@ fn command_context(
         pictures: Vec::new(),
         missing_pictures: Vec::new(),
         look_again: false,
+        project,
     }))
 }
 

@@ -316,12 +316,12 @@ export function Composer({
   const sources = useMemo(
     () =>
       starting
-        ? [commandSource(null, { designs: !inProject, addressing: false })]
+        ? [commandSource(null, { addressing: false })]
         : [
             addressingSource(people, agents, snapshot.to),
-            commandSource(compactsOnSend ? { unavailable: compactReason } : null, { designs: !inProject }),
+            commandSource(compactsOnSend ? { unavailable: compactReason } : null),
           ],
-    [starting, people, agents, snapshot.to, compactsOnSend, compactReason, inProject],
+    [starting, people, agents, snapshot.to, compactsOnSend, compactReason],
   );
 
   const followUps = useFollowUps(conversationId);
@@ -634,7 +634,7 @@ export function Composer({
             catalogs={catalogs}
             onChooseItem={chooseItem}
             commandWords={(projection) =>
-              commandSpans(projection, { designs: !inProject, compacts: !starting && compactsOnSend })
+              commandSpans(projection, { compacts: !starting && compactsOnSend })
             }
           />
           {/* Refine prompt shows over the input's bottom corner while it has text and is hovered or focused. */}
