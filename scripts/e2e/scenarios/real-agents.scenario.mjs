@@ -84,6 +84,8 @@ export async function run(app) {
   for (const provider of providers) {
     const { choice } = PROVIDERS[provider];
     const tag = provider.toUpperCase().slice(0, 3);
+    // A turn needs a Settings default; make this provider's model the default for its part.
+    await invoke(window, "configure_agent", { defaults: { model: choice.model, reasoning_effort: choice.reasoning_effort } });
 
     // 1. The user's failing case: a project chat message that begins with /design.
     const projectDraft = await invoke(window, "start_chat_draft", { owner: { Project: { project_id: project.id } }, draft_id: randomUUID() });

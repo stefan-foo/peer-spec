@@ -142,6 +142,8 @@ impl Workbench {
             params![retry_id, run_id],
         )?;
         transaction.commit()?;
+        // The discussion's newest run changed: its readers re-read which failure is the newest.
+        crate::conversations::publish_changed(&state, &origin.run.conversation_id)?;
         self.apply_effect(state, effect)?;
         Ok(true)
     }
@@ -157,7 +159,8 @@ impl Workbench {
         )
     }
 
-    /// Admits the retry `run_id` of `origin` inside the caller's transaction. Commits nothing.
+    /// Admits the retry `run_id` of `origin` inside the caller's transaction and moves the
+    /// discussion's version. Commits nothing.
     fn admit_retry(
         &self,
         state: &WriterSection<'_>,
@@ -178,6 +181,12 @@ impl Workbench {
             origin.intent,
             None,
             Some(turn),
+        )?;
+        // The retry is the discussion's newest run: the version moves so that its readers, which
+        // hold the newest run's identity in the snapshot, read it again.
+        transaction.execute(
+            "UPDATE conversations SET version=version+1 WHERE id=?1",
+            [conversation_id],
         )?;
         Ok(started_or_queued(acted, None).1)
     }

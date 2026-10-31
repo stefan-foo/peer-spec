@@ -159,4 +159,9 @@ export async function run(app) {
       }
     }
   }
+  // Opening a provider's details refreshes its limits in the background; quitting while that runs
+  // asks the person to confirm ("background operation will be cancelled"), so wait until it settled.
+  await window.waitUntil("no background operation to run", async () =>
+    (await window.evaluate(`window.__TAURI_INTERNALS__.invoke("prepare_shutdown", {})`)).idle === true,
+  );
 }
