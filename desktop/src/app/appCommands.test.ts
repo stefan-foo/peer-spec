@@ -164,7 +164,7 @@ describe("The Settings page", () => {
       useAppCommand("quit", quit);
       return open
         ? h(SettingsView, {
-            appearance: { preference: "system", failure: null, reload: vi.fn(), setPreference: vi.fn() },
+            appearance: { preference: "system", saved: false, failure: null, reload: vi.fn(), setPreference: vi.fn() },
             host: { kind: "loading" },
             onClose: () => {
               setOpen(false);

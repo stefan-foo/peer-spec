@@ -22,7 +22,7 @@ function projectPlaceholder(label: string): string {
  * The start composer of Home and a project page (SPEC-014 D11, SPEC-015 D6, REQ-076.3–076.5): the
  * discussion composer as a card with no mode control, because everything typed goes to the agent,
  * which answers or makes requested project changes. On Home the project it starts in is the first
- * control of its row; its menu lists every loaded project and ends with Open project…. A project
+ * control of its row; its menu lists every loaded project and ends with Add project…. A project
  * page passes no `onChooseProject`: its project is the page's. Posting creates a project discussion
  * through the composer's own path and calls `onPosted`, which opens it on its project page. Until
  * a project is chosen the field takes text but Send waits, and the text moves into the chosen
@@ -196,7 +196,7 @@ function UnboundComposer({ selector, placeholder }: { selector: ReactNode; place
 /**
  * The project the discussion starts in, as a compact pop-up in the composer's control row: the
  * project's name (or "Choose project") with a chevron. Its menu lists every
- * loaded project, the chosen one checked, then Open project…, which runs the Add project flow
+ * loaded project, the chosen one checked, then Add project…, which runs the Add project flow
  * (the sidebar selects the added project, which chooses it here too).
  */
 function ProjectSelector({
@@ -237,7 +237,7 @@ function ProjectSelector({
         }}
       >
         <span className="home-project-label">{project?.label ?? "Choose project"}</span>
-        <Icon name="menu" size={10} />
+        <Icon name="menu" size={12} />
       </button>
       {open && (
         <MenuPopup

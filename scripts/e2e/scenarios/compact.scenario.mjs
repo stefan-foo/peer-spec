@@ -1,5 +1,5 @@
 // Compact now from the composer: after a fake-Codex turn the `/` list offers /compact (enabled,
-// "Compact your agent's context"); choosing it and sending shows the run line "Compacting…" with a
+// "Compact your agent’s context"); choosing it and sending shows the run line "Compacting…" with a
 // spinner while the fake holds its compaction, then the line goes away, the field is empty, no
 // failure notice shows and no message was posted. The fake received `thread/compact/start` on the
 // discussion's thread. Needs fake-codex.exe.
@@ -49,7 +49,7 @@ export async function run(app) {
   await window.waitUntil("the / list to offer /compact enabled", async () => (await compactRow(window))?.disabled === false, { timeout: 30_000 })
     .catch(async () => { throw new StepFailure(`The /compact row is ${JSON.stringify(await compactRow(window))}; expected it enabled.`); });
   const row = await compactRow(window);
-  if (row.title !== "Compact your agent's context") throw new StepFailure(`The /compact row's tooltip reads ${JSON.stringify(row.title)}.`);
+  if (row.title !== "Compact your agent’s context") throw new StepFailure(`The /compact row's tooltip reads ${JSON.stringify(row.title)}.`);
   await window.screenshot("01-compact-offered");
 
   const before = await messageCounts(window, specification.id);

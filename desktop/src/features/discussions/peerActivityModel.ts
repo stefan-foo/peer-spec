@@ -31,7 +31,7 @@ const unnamed = "Another person";
 
 /** Q4: "‹Name›'s agent is waiting for ‹Name›". */
 export function waitingForOwnerText(name: string): string {
-  return `${name}'s agent is waiting for ${name}`;
+  return `${name}’s agent is waiting for ${name}`;
 }
 
 /** "‹Name› is typing…" (REQ-119.3). */

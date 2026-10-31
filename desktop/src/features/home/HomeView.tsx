@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { type KeyboardEvent, useRef, useState } from "react";
 
-import { Button, Icon, InlineNotice, type MenuAction, MenuButton, useMinuteClock } from "../../components";
+import { Button, Icon, IconButton, InlineNotice, type MenuAction, MenuButton, useMinuteClock } from "../../components";
 import type { DiscussionInboxRow, ProjectRow, SubmitReceipt } from "../../generated/bindings";
 import {
   useDiscussionActions,
@@ -66,8 +66,8 @@ export function HomeView({ onOpen, onStarted, onOpenDocument }: HomeActions) {
       <div className="home-column">
         <div>
           <h1 className="home-title">Home</h1>
-          {inbox !== null && (
-            // The loaded inbox rows; "+" when more pages wait behind Show more.
+          {inbox !== null && (joins.length + needsYou.length + working.length > 0 || more) && (
+            // The loaded inbox rows; "+" when more pages wait behind Show more. Nothing to count says nothing.
             <p className="home-subtitle">
               {countLabel(joins.length + needsYou.length)}
               {more ? "+" : ""} need you · {countLabel(working.length)}
@@ -228,17 +228,40 @@ function ProjectThread({
   onBack: () => void;
 }) {
   const scope = useRef<HTMLElement>(null);
+  // Escape returns to the project page, as it returns to the list in the Discussions panel; a
+  // control that used the key (the composer's stop, a menu) has already prevented it.
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.key !== "Escape" ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.nativeEvent.isComposing ||
+      (event.target instanceof Element && event.target.closest("dialog, [popover]") !== null)
+    )
+      return;
+    event.preventDefault();
+    onBack();
+  };
   return (
     <section
       ref={scope}
       className="discussions-view home-project-thread"
       aria-label={`Discussion in ${project.label}`}
+      onKeyDown={handleKeyDown}
     >
       <div className="discussions-view-thread">
         <div className="discussions-view-back">
-          <Button size="small" variant="borderless" onClick={onBack}>
-            Back to {project.label}
-          </Button>
+          <IconButton
+            variant="borderless"
+            size="small"
+            label={`Back to ${project.label}`}
+            shortcut="Esc"
+            icon={<Icon name="back" />}
+            onClick={onBack}
+          />
         </div>
         <DiscussionThread conversationId={conversationId} presentation="pane" shown scope={scope} />
       </div>

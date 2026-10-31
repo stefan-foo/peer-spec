@@ -113,7 +113,7 @@ export function AgentStatus({
                   <span className="agent-status-glyph agent-status-working-glyph" aria-hidden="true">
                     <Icon name="agent" />
                   </span>
-                  <span className="agent-status-words">{String(model.running)} running</span>
+                  <span className="agent-status-words">{String(model.running)} working</span>
                   <span className="agent-status-count">{model.running}</span>
                 </span>
               )}

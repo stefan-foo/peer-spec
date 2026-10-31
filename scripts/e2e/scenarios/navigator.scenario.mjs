@@ -16,9 +16,9 @@ const THIRD_PROJECT_NAME = "Third fixture";
 const HOME_ROW = "button.sidebar-home-row";
 
 const MENU_ITEMS = [
-  "New specification…",
+  "Add specification…",
   "Open project page",
-  "Branches and worktrees…",
+  "Git branches and worktrees…",
   "Specification locations…",
   "Visible specifications…",
   "Rename…",

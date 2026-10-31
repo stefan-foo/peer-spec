@@ -34,6 +34,7 @@ mod reconciliation;
 pub mod refinement;
 pub(crate) mod repository;
 mod requests;
+mod retries;
 mod review_comments;
 pub(crate) mod run_summaries;
 mod runner;
@@ -132,6 +133,35 @@ pub use workspace::{ExcludedFile, ExcludedReason, WorkspaceNote};
 /// A provider, process or storage resource the agent needs is unavailable.
 pub(crate) fn unavailable(message: &str) -> WorkbenchError {
     WorkbenchError::Unavailable(message.into())
+}
+
+/// A provider turn that ended without its result for `kind` ([`WorkbenchError::TurnFailed`]).
+pub(crate) fn turn_failure(kind: crate::TurnFailureKind, message: &str) -> WorkbenchError {
+    WorkbenchError::TurnFailed {
+        kind,
+        detail: message.into(),
+    }
+}
+
+/// The failure of a turn that `provider` (its display name) ended without answer text, work or
+/// usage: the person's message is not counted as received ([`crate::TurnFailureKind::NoOutput`]).
+pub(crate) fn no_output(provider: &str) -> WorkbenchError {
+    turn_failure(
+        crate::TurnFailureKind::NoOutput,
+        &format!("{provider} ended the turn without answering."),
+    )
+}
+
+/// `error` as a provider-setup failure of a turn when it refuses an unready provider
+/// (`Unavailable`), so the run offers its settings; every other error is returned unchanged.
+pub(crate) fn setup_failure(error: WorkbenchError) -> WorkbenchError {
+    match error {
+        WorkbenchError::Unavailable(detail) => WorkbenchError::TurnFailed {
+            kind: crate::TurnFailureKind::ProviderSetup,
+            detail,
+        },
+        other => other,
+    }
 }
 
 /// The refusal of a turn that carries images for a model that cannot read them; `subject` names
@@ -1444,6 +1474,7 @@ impl Workbench {
             effective_reasoning_effort: None,
             provisional_text: String::new(),
             provisional_html: None,
+            failure_kind: None,
             capacity_retry: None,
             error: None,
             question_request: None,

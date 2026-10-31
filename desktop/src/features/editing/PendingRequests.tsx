@@ -121,7 +121,7 @@ export function PendingRequests({
         label: `Edit queued request “${excerpt}”`,
         title: job.can_take_back
           ? "Take this request out of the queue and edit it in the composer"
-          : "Its message stays in the discussion, so it can't be edited here. Remove the request instead.",
+          : "Its message stays in the discussion, so it can’t be edited here. Remove the request instead.",
         disabled: !job.can_take_back,
         kind: "icon",
         icon: "rename",

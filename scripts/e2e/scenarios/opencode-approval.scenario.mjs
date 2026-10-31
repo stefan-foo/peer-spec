@@ -108,7 +108,7 @@ export async function run(app) {
   await window.clickByName("Providers", { role: "option" });
   await window.waitForSelector(".settings-view .provider-layout [role=option]:nth-child(3)");
   await window.click(".settings-view .provider-layout [role=option]:nth-child(3)");
-  const select = 'select[aria-label="Approvals"]';
-  await window.waitUntil("OpenCode's approvals to read Full access", async () => (await window.evaluate(`document.querySelector(${JSON.stringify(select)})?.value`)) === "full_access");
+  const trigger = 'button[aria-label="Approvals"]';
+  await window.waitUntil("OpenCode's approvals to read Full access", async () => (await window.evaluate(`document.querySelector(${JSON.stringify(trigger)})?.textContent.trim()`)) === "Full access");
   await window.screenshot("05-settings-full-access");
 }

@@ -44,6 +44,9 @@ describe("Tauri frame presentation", () => {
     expect(present("light", "Charter", "Consolas", 18, "full", "compact", 80)).toBe(true);
     expect(style.getPropertyValue("--host-measure")).toBe("80%");
     expect(style.getPropertyValue("--host-document-width")).toBe("80%");
+    // Fluid (discussions) is the project pages' centred column, capped by the frame.
+    expect(present("light", "Charter", "Consolas", 18, "fluid", "compact")).toBe(true);
+    expect(style.getPropertyValue("--host-measure")).toBe("clamp(640px, 75%, 1040px)");
     for (const invalid of [0, 29, 101, 50.5, "80"]) {
       expect(() => present("light", "Charter", "Consolas", 18, "full", "compact", invalid)).toThrow(
         /custom reading width/,

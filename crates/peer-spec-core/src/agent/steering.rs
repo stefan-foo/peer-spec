@@ -97,6 +97,37 @@ pub(super) fn register(
         "INSERT INTO agent_live_turns(run_id,thread_id,turn_id) VALUES(?1,?2,?3)",
         params![run.run_id, thread, turn],
     )?;
+    // Messages admitted while the turn was starting belong to this turn now.
+    db.execute(
+        "UPDATE agent_steering SET thread_id=?2,turn_id=?3 WHERE run_id=?1 AND status='Queued' AND thread_id=''",
+        params![run.run_id, thread, turn],
+    )?;
+    Ok(())
+}
+
+/// Detail of a message held while the turn started, returned because its session takes none.
+const SESSION_TAKES_NONE: &str = "This turn takes no messages while it runs; the message is sent after the turn.";
+
+/// Returns the messages held for `run_id` while its turn started (admitted before its live turn
+/// was registered) to the follow-up list, when its session takes no messages during the turn:
+/// they are sent after the turn as follow-ups. Nothing was sent to the provider.
+fn return_held(db: &Connection, run_id: &str) -> Result<(), WorkbenchError> {
+    let held: Vec<(String, String)> = db
+        .prepare("SELECT request_id,message_id FROM agent_steering WHERE run_id=?1 AND status='Queued' AND thread_id=''")?
+        .query_map([run_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (request_id, message_id) in held {
+        db.execute(
+            "UPDATE agent_steering SET status='Rejected',detail=?2 WHERE request_id=?1",
+            params![request_id, SESSION_TAKES_NONE],
+        )?;
+        follow_up_outcome(
+            db,
+            &message_id,
+            AgentSteeringStatus::Rejected,
+            Some(SESSION_TAKES_NONE),
+        )?;
+    }
     Ok(())
 }
 
@@ -117,6 +148,7 @@ pub(super) fn record_session(
     if provider.steer_turn(capabilities) == Capability::Available {
         register(db, run, thread, turn)?;
     } else {
+        return_held(db, &run.run_id)?;
         db.execute(
             &format!(
                 "UPDATE agent_runs SET snapshot=json_set(snapshot,'{UNAVAILABLE_KEY}',?2) WHERE id=?1"
@@ -226,11 +258,15 @@ fn not_accepting() -> WorkbenchError {
 /// Admits one steering request for `run_id` inside the caller's open transaction: an equal retry
 /// returns its receipt, a terminal run returns [`SteeringAdmission::Ended`], and an active run that
 /// cannot take the message (a session without message delivery, stopping, waiting for answers other
-/// than an approval its provider takes messages during, not yet acknowledged) is refused with the reason, as is a follow-up with attachments
+/// than an approval its provider takes messages during) is refused with the reason, as is a follow-up with attachments
 /// ([`crate::attachments::steer_refusal`]). The request carries the follow-up row
 /// `follow_up_id` of the run's discussion, which delivery posts as version 1 of a message with the
 /// row's id. A row being sent is refused; admitting one advances its version, so the list shows it
-/// as sending.
+/// as sending. A run whose turn is still starting (preparing, or running before its live turn is
+/// registered) holds the request with an empty turn identity: registering the turn
+/// ([`register`]) gives it the turn's, a session that takes no messages returns it to the list,
+/// and a turn that ends first returns it there too ([`finish`]), so it is sent after the turn and
+/// never dropped.
 pub(super) fn admit(
     db: &Connection,
     prepared: &PreparedSteering,
@@ -259,11 +295,15 @@ pub(super) fn admit(
     if let Some(reason) = unavailable_reason(db, run_id)? {
         return Err(WorkbenchError::Conflict(reason));
     }
-    if !(run.status == AgentRunStatus::Running || awaits_approval_taking_messages(&run))
+    if !(matches!(
+        run.status,
+        AgentRunStatus::Preparing | AgentRunStatus::Running
+    ) || awaits_approval_taking_messages(&run))
         || persistence::cancellation_requested(db, run_id)?
     {
         return Err(not_accepting());
     }
+    // Empty while the turn is starting: the request is held until it registers.
     let (thread, turn): (String, String) = db
         .query_row(
             "SELECT thread_id,turn_id FROM agent_live_turns WHERE run_id=?1",
@@ -271,11 +311,7 @@ pub(super) fn admit(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?
-        .ok_or_else(|| {
-            WorkbenchError::Conflict(
-                "Wait for the agent to start its turn before sending a message into it.".into(),
-            )
-        })?;
+        .unwrap_or_default();
     let (body, sending): (String, bool) = db
         .query_row(
             &format!("SELECT f.body,{SENDING_FOLLOW_UP} FROM discussion_follow_ups f WHERE f.id=?1 AND f.conversation_id=?2"),
@@ -347,6 +383,8 @@ pub(super) fn admit(
     } else {
         super::prompts::render(&templates.steer, &body, "", "")?
     };
+    // A steered `/word` would otherwise reach the provider as one of its own commands.
+    let body = super::capture::provider_prompt(body);
     db.execute("INSERT INTO agent_steering(request_id,run_id,message_id,message_version,body,thread_id,turn_id,status) VALUES(?1,?2,?3,1,?4,?5,?6,'Queued')",params![request_id,run_id,follow_up_id,body,thread,turn])?;
     db.execute(
         "UPDATE discussion_follow_ups SET version=version+1 WHERE id=?1",
@@ -368,7 +406,7 @@ pub(super) fn sending_refusal() -> WorkbenchError {
 /// Whether `run_id` has steering waiting to be claimed. A read for the worker's fallback re-check.
 fn has_queued(db: &Connection, run_id: &str) -> Result<bool, WorkbenchError> {
     Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_steering WHERE run_id=?1 AND status='Queued')",
+        "SELECT EXISTS(SELECT 1 FROM agent_steering WHERE run_id=?1 AND status='Queued' AND thread_id!='')",
         [run_id],
         |row| row.get(0),
     )?)
@@ -377,7 +415,7 @@ fn has_queued(db: &Connection, run_id: &str) -> Result<bool, WorkbenchError> {
 /// A Sending marker commits before writing to the transport. Only the run's lease owner calls this.
 pub(super) fn claim(db: &Connection, run_id: &str) -> Result<Option<Delivery>, WorkbenchError> {
     let tx = db.unchecked_transaction()?;
-    let row: Option<(String,String,String,String)> = tx.query_row("SELECT request_id,body,thread_id,turn_id FROM agent_steering WHERE run_id=?1 AND status='Queued' ORDER BY ordinal LIMIT 1",[run_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
+    let row: Option<(String,String,String,String)> = tx.query_row("SELECT request_id,body,thread_id,turn_id FROM agent_steering WHERE run_id=?1 AND status='Queued' AND thread_id!='' ORDER BY ordinal LIMIT 1",[run_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
     let Some((id, body, thread_id, turn_id)) = row else {
         return Ok(None);
     };
@@ -838,6 +876,72 @@ mod tests {
         assert_eq!(claimed.source_body, body);
         assert!(claimed.body.contains("JSON Canvas 1.0"));
         assert!(claimed.body.contains(body));
+    }
+
+    /// A message steered while the turn is still starting is held, not refused: once the turn
+    /// registers it is claimed for that turn; when the session takes no messages, it returns to
+    /// the follow-up list (sent after the turn) instead of being dropped.
+    #[test]
+    fn a_message_steered_while_the_turn_starts_is_held_for_it() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        run.status = AgentRunStatus::Preparing;
+        persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+        let held = app
+            .steer_text(&run.run_id, &uuid::Uuid::new_v4().to_string(), "Also check the README")
+            .unwrap();
+        assert_eq!(held.status, AgentSteeringStatus::Queued);
+        assert!(
+            claim(&app.writer().unwrap().store.connection, &run.run_id)
+                .unwrap()
+                .is_none(),
+            "nothing is claimed before the turn registers"
+        );
+        run.status = AgentRunStatus::Running;
+        {
+            let state = app.writer().unwrap();
+            persistence::save(&state.store.connection, &run).unwrap();
+            register(&state.store.connection, &run, "thread", "turn").unwrap();
+        }
+        let claimed = claim(&app.writer().unwrap().store.connection, &run.run_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(claimed.receipt.request_id, held.request_id);
+        assert_eq!((claimed.thread_id.as_str(), claimed.turn_id.as_str()), ("thread", "turn"));
+
+        // A session that takes no messages returns a held message to the list.
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        run.status = AgentRunStatus::Preparing;
+        run.requested_model.provider = ProviderKind::Fake;
+        persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+        let held = app
+            .steer_text(&run.run_id, &uuid::Uuid::new_v4().to_string(), "Later")
+            .unwrap();
+        record_session(&app.writer().unwrap().store.connection, &run, &[], "t", "u").unwrap();
+        let returned = app.agent_steering(&held.request_id).unwrap().unwrap();
+        assert_eq!(returned.status, AgentSteeringStatus::Rejected);
+        assert_eq!(hold_reason(&app, &held.message_id), None, "waiting again");
+    }
+
+    /// A steered message that begins with `/` never reaches the provider as one of its own
+    /// commands: it gets a lead-in first and keeps the person's words.
+    #[test]
+    fn a_steered_slash_message_never_starts_the_provider_prompt() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = running(&app, &fixture.run_id);
+        let body = "/ask why is the retry missing?";
+        app.steer_text(&run.run_id, &uuid::Uuid::new_v4().to_string(), body)
+            .unwrap();
+        let claimed = claim(&app.writer().unwrap().store.connection, &run.run_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(claimed.source_body, body);
+        assert!(!claimed.body.trim_start().starts_with('/'), "{}", claimed.body);
+        assert!(claimed.body.ends_with(body), "{}", claimed.body);
     }
 
     #[test]

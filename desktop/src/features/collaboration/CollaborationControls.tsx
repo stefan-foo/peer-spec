@@ -336,7 +336,7 @@ function SharingMenu({
   return (
     <MenuButton
       label="More sharing options"
-      icon={<Icon name="menu" size={9} />}
+      icon={<Icon name="menu" size={12} />}
       actions={actions}
       open={open}
       onOpenChange={onOpenChange}

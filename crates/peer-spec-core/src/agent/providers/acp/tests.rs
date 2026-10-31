@@ -1213,7 +1213,7 @@ fn params_of(provider: &FakeAgent, method: &str) -> Vec<Value> {
 }
 
 /// The `session/new` params of the context's turns (in its workspace), after checking that every
-/// other one (model discovery, in a scratch folder) carries no MCP server.
+/// other one (a model discovery, in a scratch folder) carries no MCP server.
 fn turn_sessions(provider: &FakeAgent) -> Vec<Value> {
     let (turns, discovery): (Vec<Value>, Vec<Value>) = params_of(provider, "session/new")
         .into_iter()
@@ -1222,7 +1222,6 @@ fn turn_sessions(provider: &FakeAgent) -> Vec<Value> {
                 .as_str()
                 .is_some_and(|cwd| cwd.contains("agent-workspaces"))
         });
-    assert!(!discovery.is_empty());
     for params in discovery {
         assert_eq!(params["mcpServers"], json!([]), "{params}");
     }
@@ -1365,4 +1364,89 @@ fn an_extension_command_restarts_the_acp_session_with_the_transcript() {
     follow_up(&provider, "Continue with the model.");
     assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
     assert_eq!(params_of(&provider, "session/load").len(), 1);
+}
+
+/// A message that begins with Peer Spec's `/design` or `/ask` reaches the agent with a lead-in
+/// first, so OpenCode never reads it as one of its own commands, and with the person's words. A
+/// turn starts the agent program once: readiness and models come from the program's identity and
+/// the turn's own session, not from a second discovery session per turn.
+#[test]
+fn a_slash_message_reaches_the_model_and_a_turn_starts_one_agent_process() {
+    let provider = FakeAgent::new(script(completed("Designed.")));
+    for body in ["/design propose the look of the app", "/ask why is it slow?"] {
+        follow_up(&provider, body);
+        let before = params_of(&provider, "initialize").len();
+        let run = answered(&provider);
+        assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+        assert_eq!(params_of(&provider, "initialize").len(), before + 1, "{body}");
+        let text = prompt_texts(&provider).pop().unwrap();
+        assert!(!text.trim_start().starts_with('/'), "{text}");
+        assert!(text.contains(body), "{text}");
+    }
+}
+
+/// A prompt the agent answers `end_turn` without any text, work or usage (OpenCode ending a
+/// prompt it read as one of its commands) fails the turn as no answer and is not counted as
+/// received; the one automatic retry then sends the person's words again.
+#[test]
+fn a_turn_that_ends_without_output_is_not_acknowledged_and_is_retried_once() {
+    // The retry opens a new context, so a real agent's second session has a new identity.
+    let opened = std::env::temp_dir().join(format!("peer-acp-no-output-{}", uuid::Uuid::new_v4()));
+    let mut agent = script(json!([{"respond":{"stopReason":"end_turn"}}]));
+    let rules = agent["rules"].as_array_mut().unwrap();
+    for rule in rules.iter_mut() {
+        if rule["method"] == "session/new" {
+            rule["steps"] = json!([{"touch":opened}, {"respond":catalog()}]);
+        }
+    }
+    let mut second = catalog();
+    second["sessionId"] = json!("oc-session-2");
+    rules.insert(
+        0,
+        json!({"method":"session/new","when":[{"exists":opened}],"steps":[{"respond":second}]}),
+    );
+    let provider = FakeAgent::new(agent);
+    follow_up(&provider, "Propose the look of the app");
+    let first = answered(&provider);
+    assert_eq!(first.status, AgentRunStatus::Failed);
+    assert_eq!(
+        first.failure_kind,
+        Some(crate::agent::RunFailureKind::NoOutput)
+    );
+    assert!(
+        first.error.as_deref().unwrap().contains("without answering"),
+        "{:?}",
+        first.error
+    );
+    let fenced: Option<String> = provider
+        .fixture
+        .database()
+        .query_row(
+            "SELECT pending_run_id FROM agent_continuity WHERE context_id=?1",
+            [&first.context_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(fenced.as_deref(), Some(first.run_id.as_str()), "not acknowledged");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let retry = loop {
+        let runs = provider
+            .app
+            .list_agent_runs(&provider.fixture.conversation_id)
+            .unwrap();
+        if let Some(retry) = runs
+            .into_iter()
+            .find(|run| run.run_id != first.run_id && run.run_id != provider.fixture.run_id)
+            && !retry.status.is_active()
+        {
+            break retry;
+        }
+        assert!(Instant::now() < deadline, "no automatic retry ended");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(retry.status, AgentRunStatus::Failed);
+    let prompts = prompt_texts(&provider);
+    assert_eq!(prompts.len(), 2, "one automatic retry: {:?}", retry.error);
+    assert!(prompts[1].starts_with("Propose the look of the app"), "{}", prompts[1]);
+    let _ = std::fs::remove_file(opened);
 }

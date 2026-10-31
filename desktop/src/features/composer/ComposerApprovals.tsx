@@ -1,21 +1,14 @@
 import { type ReactElement, useCallback, useRef, useState } from "react";
 
-import { Icon, type IconName, InlineNotice, type MenuAction, MenuPopup } from "../../components";
-import type { ApprovalMode, ProviderKind } from "../../generated/bindings";
+import { InlineNotice, type MenuAction, MenuPopup } from "../../components";
+import type { ProviderKind } from "../../generated/bindings";
+import { ApprovalModeIcon } from "../settings/ApprovalModeIcon";
 import { providerNames } from "../settings/providerState";
 import {
+  approvalModeActions,
   approvalModeLabels,
-  approvalModes,
-  approvalModeUnavailable,
   useProviderApprovals,
 } from "../settings/useProviderApprovals";
-
-/** The icon that stands for each approval mode on the chip. */
-const approvalIcons = {
-  ask: "approvalAsk",
-  auto_review: "approvalAutoReview",
-  full_access: "approvalFullAccess",
-} as const satisfies Record<ApprovalMode, IconName>;
 
 /**
  * The approval mode of the chosen model's provider as an icon chip next to Attach in the composer
@@ -39,25 +32,12 @@ export function ComposerApprovals({ provider }: { provider: ProviderKind | null 
   if (mode === null && status.kind !== "failed") {
     return (
       <span className="composer-chip composer-approvals-chip composer-approvals-pending" aria-hidden="true">
-        <Icon name={approvalIcons.ask} size={14} />
+        <ApprovalModeIcon mode="ask" />
       </span>
     );
   }
 
-  const actions: MenuAction[] = approvalModes.map((choice) => {
-    const unavailable = !approvals.offered.includes(choice);
-    return {
-      id: `approvals:${choice}`,
-      label: approvalModeLabels[choice],
-      icon: approvalIcons[choice],
-      checked: mode === choice,
-      disabled: approvals.busy || unavailable,
-      title: unavailable && mode !== null ? approvalModeUnavailable(provider, choice) : undefined,
-      onSelect: () => {
-        approvals.choose(choice);
-      },
-    };
-  });
+  const actions: MenuAction[] = approvalModeActions(provider, approvals);
   if (status.kind === "failed") {
     actions.push({
       id: "approvals-failure",
@@ -89,7 +69,7 @@ export function ComposerApprovals({ provider }: { provider: ProviderKind | null 
           }
         }}
       >
-        <Icon name={mode === null ? "warning" : approvalIcons[mode]} size={14} />
+        <ApprovalModeIcon mode={mode ?? "failed"} />
       </button>
       {open && (
         <MenuPopup

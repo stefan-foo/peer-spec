@@ -209,13 +209,13 @@ export function answersOnly(snapshot: Pick<ComposerSnapshot, "answerOnly" | "sta
  * answer for the choices shown says a send is possible. A posted discussion waits for that answer.
  */
 export function canResumeConversation(snapshot: ComposerSnapshot): boolean {
-  const { loaded, posting, submissionPending, pendingAction, state, messageVersion, activeRunId } = snapshot;
+  const { loaded, posting, submissionPending, continuing, state, messageVersion, activeRunId } = snapshot;
   return (
     loaded &&
     !posting &&
     !submissionPending &&
     showsResumeAction(snapshot) &&
-    pendingAction === null &&
+    !continuing &&
     messageVersion !== null &&
     state !== null &&
     blockingReason(snapshot, state) === null &&
@@ -336,7 +336,7 @@ const resumeHelp = "Continue conversation: your agent responds to what was writt
 
 /** The advice for the composer as it is shown now. */
 export function sendAdvice({ snapshot, discoveringModels, modelName }: AdviceContext): SendAdvice {
-  const { to, state, stateFailure, activeRunId, posting, submissionPending, loaded, draft, pendingAction } =
+  const { to, state, stateFailure, activeRunId, posting, submissionPending, loaded, draft, continuing } =
     snapshot;
   // A design's selection may send an empty field (Polish, D32): the core says so.
   const hasText = hasContent(snapshot) || state?.send_without_text === true;
@@ -351,7 +351,7 @@ export function sendAdvice({ snapshot, discoveringModels, modelName }: AdviceCon
     if (!showsResumeAction(snapshot)) return none(helpFor(snapshot, null));
     // An empty composer to your agent offers Play; the required decisions stay visible beside it,
     // as they do beside a draft.
-    if (pendingAction !== null || submissionPending) return { ...none(resumeHelp), resume: true };
+    if (continuing || submissionPending) return { ...none(resumeHelp), resume: true };
     const reason = state === null ? null : blockingReason(snapshot, state);
     const notice = reason === null ? null : sendUnavailableMessage(reason);
     return {
@@ -370,8 +370,8 @@ export function sendAdvice({ snapshot, discoveringModels, modelName }: AdviceCon
   }
   if (to.kind !== "own_agent")
     return { canSend: true, notice: null, help: helpFor(snapshot, null), resume: false };
-  // A held action is settled before another message.
-  if (pendingAction !== null) return none(helpFor(snapshot, null));
+  // Continue conversation is admitted before another message.
+  if (continuing) return none(helpFor(snapshot, null));
   // The core refuses such a turn as well; here Send says why instead.
   const imagesBlocked = imagesBlockedReason(snapshot, modelName);
   if (imagesBlocked !== null) {

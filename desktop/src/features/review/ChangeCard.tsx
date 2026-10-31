@@ -66,7 +66,9 @@ export function ChangeCard({
   );
   const [only] = model.files;
   const single = model.files.length === 1 ? (only ?? null) : null;
-  const heading = <ChangeCardHeading model={model} kind={single?.label ?? null} />;
+  // A held deletion already says "deletes a file"; the kind label would repeat it.
+  const kind = model.heldReason === "DeletesFile" ? null : (single?.label ?? null);
+  const heading = <ChangeCardHeading model={model} kind={kind} />;
   const modelChanges = useMemo(
     () => modelChangesView(presentation.detail.model_changes),
     [presentation.detail.model_changes],

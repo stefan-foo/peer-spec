@@ -11,7 +11,7 @@ import {
 import { runAppCommand, useAppCommand } from "../../app/appCommands";
 import { switcherPaths } from "../../app/fileStripModel";
 import { useSpecificationDocuments } from "../../app/useSpecificationDocuments";
-import { Icon, IconButton, type MenuAction, MenuButton } from "../../components";
+import { Icon, type MenuAction, MenuButton } from "../../components";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { tokenMilliseconds } from "../../app/panelMotion";
 import { agentModeActions, autoAcceptActions } from "./agentModeMenu";
@@ -105,7 +105,7 @@ export function DiscussionsPanel({
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
   const discussions = useDiscussionActions();
-  const { specificationId, canComment } = useDiscussionScope();
+  const { specificationId } = useDiscussionScope();
   const { selectedId, selectedDraftId, threadOpen } = useDiscussionSelection();
   const anchors = useDiscussionAnchors();
   const unpostedDrafts = useUnpostedDrafts();
@@ -256,14 +256,6 @@ export function DiscussionsPanel({
         <h2 className="discussions-panel-title">
           Discussions {count !== null && <span className="discussions-panel-count">{count}</span>}
         </h2>
-        <IconButton
-          variant="borderless"
-          size="small"
-          label="New discussion"
-          disabled={specificationId === null || !canComment}
-          icon={<Icon name="add" />}
-          onClick={discussions.newDiscussion}
-        />
         <MenuButton
           label="This specification"
           icon={<Icon name="more" />}

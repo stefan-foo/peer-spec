@@ -367,7 +367,16 @@ export type AgentRun = {
 	 */
 	provisional_html?: string | null,
 	error: string | null,
-	/**  A confirmed Codex capacity refusal waiting for its one automatic retry. */
+	/**
+	 *  Why the run failed, set with `error` when a failure is recorded; `None` for every other
+	 *  outcome and in snapshots written before failure kinds.
+	 */
+	failure_kind?: RunFailureKind | null,
+	/**
+	 *  The one automatic retry of the run's action, counting down: a confirmed Codex capacity
+	 *  refusal, or a turn that failed for a passing reason before any output
+	 *  ([`RunFailureKind::retries_automatically`]).
+	 */
 	capacity_retry?: CapacityRetry | null,
 	question_request: AgentQuestionRequest | null,
 	capture: AgentCaptureState,
@@ -897,7 +906,10 @@ export type Capability =
 
 /**  The owned run worker's visible countdown; navigation never starts or resets it. */
 export type CapacityRetry = {
-	/**  Exact, bounded capacity message from Codex, presented as plain text. */
+	/**
+	 *  Why the turn is retried: Codex's exact, bounded capacity message, or the failure of the
+	 *  attempt before it, presented as plain text.
+	 */
 	message: string,
 	remaining_seconds: number,
 };
@@ -2660,6 +2672,16 @@ export type DiscussionInboxRow = {
 };
 
 /**
+ *  The width of the discussion conversation column: fluid, which is the centred fluid column the
+ *  project pages use (75% of the thread area, at least 640 px and at most 1040 px, never wider
+ *  than the area), or a fixed share of the thread area like [`ReaderMeasure`]: narrow 60, medium
+ *  70 or wide 100 characters, or full, which sets no maximum. Documents keep their own
+ *  [`ReaderMeasure`]. A build older than this value cannot read preferences saved with a variant
+ *  it does not know (the file's unknown-variant refusal).
+ */
+export type DiscussionMeasure = "fluid" | "narrow" | "medium" | "wide" | "full";
+
+/**
  *  Who a discussion and its drafts belong to: exactly one specification or one project
  *  (SPEC-014 DD-01). A project discussion has scope [`DiscussionScope::Global`] and no anchor.
  *  DTOs mirror the store's two owner columns; [`Conversation::owner`] and [`Draft::owner`] give
@@ -3142,7 +3164,10 @@ export type FollowUpDelivery = {
 export type FollowUpHoldReason = 
 /**  The turn it waited for was stopped (also by closing the app). */
 "TurnStopped" | 
-/**  The turn it waited for failed, or could not record its outcome. */
+/**
+ *  The turn it waited for failed in a way the next turn would repeat (its provider is not set
+ *  up, or its context cannot continue), or could not record its outcome.
+ */
 "TurnFailed" | 
 /**  The turn completed but left an agent question unanswered. */
 "QuestionPending" | 
@@ -4386,6 +4411,13 @@ export type PresentationPreferences = {
 	 *  Absent keeps the selected preset; an invalid stored percentage is refused.
 	 */
 	reader_width_percent?: number | null,
+	/**  The width of the discussion conversation column; documents use `reader_measure`. */
+	discussion_measure?: DiscussionMeasure,
+	/**
+	 *  An optional custom discussion column width, 30 to 100 percent of the thread area. Absent
+	 *  keeps the selected preset; an invalid stored percentage is refused.
+	 */
+	discussion_width_percent?: number | null,
 	reader_line_spacing?: ReaderLineSpacing,
 	/**
 	 *  Whether a ribbon connects the open block discussion's pin in the document to its quoted
@@ -5393,6 +5425,25 @@ export type RunCorrection = {
 	/**  The most automatic fixes one message of the person gets. */
 	limit: number,
 };
+
+/**  Why a run failed, as the interface and the core's follow-up decisions read it. */
+export type RunFailureKind = 
+/**
+ *  The provider was not ready (turned off, not installed, too old, not signed in, its
+ *  sandbox not set up); its settings are the way on.
+ */
+"ProviderSetup" | 
+/**
+ *  The discussion's agent context cannot continue ([`AgentRun::context_refused`]); a new
+ *  agent context is the way on.
+ */
+"ContextRefused" | 
+/**  The provider or its connection failed for a reason that may pass. */
+"Transient" | 
+/**  The agent ended the turn without answering. */
+"NoOutput" | 
+/**  Any other failure. */
+"Other";
 
 /**  Provider-reported work metadata: reasoning summaries and streamed thinking, but no raw reasoning, tool output or file contents. */
 export type RunWorkStep = {
