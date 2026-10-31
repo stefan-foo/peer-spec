@@ -25,11 +25,11 @@ const PROVIDERS = {
   opencode: {
     executable: process.env.PEER_SPEC_REAL_OPENCODE
       ?? join(process.env.APPDATA ?? "", "npm", "node_modules", "opencode-ai", "bin", "opencode.exe"),
-    choice: { model: { provider: "opencode", model_id: "anthropic/claude-haiku-5-5" }, reasoning_effort: "default", integrations: null },
+    choice: { model: { provider: "opencode", model_id: "anthropic/claude-haiku-5-5" }, reasoning_effort: null, integrations: null },
   },
   claude: {
     executable: process.env.PEER_SPEC_REAL_CLAUDE ?? join(homedir(), ".local", "bin", "claude.exe"),
-    choice: { model: { provider: "claude", model_id: "claude-haiku-5-5" }, reasoning_effort: "high", integrations: null },
+    choice: { model: { provider: "claude", model_id: "haiku" }, reasoning_effort: null, integrations: null },
   },
 };
 
@@ -82,8 +82,15 @@ export async function run(app) {
   })).projects[0];
 
   for (const provider of providers) {
-    const { choice } = PROVIDERS[provider];
     const tag = provider.toUpperCase().slice(0, 3);
+    // Use the model's own default reasoning effort, as the providers advertise them. Real discovery
+    // takes longer than one evaluation may, so start it without awaiting it and wait for its result.
+    await window.evaluate(`void window.__TAURI_INTERNALS__.invoke("discover_agent", ${JSON.stringify({ operation_id: randomUUID() })}).catch(() => {}); true`);
+    const wanted = PROVIDERS[provider].choice;
+    const listed = (setup) => setup?.models.find((candidate) => candidate.provider === wanted.model.provider && candidate.id === wanted.model.model_id);
+    const model = await window.waitUntil(`${provider} to list ${wanted.model.model_id}`,
+      async () => listed(await invoke(window, "latest_agent_setup")), { timeout: 180_000 });
+    const choice = { ...wanted, reasoning_effort: model.default_reasoning_effort };
     // A turn needs a Settings default; make this provider's model the default for its part.
     await invoke(window, "configure_agent", { defaults: { model: choice.model, reasoning_effort: choice.reasoning_effort } });
 
