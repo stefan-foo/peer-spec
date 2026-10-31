@@ -11,8 +11,9 @@
 //! a validation of a proposed file (`validation`) or an agent run, never to render a view.
 //!
 //! Submodules: `manifest` (the `plugin.toml` rules), `package` (zip checks, limits and
-//! extraction), `registry` (`plugins.json` and installed folders), `program` (one-shot program
-//! requests) and `validation` (the review gate and its cache). Depends on `files` for
+//! extraction), `registry` (`plugins.json` and installed folders), `preferences` (the preferences
+//! viewers save, `plugin-preferences.json`), `program` (one-shot program requests) and
+//! `validation` (the review gate and its cache). Depends on `files` for
 //! handle-relative reads, on `bounded_process` for programs and on the writer section for
 //! registry writes and their change notices.
 use crate::spec_path::SpecPath;
@@ -29,6 +30,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 pub(crate) mod manifest;
 mod package;
+mod preferences;
 mod program;
 mod registry;
 #[cfg(test)]
@@ -508,6 +510,18 @@ fn save_registry(
     state.publish_settings_changed(SettingsArea::Plugins)
 }
 
+/// Saves `saved` as `plugin-preferences.json` and announces `SettingsChanged { area: Plugins }`.
+fn save_preferences(
+    state: &WriterSection<'_>,
+    saved: &preferences::PluginPreferences,
+) -> Result<(), WorkbenchError> {
+    state.save_personal_settings(
+        preferences::PREFERENCES_NAME,
+        &saved.to_bytes()?,
+        SettingsArea::Plugins,
+    )
+}
+
 impl Workbench {
     /// Reads and checks the package at `path` without installing anything (REQ-144.1).
     ///
@@ -716,7 +730,47 @@ impl Workbench {
             });
         }
         // `removed` drops here and deletes the files.
+        drop(removed);
+        // After the registry write, so a refused removal keeps the preferences too. Should this
+        // write fail, the extension is uninstalled and the error says its preferences remain.
+        let mut preferences = preferences::load(directory)?;
+        if preferences.preferences.remove(plugin_id).is_some() {
+            save_preferences(&state, &preferences)?;
+        }
         Ok(())
+    }
+
+    /// The preferences the viewer of extension `plugin_id` saved: the text of a JSON object, or
+    /// `None` when it saved none. An extension that is not installed is
+    /// [`WorkbenchError::NotFound`]; a malformed preferences file is
+    /// [`WorkbenchError::InvalidInput`].
+    pub fn plugin_preferences(&self, plugin_id: &str) -> Result<Option<String>, WorkbenchError> {
+        let directory = self.core.directory();
+        if registry::load(directory)?.entry(plugin_id).is_none() {
+            return Err(not_installed(plugin_id));
+        }
+        Ok(preferences::load(directory)?.preferences.remove(plugin_id))
+    }
+
+    /// Replaces the preferences of extension `plugin_id` with `preferences`, the text of a JSON
+    /// object of at most 16 KiB, kept across restarts until the extension is uninstalled.
+    /// Refuses with [`WorkbenchError::InvalidInput`] or [`WorkbenchError::Limit`] when the text
+    /// breaks those rules or the file would exceed 1 MiB, and with [`WorkbenchError::NotFound`]
+    /// when the extension is not installed. Publishes `SettingsChanged { area: Plugins }`.
+    pub fn save_plugin_preferences(
+        &self,
+        plugin_id: &str,
+        preferences: String,
+    ) -> Result<(), WorkbenchError> {
+        preferences::require_preferences(&preferences)?;
+        let state = self.writer()?;
+        let directory = self.core.directory();
+        if registry::load(directory)?.entry(plugin_id).is_none() {
+            return Err(not_installed(plugin_id));
+        }
+        let mut saved = preferences::load(directory)?;
+        saved.preferences.insert(plugin_id.to_owned(), preferences);
+        save_preferences(&state, &saved)
     }
 
     /// The file `path` (relative, `/`-separated) of extension `plugin_id`, for its viewer frame.
