@@ -1808,9 +1808,7 @@ const MESSAGE_LEAD_IN: &str = "The person's message:";
 /// refer to them. Used for every turn's capture and for steered messages (`steering`).
 pub(super) fn provider_prompt(prompt: String) -> String {
     if prompt.trim_start().starts_with('/') {
-        format!("{MESSAGE_LEAD_IN}
-
-{prompt}")
+        format!("{MESSAGE_LEAD_IN}\n\n{prompt}")
     } else {
         prompt
     }
