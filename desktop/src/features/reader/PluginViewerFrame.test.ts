@@ -6,7 +6,19 @@ import { mount, query } from "../../components/mountForTest";
 import { PluginViewerFrame } from "./PluginViewerFrame";
 
 vi.mock("../../theme/useResolvedTheme", () => ({ useResolvedTheme: () => "light" }));
-vi.mock("../../ipc/plugins", () => ({ pluginViewerUrl: () => "about:blank", pluginRequest: vi.fn() }));
+const ipc = vi.hoisted(() => ({
+  pluginPreferences: vi.fn<(pluginId: string) => Promise<string | null>>(() => Promise.resolve(null)),
+  savePluginPreferences: vi.fn<(pluginId: string, preferences: string) => Promise<null>>(() =>
+    Promise.resolve(null),
+  ),
+}));
+vi.mock("../../ipc/plugins", () => ({
+  pluginViewerUrl: () => "about:blank",
+  pluginRequest: vi.fn(),
+  pluginPreferences: ipc.pluginPreferences,
+  savePluginPreferences: ipc.savePluginPreferences,
+}));
+vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
 
 const document = { path: "order.demo.yaml", source: "order: value\n", revision: "r1" };
 const viewer = { plugin_id: "event-demo", plugin_name: "Event demo", entry: "viewer.html", requests: true };
@@ -184,5 +196,60 @@ it("routes current-frame pointer shortcuts to the reader and refuses entering wh
     window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data }));
   });
   expect(changeMode.mock.calls).toEqual([[null]]);
+  view.unmount();
+});
+
+it("keeps view states per document for the session and saves preferences for the extension", async () => {
+  let readPreferences: ((text: string | null) => void) | undefined;
+  ipc.pluginPreferences.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        readPreferences = resolve;
+      }),
+  );
+  const props = { specificationId: "spec-view-state", viewer, title: "Order", document };
+  const view = mount(h(PluginViewerFrame, props));
+  const frame = query(view.container, "iframe") as HTMLIFrameElement;
+  const target = frame.contentWindow;
+  if (target === null) throw new Error("The viewer has no window.");
+  const reply = vi.spyOn(target, "postMessage");
+  const post = (data: unknown, source: Window = target): void => {
+    window.dispatchEvent(new MessageEvent("message", { source, data }));
+  };
+  act(() => {
+    post({ type: "peer-spec/ready" });
+  });
+  expect(reply).toHaveBeenLastCalledWith(
+    expect.objectContaining({ viewState: null, preferences: null }),
+    "*",
+  );
+  expect(ipc.pluginPreferences).toHaveBeenCalledWith("event-demo");
+
+  // The read arrives after the first load: a new load carries it.
+  await act(async () => {
+    readPreferences?.('{"grid":true}');
+    await Promise.resolve();
+  });
+  expect(reply).toHaveBeenCalledTimes(2);
+  expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ preferences: { grid: true } }), "*");
+
+  // Saving sends no load; the next load carries what was saved, for the path the viewer named.
+  act(() => {
+    post({ type: "peer-spec/view-state", path: document.path, state: { zoom: 2 } }, window);
+    post({ type: "peer-spec/view-state", path: document.path, state: { zoom: 3 } });
+    post({ type: "peer-spec/view-state", path: "other.demo.yaml", state: { zoom: 4 } });
+    post({ type: "peer-spec/preferences", preferences: { grid: false } });
+    post({ type: "peer-spec/preferences", preferences: [1] });
+  });
+  expect(reply).toHaveBeenCalledTimes(2);
+  expect(ipc.savePluginPreferences.mock.calls).toEqual([["event-demo", '{"grid":false}']]);
+  const other = { path: "other.demo.yaml", source: "other: value\n", revision: "r2" };
+  view.rerender(h(PluginViewerFrame, { ...props, document: other }));
+  expect(reply).toHaveBeenLastCalledWith(
+    expect.objectContaining({ document: other, viewState: { zoom: 4 }, preferences: { grid: false } }),
+    "*",
+  );
+  view.rerender(h(PluginViewerFrame, props));
+  expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ document, viewState: { zoom: 3 } }), "*");
   view.unmount();
 });

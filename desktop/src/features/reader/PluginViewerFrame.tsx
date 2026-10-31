@@ -1,22 +1,27 @@
 import { type ReactElement, useEffect, useRef, useState } from "react";
 
+import { useSettingsRevision } from "../../app/useSettingsChanged";
 import type { DocumentSelection, PluginViewer } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
-import { pluginRequest, pluginViewerUrl } from "../../ipc/plugins";
+import { pluginPreferences, pluginRequest, pluginViewerUrl, savePluginPreferences } from "../../ipc/plugins";
 import { useResolvedTheme } from "../../theme/useResolvedTheme";
 import {
   isViewerReady,
   isViewerRequest,
   maxRequestsInFlight,
+  readViewerPreferences,
   readViewerRequest,
   readViewerPointerMode,
   readViewerSelection,
+  readViewerViewState,
   type ViewerDocument,
+  type ViewerPreferences,
   type ViewerResponseMessage,
   viewerErrorResponse,
   viewerLoadMessage,
   viewerResultResponse,
 } from "./pluginViewerMessages";
+import { savedViewState, saveViewState } from "./viewerViewStates";
 
 /** Props of {@link PluginViewerFrame}. */
 export interface PluginViewerFrameProps {
@@ -42,6 +47,15 @@ export interface PluginViewerFrameProps {
  * appearance, and again for every new revision or appearance. A viewer whose extension allows it
  * may also post `peer-spec/request`; the interface forwards it to the core for the revision shown
  * (at most {@link maxRequestsInFlight} at once) and answers `peer-spec/response` (SPEC-031 §3).
+ *
+ * The frame has no storage of its own, so the interface keeps two kinds of state for it. A
+ * `peer-spec/view-state` message keeps a JSON value for the document at its `path` in memory for
+ * this app session ({@link saveViewState}); every load carries what is kept for the shown document
+ * as `viewState`, read when the load is sent, so saving never sends a load. A
+ * `peer-spec/preferences` message saves a JSON object for the whole extension through the core,
+ * kept across restarts; every load carries the latest copy as `preferences`. The frame reads them
+ * when it mounts and whenever the extension settings change; a load sent before the read arrives
+ * carries `null`, and a read that brings other preferences than the frame's copy sends a new load.
  * Only the frame's own window is heard. The frame stays mounted while the document changes, so the
  * viewer keeps its state; the caller keys it by extension and entry.
  */
@@ -59,6 +73,17 @@ export function PluginViewerFrame({
   const appearance = useResolvedTheme();
   // Counts the ready signals, so a frame that reloads is answered again.
   const [readySignals, setReadySignals] = useState(0);
+  // The extension's saved preferences as far as this frame knows: the core's text and its value.
+  const preferences = useRef<{ text: string | null; value: ViewerPreferences | null }>({
+    text: null,
+    value: null,
+  });
+  // Grows when a read brings preferences other than the frame's copy, so a new load goes out.
+  const [preferencesReads, setPreferencesReads] = useState(0);
+  // Grows when a save fails, so the saved preferences are read again and replace the copy.
+  const [failedSaves, setFailedSaves] = useState(0);
+  const settingsRevision = useSettingsRevision("Plugins");
+  const pluginId = viewer.plugin_id;
   // What a request is about: the document shown when it arrives.
   const requestTarget = useRef({
     specificationId,
@@ -80,6 +105,24 @@ export function PluginViewerFrame({
   }, [specificationId, viewer, document, onReference, onRefine, onPointerModeRequest]);
 
   useEffect(() => {
+    let active = true;
+    pluginPreferences(pluginId).then(
+      (text) => {
+        if (!active || text === preferences.current.text) return;
+        // The core accepts only JSON object text.
+        preferences.current = { text, value: text === null ? null : (JSON.parse(text) as ViewerPreferences) };
+        setPreferencesReads((count) => count + 1);
+      },
+      () => {
+        // The viewer keeps the copy it has; the next settings change reads again.
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [pluginId, settingsRevision, failedSaves]);
+
+  useEffect(() => {
     let inFlight = 0;
     let mounted = true;
     const answer = (message: ViewerResponseMessage): void => {
@@ -94,6 +137,22 @@ export function PluginViewerFrame({
         return;
       }
       const target = requestTarget.current;
+      const viewState = readViewerViewState(event.data);
+      if (viewState !== null) {
+        // Under the message's path: a viewer may save for the previous document after a switch.
+        saveViewState(target.viewer.plugin_id, target.specificationId, viewState.path, viewState.state);
+        return;
+      }
+      const saved = readViewerPreferences(event.data);
+      if (saved !== null) {
+        const text = JSON.stringify(saved);
+        if (text === preferences.current.text) return;
+        preferences.current = { text, value: saved };
+        savePluginPreferences(target.viewer.plugin_id, text).catch(() => {
+          if (mounted) setFailedSaves((count) => count + 1);
+        });
+        return;
+      }
       const pointing = readViewerPointerMode(event.data, target.document);
       if (pointing !== null) {
         if (pointing.mode === null || target.onRefine !== undefined) {
@@ -189,6 +248,7 @@ export function PluginViewerFrame({
   const canRefine = onRefine !== undefined;
   useEffect(() => {
     if (readySignals === 0) return;
+    const target = requestTarget.current;
     // The frame has an opaque origin, so "*" is the only target origin that reaches it.
     frameRef.current?.contentWindow?.postMessage(
       viewerLoadMessage(
@@ -196,10 +256,23 @@ export function PluginViewerFrame({
         appearance,
         { reference: canReference, refine: canRefine },
         canRefine ? pointerMode : null,
+        // Read at send time, not a dependency: saving a view state must not send a load.
+        savedViewState(target.viewer.plugin_id, target.specificationId, path),
+        preferences.current.value,
       ),
       "*",
     );
-  }, [readySignals, path, source, revision, appearance, canReference, canRefine, pointerMode]);
+  }, [
+    readySignals,
+    preferencesReads,
+    path,
+    source,
+    revision,
+    appearance,
+    canReference,
+    canRefine,
+    pointerMode,
+  ]);
 
   return (
     <iframe
