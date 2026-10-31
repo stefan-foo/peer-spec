@@ -1,0 +1,153 @@
+//! Retries of a failed run: the person's Retry resends their words even when the context received
+//! them, a newer run supersedes it, and the automatic retry runs once per action. The configured
+//! executable is missing, so every admitted turn fails after capture; no provider runs.
+use super::*;
+use crate::agent::output::action_tests::{await_terminal, configure};
+use crate::agent::{AgentActionIntent, RunFailureKind};
+use crate::review::test_support::ProposalFixture;
+use std::time::Duration;
+
+/// A failed run of the fixture discussion's comment, admitted and ended as a real turn is.
+fn failed_turn(app: &Workbench, fixture: &ProposalFixture) -> (AgentRun, String) {
+    let trigger = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    let version = app
+        .read_conversation(&fixture.conversation_id)
+        .unwrap()
+        .message_version;
+    let run = app
+        .begin_agent_action(
+            &fixture.conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+            version,
+            &trigger.id,
+            AgentActionIntent::Answer,
+            None,
+        )
+        .unwrap();
+    let ended = await_terminal(app, &run.run_id);
+    assert_eq!(ended.status, AgentRunStatus::Failed, "{:?}", ended.error);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+    (ended, trigger.body)
+}
+
+/// The request and the repeat flag a run's admission froze.
+fn frozen_request(app: &Workbench, run_id: &str) -> (String, bool) {
+    let frozen = serde_json::to_value(
+        persistence::admission(&app.writer().unwrap().store.connection, run_id).unwrap(),
+    )
+    .unwrap();
+    (
+        frozen["manifest"]["prompt_input"]["request"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+        frozen["manifest"]["repeats_request"] == true,
+    )
+}
+
+/// Retry after a turn whose context already received the message (the provider acknowledged it,
+/// then failed) sends the person's words again, not "Continue", and keeps the message among the
+/// turn's messages; once the discussion went on, the failed run is not retried.
+#[test]
+fn retry_resends_the_persons_words_and_a_newer_run_supersedes_it() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    let (failed, body) = failed_turn(&app, &fixture);
+    let trigger = app
+        .agent_action(&failed.run_id)
+        .unwrap()
+        .trigger_message_id;
+    let version = app
+        .list_messages(&fixture.conversation_id, 0)
+        .unwrap()
+        .into_iter()
+        .find(|message| message.id == trigger)
+        .unwrap()
+        .version;
+    {
+        let state = app.writer().unwrap();
+        state
+            .store
+            .connection
+            .execute(
+                "INSERT INTO agent_continuity(context_id,sent_messages) VALUES(?1,?2)
+                 ON CONFLICT(context_id) DO UPDATE SET sent_messages=excluded.sent_messages,pending_run_id=NULL",
+                params![
+                    failed.context_id,
+                    serde_json::to_string(&vec![(&trigger, version)]).unwrap()
+                ],
+            )
+            .unwrap();
+    }
+    let retry_id = uuid::Uuid::new_v4().to_string();
+    let retried = app.retry_failed_run(&failed.run_id, &retry_id).unwrap();
+    assert_eq!(retried.run_id, retry_id);
+    assert_eq!(
+        app.retry_failed_run(&failed.run_id, &retry_id)
+            .unwrap()
+            .run_id,
+        retry_id,
+        "an identical retry returns the admitted run"
+    );
+    assert_eq!(frozen_request(&app, &retry_id), (body, true));
+    assert_eq!(
+        app.agent_action(&retry_id).unwrap().trigger_message_id,
+        trigger
+    );
+    await_terminal(&app, &retry_id);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+    let refused = app
+        .retry_failed_run(&failed.run_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap_err();
+    assert!(matches!(refused, WorkbenchError::Conflict(_)), "{refused}");
+}
+
+/// A turn that ended without output is retried once on its own, repeating the request and
+/// recording which run it retries; the retry's own failure is not retried again, and a failure
+/// that would repeat (a provider that is not set up) is not retried at all.
+#[test]
+fn a_failure_before_any_output_is_retried_automatically_once() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    let (mut failed, body) = failed_turn(&app, &fixture);
+    failed.failure_kind = Some(RunFailureKind::ProviderSetup);
+    persistence::save(&app.writer().unwrap().store.connection, &failed).unwrap();
+    assert!(!app.start_automatic_retry(&failed.run_id, false).unwrap());
+    failed.failure_kind = Some(RunFailureKind::NoOutput);
+    persistence::save(&app.writer().unwrap().store.connection, &failed).unwrap();
+    assert!(!app.start_automatic_retry(&failed.run_id, true).unwrap(), "a stop ends it");
+    assert!(app.start_automatic_retry(&failed.run_id, false).unwrap());
+    let retry = app.list_agent_runs(&fixture.conversation_id).unwrap()[0].clone();
+    assert_ne!(retry.run_id, failed.run_id);
+    assert_eq!(frozen_request(&app, &retry.run_id), (body, true));
+    assert_eq!(
+        automatic_retry_reason(&*app.core.reads().unwrap(), &retry.run_id)
+            .unwrap()
+            .as_deref(),
+        failed.error.as_deref()
+    );
+    app.stop_agent(&retry.run_id).unwrap();
+    let mut ended = await_terminal(&app, &retry.run_id);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+    ended.status = AgentRunStatus::Failed;
+    ended.failure_kind = Some(RunFailureKind::NoOutput);
+    persistence::save(&app.writer().unwrap().store.connection, &ended).unwrap();
+    assert!(
+        !app.start_automatic_retry(&ended.run_id, false).unwrap(),
+        "one automatic retry per action"
+    );
+}

@@ -1,5 +1,5 @@
 //! Interfaces select error presentation by code (REQ-047.4); codes must never change.
-use peer_spec_core::{GitFailureKind, OwnChangeRefusal, StoreRefusal, WorkbenchError};
+use peer_spec_core::{GitFailureKind, OwnChangeRefusal, StoreRefusal, TurnFailureKind, WorkbenchError};
 
 #[test]
 fn every_error_variant_has_its_stable_code() {
@@ -46,6 +46,27 @@ fn every_error_variant_has_its_stable_code() {
         (
             WorkbenchError::MixedSpecifications(text()),
             "mixed_specifications",
+        ),
+        (
+            WorkbenchError::TurnFailed {
+                kind: TurnFailureKind::ProviderSetup,
+                detail: text(),
+            },
+            "turn_provider_setup",
+        ),
+        (
+            WorkbenchError::TurnFailed {
+                kind: TurnFailureKind::Transient,
+                detail: text(),
+            },
+            "turn_transient",
+        ),
+        (
+            WorkbenchError::TurnFailed {
+                kind: TurnFailureKind::NoOutput,
+                detail: text(),
+            },
+            "turn_no_output",
         ),
     ];
     for (error, code) in cases {

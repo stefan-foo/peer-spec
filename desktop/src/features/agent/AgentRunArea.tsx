@@ -1,6 +1,6 @@
 import { type ReactElement, useLayoutEffect, useRef } from "react";
 
-import { Button, Icon, InlineNotice } from "../../components";
+import { InlineNotice } from "../../components";
 import type { AgentRun } from "../../generated/bindings";
 import type { ComposerSession, ComposerSnapshot } from "../composer/composerSession";
 import { QuestionForm } from "./QuestionForm";
@@ -37,7 +37,7 @@ export function AgentRunArea({
   const active = run !== null && isActiveStatus(run.status);
   const shown = run !== null && (!singleWorker || active || run.error !== null) ? run : null;
   const { sessions: questions, failure: questionFailure } = useQuestionSessions(run);
-  const { pendingAction: pending, stopFailure, runFailureActionFailure } = snapshot;
+  const { stopFailure, runFailureActionFailure } = snapshot;
   const compacting = snapshot.compactionOperation !== null;
   // Only a turn in progress has a status line; an ended turn says nothing here ("Stopped", "Interrupted").
   // A starting or running turn is the transcript's work line ("Starting…", "Cooking…").
@@ -49,7 +49,6 @@ export function AgentRunArea({
     !questions.some((question) => question.getSnapshot().showsForm) &&
     questionFailure === null &&
     readFailure === null &&
-    pending === null &&
     stopFailure === null &&
     runFailureActionFailure === null;
   if (nothing) return null;
@@ -122,40 +121,6 @@ export function AgentRunArea({
         >
           {stopFailure}
         </InlineNotice>
-      )}
-      {pending !== null && (
-        <div className="agent-pending">
-          <InlineNotice severity={pending.notice?.severity ?? "information"}>
-            {pending.notice?.text ?? "Agent action pending"}
-          </InlineNotice>
-          <div className="agent-pending-actions">
-            <Button
-              size="small"
-              variant="borderless"
-              disabled={pending.admitting}
-              title="Retry the retained agent action without posting another comment"
-              onClick={() => {
-                session.retryAgentAction();
-              }}
-            >
-              <Icon name="refresh" size={12} />
-              Retry agent action
-            </Button>
-            {pending.mayRetire && !pending.admitting && (
-              <Button
-                size="small"
-                variant="borderless"
-                title="Discard this retained action and capture a newer one explicitly"
-                onClick={() => {
-                  session.retireAgentAction();
-                }}
-              >
-                <Icon name="close" size={12} />
-                Retire agent action
-              </Button>
-            )}
-          </div>
-        </div>
       )}
     </div>
   );

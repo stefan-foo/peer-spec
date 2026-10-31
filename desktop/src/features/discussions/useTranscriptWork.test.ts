@@ -286,6 +286,22 @@ describe("transcript work and streamed activity", () => {
     view.unmount();
   });
 
+  it("lets a newer run supersede the failure of the turn it followed", async () => {
+    const view = mount(h(Probe, { activeRunId: "r1", latestRunId: "r1" }));
+    await settle();
+    vi.mocked(conversationWorkSteps).mockResolvedValue([{ ...batch, status: "Failed" }]);
+    reads.run = { ...run, status: "Failed", error: "The provider stopped" };
+    view.rerender(h(Probe, { latestRunId: "r1" }));
+    await settle();
+    expect(view.container.textContent).toContain("The provider stopped");
+
+    // A retry or a follow-up is the discussion's newest run now; it was admitted and ended.
+    view.rerender(h(Probe, { latestRunId: "r2" }));
+    await settle();
+    expect(view.container.textContent).toContain('"working":null');
+    view.unmount();
+  });
+
   it("follows the newest run after a restart only to show its failure", async () => {
     vi.mocked(conversationWorkSteps).mockResolvedValue([{ ...batch, status: "Failed" }]);
     reads.run = { ...run, status: "Failed", error: "The provider stopped" };

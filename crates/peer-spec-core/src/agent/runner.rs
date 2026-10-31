@@ -14,7 +14,6 @@ use rusqlite::params;
 #[cfg(test)]
 use serde_json::json;
 use std::sync::{Arc, mpsc};
-#[cfg(test)]
 use std::time::{Duration, Instant};
 
 /// Control commands are delivered only to their owning worker; cancellation has a separate signal.
@@ -37,7 +36,8 @@ pub(super) fn execute(
     commands: mpsc::Receiver<Command>,
 ) -> Result<(), WorkbenchError> {
     let stop = StopCheckpoint::for_run(state.clone(), &run.run_id, &cancellation);
-    let outcome = turn(&state, &mut run, &configuration, &capture, &stop, &commands);
+    let outcome = automatic_retry_countdown(&state, &mut run, &stop)
+        .and_then(|()| turn(&state, &mut run, &configuration, &capture, &stop, &commands));
     close_commands(&state, &run.run_id, commands)?;
     run.question_request = None;
     let outcome = outcome
@@ -132,10 +132,86 @@ fn record_failure(
     } else {
         run.status = AgentRunStatus::Failed;
         run.error = Some(error.to_string());
+        run.failure_kind = Some(RunFailureKind::of(error));
     }
     // Marked whether or not a stop raced the refusal: the next admission ends a refused context
     // instead of sending another turn into it.
     run.context_refused = matches!(error, WorkbenchError::ContextRefused(_));
+}
+
+/// How long an automatic retry of a failed turn waits before it starts (`retries`), unless the
+/// person chooses Retry now.
+const AUTOMATIC_RETRY_DELAY: Duration = Duration::from_secs(5);
+
+/// The countdown of a run that retries the action of a failed run on its own (`retries`): the
+/// failed run's error and the seconds left show as the run's [`CapacityRetry`] before its turn
+/// starts. Nothing for any other run. Errors: a stop during the countdown, storage errors.
+fn automatic_retry_countdown(
+    state: &Arc<CoreState>,
+    run: &mut AgentRun,
+    stop: &StopCheckpoint,
+) -> Result<(), WorkbenchError> {
+    let Some(reason) = super::retries::automatic_retry_reason(&*state.reads()?, &run.run_id)?
+    else {
+        return Ok(());
+    };
+    let waited = wait_for_retry(state, run, stop, reason, AUTOMATIC_RETRY_DELAY);
+    run.capacity_retry = None;
+    waited?;
+    stop.check_now()
+}
+
+/// Shows the run's retry countdown of `delay` with `message` and waits until it ends or the
+/// person chooses Retry now (`Workbench::retry_capacity_run`, a durable request, so it works from
+/// another window too). The owned worker keeps its reservation and observes a stop throughout.
+/// Settles the run's open steering and questions first, and records that the action used its one
+/// automatic retry.
+pub(super) fn wait_for_retry(
+    state: &Arc<CoreState>,
+    run: &mut AgentRun,
+    stop: &StopCheckpoint,
+    message: String,
+    delay: Duration,
+) -> Result<(), WorkbenchError> {
+    {
+        let guard = state.writer()?;
+        let transaction = guard.store.connection.unchecked_transaction()?;
+        steering::finish(&transaction, &run.run_id)?;
+        questions::finish(&transaction, &run.run_id)?;
+        run.question_request = None;
+        run.status = AgentRunStatus::Running;
+        transaction.execute(
+            "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.capacity_retry_used',json('true'),'$.capacity_retry_requested',json('false')) WHERE id=?1", [&run.run_id],
+        )?;
+        transaction.commit()?;
+    }
+    let deadline = Instant::now() + delay;
+    loop {
+        stop.check()?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let seconds = remaining
+            .as_secs()
+            .saturating_add(u64::from(remaining.subsec_nanos() != 0)) as u32;
+        if run
+            .capacity_retry
+            .as_ref()
+            .map(|retry| retry.remaining_seconds)
+            != Some(seconds)
+        {
+            run.capacity_retry = Some(CapacityRetry {
+                message: message.clone(),
+                remaining_seconds: seconds,
+            });
+            persist(state, run)?;
+        }
+        let requested = state.reads()?.query_row(
+            "SELECT COALESCE(json_extract(snapshot,'$.capacity_retry_requested'),0) FROM agent_runs WHERE id=?1", [&run.run_id], |row| row.get::<_, bool>(0),
+        )?;
+        if requested || remaining.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(100)));
+    }
 }
 
 /// One short writer section per persisted run snapshot, published after its commit.
@@ -173,7 +249,8 @@ fn turn(
             // A queued job can dispatch after Codex was turned off; nothing starts then.
             providers::codex::executable::require_enabled(
                 &persistence::settings_at(state.directory())?.codex,
-            )?;
+            )
+            .map_err(setup_failure)?;
             providers::codex::thread::turn(state, run, configuration, capture, stop, commands)
         }
         ProviderKind::ClaudeCode => {

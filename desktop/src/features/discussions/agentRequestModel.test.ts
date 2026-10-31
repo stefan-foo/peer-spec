@@ -56,7 +56,7 @@ describe("the split Approve of a request (SPEC-020 D6)", () => {
   it("names what always allowing a person also allows", () => {
     expect(alwaysAllowLabel(jana)).toEqual({
       label: "Always allow Jana",
-      description: "Also lets your agent read Jana's messages",
+      description: "Also lets your agent read Jana’s messages",
     });
   });
 });

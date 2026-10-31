@@ -66,7 +66,12 @@ describe("work evidence disclosure", () => {
 
   it("turns into the failed state, opened on the reason in red text with Open settings under it", () => {
     evidence.steps = [];
-    const failed = { ...run, status: "Failed", error: "Codex could not authenticate." } as AgentRun;
+    const failed = {
+      ...run,
+      status: "Failed",
+      error: "Codex could not authenticate.",
+      failure_kind: "ProviderSetup",
+    } as AgentRun;
     const view = mount(h(WorkLine, { run: failed }));
     const line = query(view.container, ".agent-work-line[data-failed]");
     expect(queryOf(line, "details", HTMLDetailsElement).open).toBe(true);
@@ -82,6 +87,19 @@ describe("work evidence disclosure", () => {
     });
     expect(runAppCommand).toHaveBeenCalledExactlyOnceWith("open_settings");
     expect(view.container.textContent).not.toContain("Loading work steps…");
+    view.unmount();
+  });
+
+  it("offers Open settings only when the provider is not set up", () => {
+    evidence.steps = [];
+    const failed = {
+      ...run,
+      status: "Failed",
+      error: "Codex ended the turn.",
+      failure_kind: "Transient",
+    } as AgentRun;
+    const view = mount(h(WorkLine, { run: failed }));
+    expect(query(view.container, "li.agent-work-failure").querySelectorAll("button")).toHaveLength(0);
     view.unmount();
   });
 });

@@ -29,7 +29,7 @@ const stopRun = vi.fn();
 const session = { stopRun } as unknown as ComposerSession;
 const snapshot = {
   state: null,
-  pendingAction: null,
+  continuing: false,
   stopFailure: null,
   runFailureActionFailure: null,
   compactionOperation: null,

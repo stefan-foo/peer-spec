@@ -169,21 +169,6 @@
   outline-offset: 0;
 }
 
-/* The retained agent action. */
-.agent-pending {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.agent-pending-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: center;
-}
-
 /* The question form: a card of 10 padding and radius 8 on a faint fill (agent.md section 5). */
 .agent-question {
   display: flex;

@@ -53,13 +53,28 @@ function entries(): string[] {
 }
 
 describe("SpecificationSwitcher", () => {
+  it("opens the project's page from the project name of the breadcrumb", () => {
+    const onShowProject = vi.fn();
+    const view = mount(
+      h(SpecificationSwitcher, {
+        specification: shown,
+        project,
+        onSelectSpecification: vi.fn(),
+        onShowProject,
+      }),
+    );
+    click(query(view.container, ".titlebar-crumb-project"));
+    expect(onShowProject).toHaveBeenCalledExactlyOnceWith("p");
+    view.unmount();
+  });
+
   it("names the project and specification, lists the project's specifications and its actions, and filters", () => {
     const onSelectSpecification = vi.fn();
     const view = mount(
       h(SpecificationSwitcher, {
         specification: shown,
         project,
-        recent: [{ specificationId: "r1", title: "example specification-inventory", projectLabel: "catalog-service" }],
+        recent: [{ specificationId: "r1", title: "DEMO-103-inventory", projectLabel: "catalog-service" }],
         onSelectSpecification,
         onShowProject: vi.fn(),
       }),
@@ -82,7 +97,7 @@ describe("SpecificationSwitcher", () => {
       "SPEC-014-chat-first",
       "SPEC-013-updater",
       "SPEC-012-gone",
-      "example specification-inventorycatalog-service",
+      "DEMO-103-inventorycatalog-service",
       "Open project page",
       "Add specification…",
       "Refresh project",

@@ -23,13 +23,13 @@ const failures: Record<CollaborationFailure, string> = {
     "Collaboration shutdown could not be confirmed. New work is blocked. Retry before starting another session.",
 };
 
-function phaseLabel(phase: CollaborationPhase): string {
-  if (typeof phase === "object") return "Off";
+/** The tag after the row's label for a state the switch does not show itself; none for off, ready or failed. */
+function phaseTag(phase: CollaborationPhase): string | undefined {
+  if (typeof phase === "object") return undefined;
   switch (phase) {
     case "Disabled":
-      return "Off";
     case "EnabledIdle":
-      return "Ready";
+      return undefined;
     case "Active":
       return "Active";
     case "ShuttingDown":
@@ -98,7 +98,7 @@ export function CollaborationSettings(): ReactElement {
     <SettingsSection title="Collaboration" description="Share specifications with people on your network.">
       <SettingsRow
         label="Enable collaboration"
-        tag={state === null ? "Unavailable" : phaseLabel(state.phase)}
+        tag={state === null ? "Unavailable" : phaseTag(state.phase)}
         info={{
           title: "About collaboration",
           details:

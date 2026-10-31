@@ -110,7 +110,7 @@ export const approvedAsFollowUp =
 export function alwaysAllowLabel(person: PersonRef): { label: string; description: string } {
   return {
     label: `Always allow ${person.label}`,
-    description: `Also lets your agent read ${person.label}'s messages`,
+    description: `Also lets your agent read ${person.label}’s messages`,
   };
 }
 

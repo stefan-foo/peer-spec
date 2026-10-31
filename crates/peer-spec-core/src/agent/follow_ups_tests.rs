@@ -231,6 +231,59 @@ fn a_stopped_or_failed_turn_and_a_restart_hold_waiting_follow_ups() {
     drop(turn);
 }
 
+/// A turn that failed for a reason the next turn would not repeat is followed by the first
+/// follow-up, whose turn carries the unanswered message; a provider that is not set up holds the
+/// follow-ups, since their turn would fail the same way.
+#[test]
+fn a_failed_turn_delivers_the_first_follow_up_unless_the_failure_would_repeat() {
+    for (kind, delivered) in [
+        (crate::agent::RunFailureKind::NoOutput, true),
+        (crate::agent::RunFailureKind::Transient, true),
+        (crate::agent::RunFailureKind::ProviderSetup, false),
+        (crate::agent::RunFailureKind::ContextRefused, false),
+    ] {
+        let fixture = ProposalFixture::new();
+        configure(&fixture);
+        let app = fixture.app();
+        let turn = running(&app, &fixture);
+        let draft = reply_draft(&app, &fixture.conversation_id, "Try it this way");
+        let id = queued_id(
+            &app.queue_follow_up(request(
+                &draft,
+                &uuid::Uuid::new_v4().to_string(),
+                FollowUpMode::Agent,
+            ))
+            .unwrap(),
+        );
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        run.status = AgentRunStatus::Failed;
+        run.failure_kind = Some(kind);
+        persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+        drop(turn);
+        settle(&app, &fixture);
+        let remaining = follow_ups(&app, &fixture);
+        if delivered {
+            assert!(remaining.is_empty(), "{kind:?}: {remaining:?}");
+            let runs = app.list_agent_runs(&fixture.conversation_id).unwrap();
+            assert_ne!(runs[0].run_id, fixture.run_id, "{kind:?}");
+            await_terminal(&app, &runs[0].run_id);
+        } else {
+            assert_eq!(
+                remaining.into_iter().find(|f| f.id == id).unwrap().state,
+                FollowUpState::Held {
+                    reason: FollowUpHoldReason::TurnFailed,
+                    detail: None
+                },
+                "{kind:?}"
+            );
+        }
+        assert!(
+            app.wait_for_agents_to_stop(Duration::from_secs(10))
+                .unwrap()
+        );
+    }
+}
+
 /// The settlement that holds the waiting follow-ups, or finds nothing to deliver, releases the
 /// ended worker in the same writer section that decided it: a follow-up queued right after then
 /// finds no turn and is submitted, instead of waiting for a worker that will deliver nothing.

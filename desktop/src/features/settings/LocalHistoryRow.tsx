@@ -62,7 +62,7 @@ export function LocalHistoryRow(): ReactElement {
   return (
     <>
       <SettingsRow
-        label="Version history"
+        label="Local history"
         info={info}
         {...(size === null ? {} : { description: `${formatBytes(size)} kept on this device` })}
       >

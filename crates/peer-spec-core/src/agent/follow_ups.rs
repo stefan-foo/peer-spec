@@ -14,10 +14,13 @@
 //! - **Delivery**: when a run of the discussion ends and its worker has finished, the worker
 //!   settles the list ([`Workbench::settle_follow_ups`]), decided by the run's committed status,
 //!   never by timing. A completed run posts the first waiting follow-up and acts on it as
-//!   `submit_and_act` would; the rest wait for that turn. A stopped or failed run, a completed run
-//!   that left an agent question unanswered, and a restart hold every waiting follow-up with the
-//!   reason; a refused delivery holds them with the refusal. Held follow-ups are only ever sent by
-//!   the person.
+//!   `submit_and_act` would; the rest wait for that turn. A failed run does too (its message stays
+//!   unanswered in the context the follow-up's turn receives), unless it failed because its
+//!   provider is not set up or its context cannot continue, which the next turn would repeat; an
+//!   automatic retry of the failed run (`retries`) goes first only when no follow-up waits. A
+//!   stopped run, a failed run that the next turn would repeat, a completed run that left an agent
+//!   question unanswered, and a restart hold every waiting follow-up with the reason; a refused
+//!   delivery holds them with the refusal. Held follow-ups are only ever sent by the person.
 //! - **Edit**, **remove** and **send now** act on one follow-up at its displayed version. Send now
 //!   (Steer now) hands the follow-up to the discussion's running turn as a steering request
 //!   (SPEC-016 DD-13a): it shows as sending, cannot be changed, and is posted with its id only on
@@ -144,7 +147,8 @@ impl FollowUpMode {
 pub enum FollowUpHoldReason {
     /// The turn it waited for was stopped (also by closing the app).
     TurnStopped,
-    /// The turn it waited for failed, or could not record its outcome.
+    /// The turn it waited for failed in a way the next turn would repeat (its provider is not set
+    /// up, or its context cannot continue), or could not record its outcome.
     TurnFailed,
     /// The turn completed but left an agent question unanswered.
     QuestionPending,
@@ -701,6 +705,15 @@ impl Workbench {
                 format_args!("no automatic fix followed run {run_id} ({})", error.code()),
             );
         }
+        // A turn that failed for a passing reason before any output runs again once on its own
+        // (`retries`) unless a follow-up waits; a retry that starts holds the turn, so the
+        // follow-ups wait for it below.
+        if let Err(error) = self.start_automatic_retry(run_id, stopped) {
+            crate::diagnostics_log::warning(
+                "agent.retries",
+                format_args!("no automatic retry followed run {run_id} ({})", error.code()),
+            );
+        }
         if !side_ask && self.settle_lane(run_id, stopped, phase, Lane::Turn)? == Settled::Held {
             return Ok(());
         }
@@ -1250,9 +1263,14 @@ fn hold_reason(
             unanswered.then_some(FollowUpHoldReason::QuestionPending)
         }
         AgentRunStatus::Stopped => Some(FollowUpHoldReason::TurnStopped),
+        // A failed turn is followed by the first follow-up, whose turn also carries the message
+        // the failed turn did not answer, unless the next turn would fail the same way.
+        AgentRunStatus::Failed => run
+            .failure_kind
+            .is_none_or(super::RunFailureKind::repeats)
+            .then_some(FollowUpHoldReason::TurnFailed),
         // A run still recorded as in progress could not record its outcome.
-        AgentRunStatus::Failed
-        | AgentRunStatus::Interrupted
+        AgentRunStatus::Interrupted
         | AgentRunStatus::Preparing
         | AgentRunStatus::Running
         | AgentRunStatus::WaitingForAnswers

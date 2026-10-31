@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 
 import { runAppCommand } from "../../app/appCommands";
-import type { ConversationSnapshot } from "../../generated/bindings";
+import type { ConversationSnapshot, RunFailureKind } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import type { RunFailureAction } from "../agent/runPresentation";
 import type { WorkLineModel } from "../agent/workLineModel";
@@ -18,12 +18,18 @@ import type { TranscriptMarkers } from "./transcriptMarkup";
  * Retry, Start new session and Dismiss are the discussion composer's own commands (`retryFailedRun`,
  * `startNewSession`, `dismissRunFailure`), which guard against a second request in flight and report their failures
  * above the composer. A queued request offers no Retry here: the core runs it again and resumes its queue on
- * Dismiss (and on Start new session, after the new context).
+ * Dismiss (and on Start new session, after the new context). Open settings is offered only when the
+ * provider is not set up (`failure_kind` `ProviderSetup`), where the settings are the remedy.
  */
 export function useTranscriptFailure(
   specificationId: string | null,
   conversationId: string | null,
-  working: { runId: string; contextRefused: boolean; work: WorkLineModel } | null,
+  working: {
+    runId: string;
+    contextRefused: boolean;
+    failureKind: RunFailureKind | null;
+    work: WorkLineModel;
+  } | null,
   snapshot: ConversationSnapshot | null,
   onFailure: (message: string) => void,
 ): { working: TranscriptMarkers["working"]; act: (runId: string, action: RunFailureAction) => void } {
@@ -40,7 +46,8 @@ export function useTranscriptFailure(
     const actions: RunFailureAction[] = [];
     if (working.contextRefused) actions.push("newSession");
     else if (!queued) actions.push("retry");
-    actions.push("openSettings", "dismiss");
+    if (working.failureKind === "ProviderSetup") actions.push("openSettings");
+    actions.push("dismiss");
     return { runId: working.runId, work: working.work, actions };
   }, [working, dismissed, queued]);
   const act = useCallback(

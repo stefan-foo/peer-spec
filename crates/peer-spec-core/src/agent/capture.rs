@@ -488,6 +488,10 @@ pub(super) struct Manifest {
     /// The discussion's title was still provisional at admission (SPEC-026 D16).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     provisional_title: bool,
+    /// The turn acts on its triggering message again ([`AdmissionContext::repeating`]): the
+    /// message is sent among the turn's messages even when its context already received it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    repeats_request: bool,
     /// Exact prerequisite argument distinguishes immutable retries from inherited logical links.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     requested_queue_dependency: Option<String>,
@@ -1439,6 +1443,7 @@ pub(super) fn freeze_prepared(
             intervening_source_operations: Vec::new(),
             queued_session_context: false,
             provisional_title,
+            repeats_request,
             requested_queue_dependency: None,
             rendered_prompt: None,
             prompt_input: Some(prompt_input),
@@ -1725,7 +1730,10 @@ pub(super) fn build(
         cancellation,
     )?;
     let skill_selection_source = trigger.body.clone();
-    let prompt = super::skills::rewrite_mentions(&skill_selection_source, &prompt)?;
+    let prompt = provider_prompt(super::skills::rewrite_mentions(
+        &skill_selection_source,
+        &prompt,
+    )?);
     manifest.skill_inputs = skills.inputs.clone();
     // The referenced text comes from the saved specification, read only when the message has a
     // reference; a project discussion has no specification, so its references are missing.
@@ -1787,6 +1795,25 @@ pub(super) fn build(
         extensions: AgentExtensions::default(),
         delivered: std::sync::OnceLock::new(),
     })
+}
+
+/// What precedes a provider prompt that would otherwise begin with `/`.
+const MESSAGE_LEAD_IN: &str = "The person's message:";
+
+/// `prompt` as a provider receives it, never beginning with `/`. Codex, Claude Code and OpenCode
+/// read a leading `/word` as one of their own commands (OpenCode over ACP then ends the turn
+/// without calling the model), so a prompt that starts with one (the person's `/design` or
+/// `/ask`, or any other slash) gets [`MESSAGE_LEAD_IN`] first. The person's words follow
+/// unchanged: Peer Spec's own command words stay, since the turn context and the design guide
+/// refer to them. Used for every turn's capture and for steered messages (`steering`).
+pub(super) fn provider_prompt(prompt: String) -> String {
+    if prompt.trim_start().starts_with('/') {
+        format!("{MESSAGE_LEAD_IN}
+
+{prompt}")
+    } else {
+        prompt
+    }
 }
 
 /// Makes `root`, which must not exist yet, owner only, with the `capture` folder a provider
@@ -2020,7 +2047,10 @@ impl Capture {
                 serde_json::json!({"kind":"application","value":value}),
             );
         }
-        if let Some(request) = manifest
+        // The guide comes from the frozen capture: `turn-context.json` keeps the design request
+        // only when the turn sends its entry.
+        let frozen: Manifest = serde_json::from_str(&self.manifest)?;
+        if let Some(request) = frozen
             .design_request
             .as_ref()
             .filter(|_| delivery.design_guide)
@@ -2113,8 +2143,12 @@ impl Capture {
         ));
         let receipts: Vec<(String, i64)> =
             serde_json::from_value(continuation.sent_messages.clone())?;
+        let repeated = manifest
+            .repeats_request
+            .then(|| manifest.action.trigger_message_id.clone());
         manifest.messages.retain(|message| {
             !continuing
+                || repeated.as_ref() == Some(&message.id)
                 || ((manifest.queued_session_context
                     || receipts.is_empty()
                     || !message.is_own_answer())
@@ -2185,6 +2219,11 @@ impl Capture {
             design_pictures_as_images: image_input == super::InputSupport::Supported,
             extensions: extensions_digest.is_some() && held.extensions_digest != extensions_digest,
         });
+        // A design request whose entry this turn does not send (one received before, or a new
+        // screen that names no place) is not left in the agent's turn context as a blank request.
+        if !manifest.delivery.as_ref().is_some_and(|delivery| delivery.design_request) {
+            manifest.design_request = None;
+        }
         let delivered = super::continuity::Delivered {
             instructions_digest: Some(instructions_digest),
             repository_instructions_digest,
@@ -4159,6 +4198,15 @@ Later.
         assert!(guide.contains("JSON Canvas 1.0") && guide.contains("For a flow"));
         assert!(guide.contains("file paths are relative to the specification folder"));
         assert!(context.get("peerspec_design_request").is_none());
+        // The provider never reads the message as one of its own commands, and gets its words.
+        assert!(!first.prompt.trim_start().starts_with('/'), "{}", first.prompt);
+        assert!(first.prompt.contains(body));
+        // A request whose entry is not sent is not left in the turn context as a blank request.
+        let turn_context: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(first.directory.join("turn-context.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(turn_context.get("design_request").is_none(), "{turn_context}");
         assert_eq!(
             app.latest_human_message(&fixture.conversation_id)
                 .unwrap()
@@ -4175,6 +4223,18 @@ Later.
                 .get("peerspec_design_guide")
                 .is_none()
         );
+    }
+
+    /// Peer Spec's own command words and any other leading slash get a lead-in, so no provider
+    /// reads the prompt as one of its commands; the person's words follow unchanged.
+    #[test]
+    fn a_prompt_never_starts_with_a_slash_and_keeps_the_persons_words() {
+        for body in ["/ask why x", "/design x", "  /review x"] {
+            let prompt = provider_prompt(body.to_owned());
+            assert!(!prompt.trim_start().starts_with('/'), "{prompt}");
+            assert!(prompt.ends_with(body), "{prompt}");
+        }
+        assert_eq!(provider_prompt("Explain /ask".into()), "Explain /ask");
     }
 
     /// SPEC-024 REQ-231.5, REQ-187.2: a request sent from a canvas carries the map of the saved

@@ -87,13 +87,12 @@ const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "b".repeat(64) 
 function fakeApi() {
   const calls = {
     begin: [] as Array<{ runId: string; trigger: string; intent: string }>,
-    find: 0,
+    retried: [] as Array<{ failedRunId: string; runId: string }>,
     dismissed: [] as string[],
   };
   const behavior = {
     begin: [] as Array<Error | null>,
-    found: null as AgentRun | null,
-    findFails: false,
+    retry: [] as Array<Error | null>,
   };
   const never = () => Promise.reject(new Error("not used in this test"));
   const api: ComposerApi = {
@@ -122,12 +121,11 @@ function fakeApi() {
       const next = behavior.begin.shift();
       return next === undefined || next === null ? Promise.resolve(admittedRun) : Promise.reject(next);
     },
-    findAgentRun: () => {
-      calls.find += 1;
-      return behavior.findFails ? Promise.reject(new Error("read failed")) : Promise.resolve(behavior.found);
+    retryFailedRun: (failedRunId, runId) => {
+      calls.retried.push({ failedRunId, runId });
+      const next = behavior.retry.shift();
+      return next === undefined || next === null ? Promise.resolve(admittedRun) : Promise.reject(next);
     },
-    agentAction: () =>
-      Promise.resolve({ intent: "RequestEdit", trigger_message_id: "m0", trigger_message_version: 1 }),
     resetAgentContext: () => Promise.resolve(null),
     compactAgentContext: () => Promise.resolve("Compacted"),
     dismissRunFailure: (runId) => {
@@ -254,150 +252,54 @@ describe("Continue conversation", () => {
     expect(session.getSnapshot().messageVersion).toBe(7);
 
     session.continueConversation();
+    // A second press while the first is admitted sends nothing.
+    session.continueConversation();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(host.calls.begin.map((call) => call.runId)).toEqual(["id-1"]);
-    expect(session.getSnapshot().pendingAction).toBeNull();
+    expect(session.getSnapshot().continuing).toBe(false);
   });
 
-  it("retries a call whose outcome is unknown under the same identity and never as a new run", async () => {
-    const host = fakeApi();
-    host.behavior.begin.push(failure("outcome_unknown", "The reply was lost."));
-    // The core has the run: the identity may be the exact admission.
-    host.behavior.found = admittedRun;
-    const session = await readySession(host);
-
-    session.continueConversation();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const held = session.getSnapshot().pendingAction;
-    expect(held?.mayRetire).toBe(false);
-    expect(held?.notice?.text).toContain("Agent action was not confirmed: The reply was lost.");
-
-    session.retireAgentAction();
-    expect(session.getSnapshot().pendingAction).not.toBeNull();
-    session.retryAgentAction();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(host.calls.begin.map((call) => call.runId)).toEqual(["id-1", "id-1"]);
-    expect(session.getSnapshot().pendingAction).toBeNull();
-  });
-
-  it("lets an action the core confirmed it never saw be retired, then chosen again with a new identity", async () => {
+  it("holds nothing when the core refuses: it says why, and a new press is a new action", async () => {
     const host = fakeApi();
     host.behavior.begin.push(failure("provider_setup_required", "Codex needs its elevated sandbox."));
     const session = await readySession(host);
 
     session.continueConversation();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const held = session.getSnapshot().pendingAction;
-    expect(held?.mayRetire).toBe(true);
-    expect(held?.notice?.text).toContain("Codex needs its elevated sandbox.");
-    // A held action blocks another one until it is retired.
-    session.continueConversation();
-    expect(host.calls.begin.map((call) => call.runId)).toEqual(["id-1"]);
+    expect(session.getSnapshot().runFailureActionFailure).toContain("Codex needs its elevated sandbox.");
+    expect(session.getSnapshot().continuing).toBe(false);
 
-    session.retireAgentAction();
-    expect(session.getSnapshot().pendingAction).toBeNull();
     session.continueConversation();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(host.calls.begin.map((call) => call.runId)).toEqual(["id-1", "id-2"]);
-  });
-
-  it("treats an absence it could not confirm as uncertain, not refused", async () => {
-    const host = fakeApi();
-    host.behavior.begin.push(failure("unavailable", "The core is busy."));
-    host.behavior.findFails = true;
-    const session = await readySession(host);
-
-    session.continueConversation();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(session.getSnapshot().pendingAction?.mayRetire).toBe(false);
+    expect(session.getSnapshot().runFailureActionFailure).toBeNull();
   });
 });
 
 describe("A failed run", () => {
-  it("retries the failed run's own comment and intent under a new run identity, posting nothing", async () => {
+  it("asks the core to retry the failed run under a new run identity, posting nothing", async () => {
     const host = fakeApi();
     const session = await readySession(host);
 
     await session.retryFailedRun("r-failed");
 
-    expect(host.calls.begin).toEqual([{ runId: "id-1", trigger: "m0", intent: "RequestEdit" }]);
-    expect(session.getSnapshot().pendingAction).toBeNull();
+    expect(host.calls.retried).toEqual([{ failedRunId: "r-failed", runId: "id-1" }]);
+    expect(host.calls.begin).toEqual([]);
     expect(session.getSnapshot().runFailureActionFailure).toBeNull();
   });
 
-  it("keeps a refused retry as the retained agent action, which can be retired", async () => {
+  it("shows why the core refused a retry and holds nothing", async () => {
     const host = fakeApi();
-    host.behavior.begin.push(failure("conflict", "This discussion already has an active agent turn."));
-    const session = await readySession(host);
-
-    await session.retryFailedRun("r-failed");
-
-    expect(session.getSnapshot().pendingAction?.mayRetire).toBe(true);
-    expect(session.getSnapshot().pendingAction?.notice?.text).toContain("already has an active agent turn");
-  });
-
-  it("waits for the discussion's turn when the core refuses while it runs, then admits on its own", async () => {
-    const host = fakeApi();
-    let snapshot: {
-      conversation: { message_version: number };
-      active_run_id: string | null;
-      latest_run_id: string;
-    } = {
-      conversation: { message_version: 7 },
-      active_run_id: "r1",
-      latest_run_id: "r1",
-    };
-    host.api.conversationSnapshot = () => Promise.resolve(snapshot as ConversationSnapshot);
-    host.behavior.begin.push(failure("conflict", "This discussion already has an active agent turn."));
-    const session = await readySession(host);
-
-    await session.retryFailedRun("r-failed");
-    const waiting = session.getSnapshot().pendingAction;
-    expect(waiting?.waitsForTurn).toBe(true);
-    expect(waiting?.notice?.severity).toBe("information");
-    expect(host.calls.begin).toHaveLength(1);
-
-    // The turn ended and answered: the action is admitted again at the new revision, once.
-    snapshot = { conversation: { message_version: 8 }, active_run_id: null, latest_run_id: "r1" };
-    session.requestState();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(host.calls.begin).toHaveLength(2);
-    expect(session.getSnapshot().pendingAction).toBeNull();
-  });
-
-  it("waits for its own compaction when the core refuses while it runs, then admits when it settles", async () => {
-    const host = fakeApi();
-    let settle = () => {};
-    host.api.compactAgentContext = () =>
-      new Promise((resolve) => {
-        settle = () => {
-          resolve("Compacted");
-        };
-      });
-    host.behavior.begin.push(
-      failure("conflict", "Your agent is compacting its context. Send again when it is done."),
+    host.behavior.retry.push(
+      failure("conflict", "The discussion went on after this turn failed, so it is not retried."),
     );
     const session = await readySession(host);
 
-    const compaction = session.compactContext("c1");
     await session.retryFailedRun("r-failed");
-    const waiting = session.getSnapshot().pendingAction;
-    expect(waiting?.waitsForTurn).toBe(true);
-    expect(waiting?.notice?.text).toContain("finishes compacting");
-    expect(host.calls.begin).toHaveLength(1);
 
-    settle();
-    await compaction;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(host.calls.begin).toHaveLength(2);
-    expect(session.getSnapshot().pendingAction).toBeNull();
+    expect(session.getSnapshot().runFailureActionFailure).toContain("The discussion went on");
+    expect(session.getSnapshot().runFailureBusy).toBe(false);
   });
 
   it("dismisses the failure through the core and reads the discussion again", async () => {

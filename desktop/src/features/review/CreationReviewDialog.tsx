@@ -439,6 +439,7 @@ function ProposedFile({
           <ContentSurface
             key={path}
             title={path}
+            readingKind="document"
             content={content}
             hidden={false}
             zoom={controls.zoom}

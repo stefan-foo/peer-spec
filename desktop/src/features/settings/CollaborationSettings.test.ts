@@ -59,7 +59,7 @@ describe("Collaboration settings without a provider", () => {
     await settle();
     expect(setCollaborationEnabled).toHaveBeenCalledExactlyOnceWith(true);
     expect(toggle.getAttribute("aria-checked")).toBe("true");
-    expect(view.container.textContent).toContain("Ready");
+    expect(view.container.querySelector(".settings-tag")).toBeNull();
     vi.mocked(setCollaborationEnabled).mockResolvedValue(off);
     vi.mocked(collaborationState).mockResolvedValue(off);
     click(toggle);

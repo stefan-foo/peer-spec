@@ -47,11 +47,11 @@ const inbox = (items: DiscussionInboxRow[]): DiscussionInboxPage => ({
 describe("one agent status from core fields", () => {
   it("is quiet when idle, words one or several working discussions, and gives attention precedence", () => {
     expect(agentStatusModel(0, 0)).toEqual({ kind: "idle", text: null, needsYou: 0, running: 0 });
-    expect(agentStatusModel(0, 1)).toEqual({ kind: "working", text: "1 running", needsYou: 0, running: 1 });
-    expect(agentStatusModel(0, 9)).toEqual({ kind: "working", text: "9 running", needsYou: 0, running: 9 });
+    expect(agentStatusModel(0, 1)).toEqual({ kind: "working", text: "1 working", needsYou: 0, running: 1 });
+    expect(agentStatusModel(0, 9)).toEqual({ kind: "working", text: "9 working", needsYou: 0, running: 9 });
     expect(agentStatusModel(3, 9)).toEqual({
       kind: "needs-you",
-      text: "3 need you · 9 running",
+      text: "3 need you · 9 working",
 
       needsYou: 3,
       running: 9,
@@ -60,8 +60,8 @@ describe("one agent status from core fields", () => {
   it("uses whole-inbox core counts even when the shown page is empty", () => {
     const page = inbox([]);
     const bell: BellPage = { items: [], attention_count: 3 };
-    expect(agentStatusModel(bell.attention_count, page.counts.working).text).toBe("3 need you · 9 running");
-    expect(agentStatusModel(0, page.counts.working).text).toBe("9 running");
+    expect(agentStatusModel(bell.attention_count, page.counts.working).text).toBe("3 need you · 9 working");
+    expect(agentStatusModel(0, page.counts.working).text).toBe("9 working");
   });
   it("puts questions and reviews under Needs you in core order, with attention not repeated as a reply", () => {
     const needs = row("question", "NeedsInput", true);

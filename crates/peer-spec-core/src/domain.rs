@@ -330,6 +330,48 @@ pub enum WorkbenchError {
         refusal: OwnChangeRefusal,
         detail: String,
     },
+    /// An agent's provider turn ended without its result for the typed reason, which decides
+    /// what follows (an automatic retry, delivering queued follow-ups, offering Settings).
+    /// `detail` is for people.
+    TurnFailed {
+        kind: TurnFailureKind,
+        detail: String,
+    },
+}
+
+/// Why a provider turn ended without its result ([`WorkbenchError::TurnFailed`]). Other turn
+/// failures keep their own variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum TurnFailureKind {
+    /// The provider is not ready for a turn (turned off, not installed, too old, not signed in);
+    /// nothing was sent to it.
+    ProviderSetup,
+    /// The provider or its connection failed for a reason that may pass: its process or event
+    /// stream ended, it went silent, or it reported an error for the turn (overload, rate limit).
+    Transient,
+    /// The provider ended the turn without doing anything: no text, no work steps and no usage.
+    /// The person's message is not counted as received.
+    NoOutput,
+}
+
+impl TurnFailureKind {
+    /// The stable code of a turn failure of this kind; see [`WorkbenchError::code`].
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::ProviderSetup => "turn_provider_setup",
+            Self::Transient => "turn_transient",
+            Self::NoOutput => "turn_no_output",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::ProviderSetup => "Provider not ready",
+            Self::Transient => "Agent turn interrupted",
+            Self::NoOutput => "No answer",
+        }
+    }
 }
 
 /// Why an own change was refused (SPEC-024 design §22, §26). Each reason has its own code
@@ -463,6 +505,7 @@ impl WorkbenchError {
     /// | `context_refused` | [`Self::ContextRefused`] |
     /// | `mixed_specifications` | [`Self::MixedSpecifications`] |
     /// | `document_changed`, `result_shown`, `outside_specification`, `changed_since`, `no_longer_in_history`, `version_missing`, `not_for_guests` | [`Self::OwnChangeRefused`] by [`OwnChangeRefusal`] |
+    /// | `turn_provider_setup`, `turn_transient`, `turn_no_output` | [`Self::TurnFailed`] by [`TurnFailureKind`] |
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => "invalid_input",
@@ -488,6 +531,7 @@ impl WorkbenchError {
             Self::ContextRefused(_) => "context_refused",
             Self::MixedSpecifications(_) => "mixed_specifications",
             Self::OwnChangeRefused { refusal, .. } => refusal.code(),
+            Self::TurnFailed { kind, .. } => kind.code(),
         }
     }
 }
@@ -527,6 +571,10 @@ impl WorkbenchError {
             Self::MixedSpecifications(s) => Self::MixedSpecifications(append(s)),
             Self::OwnChangeRefused { refusal, detail } => Self::OwnChangeRefused {
                 refusal,
+                detail: append(detail),
+            },
+            Self::TurnFailed { kind, detail } => Self::TurnFailed {
+                kind,
                 detail: append(detail),
             },
         }
@@ -570,6 +618,7 @@ impl std::fmt::Display for WorkbenchError {
             Self::ContextRefused(s) => ("Agent context cannot continue", s),
             Self::MixedSpecifications(s) => ("Send these separately", s),
             Self::OwnChangeRefused { refusal, detail } => (refusal.title(), detail),
+            Self::TurnFailed { kind, detail } => (kind.title(), detail),
         };
         write!(f, "{kind}: {detail}")
     }

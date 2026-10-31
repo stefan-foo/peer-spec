@@ -17,13 +17,13 @@ export function HomeSidebarRow({ selected, onSelect }: { selected: boolean; onSe
       className="sidebar-home-row"
       data-selected={selected}
       aria-current={selected ? "page" : undefined}
-      aria-label={count === 0 ? "Home" : `Home, ${String(count)} waiting for you`}
+      aria-label={count === 0 ? "Home" : `Home, ${String(count)} need you`}
       onClick={onSelect}
     >
       <Icon name="home" />
       <span className="sidebar-home-label">Home</span>
       {count > 0 && (
-        <span className="sidebar-home-count" title="Waiting for you" aria-hidden="true">
+        <span className="sidebar-home-count" title="Need you" aria-hidden="true">
           {countLabel(count)}
         </span>
       )}

@@ -10,7 +10,7 @@ import type { CompactCommand } from "../../generated/bindings";
 import { type Projection, replaceRange } from "./mentionProjection";
 
 /** The command as the `/` list shows it. */
-export const compactCommand = { name: "/compact", description: "Compact your agent's context" } as const;
+export const compactCommand = { name: "/compact", description: "Compact your agent’s context" } as const;
 
 const typedCompact = /^\/(?:compact|summarize)$/u;
 
@@ -35,15 +35,15 @@ export function chooseCompact(projection: Projection, start: number, end: number
 export function compactUnavailableText(command: CompactCommand | null): string | null {
   if (command === null || typeof command === "string") return null;
   const { reason } = command.Unavailable;
-  if (typeof reason !== "string") return "Your agent's provider can't compact its context";
+  if (typeof reason !== "string") return "Your agent’s provider can’t compact its context";
   switch (reason) {
     case "NoContext":
       return "Your agent has no context in this discussion yet";
     case "TurnRunning":
-      return "Wait for the agent's turn to finish";
+      return "Wait for the agent’s turn to finish";
     case "Compacting":
       return "Your agent is compacting its context";
     case "ContextCannotContinue":
-      return "Your agent's context can't continue; your next message starts a new one";
+      return "Your agent’s context can’t continue; your next message starts a new one";
   }
 }

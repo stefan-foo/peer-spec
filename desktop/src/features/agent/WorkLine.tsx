@@ -13,7 +13,7 @@ import "./workLine.css";
  * steps are read. Only the summary's clock re-renders every second.
  *
  * A failed or interrupted run that ended with an error is the line's failed state: it opens on its own, with the provider's
- * reason as its last row and Open settings under it. (A discussion's own turn shows its failed state,
+ * reason as its last row, and Open settings under it when the provider is not set up. (A discussion's own turn shows its failed state,
  * with Retry and Dismiss, in the transcript.)
  */
 export function WorkLine({ run }: { run: AgentRun }) {
@@ -79,17 +79,19 @@ export function WorkLine({ run }: { run: AgentRun }) {
                   <p className="agent-work-text" role="alert">
                     {model.failure}
                   </p>
-                  <div className="agent-work-actions">
-                    <Button
-                      size="mini"
-                      variant="borderless"
-                      onClick={() => {
-                        runAppCommand("open_settings");
-                      }}
-                    >
-                      Open settings
-                    </Button>
-                  </div>
+                  {run.failure_kind === "ProviderSetup" && (
+                    <div className="agent-work-actions">
+                      <Button
+                        size="mini"
+                        variant="borderless"
+                        onClick={() => {
+                          runAppCommand("open_settings");
+                        }}
+                      >
+                        Open settings
+                      </Button>
+                    </div>
+                  )}
                 </li>
               )}
             </ol>

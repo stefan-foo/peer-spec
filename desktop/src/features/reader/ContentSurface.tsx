@@ -33,7 +33,7 @@ import type { DocumentKey, ReadingPositions } from "./readerState";
 import { parseInlineSlots, type SlotRect } from "./inlineSlotPlacement";
 import { LinkMenu } from "./LinkMenu";
 import { ReaderOverview, type OverviewMark } from "./ReaderOverview";
-import { framePresentation, themeFonts } from "./readingPresentation";
+import { framePresentation, type ReadingKind, themeFonts } from "./readingPresentation";
 import { parseScrollOverview, type ScrollOverviewReport } from "./scrollOverview";
 import { useReadingPreferences } from "./useReadingPreferences";
 
@@ -162,6 +162,11 @@ interface ContentSurfaceProps {
   onEscape?: (() => void) | undefined;
   /** Gives the find bar this surface's find; `null` when the surface goes away. */
   onFindTarget: (target: FindTarget | null) => void;
+  /**
+   * Whether the surface shows a document or a discussion's messages: the frame gets the matching
+   * width setting (the line width or the discussion width).
+   */
+  readingKind: ReadingKind;
   /** Where a view never read before starts: at its top (documents) or its end (transcripts). */
   startAt?: "top" | "end";
   /**
@@ -290,6 +295,7 @@ export function ContentSurface({
   onRunFailureAction,
   onEscape,
   onFindTarget,
+  readingKind,
   startAt = "top",
   endRequest = 0,
   discussions,
@@ -808,18 +814,21 @@ export function ContentSurface({
     if (ready) syncViewport();
   }, [ready, syncViewport]);
 
-  // The theme and the reading preferences (font, size, line width, line spacing), for documents and
-  // messages alike. Sent before the first render and again when either changes. Until the saved
+  // The theme and the reading preferences (font, size, line spacing and the width of this surface's
+  // kind), for documents and messages alike. Sent before the first render and again when either changes. Until the saved
   // reading preferences are read the frame keeps its defaults.
   useEffect(() => {
     const channel = channelRef.current;
     if (!ready || channel === null || readingPreferences === null) return;
     channel
-      .call("setPresentation", { appearance: theme, ...framePresentation(readingPreferences, themeFonts()) })
+      .call("setPresentation", {
+        appearance: theme,
+        ...framePresentation(readingPreferences, themeFonts(), readingKind),
+      })
       .catch((error: unknown) => {
         report({ kind: "failed", message: `The document theme could not be applied: ${String(error)}` });
       });
-  }, [ready, theme, readingPreferences, report]);
+  }, [ready, theme, readingPreferences, readingKind, report]);
 
   useEffect(() => {
     const channel = channelRef.current;

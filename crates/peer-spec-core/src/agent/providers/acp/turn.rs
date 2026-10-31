@@ -16,7 +16,7 @@
 use super::client::{self, Client};
 use super::file_authority::FileAuthority;
 use crate::agent::{
-    AgentApprovalKind, AgentApprovalRequest, AgentConfiguration, AgentModel, AgentRun,
+    AgentApprovalKind, AgentApprovalRequest, AgentConfiguration, AgentRun,
     AgentRunStatus, AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
     capture::{Capture, attachments::ImageInput},
     choice, continuity, extensions, images_unreadable, instructions,
@@ -47,8 +47,9 @@ pub(in crate::agent) struct Agent {
     pub kind: ProviderKind,
     /// The provider's isolated launch of its ACP server.
     pub command: std::process::Command,
-    /// The models the ready provider listed for this turn.
-    pub models: Vec<AgentModel>,
+    /// The reasoning levels the provider prefers per model. The turn reads the selected model's
+    /// levels from its own session, so no separate model discovery runs per turn.
+    pub preference: client::EffortPreference,
     /// The session mode the launch configuration defines; selected and confirmed before the model.
     pub mode: &'static str,
     /// The provider's Web access switch.
@@ -69,11 +70,10 @@ pub(in crate::agent) fn turn(
     let Agent {
         kind,
         command,
-        models,
+        preference,
         mode,
         web,
     } = agent;
-    let configuration = choice::with_offered_effort(configuration.clone(), &models)?;
     let policy = {
         let reads = state.reads()?;
         ContainmentPolicy::for_version(
@@ -133,6 +133,17 @@ pub(in crate::agent) fn turn(
         "model",
         &configuration.model.model_id,
         stop.cancellation(),
+    )?;
+    // The selected model's levels as this session offers them: a saved level it no longer
+    // offers runs at the model's default (SCN-405), as with a discovered list.
+    let configuration = choice::with_offered_effort(
+        configuration.clone(),
+        &[client::selected_model(
+            &client,
+            &configuration.model.model_id,
+            preference,
+            &model_configuration,
+        )?],
     )?;
     let efforts = client::efforts(kind, &model_configuration)?;
     if !efforts.contains(&configuration.reasoning_effort) {
@@ -208,6 +219,7 @@ pub(in crate::agent) fn turn(
         session_id,
         prompt_id,
         answered: false,
+        worked: false,
         text: String::new(),
         open: None,
         authority,
@@ -304,6 +316,10 @@ struct Live {
     prompt_id: u64,
     /// The primary prompt answered `end_turn`; the turn ends once no steer is in flight.
     answered: bool,
+    /// The agent reported work on the turn: answer or thinking text, a tool call or usage. A
+    /// prompt answered without any (OpenCode ends a prompt it reads as one of its commands so)
+    /// never reached the model, so the context is not counted as having received it.
+    worked: bool,
     text: String,
     open: Option<OpenApproval>,
     authority: FileAuthority,
@@ -354,10 +370,13 @@ impl Live {
                 Ok(Err(reason)) => return Err(unavailable(&reason)),
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(unavailable(&format!(
-                        "{} ended before completing the prompt. Its context will not be resumed automatically.",
-                        self.name()
-                    )));
+                    return Err(crate::agent::turn_failure(
+                        crate::TurnFailureKind::Transient,
+                        &format!(
+                            "{} ended before completing the prompt. Its context will not be resumed automatically.",
+                            self.name()
+                        ),
+                    ));
                 }
             };
             let response = frame.get("method").is_none();
@@ -387,6 +406,9 @@ impl Live {
                         self.name()
                     )));
                 }
+                if !self.worked && self.text.trim().is_empty() {
+                    return Err(crate::agent::no_output(self.name()));
+                }
                 let writer = state.writer()?;
                 continuity::acknowledged(&writer.store.connection, run, capture)?;
                 return FinalOutput::parse(&self.text, false);
@@ -401,8 +423,19 @@ impl Live {
         }
     }
 
-    /// Requires a prompt response to report a completed agent loop.
+    /// Requires a prompt response to report a completed agent loop. An error response is a
+    /// passing failure of the turn (an overloaded or rate-limited backend reports one).
     fn end_turn(&self, frame: Value) -> Result<(), WorkbenchError> {
+        if frame.get("error").is_some() {
+            // Provider error details may include source, credentials or tool output.
+            return Err(crate::agent::turn_failure(
+                crate::TurnFailureKind::Transient,
+                &format!(
+                    "{} reported an error for the turn; its model backend may be busy or limited.",
+                    self.name()
+                ),
+            ));
+        }
         let result = client::response(self.client.provider(), frame)?;
         if result["stopReason"] != "end_turn" {
             return Err(unavailable(&format!(
@@ -506,6 +539,19 @@ impl Live {
     ) -> Result<(), WorkbenchError> {
         let provider = self.client.provider();
         let name = provider.display_name();
+        if matches!(
+            update["sessionUpdate"].as_str(),
+            Some(
+                "agent_thought_chunk"
+                    | "agent_message_chunk"
+                    | "tool_call"
+                    | "tool_call_update"
+                    | "usage_update"
+                    | "plan"
+            )
+        ) {
+            self.worked = true;
+        }
         match update["sessionUpdate"].as_str() {
             Some("agent_thought_chunk") if update["content"]["type"] == "text" => {
                 let text = update["content"]["text"].as_str().ok_or_else(|| {

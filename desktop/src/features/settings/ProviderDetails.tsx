@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 
 import { InfoButton, InlineNotice } from "../../components";
+import { timeOfDay } from "../../components/localTime";
 import type { ProviderProgram as ProgramSettings, ProviderStatus } from "../../generated/bindings";
 import { DetailRow } from "./DetailRow";
 import { GuardedButton } from "./GuardedButton";
@@ -32,7 +33,7 @@ export interface ProviderDetailsProps {
 
 /** "Checked 14:02": when the last check of this provider finished, in the person's locale. */
 function checkedText(at: Date): string {
-  return `Checked ${at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+  return `Checked ${timeOfDay(at)}`;
 }
 
 /** A heading of the details with the fixed height of the neighbouring rows. */
@@ -108,11 +109,13 @@ export function ProviderDetails({
       {enabled && (
         <DetailRow
           label="Models"
-          value={<span>{modelSource.label}</span>}
-          actions={
-            modelSource.explanation === null ? undefined : (
-              <InfoButton title={`About the ${name} model list`} details={modelSource.explanation} />
-            )
+          value={
+            <>
+              <span>{modelSource.label}</span>
+              {modelSource.explanation !== null && (
+                <InfoButton title={`About the ${name} model list`} details={modelSource.explanation} />
+              )}
+            </>
           }
         />
       )}

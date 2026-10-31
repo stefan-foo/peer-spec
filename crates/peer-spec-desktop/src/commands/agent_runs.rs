@@ -128,6 +128,22 @@ pub async fn dismiss_run_failure(
     .await
 }
 
+/// Retry on the discussion's failed run: the core runs its action again as the new run `run_id`,
+/// resending the person's words, unless the discussion went on after it (a newer run exists).
+/// Repeating the same identity returns the admitted run. The new run arrives as `RunChanged`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn retry_failed_run(
+    launched: State<'_, LaunchedWorkbench>,
+    failed_run_id: String,
+    run_id: String,
+) -> Result<AgentRun, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.retry_failed_run(&failed_run_id, &run_id)
+    })
+    .await
+}
+
 /// Starts a new agent session for a discussion whose agent context cannot continue (a failed run
 /// with `context_refused`): its next turn opens a new context that reads the whole discussion
 /// again. Messages, runs and proposals stay. Refused with `Conflict` while the discussion's own
