@@ -138,6 +138,65 @@ pub async fn save_draft(
     .await
 }
 
+/// Adds an excerpt of the posted message `source_message_id` with its note to the reply draft
+/// when `expected_revision` is still its head; the returned draft carries the new revision and
+/// lists the excerpt reply last. The core refuses a source outside the draft's discussion
+/// (`invalid_input`), an excerpt or count over its limit (`limit`) and a stale revision.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn add_draft_excerpt_reply(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+    expected_revision: i64,
+    source_message_id: String,
+    excerpt: String,
+    note: String,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.add_draft_excerpt_reply(
+            &draft_id,
+            expected_revision,
+            &source_message_id,
+            &excerpt,
+            &note,
+        )
+    })
+    .await
+}
+
+/// Replaces the note of the draft's excerpt reply at `index` when `expected_revision` is still
+/// the draft's head, and returns the new draft revision.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn update_draft_excerpt_reply_note(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+    expected_revision: i64,
+    index: u32,
+    note: String,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.update_draft_excerpt_reply_note(&draft_id, expected_revision, index, &note)
+    })
+    .await
+}
+
+/// Takes the draft's excerpt reply at `index` off when `expected_revision` is still the draft's
+/// head, and returns the new draft revision (a draft left empty returns to an unsaved composer).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn remove_draft_excerpt_reply(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+    expected_revision: i64,
+    index: u32,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.remove_draft_excerpt_reply(&draft_id, expected_revision, index)
+    })
+    .await
+}
+
 /// Saves the composer's mode and model choice without touching its text or the provider defaults.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn save_composer_preferences(
