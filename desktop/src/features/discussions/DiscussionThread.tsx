@@ -310,7 +310,8 @@ export function DiscussionThread({
   const { setup, pickable } = useAgentModels();
   const advertised = setup?.models ?? pickable?.models;
   const modelNames = useMemo(() => advertisedModelNames(advertised ?? []), [advertised]);
-  // A turn that ended with an error is the failed state of its work line, with Retry, Open settings and Dismiss.
+  // A turn that ended with an error is the failed state of its work line, with Retry and Dismiss
+  // (and Open settings when its provider is not set up).
   const failure = useTranscriptFailure(
     specificationId,
     selectedId,

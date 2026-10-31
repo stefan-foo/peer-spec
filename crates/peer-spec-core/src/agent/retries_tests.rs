@@ -114,7 +114,8 @@ fn retry_resends_the_persons_words_and_a_newer_run_supersedes_it() {
 
 /// A turn that ended without output is retried once on its own, repeating the request and
 /// recording which run it retries; the retry's own failure is not retried again, and a failure
-/// that would repeat (a provider that is not set up) is not retried at all.
+/// that would repeat (a provider that is not set up) or a turn that asked a question is not
+/// retried at all.
 #[test]
 fn a_failure_before_any_output_is_retried_automatically_once() {
     let fixture = ProposalFixture::new();
@@ -127,6 +128,20 @@ fn a_failure_before_any_output_is_retried_automatically_once() {
     failed.failure_kind = Some(RunFailureKind::NoOutput);
     persistence::save(&app.writer().unwrap().store.connection, &failed).unwrap();
     assert!(!app.start_automatic_retry(&failed.run_id, true).unwrap(), "a stop ends it");
+    let question = |sql: &str| {
+        app.writer()
+            .unwrap()
+            .store
+            .connection
+            .execute(sql, [&failed.run_id])
+            .unwrap();
+    };
+    question("INSERT INTO agent_question_drafts(run_id,request_id,request,answers) VALUES(?1,'q','{}','{}')");
+    assert!(
+        !app.start_automatic_retry(&failed.run_id, false).unwrap(),
+        "a turn that asked a question"
+    );
+    question("DELETE FROM agent_question_drafts WHERE run_id=?1");
     assert!(app.start_automatic_retry(&failed.run_id, false).unwrap());
     let retry = app.list_agent_runs(&fixture.conversation_id).unwrap()[0].clone();
     assert_ne!(retry.run_id, failed.run_id);

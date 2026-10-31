@@ -852,7 +852,10 @@ impl TurnSession {
                 self.capacity_confirmed = true;
                 return Err(unavailable(&message));
             }
-            return Err(transport::rpc_rejection("turn/start", error));
+            return Err(transport::classified(
+                transport::rpc_rejection("turn/start", error),
+                error,
+            ));
         }
         let response = frame
             .result
@@ -1191,10 +1194,14 @@ impl TurnSession {
                     }
                 }
                 if status != "completed" {
-                    return Err(unavailable(&format!(
-                        "Codex turn ended with status {status}. {} Retained output is provisional.",
-                        transport::turn_failure_guidance(&params["turn"]["error"])
-                    )));
+                    let error = &params["turn"]["error"];
+                    return Err(transport::classified(
+                        unavailable(&format!(
+                            "Codex turn ended with status {status}. {} Retained output is provisional.",
+                            transport::turn_failure_guidance(error)
+                        )),
+                        error,
+                    ));
                 }
                 // Outstanding answer receipts can arrive after the terminal event.
                 self.pending_questions.clear();
@@ -1207,10 +1214,13 @@ impl TurnSession {
                         Some(Instant::now() + Duration::from_secs(30));
                     return Ok(());
                 }
-                return Err(unavailable(&format!(
-                    "Codex reported a turn error. {} Retained output is provisional.",
-                    transport::turn_failure_guidance(&params["error"])
-                )));
+                return Err(transport::classified(
+                    unavailable(&format!(
+                        "Codex reported a turn error. {} Retained output is provisional.",
+                        transport::turn_failure_guidance(&params["error"])
+                    )),
+                    &params["error"],
+                ));
             }
             // Codex owns its retry/backoff. Do not resubmit input or fail the conversation.
             _ => {}

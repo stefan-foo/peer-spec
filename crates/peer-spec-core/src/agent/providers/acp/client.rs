@@ -270,13 +270,33 @@ fn offered_efforts(
     Ok((levels, selected))
 }
 
+/// ACP's `auth_required` error code: the agent needs its sign-in before it takes the request.
+const AUTH_REQUIRED: i64 = -32000;
+
+/// The setup failure of a request the agent refused with ACP's `auth_required` error; `None`
+/// for any other response. Its details stay private, as for every refusal.
+pub(super) fn sign_in_required(provider: ProviderKind, frame: &Value) -> Option<WorkbenchError> {
+    let name = provider.display_name();
+    (frame["error"]["code"].as_i64() == Some(AUTH_REQUIRED)).then(|| {
+        crate::agent::turn_failure(
+            crate::TurnFailureKind::ProviderSetup,
+            &format!(
+                "{name} asks you to sign in to its model backend. Sign in, then check {name} in Settings → Providers."
+            ),
+        )
+    })
+}
+
 /// The result of a correlated response; an error response is refused without its details.
 pub(super) fn response(provider: ProviderKind, frame: Value) -> Result<Value, WorkbenchError> {
     let name = provider.display_name();
     if frame.get("error").is_some() {
+        if let Some(failure) = sign_in_required(provider, &frame) {
+            return Err(failure);
+        }
         // Provider errors may include source, credentials or arbitrary tool output.
         return Err(unavailable(&format!(
-            "{name} refused the ACP request."
+            "{name} refused the ACP request. Check its sign-in and the selected model in Settings → Providers."
         )));
     }
     frame
