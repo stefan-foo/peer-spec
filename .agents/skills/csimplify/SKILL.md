@@ -1,5 +1,5 @@
 ---
-name: simplify
+name: csimplify
 description: Simplify recent implementation changes while preserving behavior, and remove code added during those changes only when later refinement clearly superseded it. Use for code cleanup or a simplification pass; preserve intentional API payloads, contract types, and unfinished integration work even when static tools report them unused.
 ---
 
