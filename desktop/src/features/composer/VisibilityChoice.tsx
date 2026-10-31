@@ -47,7 +47,7 @@ export function VisibilityChoice({
       <button
         ref={button}
         type="button"
-        className="composer-chip composer-to-chip"
+        className="composer-chip composer-visibility-chip"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Chat visibility: ${name}`}
