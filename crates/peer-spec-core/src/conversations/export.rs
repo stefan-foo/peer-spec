@@ -4,6 +4,7 @@ use std::fmt::Write;
 
 impl Workbench {
     /// Exports all current message versions in submission order and original inline source evidence.
+    /// Each message's excerpt replies precede its text as Markdown quotes with their notes.
     /// A consistent read transaction on a read-pool connection excludes unposted input; limits fail
     /// instead of copying a partial thread. The writer is not taken.
     pub fn export_discussion(&self, conversation_id: &str) -> Result<String, WorkbenchError> {
@@ -49,7 +50,7 @@ impl Workbench {
             output.push('\n');
         }
         let mut query = transaction.prepare(
-            "SELECT v.actor,v.body,p.label,p.is_self FROM messages m
+            "SELECT v.actor,v.body,p.label,p.is_self,m.id FROM messages m
             JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
             JOIN people p ON p.id=v.person_id
             WHERE m.conversation_id=?1 ORDER BY m.ordinal LIMIT 2001",
@@ -62,7 +63,12 @@ impl Workbench {
             let body: String = row.get(1)?;
             let person: String = row.get(2)?;
             let by_self: bool = row.get(3)?;
-            if count > 2000 || output.len() + body.len() + 32 > 8 * 1024 * 1024 {
+            let message_id: String = row.get(4)?;
+            let quoted = excerpt_replies::markdown(&excerpt_replies::list(
+                &transaction,
+                crate::attachments::Holder::Message(&message_id),
+            )?);
+            if count > 2000 || output.len() + quoted.len() + body.len() + 32 > 8 * 1024 * 1024 {
                 return Err(WorkbenchError::Limit(
                     "Discussion export exceeds 2,000 messages or 8 MiB. Nothing was copied.".into(),
                 ));
@@ -76,7 +82,8 @@ impl Workbench {
                 (Actor::LocalHuman, false) => format!("Comment · {person}"),
                 (Actor::Provider { .. }, false) => format!("Agent · {person}'s agent"),
             };
-            writeln!(output, "## {label}\n\n{}\n", body.trim_end_matches('\n')).unwrap();
+            let text = format!("{quoted}{body}");
+            writeln!(output, "## {label}\n\n{}\n", text.trim_end_matches('\n')).unwrap();
         }
         Ok(output)
     }

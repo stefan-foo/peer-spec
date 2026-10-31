@@ -104,10 +104,31 @@ struct CapturedMessage {
     /// stay in the object store ([`attachments`] copies the ones a turn states).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<crate::attachments::Attachment>,
+    /// The excerpts the message replies to (SPEC-033 REQ-252.5), in order, with whom each quotes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    excerpt_replies: Vec<CapturedExcerptReply>,
     /// The owner's agent wrote it in an ask beside the discussion's turn (`agent::asks`), in a
     /// context of its own, so the discussion's context has not received it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     ask_answer: bool,
+}
+
+/// One excerpt reply of a captured message: the excerpt and note as posted, and who wrote the
+/// quoted message, read at capture. The source's identity is not kept, so being quoted never makes
+/// a message count as used by the run (`conversations::retraction`).
+#[derive(Clone, Serialize, Deserialize)]
+struct CapturedExcerptReply {
+    /// The quoted message's author; `None` when it was withdrawn before the capture (D20).
+    source: Option<CapturedSource>,
+    excerpt: String,
+    note: String,
+}
+
+/// Who wrote the message an excerpt reply quotes: its stored actor and its person.
+#[derive(Clone, Serialize, Deserialize)]
+struct CapturedSource {
+    actor: String,
+    author: CapturedPerson,
 }
 
 /// The latest explicitly revised human request for one immutable message version. Frozen from
@@ -320,6 +341,57 @@ fn agent_name(owner: &CapturedPerson) -> String {
         CapturedPerson::Owner => "you".into(),
         CapturedPerson::Other { name } => format!("{name}'s agent"),
     }
+}
+
+/// Who wrote the message `reply` quotes, as the agent reads it.
+fn source_author_name(owner_name: Option<&str>, reply: &CapturedExcerptReply) -> String {
+    let Some(source) = &reply.source else {
+        return "a message that was withdrawn".into();
+    };
+    if source.actor == crate::conversations::Actor::PeerSpec.to_stored() {
+        "Peer Spec (the app)".into()
+    } else if source.actor == crate::conversations::Actor::LocalHuman.to_stored() {
+        person_name(owner_name, &source.author)
+    } else {
+        agent_name(&source.author)
+    }
+}
+
+/// The excerpt replies of `message` as the agent reads them in a discussion entry: who wrote the
+/// quoted message, the excerpt and the note.
+fn excerpt_reply_entries(
+    owner_name: Option<&str>,
+    message: &CapturedMessage,
+) -> Vec<serde_json::Value> {
+    message
+        .excerpt_replies
+        .iter()
+        .map(|reply| {
+            serde_json::json!({
+                "source_author": source_author_name(owner_name, reply),
+                "excerpt": reply.excerpt,
+                "note": reply.note,
+            })
+        })
+        .collect()
+}
+
+/// The trigger message's text as its turn's request: each excerpt it replies to as a Markdown
+/// quote, after who wrote it and followed by the note, then the message's text (SPEC-033).
+fn request_text(owner_name: Option<&str>, trigger: &CapturedMessage) -> String {
+    let mut text = String::new();
+    for reply in &trigger.excerpt_replies {
+        text.push_str(&format!(
+            "Replying to an excerpt of {}:\n",
+            source_author_name(owner_name, reply)
+        ));
+        text.push_str(&crate::conversations::excerpt_replies::quote(
+            &reply.excerpt,
+            &reply.note,
+        ));
+    }
+    text.push_str(&trigger.body);
+    text
 }
 
 /// Who wrote `message` as the agent reads it.
@@ -1024,6 +1096,7 @@ fn capture_messages(
             body: row.get(3)?,
             author: Some(CapturedPerson::from_row(row, 4)?),
             attachments: Vec::new(),
+            excerpt_replies: Vec::new(),
             ask_answer: row.get(6)?,
         })
     })? {
@@ -1037,10 +1110,52 @@ fn capture_messages(
     let ids: Vec<String> = messages.iter().map(|message| message.id.clone()).collect();
     let mut attachments =
         crate::attachments::list_many(connection, crate::attachments::HolderKind::Message, &ids)?;
+    let mut replies = captured_excerpt_replies(connection, conversation_id)?;
     for message in &mut messages {
         message.attachments = attachments.remove(&message.id).unwrap_or_default();
+        message.excerpt_replies = replies.remove(&message.id).unwrap_or_default();
     }
     Ok(messages)
+}
+
+/// The excerpt replies of the messages of `conversation_id`, in order, keyed by message, each with
+/// the current author of the message it quotes (none for a withdrawn one).
+fn captured_excerpt_replies(
+    connection: &rusqlite::Connection,
+    conversation_id: &str,
+) -> Result<std::collections::HashMap<String, Vec<CapturedExcerptReply>>, WorkbenchError> {
+    let mut query = connection.prepare(
+        "SELECT e.message_id,e.excerpt,e.note,v.actor,p.is_self,p.label
+         FROM messages m JOIN message_excerpt_replies e ON e.message_id=m.id
+         LEFT JOIN messages s ON s.id=e.source_message_id
+         LEFT JOIN message_versions v ON v.message_id=s.id AND v.version=s.version
+         LEFT JOIN people p ON p.id=v.person_id
+         WHERE m.conversation_id=?1 ORDER BY e.message_id,e.ordinal",
+    )?;
+    let rows = query.query_map([conversation_id], |row| {
+        let source = match row.get::<_, Option<String>>(3)? {
+            Some(actor) => Some(CapturedSource {
+                actor,
+                author: CapturedPerson::from_row(row, 4)?,
+            }),
+            None => None,
+        };
+        Ok((
+            row.get::<_, String>(0)?,
+            CapturedExcerptReply {
+                source,
+                excerpt: row.get(1)?,
+                note: row.get(2)?,
+            },
+        ))
+    })?;
+    let mut found: std::collections::HashMap<String, Vec<CapturedExcerptReply>> =
+        std::collections::HashMap::new();
+    for row in rows {
+        let (message, reply) = row?;
+        found.entry(message).or_default().push(reply);
+    }
+    Ok(found)
 }
 
 /// File-system inputs of a new capture, prepared before the admission transaction (REQ-050.1):
@@ -1365,10 +1480,11 @@ pub(super) fn freeze_prepared(
         && !(owner_input.single_worker && intent == AgentActionIntent::RequestEdit)
     {
         "Continue: respond to the messages since your last turn without repeating your last reply."
+            .to_owned()
     } else {
-        &trigger.body
+        request_text(owner_name.as_deref(), trigger)
     };
-    let prompt_input = PromptInput::freeze(template, request, &repository)?;
+    let prompt_input = PromptInput::freeze(template, &request, &repository)?;
     // Proposals, review comments and delegated editing jobs exist only in a specification.
     let ((prior_proposals, prior_proposals_omitted), review_comments, delegated_jobs) =
         match &owner_input.specification_id {
@@ -2308,6 +2424,12 @@ fn untrusted_entries(
                     "from": author_name(manifest.owner_name.as_deref(), message),
                     "body": message.body,
                 });
+                if !message.excerpt_replies.is_empty() {
+                    entry["excerpt_replies"] = serde_json::Value::Array(excerpt_reply_entries(
+                        manifest.owner_name.as_deref(),
+                        message,
+                    ));
+                }
                 if !message.attachments.is_empty() {
                     entry["attachments"] = serde_json::Value::Array(
                         attachments::described_message(manifest, message, attachments),
@@ -3294,6 +3416,7 @@ Later.
             body: String::new(),
             author: Some(author),
             attachments: Vec::new(),
+            excerpt_replies: Vec::new(),
             ask_answer: false,
         };
         let anna = CapturedPerson::Other {
@@ -4327,6 +4450,100 @@ Later.
         assert_eq!(
             messages,
             serde_json::json!([{"from": "Anna's agent", "body": "Anna's agent answers"}])
+        );
+    }
+
+    /// SPEC-033 REQ-252.5: each discussion entry lists its message's excerpt replies with the
+    /// quoted message's author, and the trigger prompt states the trigger's excerpt replies as
+    /// quotes with their notes before its text. A withdrawn source is named as such.
+    #[test]
+    fn excerpt_replies_reach_the_discussion_entries_and_the_trigger_prompt() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let first = app.list_messages(&fixture.conversation_id, 0).unwrap()[0]
+            .id
+            .clone();
+        let post = |text: &str, excerpt: &str, note: &str| {
+            let draft = app
+                .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+                .unwrap();
+            let draft = app
+                .add_draft_excerpt_reply(&draft.id, draft.revision, &first, excerpt, note)
+                .unwrap();
+            let draft = app
+                .save_draft(&draft.id, draft.revision, &draft.title, text)
+                .unwrap();
+            app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+                .unwrap();
+        };
+        post("Earlier reply", "exact changes", "Which ones?");
+        post("Trigger text", "Suggest", "Start here");
+        let version = app
+            .read_conversation(&fixture.conversation_id)
+            .unwrap()
+            .message_version;
+        let configuration = AgentConfiguration {
+            executable_path: "/unused".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        let capture = prepare(
+            &app.writer().unwrap(),
+            &fixture.conversation_id,
+            version,
+            &uuid::Uuid::new_v4().to_string(),
+            &configuration,
+        )
+        .unwrap();
+        capture
+            .write_turn_context(
+                &Continuation::new_context(),
+                false,
+                true,
+                &[],
+                crate::agent::InputSupport::Supported,
+            )
+            .unwrap();
+        let context = capture
+            .additional_context(EditingMeans::ConfinedCommands, None)
+            .unwrap();
+        let messages: Vec<serde_json::Value> =
+            serde_json::from_str(context["peerspec_discussion"]["value"].as_str().unwrap())
+                .unwrap();
+        let earlier = messages
+            .iter()
+            .find(|message| message["body"] == "Earlier reply")
+            .unwrap();
+        assert_eq!(
+            earlier["excerpt_replies"],
+            serde_json::json!([{"source_author": "your user", "excerpt": "exact changes",
+                "note": "Which ones?"}])
+        );
+        assert!(
+            messages
+                .iter()
+                .filter(|message| message["body"] != "Earlier reply")
+                .all(|message| message.get("excerpt_replies").is_none())
+        );
+        assert!(
+            capture.turn_prompt().unwrap().contains(
+                "Replying to an excerpt of your user:\n> Suggest\n\nStart here\n\nTrigger text"
+            ),
+            "{}",
+            capture.turn_prompt().unwrap()
+        );
+        let withdrawn = CapturedExcerptReply {
+            source: None,
+            excerpt: "Gone".into(),
+            note: String::new(),
+        };
+        assert_eq!(
+            source_author_name(None, &withdrawn),
+            "a message that was withdrawn"
         );
     }
 }

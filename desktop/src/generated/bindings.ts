@@ -2833,6 +2833,11 @@ export type Draft = {
 	body: string,
 	/**  The files this revision carries, in order; a submission posts them with its text. */
 	attachments: Attachment[],
+	/**
+	 *  The excerpts this revision replies to, in the order they were added; a submission posts
+	 *  them with its text, and the revision after a submission has none.
+	 */
+	excerpt_replies: ExcerptReply[],
 };
 
 /**  A saved draft revision the interface names. */
@@ -3055,6 +3060,20 @@ export type Enforcement =
 /**  The kind of one affected file (SPEC-016 REQ-101.1). Interfaces name it `ProposalEntryKind`. */
 export type EntryKind = "Modified" | "Added" | "Deleted";
 
+/**
+ *  One excerpt of a message in the same discussion that a message, draft or follow-up replies to,
+ *  with the author's note. The excerpt is the rendered text the person selected, not Markdown
+ *  source.
+ */
+export type ExcerptReply = {
+	source_message_id: string,
+	excerpt: string,
+	/**  What the person wrote about the excerpt; may be empty. */
+	note: string,
+	/**  The source message was withdrawn after the excerpt was taken (D20); read, never stored. */
+	source_withdrawn: boolean,
+};
+
 /**  One workspace entry left out of a derived proposal, with its reason. */
 export type ExcludedFile = {
 	relative_path: string,
@@ -3112,6 +3131,8 @@ export type FollowUp = {
 	state: FollowUpState,
 	/**  The files it posts with its text, in order. */
 	attachments: Attachment[],
+	/**  The excerpts it replies to, in order; posted with its text. */
+	excerpt_replies: ExcerptReply[],
 };
 
 /**  What [`Workbench::ask_follow_up_now`] did. */
@@ -3849,6 +3870,8 @@ export type Message = {
 	suggested_replies: string[],
 	/**  The files posted with the message, in order; every version of the message has them. */
 	attachments: Attachment[],
+	/**  The excerpts the message replies to, in order; immutable, every version has them (D16). */
+	excerpt_replies: ExcerptReply[],
 	/**
 	 *  For a design request's message, the screen of each picture and the attachment that holds
 	 *  it, or why it is missing (SPEC-024 REQ-183); empty for every other message.
