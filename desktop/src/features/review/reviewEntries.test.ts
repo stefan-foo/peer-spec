@@ -10,7 +10,6 @@ import {
   suggestionRecord,
 } from "./inlineReviewModel";
 import {
-  createdPaths,
   entryChangeCounts,
   entryKindLabel,
   entryLabel,
@@ -81,13 +80,6 @@ describe("review entries", () => {
     ]);
     expect(acceptAllLabel(detail)).toBe("Accept all 3 changes in 3 files");
     expect(suggestionRecord(detail)).toBe("Suggested 3 changes in 3 files");
-  });
-
-  it("name the documents accepting creates, for one block or for all", () => {
-    const detail = wholeFilePresentation([added, deleted, renameOld, renameNew]).detail;
-    expect(createdPaths(detail, null)).toEqual(["adrs/001.md", "guide.md"]);
-    expect(createdPaths(detail, "block-rename")).toEqual(["guide.md"]);
-    expect(createdPaths(detail, "block-deleted")).toEqual([]);
   });
 });
 

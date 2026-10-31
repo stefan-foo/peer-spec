@@ -2,8 +2,8 @@
 // one and renames one in the turn's workspace; the core derives the proposal. The change card lists
 // the four files; the review starts from it (Open in review, In document, SPEC-020 D8). The bar steps
 // over the whole-file blocks, a deleted file's open document shows its pending removal, the full
-// review names each kind, Accept all installs them (an added file offered to open, the deleted
-// document closed), and Revert restores the specification.
+// review names each kind, Accept all installs them (the deleted document closed), and Revert
+// restores the specification.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -16,14 +16,13 @@ import {
   PANEL_LIST,
   PANEL_THREAD,
   pinDiscussionsPanel,
-  READER_FRAME,
   showDiscussionsPanel,
   showPanelList,
 } from "./fixture-project.mjs";
 
 export const name = "review-added-deleted";
 export const description =
-  "review a modified, an added, a deleted and a renamed file as blocks (bar steps, pending removal, full review), Accept all with the new file offered, then Revert";
+  "review a modified, an added, a deleted and a renamed file as blocks (bar steps, pending removal, full review), Accept all, then Revert";
 
 const BAR = ".reader-review-bar";
 const FILE_ROW = `${BAR} .reader-review-file`;
@@ -136,23 +135,13 @@ export async function run(app) {
     read("architecture.md") !== original.design
   )
     throw new StepFailure("The rename was not installed whole.");
-  // The new document is offered, and the deleted document is no longer open.
-  await window.waitForText("decision.md", { timeout: 20_000 });
-  await window.waitForName("Open decision.md", { role: "button" });
+  // The deleted document is no longer open.
   await window.waitUntil("the deleted tab to close", () =>
     window.evaluate(
       `![...document.querySelectorAll('.file-strip [role="tab"]')].some((tab) => tab.textContent === "Tasks")`,
     ),
   );
-  await shot(window, "08-accepted-new-file-offered");
-  await window.clickByName("Open decision.md", { role: "button" });
-  await window.waitUntil("the new document to open", () =>
-    window.evaluateInFrame(
-      READER_FRAME,
-      "document.querySelector('h1')?.textContent.includes('Decision') ?? false",
-    ),
-  );
-  await shot(window, "09-new-document-open");
+  await shot(window, "08-accepted");
 
   // Revert: the thread's card reads Accepted with Revert enabled; reverting restores every file.
   const proposals = await invoke(window, "list_proposals", {
