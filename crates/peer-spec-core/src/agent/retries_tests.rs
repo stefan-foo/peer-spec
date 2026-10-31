@@ -142,7 +142,15 @@ fn a_failure_before_any_output_is_retried_automatically_once() {
         "a turn that asked a question"
     );
     question("DELETE FROM agent_question_drafts WHERE run_id=?1");
+    let before = app.core.changes().latest_sequence();
     assert!(app.start_automatic_retry(&failed.run_id, false).unwrap());
+    assert!(
+        app.core.changes().notices_after(before).into_iter().any(|notice| matches!(
+            &notice.kind,
+            crate::ChangeKind::ConversationChanged { conversation_id, .. } if *conversation_id == fixture.conversation_id
+        )),
+        "the discussion's readers learn of the retry"
+    );
     let retry = app.list_agent_runs(&fixture.conversation_id).unwrap()[0].clone();
     assert_ne!(retry.run_id, failed.run_id);
     assert_eq!(frozen_request(&app, &retry.run_id), (body, true));
