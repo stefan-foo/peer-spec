@@ -11,10 +11,23 @@ export interface PeerSpecViewerDocument {
   revision: string;
 }
 
+/** An extension's saved preferences: a JSON object of at most 16 KiB. */
+export type PeerSpecViewerPreferences = Record<string, unknown>;
+
 /** What `onLoad` callbacks receive. */
 export interface PeerSpecViewerLoad {
   document: PeerSpecViewerDocument;
   appearance: PeerSpecAppearance;
+  /**
+   * What `saveViewState` last kept for this document during this app session; `null` when
+   * nothing is kept (or the host is older).
+   */
+  viewState: unknown;
+  /**
+   * What `savePreferences` last saved for this extension; `null` when nothing is saved, the host
+   * has not read them yet (a later load carries them), or the host is older.
+   */
+  preferences: PeerSpecViewerPreferences | null;
 }
 
 /** Frame to host, posted once at startup. */
@@ -28,6 +41,21 @@ export interface PeerSpecLoadMessage {
   version: 1;
   document: PeerSpecViewerDocument;
   appearance: PeerSpecAppearance;
+  viewState?: unknown;
+  preferences?: PeerSpecViewerPreferences | null;
+}
+
+/** Frame to host: keep `state` (JSON, at most 256 KiB) for the document at `path` until the app quits. */
+export interface PeerSpecViewStateMessage {
+  type: "peer-spec/view-state";
+  path: string;
+  state: unknown;
+}
+
+/** Frame to host: save `preferences` (a JSON object, at most 16 KiB) for the extension. */
+export interface PeerSpecPreferencesMessage {
+  type: "peer-spec/preferences";
+  preferences: PeerSpecViewerPreferences;
 }
 
 /** Frame to host: a question for the extension's program (needs `requests = true`). */
@@ -59,6 +87,19 @@ export interface PeerSpecViewerApi {
    * whose message says why there is none. At most 4 requests wait at once.
    */
   request<Result = unknown>(method: string, params?: unknown): Promise<Result>;
+
+  /**
+   * Keeps `state` (JSON, at most 256 KiB; larger is ignored) for the document shown until the app
+   * quits; that document's later loads return it as `viewState`. Does nothing before the first load.
+   */
+  saveViewState(state: unknown): void;
+
+  /**
+   * Saves `preferences` (a plain JSON object, at most 16 KiB; larger is ignored) for this
+   * extension, shared by all its documents and windows, kept across restarts and removed on
+   * uninstall. Throws a `TypeError` unless it is a plain object.
+   */
+  savePreferences(preferences: PeerSpecViewerPreferences): void;
 }
 
 declare global {

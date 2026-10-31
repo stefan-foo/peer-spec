@@ -108,7 +108,35 @@ pub async fn plugin_request(
     .await
 }
 
-/// Removes extension `plugin_id` and its files.
+/// The preferences the viewer of extension `plugin_id` saved, as JSON object text, or `None`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn plugin_preferences(
+    launched: State<'_, LaunchedWorkbench>,
+    plugin_id: String,
+) -> Result<Option<String>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.plugin_preferences(&plugin_id)
+    })
+    .await
+}
+
+/// Saves `preferences` (JSON object text, at most 16 KiB) for the viewer of extension
+/// `plugin_id`, replacing what it saved before.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_plugin_preferences(
+    launched: State<'_, LaunchedWorkbench>,
+    plugin_id: String,
+    preferences: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_plugin_preferences(&plugin_id, preferences)
+    })
+    .await
+}
+
+/// Removes extension `plugin_id`, its files and its saved preferences.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn uninstall_plugin(
     launched: State<'_, LaunchedWorkbench>,
