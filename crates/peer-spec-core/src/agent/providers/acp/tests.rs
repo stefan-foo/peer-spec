@@ -532,6 +532,40 @@ fn edits_become_proposals_and_leave_canonical_source_unchanged() {
     );
 }
 
+/// A backend that is not signed in fails the turn as provider setup, never as a passing failure:
+/// an agent that lists no model fails before any prompt, and a prompt refused with ACP's
+/// `auth_required` fails with it.
+#[test]
+fn a_signed_out_backend_fails_the_turn_as_provider_setup() {
+    let mut signed_out = script(completed("Must not be sent."));
+    signed_out["rules"].as_array_mut().unwrap().insert(
+        0,
+        json!({"method":"session/new","steps":[{"respond":{"sessionId":"oc-session",
+            "configOptions":[{"id":"model","type":"select","currentValue":"","options":[]}]}}]}),
+    );
+    let refused = script(json!([{"error":{"code":-32000,"message":"Authentication required"}}]));
+    for (agent, prompted) in [(signed_out, false), (refused, true)] {
+        let provider = FakeAgent::new(agent);
+        let run = provider.ask(AgentActionIntent::Answer);
+        let run = provider.wait(&run.run_id, |run| !run.status.is_active());
+        assert_eq!(run.status, AgentRunStatus::Failed);
+        assert_eq!(
+            run.failure_kind,
+            Some(crate::agent::RunFailureKind::ProviderSetup),
+            "{:?}",
+            run.error
+        );
+        assert!(run.error.unwrap().contains("Settings → Providers"));
+        assert_eq!(
+            provider
+                .frames()
+                .iter()
+                .any(|frame| frame["method"] == "session/prompt"),
+            prompted
+        );
+    }
+}
+
 #[test]
 fn model_catalog_rejects_missing_and_duplicate_models() {
     let provider = ProviderKind::OpenCode;

@@ -644,11 +644,28 @@ fn saved_project_approvals_and_failures_are_refused_without_their_detail() {
     let server = FakeServer::with_turns(json!([[{"fail":"ProviderAuthError"}]]));
     let failed = server.finished(AgentActionIntent::Answer);
     assert_eq!(failed.status, AgentRunStatus::Failed);
+    // A rejected sign-in is the provider's setup: it is neither retried nor followed on its own.
+    assert_eq!(
+        failed.failure_kind,
+        Some(crate::agent::RunFailureKind::ProviderSetup)
+    );
     let error = failed.error.unwrap();
     assert!(
         error.contains("ProviderAuthError") && !error.contains("secret"),
         "{error}"
     );
+    drop(server);
+
+    // A server without a connected backend lists no model: not signed in, and nothing is sent.
+    let server = FakeServer::new(json!({"models": []}));
+    let signed_out = server.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        signed_out.failure_kind,
+        Some(crate::agent::RunFailureKind::ProviderSetup),
+        "{:?}",
+        signed_out.error
+    );
+    assert!(server.requests("POST", "/prompt").is_empty());
 }
 
 #[test]

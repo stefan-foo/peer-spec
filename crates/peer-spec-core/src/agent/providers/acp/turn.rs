@@ -119,6 +119,17 @@ pub(in crate::agent) fn turn(
                 stop.cancellation(),
             )?;
             let id = client::required_text(kind, &session, "sessionId")?.to_owned();
+            // An agent that lists no model has no connected backend: it is not signed in, and
+            // no prompt is sent (its own session tells, so no discovery runs per turn).
+            if client::model_options(kind, &session)?.is_empty() {
+                return Err(crate::agent::turn_failure(
+                    crate::TurnFailureKind::ProviderSetup,
+                    &format!(
+                        "{name} has no connected model backend. Sign in to one, then check {name} in Settings → Providers. No prompt was sent.",
+                        name = kind.display_name()
+                    ),
+                ));
+            }
             let writer = state.writer()?;
             continuity::pending(&writer.store.connection, run)?;
             continuity::bind(&writer.store.connection, run, &id, &boundary)?;
@@ -424,9 +435,13 @@ impl Live {
     }
 
     /// Requires a prompt response to report a completed agent loop. An error response is a
-    /// passing failure of the turn (an overloaded or rate-limited backend reports one).
+    /// provider-setup failure when it is ACP's `auth_required`, else a passing failure of the turn
+    /// (an overloaded or rate-limited backend reports one).
     fn end_turn(&self, frame: Value) -> Result<(), WorkbenchError> {
         if frame.get("error").is_some() {
+            if let Some(failure) = client::sign_in_required(self.client.provider(), &frame) {
+                return Err(failure);
+            }
             // Provider error details may include source, credentials or tool output.
             return Err(crate::agent::turn_failure(
                 crate::TurnFailureKind::Transient,

@@ -344,8 +344,9 @@ pub enum WorkbenchError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum TurnFailureKind {
-    /// The provider is not ready for a turn (turned off, not installed, too old, not signed in);
-    /// nothing was sent to it.
+    /// The provider is not ready for a turn (turned off, not installed, too old, not signed in),
+    /// or its backend refused the turn's sign-in or model; every next turn would fail the same way
+    /// until the person fixes it in Settings.
     ProviderSetup,
     /// The provider or its connection failed for a reason that may pass: its process or event
     /// stream ended, it went silent, or it reported an error for the turn (overload, rate limit).

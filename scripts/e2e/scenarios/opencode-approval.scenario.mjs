@@ -15,7 +15,7 @@ import {
   openCodePermission,
 } from "./fake-provider.mjs";
 import { addFixtureProject, openFixtureDocument, PANEL_THREAD } from "./fixture-project.mjs";
-import { fixtureSpecification, openDiscussionRow, transcriptShows } from "./conversation-steps.mjs";
+import { fixtureSpecification, openDiscussionRow, TRANSCRIPT, transcriptShows } from "./conversation-steps.mjs";
 
 export const name = "opencode-approval";
 export const description =
@@ -60,8 +60,12 @@ export async function run(app) {
   const first = await ask(window, specification.id, "Run one command", OPENCODE_CHOICE);
   await openDiscussionRow(window, "Run one command");
   await expectCard(window, first);
-  const status = await window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .agent-run-status`)})?.textContent ?? null`);
-  if (status !== "Waiting for your approval") throw new StepFailure(`The status line reads ${JSON.stringify(status)}, expected "Waiting for your approval".`);
+  // The form replaces the run's status line; the transcript's work line says the turn waits.
+  await window.waitUntil(
+    "the work line to wait for you",
+    () => window.evaluateInFrame(TRANSCRIPT, `[...document.querySelectorAll(".discussion-work-label")].some((label) => label.textContent === "Waiting for you")`),
+    { timeout: 20_000 },
+  );
   const buttons = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${CARD} button`)})].map((button) => button.getAttribute("aria-label") ?? button.textContent)`);
   if (JSON.stringify(buttons) !== JSON.stringify(["Deny", "Allow", "More approval options"])) {
     throw new StepFailure(`The card's buttons are ${JSON.stringify(buttons)}; expected Deny, Allow and More approval options.`);

@@ -718,10 +718,7 @@ impl Live {
                                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
                     })
                     .unwrap_or("unknown");
-                return Err(crate::agent::turn_failure(
-                    crate::TurnFailureKind::Transient,
-                    &format!("OpenCode could not complete the turn ({reason})."),
-                ));
+                return Err(execution_failure(reason));
             }
             "session.execution.interrupted" if root => {
                 return Err(unavailable("OpenCode interrupted the turn."));
@@ -1496,9 +1493,50 @@ fn form_answer(fields: &[(String, bool)], answers: &[AgentAnswer]) -> Value {
     Value::Object(answer)
 }
 
+/// OpenCode's error types (`session.execution.failed`) that say its model backend is not set up:
+/// a missing or expired sign-in, or a model the backend does not know. Every next turn repeats
+/// them until the person fixes the provider.
+const SETUP_ERRORS: [&str; 4] = [
+    "ProviderAuthError",
+    "ProviderModelNotFoundError",
+    "ModelNotFoundError",
+    "ProviderInitError",
+];
+
+/// The failure of a turn OpenCode ended with the error type `reason`: a provider-setup failure
+/// for [`SETUP_ERRORS`], else a passing one (an overloaded, rate-limited or unreachable backend).
+fn execution_failure(reason: &str) -> WorkbenchError {
+    if SETUP_ERRORS.contains(&reason) {
+        return crate::agent::turn_failure(
+            crate::TurnFailureKind::ProviderSetup,
+            &format!(
+                "OpenCode could not use its model backend ({reason}). Sign in to the backend or choose another model, then check OpenCode in Settings → Providers."
+            ),
+        );
+    }
+    crate::agent::turn_failure(
+        crate::TurnFailureKind::Transient,
+        &format!("OpenCode could not complete the turn ({reason})."),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backend_that_is_not_set_up_fails_as_provider_setup() {
+        for (reason, code) in [
+            ("ProviderAuthError", "turn_provider_setup"),
+            ("ProviderModelNotFoundError", "turn_provider_setup"),
+            ("APIError", "turn_transient"),
+            ("unknown", "turn_transient"),
+        ] {
+            let failure = execution_failure(reason);
+            assert_eq!(failure.code(), code, "{reason}");
+            assert!(failure.to_string().contains(reason), "{failure}");
+        }
+    }
 
     #[test]
     fn message_ids_ascend_in_opencode_form() {

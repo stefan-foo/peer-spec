@@ -79,7 +79,7 @@ export async function run(app) {
   const shown = await window.evaluateInFrame(TRANSCRIPT_FRAME, `[...document.querySelectorAll(${JSON.stringify(ACTION_BUTTONS)})].map((button) => ({ label: button.textContent.trim(), title: button.title }))`);
   const labels = shown.map((button) => button.label);
   const tooltip = shown.find((button) => button.label === "Start new session")?.title;
-  if (JSON.stringify(labels) !== JSON.stringify(["Start new session", "Open settings", "Dismiss"])
+  if (JSON.stringify(labels) !== JSON.stringify(["Start new session", "Dismiss"])
     || tooltip !== "Starts a new agent session for this discussion. It reads the whole discussion again.") {
     throw new StepFailure(`The refused turn offers ${JSON.stringify(shown)}.`);
   }

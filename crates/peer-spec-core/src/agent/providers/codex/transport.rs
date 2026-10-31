@@ -321,6 +321,37 @@ pub(super) fn capacity_message(error: &Value) -> Option<String> {
     (lower.contains("model") && lower.contains("at capacity")).then(|| message.to_owned())
 }
 
+/// The connection categories of `codexErrorInfo` that carry the HTTP status of the failure.
+const CONNECTION_CATEGORIES: [&str; 4] = [
+    "httpConnectionFailed",
+    "responseStreamConnectionFailed",
+    "responseStreamDisconnected",
+    "responseTooManyFailedAttempts",
+];
+
+/// Whether `error` (a turn error, or an RPC rejection's error with its `data`) says Codex could
+/// not authenticate: an expired or missing sign-in, which every next turn repeats until the
+/// person signs in again.
+pub(super) fn authentication_failed(error: &Value) -> bool {
+    [error, &error["data"]].into_iter().any(|error| {
+        let info = &error["codexErrorInfo"];
+        info.as_str() == Some("unauthorized")
+            || CONNECTION_CATEGORIES
+                .iter()
+                .any(|category| info[*category]["httpStatusCode"].as_u64() == Some(401))
+    })
+}
+
+/// `failure` of a turn as a provider-setup failure ([`crate::agent::setup_failure`]) when its
+/// `error` says Codex could not authenticate; otherwise unchanged.
+pub(super) fn classified(failure: WorkbenchError, error: &Value) -> WorkbenchError {
+    if authentication_failed(error) {
+        crate::agent::setup_failure(failure)
+    } else {
+        failure
+    }
+}
+
 /// The guidance for a failed turn: [`error_guidance`], else a generic account and configuration hint.
 pub(super) fn turn_failure_guidance(error: &Value) -> &'static str {
     error_guidance(error)
@@ -355,12 +386,7 @@ pub(super) fn error_guidance(error: &Value) -> Option<&'static str> {
             _ => None,
         };
     }
-    for category in [
-        "httpConnectionFailed",
-        "responseStreamConnectionFailed",
-        "responseStreamDisconnected",
-        "responseTooManyFailedAttempts",
-    ] {
+    for category in CONNECTION_CATEGORIES {
         if let Some(detail) = info.get(category).and_then(Value::as_object) {
             return Some(match detail.get("httpStatusCode").and_then(Value::as_u64) {
                 Some(401) => "Codex could not authenticate. Sign in to Codex again, then retry.",
@@ -437,6 +463,26 @@ mod tests {
                 rpc_rejection("turn/start", &json!({"code":-32000,"data":error})).to_string();
             assert!(rejected.contains(expected), "{rejected}");
             assert!(!rejected.contains("SECRET"));
+        }
+        for (error, signed_out) in [
+            (json!({"codexErrorInfo":"unauthorized"}), true),
+            (
+                json!({"code":-32000,"data":{"codexErrorInfo":{"responseStreamConnectionFailed":{"httpStatusCode":401}}}}),
+                true,
+            ),
+            (json!({"codexErrorInfo":"rateLimitExceeded"}), false),
+            (
+                json!({"codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":429}}}),
+                false,
+            ),
+        ] {
+            assert_eq!(authentication_failed(&error), signed_out, "{error}");
+            let code = classified(rpc_rejection("turn/start", &error), &error).code();
+            assert_eq!(
+                code == "turn_provider_setup",
+                signed_out,
+                "{error}: {code}"
+            );
         }
         for error in [
             json!({"message":"unauthorized SECRET"}),

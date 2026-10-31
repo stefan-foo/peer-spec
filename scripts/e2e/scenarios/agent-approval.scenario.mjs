@@ -3,10 +3,9 @@
 // holds the turn. Allow lets the turn finish with the answer it gives when allowed; in a second
 // discussion Deny finishes it with the answer it gives when refused. The card is gone after each.
 
-import { StepFailure } from "../window.mjs";
 import { ask, installFakeProvider } from "./fake-provider.mjs";
 import { addFixtureProject, openFixtureDocument, PANEL_THREAD } from "./fixture-project.mjs";
-import { fixtureSpecification, openDiscussionRow, transcriptShows } from "./conversation-steps.mjs";
+import { fixtureSpecification, openDiscussionRow, TRANSCRIPT, transcriptShows } from "./conversation-steps.mjs";
 
 export const name = "agent-approval";
 export const description =
@@ -34,8 +33,12 @@ export async function run(app) {
   await ask(window, specification.id, "Read merge request 7");
   await openDiscussionRow(window, "Read merge request 7");
   await expectCard(window);
-  const status = await window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .agent-run-status`)})?.textContent ?? null`);
-  if (status !== "Waiting for your approval") throw new StepFailure(`The status line reads ${JSON.stringify(status)}, expected "Waiting for your approval".`);
+  // The form replaces the run's status line; the transcript's work line says the turn waits.
+  await window.waitUntil(
+    "the work line to wait for you",
+    () => window.evaluateInFrame(TRANSCRIPT, `[...document.querySelectorAll(".discussion-work-label")].some((label) => label.textContent === "Waiting for you")`),
+    { timeout: 20_000 },
+  );
   await window.screenshot("01-approval-light");
   await window.setAppearance("Dark");
   await window.screenshot("02-approval-dark");

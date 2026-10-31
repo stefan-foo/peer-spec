@@ -816,9 +816,11 @@ impl RunFailureKind {
         matches!(self, Self::Transient | Self::NoOutput)
     }
 
-    /// Whether the next turn would fail the same way, so queued follow-ups stay held after it.
-    pub(crate) fn repeats(self) -> bool {
-        matches!(self, Self::ProviderSetup | Self::ContextRefused)
+    /// Whether the first waiting follow-up is delivered on its own after a run that failed this
+    /// way: a passing failure or a turn that did not answer. A failure the next turn would repeat
+    /// (setup, context) or whose reason is unknown keeps the follow-ups held for the person.
+    pub(crate) fn delivers_follow_up(self) -> bool {
+        matches!(self, Self::Transient | Self::NoOutput)
     }
 }
 
