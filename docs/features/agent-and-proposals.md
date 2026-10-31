@@ -604,8 +604,7 @@ rename is one block with both names; each is accepted as a block with the block'
 after the document's passages (`[`, `]`, `J`, `K`, **A**, **R** and **Accept all N changes in M
 files** all include them) and, while one is focused, shows its kind, path and **Review exact
 source** under the position. An added file has no document yet, so it is reviewed in the bar and
-Full review without a tab; accepting it offers **Open {file}** above the reader (also when no
-document is shown). A deleted file's document shows “Deleted file: accepting the pending suggestion
+Full review without a tab. A deleted file's document shows “Deleted file: accepting the pending suggestion
 removes this document”, a renamed one “renames this document to …”, and a document that no longer
 exists is closed once the acceptance is applied. The Activity changes view lists the same kinds. A
 suggestion that started from changes of one that was rejected meanwhile says “May still contain

@@ -6,7 +6,7 @@ import { EntityCache } from "../../app/entityCache";
 import { click, mount, query } from "../../components/mountForTest";
 import type { ProposalRow, Revertibility } from "../../generated/bindings";
 import { CommandError } from "../../ipc/host";
-import { reviewPresentation, reviewRow, wholeFile, wholeFilePresentation } from "./reviewFixtures";
+import { reviewPresentation, reviewRow } from "./reviewFixtures";
 import { canOfferRevert, proposalStateLabel, revertibilityReason } from "./reviewModel";
 import { RevertButton } from "./RevertButton";
 import { DiscussionReview, ReviewStore, type ReviewApi } from "./reviewStore";
@@ -240,30 +240,5 @@ describe("an applied change's card", () => {
     });
     expect(read.mock.calls.length).toBe(reads);
     release();
-  });
-});
-
-describe("accepting a new file", () => {
-  it("announces the documents it created, only once the core confirmed the decision", async () => {
-    const presentation = wholeFilePresentation([
-      wholeFile("Added", "adrs/001.md", { blockId: "added" }),
-      wholeFile("Deleted", "old.md", { blockId: "deleted" }),
-    ]);
-    const decide = vi.fn<ReviewApi["decide"]>(() => Promise.resolve(presentation.detail));
-    const store = new ReviewStore(new EntityCache(), {
-      list: () => Promise.resolve([]),
-      latest: () => Promise.resolve(null),
-      presentation: () => Promise.resolve(presentation),
-      decide,
-      revertibility: () => Promise.resolve("NotApplied"),
-      revert: () => Promise.reject(new Error("unused")),
-    });
-    const review = store.of("c1");
-
-    await review.decide(presentation, { kind: "acceptBlock", relativePath: "old.md", blockId: "deleted" });
-    expect(store.createdFiles.get()).toEqual([]);
-
-    await review.decide(presentation, { kind: "acceptAll" });
-    expect(store.createdFiles.get()).toEqual([{ specificationId: "spec", path: "adrs/001.md" }]);
   });
 });

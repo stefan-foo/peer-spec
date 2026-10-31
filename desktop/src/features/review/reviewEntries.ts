@@ -76,13 +76,3 @@ export function entryChangeCounts(detail: ProposalDetail): { path: string; count
     return count === 0 ? [] : [{ path: entry.path, count }];
   });
 }
-
-/** The paths that do not exist until the displayed suggestion is accepted, as accepting `blockId` (or all) creates them. */
-export function createdPaths(detail: ProposalDetail, blockId: string | null): string[] {
-  return reviewEntries(detail).flatMap((entry) =>
-    (entry.kind === "Added" || entry.kind === "Renamed") &&
-    (blockId === null || wholeFileBlockId(entry) === blockId)
-      ? [entry.path]
-      : [],
-  );
-}
