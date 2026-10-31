@@ -926,3 +926,43 @@ fn direct_project_deletion_keeps_a_running_specification_turns_proposal() {
         1
     );
 }
+
+/// `/design` in a project chat freezes the project's design guide, so the turn writes a new
+/// specification with its screens and canvas; the message keeps its visible command.
+#[test]
+fn a_project_design_command_receives_the_guide_that_creates_its_specification() {
+    let fixture = ProjectRepository::new(crate::ProjectTrust::Trusted);
+    fixture.configure_fake();
+    let app = fixture.app();
+    let body = "/design A checkout flow with payment failure and retry";
+    let draft = fixture.draft(body);
+    let receipt = app
+        .submit_and_act(submit(&draft, ComposerRecipient::OwnAgent, false))
+        .unwrap();
+    let id = started_run(&receipt.action);
+    await_run(app, &id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let manifest: String = app
+        .core
+        .reads()
+        .unwrap()
+        .query_row(
+            "SELECT manifest FROM agent_captures WHERE run_id=?1",
+            [&id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(manifest["design_request"]["project"], true);
+    assert_eq!(manifest["design_request"]["action"], "NewScreen");
+    assert_eq!(
+        app.latest_human_message(&receipt.conversation_id)
+            .unwrap()
+            .unwrap()
+            .body,
+        body
+    );
+    app.stop_agent(&id).unwrap();
+    await_run(app, &id, |run| !run.status.is_active());
+}

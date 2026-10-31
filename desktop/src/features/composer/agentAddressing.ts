@@ -71,16 +71,16 @@ export interface TextSpan {
 
 /**
  * The words of the text that act as commands, in order, for the composer to highlight like an
- * extension command's mention: `/ask` anywhere as a word of its own, a leading `/design` when
- * `designs` keeps it, and the draft that is `/compact` alone when `compacts` lets it act. `/chat` and
+ * extension command's mention: `/ask` anywhere as a word of its own, a leading `/design`, and the
+ * draft that is `/compact` alone when `compacts` lets it act. `/chat` and
  * `/agent` leave no text, so they have no span. A mention's own text never counts.
  */
 export function commandSpans(
   projection: Projection,
-  options: { designs: boolean; compacts: boolean },
+  options: { compacts: boolean },
 ): TextSpan[] {
   const spans = askWords(projection).map((start) => ({ start, end: start + askWord.length }));
-  const design = options.designs && projection.text.startsWith("/") ? typedDesign.exec(projection.text) : null;
+  const design = projection.text.startsWith("/") ? typedDesign.exec(projection.text) : null;
   if (design !== null && mentionAt(projection, 0) === undefined) {
     spans.push({ start: 0, end: design[0].length });
   }
@@ -101,12 +101,11 @@ export function withoutAsk(projection: Projection): Projection {
 
 /**
  * The draft after the person edited its text to `next`: a typed `/chat ` or `/agent ` at the start
- * becomes its command. `/design` stays in the text and requests editing when designs are
- * available. A typed `/ask` stays where it is; when it first appears it sends the message to your
- * agent if To was Chat. A typed `@agent` sets To to your agent. Runs on every keystroke, so the
+ * becomes its command. `/design` stays in the text and requests editing. A typed `/ask` stays
+ * where it is; when it first appears it sends the message to your agent if To was Chat. A typed `@agent` sets To to your agent. Runs on every keystroke, so the
  * patterns are tried only when their first characters are there.
  */
-export function addressEdit(previous: Addressed, next: Projection, designs = true): Addressed {
+export function addressEdit(previous: Addressed, next: Projection): Addressed {
   const answerOnly = answersOnly(next);
   const state = {
     projection: next,
@@ -116,7 +115,7 @@ export function addressEdit(previous: Addressed, next: Projection, designs = tru
   const command = next.text.startsWith("/") ? typedCommand.exec(next.text) : null;
   if (
     command !== null &&
-    (command[1] !== "design" || (designs && !/^\/design\s/u.test(previous.projection.text))) &&
+    (command[1] !== "design" || !/^\/design\s/u.test(previous.projection.text)) &&
     mentionAt(next, 0) === undefined
   ) {
     return chooseCommand(state, command[1] as AgentCommand, 0, command[0].length);

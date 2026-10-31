@@ -309,11 +309,14 @@ pub(super) fn admit(
     }
     // Steering bypasses turn capture, so a built-in command brings its guide with the steering
     // input. The follow-up's stored source stays untouched for the transcript.
-    let body = if run.specification_id.is_some() && crate::design::guide::is_design_command(&body) {
-        format!(
-            "{}\n\n{body}",
+    // A project chat's run has no specification, so its guide also creates one.
+    let body = if crate::design::guide::is_design_command(&body) {
+        let guide = if run.specification_id.is_some() {
             crate::design::guide::design_guide(crate::design::requests::DesignAction::NewScreen)
-        )
+        } else {
+            crate::design::guide::project_design_guide()
+        };
+        format!("{guide}\n\n{body}")
     } else {
         body
     };
