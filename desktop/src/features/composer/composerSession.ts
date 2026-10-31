@@ -1,4 +1,4 @@
-import { type Addressed, addressEdit } from "./agentAddressing";
+import { type Addressed, addressEdit, answersOnly, chooseCommand, withoutAsk } from "./agentAddressing";
 import type {
   AgentAction,
   AgentActionIntent,
@@ -12,6 +12,7 @@ import type {
   DiscussionVisibility,
   Draft,
   DraftRevision,
+  EditingJob,
   FollowUp,
   FollowUpReceipt,
   FollowUpRequest,
@@ -77,6 +78,13 @@ export interface ComposerApi extends SubmissionApi {
   editFollowUp: (
     followUpId: string,
     expectedVersion: number,
+    draftId: string,
+    expectedDraftRevision: number,
+  ) => Promise<Draft>;
+  /** `take_back_queued_edit`: takes a waiting request and its posted message back into this draft. */
+  takeBackQueuedEdit: (
+    jobId: string,
+    version: number,
     draftId: string,
     expectedDraftRevision: number,
   ) => Promise<Draft>;
@@ -257,8 +265,8 @@ export interface ComposerSnapshot {
   /** Who the next message goes to (the To chip), saved with the discussion's choices (REQ-128.3). */
   to: ComposerRecipient;
   /**
-   * `/ask`: the next message is answered, never turned into a change (D2). It belongs to that one
-   * message, so it is not saved and a send clears it.
+   * `/ask`: the next message is answered, never turned into a change (D2). Always whether the text
+   * holds `/ask` (`answersOnly`), so it is saved and posted with the message.
    */
   answerOnly: boolean;
   /** The canvas and node of Add ▸ New screen… (REQ-237.2), whose proposal adds the screen's node too. */
@@ -423,7 +431,7 @@ export class ComposerSession {
       draft,
       projection: { text: draft.body, mentions: [] },
       to: draft.composer_preferences.to,
-      answerOnly: false,
+      answerOnly: draft.composer_preferences.to.kind !== "chat" && answersOnly({ text: draft.body, mentions: [] }),
       screenCanvas: null,
       toNotice: null,
       agents: [],
@@ -547,7 +555,6 @@ export class ComposerSession {
   }
 
   private applyAddressed(addressed: Addressed): void {
-    if (addressed.answerOnly !== this.current.answerOnly) this.patch({ answerOnly: addressed.answerOnly });
     this.setTo(addressed.to);
   }
 
@@ -575,7 +582,9 @@ export class ComposerSession {
     if (this.current.posting || this.current.submissionPending) return;
     if (this.current.toNotice !== null) this.patch({ toNotice: null });
     if (sameRecipient(to, this.current.to)) return;
-    this.patch({ to, ...(to.kind === "chat" ? { answerOnly: false } : {}) });
+    // Chat has no `/ask`.
+    if (to.kind === "chat" && this.current.answerOnly) this.replaceProjection(withoutAsk(this.current.projection));
+    this.patch({ to });
     this.scheduleSave();
     this.requestState();
   }
@@ -593,14 +602,12 @@ export class ComposerSession {
     this.setProjection({ text: `/design ${target}`, mentions: [] });
   }
 
-  /** Turns `/ask` (answer only) on or off for the next message. */
+  /** Turns `/ask` (answer only) on or off for the next message: adds it at the start or removes it from the text. */
   setAnswerOnly(answerOnly: boolean): void {
-    if (this.current.posting || this.current.submissionPending) return;
-    this.address((state) => ({
-      ...state,
-      answerOnly,
-      to: answerOnly && state.to.kind === "chat" ? ownAgent : state.to,
-    }));
+    if (this.current.posting || this.current.submissionPending || answerOnly === this.current.answerOnly) return;
+    this.address((state) =>
+      answerOnly ? chooseCommand(state, "ask", 0, 0) : { ...state, projection: withoutAsk(state.projection) },
+    );
   }
 
   /**
@@ -1213,8 +1220,7 @@ export class ComposerSession {
       return;
     }
     this.frozen = null;
-    // `/ask` belonged to the message just sent.
-    this.patch({ failure: null, answerOnly: false, screenCanvas: null });
+    this.patch({ failure: null, screenCanvas: null });
     this.requestState();
   }
 
@@ -1246,6 +1252,35 @@ export class ComposerSession {
     }
   }
 
+  /**
+   * Takes a waiting request back into this draft (Edit on a pending request): the core withdraws
+   * it and removes its posted message, so sending again posts the text once. The text is saved
+   * first, as for {@link editFollowUp}. Returns whether the request was taken back; a refusal is
+   * shown as the composer's failure.
+   */
+  async takeBackQueued(job: EditingJob): Promise<boolean> {
+    if (this.current.posting || this.submitting) return false;
+    await this.save();
+    if (this.hasUnsaved()) {
+      this.patch({ failure: "The request was not taken back: the draft could not be saved." });
+      return false;
+    }
+    try {
+      const head = await this.deps.api.takeBackQueuedEdit(
+        job.job_id,
+        job.version,
+        this.draftId,
+        this.current.draft.revision,
+      );
+      await this.adoptHead(head);
+      this.patch({ failure: null });
+      return true;
+    } catch (error: unknown) {
+      this.patch({ failure: `The request could not be edited: ${failureWording(error)}` });
+      return false;
+    }
+  }
+
   /** Shows a draft head that another editor of the same composer saved. */
   private async adoptHead(head: Draft): Promise<void> {
     this.repairTitle = null;
@@ -1259,7 +1294,7 @@ export class ComposerSession {
     if (this.design !== null) {
       // The core took the dialog's draft or made one: there is no draft here left to refresh.
       this.frozen = null;
-      this.patch({ failure: null, answerOnly: false, screenCanvas: null });
+      this.patch({ failure: null, screenCanvas: null });
       this.deps.posted?.(this.draftId, receipt);
       this.posted?.(receipt);
       return;
@@ -1275,8 +1310,7 @@ export class ComposerSession {
       return;
     }
     this.frozen = null;
-    // `/ask` belonged to the message just sent.
-    this.patch({ failure: null, answerOnly: false, screenCanvas: null });
+    this.patch({ failure: null, screenCanvas: null });
     this.requestState();
     this.deps.posted?.(this.draftId, receipt);
     this.posted?.(receipt);
@@ -1686,6 +1720,8 @@ export class ComposerSession {
     this.current = { ...this.current, ...change };
     this.current = {
       ...this.current,
+      // Chat has no mode, whatever the text holds.
+      answerOnly: this.current.to.kind !== "chat" && answersOnly(this.current.projection),
       state: this.currentState(),
       attachmentPreviews: this.withoutStalePreviews(),
     };

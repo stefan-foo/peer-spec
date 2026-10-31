@@ -102,6 +102,7 @@ function fakeApi() {
     submissionReceipt: () => Promise.resolve(null as SubmitReceipt | null),
     queueFollowUp: never,
     editFollowUp: never,
+    takeBackQueuedEdit: never,
     saveDraft: never,
     addDraftAttachment: never,
     removeDraftAttachment: never,
@@ -469,7 +470,6 @@ describe("Sending while the discussion's turn runs", () => {
           draft_revision: request.draft_revision,
           conversation_id: "c1",
           follow_up_id: "f1",
-          appended: false,
         },
       });
     };
@@ -701,7 +701,7 @@ describe("the To chip", () => {
     expect(session.getSnapshot().failure).toBeNull();
   });
 
-  it("sends a message under /ask as an Answer turn, once, and /ask leaves the text", async () => {
+  it("sends a message under /ask as an Answer turn, once, with /ask kept in its text", async () => {
     const { session, submitted } = await postingSession({
       ...draft,
       composer_preferences: { to: chat, model: null },
@@ -711,7 +711,7 @@ describe("the To chip", () => {
     session.setProjection(
       editProjectionAt(session.getProjection(), `${session.getProjection().text}what changed?`).projection,
     );
-    expect(session.getProjection().text).toBe("what changed?");
+    expect(session.getProjection().text).toBe("/ask what changed?");
     await session.submit();
     session.setProjection({ text: "Then change it", mentions: [] });
     await session.submit();
@@ -720,6 +720,10 @@ describe("the To chip", () => {
       [ownAgent, false],
     ]);
     expect(session.getSnapshot().answerOnly).toBe(false);
+    // Removing the word from the text, or the menu's Answer only, ends it.
+    session.setProjection({ text: "/ask why", mentions: [] });
+    session.setAnswerOnly(false);
+    expect(session.getSnapshot()).toMatchObject({ answerOnly: false, projection: { text: "why" } });
   });
 
   it("sets To from /chat, /agent and a typed @agent, and saves it with the discussion (REQ-128.3)", async () => {

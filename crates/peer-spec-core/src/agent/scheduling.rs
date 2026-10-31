@@ -89,6 +89,9 @@ pub(super) fn settle_superseded(
     }
     Ok(())
 }
+/// The diagnostic of a waiting job whose trigger message the person took back to edit
+/// (`take_back_queued_edit`): its run evidence names a message that no longer exists.
+const TAKEN_BACK: &str = "Taken back to edit";
 /// Withdraws a waiting job before it started: the job becomes `Skipped` with `diagnostic` and
 /// its queued run `Stopped`, and the queue revision advances. A withdrawn job never holds the
 /// queue. Refuses (as stale) a job that is no longer waiting. The caller commits and publishes.

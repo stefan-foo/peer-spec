@@ -700,6 +700,81 @@ impl Workbench {
         self.wake_editing_queue(&specification_id)
     }
 
+    /// Takes a waiting request back to edit (Edit on a request that has not started), in one
+    /// transaction: the job is withdrawn as by Remove (`Skipped`, "Taken back to edit", its run
+    /// `Stopped`), its trigger message leaves the discussion, and the message's text and
+    /// attachments go into the discussion's reply draft `draft_id` (after the draft's text and a
+    /// blank line, or as its text), as `edit_follow_up` does. Returns the saved draft; sending it
+    /// posts the text once. Later eligible work is woken.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkbenchError::Conflict`] when the job is not at `version` or no longer waiting, when its
+    /// message may not be taken back (another person's message, a discussion others may hold, one
+    /// the agent answered or another run, steer or answer uses: `conversations::retraction`), or
+    /// when the draft revision changed; [`WorkbenchError::InvalidInput`] for a draft of another
+    /// discussion. Nothing changes on a refusal.
+    pub fn take_back_queued_edit(
+        &self,
+        id: &str,
+        version: i64,
+        draft_id: &str,
+        expected_draft_revision: i64,
+    ) -> Result<crate::conversations::Draft, WorkbenchError> {
+        crate::conversations::valid_id(id)?;
+        crate::conversations::valid_id(draft_id)?;
+        let (specification_id, draft) = {
+            let mut state = self.writer()?;
+            let tx = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let (conversation_id, job_state): (String, String) = tx
+                .query_row(
+                    "SELECT conversation_id,state FROM editing_jobs WHERE id=?1 AND version=?2",
+                    params![id, version],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?
+                .ok_or_else(stale)?;
+            if !matches!(job_state.as_str(), "Queued" | "NeedsResubmission") {
+                return Err(WorkbenchError::Conflict(
+                    "Only a request that has not started can be taken back to edit.".into(),
+                ));
+            }
+            let admission = persistence::admission(&tx, id)?;
+            let message = crate::conversations::retraction::retractable(
+                &tx,
+                admission.trigger_message_id(),
+                id,
+            )?;
+            if message.conversation_id != conversation_id {
+                return Err(WorkbenchError::RecoveryRequired(
+                    "The waiting request's message belongs to another discussion.".into(),
+                ));
+            }
+            let draft = crate::conversations::append_to_reply(
+                &tx,
+                state.transient_drafts.get(draft_id),
+                draft_id,
+                &conversation_id,
+                expected_draft_revision,
+                &message.body,
+                &message.attachments,
+            )?;
+            let specification_id = withdraw_waiting_job(&tx, id, TAKEN_BACK)?;
+            crate::conversations::retraction::retract(&tx, message)?;
+            tx.commit()?;
+            state.transient_drafts.remove(draft_id);
+            settle_mode_transition(&state.store, &specification_id)?;
+            persistence::publish_run(&state, id)?;
+            crate::conversations::publish_changed(&state, &conversation_id)?;
+            (specification_id, draft)
+        };
+        self.wake_editing_queue(&specification_id)?;
+        Ok(draft)
+    }
+
     /// Runs a request that ended without a result again (Retry): a failed, rejected, stopped or
     /// unanswered request of the specification's ordered mode (`EditingJob::can_retry`). A new
     /// waiting request under the interface-chosen `new_id` takes the same frozen input and the

@@ -214,11 +214,25 @@ export class SpecificationEditing extends ChangeFollowingStore<EditingView> {
 
   /**
    * Removes a waiting request before it starts, or skips one settled blocker while keeping the
-   * queue paused. The core preserves its posted comment and run history. Edit on a pending
-   * request uses the same command before the composer takes its text back.
+   * queue paused. The core preserves its posted comment and run history.
    */
   remove(job: EditingJob): Promise<boolean> {
     return this.command(() => this.api.cancel(job.job_id, job.version).then(() => undefined));
+  }
+
+  /**
+   * Edit on a waiting request: `takeBack` is the composer's take-back of the request into its
+   * draft (`take_back_queued_edit`), run as one of this store's commands so the list stays
+   * disabled meanwhile and is read again after. The composer shows its own failure; resolves
+   * whether the request was taken back.
+   */
+  async takeBack(takeBack: () => Promise<boolean>): Promise<boolean> {
+    let taken = false;
+    const ran = await this.command(async () => {
+      taken = await takeBack();
+      return undefined;
+    });
+    return ran && taken;
   }
 
   /**

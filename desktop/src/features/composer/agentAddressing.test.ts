@@ -143,26 +143,36 @@ describe("the / list (SCN-364)", () => {
     expect(addressEdit(toChat(""), plain("/design A screen"), false).to).toEqual(chat);
   });
 
-  it("sets To with /chat and /agent, and both leave the text", () => {
+  it("sets To with /chat and /agent, and both leave the text; /chat drops /ask", () => {
     const agent = type(toChat(""), "/agent tighten REQ-012");
     expect(agent).toEqual({ projection: plain("tighten REQ-012"), to: ownAgent, answerOnly: false });
-    const back = type({ ...toChat(""), to: ownAgent, answerOnly: true }, "/chat over to you");
+    const back = addressEdit(
+      { projection: plain("/ask why"), to: ownAgent, answerOnly: true },
+      plain("/chat /ask over to you"),
+    );
     expect(back).toEqual({ projection: plain("over to you"), to: chat, answerOnly: false });
   });
 
-  it("makes /ask answer only, from your agent when To was Chat, and keeps another agent", () => {
+  it("keeps /ask in the text, answer only, from your agent when To was Chat, and keeps another agent", () => {
     expect(chooseCommand(toChat("/as"), "ask", 0, 3)).toEqual({
-      projection: plain(""),
+      projection: plain("/ask "),
       to: ownAgent,
       answerOnly: true,
     });
-    expect(type(toChat(""), "/ask what changed?").projection.text).toBe("what changed?");
+    expect(type(toChat(""), "/ask what changed?")).toEqual({
+      projection: plain("/ask what changed?"),
+      to: ownAgent,
+      answerOnly: true,
+    });
     const jana_ = { ...toChat(""), to: personAgent(jana) };
     expect(type(jana_, "/ask why?")).toEqual({
-      projection: plain("why?"),
+      projection: plain("/ask why?"),
       to: personAgent(jana),
       answerOnly: true,
     });
+    // Deleting /ask from the text ends answer only; To stays.
+    const asked = type(toChat(""), "/ask why?");
+    expect(addressEdit(asked, plain("why?"))).toEqual({ projection: plain("why?"), to: ownAgent, answerOnly: false });
   });
 
   it("removes /edit: it stays text", () => {
@@ -185,22 +195,22 @@ describe("typed @agent and Alt+1", () => {
   it("switches Chat and your agent with Alt+1, and another agent goes to Chat", () => {
     const agent = toggleChat(toChat("hello"));
     expect(agent).toEqual({ projection: plain("hello"), to: ownAgent, answerOnly: false });
-    expect(toggleChat({ ...agent, answerOnly: true })).toEqual(toChat("hello"));
+    expect(toggleChat({ projection: plain("/ask hello"), to: ownAgent, answerOnly: true })).toEqual(toChat("hello"));
     expect(toggleChat({ ...toChat("hi"), to: personAgent(jana) }).to).toEqual(chat);
   });
 });
 
 describe("/ask anywhere and the mode toggle", () => {
-  it("turns a /ask typed anywhere as a word of its own into ask mode and removes it", () => {
+  it("turns a /ask typed anywhere as a word of its own into ask mode and keeps it in the text", () => {
     const toAgent: Addressed = { projection: plain("why does this "), to: ownAgent, answerOnly: false };
     expect(type(toAgent, "/ask fail?")).toEqual({
-      projection: plain("why does this fail?"),
+      projection: plain("why does this /ask fail?"),
       to: ownAgent,
       answerOnly: true,
     });
     // From Chat, as at the start, the ask goes to your agent.
     expect(type(toChat("so "), "/ask what now")).toEqual({
-      projection: plain("so what now"),
+      projection: plain("so /ask what now"),
       to: ownAgent,
       answerOnly: true,
     });
@@ -215,8 +225,12 @@ describe("/ask anywhere and the mode toggle", () => {
 
   it("switches an agent's message between continuing with the agent and asking; Chat has no mode", () => {
     const toAgent: Addressed = { projection: plain("hello"), to: ownAgent, answerOnly: false };
-    expect(toggleAnswerOnly(toAgent)).toEqual({ ...toAgent, answerOnly: true });
+    expect(toggleAnswerOnly(toAgent)).toEqual({ ...toAgent, projection: plain("/ask hello"), answerOnly: true });
     expect(toggleAnswerOnly(toggleAnswerOnly(toAgent))).toEqual(toAgent);
+    // Turning it off removes /ask wherever it was typed.
+    expect(
+      toggleAnswerOnly({ projection: plain("why /ask does it fail"), to: ownAgent, answerOnly: true }),
+    ).toEqual({ projection: plain("why does it fail"), to: ownAgent, answerOnly: false });
     expect(toggleAnswerOnly(toChat("hello"))).toEqual(toChat("hello"));
   });
 });

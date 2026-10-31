@@ -168,6 +168,7 @@ function typingSession(): ComposerSession {
     submissionReceipt: never,
     queueFollowUp: never,
     editFollowUp: never,
+    takeBackQueuedEdit: never,
     saveDraft: never,
     addDraftAttachment: never,
     removeDraftAttachment: never,

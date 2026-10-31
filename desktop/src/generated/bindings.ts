@@ -2948,6 +2948,12 @@ export type EditingJob = {
 	can_move_later: boolean,
 	/**  A stopped ordered job whose run is confirmed `Stopped`, inside its continuation window. */
 	can_resume: boolean,
+	/**
+	 *  `take_back_queued_edit` may take this waiting request back to edit, judged from its
+	 *  trigger: the person's own message in a discussion nobody else may hold, still unanswered
+	 *  (`conversations::retraction`). The command also refuses a message another run uses.
+	 */
+	can_take_back: boolean,
 };
 
 /**  Scheduling and source settlement remain distinct; review and recovery never imply provider activity. */
@@ -3169,14 +3175,13 @@ export type FollowUpMode =
 
 /**  The durable outcome of [`Workbench::queue_follow_up`], returned again for an identical retry. */
 export type FollowUpReceipt = 
-/**  The text waits as `follow_up_id`; `appended` when it joined the last waiting follow-up. */
+/**  The text waits as a follow-up row of its own, `follow_up_id`. */
 ({ Queued: {
 	submission_id: string,
 	draft_id: string,
 	draft_revision: number,
 	conversation_id: string,
 	follow_up_id: string,
-	appended: boolean,
 } }) & { Submitted?: never } | 
 /**  Nothing was running or waiting: the text was posted and acted on now (`submit_and_act`). */
 ({ Submitted: {
@@ -3200,8 +3205,8 @@ export type FollowUpRequest = {
 	choice: AgentChoice | null,
 	/**
 	 *  Steer now: hand the text to the discussion's running turn at once (SPEC-016 DD-13a)
-	 *  instead of keeping it until the turn ends. It is still a row of its own, never appended,
-	 *  so a confirmed cancel returns it to the list and the turn's end delivers it.
+	 *  instead of keeping it until the turn ends. It is still a row of its own, so a confirmed
+	 *  cancel returns it to the list and the turn's end delivers it.
 	 */
 	steer: boolean,
 };
