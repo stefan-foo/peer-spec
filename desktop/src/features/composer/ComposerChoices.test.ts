@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { act, createElement as h } from "react";
+import { createElement as h } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { click, mount, pressKey, query, queryOf } from "../../components/mountForTest";
+import { click, mount, pressKey, query } from "../../components/mountForTest";
 import { chat, ownAgent, recipientChoices } from "./recipient";
 import { ToChip } from "./ToChip";
 import { VisibilityChoice } from "./VisibilityChoice";
@@ -11,15 +11,20 @@ describe("compact composer choices", () => {
   it("names chat visibility on hover and for accessibility, and still changes the audience", () => {
     const onChange = vi.fn();
     const view = mount(h(VisibilityChoice, { value: "Everyone", disabled: false, onChange }));
-    const select = queryOf(view.container, "select", HTMLSelectElement);
-    expect(select.getAttribute("aria-label")).toBe("Chat visibility");
-    expect(select.closest("[title]")?.getAttribute("title")).toBe("Chat visibility");
+    const trigger = query(view.container, "button");
+    expect(trigger.getAttribute("aria-label")).toBe("Chat visibility: Everyone");
+    expect(trigger.getAttribute("title")).toBe("Chat visibility");
     expect(view.container.textContent).not.toContain("Visible to");
-    act(() => {
-      select.value = "OnlyMe";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    pressKey(trigger, "ArrowDown");
+    const checked = query(document.body, '[role="menuitemradio"][aria-checked="true"]');
+    expect(checked.textContent).toBe("Everyone");
+    const onlyMe = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+      (item) => item.textContent === "Only me",
+    );
+    if (onlyMe === undefined) throw new Error("Only me is missing");
+    click(onlyMe);
     expect(onChange).toHaveBeenCalledExactlyOnceWith("OnlyMe");
+    expect(document.activeElement).toBe(trigger);
     view.unmount();
   });
 

@@ -813,6 +813,7 @@ export function DiscussionThread({
         )}
         <ContentSurface
           title="Discussion"
+          readingKind="discussion"
           content={content}
           workUpdates={workUpdates}
           hidden={!shown || content === null}
@@ -877,7 +878,7 @@ export function DiscussionThread({
               </span>
               <Button
                 size="small"
-                title="Send this message to the host again"
+                title="Send again"
                 disabled={retrying === message.id}
                 onClick={() => {
                   retry(message.id);

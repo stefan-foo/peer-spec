@@ -192,8 +192,11 @@ impl Capture {
             return Ok(Vec::new());
         };
         let pictures_as_images = super::turn_delivery(&manifest)?.design_pictures_as_images;
+        // The frozen capture names the design request's pictures; `turn-context.json` keeps the
+        // request only when the turn sends its entry.
+        let frozen: Manifest = serde_json::from_str(&self.manifest)?;
         let picture = |attachment: &Attachment| {
-            manifest
+            frozen
                 .design_request
                 .as_ref()
                 .is_some_and(|request| request.is_picture(&attachment.id))

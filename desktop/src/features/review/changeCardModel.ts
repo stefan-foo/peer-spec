@@ -37,6 +37,8 @@ export interface ChangeCardModel {
   state: string | null;
   /** Whether `state` says that auto-accept held the change. */
   held: boolean;
+  /** Why auto-accept held the change; `null` when it did not. */
+  heldReason: HeldReason | null;
 }
 
 const heldWording: Readonly<Record<HeldReason, string>> = {
@@ -78,6 +80,7 @@ export function changeCardModel(presentation: ProposalPresentation): ChangeCardM
           ? null
           : proposalStateLabel(detail.summary),
     held: held !== null,
+    heldReason: held,
   };
 }
 

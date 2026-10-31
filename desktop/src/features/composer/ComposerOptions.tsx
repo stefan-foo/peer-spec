@@ -63,10 +63,7 @@ export function ComposerOptions({
   }, [open]);
 
   const modelsBusy =
-    models.discovering ||
-    snapshot.posting ||
-    snapshot.activeRunId !== null ||
-    snapshot.pendingAction?.admitting === true;
+    models.discovering || snapshot.posting || snapshot.activeRunId !== null || snapshot.continuing;
   // The core's answer describes the choices shown now, with the level the model offers in place of
   // a saved one it does not (REQ-137.2); while a changed choice is read, the choice itself is shown.
   const selection = snapshot.state?.selection ?? null;
@@ -248,7 +245,7 @@ export function ComposerOptions({
         }}
       >
         {chipLabel}
-        <Icon name="menu" size={11} />
+        <Icon name="menu" size={12} />
       </button>
       {open && (
         <MenuPopup

@@ -255,6 +255,7 @@ macro_rules! application_commands {
             agent_runs::stop_agent,
             agent_runs::retry_capacity_run,
             agent_runs::dismiss_run_failure,
+            agent_runs::retry_failed_run,
             agent_runs::reset_agent_context,
             agent_runs::compact_agent_context,
             agent_runs::agent_action,

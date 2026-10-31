@@ -26,6 +26,7 @@ const saved: PresentationPreferences = {
   reader_font: "system_sans",
   reader_size: 15,
   reader_measure: "wide",
+  discussion_measure: "fluid",
   reader_line_spacing: "comfortable",
   discussion_tether: false,
 };
@@ -36,8 +37,8 @@ async function settle(): Promise<void> {
   });
 }
 
-function selectWidth(container: HTMLElement, value: string): void {
-  const control = queryOf(container, 'select[aria-label="Line width"]', HTMLSelectElement);
+function selectWidth(container: HTMLElement, value: string, label = "Line width"): void {
+  const control = queryOf(container, `select[aria-label="${label}"]`, HTMLSelectElement);
   act(() => {
     control.value = value;
     control.dispatchEvent(new Event("change", { bubbles: true }));
@@ -115,6 +116,33 @@ describe("Reading width settings", () => {
       reader_width_percent: 75,
     });
     expect(queryOf(view.container, '[aria-label="Reading preview"]', HTMLDivElement).style.width).toBe("75%");
+    view.unmount();
+  });
+});
+
+describe("Discussion width setting", () => {
+  it("saves the discussion width apart from the document line width", async () => {
+    const view = mount(h(ReadingSettings));
+    await settle();
+    expect(queryOf(view.container, 'select[aria-label="Discussion width"]', HTMLSelectElement).value).toBe(
+      "fluid",
+    );
+    selectWidth(view.container, "narrow", "Discussion width");
+    await settle();
+    expect(updateReadingPreferences).toHaveBeenLastCalledWith({
+      discussion_measure: "narrow",
+      discussion_width_percent: null,
+    });
+    selectWidth(view.container, "custom", "Discussion width");
+    await settle();
+    expect(updateReadingPreferences).toHaveBeenLastCalledWith({
+      discussion_measure: "full",
+      discussion_width_percent: 80,
+    });
+    expect(
+      view.container.querySelector('input[aria-label="Custom discussion width percentage"]'),
+    ).not.toBeNull();
+    expect(view.container.querySelector('input[aria-label="Custom reading width percentage"]')).toBeNull();
     view.unmount();
   });
 });

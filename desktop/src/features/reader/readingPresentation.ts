@@ -43,30 +43,61 @@ export function readerFontStack(font: ReaderFont, fonts: ThemeFonts): string {
   }
 }
 
+/**
+ * What a surface shows: a specification document or a discussion's messages. The two have their own
+ * width setting (the line width and the discussion width); font, size and line spacing are shared.
+ */
+export type ReadingKind = "document" | "discussion";
+
+/** The width preset a frame receives: a document's line width or a discussion's width. */
+export type FrameMeasure = ReadingPreferences["reader_measure"] | ReadingPreferences["discussion_measure"];
+
 /** The arguments of the renderer's `setPresentation` that carry the reading preferences. */
 export interface FramePresentation {
   fontFamily: string;
   monospaceFamily: string;
   fontSize: number;
-  measure: ReadingPreferences["reader_measure"];
+  measure: FrameMeasure;
   lineSpacing: ReadingPreferences["reader_line_spacing"];
   widthPercent: number | null;
 }
 
-/** The reading preferences as the renderer frame receives them (documents and messages alike). */
-export function framePresentation(reading: ReadingPreferences, fonts: ThemeFonts): FramePresentation {
+/**
+ * The reading preferences as the renderer frame receives them: the font, size and line spacing
+ * every frame shares, and the width of `kind` (a document's line width or a discussion's width).
+ */
+export function framePresentation(
+  reading: ReadingPreferences,
+  fonts: ThemeFonts,
+  kind: ReadingKind,
+): FramePresentation {
   return {
     fontFamily: readerFontStack(reading.reader_font, fonts),
     monospaceFamily: fonts.monospaceFamily,
     fontSize: reading.reader_size,
-    measure: reading.reader_measure,
-    widthPercent: reading.reader_width_percent,
+    measure: kind === "document" ? reading.reader_measure : reading.discussion_measure,
+    widthPercent: kind === "document" ? reading.reader_width_percent : reading.discussion_width_percent,
     lineSpacing: reading.reader_line_spacing,
   };
 }
 
-/** The shared specification and discussion column width, capped by its available area. */
-export function readingColumnWidth(reading: ReadingPreferences): string {
-  if (reading.reader_width_percent !== null) return `${String(reading.reader_width_percent)}%`;
-  return { narrow: "60ch", medium: "70ch", wide: "100ch", full: "100%" }[reading.reader_measure];
+/**
+ * The fluid discussion column: the centred fluid column of the project pages (75% of the area, at
+ * least 640 px and at most 1040 px), never wider than the area. The renderer's `fluid` measure is
+ * the same expression (renderer/hosts/tauri.js).
+ */
+const fluidColumnWidth = "min(100%, clamp(640px, 75%, 1040px))";
+
+/** A column of `measure`, or of `percent` of its area when that is set, as a CSS length capped by its area. */
+export function columnWidth(measure: FrameMeasure, percent: number | null): string {
+  if (percent !== null) return `${String(percent)}%`;
+  if (measure === "fluid") return fluidColumnWidth;
+  return { narrow: "60ch", medium: "70ch", wide: "100ch", full: "100%" }[measure];
+}
+
+/** The column width of `kind` as a CSS length, capped by its available area. */
+export function readingColumnWidth(reading: ReadingPreferences, kind: ReadingKind): string {
+  return kind === "document"
+    ? columnWidth(reading.reader_measure, reading.reader_width_percent)
+    : columnWidth(reading.discussion_measure, reading.discussion_width_percent);
 }

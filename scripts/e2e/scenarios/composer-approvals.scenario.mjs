@@ -67,7 +67,7 @@ async function expectChip(window, mode) {
       text: button.textContent.trim(),
       label: button.getAttribute("aria-label"),
       clipped: button.scrollWidth > button.clientWidth,
-      tinted: getComputedStyle(button).color !== getComputedStyle(model).color,
+      tinted: getComputedStyle(button.querySelector(".approval-mode-icon")).color !== getComputedStyle(model).color,
       attachBefore: at(button) - at(document.querySelector(${JSON.stringify(`${PANEL_THREAD} .composer button[data-attach]`)})) === 1,
       modelAfter: at(model) > at(button),
     };
@@ -128,6 +128,11 @@ export async function run(app) {
   await window.waitForSelector(`${APPROVALS}[data-approvals=full_access]`, { timeout: 30_000 });
   await window.waitUntil("the menu to close", () => window.evaluate(`document.querySelector(${JSON.stringify(MENU)}) === null`));
   await expectChip(window, "Full access");
+  // The chip's icon, which Settings shows again for the same mode.
+  const chipIcon = await window.evaluate(`(() => {
+    const icon = document.querySelector(${JSON.stringify(BUTTON)}).querySelector(".approval-mode-icon");
+    return { path: icon.querySelector("path").getAttribute("d"), color: getComputedStyle(icon).color };
+  })()`);
   for (const appearance of ["Dark", "Light"]) {
     await window.setAppearance(appearance);
     await window.screenshot(`03-full-access-chip-${appearance.toLowerCase()}`);
@@ -138,10 +143,20 @@ export async function run(app) {
   await window.press(",", { ctrl: true });
   await window.waitForSelector(".settings-view");
   await window.clickByName("Providers", { role: "option" });
-  const select = 'select[aria-label="Approvals"]';
-  for (const [position, provider, expected] of [[3, "OpenCode", "full_access"], [1, "Codex", "ask"]]) {
+  const trigger = 'button[aria-label="Approvals"]';
+  for (const [position, provider, expected] of [[3, "OpenCode", "Full access"], [1, "Codex", "Ask"]]) {
     await window.waitForSelector(`.settings-view .provider-layout [role=option]:nth-child(${position})`);
     await window.click(`.settings-view .provider-layout [role=option]:nth-child(${position})`);
-    await window.waitUntil(`${provider}'s approvals to read ${expected}`, async () => (await window.evaluate(`document.querySelector(${JSON.stringify(select)})?.value`)) === expected);
+    await window.waitUntil(`${provider}'s approvals to read ${expected}`, async () => (await window.evaluate(`document.querySelector(${JSON.stringify(trigger)})?.textContent.trim()`)) === expected);
+    if (expected === "Full access") {
+      // The pop-up shows the same icon as the composer chip for the mode, in the same caution tint.
+      const icon = await window.evaluate(`(() => {
+        const icon = document.querySelector(${JSON.stringify(trigger)}).querySelector(".approval-mode-icon");
+        return { path: icon.querySelector("path").getAttribute("d"), color: getComputedStyle(icon).color };
+      })()`);
+      if (icon.path !== chipIcon.path || icon.color !== chipIcon.color) {
+        throw new StepFailure(`Settings shows the Full access icon ${JSON.stringify(icon)}; the composer chip shows ${JSON.stringify(chipIcon)}.`);
+      }
+    }
   }
 }

@@ -235,7 +235,7 @@ export function Composer({
   );
   const advice = sendAdvice({ snapshot, discoveringModels: models.discovering, modelName });
   const hasText = snapshot.projection.text.trim() !== "";
-  const admitting = snapshot.pendingAction?.admitting === true;
+  const admitting = snapshot.continuing;
   const busy = snapshot.posting || admitting;
   // The discussion’s own turn is in progress, so the composer offers its Stop (the worker has its own).
   const running = snapshot.activeRunId !== null;

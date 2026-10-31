@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
   snapshot: {
     posting: false,
     activeRunId: null,
-    pendingAction: null,
+    continuing: false,
     model: { model: { provider: "codex", model_id: "astra" }, reasoning_effort: "low" },
     // The core's answer for the shown choices; only its selection is read here.
     state: null as null | {

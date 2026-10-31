@@ -145,7 +145,7 @@ describe("the request card (SPEC-020 D6, SCN-394)", () => {
     click(query(view.container, "button[aria-haspopup='menu']"));
     const item = query(document.body, '[role="menuitem"]');
     expect(item.textContent).toContain("Always allow Alex");
-    expect(item.textContent).toContain("Also lets your agent read Alex's messages");
+    expect(item.textContent).toContain("Also lets your agent read Alex’s messages");
     click(item);
     await settle();
     expect(approveAgentRequest).toHaveBeenCalledExactlyOnceWith("m1");

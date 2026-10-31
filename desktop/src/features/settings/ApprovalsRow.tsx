@@ -1,9 +1,10 @@
-import type { ReactElement } from "react";
+import { type ReactElement, useCallback, useRef, useState } from "react";
 
-import { PopUpButton } from "../../components";
-import type { ApprovalMode, ProviderKind } from "../../generated/bindings";
+import { Icon, MenuPopup } from "../../components";
+import type { ProviderKind } from "../../generated/bindings";
+import { ApprovalModeIcon } from "./ApprovalModeIcon";
 import { SettingsRow } from "./SettingsRow";
-import { approvalModeLabels, useProviderApprovals } from "./useProviderApprovals";
+import { approvalModeActions, approvalModeLabels, useProviderApprovals } from "./useProviderApprovals";
 
 /** The row's label in Settings > Providers. */
 export const approvalsLabel = "Approvals";
@@ -29,10 +30,18 @@ const approvalsInfo: Readonly<Record<ProviderKind, { title: string; details: str
 
 /**
  * "Approvals" of one provider: who decides actions outside its allowed rules, chosen from the modes
- * the provider offers and saved at once. The composer's options menu changes the same setting.
+ * the provider offers and saved at once. The composer's options menu changes the same setting and
+ * lists the same entries; the pop-up shows the current mode's icon as the composer chip does. It is
+ * drawn like the other pop-up buttons but opens the shared menu, which can show the icons.
  */
 export function ApprovalsRow({ provider }: { provider: ProviderKind }): ReactElement {
   const approvals = useProviderApprovals(provider);
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => {
+    setOpen(false);
+  }, []);
+  const { mode } = approvals;
   return (
     <SettingsRow
       label={approvalsLabel}
@@ -40,14 +49,46 @@ export function ApprovalsRow({ provider }: { provider: ProviderKind }): ReactEle
       status={approvals.status}
       onRetry={approvals.retry}
     >
-      {approvals.mode !== null && (
-        <PopUpButton<ApprovalMode>
-          label={approvalsLabel}
-          options={approvals.offered.map((mode) => ({ value: mode, label: approvalModeLabels[mode] }))}
-          value={approvals.mode}
-          disabled={approvals.busy}
-          onChange={approvals.choose}
-        />
+      {mode !== null && (
+        <span className="ps-popup" data-size="regular" data-disabled={approvals.busy}>
+          <button
+            ref={button}
+            type="button"
+            className="ps-popup-select settings-approvals-select"
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-label={approvalsLabel}
+            disabled={approvals.busy}
+            onClick={() => {
+              setOpen((shown) => !shown);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                setOpen(true);
+              }
+            }}
+          >
+            <ApprovalModeIcon mode={mode} />
+            <span className="settings-approvals-label">{approvalModeLabels[mode]}</span>
+          </button>
+          <span className="ps-popup-chevrons">
+            <Icon name="menu" size={12} />
+          </span>
+          {open && (
+            <MenuPopup
+              label={approvalsLabel}
+              actions={approvalModeActions(provider, approvals)}
+              anchor={button}
+              align="start"
+              onDismiss={close}
+              onCloseAll={() => {
+                close();
+                button.current?.focus();
+              }}
+            />
+          )}
+        </span>
       )}
     </SettingsRow>
   );

@@ -1,5 +1,4 @@
 import type {
-  AgentAction,
   AgentActionIntent,
   AgentAnswer,
   AgentQuestionDraft,
@@ -25,11 +24,6 @@ export function runWorkSteps(runId: string): Promise<RunWorkStep[] | null> {
 /** All local runs and their optional work capture, read in one conversation batch. */
 export function conversationWorkSteps(conversationId: string): Promise<ConversationRunWorkSteps[]> {
   return call("conversation_work_steps", { conversation_id: conversationId });
-}
-
-/** `find_agent_run`: the run, or `null` when no run has this identity. An error is not absence. */
-export function findAgentRun(runId: string): Promise<AgentRun | null> {
-  return call("find_agent_run", { run_id: runId });
 }
 
 /** `stop_agent`: requests a stop and returns at once; the outcome arrives as a run change. */
@@ -67,9 +61,12 @@ export function compactAgentContext(operationId: string, conversationId: string)
   return call("compact_agent_context", { operation_id: operationId, conversation_id: conversationId });
 }
 
-/** `agent_action`: the action a run was admitted for. */
-export function agentAction(runId: string): Promise<AgentAction> {
-  return call("agent_action", { run_id: runId });
+/**
+ * `retry_failed_run`: the core runs the failed run's action again as the run `runId`, resending the
+ * person's words; refused once the discussion went on after it. Repeating the identity returns the run.
+ */
+export function retryFailedRun(failedRunId: string, runId: string): Promise<AgentRun> {
+  return call("retry_failed_run", { failed_run_id: failedRunId, run_id: runId });
 }
 
 /**

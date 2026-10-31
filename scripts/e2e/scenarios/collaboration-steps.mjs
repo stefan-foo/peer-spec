@@ -85,10 +85,25 @@ export async function inviteLink(window, previous = null) {
   return link;
 }
 
+/** The visibility chip of the composer inside `scope` ("Everyone" or "Only me"); null when it is not offered. */
+export function visibilityChip(window, scope) {
+  return window.evaluate(`document.querySelector(${JSON.stringify(`${scope} .composer-visibility .composer-chip-name`)})?.textContent.trim() ?? null`);
+}
+
+const VISIBILITY_NAMES = { Everyone: "Everyone", OnlyMe: "Only me" };
+
 /** Sets the pop-up (native select) named `label` inside `scope` to `value`. */
 export async function choose(window, scope, label, value) {
   // Who a message goes to is the composer's To chip (chat or own_agent), not a native select.
   if (label === "Send to") return setRecipient(window, scope, value);
+  // The chat visibility is a chip with a menu like the To chip.
+  if (label === "Chat visibility") {
+    await window.waitUntil(`the visibility chip in ${scope}`, async () => (await visibilityChip(window, scope)) !== null);
+    await window.click(`${scope} .composer-visibility button`);
+    await window.waitForSelector('[role="menu"][aria-label="Chat visibility"]');
+    await window.clickByName(VISIBILITY_NAMES[value], { role: "menuitemradio" });
+    return;
+  }
   // A composer offers some pop-ups (Chat visibility) only once the core's state reached the window.
   await window.waitUntil(`the pop-up named ${JSON.stringify(label)} in ${scope}`, () =>
     window.evaluate(`document.querySelector(${JSON.stringify(`${scope} select[aria-label=${JSON.stringify(label)}]`)}) !== null`));

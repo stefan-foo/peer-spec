@@ -76,21 +76,19 @@ export function ProviderProgram({
       <DetailRow
         label="Program"
         value={
-          found ? (
-            <PathText path={shownPath} />
-          ) : (
-            <span className="settings-secondary">
-              {!enabled ? "Not checked while off" : checking ? "Looking…" : "Not found"}
-            </span>
-          )
-        }
-        actions={
           <>
-            {found && (
-              <span className="settings-secondary">{chosenPath === null ? "Automatic" : "Chosen"}</span>
+            {found ? (
+              <PathText path={shownPath} />
+            ) : (
+              <span className="settings-secondary">
+                {!enabled ? "Not checked while off" : checking ? "Looking…" : "Not found"}
+              </span>
             )}
             <InfoButton title={`About the ${name} program`} details={executableInfo[status.provider]} />
           </>
+        }
+        actions={
+          found && <span className="settings-secondary">{chosenPath === null ? "Automatic" : "Chosen"}</span>
         }
       />
       <details className="settings-details provider-change-program" open={enabled && !found}>

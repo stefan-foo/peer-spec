@@ -253,6 +253,7 @@
     "allow-find-agent-run",
     "allow-stop-agent",
     "allow-dismiss-run-failure",
+    "allow-retry-failed-run",
     "allow-reset-agent-context",
     "allow-compact-agent-context",
     "allow-agent-action",

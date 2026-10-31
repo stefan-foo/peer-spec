@@ -220,25 +220,51 @@ fn preferred_efforts(model: &str) -> &'static [&'static str] {
     }
 }
 
-/// Refuses disabled, missing, incompatible or unauthenticated providers before sending a prompt.
+/// Refuses a disabled, missing or incompatible OpenCode before a turn starts, and chooses its
+/// transport. The version comes from the program's memoized identity
+/// ([`OpenCodeServers::version`]), so a turn starts no extra process to ask it, and models are not
+/// listed here: the turn's own session confirms the selected model (ACP) or the server lists
+/// them (2.x). Refusals are provider-setup failures of the turn ([`crate::agent::setup_failure`]).
 fn require_ready(
     state: &CoreState,
     program: &ProviderProgram,
     directory: &Path,
     cancellation: &Cancellation,
-) -> Result<(PathBuf, Transport, Vec<AgentModel>), WorkbenchError> {
-    let (status, models) = discover(state, program, directory, cancellation)?;
-    let transport = status
-        .version
-        .as_deref()
-        .and_then(check::version_parts)
-        .and_then(transport);
-    match (status.state, status.executable_path, transport) {
-        (InstallState::Ready, Some(path), Some(transport)) => Ok((path.into(), transport, models)),
-        (state, _, _) => Err(unavailable(&format!(
-            "OpenCode is not ready ({state:?}). Check OpenCode in Settings → Providers. No agent turn was started."
-        ))),
+) -> Result<(PathBuf, Transport), WorkbenchError> {
+    let not_ready = |reason: &str| {
+        crate::agent::setup_failure(unavailable(&format!(
+            "OpenCode is not ready: {reason} Check OpenCode in Settings → Providers. No agent turn was started."
+        )))
+    };
+    if !program.enabled {
+        return Err(not_ready("it is turned off."));
     }
+    let executable = resolve(program)
+        .filter(|path| launchable(path))
+        .ok_or_else(|| not_ready("it is not installed, or its saved path is not the native program."))?;
+    let version = state.opencode_servers().version(&executable, || {
+        let (success, bytes) = check::run(
+            "OpenCode",
+            &executable,
+            &["--version"],
+            directory,
+            cancellation,
+            |_| {},
+        )?;
+        success
+            .then(|| check::parse_version(&bytes))
+            .flatten()
+            .ok_or_else(|| unavailable("OpenCode did not report its version."))
+    })?;
+    let parts = check::version_parts(&version)
+        .ok_or_else(|| not_ready("it reported an invalid version."))?;
+    if parts < MINIMUM_VERSION {
+        return Err(not_ready("it is older than 1.19.3."));
+    }
+    let transport = transport(parts).ok_or_else(|| {
+        not_ready("this build supports OpenCode 1.19.3 and later 1.x releases, and OpenCode 2.")
+    })?;
+    Ok((executable, transport))
 }
 
 /// Runs one admitted OpenCode turn with its Web access switch: 1.x through the ACP turn driver
@@ -259,7 +285,7 @@ pub(in crate::agent) fn turn(
         ));
     }
     let settings = persistence::settings_at(state.directory())?;
-    let (executable, transport, models) = require_ready(
+    let (executable, transport) = require_ready(
         state,
         &settings.opencode,
         &capture.scratch,
@@ -287,7 +313,7 @@ pub(in crate::agent) fn turn(
             &capture.scratch,
             &capture.place().mcp_servers()?,
         )?,
-        models,
+        preference: preferred_efforts,
         mode: invocation::AGENT,
         web: settings.opencode_web,
     };
@@ -305,7 +331,7 @@ pub(in crate::agent) fn compact_context(
     stop: &StopCheckpoint,
 ) -> Result<CompactionOutcome, WorkbenchError> {
     let settings = persistence::settings_at(state.directory())?;
-    let (executable, transport, _) = require_ready(
+    let (executable, transport) = require_ready(
         state,
         &settings.opencode,
         place.scratch,

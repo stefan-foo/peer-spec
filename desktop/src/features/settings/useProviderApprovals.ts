@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
+import type { IconName, MenuItemAction } from "../../components";
 import type { ApprovalMode, ProviderKind } from "../../generated/bindings";
 import { providerApprovals, saveProviderApprovalMode } from "../../ipc/agentSettings";
 import { describeFailure } from "../../ipc/host";
@@ -15,6 +16,13 @@ export const approvalModeLabels: Readonly<Record<ApprovalMode, string>> = {
   ask: "Ask",
   auto_review: "Auto review",
   full_access: "Full access",
+};
+
+/** The icon that stands for each approval mode, on the composer chip and in Settings. */
+export const approvalModeIcons: Readonly<Record<ApprovalMode, IconName>> = {
+  ask: "approvalAsk",
+  auto_review: "approvalAutoReview",
+  full_access: "approvalFullAccess",
 };
 
 /** Why `provider` does not offer `mode`, for the tooltip of its disabled entry. */
@@ -90,4 +98,29 @@ export function useProviderApprovals(provider: ProviderKind | null): ProviderApp
             setReadAttempt((attempt) => attempt + 1);
           },
   };
+}
+
+/**
+ * The menu entries of the approval modes for `provider`, as the composer chip and Settings list
+ * them: the current mode checked, a mode the provider does not offer (or any, while a save is in
+ * flight) disabled, with the reason as the tooltip once a mode is read.
+ */
+export function approvalModeActions(
+  provider: ProviderKind,
+  approvals: Pick<ProviderApprovalsChoice, "offered" | "mode" | "busy" | "choose">,
+): MenuItemAction[] {
+  return approvalModes.map((choice) => {
+    const unavailable = !approvals.offered.includes(choice);
+    return {
+      id: `approvals:${choice}`,
+      label: approvalModeLabels[choice],
+      icon: approvalModeIcons[choice],
+      checked: approvals.mode === choice,
+      disabled: approvals.busy || unavailable,
+      title: unavailable && approvals.mode !== null ? approvalModeUnavailable(provider, choice) : undefined,
+      onSelect: () => {
+        approvals.choose(choice);
+      },
+    };
+  });
 }

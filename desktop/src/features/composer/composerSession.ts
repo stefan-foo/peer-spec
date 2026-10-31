@@ -1,6 +1,5 @@
 import { type Addressed, addressEdit, answersOnly, chooseCommand, withoutAsk } from "./agentAddressing";
 import type {
-  AgentAction,
   AgentActionIntent,
   AgentChoice,
   AgentRun,
@@ -114,10 +113,8 @@ export interface ComposerApi extends SubmissionApi {
     triggerMessageId: string,
     intent: AgentActionIntent,
   ) => Promise<AgentRun>;
-  /** The run with this identity, or `null`; an error is not absence. */
-  findAgentRun: (runId: string) => Promise<AgentRun | null>;
-  /** The action a run was admitted for: what Retry on a failed run runs again. */
-  agentAction: (runId: string) => Promise<AgentAction>;
+  /** `retry_failed_run`: the core runs the failed run's action again as the run `runId`. */
+  retryFailedRun: (failedRunId: string, runId: string) => Promise<AgentRun>;
   /** `dismiss_run_failure`: the discussion no longer needs the person for the failed run. */
   dismissRunFailure: (runId: string) => Promise<unknown>;
   /** `reset_agent_context`: the discussion's next turn opens a new agent context. */
@@ -216,32 +213,6 @@ export type RefinementState =
   | { kind: "done"; original: Projection };
 
 /**
- * An explicit action on a posted comment (Continue conversation), retained under its own run
- * identity until the core acknowledges it, so a retry can never start a second run. It has no
- * draft: it acts on a comment that is already posted.
- */
-export interface PendingAgentAction {
-  /** The identity the core admits the run under (a UUID chosen here, kept across retries). */
-  runId: string;
-  conversationId: string;
-  /** The discussion revision displayed when the action was chosen; the core refuses a stale one. */
-  expectedMessageVersion: number;
-  triggerMessageId: string;
-  intent: AgentActionIntent;
-  /** A request is in flight. */
-  admitting: boolean;
-  /** The action is known not to have reached the core, so it can be retired and chosen again. */
-  mayRetire: boolean;
-  /**
-   * The core refused the action while the discussion's turn was in progress: it is admitted again
-   * on its own, at the discussion's then current revision, once that turn has ended.
-   */
-  waitsForTurn: boolean;
-  /** Why the action is still pending; `null` while it is being admitted. */
-  notice: { text: string; severity: "error" | "information" } | null;
-}
-
-/**
  * A file the person chose that the core has not stored yet: its tile shows the chosen file at once
  * and a quiet busy state, and is replaced by the stored attachment's tile.
  */
@@ -295,14 +266,14 @@ export interface ComposerSnapshot {
   latestRunFailureDismissed: boolean;
   /** Retry or Dismiss of the failed run is in flight. */
   runFailureBusy: boolean;
-  /** Why the last Retry or Dismiss of the failed run did not take effect. */
+  /** Why the last Continue conversation, or Retry or Dismiss of the failed run, did not take effect. */
   runFailureActionFailure: string | null;
   /** The discussion revision the state was read at; the displayed version an explicit action captures. */
   messageVersion: number | null;
   /** The newest posted comment of a person, the target of Continue conversation. */
   latestHuman: Message | null;
-  /** The explicit action on a posted comment that the core has not acknowledged, if any. */
-  pendingAction: PendingAgentAction | null;
+  /** Continue conversation is being admitted by the core. */
+  continuing: boolean;
   /** Why the last Stop could not be requested. */
   stopFailure: string | null;
   /** A stop request is in flight; the run's own state then settles it. */
@@ -390,7 +361,6 @@ export class ComposerSession {
   private state: ComposerState | null = null;
   /** The newest comment of a person as last read, with the discussion revision it was read at. */
   private humanRead: { conversationId: string; version: number; message: Message | null } | null = null;
-  private enteredCoreAdmission = false;
   private refinementOperation: string | null = null;
   /** Counts edits, so a refinement of older text is never applied over newer text. */
   private edits = 0;
@@ -445,7 +415,7 @@ export class ComposerSession {
       runFailureActionFailure: null,
       messageVersion: null,
       latestHuman: null,
-      pendingAction: null,
+      continuing: false,
       stopFailure: null,
       stopping: false,
       posting: false,
@@ -959,7 +929,6 @@ export class ComposerSession {
         latestHuman,
       });
       this.adoptMovedRecipient(state);
-      this.admitAfterTurn();
     } catch (error: unknown) {
       this.state = null;
       this.stateChoices = null;
@@ -1348,6 +1317,10 @@ export class ComposerSession {
    * revision.
    */
   continueConversation(): void {
+    void this.continueNow();
+  }
+
+  private async continueNow(): Promise<void> {
     const snapshot = this.current;
     const { latestHuman, messageVersion } = snapshot;
     const conversationId = snapshot.draft.conversation_id;
@@ -1359,59 +1332,48 @@ export class ComposerSession {
     ) {
       return;
     }
-    this.enteredCoreAdmission = false;
-    this.patch({
-      pendingAction: {
-        runId: this.deps.newId(),
+    this.patch({ continuing: true, runFailureActionFailure: null });
+    try {
+      // The core resolves the provider choice from the discussion's saved composer model, so it is saved first.
+      await this.save();
+      if (this.hasUnsaved()) {
+        this.patch({ runFailureActionFailure: "Your agent could not continue: the composer's choices are not saved." });
+        return;
+      }
+      const admitted = await this.deps.api.beginAgentAction(
         conversationId,
-        expectedMessageVersion: messageVersion,
-        triggerMessageId: latestHuman.id,
-        intent: resumeIntent(snapshot),
-        admitting: false,
-        mayRetire: false,
-        waitsForTurn: false,
-        notice: null,
-      },
-    });
-    void this.admitPendingAction();
+        this.deps.newId(),
+        messageVersion,
+        latestHuman.id,
+        resumeIntent(snapshot),
+      );
+      this.deps.admitted?.(this.draftId, admitted);
+    } catch (error: unknown) {
+      // Nothing waits here to be admitted later: the core's state says whether a turn runs.
+      this.patch({ runFailureActionFailure: `Your agent could not continue: ${describeFailure(error)}` });
+    } finally {
+      this.patch({ continuing: false });
+      this.requestState();
+    }
   }
 
   /**
-   * Retry on the discussion's own failed run: the action that run was admitted for (its comment and
-   * intent) runs again under a new run identity, as Continue conversation does, without posting
-   * another message. The new run supersedes the failure. A queued request is retried by its receipt.
+   * Retry on the discussion's own failed run: the core runs the action that run was admitted for
+   * (its comment and intent) again under a new run identity, resending the person's words, unless
+   * the discussion went on after it. A queued request is retried by its receipt.
    */
   async retryFailedRun(runId: string): Promise<void> {
-    const conversationId = this.current.draft.conversation_id;
-    if (conversationId === null || this.current.pendingAction !== null || this.current.runFailureBusy) return;
+    if (this.current.draft.conversation_id === null || this.current.runFailureBusy) return;
     this.patch({ runFailureBusy: true, runFailureActionFailure: null });
-    let action: AgentAction;
     try {
-      action = await this.deps.api.agentAction(runId);
+      const admitted = await this.deps.api.retryFailedRun(runId, this.deps.newId());
+      this.deps.admitted?.(this.draftId, admitted);
     } catch (error: unknown) {
       this.patch({ runFailureActionFailure: `The run could not be retried: ${describeFailure(error)}` });
-      return;
     } finally {
       this.patch({ runFailureBusy: false });
+      this.requestState();
     }
-    // Read again: the discussion may have moved on while the action was read.
-    const { messageVersion, pendingAction } = this.getSnapshot();
-    if (messageVersion === null || pendingAction !== null) return;
-    this.enteredCoreAdmission = false;
-    this.patch({
-      pendingAction: {
-        runId: this.deps.newId(),
-        conversationId,
-        expectedMessageVersion: messageVersion,
-        triggerMessageId: action.trigger_message_id,
-        intent: action.intent,
-        admitting: false,
-        mayRetire: false,
-        waitsForTurn: false,
-        notice: null,
-      },
-    });
-    await this.admitPendingAction();
   }
 
   /**
@@ -1462,127 +1424,6 @@ export class ComposerSession {
       this.requestState();
       this.patch({ runFailureBusy: false });
     }
-  }
-
-  /** Retries only the retained action identity; it can neither post another comment nor capture a newer one. */
-  retryAgentAction(): void {
-    const pending = this.current.pendingAction;
-    if (pending === null || pending.admitting) return;
-    void this.admitPendingAction();
-  }
-
-  /** Retires an action known not to have reached the core, so a later click can capture newer state. */
-  retireAgentAction(): void {
-    const pending = this.current.pendingAction;
-    if (pending === null || !pending.mayRetire || pending.admitting) return;
-    this.enteredCoreAdmission = false;
-    this.patch({ pendingAction: null });
-  }
-
-  private patchPending(change: Partial<PendingAgentAction>): void {
-    const pending = this.current.pendingAction;
-    if (pending !== null) this.patch({ pendingAction: { ...pending, ...change } });
-  }
-
-  /**
-   * Admits the pending action that waits for the discussion's turn, or for this composer's
-   * compaction, once that has ended, at the discussion's current revision (the turn's answer
-   * advanced it). Once only: a second refusal is shown as any other.
-   */
-  private admitAfterTurn(): void {
-    const { pendingAction: pending, activeRunId, compactionOperation, messageVersion } = this.current;
-    if (
-      pending?.waitsForTurn !== true ||
-      pending.admitting ||
-      activeRunId !== null ||
-      compactionOperation !== null ||
-      messageVersion === null
-    )
-      return;
-    this.enteredCoreAdmission = false;
-    this.patchPending({ waitsForTurn: false, expectedMessageVersion: messageVersion });
-    void this.admitPendingAction();
-  }
-
-  private async admitPendingAction(): Promise<void> {
-    const pending = this.current.pendingAction;
-    if (pending === null || pending.admitting) return;
-    // A turn or this composer's compaction in progress when the action was sent, whose end a
-    // refusal may be about.
-    const turnAtStart = this.current.activeRunId;
-    const compactingAtStart = this.current.compactionOperation !== null;
-    this.patchPending({ admitting: true, notice: null });
-    const { api } = this.deps;
-    if (!this.enteredCoreAdmission) {
-      // The core resolves the provider choice from the discussion's saved model, so it is saved first.
-      await this.save();
-      if (this.hasUnsaved()) {
-        this.patchPending({ admitting: false, mayRetire: true });
-        return;
-      }
-    }
-    this.enteredCoreAdmission = true;
-    let admitted: AgentRun;
-    try {
-      admitted = await api.beginAgentAction(
-        pending.conversationId,
-        pending.runId,
-        pending.expectedMessageVersion,
-        pending.triggerMessageId,
-        pending.intent,
-      );
-    } catch (error: unknown) {
-      const message = describeFailure(error);
-      // A persisted identity may be the exact admission; only the core's confirmed absence makes the
-      // action known not to have reached it.
-      const absent = await api.findAgentRun(pending.runId).then(
-        (found) => found === null,
-        () => false,
-      );
-      // Refused because the discussion's turn, or its compaction, is still in progress: it waits for
-      // that instead.
-      const compacting = compactingAtStart || this.current.compactionOperation !== null;
-      const turnInProgress = turnAtStart !== null || this.current.activeRunId !== null || compacting;
-      if (absent && turnInProgress && !pending.waitsForTurn && failureCode(error) === "conflict") {
-        this.patchPending({
-          admitting: false,
-          mayRetire: true,
-          waitsForTurn: true,
-          notice: {
-            text: compacting
-              ? "Your agent continues when it finishes compacting"
-              : "Your agent continues when its current turn ends",
-            severity: "information",
-          },
-        });
-        this.admitAfterTurn();
-        return;
-      }
-      this.patchPending(
-        absent
-          ? {
-              admitting: false,
-              mayRetire: true,
-              notice: {
-                text: `Agent action was refused: ${message} Retire it, then choose an action again.`,
-                severity: "error",
-              },
-            }
-          : {
-              admitting: false,
-              mayRetire: false,
-              notice: {
-                text: `Agent action was not confirmed: ${message} Retry its retained identity to reconcile it.`,
-                severity: "error",
-              },
-            },
-      );
-      return;
-    }
-    this.enteredCoreAdmission = false;
-    this.patch({ pendingAction: null });
-    this.requestState();
-    this.deps.admitted?.(this.draftId, admitted);
   }
 
   /** Canonical text as shown, with the skill mentions and tokens the core finds in it; as text when it can't. */

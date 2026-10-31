@@ -105,12 +105,13 @@ function CreationCard({
         </span>
         <span className="proposal-secondary">{facts.join(" · ")}</span>
         <Button
+          size="small"
           variant={isDecidable(row.status) ? "bordered" : "borderless"}
           onClick={() => {
             onReview(id);
           }}
         >
-          {isDecidable(row.status) ? "Review" : "Show"}
+          Open in review
         </Button>
       </div>
       {readFailure !== null && (

@@ -668,8 +668,8 @@ fn a_crashed_server_is_replaced_and_an_idle_one_stops() {
         "{:?}",
         crashed.error
     );
-    server.reply_to_continue();
-    let next = server.finished(AgentActionIntent::Answer);
+    // The crashed turn showed nothing, so it is retried once on its own, on a new server.
+    let next = crate::agent::retries::await_automatic_retry(&server.app, &crashed.run_id);
     assert_eq!(next.status, AgentRunStatus::Completed, "{:?}", next.error);
     assert_eq!(server.starts().len(), 2);
     let servers = server.app.core.opencode_servers();

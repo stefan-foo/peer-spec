@@ -729,7 +729,13 @@ pub struct AgentRun {
     #[serde(default)]
     pub provisional_html: Option<String>,
     pub error: Option<String>,
-    /// A confirmed Codex capacity refusal waiting for its one automatic retry.
+    /// Why the run failed, set with `error` when a failure is recorded; `None` for every other
+    /// outcome and in snapshots written before failure kinds.
+    #[serde(default)]
+    pub failure_kind: Option<RunFailureKind>,
+    /// The one automatic retry of the run's action, counting down: a confirmed Codex capacity
+    /// refusal, or a turn that failed for a passing reason before any output
+    /// ([`RunFailureKind::retries_automatically`]).
     #[serde(default)]
     pub capacity_retry: Option<CapacityRetry>,
     pub question_request: Option<AgentQuestionRequest>,
@@ -763,11 +769,65 @@ pub struct AgentRun {
     pub correction: Option<RunCorrection>,
 }
 
+/// Why a run failed, as the interface and the core's follow-up decisions read it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum RunFailureKind {
+    /// The provider was not ready (turned off, not installed, too old, not signed in, its
+    /// sandbox not set up); its settings are the way on.
+    ProviderSetup,
+    /// The discussion's agent context cannot continue ([`AgentRun::context_refused`]); a new
+    /// agent context is the way on.
+    ContextRefused,
+    /// The provider or its connection failed for a reason that may pass.
+    Transient,
+    /// The agent ended the turn without answering.
+    NoOutput,
+    /// Any other failure.
+    Other,
+}
+
+impl RunFailureKind {
+    /// The kind of a run that failed with `error`.
+    pub(crate) fn of(error: &crate::WorkbenchError) -> Self {
+        use crate::{TurnFailureKind, WorkbenchError};
+        match error {
+            WorkbenchError::ContextRefused(_) => Self::ContextRefused,
+            WorkbenchError::ProviderSetupRequired(_)
+            | WorkbenchError::TurnFailed {
+                kind: TurnFailureKind::ProviderSetup,
+                ..
+            } => Self::ProviderSetup,
+            WorkbenchError::TurnFailed {
+                kind: TurnFailureKind::Transient,
+                ..
+            } => Self::Transient,
+            WorkbenchError::TurnFailed {
+                kind: TurnFailureKind::NoOutput,
+                ..
+            } => Self::NoOutput,
+            _ => Self::Other,
+        }
+    }
+
+    /// Whether the core retries the run's action once on its own when it failed before any
+    /// output: a passing failure or a turn that did nothing, never one that would fail again.
+    pub(crate) fn retries_automatically(self) -> bool {
+        matches!(self, Self::Transient | Self::NoOutput)
+    }
+
+    /// Whether the next turn would fail the same way, so queued follow-ups stay held after it.
+    pub(crate) fn repeats(self) -> bool {
+        matches!(self, Self::ProviderSetup | Self::ContextRefused)
+    }
+}
+
 /// The owned run worker's visible countdown; navigation never starts or resets it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CapacityRetry {
-    /// Exact, bounded capacity message from Codex, presented as plain text.
+    /// Why the turn is retried: Codex's exact, bounded capacity message, or the failure of the
+    /// attempt before it, presented as plain text.
     pub message: String,
     pub remaining_seconds: u32,
 }
