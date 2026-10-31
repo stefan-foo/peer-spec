@@ -111,6 +111,11 @@ export interface AdviceContext {
   discoveringModels: boolean;
   /** The selected model's name, for what it cannot read. */
   modelName: string;
+  /**
+   * The conversation's latest run failed and the person has not dismissed it: the transcript's Retry
+   * is then the one control that runs it again, so an empty composer offers no Continue conversation.
+   */
+  latestRunFailed: boolean;
 }
 
 /**
@@ -335,7 +340,12 @@ export function sendTooltip(
 const resumeHelp = "Continue conversation: your agent responds to what was written since";
 
 /** The advice for the composer as it is shown now. */
-export function sendAdvice({ snapshot, discoveringModels, modelName }: AdviceContext): SendAdvice {
+export function sendAdvice({
+  snapshot,
+  discoveringModels,
+  modelName,
+  latestRunFailed,
+}: AdviceContext): SendAdvice {
   const { to, state, stateFailure, activeRunId, posting, submissionPending, loaded, draft, continuing } =
     snapshot;
   // A design's selection may send an empty field (Polish, D32): the core says so.
@@ -348,7 +358,7 @@ export function sendAdvice({ snapshot, discoveringModels, modelName }: AdviceCon
     return { ...none("Waiting for the attachments to be added"), plainHelp: true };
   }
   if (!hasText) {
-    if (!showsResumeAction(snapshot)) return none(helpFor(snapshot, null));
+    if (latestRunFailed || !showsResumeAction(snapshot)) return none(helpFor(snapshot, null));
     // An empty composer to your agent offers Play; the required decisions stay visible beside it,
     // as they do beside a draft.
     if (continuing || submissionPending) return { ...none(resumeHelp), resume: true };

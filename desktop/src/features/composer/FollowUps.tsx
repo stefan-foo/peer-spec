@@ -187,7 +187,9 @@ export function FollowUpList({
       : sending
         ? "Sending"
         : held === null
-          ? `Queued · ${followUp.mode}`
+          ? followUp.mode === "Ask"
+            ? "Queued · Ask"
+            : "Queued"
           : heldBadgeLabel;
     return {
       id: followUp.id,

@@ -266,7 +266,7 @@ export interface ComposerSnapshot {
   latestRunFailureDismissed: boolean;
   /** Retry or Dismiss of the failed run is in flight. */
   runFailureBusy: boolean;
-  /** Why the last Continue conversation, or Retry or Dismiss of the failed run, did not take effect. */
+  /** Why the last Continue conversation, or Retry, Start new session or Dismiss of the failed run, did not take effect. */
   runFailureActionFailure: string | null;
   /** The discussion revision the state was read at; the displayed version an explicit action captures. */
   messageVersion: number | null;
@@ -923,8 +923,9 @@ export class ComposerSession {
         activeRunId: discussion?.active_run_id ?? null,
         latestRunId: discussion?.latest_run_id ?? null,
         latestRunFailureDismissed: discussion?.latest_run_failure_dismissed ?? false,
-        // Why Retry or Dismiss failed belongs to the run it was for.
+        // Why Retry or Dismiss failed belongs to the run it was for; why a Stop failed, to the turn it was for.
         ...(discussion?.latest_run_id === this.current.latestRunId ? {} : { runFailureActionFailure: null }),
+        ...(discussion?.active_run_id === this.current.activeRunId ? {} : { stopFailure: null }),
         messageVersion: discussion?.conversation.message_version ?? null,
         latestHuman,
       });
@@ -1307,6 +1308,11 @@ export class ComposerSession {
     this.patch({ stopFailure: null });
   }
 
+  /** Dismisses the notice of the last Continue conversation, Retry, Start new session or Dismiss that failed. */
+  dismissRunFailureActionFailure(): void {
+    this.patch({ runFailureActionFailure: null });
+  }
+
   // --- Continue conversation: an explicit action on a posted comment ----------------------------------
 
   /**
@@ -1337,7 +1343,7 @@ export class ComposerSession {
       // The core resolves the provider choice from the discussion's saved composer model, so it is saved first.
       await this.save();
       if (this.hasUnsaved()) {
-        this.patch({ runFailureActionFailure: "Your agent could not continue: the composer's choices are not saved." });
+        this.patch({ runFailureActionFailure: "The composer’s choices are not saved." });
         return;
       }
       const admitted = await this.deps.api.beginAgentAction(
@@ -1350,7 +1356,7 @@ export class ComposerSession {
       this.deps.admitted?.(this.draftId, admitted);
     } catch (error: unknown) {
       // Nothing waits here to be admitted later: the core's state says whether a turn runs.
-      this.patch({ runFailureActionFailure: `Your agent could not continue: ${describeFailure(error)}` });
+      this.patch({ runFailureActionFailure: describeFailure(error) });
     } finally {
       this.patch({ continuing: false });
       this.requestState();
@@ -1369,7 +1375,7 @@ export class ComposerSession {
       const admitted = await this.deps.api.retryFailedRun(runId, this.deps.newId());
       this.deps.admitted?.(this.draftId, admitted);
     } catch (error: unknown) {
-      this.patch({ runFailureActionFailure: `The run could not be retried: ${describeFailure(error)}` });
+      this.patch({ runFailureActionFailure: describeFailure(error) });
     } finally {
       this.patch({ runFailureBusy: false });
       this.requestState();
@@ -1388,7 +1394,7 @@ export class ComposerSession {
       this.requestState();
     } catch (error: unknown) {
       this.patch({
-        runFailureActionFailure: `The failure could not be dismissed: ${describeFailure(error)}`,
+        runFailureActionFailure: describeFailure(error),
       });
     } finally {
       this.patch({ runFailureBusy: false });
@@ -1408,7 +1414,7 @@ export class ComposerSession {
       await this.deps.api.resetAgentContext(conversationId);
     } catch (error: unknown) {
       this.patch({
-        runFailureActionFailure: `A new session could not be started: ${describeFailure(error)}`,
+        runFailureActionFailure: describeFailure(error),
         runFailureBusy: false,
       });
       return;
@@ -1418,7 +1424,7 @@ export class ComposerSession {
       await this.deps.api.dismissRunFailure(runId);
     } catch (error: unknown) {
       this.patch({
-        runFailureActionFailure: `The failure could not be dismissed: ${describeFailure(error)}`,
+        runFailureActionFailure: describeFailure(error),
       });
     } finally {
       this.requestState();

@@ -13,6 +13,8 @@ export interface WorkLineModel {
   active: boolean;
   /** The provider is still starting the turn (`Preparing`): the line reads "Starting" instead of "Working". */
   starting: boolean;
+  /** The run waits for the person's answer or approval (`WaitingForAnswers`): the line reads "Waiting for you" and runs no clock. */
+  waiting: boolean;
   /**
    * An active automatic fix of a validator's problems, which the running line reads instead of
    * "Cooking" ("Fixing problems (attempt 2 of 3)"); `null` for any other turn and once the fix settled.
@@ -176,9 +178,12 @@ export function workLineModel(
     return count === 0 ? [] : [pluralize(count, one, many)];
   });
   const starting = status === "Preparing";
+  const waiting = status === "WaitingForAnswers";
   const heading = starting
     ? "Starting"
-    : active
+    : waiting
+      ? "Waiting for you"
+      : active
       ? "Working"
       : status === "Completed"
         ? "Worked"
@@ -188,7 +193,7 @@ export function workLineModel(
   // Missing timing is not stated while the run works or once it failed (the failure is its end); a
   // settled run says what was not reported, so a run without a reported end never reads as a clean success.
   const timing = active
-    ? duration === null
+    ? duration === null || waiting
       ? heading
       : `${heading} · ${duration}`
     : duration !== null
@@ -201,6 +206,7 @@ export function workLineModel(
   return {
     active,
     starting,
+    waiting,
     fixing: active ? correction : null,
     elapsed: duration,
     startedAt: start,
