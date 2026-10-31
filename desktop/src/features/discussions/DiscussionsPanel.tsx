@@ -81,12 +81,12 @@ function enter(element: HTMLElement): void {
  * under an open thread, so its scroll and selection stay; Back or Escape returns to it with the row
  * focused. A thread whose passage is in a document is opened at its passage: the document it is in
  * is shown and scrolled there. The list's header holds the title with the count of open
- * discussions, New discussion, the specification's menu (agent mode, Resolve all, Edit history)
+ * discussions, the specification's menu (agent mode, Resolve all, Edit history)
  * and, after a divider, the panel's own controls (`PanelControls`: Pin, Expand and, while the panel
  * floats, Close). An open thread covers it with its own one-line bar (`ThreadBar`): Back, the
  * title, Resolve, its menu and the same panel controls. Expanding gives the browser the document
  * area: its list is wide and centred, and with a thread open the list sits beside the thread as a
- * column of its own, whose header then holds only the title, New discussion and the menu (the
+ * column of its own, whose header then holds only the title and the menu (the
  * thread's bar holds the panel controls), so there is no Back. `needsYou` is the caller's reading
  * of what needs the person; `shown` is whether the panel is on screen.
  */

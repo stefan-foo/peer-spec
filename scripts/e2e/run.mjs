@@ -1,5 +1,5 @@
 // Runs end-to-end scenarios against the real debug app: node scripts/e2e/run.mjs [scenario...]
-// Without arguments every scenario in scenarios/ runs. Screenshots and the app log of each go to
+// Without arguments every scenario in scenarios/ runs except opt-in ones (`explicitOnly`). Screenshots and the app log of each go to
 // .build/e2e/<scenario>/. Exits with 1 when any scenario fails.
 
 import { readdirSync, rmSync } from "node:fs";
@@ -77,7 +77,9 @@ if (unknown.length > 0) {
 }
 
 let failed = 0;
-for (const name of requested.length > 0 ? requested : scenarios.keys()) {
+// A scenario that exports `explicitOnly = true` (real provider calls) runs only when named.
+const selected = requested.length > 0 ? requested : [...scenarios.keys()].filter((name) => scenarios.get(name).explicitOnly !== true);
+for (const name of selected) {
   const scenario = scenarios.get(name);
   console.log(`--> ${name}: ${scenario.description}`);
   const { output, failures } = await runScenario(scenario);

@@ -14,13 +14,16 @@
 //! - **Delivery**: when a run of the discussion ends and its worker has finished, the worker
 //!   settles the list ([`Workbench::settle_follow_ups`]), decided by the run's committed status,
 //!   never by timing. A completed run posts the first waiting follow-up and acts on it as
-//!   `submit_and_act` would; the rest wait for that turn. A failed run does too (its message stays
-//!   unanswered in the context the follow-up's turn receives), unless it failed because its
-//!   provider is not set up or its context cannot continue, which the next turn would repeat; an
-//!   automatic retry of the failed run (`retries`) goes first only when no follow-up waits. A
-//!   stopped run, a failed run that the next turn would repeat, a completed run that left an agent
-//!   question unanswered, and a restart hold every waiting follow-up with the reason; a refused
-//!   delivery holds them with the refusal. Held follow-ups are only ever sent by the person.
+//!   `submit_and_act` would; the rest wait for that turn. A run that failed for a passing reason
+//!   or without answering does too (its message stays unanswered in the context the follow-up's
+//!   turn receives), once per chain of failures: the delivered run records the failed run
+//!   ([`FAILURE_FOLLOW_UP_KEY`]), and a failure of that run or of an automatic retry (`retries`)
+//!   holds the rest, so a provider that stays down never turns every waiting message into a
+//!   failing turn. An automatic retry of the failed run goes first only when no follow-up waits.
+//!   A stopped run, any other failure (its provider is not set up, its context cannot continue,
+//!   or the reason is unknown), a completed run that left an agent question unanswered, and a
+//!   restart hold every waiting follow-up with the reason; a refused delivery holds them with the
+//!   refusal. Held follow-ups are only ever sent by the person.
 //! - **Edit**, **remove** and **send now** act on one follow-up at its displayed version. Send now
 //!   (Steer now) hands the follow-up to the discussion's running turn as a steering request
 //!   (SPEC-016 DD-13a): it shows as sending, cannot be changed, and is posted with its id only on
@@ -93,6 +96,9 @@ END;";
 const MAX_FOLLOW_UPS: usize = 20;
 /// SQL condition for a follow-up `f` eligible for automatic delivery. Held messages are not queued.
 pub(crate) const WAITING_FOLLOW_UP: &str = "f.hold_reason IS NULL";
+/// The snapshot key naming the failed run after which a run's follow-up was delivered on its own;
+/// kept by every snapshot save (`persistence::RECORDED_KEYS`).
+pub(super) const FAILURE_FOLLOW_UP_KEY: &str = "$.follow_up_after_failure";
 /// The most text one follow-up holds: what a person's message may hold, since it is posted as one.
 const MAX_FOLLOW_UP_BYTES: usize = 64 * 1024;
 /// Delivery attempts after the first waiting follow-up changed while its turn was prepared.
@@ -147,8 +153,9 @@ impl FollowUpMode {
 pub enum FollowUpHoldReason {
     /// The turn it waited for was stopped (also by closing the app).
     TurnStopped,
-    /// The turn it waited for failed in a way the next turn would repeat (its provider is not set
-    /// up, or its context cannot continue), or could not record its outcome.
+    /// The turn it waited for failed in a way the next turn would likely repeat (its provider is
+    /// not set up, its context cannot continue, the reason is unknown, or it already followed a
+    /// failure), or could not record its outcome.
     TurnFailed,
     /// The turn completed but left an agent question unanswered.
     QuestionPending,
@@ -744,7 +751,7 @@ impl Workbench {
                 phase.settled();
                 Ok(outcome)
             };
-            let (first, owner, only) = {
+            let (first, owner, only, after_failure) = {
                 let state = self.writer()?;
                 // A closing workbench delivers and holds nothing; the next open holds what waits.
                 if self.agents.is_closing() {
@@ -772,7 +779,8 @@ impl Workbench {
                     hold_waiting(&state, &run.conversation_id, reason, None, only)?;
                     return settled(Settled::Held);
                 }
-                (first, run.owner()?, only)
+                let after_failure = held_by_run && run.status == AgentRunStatus::Failed;
+                (first, run.owner()?, only, after_failure)
             };
             let turn = self.prepare_follow_up_turn(&owner, &first);
             let state = self.writer()?;
@@ -801,6 +809,14 @@ impl Workbench {
             let submission_id = uuid::Uuid::new_v4().to_string();
             match self.post_and_act(&state, &transaction, &first, &submission_id, turn, None) {
                 Ok((_, effect)) => {
+                    if after_failure {
+                        transaction.execute(
+                            &format!(
+                                "UPDATE agent_runs SET snapshot=json_set(snapshot,'{FAILURE_FOLLOW_UP_KEY}',?2) WHERE id=?1"
+                            ),
+                            params![submission_id, run_id],
+                        )?;
+                    }
                     transaction.commit()?;
                     crate::conversations::publish_changed(&state, conversation_id)?;
                     publish_follow_ups(&state, conversation_id)?;
@@ -1264,11 +1280,23 @@ fn hold_reason(
         }
         AgentRunStatus::Stopped => Some(FollowUpHoldReason::TurnStopped),
         // A failed turn is followed by the first follow-up, whose turn also carries the message
-        // the failed turn did not answer, unless the next turn would fail the same way.
-        AgentRunStatus::Failed => run
-            .failure_kind
-            .is_none_or(super::RunFailureKind::repeats)
-            .then_some(FollowUpHoldReason::TurnFailed),
+        // the failed turn did not answer, when the failure may pass and the turn did not already
+        // follow a failure (an automatic retry, or a follow-up delivered after one).
+        AgentRunStatus::Failed => {
+            let passing = run
+                .failure_kind
+                .is_some_and(super::RunFailureKind::delivers_follow_up);
+            let chained: bool = connection.query_row(
+                &format!(
+                    "SELECT json_type(snapshot,'{}') IS NOT NULL OR json_type(snapshot,'{FAILURE_FOLLOW_UP_KEY}') IS NOT NULL
+                     FROM agent_runs WHERE id=?1",
+                    super::retries::AUTOMATIC_RETRY_KEY
+                ),
+                [&run.run_id],
+                |row| row.get(0),
+            )?;
+            (!passing || chained).then_some(FollowUpHoldReason::TurnFailed)
+        }
         // A run still recorded as in progress could not record its outcome.
         AgentRunStatus::Interrupted
         | AgentRunStatus::Preparing

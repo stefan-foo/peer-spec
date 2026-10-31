@@ -14,11 +14,11 @@
 //!   an interface to be admitted later.
 //! - **Automatic.** The worker of a failed run starts it while it settles its discussion, after
 //!   automatic fixes and before follow-ups (`follow_ups`), when the failure kind retries
-//!   ([`RunFailureKind::retries_automatically`]), the run was not stopped, produced no text and no
-//!   work steps, is neither an ask beside the turn nor a queued editing job, its action has not used its one
-//!   automatic retry (a Codex capacity retry counts), no follow-up or queued job of the person
-//!   waits (it is delivered instead, and its turn carries the unanswered message), and no newer
-//!   run exists. The retry run records `automatic_retry_of` and the used allowance in its snapshot
+//!   ([`RunFailureKind::retries_automatically`]), the run was not stopped, produced no text, no
+//!   work steps and no questions, is neither an ask beside the turn nor a queued editing job, its
+//!   action has not used its one automatic retry (a Codex capacity retry counts), no follow-up or
+//!   queued job of the person waits (it is delivered instead, its turn carrying the unanswered
+//!   message, or held when the failed run already followed a failure), and no newer run exists. The retry run records `automatic_retry_of` and the used allowance in its snapshot
 //!   (run evidence) and counts down before its turn (`runner`).
 //!
 //! Depends on `capture` for the repeated request, `submission` for admission and `follow_ups` for
@@ -254,6 +254,7 @@ fn retries_automatically(
     let quiet: bool = connection.query_row(
         &format!(
             "SELECT COALESCE(json_array_length(json_extract(r.snapshot,'$.work_steps')),0)=0
+                 AND NOT EXISTS(SELECT 1 FROM agent_question_drafts q WHERE q.run_id=r.id)
                  AND NOT EXISTS(SELECT 1 FROM agent_runs used
                      JOIN agent_admissions a ON a.run_id=used.id
                      JOIN agent_admissions current ON current.run_id=r.id

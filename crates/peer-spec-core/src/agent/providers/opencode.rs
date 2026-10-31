@@ -223,8 +223,9 @@ fn preferred_efforts(model: &str) -> &'static [&'static str] {
 /// Refuses a disabled, missing or incompatible OpenCode before a turn starts, and chooses its
 /// transport. The version comes from the program's memoized identity
 /// ([`OpenCodeServers::version`]), so a turn starts no extra process to ask it, and models are not
-/// listed here: the turn's own session confirms the selected model (ACP) or the server lists
-/// them (2.x). Refusals are provider-setup failures of the turn ([`crate::agent::setup_failure`]).
+/// listed here: the turn's own session (ACP) or the shared server (2.x) lists them, and a list
+/// without any model refuses the turn as not signed in before any prompt. Refusals are
+/// provider-setup failures of the turn ([`crate::agent::setup_failure`]).
 fn require_ready(
     state: &CoreState,
     program: &ProviderProgram,
@@ -299,6 +300,13 @@ pub(in crate::agent) fn turn(
         }
         let lease = checkout(state, &executable, stop.cancellation())?;
         let models = server::catalog::models(&lease.server)?;
+        // A server that lists no model has no connected backend: it is not signed in.
+        if models.is_empty() {
+            return Err(crate::agent::turn_failure(
+                crate::TurnFailureKind::ProviderSetup,
+                "OpenCode has no connected model backend. Sign in to one (opencode auth login), then check OpenCode in Settings → Providers. No prompt was sent.",
+            ));
+        }
         let agent = server::turn::Agent {
             lease,
             models,
