@@ -41,6 +41,22 @@ export function uninstallPlugin(pluginId: string): Promise<null> {
 }
 
 /**
+ * `plugin_preferences`: the preferences the viewer of extension `pluginId` saved, as the text of a
+ * JSON object; `null` when it saved none.
+ */
+export function pluginPreferences(pluginId: string): Promise<string | null> {
+  return call("plugin_preferences", { plugin_id: pluginId });
+}
+
+/**
+ * `save_plugin_preferences`: replaces the saved preferences of extension `pluginId` with
+ * `preferences`, the text of a JSON object of at most 16 KiB; the core refuses anything else.
+ */
+export function savePluginPreferences(pluginId: string, preferences: string): Promise<null> {
+  return call("save_plugin_preferences", { plugin_id: pluginId, preferences });
+}
+
+/**
  * `plugin_request`: asks the program of extension `pluginId` to answer `method` with `params` for
  * its viewer of `path` at `revision`. The core refuses a stale revision or a document that
  * extension no longer draws; the result is the program's JSON.
