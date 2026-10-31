@@ -89,15 +89,13 @@ impl FinalOutput {
         matches!(self, Self::EmptyReply)
     }
 
-    /// Fails `run` as a reply with no text does, when the result is one ([`ReplyError::failure`]);
-    /// `changed` says whether a change of the turn was published.
-    fn fail_without_text(&self, run: &mut AgentRun, changed: bool) {
-        if self.fails() {
-            let failure = ReplyError::Empty.failure(changed);
-            run.status = AgentRunStatus::Failed;
-            run.failure_kind = Some(super::RunFailureKind::of(&failure));
-            run.error = Some(failure.to_string());
-        }
+    /// Fails `run` as a reply with no text does ([`ReplyError::failure`]); call it only when
+    /// [`Self::fails`]. `changed` says whether a change of the turn was published.
+    fn fail_without_text(run: &mut AgentRun, changed: bool) {
+        let failure = ReplyError::Empty.failure(changed);
+        run.status = AgentRunStatus::Failed;
+        run.failure_kind = Some(super::RunFailureKind::of(&failure));
+        run.error = Some(failure.to_string());
     }
 
     /// The suggested replies posted with the answer.
@@ -270,7 +268,7 @@ fn commit_creation(
     let retitled = adopt_title(&tx, run, output.reply())?;
     // The turn completed, so its creation was published; without a reply it then fails.
     if output.fails() {
-        output.fail_without_text(&mut completed, id.is_some());
+        FinalOutput::fail_without_text(&mut completed, id.is_some());
         persistence::save(&tx, &completed)?;
     }
     tx.execute(
@@ -649,7 +647,7 @@ pub(super) fn commit(
         let retitled = adopt_title(&transaction, run, output.reply())?;
         // The turn completed, so its change was published; without a reply it then fails.
         if output.fails() {
-            output.fail_without_text(&mut completed, proposal_id.is_some());
+            FinalOutput::fail_without_text(&mut completed, proposal_id.is_some());
             persistence::save(&transaction, &completed)?;
         }
         transaction.execute(
