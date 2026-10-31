@@ -18,6 +18,7 @@ import {
   locateReferences,
   locateSkillMentions,
 } from "../../ipc/composer";
+import type { TextSpan } from "./agentAddressing";
 import { type CompletionItem, type LocalCompletionSource, itemPresentation } from "./completion";
 import { composerHeight } from "./composerHeight";
 import { ImeGuard } from "./imeGuard";
@@ -45,30 +46,40 @@ import "./composer.css";
 /** Characters that a pasted selection carries a skill mention in (the core's marker). */
 const mentionMarker = "#peer-skill=";
 
+const noCommandWords = (): ReadonlyArray<TextSpan> => [];
+
 interface Segment {
   text: string;
   /** Where the segment starts in the displayed text. */
   start: number;
-  mention: { path: string; kind: "skill" | "token" | "reference" } | null;
+  /** `title` is the tooltip; a typed command word has none. */
+  mention: { title: string | undefined; kind: "skill" | "token" | "reference" | "command" } | null;
 }
 
-/** The displayed text cut into plain text and mentions, for the highlight layer. */
-function segmentsOf(projection: Projection): Segment[] {
+/**
+ * The displayed text cut into plain text, mentions and typed command words, for the highlight
+ * layer. A command word is highlighted like a skill, as an extension command's mention is.
+ */
+function segmentsOf(projection: Projection, commands: ReadonlyArray<TextSpan>): Segment[] {
   const segments: Segment[] = [];
   let cursor = 0;
-  for (const mention of projection.mentions) {
-    if (mention.start > cursor) {
-      segments.push({ text: projection.text.slice(cursor, mention.start), start: cursor, mention: null });
-    }
-    segments.push({
-      text: projection.text.slice(mention.start, mention.end),
+  const marked = [
+    ...projection.mentions.map((mention) => ({
       start: mention.start,
+      end: mention.end,
       mention: {
-        path: mention.path,
-        kind: mention.reference !== undefined ? "reference" : isChip(mention) ? "token" : "skill",
+        title: mention.path,
+        kind: mention.reference !== undefined ? ("reference" as const) : isChip(mention) ? ("token" as const) : ("skill" as const),
       },
-    });
-    cursor = mention.end;
+    })),
+    ...commands.map(({ start, end }) => ({ start, end, mention: { title: undefined, kind: "command" as const } })),
+  ].sort((first, second) => first.start - second.start);
+  for (const { start, end, mention } of marked) {
+    if (start > cursor) {
+      segments.push({ text: projection.text.slice(cursor, start), start: cursor, mention: null });
+    }
+    segments.push({ text: projection.text.slice(start, end), start, mention });
+    cursor = end;
   }
   if (cursor < projection.text.length) {
     segments.push({ text: projection.text.slice(cursor), start: cursor, mention: null });
@@ -79,10 +90,11 @@ function segmentsOf(projection: Projection): Segment[] {
 /** The highlight layer's content: the text with a marker where the token starts and a mark on each mention. */
 function layerParts(
   projection: Projection,
+  commands: ReadonlyArray<TextSpan>,
   tokenStart: number,
   anchor: (node: HTMLSpanElement | null) => void,
 ): ReactNode[] {
-  const parts = segmentsOf(projection).flatMap((segment, index): ReactNode[] => {
+  const parts = segmentsOf(projection, commands).flatMap((segment, index): ReactNode[] => {
     if (segment.mention !== null) {
       return [
         <mark
@@ -94,7 +106,7 @@ function layerParts(
                 ? "composer-reference"
                 : undefined
           }
-          title={segment.mention.path}
+          title={segment.mention.title}
         >
           {segment.text}
         </mark>,
@@ -160,6 +172,7 @@ export function SkillInput({
   sources,
   catalogs,
   onChooseItem,
+  commandWords = noCommandWords,
 }: {
   editor: ProjectionEditor;
   projection: Projection;
@@ -203,6 +216,8 @@ export function SkillInput({
    * or `null` when the text did not change.
    */
   onChooseItem?: (item: CompletionItem, start: number, end: number) => number | null;
+  /** The typed words of the text that act as commands, highlighted like a skill; none by default. */
+  commandWords?: (projection: Projection) => ReadonlyArray<TextSpan>;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const layer = useRef<HTMLDivElement>(null);
@@ -479,7 +494,7 @@ export function SkillInput({
     );
   };
 
-  const parts = layerParts(projection, token === null ? -1 : token.start, setAnchor);
+  const parts = layerParts(projection, commandWords(projection), token === null ? -1 : token.start, setAnchor);
 
   return (
     <div className="composer-field">

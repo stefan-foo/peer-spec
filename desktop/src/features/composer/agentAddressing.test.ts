@@ -8,6 +8,7 @@ import {
   chooseCommand,
   chooseOtherAgent,
   choosePerson,
+  commandSpans,
   toggleAnswerOnly,
   toggleChat,
 } from "./agentAddressing";
@@ -232,5 +233,26 @@ describe("/ask anywhere and the mode toggle", () => {
       toggleAnswerOnly({ projection: plain("why /ask does it fail"), to: ownAgent, answerOnly: true }),
     ).toEqual({ projection: plain("why does it fail"), to: ownAgent, answerOnly: false });
     expect(toggleAnswerOnly(toChat("hello"))).toEqual(toChat("hello"));
+  });
+});
+
+describe("the command words the box highlights", () => {
+  const both = { designs: true, compacts: true };
+  const none = { designs: false, compacts: false };
+
+  it("marks /ask as a word of its own, a leading /design and /compact alone", () => {
+    expect(commandSpans(plain("/ask why? and /ask again"), none)).toEqual([
+      { start: 0, end: 4 },
+      { start: 14, end: 18 },
+    ]);
+    expect(commandSpans(plain("/design a login"), both)).toEqual([{ start: 0, end: 7 }]);
+    expect(commandSpans(plain("/compact "), both)).toEqual([{ start: 0, end: 8 }]);
+  });
+
+  it("leaves the commands that do not act as plain text", () => {
+    expect(commandSpans(plain("/design a login"), none)).toEqual([]);
+    expect(commandSpans(plain("/compact"), none)).toEqual([]);
+    expect(commandSpans(plain("/compact now"), both)).toEqual([]);
+    expect(commandSpans(plain("/asks /designs"), both)).toEqual([]);
   });
 });
