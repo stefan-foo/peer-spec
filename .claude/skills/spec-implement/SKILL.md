@@ -101,7 +101,7 @@ Finish a coherent set of edits, then build and check once; repeat only after a f
 
 Merge lanes as they finish, two or three branches at a time:
 
-1. Run `/simplify` over the combined diff of the branches being merged; apply what it finds.
+1. Run `/csimplify` over the combined diff of the branches being merged; apply what it finds.
 2. Run `/code-review --fix` over the same combined diff; fix what it confirms.
 3. Re-run the focused checks the fixes touched (and the e2e scenarios for UI changes).
 4. Merge into `main` with a merge commit, then continue the remaining lanes from the new `main`.

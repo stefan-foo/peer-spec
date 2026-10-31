@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Implement an explicitly requested Peer Spec change, validate it, commit with the local Git identity, merge to main, push and remove the task-owned implementation worktree. Run only when the user explicitly invokes implement; larger changes also run the project simplify and code-review -fix workflows.
+description: Implement an explicitly requested Peer Spec change, validate it, commit with the local Git identity, merge to main, push and remove the task-owned implementation worktree. Run only when the user explicitly invokes implement; larger changes also run the project csimplify and code-review -fix workflows.
 disable-model-invocation: true
 ---
 
@@ -65,7 +65,7 @@ straightforward local fixes whose correctness is easy to establish. Briefly stat
 
 For larger changes, before merging and pushing:
 
-1. Explicitly run [simplify](../simplify/SKILL.md) over the complete task diff, including new
+1. Explicitly run [csimplify](../csimplify/SKILL.md) over the complete task diff, including new
    files and integrated worker changes. Apply only justified improvements.
 2. Explicitly run [code-review](../code-review/SKILL.md) with `-fix` over that same scope. `--fix`
    is an equivalent spelling. Resolve confirmed actionable findings and recheck affected behavior.

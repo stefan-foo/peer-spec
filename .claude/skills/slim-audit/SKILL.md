@@ -215,7 +215,7 @@ Finish a coherent set of edits, then check once; repeat only after a failure or 
 - Desktop (`desktop/`): `npm run typecheck`, `npx eslint <paths>`, `npx prettier --check <paths>`, `npx vitest run <paths>`.
 - UI-visible lanes: `pwsh scripts/run-desktop.ps1 -BuildOnly -SkipFrontend` (as appropriate), then
   `node scripts/e2e/run.mjs <scenario>` yourself, one lane at a time.
-- Per merge batch of two or three lanes: `/simplify` and `/code-review --fix` over the combined diff, then re-run the
+- Per merge batch of two or three lanes: `/csimplify` and `/code-review --fix` over the combined diff, then re-run the
   touched checks. Add one independent reader (`worker-opus-medium`, briefed read-only: "report only, do not edit",
   looking only for new deadlocks, orderings and behaviour changes) for Tier 2F fixes. Merge into `chore/slim-<date>`.
 - After the last merge, repeat the section 1 measurements with the same commands and put before/after side by side;
