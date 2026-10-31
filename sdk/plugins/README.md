@@ -136,9 +136,9 @@ The viewer page runs in a sandboxed frame and talks to Peer Spec only through `p
 you:
 
 1. The frame posts `{type: "peer-spec/ready"}` to its parent when `viewer.js` starts.
-2. Peer Spec answers with `{type: "peer-spec/load", version: 1, document: {path, source, revision}, appearance, capabilities}`,
-   where `appearance` is `"light"` or `"dark"`, and sends it again whenever the file's revision or the appearance
-   changes.
+2. Peer Spec answers with `{type: "peer-spec/load", version: 1, document: {path, source, revision}, appearance, capabilities,
+   pointerMode, viewState, preferences}`, where `appearance` is `"light"` or `"dark"`, and sends it again whenever the
+   file's revision or the appearance changes.
 
 ```js
 PeerSpecViewer.onLoad(({ document, appearance }) => {
@@ -165,6 +165,32 @@ method, the params and the document's saved text, and answers `{type: "peer-spec
 carrying the message. `method` matches `^[a-z][a-z0-9_.-]{0,63}$`, `params` is JSON of at most 1 MiB, and at most four
 requests wait at once; more are refused at once. A request made while the file changes is refused; ask again after the
 next load.
+
+### View state and preferences
+
+The frame has no storage of its own, so Peer Spec keeps two kinds of state for it:
+
+```js
+PeerSpecViewer.onLoad(({ document, viewState, preferences }) => {
+  // viewState: what saveViewState kept for this document, or null
+  // preferences: what savePreferences saved for this extension, or null
+});
+PeerSpecViewer.saveViewState({ zoom: 2, scroll: 480 });
+PeerSpecViewer.savePreferences({ grid: true });
+```
+
+- View state is per document and lasts until the app quits; it is never written to disk. `saveViewState(state)` posts
+  `{type: "peer-spec/view-state", path, state}` with the shown document's path and replaces what was kept for it;
+  later loads of that document carry it as `viewState`. Saving sends no load. `state` is JSON of at most 256 KiB;
+  larger state is ignored. Peer Spec keeps the 100 most recently saved documents. It does nothing before the first
+  load.
+- Preferences persist per extension, across restarts, and are shared by all its documents and windows.
+  `savePreferences(preferences)` posts `{type: "peer-spec/preferences", preferences}`; it throws a `TypeError` unless
+  `preferences` is a plain object, and Peer Spec ignores one larger than 16 KiB as JSON. Every later load carries the
+  latest preferences, also after another window saved them. A load sent before Peer Spec has read them carries `null`,
+  and a new load follows once they are read. Uninstalling the extension removes them.
+
+Both default to `null` with an older host.
 
 ### Referencing source in chat
 
@@ -222,6 +248,7 @@ Install the zip from Settings, Extensions, "Install from file...".
 
 - No network: `connect-src 'none'`; `fetch`, `XMLHttpRequest` and WebSocket fail.
 - No file access: it never sees the file system, only the text Peer Spec sends.
-- No same-origin: the frame has an opaque origin, so no cookies, `localStorage` or access to the Peer Spec window.
+- No same-origin: the frame has an opaque origin, so no cookies, `localStorage` or access to the Peer Spec window. Use
+  `saveViewState` and `savePreferences` instead.
 - Scripts and styles load only from your package, with relative URLs; images only from the package or `data:` URLs;
   no `<base>`, no form submission. Put everything the viewer needs in the package, including a copy of `viewer.js`.
