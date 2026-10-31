@@ -816,3 +816,109 @@ fn a_program_that_runs_too_long_is_stopped() {
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(30));
 }
+
+/// The saved preferences file of the fixture's workbench, as JSON.
+fn saved_preferences(fixture: &Fixture) -> serde_json::Value {
+    serde_json::from_slice(
+        &std::fs::read(fixture.root.join("state").join("plugin-preferences.json")).unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn viewer_preferences_round_trip_and_are_removed_on_uninstall() {
+    let fixture = Fixture::new();
+    fixture.install(&fixture.package("hello-viewer", "Hello viewer", "1.0.0", ".hello.json", &[]));
+    assert_eq!(
+        fixture.app().plugin_preferences("hello-viewer").unwrap(),
+        None
+    );
+    let before = fixture.app().latest_change_sequence();
+    fixture
+        .app()
+        .save_plugin_preferences("hello-viewer", r#"{"zoom":2}"#.into())
+        .unwrap();
+    assert!(fixture.app().latest_change_sequence() > before);
+    assert_eq!(
+        fixture
+            .app()
+            .plugin_preferences("hello-viewer")
+            .unwrap()
+            .as_deref(),
+        Some(r#"{"zoom":2}"#)
+    );
+    assert_eq!(
+        saved_preferences(&fixture),
+        json!({"preferences": {"hello-viewer": "{\"zoom\":2}"}})
+    );
+
+    fixture.app().uninstall_plugin("hello-viewer").unwrap();
+    assert_eq!(saved_preferences(&fixture), json!({"preferences": {}}));
+    fixture.install(&fixture.package("hello-viewer", "Hello viewer", "1.0.0", ".hello.json", &[]));
+    assert_eq!(
+        fixture.app().plugin_preferences("hello-viewer").unwrap(),
+        None
+    );
+}
+
+#[test]
+fn viewer_preferences_refuse_non_objects_oversized_text_and_unknown_extensions() {
+    let fixture = Fixture::new();
+    fixture.install(&fixture.package("hello-viewer", "Hello viewer", "1.0.0", ".hello.json", &[]));
+    for refused in ["[1]", "null", "3", "{", ""] {
+        let error = fixture
+            .app()
+            .save_plugin_preferences("hello-viewer", refused.into())
+            .unwrap_err();
+        assert!(
+            matches!(error, WorkbenchError::InvalidInput(_)),
+            "{refused}: {error:?}"
+        );
+    }
+    let oversized = format!(r#"{{"text":"{}"}}"#, "x".repeat(16 * 1024));
+    let error = fixture
+        .app()
+        .save_plugin_preferences("hello-viewer", oversized)
+        .unwrap_err();
+    assert!(matches!(error, WorkbenchError::Limit(_)), "{error:?}");
+    let error = fixture
+        .app()
+        .save_plugin_preferences("missing", "{}".into())
+        .unwrap_err();
+    assert!(matches!(error, WorkbenchError::NotFound(_)), "{error:?}");
+    let error = fixture.app().plugin_preferences("missing").unwrap_err();
+    assert!(matches!(error, WorkbenchError::NotFound(_)), "{error:?}");
+    assert_eq!(
+        fixture.app().plugin_preferences("hello-viewer").unwrap(),
+        None
+    );
+    assert!(
+        !fixture
+            .root
+            .join("state")
+            .join("plugin-preferences.json")
+            .exists()
+    );
+}
+
+#[test]
+fn a_malformed_preferences_file_is_an_error_not_an_empty_one() {
+    let fixture = Fixture::new();
+    fixture.install(&fixture.package("hello-viewer", "Hello viewer", "1.0.0", ".hello.json", &[]));
+    let file = fixture.root.join("state").join("plugin-preferences.json");
+    for malformed in [
+        r#"{"preferences":{"hello-viewer":"[1]"}}"#,
+        r#"{"preferences":{"Bad Id":"{}"}}"#,
+        r#"{"preferences":{},"other":1}"#,
+    ] {
+        std::fs::write(&file, malformed).unwrap();
+        let error = fixture
+            .app()
+            .plugin_preferences("hello-viewer")
+            .unwrap_err();
+        assert!(
+            matches!(error, WorkbenchError::InvalidInput(_)),
+            "{malformed}: {error:?}"
+        );
+    }
+}

@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   isViewerReady,
   isViewerRequest,
+  readViewerPreferences,
   readViewerRequest,
   readViewerPointerMode,
   readViewerSelection,
+  readViewerViewState,
   viewerErrorResponse,
   viewerLoadMessage,
   viewerResultResponse,
@@ -30,6 +32,12 @@ describe("extension viewer messages", () => {
       appearance: "dark",
       capabilities: { reference: false, refine: false },
       pointerMode: null,
+      viewState: null,
+      preferences: null,
+    });
+    expect(viewerLoadMessage(document, "light", undefined, null, { zoom: 2 }, { grid: true })).toMatchObject({
+      viewState: { zoom: 2 },
+      preferences: { grid: true },
     });
   });
 
@@ -146,4 +154,42 @@ it("accepts pointer changes only for the current document and supported modes", 
   ]) {
     expect(readViewerPointerMode(invalid, document)).toBeNull();
   }
+});
+
+it("keeps a JSON copy of view states of at most 256 KiB for the path the viewer names", () => {
+  const state = { zoom: 2, at: new Date(0) };
+  expect(readViewerViewState({ type: "peer-spec/view-state", path: "a.demo.yaml", state })).toEqual({
+    path: "a.demo.yaml",
+    state: { zoom: 2, at: "1970-01-01T00:00:00.000Z" },
+  });
+  expect(readViewerViewState({ type: "peer-spec/view-state", path: "a.demo.yaml", state: null })).toEqual({
+    path: "a.demo.yaml",
+    state: null,
+  });
+  const cyclic: Record<string, unknown> = {};
+  cyclic.self = cyclic;
+  for (const invalid of [
+    null,
+    { type: "peer-spec/view-state", state: 1 },
+    { type: "peer-spec/view-state", path: "", state: 1 },
+    { type: "peer-spec/view-state", path: "a.demo.yaml" },
+    { type: "peer-spec/view-state", path: "a.demo.yaml", state: cyclic },
+    { type: "peer-spec/view-state", path: "a.demo.yaml", state: "x".repeat(256 * 1024) },
+    { type: "peer-spec/preferences", path: "a.demo.yaml", state: 1 },
+  ]) {
+    expect(readViewerViewState(invalid)).toBeNull();
+  }
+  // 256 KiB of JSON text exactly is kept.
+  const fits = "x".repeat(256 * 1024 - 2);
+  expect(readViewerViewState({ type: "peer-spec/view-state", path: "a", state: fits })?.state).toBe(fits);
+});
+
+it("accepts preferences only as a JSON object of at most 16 KiB", () => {
+  expect(readViewerPreferences({ type: "peer-spec/preferences", preferences: { grid: true } })).toEqual({
+    grid: true,
+  });
+  for (const preferences of [null, [1], 3, "text", new Date(0), { text: "x".repeat(16 * 1024) }, undefined]) {
+    expect(readViewerPreferences({ type: "peer-spec/preferences", preferences })).toBeNull();
+  }
+  expect(readViewerPreferences({ type: "peer-spec/view-state", preferences: {} })).toBeNull();
 });
