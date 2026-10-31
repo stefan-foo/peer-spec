@@ -16,6 +16,26 @@ export interface ViewerLoadMessage {
   capabilities: ViewerCapabilities;
   /** Agent pointing in the reader; absent in older hosts. */
   pointerMode?: "own_agent" | null;
+  /**
+   * What the viewer last saved with `peer-spec/view-state` for this extension, specification and
+   * path during this app session; `null` when nothing is kept. Absent in older hosts.
+   */
+  viewState?: unknown;
+  /**
+   * The JSON object the extension last saved with `peer-spec/preferences`, shared by all its
+   * documents and kept across restarts; `null` when none is saved or not read yet. Absent in older
+   * hosts.
+   */
+  preferences?: ViewerPreferences | null;
+}
+
+/** An extension's saved preferences: a JSON object. */
+export type ViewerPreferences = Record<string, unknown>;
+
+/** A view state a viewer saved for the document at `path`. */
+export interface ViewerViewState {
+  path: string;
+  state: unknown;
 }
 
 /** Source actions currently available in the containing reader. */
@@ -49,6 +69,26 @@ export const maxRequestsInFlight = 4;
 const maxRequestIdLength = 64;
 const maxParamsBytes = 1024 * 1024;
 const methodPattern = /^[a-z][a-z0-9_.-]{0,63}$/;
+/** The largest view state kept, as JSON text in UTF-8 bytes. */
+export const maxViewStateBytes = 256 * 1024;
+/** The largest preferences saved, as JSON text in UTF-8 bytes; the core enforces the same limit. */
+export const maxPreferencesBytes = 16 * 1024;
+
+/**
+ * `value` as JSON text when it is JSON of at most `limit` UTF-8 bytes; `null` otherwise. A
+ * structured clone can carry what JSON cannot, such as a cycle, a BigInt or `undefined`.
+ */
+function boundedJson(value: unknown, limit: number): string | null {
+  // `undefined` (and functions or symbols) stringify to `undefined`, which the typings omit.
+  let json: unknown;
+  try {
+    json = JSON.stringify(value);
+  } catch {
+    return null;
+  }
+  if (typeof json !== "string" || new TextEncoder().encode(json).length > limit) return null;
+  return json;
+}
 
 /**
  * Whether a message a viewer frame posted is its ready signal. Any other message, from the frame
@@ -64,8 +104,50 @@ export function viewerLoadMessage(
   appearance: ViewerLoadMessage["appearance"],
   capabilities: ViewerCapabilities = { reference: false, refine: false },
   pointerMode: ViewerLoadMessage["pointerMode"] = null,
+  viewState: unknown = null,
+  preferences: ViewerPreferences | null = null,
 ): ViewerLoadMessage {
-  return { type: "peer-spec/load", version: 1, document, appearance, capabilities, pointerMode };
+  return {
+    type: "peer-spec/load",
+    version: 1,
+    document,
+    appearance,
+    capabilities,
+    pointerMode,
+    viewState,
+    preferences,
+  };
+}
+
+/**
+ * Reads a `peer-spec/view-state` message: the state (any JSON value of at most 256 KiB) the viewer
+ * keeps for the document at `path`, as a JSON copy. `null` for any other message or a state that
+ * is not JSON or too large; such a state is not kept.
+ */
+export function readViewerViewState(data: unknown): ViewerViewState | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { type, path, state } = data as Record<string, unknown>;
+  if (type !== "peer-spec/view-state" || typeof path !== "string" || path === "") return null;
+  const json = boundedJson(state, maxViewStateBytes);
+  return json === null ? null : { path, state: JSON.parse(json) as unknown };
+}
+
+/**
+ * Reads a `peer-spec/preferences` message: the extension's preferences, a JSON object of at most
+ * 16 KiB, as a JSON copy. `null` for any other message, or preferences that are not a JSON object
+ * or too large; such preferences are not saved.
+ */
+export function readViewerPreferences(data: unknown): ViewerPreferences | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { type, preferences } = data as Record<string, unknown>;
+  if (type !== "peer-spec/preferences") return null;
+  const json = boundedJson(preferences, maxPreferencesBytes);
+  if (json === null) return null;
+  // Checked on the JSON copy: an object such as a Date becomes a string in JSON.
+  const copy = JSON.parse(json) as unknown;
+  return typeof copy === "object" && copy !== null && !Array.isArray(copy)
+    ? (copy as ViewerPreferences)
+    : null;
 }
 
 /** A viewer can change pointing only for the exact document it is currently displaying. */
