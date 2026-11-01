@@ -330,6 +330,12 @@ pub(super) fn admit(
             "Extension commands need a new turn to load their instructions and tools. Queue this message to send after the current turn instead of choosing Steer now.".into(),
         ));
     }
+    // A turn's capture loads the `/design` guide; steering bypasses capture.
+    if crate::design::guide::is_design_command(&body) {
+        return Err(WorkbenchError::Conflict(
+            "/design needs a new turn to load its guide. Queue this message to send after the current turn instead of choosing Steer now.".into(),
+        ));
+    }
     if body.len() > 256 * 1024 {
         return Err(WorkbenchError::Limit(
             "A steering message is limited to 256 KiB.".into(),
@@ -345,26 +351,15 @@ pub(super) fn admit(
             "A turn supports at most 100 steering requests.".into(),
         ));
     }
-    // Steering bypasses turn capture, so the excerpts the message replies to precede its text,
-    // and a built-in command brings its guide with the steering input. The follow-up's stored
-    // source stays untouched for the transcript.
-    // A project chat's run has no specification, so its guide also creates one.
+    // Steering bypasses turn capture, so the excerpts the message replies to precede its text.
+    // The follow-up's stored source stays untouched for the transcript.
     let quoted = crate::conversations::excerpt_replies::markdown(
         &crate::conversations::excerpt_replies::list(
             db,
             crate::attachments::Holder::FollowUp(follow_up_id),
         )?,
     );
-    let body = if crate::design::guide::is_design_command(&body) {
-        let guide = if run.specification_id.is_some() {
-            crate::design::guide::design_guide(crate::design::requests::DesignAction::NewScreen)
-        } else {
-            crate::design::guide::project_design_guide()
-        };
-        format!("{guide}\n\n{quoted}{body}")
-    } else {
-        format!("{quoted}{body}")
-    };
+    let body = format!("{quoted}{body}");
     let templates = &prepared.templates;
     let body = if templates.steer.contains("{{repository_path}}")
         || templates.steer.contains("{{specification_path}}")
@@ -869,20 +864,24 @@ mod tests {
         );
     }
 
+    /// `/design` loads its guide with a new turn's capture, so steering it into a live turn is
+    /// refused like an extension command, with nothing admitted or posted.
     #[test]
-    fn a_design_command_steers_with_the_guide_and_keeps_the_transcript_source() {
+    fn a_design_command_refuses_live_steering_without_losing_or_posting_the_request() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let run = running(&app, &fixture.run_id);
-        let body = "/design Connect checkout and confirmation";
         let request = uuid::Uuid::new_v4().to_string();
-        app.steer_text(&run.run_id, &request, body).unwrap();
-        let claimed = claim(&app.writer().unwrap().store.connection, &run.run_id)
-            .unwrap()
-            .unwrap();
-        assert_eq!(claimed.source_body, body);
-        assert!(claimed.body.contains("JSON Canvas 1.0"));
-        assert!(claimed.body.contains(body));
+        let before = app.list_messages(&run.conversation_id, 0).unwrap().len();
+        let error = app
+            .steer_text(&run.run_id, &request, "/design Connect checkout and confirmation")
+            .unwrap_err();
+        assert!(error.to_string().contains("/design needs a new turn"), "{error}");
+        assert!(app.agent_steering(&request).unwrap().is_none());
+        assert_eq!(
+            app.list_messages(&run.conversation_id, 0).unwrap().len(),
+            before
+        );
     }
 
     /// A message steered while the turn is still starting is held, not refused: once the turn
