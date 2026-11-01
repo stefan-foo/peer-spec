@@ -7,7 +7,8 @@
 import { StepFailure } from "../window.mjs";
 import { admitRequest, choose, openShareDialog, shareDialogName } from "./collaboration-steps.mjs";
 import { invoke } from "./fake-provider.mjs";
-import { FIXTURE_SPECIFICATION, selectedFileTab, setRecipient } from "./fixture-project.mjs";
+import { chooseDocument } from "./documents-steps.mjs";
+import { FIXTURE_SPECIFICATION, setRecipient } from "./fixture-project.mjs";
 import {
   CHECKOUT,
   DESIGN_BAR,
@@ -18,7 +19,6 @@ import {
   SELECT,
   SELECT_TOOL,
   blockedList,
-  chooseMenuEntry,
   dialogState,
   enterDesignMode,
   installDesignFixture,
@@ -46,18 +46,7 @@ const designButton = (window) =>
  * is already shown, so its navigator row is not clicked) and waits for the design's frame.
  */
 async function openShownDesign(window, path) {
-  const switcher = 'button[aria-label="More documents"], button.file-strip-switcher';
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    if ((await selectedFileTab(window))?.includes(path)) break;
-    await window.click(switcher);
-    await window.waitForSelector('[role="menu"]');
-    await chooseMenuEntry(window, path);
-    await window
-      .waitUntil(`${path} to be the shown document`, async () => (await selectedFileTab(window))?.includes(path), { timeout: 5_000 })
-      .catch((error) => {
-        if (attempt === 3) throw error;
-      });
-  }
+  await chooseDocument(window, path);
   await window.waitForSelector(DESIGN_FRAME, { timeout: 30_000 });
 }
 

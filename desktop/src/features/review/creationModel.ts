@@ -1,4 +1,4 @@
-import { switcherSections } from "../../app/fileStripModel";
+import { folderSections } from "../../app/fileStripModel";
 import type {
   CreationProposalFile,
   CreationProposalStatus,
@@ -51,7 +51,7 @@ export function revisionNumbers(rows: readonly CreationProposalSummary[]): Reado
   return numbers;
 }
 
-/** One file of the review's file list, in a folder section like the document switcher's. */
+/** One file of the review's file list, in a folder section. */
 export interface CreationFileItem {
   path: string;
   /** The file name inside a folder section, the relative path elsewhere. */
@@ -61,8 +61,7 @@ export interface CreationFileItem {
 }
 
 /**
- * The proposed files grouped as the document switcher groups a specification's documents:
- * top-level Markdown first (`requirements.md`, `design.md`, `tasks.md` leading), then one section
+ * The proposed files grouped in folder sections: top-level Markdown first (`requirements.md`, `design.md`, `tasks.md` leading), then one section
  * per folder, then files that are not Markdown. A file is Markdown when the core rendered it.
  */
 export function creationFileItems(files: readonly CreationProposalFile[]): CreationFileItem[] {
@@ -73,7 +72,7 @@ export function creationFileItems(files: readonly CreationProposalFile[]): Creat
     size: file.source.length,
     viewer: null,
   }));
-  return switcherSections(entries).flatMap((section) =>
+  return folderSections(entries).flatMap((section) =>
     section.documents.map((document, index) => ({
       path: document.path,
       label: document.label,

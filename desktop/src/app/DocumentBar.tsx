@@ -7,6 +7,7 @@ import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
 import { useReaderControls } from "../features/reader/ReaderControls";
 import { type ReaderMode, zoomLabel } from "../features/reader/readerState";
+import { DocumentVariants } from "./DocumentVariants";
 import { SpecificationFileStrip } from "./FileStrip";
 import { useSpecificationDocuments } from "./useSpecificationDocuments";
 import { ViewMenu } from "./ViewMenu";
@@ -30,7 +31,7 @@ interface DocumentBarProps {
 /**
  * The bar under the title bar while a specification is open (REQ-088.3), one row that never wraps:
  * on the left the document tabs with the Documents pop-up, which lists every document of the
- * specification (the navigator shows no document rows); on the right the comment control, Read |
+ * specification, and the variant switch when the shown file exists in sibling folders; on the right the comment control, Read |
  * Source (for a design the Design button replaces the comment control), the zoom value and the View menu (which holds the zoom steps and Find). A local copy of a
  * joined specification in the checkout on its host's code is marked Read only after the tabs, with
  * the reason as its tooltip (the core refuses its edits). The presentation
@@ -55,12 +56,20 @@ export function DocumentBar({ selected, onSelect, commentControl }: DocumentBarP
   return (
     <div className="document-bar">
       {documents.kind === "loaded" && (
-        <SpecificationFileStrip
-          specificationId={specification.id}
-          documents={documents.entries}
-          shownPath={shownPath}
-          onOpen={openFile}
-        />
+        <>
+          <SpecificationFileStrip
+            specificationId={specification.id}
+            documents={documents.entries}
+            shownPath={shownPath}
+            onOpen={openFile}
+          />
+          <DocumentVariants
+            specificationId={specification.id}
+            documents={documents.entries}
+            shownPath={shownPath}
+            onOpen={openFile}
+          />
+        </>
       )}
       {documents.kind === "failed" && (
         <span className="document-bar-note" title={documents.message}>

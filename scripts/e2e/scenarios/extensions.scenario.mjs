@@ -19,6 +19,7 @@ import {
   VIEW,
   VIEWER_FRAME,
 } from "./extension-steps.mjs";
+import { chooseDocument } from "./documents-steps.mjs";
 import { addFixtureProject, FIXTURE_SPECIFICATION, openFixtureDocument } from "./fixture-project.mjs";
 
 export const name = "extensions";
@@ -129,9 +130,7 @@ export async function run(app) {
   await closeSettings(window);
 
   // The document opens in the viewer frame, which draws it.
-  await window.clickByName("More documents", { role: "tab" });
-  await window.waitForSelector(".ps-menu-item");
-  await window.clickByName(DOCUMENT_NAME, { role: "menuitemradio" });
+  await chooseDocument(window, DOCUMENT_NAME);
   await window.waitForSelector(VIEWER_FRAME, { timeout: 20_000 });
   const sandbox = await window.evaluate(`document.querySelector(${JSON.stringify(VIEWER_FRAME)}).getAttribute("sandbox")`);
   if (sandbox !== "allow-scripts") throw new StepFailure(`The viewer frame's sandbox is ${JSON.stringify(sandbox)}; expected allow-scripts alone.`);

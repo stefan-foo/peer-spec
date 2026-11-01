@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { StepFailure } from "../window.mjs";
+import { chooseDocument } from "./documents-steps.mjs";
 import { FIXTURE_SPECIFICATION, selectedFileTab } from "./fixture-project.mjs";
 
 const DESIGN_FIXTURE = join(fileURLToPath(new URL(".", import.meta.url)), "..", "fixtures", "design-project");
@@ -66,21 +67,7 @@ export async function chooseMenuEntry(window, label) {
 export async function openDesign(window, path = CHECKOUT) {
   await window.clickByName(FIXTURE_SPECIFICATION, { role: "treeitem" });
   await window.waitUntil("the document tabs", async () => (await selectedFileTab(window)) !== null, { timeout: 20_000 });
-  const switcher = 'button[aria-label="More documents"], button.file-strip-switcher';
-  // The menu entry is clicked again when the first click did not switch the document (a menu that
-  // is still opening can lose it).
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    if ((await selectedFileTab(window))?.includes(path)) break;
-    await window.click(switcher);
-    await window.waitForSelector('[role="menu"]');
-    // Clicked in the page: a menu that has just opened may still be moving, and a real click at its first position misses.
-    await chooseMenuEntry(window, path);
-    await window
-      .waitUntil(`${path} to be the shown document`, async () => (await selectedFileTab(window))?.includes(path), { timeout: 5_000 })
-      .catch((error) => {
-        if (attempt === 3) throw error;
-      });
-  }
+  await chooseDocument(window, path);
   await window.waitForSelector(DESIGN_FRAME, { timeout: 20_000 });
 }
 
