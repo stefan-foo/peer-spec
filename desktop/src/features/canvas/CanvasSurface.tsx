@@ -334,8 +334,11 @@ function CanvasView({
     frames,
     settled,
     // Picturing hides the labels and handles for a moment: not while something is selected or moved.
-    dragging:
+    // Nor while Tweaks is open: its previews show in the live screens, and a picture would keep them.
+    paused:
       view.dragging ||
+      tweaks.open ||
+      tweaks.previews.size > 0 ||
       arrange.shown !== model ||
       arrange.selectedNodes.size > 0 ||
       arrange.selectedStep !== null ||
@@ -586,121 +589,131 @@ function CanvasView({
     <div
       className="canvas-surface"
       onKeyDown={(event) => {
+        // Play shows on top and writes nothing: its keys never reach the canvas.
+        if (playing !== null) return;
         // Undo and Redo act with the focus anywhere in the canvas but a text field (design §14, D50).
         onUndoKey(event, history);
       }}
     >
-      {focused !== null && openNode !== null ? (
-        <CanvasFocusBar
-          screen={focused}
-          node={openNode}
-          states={focus.states}
-          tools={tools}
-          onBack={focus.close}
-          onState={focus.setState}
-          onSize={focus.setSize}
-          saveSize={{
-            disabled: !arrange.available || arrange.busy,
-            unavailable: arrangeUnavailable,
-            onClick: () => {
-              arrange.write([
-                {
-                  ResizeNode: {
-                    id: openNode.id,
-                    width: Math.round(focused.box.width),
-                    height: Math.round(focused.box.height),
+      {/* While Play shows, the canvas under it takes no focus, clicks or keys. */}
+      <div className="canvas-chrome" inert={playing !== null}>
+        {focused !== null && openNode !== null ? (
+          <CanvasFocusBar
+            screen={focused}
+            node={openNode}
+            states={focus.states}
+            tools={tools}
+            onBack={focus.close}
+            onState={focus.setState}
+            onSize={focus.setSize}
+            saveSize={{
+              disabled: !arrange.available || arrange.busy,
+              unavailable: arrangeUnavailable,
+              onClick: () => {
+                arrange.write([
+                  {
+                    ResizeNode: {
+                      id: openNode.id,
+                      width: Math.round(focused.box.width),
+                      height: Math.round(focused.box.height),
+                    },
                   },
-                },
-              ]);
-              focus.setSize(null);
-            },
-          }}
-        />
-      ) : (
-        <CanvasBar
-          tools={tools}
-          sections={model?.sections ?? noSections}
-          scale={scale}
-          onShowSection={showSection}
-          onZoomStep={zoomStep}
-          onZoomTo={zoomTo}
-          onFit={fit}
-          playUnavailable={playUnavailable}
-          onPlay={() => {
-            play(firstScreen);
-          }}
-          tweaks={designSystem === null ? null : tweaks}
-          tweaksAnchor={tweaksAnchor}
-          add={add.bar}
-          history={
-            history.undoControl === null || history.redoControl === null
-              ? null
-              : {
-                  undo: history.undoControl,
-                  redo: history.redoControl,
-                  onVersionHistory: history.toggleHistory,
-                }
-          }
-        />
-      )}
-      {versions.version !== null && (
-        <CanvasVersionBar
-          recordedAt={versions.version.recordedAt}
-          working={versions.working}
-          onCancel={versions.backToCurrent}
-          onRestore={versions.restore}
-        />
-      )}
-      {failure !== null && (
-        <InlineNotice
-          title="Couldn’t change the canvas"
-          onDismiss={() => {
-            arrange.dismissFailure();
-            history.dismissFailure();
-          }}
-        >
-          {failure}
-        </InlineNotice>
-      )}
-      {result.failure !== null && (
-        <InlineNotice title="Couldn’t read your agent’s results">{result.failure}</InlineNotice>
-      )}
-      {tweaks.failure !== null && (
-        <InlineNotice title="Couldn’t change the design system" onDismiss={tweaks.dismissFailure}>
-          {tweaks.failure}
-        </InlineNotice>
-      )}
-      {known && trust === "Untrusted" && (
-        <div className="design-note" role="status">
-          <span>Scripts are off until you trust this project</span>
-        </div>
-      )}
-      {problems.length > 0 && (
-        <InlineNotice severity="warning" title="Parts of the canvas can’t be followed">
-          {problems.join(" ")}
-        </InlineNotice>
-      )}
-      {pictures.failure !== null && (
-        <InlineNotice title="Couldn’t show the screens’ pictures" onDismiss={pictures.dismissFailure}>
-          {pictures.failure}
-        </InlineNotice>
-      )}
-      {messages.failure !== null && (
-        <InlineNotice title="Couldn’t read a screen" onDismiss={messages.dismissFailure}>
-          {messages.failure}
-        </InlineNotice>
-      )}
-      {draftControls.failure !== null && (
-        <InlineNotice title="Couldn’t keep the request" onDismiss={draftControls.dismissFailure}>
-          {draftControls.failure}
-        </InlineNotice>
-      )}
-      {requestSelection.failure !== null && (
-        <InlineNotice title="Couldn’t select the element" onDismiss={requestSelection.dismissFailure}>
-          {requestSelection.failure}
-        </InlineNotice>
-      )}
-      <div ref={body} className="canvas-body">
+                ]);
+                focus.setSize(null);
+              },
+            }}
+          />
+        ) : (
+          <CanvasBar
+            tools={tools}
+            sections={model?.sections ?? noSections}
+            scale={scale}
+            onShowSection={showSection}
+            onZoomStep={zoomStep}
+            onZoomTo={zoomTo}
+            onFit={fit}
+            playUnavailable={playUnavailable}
+            onPlay={() => {
+              play(firstScreen);
+            }}
+            tweaks={designSystem === null ? null : tweaks}
+            tweaksAnchor={tweaksAnchor}
+            add={add.bar}
+            history={
+              history.undoControl === null || history.redoControl === null
+                ? null
+                : {
+                    undo: history.undoControl,
+                    redo: history.redoControl,
+                    onVersionHistory: history.toggleHistory,
+                  }
+            }
+          />
+        )}
+        {versions.version !== null && (
+          <CanvasVersionBar
+            recordedAt={versions.version.recordedAt}
+            working={versions.working}
+            onCancel={versions.backToCurrent}
+            onRestore={versions.restore}
+          />
+        )}
+        {failure !== null && (
+          <InlineNotice
+            title="Couldn’t change the canvas"
+            onDismiss={() => {
+              arrange.dismissFailure();
+              history.dismissFailure();
+            }}
+          >
+            {failure}
+          </InlineNotice>
+        )}
+        {result.failure !== null && (
+          <InlineNotice title="Couldn’t read your agent’s results">{result.failure}</InlineNotice>
+        )}
+        {result.afterProblem !== null && result.side === "after" && (
+          <InlineNotice severity="warning" title="Your agent’s canvas can’t be shown">
+            {canvasProblemText(result.afterProblem)}
+          </InlineNotice>
+        )}
+        {tweaks.failure !== null && (
+          <InlineNotice title="Couldn’t change the design system" onDismiss={tweaks.dismissFailure}>
+            {tweaks.failure}
+          </InlineNotice>
+        )}
+        {known && trust === "Untrusted" && (
+          <div className="design-note" role="status">
+            <span>Scripts are off until you trust this project</span>
+          </div>
+        )}
+        {problems.length > 0 && (
+          <InlineNotice severity="warning" title="Parts of the canvas can’t be followed">
+            {problems.join(" ")}
+          </InlineNotice>
+        )}
+        {pictures.failure !== null && (
+          <InlineNotice title="Couldn’t show the screens’ pictures" onDismiss={pictures.dismissFailure}>
+            {pictures.failure}
+          </InlineNotice>
+        )}
+        {messages.failure !== null && (
+          <InlineNotice title="Couldn’t read a screen" onDismiss={messages.dismissFailure}>
+            {messages.failure}
+          </InlineNotice>
+        )}
+        {draftControls.failure !== null && (
+          <InlineNotice title="Couldn’t keep the request" onDismiss={draftControls.dismissFailure}>
+            {draftControls.failure}
+          </InlineNotice>
+        )}
+        {requestSelection.failure !== null && (
+          <InlineNotice title="Couldn’t select the element" onDismiss={requestSelection.dismissFailure}>
+            {requestSelection.failure}
+          </InlineNotice>
+        )}
+      </div>
+      <div ref={body} className="canvas-body" inert={playing !== null}>
         <div
           ref={stage}
           className="canvas-stage"
@@ -922,6 +935,15 @@ function CanvasView({
             arrangeUnavailable,
             canArrange: arrange.available && !arrange.busy,
             playUnavailable,
+            variationsUnavailable: !canComment
+              ? "Viewers read discussions"
+              : trust !== "Trusted"
+                ? "Scripts are off until you trust this project"
+                : model?.screens.find((screen) => menu.kind === "screen" && screen.id === menu.id)
+                      ?.specificationId !== specificationId
+                  ? "Only screens of this specification"
+                  : null,
+            variations: canvasSelection.selectWholeScreen,
             openScreen,
             play,
             write: arrange.write,

@@ -106,7 +106,7 @@ static LOOKING: LazyLock<String> = LazyLock::new(|| {
 });
 
 /// The SQL of the first design request of discussion `p.conversation_id`.
-const FIRST_REQUEST: &str = "(SELECT fr.message_id FROM design_requests fr JOIN messages fm
+pub(super) const FIRST_REQUEST: &str = "(SELECT fr.message_id FROM design_requests fr JOIN messages fm
      ON fm.id=fr.message_id WHERE fm.conversation_id=p.conversation_id ORDER BY fm.ordinal LIMIT 1)";
 
 /// Where a result's bar or a cooking marker goes on a screen: the request's first place.
@@ -214,13 +214,15 @@ struct Candidate {
     proposal_id: String,
     request_message_id: String,
     action: DesignAction,
+    /// The request was sent from a canvas, whose Variations are new screens, not markup.
+    from_canvas: bool,
 }
 
 /// The current results of `specification_id`, newest first.
 fn candidates(connection: &Connection, specification_id: &str) -> Result<Vec<Candidate>, WorkbenchError> {
     use crate::review::presentation::CURRENT_OUTSTANDING_PROPOSAL;
     let mut query = connection.prepare(&format!(
-        "SELECT p.id,dr.message_id,dr.action FROM proposals p
+        "SELECT p.id,dr.message_id,dr.action,dr.canvas_path IS NOT NULL FROM proposals p
          JOIN design_requests dr ON dr.message_id={FIRST_REQUEST}
          WHERE p.specification_id=?1 AND {CURRENT_OUTSTANDING_PROPOSAL}
          AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=p.conversation_id)
@@ -230,15 +232,21 @@ fn candidates(connection: &Connection, specification_id: &str) -> Result<Vec<Can
     ))?;
     let rows = query
         .query_map([specification_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, bool>(3)?,
+            ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     rows.into_iter()
-        .map(|(proposal_id, request_message_id, action)| {
+        .map(|(proposal_id, request_message_id, action, from_canvas)| {
             Ok(Candidate {
                 proposal_id,
                 request_message_id,
                 action: DesignAction::from_stored(&action)?,
+                from_canvas,
             })
         })
         .collect()
@@ -329,10 +337,12 @@ impl Workbench {
                 let (summary, entries) = proposal_record(&reads, &candidate.proposal_id)?;
                 if let Some(entry) = entry_for(&entries, &screen) {
                     let place = first_place(&reads, &candidate.request_message_id)?;
+                    // Variations sent from a canvas arrive as new screens without markup: on
+                    // each of those screens (and the original) the result is an ordinary one.
                     let variation = result_variation(
                         &self.core,
                         &reads,
-                        candidate.action == DesignAction::Variations,
+                        candidate.action == DesignAction::Variations && !candidate.from_canvas,
                         summary.predecessor_id.as_deref(),
                         entry,
                     )?;
@@ -419,10 +429,11 @@ impl Workbench {
     /// [`Self::design_results`] of the canvas `relative_path` (REQ-238, D63): the pending results
     /// whose proposal changes the canvas file or a file a screen of it names (on the saved canvas
     /// or on the proposal's after side), newest first, each with the canvas on its after side and
-    /// the screens it changes or adds; their other files are those that are neither. Results on a
-    /// canvas have no place or element outlines and show no variations. The cooking requests are
-    /// those sent from this canvas, at the screen as a whole; nothing applied automatically is
-    /// shown on a canvas.
+    /// the screens it changes or adds; their other files are those that are neither. A canvas file
+    /// the proposal deletes or leaves unable to parse is among the other files, so Keep reviews it
+    /// first. Results on a canvas have no place or element outlines and show no variations. The
+    /// cooking requests are those sent from this canvas, at the screen as a whole; nothing applied
+    /// automatically is shown on a canvas.
     fn canvas_results(
         &self,
         specification_id: &str,
@@ -497,6 +508,11 @@ impl Workbench {
                     )
                 })
                 .transpose()?;
+            // Nor can a canvas that does not parse (the canvas shows why on After): Keep reviews
+            // it first rather than writing a file the canvas cannot open.
+            if matches!(after, Some(CanvasContent::Invalid(_))) {
+                other_files.push(canvas.as_str().to_owned());
+            }
             results.push(DesignResult {
                 changed_since: changed_since(&root, &summary, &entries, cancellation)?,
                 summary,

@@ -20,6 +20,7 @@ use super::requests::{
 };
 use super::source_map::SourceMap;
 use crate::WorkbenchError;
+use crate::agent::AgentActionIntent;
 use crate::anchors::StandIn;
 use crate::discussions::retained_source;
 use rusqlite::{Connection, OptionalExtension};
@@ -159,10 +160,14 @@ impl DesignRequestContext {
     /// The design guide this turn receives (`peerspec_design_guide`, REQ-187.2): a project
     /// chat's `/design` guide, else the action's guide, with the look-again instruction on a
     /// look-again turn, the canvas format for a request from a canvas and, for a new screen sent
-    /// from one, where its node goes.
+    /// from one, where its node goes. Variations sent from a canvas vary a whole screen as new
+    /// screens beside it (the request refuses other places there).
     pub(crate) fn guide(&self) -> String {
         if self.project {
             return super::guide::project_design_guide();
+        }
+        if self.canvas.is_some() && self.action == DesignAction::Variations {
+            return super::guide::canvas_variations_guide(self.look_again);
         }
         let guide = if self.look_again {
             super::guide::look_again_guide(self.action)
@@ -315,11 +320,14 @@ pub(crate) struct AccessibilityContext {
 /// The context entry of the design request posted as `message_id`, reading the retained
 /// revisions of its places from the data directory `directory`; `None` for a message without
 /// one. Peer Spec's look-again message of a request (REQ-185.1) has the request's entry with its
-/// own pictures, marked as a look-again turn.
+/// own pictures, marked as a look-again turn. A `/design` message has a context only on a turn of
+/// `intent` [`AgentActionIntent::RequestEdit`]: an answer-only turn answers the message as written
+/// and gets no guide that asks for design files.
 pub(crate) fn request_context(
     connection: &Connection,
     directory: &Path,
     message_id: &str,
+    intent: AgentActionIntent,
 ) -> Result<Option<DesignRequestContext>, WorkbenchError> {
     let (request_message, look_again) =
         match super::look_again::checked_request(connection, message_id)? {
@@ -327,7 +335,10 @@ pub(crate) fn request_context(
             None => (message_id.to_owned(), false),
         };
     let Some(request) = stored_request(connection, &request_message)? else {
-        return command_context(connection, message_id);
+        return match intent {
+            AgentActionIntent::RequestEdit => command_context(connection, message_id),
+            AgentActionIntent::Answer | AgentActionIntent::PrepareWorkerRequest => Ok(None),
+        };
     };
     let places = request
         .places

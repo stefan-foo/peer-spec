@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import type {
   CanvasComponents,
   CanvasLayout,
+  CanvasProblem,
   CanvasResultScreen,
   DesignResult,
 } from "../../generated/bindings";
@@ -46,7 +47,8 @@ function afterSide(
  * the canvas shows: After (the default for each result) shows the canvas as the proposal leaves it,
  * its changed and added screens from the proposal's after side; Before shows the saved canvas. On
  * either side the screens the result changes are outlined "Changed", and on After those it adds are
- * outlined dashed "New". Read again as `useDesignResults` reads a design's results.
+ * outlined dashed "New". A canvas the result leaves unable to parse shows as the saved layout with
+ * its problem (`afterProblem`). Read again as `useDesignResults` reads a design's results.
  */
 export function useCanvasResult({
   specificationId,
@@ -83,6 +85,8 @@ export function useCanvasResult({
   const after = onCanvas?.after ?? null;
   const afterLayout: CanvasLayout | null =
     after !== null && "Arranged" in after ? (after.Arranged ?? null) : null;
+  const afterProblem: CanvasProblem | null =
+    after !== null && "Invalid" in after ? (after.Invalid ?? null) : null;
   const files = useMemo(
     () => new Map((onCanvas?.screens ?? []).map((screen) => [screen.file, screen])),
     [onCanvas],
@@ -115,6 +119,11 @@ export function useCanvasResult({
     /** The canvas as the chosen side shows it; the saved one without a result. */
     model: shownModel,
     marks,
+    /**
+     * Why the canvas the result leaves cannot be shown (it does not parse), or `null`: After then
+     * shows the saved layout with the problem, and Keep reviews the change first.
+     */
+    afterProblem,
     /** The result changes the canvas file itself: arranging waits until it is decided. */
     changesCanvas: after !== null,
     /** A turn of the shown result's discussion runs (a follow-up revises it). */

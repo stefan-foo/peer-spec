@@ -1540,7 +1540,8 @@ impl Workbench {
     ///
     /// Errors: `MixedSpecifications` for places of two specifications, `Conflict` for a stale
     /// design or inline draft, a "Not found" place or a design changed since the open selection
-    /// was picked, `InvalidInput` for Polish with words written, for a view whose design is
+    /// was picked, `InvalidInput` for Polish with words written, for Variations on several
+    /// places or on an element or area of a canvas screen, for a view whose design is
     /// none of the places' screens or for a picture that is not a PNG or JPEG of one of them,
     /// `Limit` for an oversized picture or when the pictures and the dialog's attachments exceed
     /// the message's attachment limits, `Unavailable` for an action not built yet, `NotFound` for
@@ -1647,6 +1648,9 @@ impl Workbench {
             });
         }
         let specification_id = request_specification(&places)?;
+        if request.action == DesignAction::Variations {
+            check_variations_place(&row.relative_path, &places)?;
+        }
         self.check_component_action(&request, &specification_id)?;
         let accounting = request
             .view_ids
@@ -1840,6 +1844,28 @@ impl Workbench {
 /// The saved designs read while places are captured, each with whether its object is installed.
 #[derive(Default)]
 struct Snapshots(HashMap<(String, String), (crate::anchors::SourceSnapshot, bool)>);
+
+/// Variations vary one place (REQ-230): a screen holds one set of alternatives and Keep this keeps
+/// one. A canvas shows no alternatives inside its screens, so a request sent from the canvas
+/// draft `draft_path` varies a whole screen, as new screens beside it. Errors: `InvalidInput`
+/// for several places, or for an element or area of a canvas screen.
+fn check_variations_place(draft_path: &str, places: &[StoredPlace]) -> Result<(), WorkbenchError> {
+    if places.len() > 1 {
+        return Err(WorkbenchError::InvalidInput(
+            "Variations work on one place at a time.".into(),
+        ));
+    }
+    if matches!(files::kind(draft_path), crate::DocumentKind::Canvas)
+        && places
+            .iter()
+            .any(|place| !matches!(place.target, DesignPlaceTarget::Screen))
+    {
+        return Err(WorkbenchError::InvalidInput(
+            "Open the design file for Variations.".into(),
+        ));
+    }
+    Ok(())
+}
 
 /// The one specification all `places` are on (D52). Errors: `InvalidInput` without places or
 /// with more than 24, `MixedSpecifications` for two specifications, `Conflict` for a place

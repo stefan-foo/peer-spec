@@ -308,7 +308,9 @@ export function dialogPosition(
   const above = anchor.top - dialogGap - size.height;
   const lowest = Math.max(dialogMargin, room - size.height - dialogMargin);
   const fitsBelow = below + size.height + dialogMargin <= room;
-  if (side === "below" || (side === null && fitsBelow)) return { left, top: Math.min(below, lowest), side: "below" };
-  if (side === "above" || above >= dialogMargin) return { left, top: Math.max(dialogMargin, above), side: "above" };
+  // Whichever side it has, the dialog stays inside the stage, also when the element is scrolled out of it.
+  const inside = (top: number) => Math.max(dialogMargin, Math.min(top, lowest));
+  if (side === "below" || (side === null && fitsBelow)) return { left, top: inside(below), side: "below" };
+  if (side === "above" || above >= dialogMargin) return { left, top: inside(above), side: "above" };
   return { left, top: lowest, side: "below" };
 }
