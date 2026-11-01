@@ -135,10 +135,16 @@ impl Boundary {
         let thread = &response["thread"];
         if thread["id"].as_str().is_none_or(str::is_empty)
             || thread["ephemeral"] != false
-            || thread["cwd"] != json!(cwd)
-            || response["runtimeWorkspaceRoots"] != json!(runtime_workspace_roots)
-            || thread["environments"][0]["cwd"] != json!(cwd)
-            || thread["environments"][0]["runtimeWorkspaceRoots"] != json!(runtime_workspace_roots)
+            || !policy::reports_directory(&thread["cwd"], cwd)
+            || !policy::reports_directories(
+                &response["runtimeWorkspaceRoots"],
+                &runtime_workspace_roots,
+            )
+            || !policy::reports_directory(&thread["environments"][0]["cwd"], cwd)
+            || !policy::reports_directories(
+                &thread["environments"][0]["runtimeWorkspaceRoots"],
+                &runtime_workspace_roots,
+            )
             || thread["environments"][0]["environmentId"]
                 .as_str()
                 .is_none_or(str::is_empty)
