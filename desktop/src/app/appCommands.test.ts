@@ -2,12 +2,14 @@
 import { act, createElement as h, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
+import { MenuButton } from "../components/MenuButton";
 import { click, mount, pressKey, query } from "../components/mountForTest";
 import { SettingsView } from "../features/settings/SettingsView";
 import {
   appCommandLabels,
   appCommandShortcuts,
   isAppCommandAvailable,
+  listenForQuitShortcut,
   runAppCommand,
   runForwardedShortcut,
   useAppCommand,
@@ -96,6 +98,43 @@ describe("An open modal dialog", () => {
     pressKey(view.container, "n", { ctrlKey: true });
     expect(addSpecification).toHaveBeenCalledOnce();
     view.unmount();
+  });
+});
+
+describe("Quit", () => {
+  it("works with the focus on a menu button, whose key handler stops every key", () => {
+    const quit = vi.fn();
+    function Commands() {
+      useAppCommandSources();
+      useAppCommand("quit", quit);
+      return h(MenuButton, {
+        label: "View",
+        icon: h("span", null, "…"),
+        open: false,
+        onOpenChange: () => undefined,
+        actions: [{ label: "Read", onSelect: () => undefined }],
+      });
+    }
+    const view = mount(h(Commands));
+    const button = view.container.querySelector("button");
+    if (button === null) throw new Error("the menu button is missing");
+    button.focus();
+
+    const press = pressKey(button, "q", { ctrlKey: true });
+    expect(quit).toHaveBeenCalledOnce();
+    expect(press.defaultPrevented).toBe(true);
+    view.unmount();
+  });
+
+  it("is taken once before the application mounts and stops with its listener", () => {
+    const quit = vi.fn();
+    const stop = listenForQuitShortcut(quit);
+    pressKey(document.body, "q", { ctrlKey: true });
+    pressKey(document.body, "q");
+    expect(quit).toHaveBeenCalledOnce();
+    stop();
+    pressKey(document.body, "q", { ctrlKey: true });
+    expect(quit).toHaveBeenCalledOnce();
   });
 });
 

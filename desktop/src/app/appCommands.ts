@@ -266,15 +266,40 @@ export function useAppCommand(command: AppCommand, handler: () => void, enabled 
 }
 
 /**
+ * Calls `handler` for each press of the quit shortcut until the returned function is called. The
+ * listener is on the capture phase of the window, so no focused control can shadow it: a menu
+ * button, a tree row or the focus a closed popover leaves behind stops the propagation of the keys
+ * it owns, and a listener on the bubble phase would never see Ctrl+Q then. Quit must work from any
+ * focus state.
+ */
+export function listenForQuitShortcut(handler: () => void): () => void {
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (commandForKeyboardEvent(event) === "quit") {
+      event.preventDefault();
+      handler();
+    }
+  };
+  window.addEventListener("keydown", onKeyDown, true);
+  return () => {
+    window.removeEventListener("keydown", onKeyDown, true);
+  };
+}
+
+/**
  * Starts delivering commands from the keyboard and from the host menu. Mount once, in the main
  * window. A shortcut is always taken (for example Ctrl+R must not reload the web view), whether or
- * not a control handles it right now.
+ * not a control handles it right now. Quit is taken before any control sees the key
+ * ({@link listenForQuitShortcut}); the other shortcuts, on the bubble phase, yield to a control
+ * that handles its own keys.
  */
 export function useAppCommandSources(): void {
   useEffect(() => {
+    const stopQuitShortcut = listenForQuitShortcut(() => {
+      run("quit", "keyboard");
+    });
     const onKeyDown = (event: KeyboardEvent) => {
       const command = commandForKeyboardEvent(event);
-      if (command !== undefined) {
+      if (command !== undefined && command !== "quit") {
         event.preventDefault();
         run(command, "keyboard");
       }
@@ -296,6 +321,7 @@ export function useAppCommandSources(): void {
     });
     return () => {
       active = false;
+      stopQuitShortcut();
       window.removeEventListener("keydown", onKeyDown);
       stopListening?.();
     };

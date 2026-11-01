@@ -7,7 +7,7 @@ import { describeFailure } from "../ipc/host";
 import { releaseAndQuit } from "../ipc/shutdown";
 import { type AppearanceModel, useAppearance } from "../theme/useAppearance";
 import { StoreRefusalScreen } from "./StoreRefusalScreen";
-import { commandForKeyboardEvent } from "./appCommands";
+import { listenForQuitShortcut } from "./appCommands";
 
 import "./startup.css";
 
@@ -109,13 +109,7 @@ function useQuitBeforeApplication(active: boolean): string | null {
         setFailure(describeFailure(error));
       });
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (commandForKeyboardEvent(event) === "quit") {
-        event.preventDefault();
-        quit();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
+    const stopQuitShortcut = listenForQuitShortcut(quit);
     let stopListening: (() => void) | null = null;
     let listening = true;
     void listenAppCommands((id) => {
@@ -129,7 +123,7 @@ function useQuitBeforeApplication(active: boolean): string | null {
     });
     return () => {
       listening = false;
-      window.removeEventListener("keydown", onKeyDown);
+      stopQuitShortcut();
       stopListening?.();
     };
   }, [active]);
