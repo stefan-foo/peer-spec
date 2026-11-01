@@ -22,6 +22,8 @@ import {
 export const name = "copy-actions";
 export const description =
   "hover a transcript message (time and Copy row, light and dark, flush under its message so the pointer can reach it, no overlap, 16 px gaps), copy the message and a code block from it (clipboard read back), see the check and its reset, and Copy on a document's code block";
+/** Runs alone: it reads the system clipboard. */
+export const exclusive = true;
 
 const TRANSCRIPT_FRAME = `${PANEL_THREAD} iframe.content-surface-frame`;
 const MESSAGE = "article.discussion-message[id^='message-']";
