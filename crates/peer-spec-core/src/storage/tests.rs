@@ -68,6 +68,21 @@ fn empty_directory_becomes_a_checked_baseline_with_layout_one() {
     drop(scratch.open().unwrap());
 }
 
+/// Codex's Windows sandbox once left empty directories at the names of missing private files (the
+/// rollback journal, the user key); the store opens again and the names are files' again.
+#[test]
+fn empty_placeholder_directories_at_private_file_names_are_removed_on_open() {
+    let scratch = Scratch::new("placeholders");
+    drop(scratch.open().unwrap());
+    for name in ["workbench.sqlite-journal", "user-key"] {
+        std::fs::create_dir(scratch.0.join(name)).unwrap();
+    }
+    drop(scratch.open().unwrap());
+    for name in ["workbench.sqlite-journal", "user-key"] {
+        assert!(!scratch.0.join(name).is_dir(), "{name}");
+    }
+}
+
 #[test]
 fn interrupted_creation_before_the_layout_record_is_completed() {
     let scratch = Scratch::new("layout-resume");

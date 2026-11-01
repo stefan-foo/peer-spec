@@ -112,13 +112,20 @@ pub(crate) struct PeerTokenReader {
 
 impl PeerTokenReader {
     /// Reads this device's pin (never creating the key) and its people.
+    ///
+    /// Reading messages does not depend on collaboration: a key that exists but cannot be used
+    /// ([`IdentityError`]) only leaves the reader without its own pin, so no token is marked as
+    /// naming the reader and the device's own person is not matched by pin. The key's error is
+    /// reported where the key itself is needed (`Workbench::own_key_pin`, Share, Join).
     pub(crate) fn load(
         connection: &Connection,
         data_directory: &Path,
     ) -> Result<Self, WorkbenchError> {
-        let own = DeviceIdentity::load(data_directory)
-            .map_err(IdentityError::unavailable)?
-            .map(|identity| identity.pin());
+        let own = match DeviceIdentity::load(data_directory) {
+            Ok(identity) => identity.map(|identity| identity.pin()),
+            Err(IdentityError::File(_) | IdentityError::StoredIdentityCorrupt) => None,
+            Err(error @ IdentityError::Generation) => return Err(error.unavailable()),
+        };
         let mut people = HashMap::new();
         let mut query = connection.prepare("SELECT id,label,is_self,pin FROM people")?;
         for person in query.query_map([], |row| crate::people::person_ref(row, 0))? {

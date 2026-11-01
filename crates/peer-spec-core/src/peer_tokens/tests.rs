@@ -135,3 +135,31 @@ fn the_composer_encodes_pins_and_locates_tokens_with_their_people() {
     assert_eq!(String::from_utf16(&units[range]).unwrap(), person.source);
     assert_eq!(located[0].start_utf8, "é ".len() as u64);
 }
+
+/// Reading messages does not depend on collaboration: a key file that cannot be used leaves the
+/// reader without its own pin instead of failing the read, and known people still resolve.
+#[test]
+fn an_unusable_device_key_does_not_fail_reading_tokens() {
+    let directory =
+        std::env::temp_dir().join(format!("peer-token-reader-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&directory).unwrap();
+    std::fs::write(
+        directory.join(crate::collaboration::identity::USER_KEY_FILE),
+        b"damaged",
+    )
+    .unwrap();
+    let connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(&format!(
+            "CREATE TABLE people(id TEXT, label TEXT, is_self INTEGER, pin TEXT);
+             INSERT INTO people VALUES ('self','Me',1,NULL),('jana','Jana',0,'{}');",
+            pin(2)
+        ))
+        .unwrap();
+    let reader = PeerTokenReader::load(&connection, &directory).unwrap();
+    assert!(reader.own.is_none());
+    let shown = reader.presentation(&pin(2), "@J");
+    assert_eq!(shown.label, "@Jana");
+    assert!(!shown.names_reader);
+    std::fs::remove_dir_all(directory).unwrap();
+}

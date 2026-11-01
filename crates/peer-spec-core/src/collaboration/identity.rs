@@ -198,8 +198,12 @@ impl DeviceIdentity {
         Self::load(data_directory)?.ok_or(IdentityError::StoredIdentityCorrupt)
     }
 
-    /// The identity stored in `data_directory`, or `None` when none exists yet.
+    /// The identity stored in `data_directory`, or `None` when none exists yet. An empty
+    /// directory at the key's name holds no identity: it is removed and `None` returned
+    /// ([`crate::storage::remove_placeholder_directory`]); one with contents is an error.
     pub fn load(data_directory: &Path) -> Result<Option<Self>, IdentityError> {
+        crate::storage::remove_placeholder_directory(data_directory, USER_KEY_FILE)
+            .map_err(IdentityError::File)?;
         let file = match std::fs::File::open(data_directory.join(USER_KEY_FILE)) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
