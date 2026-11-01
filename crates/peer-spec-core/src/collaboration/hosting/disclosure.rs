@@ -7,6 +7,11 @@
 //! file changes. A change a guest command committed is already in the view and is never emitted
 //! again. Within one discussion the order is creation, messages with their corrections, rename,
 //! then resolution, because applying a person's message reopens a resolved discussion.
+//!
+//! A message's excerpt replies (SPEC-033) follow its `MessagePosted`, limited to sources the
+//! session holds (a Peer Spec message, which stays on this device, is never quoted to others). A
+//! new side chat's link follows its messages when the session holds its parent message; an
+//! owner-only side chat is never disclosed, like any owner-only discussion.
 use super::ShareScope;
 use super::log::{LogWriter, SessionView};
 use crate::collaboration::identity::KeyPin;
@@ -15,7 +20,7 @@ use crate::collaboration::protocol::scalar::WireUuid;
 use crate::collaboration::share::{
     AgentAuthor, DiscussionCreatedBody, DiscussionRef, DiscussionRenamedBody, ManifestFile,
     MessageCorrectedBody, MessagePostedBody, ProposalRejectedBody, Scope, SharedAnchor,
-    SourceRevisionBody, Space,
+    SideChatLinkedBody, SourceRevisionBody, Space, WireExcerptReply, excerpt_reply_records,
 };
 use crate::conversations::{Actor as Author, VISIBLE_TO_EVERYONE};
 use crate::{Cancellation, CoreState, WorkbenchError, files};
@@ -177,6 +182,7 @@ pub(super) fn disclose_discussions(
             continue;
         };
         let viewed = log.view().conversations.get(&wire).cloned();
+        let mut created = None;
         if conversation.deleted {
             if viewed.is_some_and(|viewed| !viewed.deleted) {
                 log.push(
@@ -211,10 +217,14 @@ pub(super) fn disclose_discussions(
                     resolved: false,
                 };
                 log.push(KnownEventKind::DiscussionCreated, creator, &body)?;
+                created = Some(creator);
                 log.view().conversations[&wire].clone()
             }
         };
         disclose_messages(log, &conversation.id, wire)?;
+        if let Some(creator) = created {
+            disclose_side_chat_link(log, &conversation.id, wire, creator)?;
+        }
         if !conversation.provisional_title && viewed.title.as_deref() != Some(&conversation.title) {
             log.push(
                 KnownEventKind::DiscussionRenamed,
@@ -312,6 +322,9 @@ fn disclose_messages(
                         replies_to: replies_to.as_deref().and_then(wire_id),
                     },
                 )?;
+                for record in excerpt_reply_records(message, disclosed_replies(log, &id)?) {
+                    log.push(KnownEventKind::ExcerptRepliesRecorded, actor, &record)?;
+                }
             } else {
                 log.push(
                     KnownEventKind::MessageCorrected,
@@ -327,6 +340,79 @@ fn disclose_messages(
             }
         }
     }
+    Ok(())
+}
+
+/// The excerpt replies of the message `message_id` the session may hear: those whose source it
+/// holds, in order.
+fn disclosed_replies(
+    log: &LogWriter<'_>,
+    message_id: &str,
+) -> Result<Vec<WireExcerptReply>, WorkbenchError> {
+    let replies = crate::conversations::excerpt_replies::list(
+        log.connection(),
+        crate::attachments::Holder::Message(message_id),
+    )?;
+    Ok(replies
+        .into_iter()
+        .filter_map(|reply| {
+            let source = wire_id(&reply.source_message_id)?;
+            log.view()
+                .messages
+                .contains_key(&source)
+                .then_some(WireExcerptReply {
+                    source_message: source,
+                    excerpt: reply.excerpt,
+                    note: reply.note,
+                })
+        })
+        .collect())
+}
+
+/// Appends the link of the side chat `conversation_id` the session just learned of, when its
+/// parent message is one the session holds.
+fn disclose_side_chat_link(
+    log: &mut LogWriter<'_>,
+    conversation_id: &str,
+    conversation: WireUuid,
+    actor: Actor,
+) -> Result<(), WorkbenchError> {
+    let link: Option<(String, String, String)> = log
+        .connection()
+        .query_row(
+            "SELECT parent_conversation_id,parent_message_id,excerpt FROM side_chats
+             WHERE conversation_id=?1",
+            [conversation_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((parent_conversation, parent_message, excerpt)) = link else {
+        return Ok(());
+    };
+    let (Some(parent_conversation), Some(parent_message)) =
+        (wire_id(&parent_conversation), wire_id(&parent_message))
+    else {
+        return Ok(());
+    };
+    let view = log.view();
+    let parent_held = view
+        .conversations
+        .get(&parent_conversation)
+        .is_some_and(|viewed| !viewed.deleted)
+        && view.messages.contains_key(&parent_message);
+    if !parent_held || view.side_chats.contains(&conversation) {
+        return Ok(());
+    }
+    log.push(
+        KnownEventKind::SideChatLinked,
+        actor,
+        &SideChatLinkedBody {
+            conversation,
+            parent_conversation,
+            parent_message,
+            excerpt,
+        },
+    )?;
     Ok(())
 }
 

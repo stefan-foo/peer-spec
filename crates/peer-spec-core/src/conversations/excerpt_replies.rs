@@ -93,7 +93,11 @@ impl ExcerptReply {
     /// A new excerpt reply of `source_message_id`, checked: a UUID source, an excerpt that is not
     /// blank and at most [`MAX_EXCERPT_CHARACTERS`] long, a note within the message limit.
     /// Errors: `InvalidInput` for a malformed source or a blank excerpt, `Limit` for the lengths.
-    fn checked(source_message_id: &str, excerpt: &str, note: &str) -> Result<Self, WorkbenchError> {
+    pub(crate) fn checked(
+        source_message_id: &str,
+        excerpt: &str,
+        note: &str,
+    ) -> Result<Self, WorkbenchError> {
         valid_id(source_message_id)?;
         valid_excerpt(excerpt)?;
         valid_note(note)?;

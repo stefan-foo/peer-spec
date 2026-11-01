@@ -20,8 +20,15 @@ use std::fmt;
 /// The protocol major this build speaks.
 pub const PROTOCOL_MAJOR: u64 = 1;
 
-/// The highest protocol minor this build speaks.
-pub const PROTOCOL_MINOR: u16 = 0;
+/// The highest protocol minor this build speaks. Minor 1 (SPEC-033) adds the
+/// `ExcerptRepliesRecorded` and `SideChatLinked` records and the `excerpt_replies` and
+/// `side_chat` command fields.
+pub const PROTOCOL_MINOR: u16 = 1;
+
+/// The lowest protocol minor this build accepts. LAN collaboration keeps no compatibility with
+/// older builds (SPEC-033 D19): a peer on an older minor has no common minor and is refused in
+/// Hello, and the person is asked to update ([`Incompatible::NoCommonMinor`]).
+pub const MIN_PROTOCOL_MINOR: u16 = 1;
 
 /// The `v` field of durable messages (command envelopes and event records): the JSON number
 /// [`PROTOCOL_MAJOR`], and nothing else.
@@ -197,7 +204,7 @@ impl Hello {
         };
         Self {
             major: PROTOCOL_MAJOR,
-            min_minor: 0,
+            min_minor: MIN_PROTOCOL_MINOR,
             max_minor: PROTOCOL_MINOR,
             required: names(&[DURABLE_REVIEW, VERIFIED_OBJECTS, ROLE_ENFORCEMENT]),
             optional: names(&[
@@ -283,7 +290,8 @@ impl Negotiated {
 pub enum Incompatible {
     /// The peer speaks another major.
     Major { peer: u64 },
-    /// The minor ranges do not overlap.
+    /// The minor ranges do not overlap: one side runs an older build of Peer Spec, which the
+    /// person reads as "Update Peer Spec to join" (SPEC-033 D19).
     NoCommonMinor,
     /// The peer requires a capability this build does not understand.
     PeerRequires(Capability),

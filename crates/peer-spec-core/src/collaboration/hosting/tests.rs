@@ -519,7 +519,8 @@ fn roles_decide_which_commands_a_member_may_submit() {
     let viewer = fixture.member(MemberRole::Viewer);
     let post = fixture.command(
         CommandKind::PostMessage,
-        json!({"conversation": conversation, "message": new_id(), "body": "Viewer"}),
+        json!({"conversation": conversation, "message": new_id(), "body": "Viewer",
+               "excerpt_replies": []}),
     );
     assert_eq!(
         failure(&fixture.run(&viewer, &post)),
@@ -583,7 +584,7 @@ fn host_posts_are_disclosed_once_and_guest_posts_are_not_repeated() {
     let post = fixture.command(
         CommandKind::PostMessage,
         json!({"conversation": conversation.to_lowercase(), "message": new_id(),
-               "body": "Guest reply"}),
+               "body": "Guest reply", "excerpt_replies": []}),
     );
     assert_eq!(fixture.run(&member, &post).state, ReceiptState::Committed);
     let count = fixture.records().len();
@@ -1634,7 +1635,7 @@ fn the_host_checks_introductions_and_takes_outcomes_only_from_the_owner() {
     let post = fixture.command(
         CommandKind::PostMessage,
         json!({"conversation": conversation, "message": request, "body": "Why?",
-               "addressed": addressed(&ana.pin)}),
+               "addressed": addressed(&ana.pin), "excerpt_replies": []}),
     );
     assert_eq!(fixture.run(&bo, &post).state, ReceiptState::Committed);
     let report = |outcome: &str| {
@@ -2161,6 +2162,7 @@ fn a_replayed_design_message_must_carry_the_same_design() {
                 "message": message,
                 "body": "Bigger",
                 "design": design,
+                "excerpt_replies": [],
             }),
         )
     };
@@ -2188,4 +2190,304 @@ fn a_replayed_design_message_must_carry_the_same_design() {
         failure(&fixture.run(&ana, &outside)),
         Some(ErrorCategory::InvalidFrame)
     );
+}
+
+// ---- Excerpt replies and side chats (SPEC-033 REQ-259) ----
+
+/// Posts a new specification discussion visible to everyone as the host.
+fn host_discussion(fixture: &Fixture, body: &str) -> crate::conversations::Submission {
+    let app = fixture.app();
+    let draft = app
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &new_id(),
+        )
+        .unwrap();
+    let draft = app.save_draft(&draft.id, draft.revision, "", body).unwrap();
+    app.submit_message(&draft.id, draft.revision, &new_id())
+        .unwrap()
+}
+
+/// Posts a side chat of `parent`'s message about `excerpt` with `visibility`.
+fn host_side_chat(
+    fixture: &Fixture,
+    parent: &crate::conversations::Submission,
+    excerpt: &str,
+    visibility: DiscussionVisibility,
+    body: &str,
+) -> crate::conversations::Submission {
+    let app = fixture.app();
+    let draft = app
+        .start_side_chat_draft(&parent.conversation_id, &parent.message_id, excerpt)
+        .unwrap();
+    let draft = app.set_draft_visibility(&draft.id, visibility).unwrap();
+    let draft = app.save_draft(&draft.id, draft.revision, "", body).unwrap();
+    app.submit_message(&draft.id, draft.revision, &new_id())
+        .unwrap()
+}
+
+/// REQ-259.1: the host's excerpt replies follow their message's `MessagePosted` in the same
+/// disclosure, so every participant reads them with the message.
+#[test]
+fn excerpt_share_host_excerpt_replies_follow_their_message() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let share = fixture.active();
+    let app = fixture.app();
+    let parent = host_discussion(&fixture, "Ship the export first.");
+    share.disclose(&app.core, false).unwrap();
+    let draft = app
+        .start_reply_draft(&parent.conversation_id, &new_id())
+        .unwrap();
+    let draft = app
+        .add_draft_excerpt_reply(
+            &draft.id,
+            draft.revision,
+            &parent.message_id,
+            "the export",
+            "Why first?",
+        )
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, &draft.title, "Agreed otherwise.")
+        .unwrap();
+    let reply = app
+        .submit_message(&draft.id, draft.revision, &new_id())
+        .unwrap();
+    let before = fixture.records().len();
+    share.disclose(&app.core, false).unwrap();
+    let records = fixture.records();
+    assert_eq!(
+        kinds(&records[before..]),
+        [
+            KnownEventKind::MessagePosted,
+            KnownEventKind::ExcerptRepliesRecorded
+        ]
+    );
+    let recorded = &records[before + 1];
+    assert_eq!(recorded.actor, Actor::Host);
+    assert_eq!(
+        serde_json::Value::Object(recorded.body.clone()),
+        json!({"message": reply.message_id.to_lowercase(), "first": 0, "replies": [
+            {"source_message": parent.message_id.to_lowercase(), "excerpt": "the export",
+             "note": "Why first?"}
+        ]})
+    );
+    // Disclosed once.
+    share.disclose(&app.core, true).unwrap();
+    assert_eq!(fixture.records().len(), records.len());
+}
+
+/// REQ-259.2, REQ-252.2: a guest's excerpt replies must quote messages of the same discussion
+/// the session disclosed; the host records them with the message and announces them in the same
+/// batch, which every member receives. A replay must carry the same excerpt replies.
+#[test]
+fn excerpt_share_a_guests_excerpt_replies_reach_the_host_and_the_session() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let share = fixture.active();
+    let app = fixture.app();
+    let parent = host_discussion(&fixture, "Ship the export first.");
+    let other = host_discussion(&fixture, "Another topic.");
+    share.disclose(&app.core, false).unwrap();
+    let ana = fixture.member(MemberRole::Commenter);
+    let conversation = parent.conversation_id.to_lowercase();
+    let post = |message: &str, source: &str, note: &str| {
+        fixture.command(
+            CommandKind::PostMessage,
+            json!({"conversation": conversation, "message": message, "body": "Agreed otherwise.",
+                   "excerpt_replies": [{"source_message": source, "excerpt": "the export",
+                                        "note": note}]}),
+        )
+    };
+    let before = fixture.records().len();
+    // A message the session never disclosed, and one of another discussion, are refused.
+    assert_eq!(
+        failure(&fixture.run(&ana, &post(&new_id(), &new_id(), "Why?"))),
+        Some(ErrorCategory::InvalidFrame)
+    );
+    assert_eq!(
+        failure(&fixture.run(
+            &ana,
+            &post(&new_id(), &other.message_id.to_lowercase(), "Why?")
+        )),
+        Some(ErrorCategory::InvalidFrame)
+    );
+    assert_eq!(fixture.records().len(), before);
+    // A source of the discussion is recorded with the message, in the same batch.
+    let message = new_id();
+    let source = parent.message_id.to_lowercase();
+    let receipt = fixture.run(&ana, &post(&message, &source, "Why first?"));
+    assert_eq!(receipt.state, ReceiptState::Committed, "{receipt:?}");
+    let records = fixture.records();
+    assert_eq!(
+        kinds(&records[before..]),
+        [
+            KnownEventKind::MemberAdmitted,
+            KnownEventKind::MessagePosted,
+            KnownEventKind::ExcerptRepliesRecorded
+        ]
+    );
+    assert_eq!(records[before + 2].actor, Actor::Member(ana.member));
+    assert_eq!(
+        records[before + 2].body["replies"][0]["note"],
+        json!("Why first?")
+    );
+    let posted = app
+        .list_messages(&parent.conversation_id, 0)
+        .unwrap()
+        .into_iter()
+        .find(|posted| posted.id == message)
+        .unwrap();
+    assert_eq!(posted.excerpt_replies.len(), 1);
+    assert_eq!(
+        posted.excerpt_replies[0].source_message_id,
+        parent.message_id
+    );
+    assert_eq!(posted.excerpt_replies[0].note, "Why first?");
+    // The same message again under another operation must carry the same excerpt replies.
+    assert_eq!(
+        failure(&fixture.run(&ana, &post(&message, &source, "Changed"))),
+        Some(ErrorCategory::OperationConflict)
+    );
+    assert_eq!(
+        fixture
+            .run(&ana, &post(&message, &source, "Why first?"))
+            .state,
+        ReceiptState::Committed
+    );
+    assert_eq!(fixture.records().len(), records.len());
+    // The field is required (strict inputs).
+    let missing = fixture.command(
+        CommandKind::PostMessage,
+        json!({"conversation": conversation, "message": new_id(), "body": "No field"}),
+    );
+    assert_eq!(
+        failure(&fixture.run(&ana, &missing)),
+        Some(ErrorCategory::InvalidFrame)
+    );
+}
+
+/// REQ-259.3, .4: a side chat visible to everyone carries its link with its first message; an
+/// Only me side chat (its excerpt and message) and an unposted side chat never reach the session.
+#[test]
+fn excerpt_share_side_chat_links_travel_only_when_visible_to_everyone() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let share = fixture.active();
+    let app = fixture.app();
+    let parent = host_discussion(&fixture, "Ship the export first.");
+    share.disclose(&app.core, false).unwrap();
+    let before = fixture.records().len();
+
+    let unposted = app
+        .start_side_chat_draft(
+            &parent.conversation_id,
+            &parent.message_id,
+            "an unposted excerpt",
+        )
+        .unwrap();
+    // While the specification is shared a side chat starts visible to you only (D10).
+    assert_eq!(unposted.visibility, DiscussionVisibility::OnlyMe);
+    let unposted = app
+        .set_draft_visibility(&unposted.id, DiscussionVisibility::Everyone)
+        .unwrap();
+    app.save_draft(&unposted.id, unposted.revision, "", "Not sent yet")
+        .unwrap();
+    host_side_chat(
+        &fixture,
+        &parent,
+        "a private excerpt",
+        DiscussionVisibility::OnlyMe,
+        "Private side question",
+    );
+    share.disclose(&app.core, false).unwrap();
+    assert_eq!(fixture.records().len(), before);
+
+    let shared = host_side_chat(
+        &fixture,
+        &parent,
+        "the export",
+        DiscussionVisibility::Everyone,
+        "Side question",
+    );
+    share.disclose(&app.core, false).unwrap();
+    let records = fixture.records();
+    assert_eq!(
+        kinds(&records[before..]),
+        [
+            KnownEventKind::DiscussionCreated,
+            KnownEventKind::MessagePosted,
+            KnownEventKind::SideChatLinked
+        ]
+    );
+    assert_eq!(
+        serde_json::Value::Object(records[before + 2].body.clone()),
+        json!({"conversation": shared.conversation_id.to_lowercase(),
+               "parent_conversation": parent.conversation_id.to_lowercase(),
+               "parent_message": parent.message_id.to_lowercase(),
+               "excerpt": "the export"})
+    );
+    share.disclose(&app.core, true).unwrap();
+    assert_eq!(fixture.records().len(), records.len());
+    let wire = serde_json::to_string(&records).unwrap();
+    for hidden in [
+        "an unposted excerpt",
+        "Not sent yet",
+        "a private excerpt",
+        "Private side question",
+    ] {
+        assert!(!wire.contains(hidden), "{hidden} reached the session");
+    }
+}
+
+/// REQ-259.3: a guest's side chat names a disclosed message of a disclosed discussion; the host
+/// links it, shows it on the parent message and announces the link with the first message.
+#[test]
+fn excerpt_share_a_guests_side_chat_is_linked_on_the_host() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let share = fixture.active();
+    let app = fixture.app();
+    let parent = host_discussion(&fixture, "Ship the export first.");
+    share.disclose(&app.core, false).unwrap();
+    let ana = fixture.member(MemberRole::Commenter);
+    let create = |conversation: &str, parent_message: &str| {
+        fixture.command(
+            CommandKind::CreateDiscussion,
+            json!({"conversation": conversation, "space": "Specification", "scope": "Global",
+                   "message": new_id(), "body": "Side question",
+                   "side_chat": {"parent_conversation": parent.conversation_id.to_lowercase(),
+                                 "parent_message": parent_message, "excerpt": "the export"}}),
+        )
+    };
+    let before = fixture.records().len();
+    assert_eq!(
+        failure(&fixture.run(&ana, &create(&new_id(), &new_id()))),
+        Some(ErrorCategory::InvalidFrame)
+    );
+    assert_eq!(fixture.records().len(), before);
+    let side = new_id();
+    let receipt = fixture.run(&ana, &create(&side, &parent.message_id.to_lowercase()));
+    assert_eq!(receipt.state, ReceiptState::Committed, "{receipt:?}");
+    let records = fixture.records();
+    assert_eq!(
+        kinds(&records[before..]),
+        [
+            KnownEventKind::MemberAdmitted,
+            KnownEventKind::DiscussionCreated,
+            KnownEventKind::MessagePosted,
+            KnownEventKind::SideChatLinked
+        ]
+    );
+    assert_eq!(records[before + 3].body["conversation"], json!(side));
+    let linked = app
+        .list_messages(&parent.conversation_id, 0)
+        .unwrap()
+        .into_iter()
+        .find(|message| message.id == parent.message_id)
+        .unwrap()
+        .side_chats;
+    assert_eq!(linked.len(), 1);
+    assert_eq!(linked[0].conversation_id, side);
 }
