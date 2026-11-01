@@ -1,5 +1,13 @@
 // @vitest-environment happy-dom
-import { type Ref, createContext, createElement as h, useContext, useLayoutEffect, useState } from "react";
+import {
+  type ReactNode,
+  type Ref,
+  createContext,
+  createElement as h,
+  useContext,
+  useLayoutEffect,
+  useState,
+} from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { click, mount, pressKey, query } from "../../components/mountForTest";
@@ -38,13 +46,24 @@ vi.mock("./DiscussionsContext", () => ({
   }),
   useDiscussionAnchors: () => ({ anchors: new Map() }),
   useUnpostedDrafts: () => [],
+  useSideChatOrigin: () => undefined,
+}));
+// The layout only hosts the thread here; side chats have their own tests.
+vi.mock("./SideChatLayout", () => ({
+  SideChatLayout: ({
+    parentId,
+    renderThread,
+  }: {
+    parentId: string;
+    renderThread: (id: string, thread: { shown: boolean }) => ReactNode;
+  }) => renderThread(parentId, { shown: true }),
 }));
 vi.mock("./DiscussionList", () => ({
   DiscussionList: ({
     onOpen,
     listRef,
   }: {
-    onOpen: (via: "pointer", id: string) => void;
+    onOpen: (via: "pointer", id: string, sideChat: null) => void;
     listRef: Ref<HTMLDivElement>;
   }) =>
     h(
@@ -57,7 +76,7 @@ vi.mock("./DiscussionList", () => ({
           "button",
           {
             onClick: () => {
-              onOpen("pointer", "thread");
+              onOpen("pointer", "thread", null);
             },
           },
           "Choose discussion",
