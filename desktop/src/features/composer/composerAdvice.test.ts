@@ -5,6 +5,7 @@ import type { ComposerSnapshot } from "./composerSession";
 import {
   canResumeConversation,
   canSteerNow,
+  hasContent,
   placeholderFor,
   resumeIntent,
   sendAdvice,
@@ -397,5 +398,23 @@ describe("wording", () => {
     expect(say({ latestHuman: { person: { is_self: true } } as Message })).not.toContain("/chat");
     expect(say({ state: { ...shared, turn_run_id: "running" } })).toContain("⌘Return to steer");
     expect(say({ to: chat })).not.toContain("/chat");
+  });
+});
+
+describe("a message of excerpt replies alone", () => {
+  it("has content to send, as a message of attachments alone has", () => {
+    const quoted = {
+      source_message_id: "m1",
+      excerpt: "the failure is builds_home_and_demo",
+      note: "",
+      source_withdrawn: false,
+    };
+    const snapshot = (excerptReplies: Draft["excerpt_replies"]) =>
+      ({
+        projection: { text: "  ", mentions: [] },
+        draft: { attachments: [], excerpt_replies: excerptReplies },
+      }) as unknown as ComposerSnapshot;
+    expect(hasContent(snapshot([]))).toBe(false);
+    expect(hasContent(snapshot([quoted]))).toBe(true);
   });
 });
