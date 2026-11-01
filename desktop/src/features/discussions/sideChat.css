@@ -1,0 +1,214 @@
+/*
+ * Side chats (SPEC-033 REQ-254): the layout that holds a thread and the side chat beside it, the floating
+ * card, the expanded browser's column, the stacked form and the excerpt at the top of a side chat.
+ */
+.side-chat-layout {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.side-chat-parent {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.side-chat-notice {
+  flex: 0 0 auto;
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+/* Measures the thread's reading column width, whatever length Settings gave it. */
+.side-chat-probe {
+  position: absolute;
+  width: var(--thread-column-width, 70ch);
+  height: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+/*
+ * Stacked: the side chat replaces its parent, which stays laid out (and inert) underneath so its reading
+ * position and composer are kept.
+ */
+.side-chat-layout[data-form="stacked"] .side-chat-parent {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+
+.side-chat-stacked {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The floating card: rounded on every side with the floating shadow, attached to no edge. */
+.side-chat-card {
+  position: absolute;
+  z-index: var(--z-panel-overlay);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: var(--side-chat-width);
+  height: var(--side-chat-height);
+  overflow: hidden;
+  background: var(--color-content);
+  border-radius: var(--radius-popover);
+  box-shadow: var(--elevation-panel);
+}
+
+.side-chat-card[data-host="window"] {
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: var(--z-lifted);
+}
+
+/* The expanded browser's column in the margin of the reading column, covering nothing. */
+.side-chat-layout[data-form="column"] .side-chat-parent {
+  padding-inline-end: var(--side-chat-parent-padding, 0);
+}
+
+.side-chat-column {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: var(--z-lifted);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: var(--side-chat-width);
+  background: var(--color-content);
+  border-inline-start: 1px solid var(--color-separator);
+}
+
+.side-chat-card .discussion-thread,
+.side-chat-column .discussion-thread,
+.side-chat-stacked .discussion-thread {
+  flex: 1 1 auto;
+}
+
+/* The edges that resize a card or column; the outer edge changes the width, the top edge the height. */
+.side-chat-handle {
+  position: absolute;
+  z-index: var(--z-raised);
+  outline: none;
+}
+
+.side-chat-handle[data-edge="outer"] {
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.side-chat-handle[data-edge="top"] {
+  inset-inline: 0;
+  top: 0;
+  height: 6px;
+  cursor: row-resize;
+}
+
+.side-chat-handle:focus-visible {
+  background: var(--color-focus-ring);
+}
+
+[data-resizing] {
+  user-select: none;
+}
+
+/* The excerpt a side chat is about, under its bar. */
+.side-chat-excerpt-area {
+  flex: 0 0 auto;
+  padding: var(--space-3) var(--thread-gutter, var(--space-5)) 0;
+}
+
+.side-chat-excerpt {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-3) var(--space-3-5);
+  font: inherit;
+  font-size: var(--font-size-callout);
+  color: inherit;
+  text-align: start;
+  cursor: default;
+  background: var(--color-borderless-hover);
+  border: 0;
+  border-radius: var(--radius-large);
+}
+
+button.side-chat-excerpt:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.side-chat-excerpt-from {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-tertiary);
+}
+
+.side-chat-excerpt-quote {
+  display: -webkit-box;
+  padding-left: var(--space-3);
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+  border-left: 2px solid var(--color-text-tertiary);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* The stacked side chat's bar: the parent's title as a back link. */
+.side-chat-back-link {
+  display: inline-flex;
+  flex: 0 1 auto;
+  gap: var(--space-1);
+  align-items: center;
+  min-width: 0;
+  max-width: 50%;
+  height: 24px;
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--font-size-callout);
+  color: var(--color-accent);
+  cursor: default;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-medium);
+}
+
+.side-chat-back-link:hover {
+  background: var(--color-borderless-hover);
+}
+
+.side-chat-back-link:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.side-chat-back-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discussion-thread-bar:has(> .side-chat-back-link) {
+  padding-left: max(var(--space-2-5), calc(var(--thread-gutter) - 8px));
+}
+
+/* Where the reply box belongs: at the selected text, in the transcript's scroll content. */
+.message-reply-anchor {
+  position: absolute;
+  pointer-events: none;
+}

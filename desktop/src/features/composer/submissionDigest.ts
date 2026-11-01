@@ -1,4 +1,4 @@
-import type { ComposerRecipient } from "../../generated/bindings";
+import type { ComposerRecipient, ExcerptReply } from "../../generated/bindings";
 
 /**
  * The content digest a composer sends with a submission's retry identity (`submit_and_act`).
@@ -14,6 +14,7 @@ export async function submissionDigest(
   to: ComposerRecipient,
   answerOnly: boolean,
   attachmentDigests: readonly string[] = [],
+  excerptReplies: readonly ExcerptReply[] = [],
 ): Promise<string> {
   const encoder = new TextEncoder();
   const parts: Uint8Array[] = [];
@@ -28,6 +29,15 @@ export async function submissionDigest(
   append(answerOnly ? "answer_only" : "");
   append(String(attachmentDigests.length));
   for (const digest of attachmentDigests) append(digest);
+  // Chips join the digest only when there are some, so a message without them keeps its earlier digest.
+  if (excerptReplies.length > 0) {
+    append(String(excerptReplies.length));
+    for (const reply of excerptReplies) {
+      append(reply.source_message_id);
+      append(reply.excerpt);
+      append(reply.note);
+    }
+  }
   const input = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
   let offset = 0;
   for (const part of parts) {

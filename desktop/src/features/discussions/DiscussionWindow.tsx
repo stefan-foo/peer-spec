@@ -14,6 +14,7 @@ import { useAppearance } from "../../theme/useAppearance";
 import { type ReaderDocument, ReaderControlsProvider } from "../reader/ReaderControls";
 import { DiscussionsProvider } from "./DiscussionsContext";
 import { DiscussionThread, type PageThreadChrome } from "./DiscussionThread";
+import { type RenderThread, SideChatLayout } from "./SideChatLayout";
 import { useOwnerRegistered } from "./useOwnerRegistered";
 
 import "./discussions.css";
@@ -190,17 +191,35 @@ function DiscussionPage({
     [owner, conversationId],
   );
 
+  // The window's discussion is the page; a side chat floats over it as a card and is a thread of the panel kind.
+  const renderThread: RenderThread = (id, thread) =>
+    id === conversationId ? (
+      <DiscussionThread
+        conversationId={id}
+        presentation="page"
+        shown={thread.shown}
+        scope={scope}
+        page={page}
+        sideChats={thread.sideChats}
+      />
+    ) : (
+      <DiscussionThread
+        conversationId={id}
+        presentation="pane"
+        shown={thread.shown}
+        scope={scope}
+        sideChat={thread.sideChat}
+      />
+    );
   return (
     <DiscussionsProvider owner={owner}>
       <ReaderControlsProvider document={transcript}>
         <div ref={scope} className="discussion-window-page">
-          <DiscussionThread
-            conversationId={conversationId}
-            presentation="page"
-            shown
-            scope={scope}
-            page={page}
-          />
+          {"Specification" in owner ? (
+            <SideChatLayout host="window" parentId={conversationId} shown renderThread={renderThread} />
+          ) : (
+            renderThread(conversationId, { shown: true })
+          )}
         </div>
       </ReaderControlsProvider>
     </DiscussionsProvider>

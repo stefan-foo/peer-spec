@@ -27,6 +27,7 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   attention: null,
   group: "Recent",
   design_request: null,
+  side_chat_parent: null,
   ...overrides,
 });
 
@@ -80,7 +81,7 @@ describe("discussionPins", () => {
       { anchored: passage("draft"), summary: null },
     ];
     expect(discussionPins(pinned, null, null).map((pin) => pin.initials)).toEqual(["AP", null, null]);
-    expect(discussionPins(pinned, "Alex S", null).map((pin) => pin.initials)).toEqual(["AP", "AE", null]);
+    expect(discussionPins(pinned, "Alex Example", null).map((pin) => pin.initials)).toEqual(["AP", "AE", null]);
   });
 
   it("colours a pin as its starter is coloured elsewhere", () => {
@@ -94,7 +95,7 @@ describe("discussionPins", () => {
       { anchored: passage("draft"), summary: null },
     ];
     const ownPin = "b".repeat(64);
-    expect(discussionPins(pinned, "Alex S", ownPin).map((pin) => pin.color)).toEqual([
+    expect(discussionPins(pinned, "Alex Example", ownPin).map((pin) => pin.color)).toEqual([
       personColor("a".repeat(64)),
       personColor(ownPin),
       null,
