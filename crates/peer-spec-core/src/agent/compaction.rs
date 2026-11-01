@@ -469,7 +469,8 @@ impl Workbench {
                         "The agent context's private copy is gone, so its session cannot be resumed. Your next message starts a new one.",
                     ));
                 }
-                Some(path)
+                // The spelling the context's turns recorded (`Preparation::working_directory`).
+                Some(workspace::session_working_directory(data, &target.context_id)?)
             }
             DiscussionOwner::Project { .. } => None,
         };

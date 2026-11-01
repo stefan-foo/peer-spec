@@ -3158,8 +3158,9 @@ export type FollowUpHoldReason =
 /**  The turn it waited for was stopped (also by closing the app). */
 "TurnStopped" | 
 /**
- *  The turn it waited for failed in a way the next turn would repeat (its provider is not set
- *  up, or its context cannot continue), or could not record its outcome.
+ *  The turn it waited for failed in a way the next turn would likely repeat (its provider is
+ *  not set up, its context cannot continue, the reason is unknown, or it already followed a
+ *  failure), or could not record its outcome.
  */
 "TurnFailed" | 
 /**  The turn completed but left an agent question unanswered. */
