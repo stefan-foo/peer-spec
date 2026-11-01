@@ -326,14 +326,14 @@ export function SelectionDialog({
     sendAs({ action: choice.kind === "edit" ? "ComponentEdit" : "ComponentUse", component: chosen.tag });
   };
   // Variations vary one place, and on a canvas a whole screen; the core refuses anything else too.
-  const variationsUnavailable =
+  const variationsRefused =
     places > 0 || selection.companions.length > 0
       ? variationsOnePlace
       : linkToScreen !== undefined && place.kind !== "screen"
         ? variationsWholeScreen
-        : advice.canSend
-          ? null
-          : advice.help;
+        : null;
+  // In the strip the composer also says whether it can send; the compact controls open it first.
+  const variationsUnavailable = variationsRefused ?? (advice.canSend ? null : advice.help);
   const anotherPlaceUnavailable =
     places >= maximumPlaces ? `A request holds at most ${String(maximumPlaces)} places` : null;
   const stripped = (
@@ -445,8 +445,8 @@ export function SelectionDialog({
             <Button
               size="small"
               variant="borderless"
-              disabled={variationsUnavailable !== null}
-              title={variationsUnavailable ?? undefined}
+              disabled={variationsRefused !== null}
+              title={variationsRefused ?? undefined}
               onClick={() => {
                 variationsQueued.current = true;
                 setRequestChoice(true);

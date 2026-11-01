@@ -20,7 +20,7 @@ import { DESIGN_FRAME, DIALOG, SELECT, dialogState, enterDesignMode, inDesign, i
 
 export const name = "design-variations";
 export const description =
-  "variations: the strip's Variations, look-again pictures of all three, ‹ n / 3 › in place, Keep this keeps only the chosen alternative with no turn, and \"No variations found\"";
+  "variations: the strip's Variations and the compact controls' one click, look-again pictures of all three, ‹ n / 3 › in place, Keep this keeps only the chosen alternative with no turn, and \"No variations found\"";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "design-select", "designs", "select.html");
 const ORIGINAL = readFileSync(FIXTURE, "utf8");
@@ -82,11 +82,25 @@ async function waitForAlternative(window, index) {
   }, { timeout: 20_000 });
 }
 
-/** Selects the pay button and sends the strip's Variations to your agent with the field empty. */
-async function requestVariations(window) {
+/**
+ * Selects the pay button and sends Variations to your agent with the field empty: the strip's, or
+ * with `compact` the compact controls' one click (the request keeps the recipient chosen before).
+ */
+async function requestVariations(window, { compact = false } = {}) {
   await showPanelList(window);
   await window.waitUntil("#pay in the design", () => inDesign(window, `document.getElementById("pay") !== null`).catch(() => false), { timeout: 20_000 });
-  await pickElement(window, "#pay", "the dialog on #pay", async () => (await dialogState(window))?.quote.includes("Button “") ?? false, { request: true });
+  await pickElement(window, "#pay", "the dialog on #pay", async () => (await dialogState(window))?.quote.includes("Button “") ?? false, { request: !compact });
+  if (compact) {
+    await window.waitUntil("Variations in the compact controls", () =>
+      window.evaluate(`(() => {
+        const button = [...document.querySelectorAll("${DIALOG} .design-selection-actions button")].find((candidate) => candidate.textContent === "Variations" && !candidate.disabled);
+        if (button === undefined) return false;
+        button.click();
+        return true;
+      })()`), { timeout: 20_000 });
+    await window.waitUntil("the request to post", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null`), { timeout: 20_000 });
+    return;
+  }
   await setRecipient(window, DIALOG, "own_agent");
   const strip = await window.evaluate(`[...document.querySelectorAll("${DIALOG} .design-tool-strip button")].map((button) => button.textContent)`);
   check(strip.includes("Variations"), `The strip offers ${JSON.stringify(strip)}.`);
@@ -203,8 +217,8 @@ export async function run(app) {
   await showDiscussionsPanel(restarted);
   await pinDiscussionsPanel(restarted);
   await enterDesignMode(restarted);
-  // The kept design's pay button is the request's place now.
-  await requestVariations(restarted);
+  // The kept design's pay button is the request's place now; this time with one click.
+  await requestVariations(restarted, { compact: true });
   const plain = await restarted.waitUntil("the ordinary result", async () => {
     const bar = await shownBar(restarted);
     return bar?.note === "No variations found" ? bar : null;

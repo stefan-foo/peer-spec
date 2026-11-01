@@ -109,7 +109,8 @@ describe("design selection controls", () => {
     const alone = renderSelection();
     const variations = (container: HTMLElement) =>
       [...container.querySelectorAll("button")].find((button) => button.textContent === "Variations");
-    expect(variations(alone.view.container)?.title).toBe("No agent configured");
+    // The compact controls open the request first, which then says whether it can send.
+    expect(variations(alone.view.container)?.disabled).toBe(false);
     alone.view.unmount();
     const several = renderSelection(1);
     expect(variations(several.view.container)?.disabled).toBe(true);
