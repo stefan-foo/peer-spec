@@ -295,8 +295,9 @@ pub(crate) fn skipped_ignoring_case(name: &str) -> bool {
             .iter()
             .any(|prefix| lowercase.starts_with(prefix))
 }
-/// Whether `path` names a design asset: a stylesheet (`.css`) or a script (`.js`) that designs
-/// load, such as a design system's `tokens.css` and `components.js`. Not a document kind (the
+/// Whether `path` names a design asset: a stylesheet (`.css`), a script (`.js`) or an SVG image
+/// (`.svg`) that designs load, such as a design system's `tokens.css`, `components.js` and
+/// `logo.svg`. Not a document kind (the
 /// navigator and the reader do not show it), but text that a design's token edit writes (SPEC-024
 /// design §25) and that agents may change through proposals.
 pub(crate) fn is_design_asset(path: &str) -> bool {
@@ -304,7 +305,9 @@ pub(crate) fn is_design_asset(path: &str) -> bool {
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("css") || extension.eq_ignore_ascii_case("js")
+            ["css", "js", "svg"]
+                .iter()
+                .any(|asset| extension.eq_ignore_ascii_case(asset))
         })
 }
 /// Whether `path` is text that proposals, own changes and local history may change: a text

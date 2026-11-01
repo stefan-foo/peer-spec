@@ -459,7 +459,7 @@ impl Workbench {
     /// whose proposal changes the canvas file or a file a screen of it names (on the saved canvas
     /// or on the proposal's after side), newest first, each with the canvas on its after side and
     /// the screens it changes or adds; their other files are those that are neither. A saved
-    /// screen that loads one of those other files (a shared stylesheet or script such as
+    /// screen that loads one of those other files (a shared stylesheet, script or SVG image such as
     /// `tokens.css`; the files [`super::canvas::dependencies_revision`] counts) is listed as changed
     /// at its saved revision, so a result that changes only such files shows too. A canvas file
     /// the proposal deletes or leaves unable to parse is among the other files, so Keep reviews it
@@ -528,7 +528,7 @@ impl Workbench {
                 }
             }
             // A screen the result leaves as it is still looks changed when the result changes a
-            // file the screen loads (a shared stylesheet or script).
+            // file the screen loads (a shared stylesheet, script or SVG image).
             if !other_paths.is_empty() {
                 let mut unchanged: Vec<&SpecPath> = saved_screens
                     .union(&after_screens)

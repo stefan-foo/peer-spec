@@ -571,7 +571,7 @@ fn peer_edit_path(
     }
     if !files::is_editable_text(relative_path) {
         return Err(WorkbenchError::InvalidInput(
-            "Proposal replacements support Markdown, configuration text, design files, stylesheets and scripts.".into(),
+            "Proposal replacements support Markdown, configuration text, design files, stylesheets, scripts and SVG images.".into(),
         ));
     }
     Ok(path)
