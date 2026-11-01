@@ -13,6 +13,7 @@ import {
   type DialogPlacement,
   dialogMargin,
   dialogPosition,
+  type DialogSide,
   elementOf,
   maximumPlaces,
   standInReason,
@@ -154,16 +155,22 @@ export function SelectionDialog({
     ),
   );
   const { anchor, stage, reservedBottom } = placement;
+  // The side the dialog took for this anchor, kept while only its own size changes.
+  const side = useRef<{ anchor: string; side: DialogSide } | null>(null);
 
   useLayoutEffect(() => {
     const element = root.current;
     if (element === null) return;
+    const anchorKey = [anchor.left, anchor.top, anchor.right, anchor.bottom, stage.width, stage.height, reservedBottom].join();
     const measure = () => {
+      const kept = side.current?.anchor === anchorKey ? side.current.side : null;
       const next = dialogPosition(
         { anchor, stage, reservedBottom },
         { width: element.offsetWidth, height: element.offsetHeight },
+        kept,
       );
-      setPosition((current) => (current?.left === next.left && current.top === next.top ? current : next));
+      side.current = { anchor: anchorKey, side: next.side };
+      setPosition((current) => (current?.left === next.left && current.top === next.top ? current : { left: next.left, top: next.top }));
     };
     measure();
     const observer = new ResizeObserver(measure);
