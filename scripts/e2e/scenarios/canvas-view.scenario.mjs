@@ -284,6 +284,23 @@ export async function run(app) {
   await assertViewsRegistered(window, back, "Scrolled back");
   await window.screenshot("04-scrolled-back");
 
+  // Two quick drags over a screen move the canvas; the double click they make opens no screen.
+  const over = back.screens.find((screen) => screen.live);
+  check(over !== undefined, "No live screen to drag over.");
+  const room = await window.evaluate(`(() => { const box = document.querySelector(${JSON.stringify(STAGE)}).getBoundingClientRect(); return { left: box.left, top: box.top }; })()`);
+  const from = { x: room.left + over.left + over.width / 2, y: room.top + over.top + over.height / 2 };
+  for (const clickCount of [1, 2]) {
+    const mouse = { button: "left", buttons: 1, clickCount };
+    await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x, y: from.y });
+    await window.send("Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, ...mouse });
+    await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x + 30, y: from.y + 20, ...mouse });
+    await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: from.x + 30, y: from.y + 20, ...mouse });
+  }
+  await settle(window);
+  const dragged = await canvasState(window);
+  check(dragged.zoom === back.zoom, `Two quick drags changed the zoom from ${String(back.zoom)} to ${String(dragged.zoom)}.`);
+  check(!(await window.evaluate(`document.querySelector(${JSON.stringify(STAGE)})?.dataset.focused !== undefined`)), "Two quick drags opened a screen.");
+
   // Ctrl+wheel zooms around the pointer within 6 % to 200 %.
   const stageCentre = await window.evaluate(`(() => { const box = document.querySelector(${JSON.stringify(STAGE)}).getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; })()`);
   for (let step = 0; step < 30; step += 1) {

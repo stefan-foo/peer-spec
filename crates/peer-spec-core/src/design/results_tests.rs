@@ -108,6 +108,16 @@ impl Fixture {
 
     /// [`Self::send_request`] as `action`.
     fn send_request_as(&self, action: DesignAction, look_again: bool) -> (String, String) {
+        self.send_request_with(action, look_again, None)
+    }
+
+    /// [`Self::send_request_as`] with the composer's auto-accept choice.
+    fn send_request_with(
+        &self,
+        action: DesignAction,
+        look_again: bool,
+        automatically_apply_edits: Option<bool>,
+    ) -> (String, String) {
         let place = DesignPlaceInput {
             target: DesignPlaceTarget::Element {
                 offset: SOURCE.find("<button").unwrap() as u64,
@@ -144,7 +154,10 @@ impl Fixture {
                 expected,
                 DesignDraftInput {
                     body: String::new(),
-                    preferences: ComposerPreferences::default(),
+                    preferences: ComposerPreferences {
+                        automatically_apply_edits,
+                        ..ComposerPreferences::default()
+                    },
                     visibility: DiscussionVisibility::Everyone,
                     viewport: viewport(),
                     look_again,
@@ -189,7 +202,19 @@ impl Fixture {
         look_again: bool,
         script: Value,
     ) -> (String, String, AgentRun) {
-        let (conversation_id, message_id) = self.send_request_as(action, look_again);
+        self.requested_turn_with(action, look_again, None, script)
+    }
+
+    /// [`Self::requested_turn_as`] with the composer's auto-accept choice.
+    fn requested_turn_with(
+        &self,
+        action: DesignAction,
+        look_again: bool,
+        automatically_apply_edits: Option<bool>,
+        script: Value,
+    ) -> (String, String, AgentRun) {
+        let (conversation_id, message_id) =
+            self.send_request_with(action, look_again, automatically_apply_edits);
         let run = self
             .app
             .begin_agent_action(
@@ -741,6 +766,29 @@ fn keep_this_with_other_files_leaves_the_revision_for_review() {
     let view = fixture.show_variant(&proposal_id, None).unwrap();
     let served = fixture.served(&view);
     assert!(served.contains(">Buy now</button>") && !served.contains("data-ps-variant"));
+}
+
+/// Auto-accept applies an ordinary result, but never a Variations one: applied as written, all
+/// three alternatives would land in the design. It waits for Keep this.
+#[test]
+fn auto_accept_leaves_variations_for_keep_this() {
+    let fixture = Fixture::new();
+    fixture.requested_turn_with(DesignAction::Describe, false, Some(true), edit(&[]));
+    assert_eq!(std::fs::read_to_string(fixture.design_file()).unwrap(), blue());
+
+    let fixture = Fixture::new();
+    let (conversation_id, _, run) = fixture.requested_turn_with(
+        DesignAction::Variations,
+        false,
+        Some(true),
+        write_design(&varied(), &[]),
+    );
+    assert_eq!(fixture.app.agent_run(&run.run_id).unwrap().status, AgentRunStatus::Completed);
+    assert_eq!(std::fs::read_to_string(fixture.design_file()).unwrap(), SOURCE);
+    let result = fixture.results(DESIGN).results.remove(0);
+    assert_eq!(result.variation, ResultVariation::Variations);
+    assert_eq!(result.summary.status, ProposalStatus::Pending);
+    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Ready));
 }
 
 /// SCN-555: a Variations request whose result has no variation markup is an ordinary result that
