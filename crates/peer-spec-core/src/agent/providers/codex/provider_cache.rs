@@ -201,7 +201,8 @@ impl ProviderCache {
         let overrides = policy::spawn_overrides(&configuration.switches());
         let forks = prompt_protocol::verify(executable, scratch, &overrides, stop, contract)?;
         let mut state = self.lock();
-        if state.protocols.len() >= ENTRY_LIMIT || state.forks.len() >= ENTRY_LIMIT {
+        // `forks` holds one entry per program of `protocols`, so it never outgrows it.
+        if state.protocols.len() >= ENTRY_LIMIT {
             state.protocols.clear();
             state.forks.clear();
         }
