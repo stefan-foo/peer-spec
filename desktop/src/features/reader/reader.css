@@ -15,6 +15,32 @@
   min-height: 0;
 }
 
+/* A file the reader cannot preview: its name, the reason and the external actions, centred. */
+.unsupported-file {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: var(--space-6);
+  overflow: auto;
+  text-align: center;
+}
+
+.unsupported-file-icon {
+  color: var(--color-text-secondary);
+}
+
+.native-app-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: center;
+  margin-top: var(--space-2);
+}
+
 /* The rendered view and the source view share one area; the source view covers the rendered one. */
 .reader-views {
   position: relative;

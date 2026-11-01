@@ -182,7 +182,8 @@ export function saveProviderApprovalMode(
 }
 
 /**
- * `choose_program_file`: the native file dialog for a provider's executable (named by `title`);
+ * `choose_program_file`: the native file dialog for a program (a provider's executable or the
+ * editor, named by `title`);
  * the chosen absolute path, or `null` when cancelled.
  */
 export function chooseProgramFile(title?: string): Promise<string | null> {

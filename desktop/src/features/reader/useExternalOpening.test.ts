@@ -20,7 +20,7 @@ const specification: SpecificationRow = {
   last_activity_at: null,
 };
 
-/** Two buttons that run the hook's two actions. */
+/** Three buttons that run the hook's three actions. */
 function Actions({ selected }: { selected: SelectedEntry | null }) {
   const opening = useExternalOpening(selected);
   return h(
@@ -32,6 +32,11 @@ function Actions({ selected }: { selected: SelectedEntry | null }) {
       onClick: () => {
         opening.open(false);
       },
+    }),
+    h("button", {
+      "aria-label": "Native app",
+      disabled: !opening.canOpen,
+      onClick: opening.openInNativeApp,
     }),
     h("button", {
       "aria-label": "Reveal",
@@ -67,12 +72,17 @@ describe("shown document external actions", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(open).toHaveBeenLastCalledWith("s1", "build.py", false);
+    expect(open).toHaveBeenLastCalledWith("s1", "build.py", "preferred_editor");
+    click(query(view.container, '[aria-label="Native app"]'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(open).toHaveBeenLastCalledWith("s1", "build.py", "system_default");
     click(query(view.container, '[aria-label="Reveal"]'));
     await act(async () => {
       await Promise.resolve();
     });
-    expect(open).toHaveBeenLastCalledWith("s1", "build.py", true);
+    expect(open).toHaveBeenLastCalledWith("s1", "build.py", "reveal");
     view.unmount();
   });
 

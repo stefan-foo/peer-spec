@@ -422,7 +422,7 @@ describe("reader document links", () => {
       follow("diagrams/flow.png", null);
       await Promise.resolve();
     });
-    expect(mocks.openDocumentExternally).toHaveBeenLastCalledWith("s1", "diagrams/flow.png", false);
+    expect(mocks.openDocumentExternally).toHaveBeenLastCalledWith("s1", "diagrams/flow.png", "preferred_editor");
     expect(onOpenDocument).not.toHaveBeenCalled();
     view.unmount();
   });
@@ -468,7 +468,7 @@ describe("reader links opened outside the reader", () => {
       surface().onOpenLinkExternally({ kind: "document", path: "design.md", fragment: "md-goals" });
       await Promise.resolve();
     });
-    expect(mocks.openDocumentExternally).toHaveBeenLastCalledWith("s1", "design.md", false);
+    expect(mocks.openDocumentExternally).toHaveBeenLastCalledWith("s1", "design.md", "preferred_editor");
 
     // A file outside the specification is resolved by the core, which opens it unless it is a
     // document of a specification; then that document opens in the external application.
@@ -496,7 +496,7 @@ describe("reader links opened outside the reader", () => {
       await Promise.resolve();
     });
     await settle();
-    expect(mocks.openDocumentExternally).toHaveBeenLastCalledWith("s2", "design.md", false);
+    expect(mocks.openDocumentExternally).toHaveBeenLastCalledWith("s2", "design.md", "preferred_editor");
 
     // A refusal is shown, with the link left unopened.
     mocks.openExternalLink.mockRejectedValueOnce(new Error("This link cannot be opened: no host."));

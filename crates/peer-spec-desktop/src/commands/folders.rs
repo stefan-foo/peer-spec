@@ -38,8 +38,9 @@ pub async fn choose_project_folder<R: Runtime>(
         .map_err(failure)
 }
 
-/// Shows the native file dialog, attached to the calling window, for the executable of an agent
-/// provider (Settings > Agent > Choose…), and returns the chosen file's absolute path, or `None`
+/// Shows the native file dialog, attached to the calling window, for a program: an agent
+/// provider's executable (Settings > Agent > Choose…) or the editor that opens files (Settings >
+/// General > Editor), and returns the chosen file's absolute path, or `None`
 /// when the user cancelled. `title` names the dialog. Reads nothing in the file: the core checks
 /// that the path is a native program when it uses it.
 #[tauri::command(rename_all = "snake_case")]

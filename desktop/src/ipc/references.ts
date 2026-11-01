@@ -1,10 +1,10 @@
-import type { DiscussionOwner, ReferenceTarget } from "../generated/bindings";
+import type { DiscussionOwner, DocumentDestination, ReferenceTarget } from "../generated/bindings";
 import { call } from "./host";
 
 /**
  * `open_reference`: resolves a clicked file citation (`path:line` or `path#Lline`) in the
  * discussion's owner. The host reveals a launcher in the file manager and opens a
- * repository text file with the saved macOS application or system association; a `Specification` target is returned
+ * repository text file with the saved editor, else the system association; a `Specification` target is returned
  * unopened, for the reader to show. An `OutsideRepository` target stays unopened until the
  * person confirms its path; the host resolves the citation again before acting on that path.
  */
@@ -20,16 +20,20 @@ export function openReference(
   });
 }
 
-/** Explicitly opens or reveals the shown inventory document through the core's T1.26 policy. */
+/**
+ * Explicitly opens or reveals the shown inventory document through the core's T1.26 policy. The
+ * destination only picks among the saved editor, the system association and the file manager; the
+ * host never receives a program from here.
+ */
 export function openDocumentExternally(
   specificationId: string,
   relativePath: string,
-  reveal: boolean,
+  destination: DocumentDestination,
 ): Promise<ReferenceTarget> {
   return call("open_document_externally", {
     specification_id: specificationId,
     relative_path: relativePath,
-    reveal,
+    destination,
   });
 }
 

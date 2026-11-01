@@ -92,6 +92,14 @@ fn inventory_documents_resolve_for_external_opening_without_a_citation() {
                     if Path::new(&path).canonicalize().unwrap() == folder.join(name).canonicalize().unwrap()));
         }
     }
+    // A file the reader cannot preview is opened by its association whatever its bytes are.
+    std::fs::write(folder.join("report.pdf"), b"%PDF\xff\0binary").unwrap();
+    assert!(matches!(
+        f.app
+            .resolve_document_reference(&f.spec, "report.pdf", &Cancellation::new())
+            .unwrap(),
+        ReferenceTarget::OpenInEditor { path, line: 1 } if Path::new(&path) == folder.join("report.pdf")
+    ));
     std::fs::write(folder.join("binary.md"), b"text\0binary").unwrap();
     assert!(matches!(
         f.app

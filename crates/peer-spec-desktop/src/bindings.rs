@@ -73,6 +73,7 @@ use crate::commands::app::AppInfo;
 use crate::commands::changes::ChangeFeedEvent;
 use crate::commands::documents::ImageDocument;
 use crate::commands::folders::ChosenFolder;
+use crate::commands::references::DocumentDestination;
 use crate::commands::review::ProposalRow;
 use crate::commands::shutdown::ShutdownReport;
 use crate::commands::startup::FreshStarted;
@@ -109,6 +110,7 @@ fn types() -> Types {
         .register::<ReadingHistory>()
         .register::<DocumentReading>()
         .register::<ChosenFolder>()
+        .register::<DocumentDestination>()
         .register::<FreshStarted>()
         .register::<ChangeFeedEvent>()
         .register::<DocumentEntry>()
