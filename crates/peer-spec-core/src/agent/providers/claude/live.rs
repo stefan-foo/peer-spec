@@ -116,6 +116,7 @@ impl<'a> SessionLaunch<'a> {
             web: settings.claude_web,
             permission_mode: PermissionMode::for_turn(settings.claude_approvals),
             mcp_servers,
+            parent_workspace: place.parent_workspace,
         };
         invocation.verify_protected()?;
         let identity = LaunchIdentity {

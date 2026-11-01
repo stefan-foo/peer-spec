@@ -103,9 +103,13 @@ export function FollowUpList({
           },
         ];
   const items: PendingItem[] = followUps.map((followUp) => {
-    // A follow-up of only attachments is named by its files.
+    // A follow-up of only attachments is named by its files, one of only excerpt replies by its first excerpt.
     const text =
-      followUp.body.trim() === "" ? followUp.attachments.map((item) => item.name).join(", ") : followUp.body;
+      followUp.body.trim() !== ""
+        ? followUp.body
+        : followUp.attachments.length > 0
+          ? followUp.attachments.map((item) => item.name).join(", ")
+          : (followUp.excerpt_replies[0]?.excerpt ?? "");
     const excerpt = instructionExcerpt(text, 30);
     const attachments = attachmentSummary(followUp);
     const sent = followUp.state === "Sent";

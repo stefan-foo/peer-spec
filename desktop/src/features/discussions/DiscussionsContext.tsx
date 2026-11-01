@@ -15,9 +15,16 @@ import type {
   DiscussionOwner,
   Draft,
   ScreenOnCanvas,
+  SideChatParent,
   SubmitReceipt,
 } from "../../generated/bindings";
-import { ownerKey, projectOwner, specificationOwner, startNewDiscussion } from "../../ipc/composer";
+import {
+  ownerKey,
+  projectOwner,
+  specificationOwner,
+  startNewDiscussion,
+  startSideChatDraft,
+} from "../../ipc/composer";
 import { canComment } from "../collaboration/collaborationModel";
 import { useSharing } from "../collaboration/useSharing";
 import { QuestionSessionsProvider } from "../agent/QuestionSessions";
@@ -130,6 +137,27 @@ export interface DiscussionActions {
   /** The reader focused the requested marker. */
   revealed: (serial: number) => void;
   /**
+   * Starts a side chat of the posted message `messageId` of discussion `parentId`, about `excerpt`
+   * (SPEC-033 REQ-253), and shows it beside the parent. Rejects with the core's refusal.
+   */
+  startSideChat: (parentId: string, messageId: string, excerpt: string) => Promise<void>;
+  /**
+   * Shows side chat `id` (a discussion's id, or an unposted side chat's draft id) beside the open thread
+   * of `parentId`, replacing the one shown (D17). It is transient view state: never saved or restored.
+   */
+  showSideChat: (parentId: string, id: string) => void;
+  /**
+   * Closes the side chat shown beside `parentId`, if there is one; an empty unposted one is forgotten
+   * (D21). The side chat is kept: closing never deletes.
+   */
+  closeSideChat: (parentId: string) => void;
+  /**
+   * Opens side chat `id` from a list row or a notification, where `origin` says where it came from:
+   * its parent's thread with the side chat beside it (REQ-254.3), or the side chat alone in place of a
+   * thread when the parent was deleted (REQ-254.4).
+   */
+  openSideChat: (id: string, origin: SideChatParent) => void;
+  /**
    * Adds `insertion` (a passage reference, SPEC-018 D19) at the end of the composer of the
    * discussion the panel shows, after a space when its text does not end in one. Rejects when no
    * thread is open or its composer cannot be opened.
@@ -168,6 +196,11 @@ interface SelectionState {
   shown: DiscussionSelection;
   reattach: ReattachRequest | null;
   reveal: RevealRequest | null;
+  /**
+   * The side chat shown beside the open thread of `parentId` (D17): one at a time, never saved. It is
+   * cleared when the parent's thread goes away.
+   */
+  sideChat: { parentId: string; id: string } | null;
   /** The serial of the latest reveal request, never reused. */
   revealSerial: number;
 }
@@ -214,6 +247,11 @@ function withShown(state: SelectionState): SelectionState {
     return state;
   }
   return { ...state, shown: { selectedId, selectedDraftId, threadOpen } };
+}
+
+/** A side chat is shown while its parent's thread is not open (the list, another discussion or owner). */
+function sideChatOrphaned({ sideChat, shown }: SelectionState): boolean {
+  return sideChat !== null && !(shown.threadOpen && shown.selectedId === sideChat.parentId);
 }
 
 /** The drafts state for `drafts`, keeping `unposted` from `previous` when the same composers are unposted. */
@@ -298,6 +336,7 @@ function DiscussionsStateProvider({
       shown: noSelection,
       reattach: null,
       reveal: null,
+      sideChat: null,
       revealSerial: 0,
     }),
     list: new ValueStore<DiscussionListOptions>({ showResolved: false, creationFailure: null }),
@@ -328,6 +367,8 @@ function DiscussionsStateProvider({
   const actions = useMemo<DiscussionActions>(() => {
     const changeSelection = (change: (selection: Selection | null) => Selection | null) => {
       stores.selection.update((state) => withShown({ ...state, selection: change(state.selection) }));
+      // The side chat belongs to the open thread: another discussion, or the list, ends it (D17).
+      if (sideChatOrphaned(stores.selection.get())) setSideChat(null);
     };
     const selectedDraftId = (): string | null => {
       const current = selectionOf(stores.selection.get().selection, shownKey);
@@ -342,6 +383,7 @@ function DiscussionsStateProvider({
         state.projection.text.trim() === "" &&
         state.draft.body.trim() === "" &&
         state.draft.attachments.length === 0 &&
+        state.draft.excerpt_replies.length === 0 &&
         state.pendingAttachments.length === 0 &&
         !state.posting
       ) {
@@ -411,9 +453,27 @@ function DiscussionsStateProvider({
         }
       });
     };
+    /** Shows `next` as the side chat (or none); the one it replaces is forgotten when it is an empty draft. */
+    const setSideChat = (next: { parentId: string; id: string } | null) => {
+      const previous = stores.selection.get().sideChat;
+      if (previous?.parentId === next?.parentId && previous?.id === next?.id) return;
+      stores.selection.update((state) => ({ ...state, sideChat: next }));
+      if (previous !== null && previous.id !== next?.id) {
+        const unposted = stores.drafts
+          .get()
+          .drafts.drafts.some((draft) => draft.id === previous.id && draft.conversation_id === null);
+        if (unposted) discardIfEmpty(previous.id);
+      }
+    };
     const adoptPosted = (draftId: string, receipt: SubmitReceipt) => {
       posted(draftId, receipt.conversation_id);
       reloadAnchors();
+      // A side chat shown follows the discussion its composer became.
+      stores.selection.update((state) =>
+        state.sideChat?.id === draftId
+          ? { ...state, sideChat: { ...state.sideChat, id: receipt.conversation_id } }
+          : state,
+      );
       if (shownKey === null || selectedDraftId() !== draftId) return;
       // The panel follows the discussion the composer became.
       changeSelection((existing) =>
@@ -516,6 +576,34 @@ function DiscussionsStateProvider({
           state.reveal?.serial === serial ? { ...state, reveal: null } : state,
         );
       },
+      startSideChat: async (parentId, messageId, excerpt) => {
+        const draft = await startSideChatDraft(parentId, messageId, excerpt);
+        addDraft(draft);
+        // The store learns of the composer now, so the side chat shown next is found as an unposted one
+        // and not read as a discussion; the provider confirms it when it renders.
+        stores.drafts.update((state) =>
+          state.drafts.drafts.some((known) => known.id === draft.id)
+            ? state
+            : draftsState({ ...state.drafts, drafts: [draft, ...state.drafts.drafts] }, state),
+        );
+        setSideChat({ parentId, id: draft.id });
+      },
+      showSideChat: (parentId, id) => {
+        setSideChat({ parentId, id });
+      },
+      closeSideChat: (parentId) => {
+        if (stores.selection.get().sideChat?.parentId === parentId) setSideChat(null);
+      },
+      openSideChat: (id, origin) => {
+        if (origin.parent_title === null) {
+          const unposted = stores.drafts.get().unposted.some((draft) => draft.id === id);
+          if (unposted) openDraft(id);
+          else openDiscussion(id);
+          return;
+        }
+        openDiscussion(origin.conversation_id);
+        setSideChat({ parentId: origin.conversation_id, id });
+      },
       insertInOpenComposer: async (insertion) => {
         const { threadOpen, selectedDraftId, selectedId } = stores.selection.get().shown;
         let draft: Draft | undefined;
@@ -559,6 +647,14 @@ function DiscussionsStateProvider({
       }),
     [registry, draftList, adoptPosted],
   );
+
+  // Showing another owner (navigating away) ends the side chat too, so coming back does not show it
+  // again (D17).
+  const { closeSideChat } = actions;
+  useLayoutEffect(() => {
+    const state = stores.selection.get();
+    if (state.sideChat !== null && sideChatOrphaned(state)) closeSideChat(state.sideChat.parentId);
+  }, [stores, scope, closeSideChat]);
 
   const { designScreen } = actions;
   useEffect(() => {
@@ -612,6 +708,17 @@ export function useOpenDiscussionId(): string | null {
   const { stores } = useDiscussionsContext();
   return useStoreValue(stores.selection, ({ shown }) =>
     shown.threadOpen ? (shown.selectedDraftId ?? shown.selectedId) : null,
+  );
+}
+
+/**
+ * The side chat shown beside discussion `parentId`'s thread (a discussion's id, or an unposted side
+ * chat's draft id), or `null`; renders again only when that changes.
+ */
+export function useSideChatId(parentId: string | null): string | null {
+  const { stores } = useDiscussionsContext();
+  return useStoreValue(stores.selection, ({ sideChat }) =>
+    sideChat !== null && sideChat.parentId === parentId ? sideChat.id : null,
   );
 }
 

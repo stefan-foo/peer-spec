@@ -126,13 +126,16 @@ pub(in crate::agent) enum Session {
     New(String),
     /// The bound session of the context.
     Resume(String),
+    /// A copy of the session `parent` under the new identity `new`, chosen by Peer Spec: a side
+    /// chat's first context (SPEC-033 REQ-255, D18). The parent session is left unchanged.
+    Fork { parent: String, new: String },
 }
 
 impl Session {
-    /// The session identity `system/init` must report.
+    /// The session identity `system/init` must report: for a fork, the copy's.
     pub(in crate::agent) fn id(&self) -> &str {
         match self {
-            Self::New(id) | Self::Resume(id) => id,
+            Self::New(id) | Self::Resume(id) | Self::Fork { new: id, .. } => id,
         }
     }
 }
@@ -275,6 +278,9 @@ pub(in crate::agent) struct Invocation<'a> {
     pub permission_mode: PermissionMode,
     /// The extensions' MCP servers (SPEC-031 §5); none without an extension that has agent tools.
     pub mcp_servers: &'a [McpServer],
+    /// A side chat's parent's private workspace, denied to the edit tools and, where a command
+    /// sandbox confines Bash, to its writes (SPEC-033 REQ-255.6); `None` outside a side chat.
+    pub parent_workspace: Option<&'a Path>,
 }
 
 impl Invocation<'_> {
@@ -316,20 +322,29 @@ impl Invocation<'_> {
         match self.session {
             Session::New(id) => command.arg("--session-id").arg(id),
             Session::Resume(id) => command.arg("--resume").arg(id),
+            Session::Fork { parent, new } => command
+                .arg("--resume")
+                .arg(parent)
+                .arg("--fork-session")
+                .arg("--session-id")
+                .arg(new),
         };
         opt_out(&mut command);
         command
     }
 
-    /// The arguments of [`Self::command`] without `--model` and the session, which a running
-    /// process keeps across turns (`live::LaunchIdentity`): the model changes with `set_model`,
-    /// and a process runs one session.
+    /// The arguments of [`Self::command`] without `--model` and the session (also a fork's
+    /// `--fork-session`), which a running process keeps across turns (`live::LaunchIdentity`):
+    /// the model changes with `set_model`, and a process runs one session.
     pub(in crate::agent) fn launch_arguments(&self) -> Vec<std::ffi::OsString> {
         let command = self.command();
         let mut arguments = Vec::new();
         let mut skip = false;
         for argument in command.get_args() {
             if std::mem::take(&mut skip) {
+                continue;
+            }
+            if argument == "--fork-session" {
                 continue;
             }
             if ["--model", "--session-id", "--resume"]
@@ -362,13 +377,15 @@ impl Invocation<'_> {
     }
 
     /// A project turn edits its selected directory directly. Only its stable context stays
-    /// protected; other turns also protect the canonical repository.
+    /// protected; other turns also protect the canonical repository. A side chat's turn also
+    /// protects its parent's private workspace.
     fn protected_directories(&self) -> Vec<&Path> {
         self.project_directory
             .is_none()
             .then_some(self.repository)
             .into_iter()
             .chain(std::iter::once(self.context))
+            .chain(self.parent_workspace)
             .collect()
     }
 
@@ -596,6 +613,7 @@ mod tests {
             web,
             permission_mode: PermissionMode::Default,
             mcp_servers: &[],
+            parent_workspace: None,
         }
         .command()
         .get_args()
@@ -630,6 +648,81 @@ mod tests {
 
     fn settings(argv: &[String]) -> Value {
         serde_json::from_str(after(argv, "--settings")).unwrap()
+    }
+
+    /// SPEC-033 REQ-255, D18: a side chat's first context forks the parent's session with
+    /// `--resume <parent> --fork-session --session-id <new>`; the launch arguments leave the
+    /// whole session out, so a fork never matches a running process. A side chat's turn denies
+    /// the parent's private workspace to the edit tools (REQ-255.6).
+    #[test]
+    fn side_chat_start_fork_argv_names_the_parent_and_denies_its_workspace() {
+        let policy = policy();
+        let scratch = Path::new(SCRATCH);
+        let workspace = Path::new("/data/agent-workspaces/side/specification");
+        let parent = Path::new("/data/agent-workspaces/parent");
+        let invocation = |session: &Session, parent_workspace| {
+            let invocation = Invocation {
+                executable: Path::new("claude"),
+                model: "m",
+                effort: "low",
+                session,
+                repository: Path::new("/repo"),
+                context: Path::new("/data/c/claude-turn/context"),
+                scratch,
+                new_specification: None,
+                project_directory: None,
+                instructions: "i",
+                policy: &policy,
+                grant: Grant::EditTools { workspace, scratch },
+                web: false,
+                permission_mode: PermissionMode::Default,
+                mcp_servers: &[],
+                parent_workspace,
+            };
+            let argv: Vec<String> = invocation
+                .command()
+                .get_args()
+                .map(|argument| argument.to_string_lossy().into_owned())
+                .collect();
+            (argv, invocation.launch_arguments())
+        };
+        let fork = Session::Fork {
+            parent: "parent-session".into(),
+            new: "fork-session-id".into(),
+        };
+        assert_eq!(fork.id(), "fork-session-id");
+        let (argv, launch) = invocation(&fork, Some(parent));
+        let resume = argv.iter().position(|a| a == "--resume").unwrap();
+        assert_eq!(
+            argv[resume..resume + 5],
+            [
+                "--resume",
+                "parent-session",
+                "--fork-session",
+                "--session-id",
+                "fork-session-id"
+            ]
+        );
+        for left_out in [
+            "--resume",
+            "parent-session",
+            "--fork-session",
+            "--session-id",
+            "fork-session-id",
+        ] {
+            assert!(!launch.iter().any(|a| a == left_out), "{left_out}");
+        }
+        let deny = settings(&argv)["permissions"]["deny"].clone();
+        for rule in [
+            "Edit(//data/agent-workspaces/parent/**)",
+            "Write(//data/agent-workspaces/parent/**)",
+        ] {
+            assert!(deny.as_array().unwrap().contains(&json!(rule)), "{rule}");
+        }
+        // Without a parent the rules are an ordinary turn's.
+        let (argv, _) = invocation(&Session::New("s".into()), None);
+        assert_eq!(settings(&argv)["permissions"]["deny"], json!(DENY));
+        assert_ne!(launch, invocation(&Session::New("s".into()), None).1);
     }
 
     #[test]
@@ -714,6 +807,7 @@ mod tests {
                 web,
                 permission_mode,
                 mcp_servers: &[],
+                parent_workspace: None,
             }
             .launch_arguments()
         };
@@ -927,6 +1021,7 @@ mod tests {
             web,
             permission_mode,
             mcp_servers: &[],
+            parent_workspace: None,
         };
         let argv = |invocation: Invocation<'_>| -> Vec<String> {
             invocation
@@ -1007,6 +1102,7 @@ mod tests {
                 web: false,
                 permission_mode: PermissionMode::Default,
                 mcp_servers: &[],
+                parent_workspace: None,
             }
             .verify_protected()
         };
@@ -1052,6 +1148,7 @@ mod tests {
             web: false,
             permission_mode: PermissionMode::Default,
             mcp_servers,
+            parent_workspace: None,
         }
         .command()
         .get_args()
@@ -1169,6 +1266,7 @@ mod tests {
             web: false,
             permission_mode: PermissionMode::Auto,
             mcp_servers: &[],
+            parent_workspace: None,
         };
         invocation.verify_protected().unwrap();
         assert!(matches!(

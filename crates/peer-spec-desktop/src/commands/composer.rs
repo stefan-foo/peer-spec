@@ -56,6 +56,24 @@ pub async fn start_reply_draft(
     .await
 }
 
+/// Opens an empty composer of a side chat of the posted message `parent_message_id` of
+/// `parent_conversation_id`, about `excerpt`, without creating durable data; the core names the
+/// draft. Refused for a parent that is itself a side chat or a message outside the parent
+/// (`invalid_input`) and an excerpt over its limit (`limit`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn start_side_chat_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    parent_conversation_id: String,
+    parent_message_id: String,
+    excerpt: String,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.start_side_chat_draft(&parent_conversation_id, &parent_message_id, &excerpt)
+    })
+    .await
+}
+
 /// Opens a composer for a new inline discussion on the resolved `selection` of `relative_path` at
 /// the displayed `expected_revision`; the core captures the source evidence. Repeating a
 /// `draft_id` with the same input returns the same composer.
@@ -134,6 +152,65 @@ pub async fn save_draft(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.save_draft(&draft_id, expected_revision, &title, &body)
+    })
+    .await
+}
+
+/// Adds an excerpt of the posted message `source_message_id` with its note to the reply draft
+/// when `expected_revision` is still its head; the returned draft carries the new revision and
+/// lists the excerpt reply last. The core refuses a source outside the draft's discussion
+/// (`invalid_input`), an excerpt or count over its limit (`limit`) and a stale revision.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn add_draft_excerpt_reply(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+    expected_revision: i64,
+    source_message_id: String,
+    excerpt: String,
+    note: String,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.add_draft_excerpt_reply(
+            &draft_id,
+            expected_revision,
+            &source_message_id,
+            &excerpt,
+            &note,
+        )
+    })
+    .await
+}
+
+/// Replaces the note of the draft's excerpt reply at `index` when `expected_revision` is still
+/// the draft's head, and returns the new draft revision.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn update_draft_excerpt_reply_note(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+    expected_revision: i64,
+    index: u32,
+    note: String,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.update_draft_excerpt_reply_note(&draft_id, expected_revision, index, &note)
+    })
+    .await
+}
+
+/// Takes the draft's excerpt reply at `index` off when `expected_revision` is still the draft's
+/// head, and returns the new draft revision (a draft left empty returns to an unsaved composer).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn remove_draft_excerpt_reply(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+    expected_revision: i64,
+    index: u32,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.remove_draft_excerpt_reply(&draft_id, expected_revision, index)
     })
     .await
 }

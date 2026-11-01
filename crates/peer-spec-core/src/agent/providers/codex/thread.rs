@@ -8,13 +8,14 @@ use super::{
     policy,
     provider_cache::ProtocolContract,
     session::drive_turn,
-    transport::Transport,
+    transport::{SetupResponse, Transport},
 };
 use crate::agent::policy::{ContainmentPolicy, RunContainment};
 use crate::agent::{
     capture::{Capture, SessionPlace, attachments::ImageInput},
     instructions,
     runner::Command,
+    side_chat_start::{SideChatStart, TranscriptReason},
     stop::StopCheckpoint,
     unavailable, *,
 };
@@ -281,6 +282,27 @@ fn open_thread(
             previous = None;
         }
     }
+    let mut params = thread_params(configuration, &place, web, approvals)?;
+    // A side chat's first context forks the parent's session when admission planned it; the turn
+    // context is written once the outcome is known (SPEC-033 REQ-255.4).
+    if continuation.thread_id.is_none()
+        && let Some(parent) = capture.planned_fork()
+        && let Some(response) = fork_thread(
+            state,
+            run,
+            configuration,
+            capture,
+            &place,
+            &requested,
+            approvals,
+            &params,
+            parent,
+            transport,
+        )?
+    {
+        capture.write_turn_context(&continuation, false, web, &policy.denied_reads, image_input)?;
+        return Ok((response, false));
+    }
     capture.write_turn_context(
         &continuation,
         continuation.thread_id.is_some() && previous.as_ref().is_some_and(|b| b.input_version == 1),
@@ -288,7 +310,6 @@ fn open_thread(
         &policy.denied_reads,
         image_input,
     )?;
-    let mut params = thread_params(configuration, &place, web, approvals)?;
     let method = if let Some(id) = &continuation.thread_id {
         params["threadId"] = json!(id);
         params["excludeTurns"] = json!(true);
@@ -350,6 +371,129 @@ fn open_thread(
         }
     }
     Ok((response, continuation.thread_id.is_some()))
+}
+
+/// Forks the parent's thread `parent` for a side chat's first context (SPEC-033 REQ-255,
+/// ADR-001) with the side chat's own place, sandbox and approvals (`params`, the thread
+/// parameters of a start) and no `lastTurnId`: the fork copies the whole parent session as it is
+/// now (D15). Settles the side chat's start on `capture` and returns the verified response,
+/// bound to `run`'s own context; the parent's binding is never written.
+///
+/// Returns `None`, settled as a transcript start, when the installed program's schema does not
+/// list `thread/fork` (`NotSupported`; nothing is sent) or when Codex answers the request with an
+/// error (`Rejected`): the caller then starts a new thread in the same turn. The fence set before
+/// the request is cleared then, and on a stop, a timeout or a disconnect, which end the turn. A
+/// response that fails verification (its boundary, a thread that is the parent's) keeps the
+/// fence and refuses the context; it never falls back.
+#[allow(clippy::too_many_arguments)]
+fn fork_thread(
+    state: &Arc<CoreState>,
+    run: &AgentRun,
+    configuration: &AgentConfiguration,
+    capture: &Capture,
+    place: &SessionPlace<'_>,
+    requested: &Value,
+    approvals: policy::Approvals,
+    params: &Value,
+    parent: &str,
+    transport: &mut Transport,
+) -> Result<Option<Value>, WorkbenchError> {
+    // Opening the session ran (or reused) the protocol check that records it.
+    if state.provider_cache().advertised_fork(configuration) != Some(true) {
+        capture.settle_side_chat_start(SideChatStart::Transcript {
+            reason: TranscriptReason::NotSupported,
+        })?;
+        return Ok(None);
+    }
+    {
+        let guard = state.writer()?;
+        continuity::pending(&guard.store.connection, run)?;
+    }
+    let response = match transport.request_or_rejection("thread/fork", fork_params(params, parent))
+    {
+        Ok(SetupResponse::Accepted(response)) => response,
+        Ok(SetupResponse::Rejected(_)) => {
+            let guard = state.writer()?;
+            continuity::clear_pending(&guard.store.connection, run)?;
+            capture.settle_side_chat_start(SideChatStart::Transcript {
+                reason: TranscriptReason::Rejected,
+            })?;
+            return Ok(None);
+        }
+        Err(error) => {
+            let guard = state.writer()?;
+            continuity::clear_pending(&guard.store.connection, run)?;
+            return Err(error);
+        }
+    };
+    let boundary = Boundary::from_response(
+        requested.clone(),
+        &response,
+        configuration,
+        place,
+        approvals,
+    )
+    .map_err(|_| continuity::refused())?;
+    capture
+        .repository
+        .verify()
+        .map_err(|_| continuity::refused())?;
+    let thread_id = response["thread"]["id"]
+        .as_str()
+        .filter(|id| *id != parent)
+        .ok_or_else(continuity::refused)?;
+    {
+        let guard = state.writer()?;
+        continuity::bind(
+            &guard.store.connection,
+            run,
+            thread_id,
+            &serde_json::to_value(&boundary)?,
+        )?;
+    }
+    // The forked thread keeps the parent's name; the side chat keeps its own title.
+    capture.settle_side_chat_start(SideChatStart::Fork {
+        parent_thread_id: parent.to_owned(),
+    })?;
+    Ok(Some(response))
+}
+
+/// The parameters of `thread/fork` of the parent thread `parent`: the thread parameters of a
+/// start at the side chat's own place (`params`), without the start-only model fallback switch,
+/// and no `lastTurnId`, so the whole parent session is copied. Its turns are not returned.
+fn fork_params(params: &Value, parent: &str) -> Value {
+    let mut params = params.clone();
+    params["threadId"] = json!(parent);
+    params["excludeTurns"] = json!(true);
+    params["ephemeral"] = json!(false);
+    params
+}
+
+#[cfg(test)]
+mod fork_tests {
+    use super::*;
+
+    /// SPEC-033 REQ-255.2: a side chat's `thread/fork` names the parent thread and the side
+    /// chat's own place, sandbox and approvals, with no `lastTurnId`.
+    #[test]
+    fn side_chat_start_fork_request_names_the_parent_and_the_side_chats_own_place() {
+        let start = json!({"cwd":"/data/agent-workspaces/side/specification","model":"m",
+            "permissions":"peer-ask","developerInstructions":"i","runtimeWorkspaceRoots":["/side"],
+            "config":{},"approvalPolicy":"on-request"});
+        let fork = fork_params(&start, "parent-thread");
+        assert_eq!(fork["threadId"], "parent-thread");
+        assert_eq!(fork["cwd"], start["cwd"]);
+        assert_eq!(
+            fork["runtimeWorkspaceRoots"],
+            start["runtimeWorkspaceRoots"]
+        );
+        assert_eq!(fork["approvalPolicy"], "on-request");
+        assert_eq!(fork["excludeTurns"], true);
+        assert_eq!(fork["ephemeral"], false);
+        for absent in ["lastTurnId", "beforeTurnId", "allowProviderModelFallback"] {
+            assert!(fork.get(absent).is_none(), "{absent}");
+        }
+    }
 }
 
 /// The requested boundary of a thread at `place` ([`boundary::requested`]) with the digest of

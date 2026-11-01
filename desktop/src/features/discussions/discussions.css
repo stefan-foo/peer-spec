@@ -330,6 +330,11 @@
   min-width: 0;
 }
 
+/* A side chat nested under its parent is indented by the mark column (REQ-257.1). */
+.discussion-row[data-depth="1"] {
+  padding-inline-start: calc(10px + var(--space-3));
+}
+
 .discussion-row-heading,
 .discussion-row-detail {
   display: flex;

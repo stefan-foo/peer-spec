@@ -192,13 +192,15 @@ impl Workbench {
     /// Chooses who can read the discussion an unposted draft starts (REQ-116.1). The draft's
     /// composer takes the default of its new audience (REQ-114.4, .116.2): an owner-only
     /// discussion starts with your agent tagged with Ask, one visible to everyone starts plain.
-    /// Choosing the current visibility changes nothing.
+    /// Choosing the current visibility changes nothing. A side chat's composer keeps its choices
+    /// (SPEC-033 D10).
     ///
     /// # Errors
     ///
     /// [`WorkbenchError::Conflict`] for a posted discussion's draft (its visibility is fixed) and
     /// [`WorkbenchError::InvalidInput`] when the choice is not offered: a project draft, or a
-    /// specification that is neither shared nor joined.
+    /// specification that is neither shared nor joined; also for Everyone on a side chat of a
+    /// discussion visible to you only.
     pub fn set_draft_visibility(
         &self,
         draft_id: &str,
@@ -233,14 +235,21 @@ impl Workbench {
                     .into(),
             ));
         }
+        if let Some(link) = &draft.side_chat_parent {
+            super::side_chats::require_visibility(&transaction, link, visibility)?;
+        }
         if draft.visibility == visibility {
             return Ok(draft);
         }
+        let side_chat = draft.side_chat_parent.is_some();
         let mut changed = Draft {
             visibility,
             ..draft
         };
-        changed.composer_preferences = self.new_draft_preferences(&transaction, &changed)?;
+        // A side chat keeps its choices: it goes to your agent with the parent's model (REQ-253.2).
+        if !side_chat {
+            changed.composer_preferences = self.new_draft_preferences(&transaction, &changed)?;
+        }
         // A live composer without a saved row keeps its choice in the writer state only.
         if transient
             .as_ref()

@@ -233,6 +233,14 @@ const UPGRADES: &[Upgrade] = &[
         apply: upgrade_to_44,
         rebuilds_tables: false,
     },
+    // Reply to an excerpt and side chats (SPEC-033): the excerpt replies of draft revisions,
+    // follow-ups and messages, the links of side chats and of their unposted drafts, and the
+    // triggers that remove them with their holders; new tables, an index and triggers only. A
+    // schema 44 build refuses the upgraded store.
+    Upgrade {
+        apply: upgrade_to_45,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
@@ -612,6 +620,15 @@ fn upgrade_to_44(connection: &Connection) -> Result<(), WorkbenchError> {
     connection.execute_batch(
         "ALTER TABLE projects ADD COLUMN design_system TEXT REFERENCES specifications(id);",
     )?;
+    Ok(())
+}
+
+/// Schema 44 → 45 (SPEC-033): the excerpt replies ([`crate::conversations::excerpt_replies`])
+/// and the side chats' links ([`crate::conversations::side_chats`]), one step for every table of
+/// the specification. No existing row changes.
+fn upgrade_to_45(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(crate::conversations::excerpt_replies::SCHEMA)?;
+    connection.execute_batch(crate::conversations::side_chats::SCHEMA)?;
     Ok(())
 }
 

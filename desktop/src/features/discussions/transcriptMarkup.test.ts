@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Attachment, Message, PersonRef } from "../../generated/bindings";
+import type { Attachment, ExcerptReply, Message, PersonRef, SideChatLink } from "../../generated/bindings";
 import { workLineModel } from "../agent/workLineModel";
 import { personColor } from "../collaboration/personColor";
 import { suggestedPromptFor } from "./discussionModel";
@@ -34,6 +34,8 @@ const message = (overrides: Partial<Message>): Message => ({
   suggested_replies: [],
   attachments: [],
   design_pictures: [],
+  excerpt_replies: [],
+  side_chats: [],
   recorded_at: "2026-10-05T10:42:00.000Z",
   ...overrides,
 });
@@ -725,6 +727,113 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     );
     expect(completed).not.toContain("discussion-work-summary");
     expect(completed).not.toContain("Cooking…");
+  });
+});
+
+describe("excerpt replies and side chat links (SPEC-033)", () => {
+  const reply = (overrides: Partial<ExcerptReply> = {}): ExcerptReply => ({
+    source_message_id: "m0",
+    excerpt: "which needs <coffee_machine_drip>",
+    note: "Is this in the fixtures?",
+    source_withdrawn: false,
+    ...overrides,
+  });
+  const link = (n: number, needsYou = false): SideChatLink => ({
+    conversation_id: `side-${String(n)}`,
+    title: `Chat ${String(n)} <b>`,
+    needs_you: needsYou,
+  });
+
+  it("leads a message's text with a quote card and note per excerpt, naming the source message", () => {
+    const html = transcriptMarkup([
+      message({
+        html: "<p>And on CI?</p>",
+        excerpt_replies: [reply(), reply({ source_message_id: "m9", excerpt: "second", note: "" })],
+      }),
+    ]);
+    expect(html).toContain(
+      '<div class="discussion-message-body"><div class="discussion-excerpt-replies">' +
+        '<div class="discussion-excerpt-reply"><div class="discussion-quote-card" data-ps-source-message="m0">' +
+        '<span class="quote-excerpt">which needs &lt;coffee_machine_drip&gt;</span></div>' +
+        '<p class="discussion-quote-note">Is this in the fixtures?</p></div>',
+    );
+    // An empty note leaves no note; the cards come before the text.
+    expect(html).toContain(
+      'data-ps-source-message="m9"><span class="quote-excerpt">second</span></div></div>',
+    );
+    expect(html.indexOf("discussion-excerpt-replies")).toBeLessThan(html.indexOf("<p>And on CI?</p>"));
+    expect(html.match(/discussion-quote-note/g)).toHaveLength(1);
+  });
+
+  it("keeps an agent answer's work first, then its quote cards, then its text", () => {
+    const html = transcriptMarkup(
+      [
+        message({
+          id: "answer",
+          author: { Provider: { provider: "codex", model: "gpt-x" } },
+          html: "<p>Answer</p>",
+          excerpt_replies: [reply()],
+        }),
+      ],
+      new Map([
+        [
+          "answer",
+          workLineModel(
+            "Completed",
+            [
+              {
+                kind: "ReasoningSummary" as const,
+                label: "Thought",
+                detail: "Found the list",
+                started_at: "2026-10-05T10:00:00.000Z",
+                ended_at: "2026-10-05T10:00:03.000Z",
+              },
+            ],
+            Date.now(),
+          ),
+        ],
+      ]),
+    );
+    expect(html).toMatch(
+      /discussion-message-body"><div class="discussion-work" id="work-answer">.*<\/div><div class="discussion-excerpt-replies">/,
+    );
+    expect(html.indexOf("discussion-excerpt-replies")).toBeLessThan(html.indexOf("<p>Answer</p>"));
+  });
+
+  it("keeps a withdrawn source's excerpt and note, says so, and does not make it a link (D20)", () => {
+    const html = transcriptMarkup([message({ excerpt_replies: [reply({ source_withdrawn: true })] })]);
+    expect(html).toContain(
+      '<div class="discussion-quote-card is-withdrawn"><span class="quote-excerpt">which needs &lt;coffee_machine_drip&gt;</span>' +
+        '<span class="quote-withdrawn">Message withdrawn</span></div><p class="discussion-quote-note">Is this in the fixtures?</p>',
+    );
+    expect(html).not.toContain("data-ps-source-message");
+  });
+
+  it("ends the parent message with one link per side chat, marking the ones that need you", () => {
+    const html = transcriptMarkup([message({ side_chats: [link(1), link(2, true)] })]);
+    expect(html).toContain(
+      '<div class="discussion-side-chats">' +
+        '<span class="discussion-side-chat" data-ps-side-chat="side-1" aria-label="Side chat · Chat 1 &lt;b&gt;">' +
+        '<span class="side-chat-title">Side chat · Chat 1 &lt;b&gt;</span></span>' +
+        '<span class="discussion-side-chat needs-you" data-ps-side-chat="side-2" aria-label="Side chat · Chat 2 &lt;b&gt;, needs you">',
+    );
+    expect(html).not.toContain("<details");
+    expect(html.indexOf("<p>Hello</p>")).toBeLessThan(html.indexOf("discussion-side-chats"));
+    expect(transcriptMarkup([message({})])).not.toContain("discussion-side-chats");
+  });
+
+  it("shows three links and lists the rest behind 'N more side chats'", () => {
+    const four = transcriptMarkup([message({ side_chats: [1, 2, 3, 4].map((n) => link(n)) })]);
+    expect(four).toContain(
+      '<details class="discussion-side-chats-more" id="side-chats-more-m1"><summary>1 more side chat</summary>',
+    );
+    const five = transcriptMarkup([message({ side_chats: [1, 2, 3, 4, 5].map((n) => link(n, n === 5)) })]);
+    expect(five).toContain('<summary class="needs-you">2 more side chats</summary>');
+    const more = five.slice(five.indexOf("<details"));
+    expect(more.match(/data-ps-side-chat="side-[45]"/g)).toHaveLength(2);
+    expect(five.slice(0, five.indexOf("<details")).match(/<span class="discussion-side-chat/g)).toHaveLength(
+      3,
+    );
   });
 });
 

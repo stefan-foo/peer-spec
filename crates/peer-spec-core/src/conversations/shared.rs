@@ -335,6 +335,8 @@ pub(crate) fn rename_shared_conversation(
         "UPDATE conversations SET title=?2,title_origin='user' WHERE id=?1",
         params![conversation_id, title],
     )?;
+    side_chats::touch_parent(connection, conversation_id)?;
+    side_chats::touch_side_chats(connection, conversation_id)?;
     Ok(Replication::applied(conversation_id))
 }
 
@@ -392,11 +394,216 @@ pub(crate) fn set_message_sync(
         "UPDATE messages SET sync=?2 WHERE id=?1",
         params![message_id, sync.as_str()],
     )?;
+    touch(connection, &conversation_id)?;
+    Ok(Replication::applied(&conversation_id))
+}
+
+/// The discussion of the posted message `message_id`; `None` for an unknown one.
+fn message_conversation(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    Ok(connection
+        .query_row(
+            "SELECT conversation_id FROM messages WHERE id=?1",
+            [message_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// [`message_conversation`] of a message that must exist. Errors: `Unavailable`.
+fn required_message_conversation(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<String, WorkbenchError> {
+    message_conversation(connection, message_id)?
+        .ok_or_else(|| WorkbenchError::Unavailable("The message does not exist.".into()))
+}
+
+/// Checks excerpt replies received for the shared message `message_id` of `conversation_id`:
+/// each as a local excerpt reply ([`ExcerptReply::checked`]), quoting a posted message of the
+/// same discussion other than the message itself (REQ-252.2). Errors: `InvalidInput`, `Limit`.
+fn checked_replies(
+    connection: &Connection,
+    conversation_id: &str,
+    message_id: &str,
+    replies: &[ExcerptReply],
+) -> Result<Vec<ExcerptReply>, WorkbenchError> {
+    let checked = replies
+        .iter()
+        .map(|reply| {
+            if reply.source_message_id == message_id {
+                return Err(WorkbenchError::InvalidInput(
+                    "A message cannot reply to an excerpt of itself.".into(),
+                ));
+            }
+            ExcerptReply::checked(&reply.source_message_id, &reply.excerpt, &reply.note)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    excerpt_replies::require_sources(connection, Some(conversation_id), &checked)?;
+    Ok(checked)
+}
+
+/// Records the complete excerpt replies of a guest's shared message `message_id`, just posted
+/// with [`post_shared_message`] (the host executing `PostMessage`). A `replayed` message (one
+/// [`post_shared_message`] found recorded) must carry exactly the excerpt replies it was recorded
+/// with and stays `Unchanged`: a posted message's list is immutable (D16), and its
+/// `ExcerptRepliesRecorded` records were announced once. An empty list records nothing. Sources
+/// are checked as a local post checks them (REQ-252.2); the caller also checks that the member
+/// may read each source. Errors: `InvalidInput`, `Limit`, `Conflict`, `Unavailable` for an
+/// unknown message.
+pub(crate) fn record_shared_excerpt_replies(
+    connection: &Connection,
+    message_id: &str,
+    replies: &[ExcerptReply],
+    replayed: bool,
+) -> Result<Replication, WorkbenchError> {
+    if !replayed {
+        return apply_shared_excerpt_replies(connection, message_id, 0, replies);
+    }
+    let recorded =
+        excerpt_replies::list(connection, crate::attachments::Holder::Message(message_id))?;
+    if recorded.len() != replies.len()
+        || !recorded.iter().zip(replies).all(|(a, b)| same_reply(a, b))
+    {
+        return Err(different_excerpt_replies());
+    }
+    Ok(Replication::Unchanged)
+}
+
+/// Whether two excerpt replies hold the same stored values.
+fn same_reply(a: &ExcerptReply, b: &ExcerptReply) -> bool {
+    a.source_message_id == b.source_message_id && a.excerpt == b.excerpt && a.note == b.note
+}
+
+/// Applies the excerpt replies of the shared message `message_id` that an
+/// `ExcerptRepliesRecorded` record lists from position `first` of its list (a replica applying
+/// the host's log): those the message already holds there must be the same and stay
+/// `Unchanged` (this person's own message, or one applied through another session of the same
+/// host); the rest are appended. Sources are checked as a local post checks them. Errors:
+/// `InvalidInput` (also when earlier positions are missing), `Limit` (also beyond
+/// [`super::MAX_EXCERPT_REPLIES`]), `Conflict` for different excerpt replies at a position,
+/// `Unavailable` for an unknown message.
+pub(crate) fn apply_shared_excerpt_replies(
+    connection: &Connection,
+    message_id: &str,
+    first: usize,
+    replies: &[ExcerptReply],
+) -> Result<Replication, WorkbenchError> {
+    let conversation_id = required_message_conversation(connection, message_id)?;
+    let checked = checked_replies(connection, &conversation_id, message_id, replies)?;
+    let holder = crate::attachments::Holder::Message(message_id);
+    let recorded = excerpt_replies::list(connection, holder)?;
+    if recorded.len() < first {
+        return Err(WorkbenchError::InvalidInput(
+            "Earlier excerpt replies of this message are missing.".into(),
+        ));
+    }
+    let held = &recorded[first..];
+    let overlap = held.len().min(checked.len());
+    if !held.iter().zip(&checked).all(|(a, b)| same_reply(a, b)) {
+        return Err(different_excerpt_replies());
+    }
+    let adding = &checked[overlap..];
+    if adding.is_empty() {
+        return Ok(Replication::Unchanged);
+    }
+    excerpt_replies::append(connection, holder, adding)?;
+    touch(connection, &conversation_id)?;
+    Ok(Replication::applied(&conversation_id))
+}
+
+fn different_excerpt_replies() -> WorkbenchError {
+    conflict("This message identity already has different excerpt replies.")
+}
+
+/// A shared side chat's link (`SideChatLinked`, or a guest's `CreateDiscussion` of a side chat).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SharedSideChat {
+    pub conversation_id: String,
+    pub parent_conversation_id: String,
+    pub parent_message_id: String,
+    pub excerpt: String,
+}
+
+/// Links the shared discussion `link.conversation_id` to its parent message as a side chat, as
+/// posting a local side chat does ([`side_chats::record_posted`]), idempotently: the same link
+/// again is `Unchanged`, another link of the discussion is a `Conflict`. Both discussions must
+/// be visible to everyone (D10), the parent message must be posted in the parent, and the parent
+/// must not be a side chat itself (D9). Errors: `InvalidInput`, `Limit`, `Conflict`, the refusals
+/// of [`required_conversation`].
+pub(crate) fn link_shared_side_chat(
+    connection: &Connection,
+    link: &SharedSideChat,
+) -> Result<Replication, WorkbenchError> {
+    valid_id(&link.conversation_id)?;
+    valid_id(&link.parent_conversation_id)?;
+    valid_id(&link.parent_message_id)?;
+    excerpt_replies::valid_excerpt(&link.excerpt)?;
+    if let Some(recorded) = side_chats::of_conversation(connection, &link.conversation_id)? {
+        if recorded.conversation_id == link.parent_conversation_id
+            && recorded.message_id == link.parent_message_id
+            && recorded.excerpt == link.excerpt
+        {
+            return Ok(Replication::Unchanged);
+        }
+        return Err(conflict(
+            "This discussion is a side chat of another message.",
+        ));
+    }
+    let conversation = required_conversation(connection, &link.conversation_id)?;
+    required_conversation(connection, &link.parent_conversation_id)?;
+    if !conversation.visibility.leaves_device() {
+        return Err(WorkbenchError::InvalidInput(
+            "Only a side chat visible to everyone is shared.".into(),
+        ));
+    }
+    let parent = SideChatParent {
+        conversation_id: link.parent_conversation_id.clone(),
+        message_id: link.parent_message_id.clone(),
+        excerpt: link.excerpt.clone(),
+        parent_title: None,
+        parent_author: None,
+    };
+    side_chats::require_visibility(connection, &parent, DiscussionVisibility::Everyone)?;
+    if link.conversation_id == link.parent_conversation_id
+        || side_chats::of_conversation(connection, &link.parent_conversation_id)?.is_some()
+    {
+        return Err(WorkbenchError::InvalidInput(
+            "A side chat has no side chats of its own.".into(),
+        ));
+    }
+    if message_conversation(connection, &link.parent_message_id)?.as_deref()
+        != Some(link.parent_conversation_id.as_str())
+    {
+        return Err(WorkbenchError::InvalidInput(
+            "Only a posted message of the discussion can start a side chat.".into(),
+        ));
+    }
+    connection.execute(
+        "INSERT INTO side_chats(conversation_id,parent_conversation_id,parent_message_id,excerpt)
+         VALUES(?1,?2,?3,?4)",
+        params![
+            link.conversation_id,
+            link.parent_conversation_id,
+            link.parent_message_id,
+            link.excerpt
+        ],
+    )?;
+    side_chats::touch_parent(connection, &link.conversation_id)?;
+    touch(connection, &link.conversation_id)?;
+    Ok(Replication::applied(&link.conversation_id))
+}
+
+/// Advances a discussion's change version, so the notice published after the commit is newer
+/// and readers refresh it.
+fn touch(connection: &Connection, conversation_id: &str) -> Result<(), WorkbenchError> {
     connection.execute(
         "UPDATE conversations SET version=version+1 WHERE id=?1",
-        [&conversation_id],
+        [conversation_id],
     )?;
-    Ok(Replication::applied(&conversation_id))
+    Ok(())
 }
 
 #[cfg(test)]

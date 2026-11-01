@@ -241,6 +241,28 @@ impl ProviderKind {
         }
     }
 
+    /// Whether this provider can fork a session (SPEC-033 REQ-255.1, ADR-001): copy it under a
+    /// new identity and leave the original unchanged, for a side chat's first turn.
+    ///
+    /// - Codex: when its app-server's protocol schema lists `thread/fork`. `codex_fork` is what
+    ///   this process learned about the installed program from its last protocol check
+    ///   ([`codex::provider_cache::ProviderCache::advertised_fork`]); `None` when no turn checked
+    ///   it yet. An unchecked program is not known to lack it, so a fork is planned, and the turn
+    ///   that opens the session checks the schema again and starts from the transcript when
+    ///   `thread/fork` is not listed.
+    /// - Claude Code: `--resume <id> --fork-session`, verified with the installed Claude Code
+    ///   (T0 probe, D18).
+    /// - Fake: forks in tests (`fake::ForkMode`). OpenCode: no fork as Peer Spec drives it.
+    pub(super) fn fork_session(self, codex_fork: Option<bool>) -> Capability {
+        match self {
+            Self::Codex if codex_fork == Some(false) => Capability::Unavailable,
+            Self::Codex | Self::ClaudeCode => Capability::Available,
+            Self::OpenCode => Capability::Unavailable,
+            #[cfg(test)]
+            Self::Fake => Capability::Available,
+        }
+    }
+
     /// Whether a turn of this provider takes a steered message while an approval card waits for
     /// the person: OpenCode accepts another prompt on the session then (over ACP, and on the 2.x
     /// server, whose inbox delivers it at the loop's next step). Codex and
