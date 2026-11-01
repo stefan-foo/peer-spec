@@ -112,27 +112,6 @@ export class ReadingRecords {
   }
 
   /**
-   * `to` opens where `from` is read now (the variant switch moving to the same file of a sibling
-   * folder), in the window's copy only: showing `to` records it. The pending position of `from`, if
-   * its scrolling has not rested yet, is the one carried. Nothing changes when `from` was never read.
-   */
-  carryPosition(from: DocumentKey, to: DocumentKey): void {
-    const fromKey = documentKeyOf({ specification_id: from.specificationId, relative_path: from.path });
-    const position =
-      this.pending !== null && documentKeyOf(this.pending.reading) === fromKey
-        ? this.pending.reading.scroll_position
-        : this.positionOf(from);
-    if (position === null) return;
-    const reading: DocumentReading = {
-      specification_id: to.specificationId,
-      relative_path: to.path,
-      scroll_position: position,
-    };
-    this.positions.delete(documentKeyOf(reading));
-    this.positions.set(documentKeyOf(reading), reading);
-  }
-
-  /**
    * `document` is shown: it becomes the newest reading, at the position it was left at (the top
    * when it was never read). Waits for the history, so a position not read yet is not overwritten.
    */
