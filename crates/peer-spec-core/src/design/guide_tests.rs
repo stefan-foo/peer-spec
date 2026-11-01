@@ -95,8 +95,8 @@ fn design_command_directions_are_separate_screens_and_the_design_document_lists_
     for expected in [
         "write each direction as its own screen file",
         "never write variation markup",
-        "design document listing the screens, their states, the tokens and the flow",
-        "same custom property names and values",
+        "design document listing the screens, their states, the shared tokens and the flow",
+        "designs/tokens.css",
     ] {
         assert!(guide.contains(expected), "{expected}");
     }

@@ -657,8 +657,8 @@ work as for any file.
 Focused validation: `node scripts/e2e/run.mjs design-review design-create` (after
 `pwsh scripts/run-desktop.ps1 -BuildOnly`); `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design_protocol design::review`.
 
-A run's result lists what its agent copy left out under **Not included in the suggestion**: files the
-core did not collect, with the reason (links, non-text files, files over 2 MiB, never-collected
+A suggestion holds the text files the agent changed: Markdown, configuration text (`.json`, `.yaml`, `.config`), designs and canvases, and the stylesheets (`.css`) and scripts (`.js`) designs load, such as a design system's `tokens.css` and `components.js`. Those stylesheets and scripts are not documents: the navigator and the reader do not list them, but the change card shows their changes and accepting them keeps them in local history. A run's result lists what its agent copy left out under **Not included in the suggestion**: files the
+core did not collect, with the reason (links, files that are not text, files over 2 MiB, never-collected
 folders, unusable names), files discarded before the turn (“Not kept: changed in the agent’s copy
 without a suggestion”), and notices when the copy was recreated or an earlier suggestion's changes could not be
 carried over. A request replaced by a newer one reads **Replaced by a newer request**.
