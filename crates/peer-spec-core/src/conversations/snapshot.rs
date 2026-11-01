@@ -189,9 +189,10 @@ fn page_after(
     after: i64,
 ) -> Result<MessagePage, WorkbenchError> {
     let mut query = connection.prepare(&format!(
-        "SELECT {MESSAGE_COLUMNS}
+        "SELECT {columns}
          FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
-         {PERSON_JOIN} WHERE m.conversation_id=?1 AND m.ordinal>?2 ORDER BY m.ordinal LIMIT ?3"
+         {PERSON_JOIN} WHERE m.conversation_id=?1 AND m.ordinal>?2 ORDER BY m.ordinal LIMIT ?3",
+        columns = *MESSAGE_COLUMNS
     ))?;
     let mut messages = query
         .query_map(

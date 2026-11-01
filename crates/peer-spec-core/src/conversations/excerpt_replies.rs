@@ -95,16 +95,7 @@ impl ExcerptReply {
     /// Errors: `InvalidInput` for a malformed source or a blank excerpt, `Limit` for the lengths.
     fn checked(source_message_id: &str, excerpt: &str, note: &str) -> Result<Self, WorkbenchError> {
         valid_id(source_message_id)?;
-        if excerpt.trim().is_empty() {
-            return Err(WorkbenchError::InvalidInput(
-                "Select some text of the message to reply to.".into(),
-            ));
-        }
-        if excerpt.chars().count() > MAX_EXCERPT_CHARACTERS {
-            return Err(WorkbenchError::Limit(format!(
-                "An excerpt can be at most {MAX_EXCERPT_CHARACTERS} characters. Select less text."
-            )));
-        }
+        valid_excerpt(excerpt)?;
         valid_note(note)?;
         Ok(Self {
             source_message_id: source_message_id.to_owned(),
@@ -113,6 +104,22 @@ impl ExcerptReply {
             source_withdrawn: false,
         })
     }
+}
+
+/// Refuses an excerpt that is blank (`InvalidInput`) or longer than [`MAX_EXCERPT_CHARACTERS`]
+/// (`Limit`): the rule of excerpt replies and of a side chat's excerpt.
+pub(super) fn valid_excerpt(excerpt: &str) -> Result<(), WorkbenchError> {
+    if excerpt.trim().is_empty() {
+        return Err(WorkbenchError::InvalidInput(
+            "Select some text of the message to reply to.".into(),
+        ));
+    }
+    if excerpt.chars().count() > MAX_EXCERPT_CHARACTERS {
+        return Err(WorkbenchError::Limit(format!(
+            "An excerpt can be at most {MAX_EXCERPT_CHARACTERS} characters. Select less text."
+        )));
+    }
+    Ok(())
 }
 
 fn valid_note(note: &str) -> Result<(), WorkbenchError> {
