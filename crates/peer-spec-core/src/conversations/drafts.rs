@@ -13,7 +13,8 @@ use std::sync::Arc;
 ///
 /// The writer state owns this value. Inline drafts retain their captured source only until
 /// their first nonblank save; the caller installs the object first, without the writer, then
-/// the durable draft and anchor publish in one transaction.
+/// the durable draft and anchor publish in one transaction. A side chat's draft keeps its link
+/// on the draft value ([`Draft::side_chat_parent`]) until the same save writes it.
 #[derive(Clone)]
 pub(crate) struct TransientDraft {
     pub(crate) draft: Draft,
@@ -116,6 +117,9 @@ pub(super) fn publish_transient(
                     inline.anchor.evidence_digest()
                 ],
             )?;
+        }
+        if let Some(link) = &draft.side_chat_parent {
+            super::side_chats::save_draft_link(transaction, &draft.id, link)?;
         }
         return Ok(());
     };

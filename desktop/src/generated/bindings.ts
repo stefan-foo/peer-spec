@@ -2582,6 +2582,8 @@ export type DiscussionDeletionPreview = {
 	retained_run_count: number,
 	retained_proposal_count: number,
 	retained_source_operation_count: number,
+	/**  The posted side chats of this discussion; deleting it keeps them (SPEC-033 REQ-258.2). */
+	side_chats_kept: number,
 	revision_token: string,
 };
 
@@ -2745,6 +2747,11 @@ export type DiscussionSummary = {
 	 *  number of places, or as "Whole design"; `None` for any other discussion.
 	 */
 	design_request: DesignRequestListing | null,
+	/**
+	 *  Where the discussion came from when it is a side chat (SPEC-033 REQ-257); `None` for any
+	 *  other discussion.
+	 */
+	side_chat_parent: SideChatParent | null,
 };
 
 /**  Who can read a discussion. */
@@ -2838,6 +2845,8 @@ export type Draft = {
 	 *  them with its text, and the revision after a submission has none.
 	 */
 	excerpt_replies: ExcerptReply[],
+	/**  Where the side chat this draft starts or replies in came from; `None` for any other draft. */
+	side_chat_parent: SideChatParent | null,
 };
 
 /**  A saved draft revision the interface names. */
@@ -3872,6 +3881,11 @@ export type Message = {
 	attachments: Attachment[],
 	/**  The excerpts the message replies to, in order; immutable, every version has them (D16). */
 	excerpt_replies: ExcerptReply[],
+	/**
+	 *  The posted side chats of this message its reader may see, newest activity first
+	 *  ([`SideChatLink`]); empty for every other message.
+	 */
+	side_chats: SideChatLink[],
 	/**
 	 *  For a design request's message, the screen of each picture and the attachment that holds
 	 *  it, or why it is missing (SPEC-024 REQ-183); empty for every other message.
@@ -5811,6 +5825,32 @@ export type ShutdownRun = {
 export type ShutdownSourceOperation = {
 	specification_id: string,
 	operation_id: string,
+};
+
+/**
+ *  A posted side chat of a message, as the message's reader may see it (REQ-256): an owner-only
+ *  side chat only on its owner's screen, never an unposted or deleted one.
+ */
+export type SideChatLink = {
+	conversation_id: string,
+	title: string,
+	/**
+	 *  The side chat needs the person: it is in the list's "Needs you" group
+	 *  ([`super::DiscussionGroup::NeedsInput`]).
+	 */
+	needs_you: boolean,
+};
+
+/**
+ *  Where a side chat came from: its parent discussion, the parent message and the excerpt the
+ *  person selected there. Read, never changed after the side chat started.
+ */
+export type SideChatParent = {
+	conversation_id: string,
+	message_id: string,
+	excerpt: string,
+	/**  The parent's current title; `None` when the parent was deleted (REQ-257.2, REQ-258.2). */
+	parent_title: string | null,
 };
 
 /**  How a provider's program is signed in, as it reports it. */

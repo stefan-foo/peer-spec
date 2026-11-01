@@ -314,6 +314,9 @@ pub struct DiscussionSummary {
     /// The design request that started the discussion (SPEC-024 REQ-181.6): listed with its
     /// number of places, or as "Whole design"; `None` for any other discussion.
     pub design_request: Option<crate::design::requests::DesignRequestListing>,
+    /// Where the discussion came from when it is a side chat (SPEC-033 REQ-257); `None` for any
+    /// other discussion.
+    pub side_chat_parent: Option<super::SideChatParent>,
 }
 
 impl DiscussionSummary {
@@ -555,8 +558,15 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
                 hp.is_self AS preview_person_is_self,hp.pin AS preview_person_pin,
                 sp.id AS starter_person_id,sp.label AS starter_person_label,
                 sp.is_self AS starter_person_is_self,sp.pin AS starter_person_pin,
-                c.visibility AS visibility,{may_delete} AS may_delete,{design}
+                c.visibility AS visibility,{may_delete} AS may_delete,{design},
+                sc.parent_conversation_id AS side_chat_parent_id,
+                sc.parent_message_id AS side_chat_parent_message_id,sc.excerpt AS side_chat_excerpt,
+                pc.id IS NOT NULL AS side_chat_parent_known,
+                CASE WHEN EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=pc.id)
+                     THEN NULL ELSE pc.title END AS side_chat_parent_title
          FROM conversations c LEFT JOIN specifications s ON s.id=c.specification_id
+         LEFT JOIN side_chats sc ON sc.conversation_id=c.id
+         LEFT JOIN conversations pc ON pc.id=sc.parent_conversation_id
          LEFT JOIN projects p ON p.id=COALESCE(c.project_id,s.project_id)
          LEFT JOIN messages m ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
          LEFT JOIN message_versions head ON head.message_id=m.id AND head.version=m.version
@@ -608,7 +618,29 @@ pub(super) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Discussio
         row.get(15)?,
         row.get("has_unread_agent_reply")?,
         crate::design::requests::listing(row)?,
+        side_chat_parent(row)?,
     ))
+}
+
+/// The side-chat columns of [`SUMMARY_ROWS`] as the discussion's parent; a parent without any
+/// row (a deleted one keeps its tombstone) is an unreadable row, never a missing parent.
+fn side_chat_parent(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<super::SideChatParent>> {
+    let Some(conversation_id) = row.get::<_, Option<String>>("side_chat_parent_id")? else {
+        return Ok(None);
+    };
+    if !row.get::<_, bool>("side_chat_parent_known")? {
+        return Err(rusqlite::Error::FromSqlConversionFailure(
+            row.as_ref().column_index("side_chat_parent_known")?,
+            rusqlite::types::Type::Null,
+            "A side chat's parent discussion is missing.".into(),
+        ));
+    }
+    Ok(Some(super::SideChatParent {
+        conversation_id,
+        message_id: row.get("side_chat_parent_message_id")?,
+        excerpt: row.get("side_chat_excerpt")?,
+        parent_title: row.get("side_chat_parent_title")?,
+    }))
 }
 
 /// Up to one page plus one more row after `after` that satisfy the SQL part of the filter.
@@ -680,7 +712,16 @@ pub(crate) fn publish_groups(
         )?,
         DiscussionOwner::Project { project_id } => Some(project_id.clone()),
     };
-    state.publish_groups(project_id, owner.columns().0, observed)?;
+    let needs_you_changed = state.publish_groups(project_id, owner.columns().0, observed)?;
+    // A side chat's link on its parent's message shows whether it needs you (REQ-256.4).
+    for conversation_id in needs_you_changed {
+        if let Some(parent) =
+            super::side_chats::live_parent(&state.store.connection, &conversation_id)?
+        {
+            super::side_chats::touch_parent(&state.store.connection, &conversation_id)?;
+            super::publish_changed(state, &parent)?;
+        }
+    }
     Ok(())
 }
 
@@ -702,9 +743,11 @@ fn summary(
     group: Option<DiscussionGroup>,
     has_unread_agent_reply: bool,
     design_request: Option<crate::design::requests::DesignRequestListing>,
+    side_chat_parent: Option<super::SideChatParent>,
 ) -> DiscussionSummary {
     DiscussionSummary {
         design_request,
+        side_chat_parent,
         last_activity_at,
         preview,
         starter,

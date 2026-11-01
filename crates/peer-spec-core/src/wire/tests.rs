@@ -461,6 +461,12 @@ fn discussion_inputs_round_trip() {
                     state: Some(crate::design::results::DesignRequestState::Ready),
                 }),
                 group: Some(DiscussionGroup::NeedsInput),
+                side_chat_parent: Some(crate::conversations::SideChatParent {
+                    conversation_id: "p".into(),
+                    message_id: "m".into(),
+                    excerpt: "e".into(),
+                    parent_title: None,
+                }),
             }],
             next_cursor: None,
             has_more: false,
@@ -473,7 +479,9 @@ fn discussion_inputs_round_trip() {
                 "person": {"id": "self", "label": "", "is_self": true, "pin": null}, "text": "Done"},
             "starter": {"id": "p1", "label": "Ana", "is_self": false, "pin": "a".repeat(64)},
             "attention": "RunFailed", "group": "NeedsInput",
-            "design_request": {"places": 3, "whole_design": false, "state": "Ready"}}], "next_cursor": null, "has_more": false}),
+            "design_request": {"places": 3, "whole_design": false, "state": "Ready"},
+            "side_chat_parent": {"conversation_id": "p", "message_id": "m", "excerpt": "e", "parent_title": null}}],
+            "next_cursor": null, "has_more": false}),
     );
 }
 
@@ -580,6 +588,7 @@ fn inbox_types_have_pinned_wire_shapes() {
                 attention: None,
                 design_request: None,
                 group: Some(DiscussionGroup::Recent),
+                side_chat_parent: None,
             },
             project_id: Some("p".into()),
             project_title: Some("Peer".into()),
@@ -591,7 +600,7 @@ fn inbox_types_have_pinned_wire_shapes() {
             "read_message_version": 1, "resolved": false, "latest_message_ordinal": 3,
             "is_unread": false, "has_unread_agent_reply": false,
             "last_activity_at": "2026-10-08T08:15:00.000Z", "preview": null, "starter": null, "attention": null,
-            "group": "Recent", "design_request": null},
+            "group": "Recent", "design_request": null, "side_chat_parent": null},
             "project_id": "p", "project_title": "Peer", "specification_id": null,
             "specification_title": null}),
     );
