@@ -955,13 +955,15 @@ export class ComposerSession {
     const { api } = this.deps;
     const choices = preferencesKey(this.savedPreferences);
     const conversationId = this.current.draft.conversation_id;
+    const { design } = this;
     try {
       const [state, discussion] = await Promise.all([
-        this.design === null
-          ? api.composerStateForDraft(this.draftId)
-          : this.design.composerState(this.draftId),
+        design === null ? api.composerStateForDraft(this.draftId) : design.composerState(this.draftId),
         conversationId === null ? Promise.resolve(null) : api.conversationSnapshot(conversationId),
       ]);
+      // An answer for another design attachment says nothing about this one: the read that
+      // `attachDesign` asked for follows.
+      if (design !== this.design) return;
       // The newest comment of a person changes only with the discussion's messages.
       let latestHuman: Message | null = null;
       if (conversationId !== null && discussion !== null) {
@@ -991,6 +993,7 @@ export class ComposerSession {
       });
       this.adoptMovedRecipient(state);
     } catch (error: unknown) {
+      if (design !== this.design) return;
       this.state = null;
       this.stateChoices = null;
       this.patch({ stateFailure: `Send availability could not be read: ${describeFailure(error)}` });
