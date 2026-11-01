@@ -567,6 +567,7 @@ fn derivation_keeps_design_assets_and_excludes_non_text_oversized_and_skipped_fo
     // Design assets are no document kind, but text a proposal may add.
     fixture.write("designs/tokens.css", ":root { --accent: #0a6; }\n");
     fixture.write("designs/app.js", "document.body.dataset.ready = '1';\n");
+    fixture.write("designs/logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n");
     std::fs::write(fixture.workspace("diagram.png"), [0x89, b'P', b'N', b'G']).unwrap();
     fixture.write("fix.py", "print('helper')\n");
     fixture.write("nul.md", "# Text\0with a null byte\n");
@@ -599,6 +600,7 @@ fn derivation_keeps_design_assets_and_excludes_non_text_oversized_and_skipped_fo
         derived,
         [
             ("designs/app.js".to_owned(), EntryKind::Added),
+            ("designs/logo.svg".to_owned(), EntryKind::Added),
             ("designs/tokens.css".to_owned(), EntryKind::Added),
             ("requirements.md".to_owned(), EntryKind::Modified),
         ]
