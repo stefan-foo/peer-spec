@@ -54,6 +54,9 @@ async function submit(window, draft, body, choice) {
     submission_id: id, content_digest: id, to: { kind: "own_agent" }, answer_only: false, choice, refinement_id: null } });
 }
 
+/** Whether `body` holds `word`; a model may space or wrap its letters ("Z E B…"). */
+const holds = (body, word) => body.replace(/\s+/g, "").includes(word);
+
 /**
  * Waits until a message of the conversation holds `word`. An automatic retry runs as a newer run of
  * the same conversation, so a failed first run is no failure yet; on timeout the run's state is named.
@@ -61,7 +64,7 @@ async function submit(window, draft, body, choice) {
 async function waitForWord(window, conversationId, runId, word, label) {
   const holdsWord = async () => {
     const page = await invoke(window, "message_page", { conversation_id: conversationId, after: 0 });
-    return page.messages.some((message) => message.body.includes(word));
+    return page.messages.some((message) => holds(message.body, word));
   };
   try {
     await window.waitUntil(`${label}: a reply holding ${word}`, holdsWord, { timeout: ANSWER_TIMEOUT });
@@ -122,7 +125,7 @@ export async function run(app) {
     await waitForWord(window, first.conversation_id, first.submission_id, `LYN${tag}X3`, `${provider} first turn`);
     await window.waitUntil(`${provider}: the queued follow-up's reply`, async () => {
       const page = await invoke(window, "message_page", { conversation_id: first.conversation_id, after: 0 });
-      return page.messages.some((message) => message.body.includes(`GNU${tag}U9`));
+      return page.messages.some((message) => holds(message.body, `GNU${tag}U9`));
     }, { timeout: ANSWER_TIMEOUT });
     await window.screenshot(`${provider}-02-follow-up-answered`);
   }

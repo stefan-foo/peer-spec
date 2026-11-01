@@ -195,7 +195,10 @@ fn reset_from_empty_copies_the_complete_inventory() {
             "base objects are installed"
         );
     }
-    assert_eq!(preparation.working_directory, fixture.copy());
+    assert_eq!(
+        preparation.working_directory,
+        crate::platform::canonicalize(&fixture.copy()).unwrap()
+    );
 
     // Unchanged on both sides: the copy is continued as it is.
     let continued = fixture.prepare(Some(preparation.record.clone()), None);

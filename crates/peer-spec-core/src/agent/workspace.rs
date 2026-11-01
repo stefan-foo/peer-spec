@@ -368,7 +368,8 @@ pub(crate) struct Preparation {
     pub record: WorkspaceRecord,
     /// The record's notes since the previous turn, then this synchronization's.
     pub notes: Vec<WorkspaceNote>,
-    /// `<data dir>/agent-workspaces/<context id>/specification`.
+    /// `<data dir>/agent-workspaces/<context id>/specification`, canonical
+    /// ([`session_working_directory`]).
     pub working_directory: PathBuf,
     trash: Option<PathBuf>,
 }
@@ -761,6 +762,20 @@ pub(crate) fn working_directory(
     Ok(context_directory(data_directory, context_id)?.join(SPECIFICATION_FOLDER))
 }
 
+/// The existing working directory of a context as its provider session is given it: canonical,
+/// like the run's capture and scratch. Codex records a thread's working directory canonically and
+/// reports that spelling when the thread is resumed, so a data directory reached through a link
+/// or a redirected folder would otherwise read as another directory and refuse the context.
+pub(crate) fn session_working_directory(
+    data_directory: &Path,
+    context_id: &str,
+) -> Result<PathBuf, WorkbenchError> {
+    Ok(platform::canonicalize(&working_directory(
+        data_directory,
+        context_id,
+    )?)?)
+}
+
 /// The working directory of the context's workspace when `run` holds it (its record names the
 /// run as running): the folder the run's provider works in and may write (SPEC-016 DD-08), and
 /// what the run's `{{specification_path}}` names. `None` when the run holds no workspace: a
@@ -772,7 +787,7 @@ pub(crate) fn held_working_directory(
 ) -> Result<Option<PathBuf>, WorkbenchError> {
     match load(connection, &run.context_id)? {
         Some(record) if record.running_run_id.as_deref() == Some(run.run_id.as_str()) => {
-            Ok(Some(working_directory(data_directory, &run.context_id)?))
+            Ok(Some(session_working_directory(data_directory, &run.context_id)?))
         }
         _ => Ok(None),
     }
@@ -929,7 +944,7 @@ pub(crate) fn prepare(
         return Ok(Preparation {
             record,
             notes,
-            working_directory,
+            working_directory: session_working_directory(data_directory, context_id)?,
             trash: None,
         });
     }
@@ -1048,7 +1063,7 @@ pub(crate) fn prepare(
             copy,
         },
         notes,
-        working_directory,
+        working_directory: session_working_directory(data_directory, context_id)?,
         trash: trash.created(),
     })
 }
