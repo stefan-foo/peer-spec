@@ -24,6 +24,8 @@ import { addFixtureProject, openFixtureDocument, PANEL_THREAD } from "./fixture-
 export const name = "transcript-attachments";
 export const description =
   "messages with attachments in a discussion's transcript: one image (aspect kept, within 240 x 180, aligned with its bubble), two images with a file, six images with four files (four 132 x 96 tiles, \"+3\" on the fourth) and five files (\"+1 files\" opens in place); the preview opened from the \"+3\" tile (4 of 6, arrows, filmstrip of 6, Copy image, Open in default app recorded, Escape returns the focus to the transcript); a file chip opens in the default app (recorded); a tile that cannot load shows a neutral placeholder; light and dark";
+/** Runs alone: it reads the system clipboard. */
+export const exclusive = true;
 
 const TRANSCRIPT = `${PANEL_THREAD} iframe.content-surface-frame`;
 const MESSAGE = "article.discussion-message[id^='message-']";
