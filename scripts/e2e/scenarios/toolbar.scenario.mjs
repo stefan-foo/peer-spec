@@ -357,6 +357,31 @@ async function checkAppMenu(window) {
   return true;
 }
 
+/** Quit is bounded well under the harness's own 20 s limit: the app has no work in flight. */
+const QUIT_AFTER_MENU_LIMIT_MS = 10_000;
+
+/**
+ * Ctrl+Q works with the focus left on the View button by Escape, which closes the menu: the
+ * button stops the propagation of the keys it handles, so Quit is taken before it
+ * (`listenForQuitShortcut`). The app quits itself here; a failure to exit is reported by `quit`.
+ */
+async function checkQuitAfterViewMenu(app) {
+  const { window } = app;
+  await window.click('.document-bar button[aria-label="View"]');
+  await window.waitForSelector(".ps-menu");
+  await window.press("Escape");
+  await window.waitUntil("the View menu to close", () => window.evaluate(`document.querySelector(".ps-menu") === null`));
+  const focused = await window.evaluate(`document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName`);
+  if (focused !== "View") throw new StepFailure(`After Escape the focus is on ${String(focused)}; expected the View button, which is the state this check needs.`);
+  const started = Date.now();
+  await app.quit();
+  const elapsed = Date.now() - started;
+  console.log(`    quit after the View menu was closed with Escape: ${String(elapsed)} ms`);
+  if (elapsed > QUIT_AFTER_MENU_LIMIT_MS) {
+    throw new StepFailure(`Quitting after the View menu took ${String(elapsed)} ms; expected under ${String(QUIT_AFTER_MENU_LIMIT_MS)} ms.`);
+  }
+}
+
 export async function run(app) {
   const { window } = app;
   addExtraDocuments(app);
@@ -418,4 +443,8 @@ export async function run(app) {
   }
   console.log(`    Home: ${contents.location} · ${contents.buttons.join(", ")}`);
   await home.screenshot("04-home-title-bar");
+
+  // Last, as it ends the app: back on the specification, whose document bar has the View menu.
+  await openFixtureDocument(home, "requirements.md", "E2E-001 Reading fixture");
+  await checkQuitAfterViewMenu(app);
 }
