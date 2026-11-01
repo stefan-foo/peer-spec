@@ -1,12 +1,13 @@
 //! Taking back a posted message that nothing has used yet: the person's own request whose agent
-//! turn still waits in the editing queue (Edit on a pending request). The caller moves the text
-//! and attachments into the discussion's reply draft and withdraws the waiting job in the same
+//! turn still waits in the editing queue (Edit on a pending request). The caller moves the text,
+//! attachments and excerpt replies into the discussion's reply draft and withdraws the waiting job in the same
 //! transaction; this module decides whether the message may go and removes it with every row
 //! that depends on it.
 //!
 //! A message others may already hold is never taken back: there is no retraction protocol, so
 //! a discussion visible to everyone of a specification that is or was shared from this device,
-//! or that is joined, keeps its messages.
+//! or that is joined, keeps its messages. Being the source of another message's excerpt reply
+//! never keeps a message (SPEC-033 D20): that excerpt reply then reads its source as withdrawn.
 //!
 //! Dependency direction: used by `agent::scheduling`; reads agent, design and collaboration
 //! tables only to find other uses of the message.
@@ -23,13 +24,14 @@ pub(crate) const MAY_REACH_OTHERS: &str = "(c.visibility='everyone' AND (
         WHERE b.specification_id=c.specification_id OR b.project_id=c.project_id)))";
 
 /// A posted message that may be taken back, with what the reply draft takes over: its current
-/// text and its attachments. Only [`retractable`] makes one, and [`retract`] consumes it in the
+/// text, its attachments and its excerpt replies. Only [`retractable`] makes one, and [`retract`] consumes it in the
 /// same transaction.
 pub(crate) struct Retractable {
     message_id: String,
     pub conversation_id: String,
     pub body: String,
     pub attachments: Vec<Attachment>,
+    pub excerpt_replies: Vec<super::ExcerptReply>,
     /// The discussion's title was made from this message (fallback title of its first message).
     titled_by_message: bool,
 }
@@ -134,6 +136,7 @@ pub(crate) fn retractable(
     )?;
     Ok(Retractable {
         attachments: crate::attachments::list(connection, Holder::Message(message_id))?,
+        excerpt_replies: super::excerpt_replies::list(connection, Holder::Message(message_id))?,
         titled_by_message: first && title_origin == "fallback" && title == initial_title(&first_body),
         message_id: message_id.to_owned(),
         conversation_id,
@@ -142,8 +145,8 @@ pub(crate) fn retractable(
 }
 
 /// Removes the message `retractable` names inside the caller's transaction, after the caller
-/// moved its text and attachments into a draft: its submission, its versions and the message
-/// (its attachment links, submission receipt, agent request outcome and design pictures go with
+/// moved its text, attachments and excerpt replies into a draft: its submission, its versions and
+/// the message (its attachment links and excerpt replies, submission receipt, agent request outcome and design pictures go with
 /// it by trigger; an attachment record without another link waits for the storage sweep). The
 /// discussion's message version advances, staying read when it was fully read, and a fallback
 /// title made from the message is made again from the next first message, or cleared so the
@@ -176,6 +179,8 @@ pub(crate) fn retract(
                 next.as_deref().map(initial_title).unwrap_or_default()
             ],
         )?;
+        super::side_chats::touch_parent(connection, &retractable.conversation_id)?;
+        super::side_chats::touch_side_chats(connection, &retractable.conversation_id)?;
     }
     record_message_version(connection, &retractable.conversation_id, true)
 }

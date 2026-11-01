@@ -17,6 +17,12 @@
 //! the uploaded bytes. A replayed message (same identity, author and body) is accepted only with
 //! the same design request and attachments; otherwise it is refused with `OperationConflict`.
 //!
+//! A message's excerpt replies (SPEC-033) must quote messages this session disclosed in the same
+//! discussion; they are recorded with the message and announced right after its `MessagePosted`
+//! in the same batch (`ExcerptRepliesRecorded`). A guest's side chat names a disclosed parent
+//! message and is linked in the batch of its first message (`SideChatLinked`). A replay must
+//! carry the same excerpt replies and link, or is refused with `OperationConflict`.
+//!
 //! An Editor's agent edit (`PublishProposal`, D12) becomes a `PeerPublication` proposal of the
 //! review module. With automatic application it is applied through the journalled source
 //! writer between two writer transactions (the proposal, then the answer with its records);
@@ -51,17 +57,19 @@ use crate::collaboration::share::{
     DiscussionRef, DiscussionRenamedBody, MemberAdmittedBody, MemberIdentity, MessageCorrectedBody,
     MessagePostedBody, PROPOSAL_APPLIED, PROPOSAL_AWAITING_REVIEW, PROPOSAL_OUTCOME,
     PostMessageInput, ProposalPublishedBody, ProposalRejectedBody, PublishProposalInput,
-    RenameDiscussionInput, ReportAgentOutcomeInput, Scope, SessionAuthority, Space, WireAddressed,
-    WireOutcome,
+    RenameDiscussionInput, ReportAgentOutcomeInput, Scope, SessionAuthority, SideChatLinkedBody,
+    Space, WireAddressed, WireExcerptReply, WireOutcome, WireSideChat, excerpt_reply_records,
 };
 use crate::collaboration::trust::MemberRole;
 use crate::conversations::agent_requests;
 use crate::conversations::shared::{
-    PostedMessage, Replication, SharedConversation, correct_shared_message,
-    insert_shared_conversation, post_shared_message, rename_shared_conversation,
-    set_shared_resolution,
+    PostedMessage, Replication, SharedConversation, SharedSideChat, correct_shared_message,
+    insert_shared_conversation, link_shared_side_chat, post_shared_message,
+    record_shared_excerpt_replies, rename_shared_conversation, set_shared_resolution,
 };
-use crate::conversations::{Actor as Author, DiscussionOwner, DiscussionScope, MessageSync};
+use crate::conversations::{
+    Actor as Author, DiscussionOwner, DiscussionScope, ExcerptReply, MessageSync,
+};
 use crate::execution::recover_lock as lock;
 use crate::people::PersonId;
 use crate::review::{
@@ -430,8 +438,13 @@ impl ShareAuthority {
                         addressed: input.addressed,
                         replies_to: None,
                         design: input.design,
+                        // A new discussion's first message has nothing of it to quote.
+                        excerpt_replies: Vec::new(),
                     },
                 )?;
+                if let Some(side_chat) = input.side_chat {
+                    self.link_side_chat(log, replications, actor, input.conversation, side_chat)?;
+                }
             }
             CommandKind::PostMessage => {
                 let input: PostMessageInput = input(command)?;
@@ -607,6 +620,15 @@ impl ShareAuthority {
             return Err(Refusal::terminal(ErrorCategory::OperationConflict));
         }
         replications.push(posted);
+        let message_id = input.message.to_string();
+        // A replay carries the excerpt replies recorded with the message, and adds none.
+        let replies = self.received_replies(log, &input.excerpt_replies)?;
+        replications.push(record_shared_excerpt_replies(
+            log.connection(),
+            &message_id,
+            &replies,
+            replayed,
+        )?);
         if let Some((action, owner)) = addressed {
             agent_requests::mark_request(
                 log.connection(),
@@ -630,6 +652,77 @@ impl ShareAuthority {
                     body: input.body,
                     agent: input.agent,
                     replies_to: input.replies_to,
+                },
+            )?;
+            for record in excerpt_reply_records(input.message, input.excerpt_replies) {
+                log.push(KnownEventKind::ExcerptRepliesRecorded, actor, &record)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A guest's excerpt replies as the host stores them: each source must be a message this
+    /// session disclosed (one the member may read, REQ-252.2); its discussion is checked when they
+    /// are recorded. Refuses with `InvalidFrame` otherwise.
+    fn received_replies(
+        &self,
+        log: &LogWriter<'_>,
+        replies: &[WireExcerptReply],
+    ) -> Result<Vec<ExcerptReply>, Refusal> {
+        replies
+            .iter()
+            .map(|reply| {
+                if !log.view().messages.contains_key(&reply.source_message) {
+                    return Err(Refusal::terminal(ErrorCategory::InvalidFrame));
+                }
+                let source = local_message(log.connection(), reply.source_message)?
+                    .ok_or(Refusal::terminal(ErrorCategory::InvalidFrame))?;
+                Ok(ExcerptReply {
+                    source_message_id: source,
+                    excerpt: reply.excerpt.clone(),
+                    note: reply.note.clone(),
+                    source_withdrawn: false,
+                })
+            })
+            .collect()
+    }
+
+    /// Links a guest's new discussion `conversation` as a side chat of a disclosed message of a
+    /// disclosed discussion (SPEC-033 REQ-259.3) and announces the link once.
+    fn link_side_chat(
+        &self,
+        log: &mut LogWriter<'_>,
+        replications: &mut Vec<Replication>,
+        actor: Actor,
+        conversation: WireUuid,
+        side_chat: WireSideChat,
+    ) -> Result<(), Refusal> {
+        let parent = self.disclosed_conversation(log, side_chat.parent_conversation)?;
+        if !log.view().messages.contains_key(&side_chat.parent_message) {
+            return Err(Refusal::terminal(ErrorCategory::InvalidFrame));
+        }
+        let parent_message = local_message(log.connection(), side_chat.parent_message)?
+            .ok_or(Refusal::terminal(ErrorCategory::InvalidFrame))?;
+        let local = local_conversation(log.connection(), conversation)?
+            .ok_or(Refusal::terminal(ErrorCategory::InvalidFrame))?;
+        replications.push(link_shared_side_chat(
+            log.connection(),
+            &SharedSideChat {
+                conversation_id: local,
+                parent_conversation_id: parent,
+                parent_message_id: parent_message,
+                excerpt: side_chat.excerpt.clone(),
+            },
+        )?);
+        if !log.view().side_chats.contains(&conversation) {
+            log.push(
+                KnownEventKind::SideChatLinked,
+                actor,
+                &SideChatLinkedBody {
+                    conversation,
+                    parent_conversation: side_chat.parent_conversation,
+                    parent_message: side_chat.parent_message,
+                    excerpt: side_chat.excerpt,
                 },
             )?;
         }

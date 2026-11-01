@@ -18,6 +18,7 @@ function followUp(id: string, body: string, state: FollowUp["state"]): FollowUp 
     version: 1,
     state,
     attachments: [],
+    excerpt_replies: [],
   };
 }
 

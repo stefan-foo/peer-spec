@@ -2198,3 +2198,275 @@ fn design_notes_follow_attachment_notes_and_refused_ones_leave_a_plain_message()
     );
     assert_eq!(message_attachments(&replica, conversation).len(), 1);
 }
+
+// ---- Excerpt replies and side chats (SPEC-033 REQ-259) ----
+
+/// REQ-259.2–.4: the guest's reply carries its excerpt replies to the host, a side chat visible
+/// to everyone carries its parent and excerpt, and an Only me or unposted side chat is never
+/// queued. The host's record of the own message's excerpt replies changes nothing.
+#[test]
+fn excerpt_share_a_guests_excerpts_and_side_chat_go_to_the_host_and_private_ones_stay() {
+    use crate::collaboration::share::ExcerptRepliesRecordedBody;
+    use crate::conversations::DiscussionVisibility;
+    let mut replica = Replica::new("commenter");
+    replica.joined();
+    let (conversation, parent) = replica.host_discussion();
+    let app = &replica.app;
+    let parent_id = parent.to_string();
+    let draft = app
+        .start_reply_draft(&conversation.to_string(), &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .add_draft_excerpt_reply(&draft.id, draft.revision, &parent_id, "the scope", "Which?")
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, &draft.title, "Narrow it.")
+        .unwrap();
+    let reply = app
+        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    assert!(replica.follow());
+    let outbox = replica.outbox();
+    assert_eq!(outbox.len(), 1);
+    assert_eq!(outbox[0].kind, CommandKind::PostMessage);
+    assert_eq!(
+        outbox[0].input["excerpt_replies"],
+        serde_json::json!([{"source_message": parent_id, "excerpt": "the scope", "note": "Which?"}])
+    );
+
+    // Only me and unposted side chats are never queued.
+    let side_chat = |excerpt: &str| {
+        app.start_side_chat_draft(&conversation.to_string(), &parent_id, excerpt)
+            .unwrap()
+    };
+    let private = side_chat("a private excerpt");
+    assert_eq!(private.visibility, DiscussionVisibility::OnlyMe);
+    let private = app
+        .save_draft(&private.id, private.revision, "", "Private side question")
+        .unwrap();
+    app.submit_message(
+        &private.id,
+        private.revision,
+        &uuid::Uuid::new_v4().to_string(),
+    )
+    .unwrap();
+    let unposted = side_chat("an unposted excerpt");
+    let unposted = app
+        .set_draft_visibility(&unposted.id, DiscussionVisibility::Everyone)
+        .unwrap();
+    app.save_draft(&unposted.id, unposted.revision, "", "Not sent yet")
+        .unwrap();
+    assert!(!replica.follow());
+    assert_eq!(replica.outbox().len(), 1);
+
+    let shared = side_chat("the scope");
+    let shared = app
+        .set_draft_visibility(&shared.id, DiscussionVisibility::Everyone)
+        .unwrap();
+    let shared = app
+        .save_draft(&shared.id, shared.revision, "", "Side question")
+        .unwrap();
+    let posted = app
+        .submit_message(
+            &shared.id,
+            shared.revision,
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+    assert!(replica.follow());
+    let outbox = replica.outbox();
+    assert_eq!(outbox.len(), 2);
+    assert_eq!(outbox[1].kind, CommandKind::CreateDiscussion);
+    assert_eq!(
+        outbox[1].input["conversation"],
+        posted.conversation_id.as_str()
+    );
+    assert_eq!(
+        outbox[1].input["side_chat"],
+        serde_json::json!({"parent_conversation": conversation.to_string(),
+                           "parent_message": parent_id, "excerpt": "the scope"})
+    );
+    let queued = serde_json::to_string(&outbox).unwrap();
+    for hidden in [
+        "a private excerpt",
+        "Private side question",
+        "an unposted excerpt",
+        "Not sent yet",
+    ] {
+        assert!(!queued.contains(hidden), "{hidden} was queued");
+    }
+
+    // The host's records of the own reply keep its one excerpt reply.
+    let message = WireUuid(reply.message_id.parse().unwrap());
+    let posted = replica.record(
+        KnownEventKind::MessagePosted,
+        Actor::Member(replica.target().member),
+        MessagePostedBody {
+            conversation,
+            message,
+            body: "Narrow it.".into(),
+            agent: None,
+            replies_to: None,
+        },
+    );
+    let recorded = replica.record(
+        KnownEventKind::ExcerptRepliesRecorded,
+        Actor::Member(replica.target().member),
+        ExcerptRepliesRecordedBody {
+            message,
+            first: 0,
+            replies: vec![crate::collaboration::share::WireExcerptReply {
+                source_message: parent,
+                excerpt: "the scope".into(),
+                note: "Which?".into(),
+            }],
+        },
+    );
+    // A record that left a source out (one the host never received) lists other excerpt replies
+    // at the same positions; the own message still keeps its own.
+    let filtered = replica.record(
+        KnownEventKind::ExcerptRepliesRecorded,
+        Actor::Member(replica.target().member),
+        ExcerptRepliesRecordedBody {
+            message,
+            first: 0,
+            replies: vec![crate::collaboration::share::WireExcerptReply {
+                source_message: parent,
+                excerpt: "another excerpt".into(),
+                note: String::new(),
+            }],
+        },
+    );
+    replica.sink.apply(&[posted, recorded, filtered]).unwrap();
+    let replies: i64 = replica.query(
+        "SELECT COUNT(*) FROM message_excerpt_replies WHERE message_id=?1",
+        &reply.message_id,
+    );
+    assert_eq!(replies, 1);
+}
+
+/// REQ-259.1, .3: another person's excerpt replies and side chat link arrive with their
+/// messages, so the guest sees the quote cards and the side chat on the parent message, and an
+/// excerpt reply of a message of another discussion is refused as invalid data.
+#[test]
+fn excerpt_share_another_persons_excerpt_replies_and_side_chat_link_are_applied() {
+    use crate::collaboration::share::{
+        ExcerptRepliesRecordedBody, SideChatLinkedBody, WireExcerptReply,
+    };
+    let mut replica = Replica::new("commenter");
+    replica.joined();
+    let (conversation, parent) = replica.host_discussion();
+    let answer = uuid();
+    let posted = replica.record(
+        KnownEventKind::MessagePosted,
+        Actor::Host,
+        MessagePostedBody {
+            conversation,
+            message: answer,
+            body: "Narrow it.".into(),
+            agent: None,
+            replies_to: None,
+        },
+    );
+    let quote = |first: u32, note: &str| ExcerptRepliesRecordedBody {
+        message: answer,
+        first,
+        replies: vec![WireExcerptReply {
+            source_message: parent,
+            excerpt: "the scope".into(),
+            note: note.into(),
+        }],
+    };
+    let first = replica.record(
+        KnownEventKind::ExcerptRepliesRecorded,
+        Actor::Host,
+        quote(0, "Which?"),
+    );
+    let second = replica.record(
+        KnownEventKind::ExcerptRepliesRecorded,
+        Actor::Host,
+        quote(1, "And when?"),
+    );
+    replica.sink.apply(&[posted, first, second]).unwrap();
+    let messages = replica
+        .app
+        .list_messages(&conversation.to_string(), 0)
+        .unwrap();
+    let quoted = messages
+        .iter()
+        .find(|message| message.id == answer.to_string())
+        .unwrap();
+    let notes: Vec<&str> = quoted
+        .excerpt_replies
+        .iter()
+        .map(|reply| reply.note.as_str())
+        .collect();
+    assert_eq!(notes, ["Which?", "And when?"]);
+    assert_eq!(
+        quoted.excerpt_replies[0].source_message_id,
+        parent.to_string()
+    );
+
+    let side = uuid();
+    let side_message = uuid();
+    let created = replica.record(
+        KnownEventKind::DiscussionCreated,
+        Actor::Host,
+        DiscussionCreatedBody {
+            conversation: side,
+            space: Space::Specification,
+            scope: Scope::Global,
+            title: None,
+            anchor: None,
+            resolved: false,
+        },
+    );
+    let opened = replica.record(
+        KnownEventKind::MessagePosted,
+        Actor::Host,
+        MessagePostedBody {
+            conversation: side,
+            message: side_message,
+            body: "Side question".into(),
+            agent: None,
+            replies_to: None,
+        },
+    );
+    let linked = replica.record(
+        KnownEventKind::SideChatLinked,
+        Actor::Host,
+        SideChatLinkedBody {
+            conversation: side,
+            parent_conversation: conversation,
+            parent_message: parent,
+            excerpt: "the scope".into(),
+        },
+    );
+    replica.sink.apply(&[created, opened, linked]).unwrap();
+    let links = replica
+        .app
+        .list_messages(&conversation.to_string(), 0)
+        .unwrap()
+        .into_iter()
+        .find(|message| message.id == parent.to_string())
+        .unwrap()
+        .side_chats;
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].conversation_id, side.to_string());
+
+    // A side chat message quoting its parent discussion quotes another discussion: invalid.
+    let foreign = replica.record(
+        KnownEventKind::ExcerptRepliesRecorded,
+        Actor::Host,
+        ExcerptRepliesRecordedBody {
+            message: side_message,
+            first: 0,
+            replies: vec![WireExcerptReply {
+                source_message: parent,
+                excerpt: "the scope".into(),
+                note: String::new(),
+            }],
+        },
+    );
+    assert_eq!(replica.sink.apply(&[foreign]), Err(ReplicaFailure::Invalid));
+}

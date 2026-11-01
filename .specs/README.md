@@ -7,8 +7,8 @@ Each specification keeps `requirements.md`, `design.md`, `tasks.md`, and where n
 
 The primary application is the Tauri desktop app (`desktop/`, SPEC-008). The Swift macOS app and
 `crates/peer-spec-ffi` are frozen and not updated for core changes. IDs are never reused or renumbered (SPEC-003 to
-SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-248,
-SCN-585.
+SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-261,
+SCN-589.
 
 ## Decide next
 
@@ -76,6 +76,7 @@ full text; answering here is enough, the answers are then recorded there.
 
 | ID | Specification | What it delivered | Notes |
 |---|---|---|---|
+| [SPEC-033](SPEC-033-message-reply-and-side-chat/requirements.md) | Reply to an excerpt and side chats | Selecting text in a posted message offers Reply (an excerpt chip with a note in the message box, sent as a quote card linked to its source) and Start a side chat (a saved discussion linked to the excerpt, forking the parent's provider session or starting from its transcript), shown as a floating card, a margin column or stacked; shared over LAN (protocol minor 1). | 2026-11-01 on Windows. Not run: macOS, a real-provider side chat (Codex and Claude Code), resizing the card by drag, the stacked form. |
 | [SPEC-002](SPEC-002-agent-editing-coordination/requirements.md) | Agent editing coordination | Editing modes, durable editing queue, clean merge, overlap reconciliation. | 2026-10-03 to 06; Tauri offers a subset. |
 | [SPEC-007](SPEC-007-core-foundations/requirements.md) | Core foundations | Baseline store, data directory, execution lanes, change feed, recoverable operations, shared renderer. | Open: T2.10 performance budgets, T6.3 parity ledger. |
 | [SPEC-014](SPEC-014-chat-first-discussions/requirements.md) | Chat-first discussions | Home inbox and bell, project discussions, creation proposals. | 2026-10-09; layout superseded by SPEC-015, T11 by SPEC-016. |

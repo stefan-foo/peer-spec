@@ -521,6 +521,8 @@ const repairDraft: Draft = {
   visibility: "Everyone",
   composer_preferences: { to: { kind: "chat" }, model: null },
   attachments: [],
+  excerpt_replies: [],
+  side_chat_parent: null,
 };
 const repairModel = { model: { provider: "codex", model_id: "repair-model" }, reasoning_effort: "high" };
 

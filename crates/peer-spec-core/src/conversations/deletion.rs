@@ -19,6 +19,8 @@ pub struct DiscussionDeletionPreview {
     pub retained_run_count: i64,
     pub retained_proposal_count: i64,
     pub retained_source_operation_count: i64,
+    /// The posted side chats of this discussion; deleting it keeps them (SPEC-033 REQ-258.2).
+    pub side_chats_kept: u32,
     pub revision_token: String,
 }
 
@@ -156,6 +158,12 @@ impl Workbench {
                 params![draft.draft.id, conversation_id, expected_revision_token],
             )?;
         }
+        // A deleted side chat keeps its tombstone row, so no trigger removes its link; the
+        // parent's message links refresh (REQ-258.3). A parent keeps its side chats' links.
+        let parent = super::side_chats::live_parent(&transaction, conversation_id)?;
+        super::side_chats::forget(&transaction, conversation_id)?;
+        // A deleted parent's side chats show it as deleted (REQ-254.2, REQ-258.2).
+        super::side_chats::touch_side_chats(&transaction, conversation_id)?;
         // The agent context ends with the discussion: its workspace record goes before the
         // context row, and its folder after the commit (SPEC-016 REQ-102.11).
         let closed =
@@ -182,6 +190,9 @@ impl Workbench {
             .transient_drafts
             .retain(|_, draft| draft.draft.conversation_id.as_deref() != Some(conversation_id));
         super::publish_changed(&state, conversation_id)?;
+        if let Some(parent) = parent {
+            super::publish_changed(&state, &parent)?;
+        }
         // Its follow-ups were removed with it (a trigger of the follow-up schema).
         crate::agent::publish_follow_ups(&state, conversation_id)?;
         drop(state);
@@ -385,6 +396,7 @@ fn discussion_preview(
         "SELECT json_array(o.id,o.journal) FROM source_operations o JOIN proposals p ON p.id=o.proposal_id WHERE p.conversation_id=?1 ORDER BY o.id",
         "SELECT json_array(q.run_id,q.request_id,q.revision) FROM agent_question_drafts q JOIN agent_runs r ON r.id=q.run_id WHERE r.conversation_id=?1 ORDER BY q.run_id,q.request_id",
         "SELECT json_array(request_id,version) FROM discussion_reattachments WHERE conversation_id=?1 ORDER BY version",
+        "SELECT json_array(conversation_id) FROM side_chats WHERE parent_conversation_id=?1 ORDER BY conversation_id",
     ] {
         hash_rows(&store.connection, &mut hash, sql, id)?;
     }
@@ -405,6 +417,7 @@ fn discussion_preview(
         retained_source_operation_count: count(
             "SELECT (SELECT COUNT(*) FROM source_operations o JOIN proposals p ON p.id=o.proposal_id WHERE p.conversation_id=?1)+(SELECT COUNT(*) FROM creation_operations o JOIN creation_proposals p ON p.id=o.creation_proposal_id WHERE p.conversation_id=?1)",
         )?,
+        side_chats_kept: super::side_chats::kept(&store.connection, id)?,
         revision_token: hash
             .finalize()
             .iter()

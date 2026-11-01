@@ -3179,3 +3179,59 @@ fn take_back_refuses_a_settled_request_and_a_shared_discussion_without_changes()
     assert_eq!(job_of(&after, &shared.run_id).state, EditingJobState::Queued);
     assert_eq!(after.revision, before.revision);
 }
+
+/// SPEC-033 D20, REQ-251.6: taking a waiting request back moves its excerpt replies into the reply
+/// draft with its text, although a later message quotes it; that quote then reads its source as
+/// withdrawn. Sending the draft posts the excerpt replies again.
+#[test]
+fn retraction_moves_excerpt_replies_into_the_draft_and_quotes_read_the_source_withdrawn() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let chat = new_conversation(&app, &fixture.specification_id, "Earlier comment");
+    let earlier = app.latest_human_message(&chat).unwrap().unwrap();
+    let post = |text: &str, source: &str, excerpt: &str| {
+        let draft = app
+            .start_reply_draft(&chat, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let draft = app
+            .add_draft_excerpt_reply(&draft.id, draft.revision, source, excerpt, "Note")
+            .unwrap();
+        let draft = app
+            .save_draft(&draft.id, draft.revision, &draft.title, text)
+            .unwrap();
+        app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+            .unwrap()
+            .message_id
+    };
+    let request = post("Tighten the rules", &earlier.id, "Earlier");
+    let job = enqueue(&app, &chat, None);
+    post("About that", &request, "Tighten");
+    let before = app.editing_activity(&fixture.specification_id).unwrap();
+    let waiting = job_of(&before, &job.run_id);
+    assert!(waiting.can_take_back, "being quoted never keeps a message");
+    let reply = app
+        .start_reply_draft(&chat, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+
+    let draft = app
+        .take_back_queued_edit(&job.run_id, waiting.version, &reply.id, reply.revision)
+        .unwrap();
+
+    assert_eq!(draft.body, "Tighten the rules");
+    assert_eq!(draft.excerpt_replies.len(), 1);
+    assert_eq!(draft.excerpt_replies[0].source_message_id, earlier.id);
+    let messages = app.list_messages(&chat, 0).unwrap();
+    let quote = messages.last().unwrap();
+    assert_eq!(quote.body, "About that");
+    assert!(quote.excerpt_replies[0].source_withdrawn);
+    let sent = app
+        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let sent = app
+        .list_messages(&chat, 0)
+        .unwrap()
+        .into_iter()
+        .find(|message| message.id == sent.message_id)
+        .unwrap();
+    assert_eq!(sent.excerpt_replies, draft.excerpt_replies);
+}

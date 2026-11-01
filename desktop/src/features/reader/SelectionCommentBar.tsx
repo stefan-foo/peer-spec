@@ -5,6 +5,15 @@ import { type PointerMode, type TargetRect, pointerModeChoices } from "./comment
 const barOffset = 32;
 
 /**
+ * Where a selection bar lies in the scroll content for a selection at `rect`: just above its top-left
+ * edge, kept inside the content. `width` (when the bar's width is known) also keeps its right edge in.
+ */
+export function selectionBarPosition(rect: TargetRect, width = 0): { left: number; top: number } {
+  const farthest = Math.max(0, rect.frameWidth - width);
+  return { left: Math.min(Math.max(0, rect.left), farthest), top: Math.max(0, rect.top - barOffset) };
+}
+
+/**
  * The small bar over a text selection outside pointer mode (SPEC-015 REQ-090.3, SPEC-020 D3): Chat
  * (C) and Your agent (A) open the composer on the selection to that recipient. The keys work in the
  * document without the bar (the renderer frame posts them as a target). Reference in message puts
@@ -27,7 +36,7 @@ export function SelectionCommentBar({
       className="selection-comment-bar"
       role="toolbar"
       aria-label="Discuss the selection"
-      style={{ left: Math.max(0, rect.left), top: Math.max(0, rect.top - barOffset) }}
+      style={selectionBarPosition(rect)}
     >
       {pointerModeChoices.map(({ mode, key, label, action }) => (
         <Tooltip key={mode} label={`${action} about the selection`} shortcut={key}>

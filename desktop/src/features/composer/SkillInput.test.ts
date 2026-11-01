@@ -20,6 +20,8 @@ const draft: Draft = {
   title: "",
   body: "",
   attachments: [],
+  excerpt_replies: [],
+  side_chat_parent: null,
 };
 
 /** A session that never reaches a host: the text input only edits it. */
@@ -38,6 +40,9 @@ function offlineSession(): ComposerSession {
         saveDraft: never,
         addDraftAttachment: never,
         removeDraftAttachment: never,
+        addDraftExcerptReply: never,
+        updateDraftExcerptReplyNote: never,
+        removeDraftExcerptReply: never,
         readDraft: never,
         saveComposerPreferences: never,
         setDraftVisibility: never,
