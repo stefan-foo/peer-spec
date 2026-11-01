@@ -51,6 +51,10 @@ export async function run(app) {
   await window.evaluate(`(() => { const field = document.querySelector(${JSON.stringify(FIELD)}); field.select(); })()`);
   await window.press("Backspace");
 
+  // Send stays disabled while the launch's model discovery runs (the chip reads "Loading models…").
+  await window.waitUntil("the model discovery to settle", () =>
+    window.evaluate(`!document.body.innerText.includes("Loading models…")`), { timeout: 60_000 });
+
   // Typed, not chosen: the send pins it.
   await sendMessage(window, `Grill me with $${SKILL} now`);
   await transcriptShows(window, "The skill's instructions arrived.");
