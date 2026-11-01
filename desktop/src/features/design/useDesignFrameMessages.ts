@@ -63,6 +63,11 @@ export interface FrameMessageState {
   openLink: (link: DesignLink) => void;
   /** The shell F6 moves between the regions of. */
   shell: () => HTMLElement | null;
+  /**
+   * Names the design shown (its specification and path). A frame that reloads the same design is
+   * scrolled back to where the person left it; a frame of another design starts at the top.
+   */
+  scrollKey: string;
 }
 
 /**
@@ -73,6 +78,8 @@ export interface FrameMessageState {
  * those the core drops because a design's script could forge them (keys that write, quit or open a
  * dialog, D50). A key or a link is acted on only while the person is acting in the frame
  * ({@link personIsActingIn}).
+ * The frame's scroll position is kept per design: every reload of the same design (an own change,
+ * Tweaks, Undo, a flipped variation, a result arriving or kept) gets it back after `Ready`.
  * Returns the hover box, what the frame reported about its places, and `[`/`]` as a request to the frame.
  */
 export function useDesignFrameMessages(
@@ -82,6 +89,8 @@ export function useDesignFrameMessages(
 ) {
   const [hover, setHover] = useState<DrawnBox | null>(null);
   const [reports, setReports] = useState<PlaceReports>(new Map());
+  // Where the person scrolled the design last, as the probe reports it (it does so once asked with `scrollTo`).
+  const scrolled = useRef<{ key: string; x: number; y: number } | null>(null);
   // What a message is acted on with is the latest at the time it is acted on.
   const latest = useRef(state);
   useLayoutEffect(() => {
@@ -109,7 +118,16 @@ export function useDesignFrameMessages(
         setHover(null);
         now.refreshAccounting();
         now.syncFrame();
+        const target = frame.current?.contentWindow;
+        if (target !== null && target !== undefined) {
+          // Asking once makes the probe report the scroll position; another design starts at the top.
+          const kept = scrolled.current?.key === now.scrollKey ? scrolled.current : null;
+          postToDesignFrame(target, { name: "scrollTo", payload: { x: kept?.x ?? 0, y: kept?.y ?? 0 } });
+        }
         now.frameReady();
+      } else if ("Scroll" in message) {
+        const { x, y } = message.Scroll;
+        if (x !== null && y !== null) scrolled.current = { key: now.scrollKey, x, y };
       } else if ("Blocked" in message) {
         now.refreshAccounting();
       } else if ("Link" in message) {

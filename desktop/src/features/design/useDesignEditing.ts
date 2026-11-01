@@ -6,13 +6,16 @@ import type { BarEdits } from "./DesignBar";
 import type { PanelProperty } from "./designValues";
 import type { PlaceReports } from "./PlaceOverlay";
 import type { PanelTarget, PanelValueActions } from "./PropertiesPanel";
-import type { ToolStripActions } from "./ToolStrip";
+import type { ElementEdits } from "./SelectionDialog";
 import { useDesignEdits } from "./useDesignEdits";
 import type { DesignSelectionControls } from "./useDesignSelection";
 import { elementOf, elementOffset } from "./designSelection";
 
 /** Why Style, Text and Tweaks are off while the design's scripts are (REQ-180.8, D24). */
 const scriptsOffReason = "Scripts are off until you trust this project";
+
+/** Why Text and Remove are off on an element the design's script made or the browser added (REQ-179.4). */
+const standInEditReason = "Made by the design’s script; ask the agent";
 
 /** Why every direct edit, Undo, Redo and Restore is off while the screen shows an agent's result (D51). */
 export const resultShownReason = "Keep or discard the result first";
@@ -146,7 +149,7 @@ export function useDesignEditing({
     (selected === null
       ? null
       : selected.reason !== "Own"
-        ? "Made by the design’s script; ask the agent"
+        ? standInEditReason
         : selected.text === null
           ? "Holds more than text; ask the agent"
           : null);
@@ -174,10 +177,12 @@ export function useDesignEditing({
     removeElement({ offset: selected.offset, stand_in: selected.reason === "Own" ? null : selected.reason });
   };
 
-  const stripActions: Pick<ToolStripActions, "style" | "text" | "remove"> = {
+  // The core refuses to remove a stand-in, so the control is off up front with the reason Text gives.
+  const removeUnavailable = unavailable ?? (selected !== null && selected.reason !== "Own" ? standInEditReason : null);
+  const stripActions: ElementEdits = {
     style: { disabled: !editable, unavailable, onClick: openProperties },
     text: { disabled: !editable || textUnavailable !== null || busy, unavailable: textUnavailable, onClick: startText },
-    remove: { disabled: !editable || busy, unavailable, onClick: removeSelected },
+    remove: { disabled: !editable || removeUnavailable !== null || busy, unavailable: removeUnavailable, onClick: removeSelected },
   };
 
   // Tweaks: a popover under its button in the design bar, closed when design mode ends.

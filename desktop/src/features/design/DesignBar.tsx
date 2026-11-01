@@ -14,6 +14,9 @@ export type BarTool = "select" | "area";
 /** The design bar folds its controls into a menu below this width, in CSS pixels. */
 const compactBarBelow = 560;
 
+/** Why Select and Area are off while a kept version is shown (REQ-240.2). */
+const versionViewedReason = "Back to current to select";
+
 /** A control of the bar that may be unavailable, and why. */
 export interface BarAction {
   disabled: boolean;
@@ -117,6 +120,7 @@ export function DesignBar({
           icon={<Icon name="select" size={14} />}
           aria-pressed={activeTool === "select" && !toolsDisabled}
           disabled={toolsDisabled}
+          unavailable={toolsDisabled ? versionViewedReason : null}
           onClick={() => {
             onToggleTool("select");
           }}
@@ -130,6 +134,7 @@ export function DesignBar({
           icon={<Icon name="area" size={14} />}
           aria-pressed={activeTool === "area" && !toolsDisabled}
           disabled={toolsDisabled}
+          unavailable={toolsDisabled ? versionViewedReason : null}
           onClick={() => {
             onToggleTool("area");
           }}
