@@ -12,7 +12,7 @@ import { readDraftAnchor } from "../../ipc/composer";
 import { reattachDiscussionToElement, startDesignDiscussionDraft } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
 import { useComposerRegistry } from "../composer/ComposerSessions";
-import { emptyProjection } from "../composer/mentionProjection";
+import { emptyProjection, type Projection } from "../composer/mentionProjection";
 import {
   useDiscussionActions,
   useDiscussionAnchors,
@@ -112,7 +112,13 @@ export function useDesignSelection(context: DesignSelectionContext) {
   const draftIds = useRef(new Map<string, string>());
   // The unsent words of the selection a reload closed (scope change), for the same place when the
   // reloaded design selects it again: a new revision starts a new composer, which takes them over.
-  const carried = useRef<{ specificationId: string; key: string; words: string; draft: Draft; draftKey: string } | null>(null);
+  const carried = useRef<{
+    specificationId: string;
+    key: string;
+    words: Projection;
+    draft: Draft;
+    draftKey: string;
+  } | null>(null);
   // One pick is settled before the next starts.
   const queue = useRef<Promise<void>>(Promise.resolve());
   const latest = useRef({ controls, screen, reattach, canComment });
@@ -149,9 +155,9 @@ export function useDesignSelection(context: DesignSelectionContext) {
     scopeGeneration.current += 1;
     const open = selectionNow.current;
     if (open !== null) {
-      const words = registry.session(open.draft).getSnapshot().projection.text;
+      const words = registry.session(open.draft).getSnapshot().projection;
       carried.current =
-        words.trim() === ""
+        words.text.trim() === ""
           ? null
           : {
               specificationId: open.place.input.specification_id,
@@ -262,8 +268,9 @@ export function useDesignSelection(context: DesignSelectionContext) {
       const anchor = await readDraftAnchor(draft.id);
       if (stale()) return;
       beginInlineDraft(draft, anchor);
-      const kept = words !== "" ? words : (carry?.words ?? "");
-      if (kept !== "") registry.session(draft).setProjection({ text: kept, mentions: [] });
+      // The carried words keep their mentions.
+      if (words !== "") registry.session(draft).setProjection({ text: words, mentions: [] });
+      else if (carry !== null) registry.session(draft).setProjection(carry.words);
       setFailure(null);
       setSelection({ place, companions, draft, restored });
       if (carry !== null && carry.draft.id !== draft.id) {

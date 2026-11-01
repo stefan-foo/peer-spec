@@ -63,7 +63,7 @@ export interface ElementEdits {
 /** Why Variations is off for a request of several places: the core refuses it too (REQ-230). */
 const variationsOnePlace = "Variations work on one place at a time";
 /** Why Variations is off for a part of a canvas screen: the core refuses it too (REQ-230). */
-const variationsWholeScreen = "Open the screen for Variations";
+const variationsWholeScreen = "Open the design file for Variations";
 
 /**
  * The project's design system as the dialog offers it (REQ-235.3, D67): Component in the strip
