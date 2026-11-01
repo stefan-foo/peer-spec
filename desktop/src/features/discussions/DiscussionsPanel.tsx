@@ -13,9 +13,9 @@ import { switcherPaths } from "../../app/fileStripModel";
 import { useSpecificationDocuments } from "../../app/useSpecificationDocuments";
 import { Icon, type MenuAction, MenuButton } from "../../components";
 import { useSpecificationEditing } from "../editing/useEditing";
-import { tokenMilliseconds } from "../../app/panelMotion";
 import { agentModeActions, autoAcceptActions } from "./agentModeMenu";
 import { DiscussionList } from "./DiscussionList";
+import { enter } from "./enterMotion";
 import {
   useDiscussionActions,
   useDiscussionAnchors,
@@ -31,7 +31,9 @@ import {
   openDiscussionCount,
   type PlaceFilter,
 } from "./discussionsViewModel";
+import type { SideChatParent } from "../../generated/bindings";
 import { DiscussionThread } from "./DiscussionThread";
+import { type RenderThread, SideChatLayout } from "./SideChatLayout";
 import { type PanelChrome, PanelControls } from "./PanelControls";
 import type { ThreadPanelControls } from "./ThreadBar";
 import { ResolveAllDialog } from "./ResolveAllDialog";
@@ -53,26 +55,6 @@ export interface PanelPlacement {
   onPinnedChange: (pinned: boolean) => void;
   onClose: () => void;
   onExpandedChange: (expanded: boolean) => void;
-}
-
-/** Slides a thread in (or cross-fades it under reduced motion) as the panel drills into it. */
-function enter(element: HTMLElement): void {
-  const style = getComputedStyle(document.documentElement);
-  const slide = tokenMilliseconds(style.getPropertyValue("--dur-panel"));
-  const easing = style.getPropertyValue("--ease-enter").trim() || "linear";
-  if (slide > 0) {
-    element.animate(
-      [
-        { transform: "translateX(24px)", opacity: 0 },
-        { transform: "translateX(0)", opacity: 1 },
-      ],
-      { duration: slide, easing },
-    );
-  } else {
-    element.animate([{ opacity: 0 }, { opacity: 1 }], {
-      duration: tokenMilliseconds(style.getPropertyValue("--dur-fade")),
-    });
-  }
 }
 
 /**
@@ -168,10 +150,27 @@ export function DiscussionsPanel({
     onClose,
   };
   const threadControls: ThreadPanelControls = { ...chrome, onBack: backToList };
+  const renderThread: RenderThread = (id, thread) => (
+    <DiscussionThread
+      conversationId={id}
+      presentation="pane"
+      panel={threadControls}
+      shown={shown && thread.shown}
+      scope={root}
+      onOpenDocument={onOpenDocument}
+      sideChats={thread.sideChats}
+      sideChat={thread.sideChat}
+    />
+  );
 
-  const openEntry = (via: "keyboard" | "pointer", entry: string) => {
+  const openEntry = (via: "keyboard" | "pointer", entry: string, sideChat: SideChatParent | null) => {
     if (via === "keyboard") after.current = "focusComposer";
     const draftId = draftIdOf(entry);
+    // A side chat opens beside its parent's thread, or alone when the parent was deleted (REQ-254.3, .4).
+    if (sideChat !== null) {
+      discussions.openSideChat(draftId ?? entry, sideChat);
+      return;
+    }
     if (draftId !== null) {
       discussions.openDraft(draftId);
       return;
@@ -291,15 +290,17 @@ export function DiscussionsPanel({
           <div ref={threadArea} className="discussions-panel-thread">
             {unposted !== undefined ? (
               <UnpostedDiscussion key={unposted.id} draft={unposted} panel={threadControls} />
-            ) : (
-              <DiscussionThread
-                conversationId={selectedId}
-                presentation="pane"
-                panel={threadControls}
+            ) : specificationId !== null && selectedId !== null ? (
+              <SideChatLayout
+                host={expanded ? "browser" : "panel"}
+                parentId={selectedId}
                 shown={shown}
-                scope={root}
-                onOpenDocument={onOpenDocument}
+                panelRef={root}
+                panel={threadControls}
+                renderThread={renderThread}
               />
+            ) : (
+              renderThread(selectedId, { shown: true })
             )}
           </div>
         )}

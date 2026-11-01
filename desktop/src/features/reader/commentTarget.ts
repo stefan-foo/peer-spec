@@ -66,7 +66,7 @@ export function parsePointerMode(value: unknown): PointerMode | null | undefined
   return pointerModeChoices.find((choice) => choice.mode === value)?.mode;
 }
 
-function field(value: unknown, name: string): unknown {
+export function field(value: unknown, name: string): unknown {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>)[name] : undefined;
 }
 
@@ -92,7 +92,7 @@ function parseSelection(value: unknown): RenderedSelection | null {
  * The frame is as tall as its document and lies at the content's origin (`hostScrolling.ts`), so a
  * fraction of the frame's size is a position in the content.
  */
-function parseRect(value: unknown, frame: { width: number; height: number }): TargetRect | null {
+export function parseRect(value: unknown, frame: { width: number; height: number }): TargetRect | null {
   const read = numbers(value, ["x", "y", "width", "height"]);
   if (read === null) return null;
   const [x, y, width, height] = read as [number, number, number, number];

@@ -34,6 +34,7 @@ const row = (
     attention: null,
     group,
     design_request: null,
+    side_chat_parent: null,
   },
 });
 const inbox = (items: DiscussionInboxRow[]): DiscussionInboxPage => ({

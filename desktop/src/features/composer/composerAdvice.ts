@@ -119,11 +119,15 @@ export interface AdviceContext {
 }
 
 /**
- * Whether the draft has something to send: text, or attachments (a message of only attachments can
- * be sent). Files still being added do not count: Send waits for them.
+ * Whether the draft has something to send: text, attachments or excerpt replies (a message of only
+ * attachments or chips can be sent). Files still being added do not count: Send waits for them.
  */
 export function hasContent(snapshot: Pick<ComposerSnapshot, "projection" | "draft">): boolean {
-  return snapshot.projection.text.trim() !== "" || snapshot.draft.attachments.length > 0;
+  return (
+    snapshot.projection.text.trim() !== "" ||
+    snapshot.draft.attachments.length > 0 ||
+    snapshot.draft.excerpt_replies.length > 0
+  );
 }
 
 /** Why a discussion the person joined takes no attachments (`attachments_unavailable`). */

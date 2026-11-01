@@ -2,6 +2,7 @@ import { type ReactNode, createContext, useContext, useEffect, useMemo, useSyncE
 
 import type { AgentRun, Draft, SubmitReceipt } from "../../generated/bindings";
 import {
+  addDraftExcerptReply,
   composerStateForDraft,
   locateExtensionCommands,
   locatePeerTokens,
@@ -9,6 +10,7 @@ import {
   locateSkillMentions,
   readDraft,
   refinePrompt,
+  removeDraftExcerptReply,
   saveComposerPreferences,
   saveDraft,
   setDraftVisibility,
@@ -16,6 +18,7 @@ import {
   submitAndAct,
   submitDesignScreen,
   prepareSkillMentions,
+  updateDraftExcerptReplyNote,
 } from "../../ipc/composer";
 import {
   beginAgentAction,
@@ -49,6 +52,9 @@ const hostApi: ComposerApi = {
   saveDraft,
   addDraftAttachment,
   removeDraftAttachment,
+  addDraftExcerptReply,
+  updateDraftExcerptReplyNote,
+  removeDraftExcerptReply,
   readDraft,
   saveComposerPreferences,
   setDraftVisibility,

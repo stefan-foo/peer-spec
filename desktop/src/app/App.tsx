@@ -194,7 +194,7 @@ function Workbench({
   const shell = useRef<HTMLDivElement>(null);
   useRegionCycling(shell);
   const { specificationId } = useDiscussionScope();
-  const { openDiscussionIn, openProjectDiscussion } = useDiscussionActions();
+  const { openDiscussionIn, openProjectDiscussion, showSideChat } = useDiscussionActions();
   const reattach = useReattachRequest();
   const { chooseComposerProject } = useHome();
   const openDiscussionAtPassageIn = useOpenAtPassage();
@@ -353,22 +353,28 @@ function Workbench({
 
   // A discussion chosen in Home's "Needs you", a project page or Agent Status opens where it
   // lives: a project discussion on its project page, a specification discussion in its
-  // specification's Discussions panel, a block discussion there with its passage shown.
+  // specification's Discussions panel, a block discussion there with its passage shown. A side chat
+  // opens beside its parent's thread, or alone when the parent was deleted (SPEC-033 REQ-254.3, .4).
   const openWaiting = useCallback(
     ({ discussion }: DiscussionInboxRow) => {
+      const origin = discussion.side_chat_parent;
+      const parentId = origin !== null && origin.parent_title !== null ? origin.conversation_id : null;
+      const threadId = parentId ?? discussion.id;
       const specificationId = discussion.specification_id;
       if (specificationId === null) {
-        if (discussion.project_id !== null) showProjectDiscussion(discussion.project_id, discussion.id);
-        return;
-      }
-      onSelectionChange({ kind: "specification", id: specificationId });
-      if (discussion.scope === "Inline") {
-        openDiscussionAtPassageIn(specificationId, discussion.id);
+        if (discussion.project_id === null) return;
+        showProjectDiscussion(discussion.project_id, threadId);
       } else {
-        openDiscussionIn(specificationId, discussion.id);
+        onSelectionChange({ kind: "specification", id: specificationId });
+        if (parentId === null && discussion.scope === "Inline") {
+          openDiscussionAtPassageIn(specificationId, discussion.id);
+        } else {
+          openDiscussionIn(specificationId, threadId);
+        }
       }
+      if (parentId !== null) showSideChat(parentId, discussion.id);
     },
-    [onSelectionChange, openDiscussionIn, openDiscussionAtPassageIn, showProjectDiscussion],
+    [onSelectionChange, openDiscussionIn, openDiscussionAtPassageIn, showProjectDiscussion, showSideChat],
   );
 
   // Nothing is drawn until the saved layout was read, so the window does not open in another one.

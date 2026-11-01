@@ -53,6 +53,13 @@ pub(crate) const CITATION_LINE_ATTRIBUTE: &str = "data-ps-citation-line";
 /// pin it names (64 lowercase hex digits). Rendered on a `span` holding the label for the reader.
 pub(crate) const PEER_TOKEN_ATTRIBUTE: &str = "data-ps-peer";
 pub(crate) const PEER_TOKEN_PIN_ATTRIBUTE: &str = "data-ps-peer-pin";
+/// Quote card of an excerpt reply in a discussion transcript (SPEC-033): the id of the message the
+/// excerpt came from, on the card's `div`. A card whose source was withdrawn carries none. The
+/// renderer scrolls to that message in the same transcript and highlights the excerpt.
+pub(crate) const SOURCE_MESSAGE_ATTRIBUTE: &str = "data-ps-source-message";
+/// Link to a side chat below its parent message (SPEC-033): the side chat's conversation id, on
+/// the link's `span`. The renderer makes a button of it that posts `openSideChat`.
+pub(crate) const SIDE_CHAT_ATTRIBUTE: &str = "data-ps-side-chat";
 
 /// Longest reference path (asset, document or citation) in bytes.
 pub(crate) const MAXIMUM_REFERENCE_PATH_BYTES: u64 = 4_096;
@@ -68,6 +75,9 @@ pub(crate) const ANCHOR_SLUG_CHARACTERS: &str = "[\\p{Alphabetic}\\p{N}_-]";
 /// Longest heading-anchor slug in Unicode scalar values, after the `md-` prefix. A JavaScript
 /// `u`-flag quantifier counts the same unit.
 pub(crate) const MAXIMUM_ANCHOR_SLUG_SCALARS: u64 = 4_096;
+/// Longest excerpt of a message that a person replies to or starts a side chat from, in characters:
+/// the core's limit for a stored excerpt (`conversations::excerpt_replies`).
+pub(crate) const MAXIMUM_EXCERPT_CHARACTERS: u64 = 4_000;
 /// Longest marker, inline-slot or diagram identifier in bytes.
 pub(crate) const MAXIMUM_IDENTIFIER_BYTES: u64 = 512;
 /// Largest source-span index (spans are counted in 16 bits).
@@ -149,6 +159,7 @@ const LIMITS: &[(&str, u64)] = &[
         "maximumDiscussionTitleBytes",
         MAXIMUM_DISCUSSION_TITLE_BYTES,
     ),
+    ("maximumExcerptCharacters", MAXIMUM_EXCERPT_CHARACTERS),
     ("maximumExternalUrlBytes", MAXIMUM_EXTERNAL_URL_BYTES),
     ("maximumFindQueryBytes", MAXIMUM_FIND_QUERY_BYTES),
     ("maximumGeometryMagnitude", MAXIMUM_GEOMETRY_MAGNITUDE),
@@ -224,11 +235,13 @@ struct Field {
     kind: Kind,
     nullable: bool,
     /// Name of the entry in [`LIMITS`] that bounds this value: the largest absolute value of an
-    /// integer or number, the longest string (or longest item of a string array) in bytes, or the
-    /// most items of a record array.
+    /// integer or number, the longest string (or longest item of a string array) in bytes (in
+    /// characters when `characters`), or the most items of a record array.
     limit: Option<&'static str>,
     /// A number must not be negative (a length or a document offset).
     non_negative: bool,
+    /// A string limit counts characters (Unicode scalar values) instead of bytes.
+    characters: bool,
 }
 
 impl Field {
@@ -239,6 +252,7 @@ impl Field {
             nullable: false,
             limit: None,
             non_negative: false,
+            characters: false,
         }
     }
     const fn nullable(mut self) -> Self {
@@ -253,6 +267,12 @@ impl Field {
         self.non_negative = true;
         self
     }
+    /// A string limit counted in characters (Unicode scalar values) instead of bytes.
+    const fn characters(mut self, limit: &'static str) -> Self {
+        self.limit = Some(limit);
+        self.characters = true;
+        self
+    }
     fn describe(&self) -> Value {
         let mut description = self.kind.describe();
         let object = description
@@ -263,6 +283,9 @@ impl Field {
         }
         if let Some(limit) = self.limit {
             object.insert("limit".into(), Value::String(limit.into()));
+        }
+        if self.characters {
+            object.insert("limitIn".into(), json!("characters"));
         }
         if self.non_negative {
             object.insert("minimum".into(), json!(0));
@@ -524,6 +547,21 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "messageSelection",
+        purpose: "The person's text selection changed in a discussion transcript. It lies in the body of one posted message (`messageID`, the id of its `article` without `message-`), outside the message's reported work, quote cards and side-chat links; `excerpt` is its text with white space runs collapsed, or null with `tooLong` true when it has more than `maximumExcerptCharacters` characters; `geometry` is where the selection is. `messageID`, `excerpt` and `geometry` are null and `tooLong` is false when no such selection exists (it was cleared, collapsed or reaches outside one message body). The host decides whether to offer a reply.",
+        fields: &[
+            GENERATION,
+            Field::new("messageID", Kind::String)
+                .nullable()
+                .limited("maximumIdentifierBytes"),
+            Field::new("excerpt", Kind::String)
+                .nullable()
+                .characters("maximumExcerptCharacters"),
+            Field::new("tooLong", Kind::Boolean),
+            Field::new("geometry", Kind::Record("viewportRectangle")).nullable(),
+        ],
+    },
+    Message {
         name: "openDocumentLink",
         purpose: "The user followed a link to another document of the specification; the host opens it, never the frame.",
         fields: &[
@@ -549,6 +587,14 @@ const MESSAGES: &[Message] = &[
             GENERATION,
             Field::new("path", Kind::String).limited("maximumReferencePathBytes"),
             Field::new("line", Kind::Integer).limited("maximumCitationLine"),
+        ],
+    },
+    Message {
+        name: "openSideChat",
+        purpose: "The person chose a side-chat link below a message of a discussion transcript (the `span` carrying `data-ps-side-chat`, whose value is `conversationID`). The host shows that side chat beside its parent, or refuses when the discussion no longer lists it.",
+        fields: &[
+            GENERATION,
+            Field::new("conversationID", Kind::String).limited("maximumIdentifierBytes"),
         ],
     },
     Message {
@@ -725,6 +771,17 @@ const HOST_MESSAGES: &[HostMessage] = &[
         function: "peerSpecRevealAnchor",
         purpose: "Scrolls a heading anchor into view.",
         arguments: &[Field::new("anchor", Kind::String)],
+    },
+    HostMessage {
+        name: "revealMessage",
+        function: "peerSpecRevealMessage",
+        purpose: "Shows a posted message of the discussion transcript (`messageID`) a third of the way down the view and briefly highlights the first match of `excerpt` in its body, or the whole message when `excerpt` is null or no longer found there, with the tint of revealSpan; returns false when the transcript has no such message.",
+        arguments: &[
+            Field::new("messageID", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("excerpt", Kind::String)
+                .nullable()
+                .characters("maximumExcerptCharacters"),
+        ],
     },
     HostMessage {
         name: "revealSpan",
@@ -1026,6 +1083,12 @@ pub fn document() -> String {
                 "attribute": PEER_TOKEN_ATTRIBUTE,
                 "pinAttribute": PEER_TOKEN_PIN_ATTRIBUTE,
             },
+            "sideChat": {
+                "attribute": SIDE_CHAT_ATTRIBUTE,
+            },
+            "sourceMessage": {
+                "attribute": SOURCE_MESSAGE_ATTRIBUTE,
+            },
         },
         "diagnostics": { "rejectedMessageFunction": REJECTION_REPORT_FUNCTION },
         "limits": limits,
@@ -1171,6 +1234,10 @@ fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String>
             checked_external_url(payload["url"].as_str().unwrap_or_default()).map(|_| ())
         }
         "linkMenu" => check_link_menu(payload),
+        "messageSelection" => check_message_selection(payload),
+        "openSideChat" if payload["conversationID"].as_str().unwrap_or_default().is_empty() => {
+            Err("conversationID is empty".into())
+        }
         "openFileCitation" => {
             let path = payload["path"].as_str().unwrap_or_default();
             if path.is_empty() || path.chars().any(char::is_control) {
@@ -1249,6 +1316,27 @@ fn check_document_link(payload: &Map<String, Value>) -> Result<(), String> {
             .map(|_| ())
             .map_err(|error| format!("fragment is not a heading anchor: {error}")),
         None => Ok(()),
+    }
+}
+
+/// A message selection names a message with a non-empty excerpt, or with `tooLong` and no excerpt,
+/// or is the clearing message that names no message and nothing else.
+fn check_message_selection(payload: &Map<String, Value>) -> Result<(), String> {
+    let too_long = payload["tooLong"].as_bool().unwrap_or_default();
+    if payload["messageID"].is_null() {
+        return if payload["excerpt"].is_null() && !too_long && payload["geometry"].is_null() {
+            Ok(())
+        } else {
+            Err("a selection without a message carries no excerpt, geometry or tooLong".into())
+        };
+    }
+    if payload["messageID"].as_str().unwrap_or_default().is_empty() {
+        return Err("messageID is empty".into());
+    }
+    match (payload["excerpt"].as_str(), too_long) {
+        (Some(excerpt), false) if !excerpt.trim().is_empty() => Ok(()),
+        (None, true) => Ok(()),
+        _ => Err("a selection carries either a non-empty excerpt or tooLong".into()),
     }
 }
 
@@ -1374,7 +1462,11 @@ fn check_value(field: &Field, value: &Value) -> Result<(), String> {
             let text = value
                 .as_str()
                 .ok_or_else(|| format!("{name} is not a string"))?;
-            within(text.len() as u64, "has a length of")
+            if field.characters {
+                within(text.chars().count() as u64, "has a character count of")
+            } else {
+                within(text.len() as u64, "has a length of")
+            }
         }
         Kind::Integer => {
             let number = whole_number(value).ok_or_else(|| {
@@ -1924,9 +2016,11 @@ mod tests {
                 "focusedDiscussionPlacement",
                 "inlineSlots",
                 "linkMenu",
+                "messageSelection",
                 "openDocumentLink",
                 "openExternalLink",
                 "openFileCitation",
+                "openSideChat",
                 "pointerModeRequest",
                 "repairDiagram",
                 "showInstructions",
@@ -2075,6 +2169,84 @@ mod tests {
         }
         assert!(matches!(
             check(json!({ "generation": "2", "messageID": "m-1", "digest": digest })),
+            FrameMessage::Superseded { .. }
+        ));
+    }
+
+    #[test]
+    fn a_message_selection_is_a_bounded_excerpt_of_one_message_or_the_clearing_message() {
+        let check = |payload: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "messageSelection", "payload": payload }),
+                "3",
+            )
+        };
+        let geometry = json!({ "x": 0.1, "y": 0.2, "width": 0.3, "height": 0.05 });
+        let selected = |message: Value, excerpt: Value, too_long: bool, geometry: &Value| {
+            json!({ "generation": "3", "messageID": message, "excerpt": excerpt,
+                    "tooLong": too_long, "geometry": geometry })
+        };
+        // Four thousand 4-byte characters are within the limit, which counts characters.
+        let longest = "\u{1D538}".repeat(MAXIMUM_EXCERPT_CHARACTERS as usize);
+        for payload in [
+            selected(json!("m-1"), json!("a quoted sentence"), false, &geometry),
+            selected(json!("m-1"), json!("a quoted sentence"), false, &json!(null)),
+            selected(json!("m-1"), json!(longest), false, &geometry),
+            selected(json!("m-1"), json!(null), true, &geometry),
+            selected(json!(null), json!(null), false, &json!(null)),
+        ] {
+            assert!(
+                matches!(check(payload.clone()), FrameMessage::RendererMessage { .. }),
+                "{payload}"
+            );
+        }
+        let too_many = "x".repeat(MAXIMUM_EXCERPT_CHARACTERS as usize + 1);
+        for payload in [
+            selected(json!("m-1"), json!(too_many), false, &geometry),
+            selected(json!(""), json!("text"), false, &geometry),
+            selected(json!("m-1"), json!("   "), false, &geometry),
+            selected(json!("m-1"), json!(null), false, &geometry),
+            selected(json!("m-1"), json!("text"), true, &geometry),
+            selected(json!(null), json!("text"), false, &json!(null)),
+            selected(json!(null), json!(null), true, &json!(null)),
+            selected(json!(null), json!(null), false, &geometry),
+            json!({ "generation": "3", "messageID": "m-1", "excerpt": "text", "tooLong": false }),
+        ] {
+            assert!(
+                matches!(check(payload.clone()), FrameMessage::Rejected { .. }),
+                "{payload}"
+            );
+        }
+        let mut earlier = selected(json!(null), json!(null), false, &json!(null));
+        earlier["generation"] = json!("2");
+        assert!(matches!(check(earlier), FrameMessage::Superseded { .. }));
+    }
+
+    #[test]
+    fn opening_a_side_chat_names_its_conversation() {
+        let check = |payload: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "openSideChat", "payload": payload }),
+                "3",
+            )
+        };
+        assert!(matches!(
+            check(json!({ "generation": "3", "conversationID": "c-1" })),
+            FrameMessage::RendererMessage { .. }
+        ));
+        for payload in [
+            json!({ "generation": "3", "conversationID": "" }),
+            json!({ "generation": "3", "conversationID": null }),
+            json!({ "generation": "3", "conversationID": "x".repeat(513) }),
+            json!({ "generation": "3" }),
+        ] {
+            assert!(
+                matches!(check(payload.clone()), FrameMessage::Rejected { .. }),
+                "{payload}"
+            );
+        }
+        assert!(matches!(
+            check(json!({ "generation": "2", "conversationID": "c-1" })),
             FrameMessage::Superseded { .. }
         ));
     }

@@ -1,7 +1,7 @@
 import { type KeyboardEvent, type Ref, useMemo } from "react";
 
 import { Button, InlineNotice, SelectableList, useMinuteClock } from "../../components";
-import type { Draft } from "../../generated/bindings";
+import type { Draft, SideChatParent } from "../../generated/bindings";
 import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSessions";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { PostedDiscussionRow } from "./DiscussionRow";
@@ -29,7 +29,10 @@ import {
   groupHeadingAt,
   inDocumentOrder,
   inPlace,
+  nestSideChats,
   placeFilterLabels,
+  sideChatParentOf,
+  sideChatPlace,
 } from "./discussionsViewModel";
 import { FilterMenu } from "./FilterMenu";
 import { OneSessionStrip } from "./OneSessionStrip";
@@ -95,7 +98,7 @@ export function DiscussionList({
    * A row was opened, by Enter or by a click; `entry` is the list entry's id (a discussion's id, or
    * a draft's entry id). A click selects and opens in one event, before the selection is drawn.
    */
-  onOpen: (via: "keyboard" | "pointer", entry: string) => void;
+  onOpen: (via: "keyboard" | "pointer", entry: string, sideChat: SideChatParent | null) => void;
 }) {
   const discussions = useDiscussionActions();
   const { specificationId, canComment } = useDiscussionScope();
@@ -133,8 +136,11 @@ export function DiscussionList({
       shownPath,
     ),
   );
-  const entries =
-    order === "activity" ? listed : allLoaded ? inDocumentOrder(listed, anchorOf, documentPaths) : [];
+  // Side chats follow their parent in both orders (REQ-257.3).
+  const entries = nestSideChats(
+    order === "activity" ? listed : allLoaded ? inDocumentOrder(listed, anchorOf, documentPaths) : [],
+    listed,
+  );
   // The discussions the list holds, which name the One session strip's requests.
   const summaries = useMemo(
     () =>
@@ -159,11 +165,15 @@ export function DiscussionList({
     else discussions.selectDraft(draftId);
   };
 
+  const openRow = (via: "keyboard" | "pointer", id: string) => {
+    const entry = entries.find((candidate) => entryId(candidate) === id);
+    onOpen(via, id, entry === undefined ? null : sideChatParentOf(entry));
+  };
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const inList = event.target instanceof Element && event.target.closest('[role="listbox"]') !== null;
     if (inList && event.key === "Enter" && !event.altKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
-      if (selectedEntryId !== undefined) onOpen("keyboard", selectedEntryId);
+      if (selectedEntryId !== undefined) openRow("keyboard", selectedEntryId);
     }
   };
   // Document order has loaded every page.
@@ -239,7 +249,7 @@ export function DiscussionList({
           selectedId={selectedEntryId}
           onSelect={choose}
           onActivate={(id) => {
-            onOpen("pointer", id);
+            openRow("pointer", id);
           }}
           groupHeading={(entry, index) => {
             const heading = groupHeadingAt(entries, index);
@@ -264,10 +274,12 @@ export function DiscussionList({
           }
           renderItem={(entry) =>
             entry.kind === "draft" ? (
-              <DraftRow draft={entry.draft} />
+              <DraftRow draft={entry.draft} depth={entry.depth} sidePlace={sideChatPlaceOf(entry)} />
             ) : (
               <PostedDiscussionRow
                 summary={entry.summary}
+                depth={entry.depth}
+                sidePlace={sideChatPlaceOf(entry)}
                 anchor={anchors.anchors.get(entry.summary.id)}
                 status={rowAgentStatus(entry.summary, jobs)}
                 now={now}
@@ -298,10 +310,25 @@ function emptyListText(place: PlaceFilter, showResolved: boolean): string {
   return place === "all" && !showResolved ? "No discussions yet" : "No discussions match these filters";
 }
 
+/** The place text of a side chat row that is not nested under its parent; `null` for a nested row or any other. */
+function sideChatPlaceOf(entry: DiscussionEntry): string | null {
+  return entry.depth === 1 ? null : sideChatPlace(entry);
+}
+
 /** The row of an unposted discussion: the first line of what is written so far, or "New discussion". */
-function DraftRow({ draft }: { draft: Draft }) {
+function DraftRow({
+  draft,
+  depth,
+  sidePlace,
+}: {
+  draft: Draft;
+  depth: 0 | 1;
+  /** A side chat's place when it is not nested under its parent. */
+  sidePlace: string | null;
+}) {
   const snapshot = useComposerSnapshot(useComposerSession(draft));
-  const place = rowPlace(draft.scope, useDraftAnchors().get(draft.id));
+  const anchor = useDraftAnchors().get(draft.id);
+  const place = draft.side_chat_parent === null ? rowPlace(draft.scope, anchor) : sidePlace;
   const firstLine = snapshot.projection.text
     .split("\n")
     .map((line) => line.trim())
@@ -313,7 +340,7 @@ function DraftRow({ draft }: { draft: Draft }) {
         ? `${firstLine.slice(0, draftPreviewCharacters)}…`
         : firstLine;
   return (
-    <div className="discussion-row" data-draft="">
+    <div className="discussion-row" data-draft="" data-depth={depth || undefined}>
       <span className="discussion-row-heading">
         <span className="discussion-row-title">{preview}</span>
       </span>

@@ -801,6 +801,16 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "sqlite_autoindex_agent_validator_corrections_1",
             "sqlite_autoindex_agent_validator_corrections_2",
             "sqlite_autoindex_agent_validator_corrections_3",
+            "sqlite_autoindex_draft_excerpt_replies_1",
+            "sqlite_autoindex_follow_up_excerpt_replies_1",
+            "sqlite_autoindex_message_excerpt_replies_1",
+            "draft_version_excerpt_replies_deleted",
+            "message_excerpt_replies_deleted",
+            "follow_up_excerpt_replies_deleted",
+            "sqlite_autoindex_side_chats_1",
+            "side_chats_parent",
+            "sqlite_autoindex_draft_side_chats_1",
+            "draft_side_chats_deleted",
         ]
         .map(str::to_owned),
     );
@@ -3268,4 +3278,88 @@ fn schema_44_upgrade_keeps_projects_without_a_design_system() {
     );
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 43).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 45 (SPEC-033) adds the excerpt replies of draft revisions, follow-ups and messages and
+/// the side chats' links: every row of a schema 44 store is kept, the new tables start empty, each
+/// holder's rows go with it by trigger, and a schema 44 build refuses the upgraded store.
+#[test]
+fn schema_45_upgrade_keeps_rows_and_adds_excerpt_replies_and_side_chats() {
+    let scratch = Scratch::new("excerpt-replies-upgrade");
+    populated_schema_31(&scratch);
+    let owned = {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..44 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        db.execute_batch("PRAGMA user_version=44; COMMIT; PRAGMA foreign_keys=ON;")
+            .unwrap();
+        owned_rows(&db)
+    };
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let tables = [
+        "draft_excerpt_replies",
+        "follow_up_excerpt_replies",
+        "message_excerpt_replies",
+        "side_chats",
+        "draft_side_chats",
+    ];
+    for table in tables {
+        assert_eq!(
+            db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0,
+            "{table}"
+        );
+    }
+    db.execute_batch(
+        "PRAGMA foreign_keys=OFF;
+         INSERT INTO discussion_follow_ups(id,conversation_id,body,mode) VALUES('f45','d1','','Ask');
+         INSERT INTO draft_excerpt_replies VALUES('dr1',2,0,'m2','Quoted','Note');
+         INSERT INTO follow_up_excerpt_replies VALUES('f45',0,'m2','Quoted','');
+         INSERT INTO message_excerpt_replies VALUES('m1',0,'m2','Quoted','Note');
+         INSERT INTO draft_side_chats VALUES('dr1','d2','m2','Quoted');
+         INSERT INTO side_chats(conversation_id,parent_conversation_id,parent_message_id,excerpt)
+             VALUES('d1','d2','m2','Quoted');",
+    )
+    .unwrap();
+    assert!(
+        db.execute(
+            "INSERT INTO message_excerpt_replies VALUES('m1',1,'m2','','')",
+            []
+        )
+        .is_err(),
+        "an excerpt is not empty"
+    );
+    db.execute_batch(
+        "DELETE FROM messages WHERE id='m1';
+         DELETE FROM discussion_follow_ups WHERE id='f45';
+         DELETE FROM draft_versions WHERE draft_id='dr1';
+         DELETE FROM drafts WHERE id='dr1';
+         PRAGMA foreign_keys=ON;",
+    )
+    .unwrap();
+    for table in &tables[..tables.len() - 2] {
+        assert_eq!(
+            db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0,
+            "{table} rows go with their holder"
+        );
+    }
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM draft_side_chats", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0,
+        "a draft's link goes with the draft"
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 44).unwrap(), StoreGeneration::Newer);
 }

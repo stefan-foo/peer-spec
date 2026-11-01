@@ -17,6 +17,7 @@ import {
   parseSelectedPassage,
 } from "./commentTarget";
 import { ContentFrameChannel, type FrameDiagnostic } from "./contentFrame";
+import { type MessageSelection, parseMessageSelection } from "./messageSelection";
 import { type DiagramReport, DiagramControls, parseDiagramReport } from "./DiagramControls";
 import { copyFrameText } from "./frameCopy";
 import { type FrameLink, type LinkMenuRequest, linkMenuActions, parseLinkMenu } from "./frameLinks";
@@ -186,6 +187,25 @@ interface ContentSurfaceProps {
    * with no position of this window opens, and told where scrolling comes to rest.
    */
   reading?: ContentReading;
+  /**
+   * Content laid over a transcript at scroll-content coordinates, such as the bar a selection in a
+   * message offers. Only its own elements take pointer input. A document passes its overlay through
+   * `discussions` instead.
+   */
+  overlay?: ReactNode | undefined;
+  /**
+   * The person's selection inside one posted message of a transcript changed (`null`: there is none
+   * any more), as the renderer reports it.
+   */
+  onMessageSelection?: ((selection: MessageSelection | null) => void) | undefined;
+  /** The person chose a side-chat link below a message of a transcript (`openSideChat`). */
+  onOpenSideChat?: ((conversationId: string) => void) | undefined;
+  /**
+   * A message of the transcript to bring into view, with the excerpt to highlight in it (or the whole
+   * message when `excerpt` is `null` or no longer found there); `serial` tells a repeated request from a stale one.
+   */
+  messageReveal?: { messageId: string; excerpt: string | null; serial: number } | null | undefined;
+  onMessageRevealed?: ((serial: number) => void) | undefined;
 }
 
 /** The persisted reading position of documents, in ten-thousandths of their scrollable height. */
@@ -302,6 +322,11 @@ export function ContentSurface({
   suggestions,
   onEndInView,
   reading,
+  overlay,
+  onMessageSelection,
+  onOpenSideChat,
+  messageReveal = null,
+  onMessageRevealed,
 }: ContentSurfaceProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -333,7 +358,7 @@ export function ContentSurface({
   // The open discussion's pin is reported to the discussion tether while it is drawn in this window
   // and this surface shows the document of the open discussion.
   const tethers = useTetherActive() && !hidden && (discussions?.focused ?? null) !== null;
-  const commentOverlay = discussions?.overlay;
+  const commentOverlay = discussions?.overlay ?? overlay;
   useLayoutEffect(() => {
     const element = commentLayerRef.current;
     const viewport = scrollerRef.current;
@@ -362,6 +387,8 @@ export function ContentSurface({
     onEndInView,
     reading,
     tethers,
+    onMessageSelection,
+    onOpenSideChat,
   });
   useEffect(() => {
     latest.current = {
@@ -382,6 +409,8 @@ export function ContentSurface({
       onEndInView,
       reading,
       tethers,
+      onMessageSelection,
+      onOpenSideChat,
     };
   });
   // The newest open pin report applied; a reloaded frame counts from 1 again.
@@ -736,6 +765,22 @@ export function ContentSurface({
           } else if (name === "sourceSelection") {
             const passage = parseSelectedPassage(payload, frameSize());
             if (passage !== undefined) latest.current.discussions?.onSelection?.(passage);
+          } else if (name === "messageSelection") {
+            if (
+              payloadField(payload, "generation") === channelRef.current?.generation &&
+              !latest.current.hidden
+            ) {
+              const selection = parseMessageSelection(payload, frameSize());
+              if (selection !== undefined) latest.current.onMessageSelection?.(selection);
+            }
+          } else if (name === "openSideChat") {
+            const conversationId = payloadField(payload, "conversationID");
+            if (
+              payloadField(payload, "generation") === channelRef.current?.generation &&
+              !latest.current.hidden &&
+              typeof conversationId === "string"
+            )
+              latest.current.onOpenSideChat?.(conversationId);
           } else if (name === "repairDiagram") {
             const generation = payloadField(payload, "generation");
             const span = payloadField(payload, "sourceSpan");
@@ -1039,6 +1084,29 @@ export function ContentSurface({
       },
     );
   }, [ready, rendered, renderedGeneration, content, reveal, onRevealed, report]);
+
+  // A message to bring into view (a quote card's source, or the parent of a side chat).
+  useEffect(() => {
+    const channel = channelRef.current;
+    if (
+      !ready ||
+      channel === null ||
+      hidden ||
+      messageReveal === null ||
+      renderedGeneration === null ||
+      renderedGeneration !== channel.generation
+    )
+      return;
+    const { messageId, excerpt, serial } = messageReveal;
+    channel
+      .call("revealMessage", { messageID: messageId, excerpt })
+      .catch((error: unknown) => {
+        report({ kind: "failed", message: `The message could not be shown: ${String(error)}` });
+      })
+      .finally(() => {
+        onMessageRevealed?.(serial);
+      });
+  }, [ready, hidden, messageReveal, renderedGeneration, onMessageRevealed, report]);
 
   // Markers that changed without a new render (a discussion changed, an anchor moved).
   const markers = discussions?.markers;
