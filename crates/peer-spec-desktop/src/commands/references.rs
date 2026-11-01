@@ -2,6 +2,9 @@
 //! citation (or checks the link) and decides how it may be opened; the host only acts on that
 //! decision through [`ShellAction`], which uses the opener plugin's Rust functions. The plugin
 //! itself is not registered, so the interface has none of its commands.
+//! A file is opened with the person's saved editor (`external_application_path` of the presentation
+//! preferences) or, when none is saved or the action asks for it, the system association; the
+//! interface never names a program.
 
 use std::path::PathBuf;
 
@@ -9,20 +12,34 @@ use peer_spec_core::conversations::DiscussionOwner;
 use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::checked_external_url;
 use peer_spec_core::{Lane, WorkbenchError, WorkbenchFailure};
+use serde::Deserialize;
 use tauri::State;
 
 use super::{failure, submit, workbench};
 use crate::external_launch::ShellAction;
 use crate::state::LaunchedWorkbench;
 
+/// How an explicit action opens an inventory document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentDestination {
+    /// The saved editor, or the system association when none is saved.
+    PreferredEditor,
+    /// The system association, whatever editor is saved.
+    SystemDefault,
+    /// Select the file in the file manager without opening it.
+    Reveal,
+}
+
 /// Resolves `reference` against the discussion's `owner` (its specification, or a project
 /// discussion's repository root) and acts on it: a launcher is
 /// revealed in the file manager and a repository text file is opened with the system default
-/// application. A specification document is returned unopened, for the interface to show in the
-/// reader. Runs only on a user's click; the resolved target is returned in every case.
+/// application, or the saved editor when one is chosen. A specification document is returned
+/// unopened, for the interface to show in the reader. Runs only on a user's click; the resolved
+/// target is returned in every case.
 ///
-/// On macOS the saved external application is used; IntelliJ receives the verified line and
-/// chooses an already-open containing project. Other platforms keep their system association.
+/// On macOS IntelliJ receives the verified line and chooses an already-open containing project;
+/// elsewhere the saved editor gets only the path, since the host cannot tell which program it is.
 /// An outside-repository target is returned unopened unless `confirmed_outside_path` exactly
 /// matches its freshly resolved path, as shown in the interface's confirmation dialog.
 #[tauri::command(rename_all = "snake_case")]
@@ -49,15 +66,17 @@ pub async fn open_reference(
     perform_target(target, false, application).await
 }
 
-/// Opens or reveals the shown inventory document, using only the core's checked destination and
-/// opening policy. A reveal request can never upgrade a reveal-only result into an open.
+/// Opens or reveals an inventory document, using only the core's checked target and opening
+/// policy; `destination` only picks among the saved editor, the system association and the file
+/// manager. A reveal-only result is never upgraded into an open.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn open_document_externally(
     launched: State<'_, LaunchedWorkbench>,
     specification_id: String,
     relative_path: String,
-    reveal: bool,
+    destination: DocumentDestination,
 ) -> Result<ReferenceTarget, WorkbenchFailure> {
+    let reveal = destination == DocumentDestination::Reveal;
     let workbench = workbench(&launched)?;
     let (target, application) = submit(Lane::Interactive, move |cancellation| {
         let target = workbench.resolve_document_reference(
@@ -65,7 +84,9 @@ pub async fn open_document_externally(
             &relative_path,
             &cancellation,
         )?;
-        let application = if !reveal && matches!(&target, ReferenceTarget::OpenInEditor { .. }) {
+        let application = if destination == DocumentDestination::PreferredEditor
+            && matches!(&target, ReferenceTarget::OpenInEditor { .. })
+        {
             editor_application(&workbench)?
         } else {
             String::new()
@@ -167,10 +188,17 @@ async fn perform_target(
             _ => action.perform(),
         };
         #[cfg(not(target_os = "macos"))]
-        let opened = {
-            let _ = application;
-            action.perform()
+        let action = match action {
+            // The saved editor may have been uninstalled since it was chosen.
+            ShellAction::Open(path) if !application.is_empty() => {
+                let application = PathBuf::from(application);
+                crate::external_launch::check_launchable_editor(&application)?;
+                ShellAction::OpenWith { application, path }
+            }
+            action => action,
         };
+        #[cfg(not(target_os = "macos"))]
+        let opened = action.perform();
         opened.map_err(|error| WorkbenchError::Unavailable(action.failure_message(&error)))
     })
     .await
@@ -254,17 +282,9 @@ mod tests {
     }
 }
 
-/// Reads only the platform's supported saved editor; Windows/Linux retain their shell association.
+/// The saved editor's path, empty when the person never chose one (the system association).
 fn editor_application(workbench: &peer_spec_core::Workbench) -> Result<String, WorkbenchError> {
-    #[cfg(target_os = "macos")]
-    {
-        Ok(workbench
-            .presentation_preferences()?
-            .external_application_path)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = workbench;
-        Ok(String::new())
-    }
+    Ok(workbench
+        .presentation_preferences()?
+        .external_application_path)
 }

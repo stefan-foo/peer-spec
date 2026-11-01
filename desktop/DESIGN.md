@@ -1419,6 +1419,22 @@ src/features/repositories src/components`; real-window scenarios `match-version`
       `share-join` (`node scripts/e2e/run.mjs match-version share-join` after `pwsh
 scripts/run-desktop.ps1 -BuildOnly`). Not captured in the real app: a stop, the worktree and
       Use routes, Show worktree, the host's menu, and the footer's fixes.
+89. **Files without a preview and the saved editor follow Windows** (2026-10-09, reader parity with
+    `ExternalFileOpenButton`). A file the reader cannot preview shows the Swift screen (file icon, name,
+    "Peer Spec can't preview this file.", prominent **Open in native app**) beside **Reveal in
+    Explorer**; it always uses the file's system association and never the saved editor, as on
+    macOS, and showing a file launches nothing. Departures: Swift's Open split button and its menu
+    (installed editors, **Other application…**, **Use default application**) have no Windows
+    equivalent to enumerate, so the saved
+    editor is chosen in Settings > General > Editor (**Choose…**, the native file dialog filtered to
+    `.exe`, through the same `choose_program_file` dialog as a provider program; **Use default**) and is used by **Open in editor** and clicked file citations. There is
+    no one-shot "other application" choice and no HTML-in-browser special case: Windows associates
+    `.html` with the browser. The host starts the editor with the document's path as its only
+    argument, outside the application job like every other open (`external_launch.rs`), and
+    re-checks that it is still a startable `.exe`. Focused validation: `npx vitest run
+src/features/reader/UnsupportedFileView.test.ts src/features/reader/useExternalOpening.test.ts`
+    from `desktop/`, `cargo test -p peer-spec-desktop`; on screen: `node scripts/e2e/run.mjs
+other-files`.
 
 ## Implementation map
 
