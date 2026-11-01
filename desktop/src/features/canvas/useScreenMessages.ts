@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 
 import type {
   DesignBounds,
+  DesignLink,
   DesignMessage,
   DesignPick,
   DesignView,
@@ -30,6 +31,11 @@ export interface ScreenMessageHandlers {
   stepClicked?: (id: string, step: string, clicked: boolean) => void;
   /** Play: a click on nothing that starts a step (`Missed`). */
   missed?: (id: string) => void;
+  /**
+   * Play: a link of the design was clicked (`Link`), resolved by the core. `clicked`: the person had
+   * just clicked when the message arrived ({@link personJustActed}).
+   */
+  link?: (id: string, link: DesignLink, clicked: boolean) => void;
   /** The element under the pointer on a screen holding Select (`Hover`). */
   hover?: (id: string, view: DesignView, bounds: DesignBounds | null) => void;
   /**
@@ -60,10 +66,10 @@ interface ScreenArrival extends FrameArrival {
  * The frames' side of the canvas (SPEC-024 design §20): one listener for every live screen. A
  * message counts only when it comes from a live screen's window; the core checks each one for that
  * screen's view, in the order they arrived (`useCheckedFrameMessages`, which also drops floods).
- * The canvas acts on `Ready` and `StepBoxes` (links and blocked requests change nothing here) and,
- * while screens hold Select (`toolActive`: a step's start element, or places with the canvas's
- * Select tool), on `Hover`, `Pick`, `Clear` and `Boxes`; Play holds the `play` tool (`toolActive`)
- * and also acts on `StepClicked`, `Missed` and forwarded keys. Returns why a message could not be
+ * The canvas acts on `Ready` and `StepBoxes` (blocked requests change nothing here) and, while
+ * screens hold Select (`toolActive`: a step's start element, or places with the canvas's Select
+ * tool), on `Hover`, `Pick`, `Clear` and `Boxes`; Play holds the `play` tool (`toolActive`) and also
+ * acts on `StepClicked`, `Missed`, `Link` and forwarded keys. Returns why a message could not be
  * checked.
  */
 export function useScreenMessages(
@@ -98,6 +104,8 @@ export function useScreenMessages(
         handlers.stepClicked?.(id, message.StepClicked.step, clicked);
       } else if ("Missed" in message) {
         handlers.missed?.(id);
+      } else if ("Link" in message) {
+        handlers.link?.(id, message.Link.link, clicked);
       } else if ("Hover" in message) {
         handlers.hover?.(id, view, message.Hover.bounds);
       } else if ("Pick" in message) {

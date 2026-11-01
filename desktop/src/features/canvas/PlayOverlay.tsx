@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button, Icon, IconButton, useReturnFocusOnClose } from "../../components";
-import type { DesignBounds, DesignView } from "../../generated/bindings";
+import type { DesignBounds, DesignLink, DesignView } from "../../generated/bindings";
 import { postToDesignFrame } from "../../ipc/design";
 import { useRoom } from "../design/useRoom";
 import { startElementBox } from "./canvasGeometry";
@@ -24,9 +24,11 @@ type StepStarts = ReadonlyMap<string, DesignBounds | null>;
  * Play (SPEC-024 REQ-233, design §21): covers the canvas with one screen at a time, live at its
  * state, at the largest size that fits (never above its own size), on a dark backdrop. The bar
  * names the screens of the shown screen's section (each one jumps to it), with Back, Restart and
- * Close. A click on an element a step starts from shows the step's target; a click elsewhere
- * briefly outlines the elements that do; steps without an element to click are buttons under the
- * screen. Esc or Close leaves Play and gives the focus back. View only: Play writes nothing.
+ * Close. A click on an element a step starts from shows the step's target; any other click reaches
+ * the design (its tabs, toggles and drawers work) and briefly outlines the elements that start a
+ * step; a link to another design the canvas shows goes to that screen; steps without an element to
+ * click are buttons under the screen. Esc or Close leaves Play and gives the focus back. View
+ * only: Play writes nothing.
  */
 export function PlayOverlay({
   model,
@@ -62,6 +64,24 @@ export function PlayOverlay({
     (stepId: string) => {
       const step = model.steps.find((candidate) => candidate.id === stepId && candidate.from_node === shown);
       if (step !== undefined && model.labels.has(step.to_node)) go(step.to_node);
+    },
+    [model, shown, go],
+  );
+
+  // A link of the shown design to another design of the specification goes to the canvas's screen
+  // of that file in that state, when the canvas has one; other links do nothing in Play.
+  const followLink = useCallback(
+    (link: DesignLink) => {
+      if (!("Design" in link)) return;
+      const { relative_path: file, fragment } = link.Design;
+      const from = model.screens.find((candidate) => candidate.id === shown);
+      const target = model.screens.find(
+        (candidate) =>
+          candidate.specificationId === from?.specificationId &&
+          candidate.file === file &&
+          candidate.state === (fragment === "" ? null : fragment),
+      );
+      if (target !== undefined) go(target.id);
     },
     [model, shown, go],
   );
@@ -175,6 +195,7 @@ export function PlayOverlay({
               trust={trust}
               scale={scale}
               onFollow={follow}
+              onLink={followLink}
               onReport={(reported) => {
                 setReport({ screen: screen.id, starts: reported });
               }}
@@ -231,6 +252,7 @@ function PlayScreen({
   trust,
   scale,
   onFollow,
+  onLink,
   onReport,
   onEscape,
 }: {
@@ -239,6 +261,8 @@ function PlayScreen({
   trust: string | null;
   scale: number;
   onFollow: (step: string) => void;
+  /** A link the person clicked in the design. */
+  onLink: (link: DesignLink) => void;
   onReport: (starts: StepStarts) => void;
   onEscape: () => void;
 }) {
@@ -280,6 +304,10 @@ function PlayScreen({
       },
       missed: () => {
         setMiss((current) => (current ?? 0) + 1);
+      },
+      // As with steps, a design's script cannot move Play to another screen by itself (D50).
+      link: (_id, link, clicked) => {
+        if (clicked) onLink(link);
       },
       key: (_id, key, acting) => {
         if (acting && key.key === "Escape" && !key.shift && !key.alt && !key.control && !key.meta) onEscape();

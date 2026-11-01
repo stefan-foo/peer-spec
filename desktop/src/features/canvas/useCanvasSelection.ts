@@ -370,6 +370,20 @@ export function useCanvasSelection({
     [activeTool, screenById, selection],
   );
 
+  /**
+   * The screen menu's Variations…: Select on and screen `node` selected as a whole, so the selection
+   * dialog opens on it with Variations (a whole screen is the one place a canvas varies, REQ-230).
+   */
+  const selectWholeScreen = useCallback(
+    (node: string) => {
+      const screen = screenById.get(node);
+      if (!canComment || screen === undefined) return;
+      setTool("select");
+      selection.selectScreen(placeScreenOf(screen), false);
+    },
+    [canComment, screenById, selection],
+  );
+
   const notShown = kept.filter((place) => {
     const offset = elementOffset(place);
     return (
@@ -403,6 +417,7 @@ export function useCanvasSelection({
     boxes,
     areaDrawn,
     screenChosen,
+    selectWholeScreen,
   };
 }
 

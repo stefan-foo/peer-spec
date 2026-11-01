@@ -12,7 +12,8 @@
   // the host set; `scroll` follows the document's scroll position once the host sent `scrollTo`
   // (rendered review); `stepBoxes` follow the start elements of a canvas screen's steps the host set
   // with `setSteps`; with Play, a click on one of those start elements (or inside it) posts
-  // `stepClicked` and any other click `missed`. The design's own scripts can post the same messages, so the host validates every
+  // `stepClicked` (and the design never sees it) and any other click `missed` (the design handles
+  // it). The design's own scripts can post the same messages, so the host validates every
   // one in the core (`check_design_message`) and never acts on anything but view state. It takes
   // `setTool`, `setPlaces`, `selectRelative`, `select`, `measure`, `preview`, `applyTweaks`,
   // `revertPreviews`, `scrollTo` and `setSteps` from its parent window only, checked against the protocol's limits. Previews
@@ -293,16 +294,19 @@
       places: places.map(offset => {
         const element = selectAll.call(document, `[${offsetAttribute}="${offset}"]`)[0];
         if (element === undefined) return { offset, bounds: null, visible: false, styles: null };
-        const bounds = boundsOf(element);
-        const style = computedStyle(element);
-        const visible = bounds.width > 0 && bounds.height > 0 && style.visibility !== "hidden"
-          && style.display !== "none";
-        return { offset, bounds, visible, styles: stylesOf(element) };
+        return { offset, bounds: boundsOf(element), visible: shown(element), styles: stylesOf(element) };
       }),
     });
   }
+  /** Whether `element` takes up space on screen and is not hidden, so a person can click it. */
+  function shown(element) {
+    const bounds = boundsOf(element);
+    const style = computedStyle(element);
+    return bounds.width > 0 && bounds.height > 0 && style.visibility !== "hidden" && style.display !== "none";
+  }
   // Step boxes (canvas, REQ-232.1): where the element each step starts from is, by step; null when
-  // its selector matches nothing or is not a selector.
+  // its selector matches nothing, is not a selector, or names an element without a visible size
+  // (Play then offers the step as a button).
   let steps = [];
   let stepBoxesScheduled = false;
   function reportStepBoxes() {
@@ -316,7 +320,7 @@
         } catch {
           element = null;
         }
-        return { step, bounds: element === null ? null : boundsOf(element) };
+        return { step, bounds: element === null || !shown(element) ? null : boundsOf(element) };
       }),
     });
   }
@@ -362,10 +366,12 @@
     subtree: true, childList: true, attributes: true, characterData: true,
   });
 
-  // Pointer: with Select or Play the probe takes the clicks before the design's handlers (it
-  // listens first, on the window while capturing) and reports what they select or start.
-  function takesClicks() {
-    return tool === "select" || tool === "play";
+  // Pointer: with Select the probe takes the clicks before the design's handlers (it listens
+  // first, on the window while capturing) and reports what they select; with Play it takes only
+  // the clicks on a step's start element (or inside it), so the design's own tabs, toggles and
+  // links keep working, and reports the others as misses.
+  function takesClicks(event) {
+    return tool === "select" || (tool === "play" && clickedStep(event) !== null);
   }
   function editingText() {
     const active = document.activeElement;
@@ -386,7 +392,7 @@
   }, true);
   for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "dblclick", "auxclick", "touchstart", "touchend"]) {
     listen.call(window, type, event => {
-      if (!takesClicks()) return;
+      if (!takesClicks(event)) return;
       event.stopImmediatePropagation();
       // Keeps focus and text selection where they are; touch keeps its scrolling.
       if (!type.startsWith("touch")) event.preventDefault();
@@ -448,15 +454,21 @@
     return null;
   }
   listen.call(window, "click", event => {
-    if (!takesClicks()) return;
-    event.stopImmediatePropagation();
-    event.preventDefault();
     if (tool === "play") {
       const step = clickedStep(event);
-      if (step === null) send("missed", {});
-      else send("stepClicked", { step });
+      if (step === null) {
+        // The design handles the click itself; the host outlines what starts a step.
+        send("missed", {});
+        return;
+      }
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      send("stepClicked", { step });
       return;
     }
+    if (!takesClicks(event)) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
     const target = targetOf(event);
     const place = target === null ? null : placeOf(target);
     if (place === null) {

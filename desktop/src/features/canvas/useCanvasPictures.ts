@@ -72,7 +72,7 @@ export function useCanvasPictures({
   stage,
   frames,
   settled,
-  dragging,
+  paused,
 }: {
   screens: DesignScreen[];
   /** Whether the project's screens run scripts (part of a picture's key). */
@@ -83,7 +83,11 @@ export function useCanvasPictures({
   frames: RefObject<LiveFrames>;
   /** The rested transform; `null` before the canvas first rested. */
   settled: StageTransform | null;
-  dragging: boolean;
+  /**
+   * No picture is taken now: something is moved or selected, or Tweaks previews show in the live
+   * screens, which a picture would keep.
+   */
+  paused: boolean;
 }) {
   const keys = useMemo(
     () =>
@@ -142,7 +146,7 @@ export function useCanvasPictures({
 
   useEffect(() => {
     const element = stage.current;
-    if (!known || settled === null || dragging || element === null || settled.scale < minimumPictureScale)
+    if (!known || settled === null || paused || element === null || settled.scale < minimumPictureScale)
       return;
     const timer = window.setTimeout(() => {
       if (capturing.current) return;
@@ -192,7 +196,7 @@ export function useCanvasPictures({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [known, settled, dragging, stage, frames, keys, pictures, rendered, round]);
+  }, [known, settled, paused, stage, frames, keys, pictures, rendered, round]);
 
   const pictureOf = useCallback(
     (screen: DesignScreen): ShownCanvasPicture | null => {
