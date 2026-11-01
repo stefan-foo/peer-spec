@@ -214,4 +214,17 @@ export async function run(app) {
     timeout: 20_000,
   });
   await window.screenshot("09-project-page-after-restart");
+
+  // A discussion listed on a page chosen in the sidebar opens there too; while it loads, its
+  // transcript keeps its room, so the composer stays at the bottom instead of jumping to the top.
+  await window.click(`.home-row:has(.home-row-title[title=${JSON.stringify(FIRST_COMMENT)}]) .home-row-main`);
+  await window.waitForSelector(THREAD);
+  if (await window.evaluate(`document.querySelector(${JSON.stringify(`${THREAD} .discussion-transcript-area[data-empty]`)}) !== null`)) {
+    throw new StepFailure("The opening discussion's transcript collapsed, so its composer sits at the top.");
+  }
+  await window.waitUntil(`the thread to show ${JSON.stringify(FIRST_COMMENT)}`, () =>
+    window.evaluateInFrame(`${THREAD} iframe.content-surface-frame`, `document.body?.innerText.includes(${JSON.stringify(FIRST_COMMENT)}) === true`),
+    { timeout: 20_000 },
+  );
+  await window.screenshot("10-project-thread-after-restart");
 }

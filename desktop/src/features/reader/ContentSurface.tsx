@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { InlineNotice } from "../../components";
+import { InlineNotice, LoadingStatus } from "../../components";
 import { runForwardedShortcut } from "../../app/appCommands";
 import { focusNextRegion } from "../../app/regionCycle";
 import { type OpenAttachmentRequest, parseOpenAttachment } from "../../ipc/attachments";
@@ -1416,6 +1416,12 @@ export function ContentSurface({
               )}
           </div>
         </div>
+        {/* A new frame takes a moment to start before it draws anything. */}
+        {!hidden && content !== null && rendered === null && (
+          <div className="content-surface-loading">
+            <LoadingStatus>{readingKind === "discussion" ? "Loading discussion…" : "Loading document…"}</LoadingStatus>
+          </div>
+        )}
         {discussions !== undefined && !hidden && (
           <ReaderOverview
             marks={overviewMarks}
