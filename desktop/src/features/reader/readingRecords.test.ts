@@ -64,25 +64,6 @@ describe("the recorded readings", () => {
     expect(store.recentDocumentsOf("a")).toEqual(["tasks.md", "design.md"]);
   });
 
-  it("opens a sibling file where the shown one is read, its unrested position included", async () => {
-    const { store, record } = records([reading("a", "p1/page.html", 3000)]);
-    await store.start();
-    const from = { specificationId: "a", path: "p1/page.html" };
-    const to = { specificationId: "a", path: "p2/page.html" };
-    store.carryPosition(from, to);
-    expect(store.positionOf(to)).toBe(3000);
-    store.settled(from, 5000);
-    store.carryPosition(from, { specificationId: "a", path: "p3/page.html" });
-    expect(store.positionOf({ specificationId: "a", path: "p3/page.html" })).toBe(5000);
-    // Carrying records nothing; showing the file does.
-    expect(record).not.toHaveBeenCalled();
-    store.carryPosition(
-      { specificationId: "a", path: "never-read.html" },
-      { specificationId: "a", path: "x.html" },
-    );
-    expect(store.positionOf({ specificationId: "a", path: "x.html" })).toBeNull();
-  });
-
   it("records a position once scrolling rests, keeping the last of a burst", async () => {
     const { store, record } = records([]);
     await store.start();

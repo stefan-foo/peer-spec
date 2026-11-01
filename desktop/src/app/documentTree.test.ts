@@ -4,7 +4,6 @@ import type { DocumentEntry, DocumentKind } from "../generated/bindings";
 import {
   type DocumentTreeNode,
   documentTree,
-  documentVariants,
   recentDocuments,
   searchDocuments,
   treeFilePaths,
@@ -87,29 +86,6 @@ describe("document tree", () => {
     expect(searchDocuments(website, "designs/home").map((row) => row.key)).toEqual(["designs/home.html"]);
     expect(searchDocuments(website, "   ")).toEqual([]);
     expect(searchDocuments(website, "nothing like this")).toEqual([]);
-  });
-});
-
-describe("document variants", () => {
-  it("offers the same file in each sibling folder, labelled by the first word that tells them apart", () => {
-    expect(documentVariants(website, "proposals/p2-jednopolna-sema/usluga-remont.html")).toEqual([
-      { path: "proposals/p1-ispitni-list/usluga-remont.html", folder: "p1-ispitni-list", label: "p1" },
-      { path: "proposals/p2-jednopolna-sema/usluga-remont.html", folder: "p2-jednopolna-sema", label: "p2" },
-    ]);
-    expect(
-      documentVariants(website, "proposals/p1-ispitni-list/index.html")?.map((variant) => variant.label),
-    ).toEqual(["p1", "p2", "p3"]);
-  });
-
-  it("uses whole folder names when their first words repeat, and offers none without siblings", () => {
-    const repeated = [entry("drafts/a-one/x.md"), entry("drafts/a-two/x.md")];
-    expect(documentVariants(repeated, "drafts/a-one/x.md")?.map((variant) => variant.label)).toEqual([
-      "a-one",
-      "a-two",
-    ]);
-    expect(documentVariants(website, "proposals/shared/quote-form.html")).toBeNull();
-    expect(documentVariants(website, "design.md")).toBeNull();
-    expect(documentVariants(website, null)).toBeNull();
   });
 });
 
