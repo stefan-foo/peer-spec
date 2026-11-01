@@ -1268,7 +1268,7 @@ fn variations_take_one_place_and_a_canvas_varies_a_whole_screen() {
     let error = fixture
         .send(fixture.request(&element, None, None, DesignAction::Variations))
         .unwrap_err();
-    assert!(error.to_string().contains("Open the screen for Variations"), "{error}");
+    assert!(error.to_string().contains("Open the design file for Variations"), "{error}");
     assert_eq!(fixture.written(), before);
 
     let screen = on_canvas(fixture.screen(), Some(element.revision));

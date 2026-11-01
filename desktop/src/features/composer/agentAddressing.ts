@@ -4,8 +4,8 @@
  * `@agent`, the `@` and `/` suggestions, Alt+1 and Shift+Tab. `/chat`, `/agent` and `@agent` set
  * To and remove the command text; `/design` stays visible and requests edits from your agent. No
  * agent token is written. `/ask` stays visible too: a message whose text holds it is answer only
- * ({@link answersOnly}), except after a leading `/design`, where it is text, and typing or choosing it sends the message to your agent when To was
- * Chat; Shift+Tab and the To menu add or remove it. `@person` only mentions. Every function returns the new text and choice together; the composer session applies
+ * ({@link answersOnly}), except after a leading `/design`, where it is text, and typing or choosing
+ * it sends the message to your agent when To was Chat; Shift+Tab and the To menu add or remove it. `@person` only mentions. Every function returns the new text and choice together; the composer session applies
  * both. Tokens of people come encoded by the core (`encode_peer_token`).
  */
 import type { EncodedPeerToken, PersonRef } from "../../generated/bindings";
@@ -61,7 +61,9 @@ function askWordsAnywhere(projection: Projection): number[] {
 /** Whether the text starts with the `/design` command (not a person's token). */
 function startsWithDesign(projection: Projection): boolean {
   return (
-    projection.text.startsWith("/") && typedDesign.test(projection.text) && mentionAt(projection, 0) === undefined
+    projection.text.startsWith("/") &&
+    typedDesign.test(projection.text) &&
+    mentionAt(projection, 0) === undefined
   );
 }
 
@@ -90,10 +92,7 @@ export interface TextSpan {
  * draft that is `/compact` alone when `compacts` lets it act. `/chat` and
  * `/agent` leave no text, so they have no span. A mention's own text never counts.
  */
-export function commandSpans(
-  projection: Projection,
-  options: { compacts: boolean },
-): TextSpan[] {
+export function commandSpans(projection: Projection, options: { compacts: boolean }): TextSpan[] {
   const spans = askWords(projection).map((start) => ({ start, end: start + askWord.length }));
   if (startsWithDesign(projection)) {
     spans.push({ start: 0, end: "/design".length });
