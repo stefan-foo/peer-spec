@@ -1171,7 +1171,7 @@ pub(crate) fn derive(
                 }
             }
         }
-        if !files::kind(path).is_text() {
+        if !files::is_editable_text(path) {
             excluded.push(excluded_file(path, ExcludedReason::NotText));
             continue;
         }
@@ -1224,7 +1224,7 @@ pub(crate) fn derive(
         if present.contains(path) || left_out {
             continue;
         }
-        if !files::kind(path).is_text() {
+        if !files::is_editable_text(path) {
             excluded.push(excluded_file(path, ExcludedReason::NotText));
         } else if entry.size as u64 > files::TEXT_LIMIT {
             excluded.push(excluded_file(path, ExcludedReason::TooLarge));

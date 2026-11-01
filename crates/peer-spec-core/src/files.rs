@@ -295,13 +295,22 @@ pub(crate) fn skipped_ignoring_case(name: &str) -> bool {
             .iter()
             .any(|prefix| lowercase.starts_with(prefix))
 }
-/// Whether `path` names a CSS stylesheet: not a document kind, but text a design's token edit
-/// writes (SPEC-024 design §25).
-pub(crate) fn is_stylesheet(path: &str) -> bool {
+/// Whether `path` names a design asset: a stylesheet (`.css`) or a script (`.js`) that designs
+/// load, such as a design system's `tokens.css` and `components.js`. Not a document kind (the
+/// navigator and the reader do not show it), but text that a design's token edit writes (SPEC-024
+/// design §25) and that agents may change through proposals.
+pub(crate) fn is_design_asset(path: &str) -> bool {
     Path::new(path)
         .extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("css"))
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("css") || extension.eq_ignore_ascii_case("js")
+        })
+}
+/// Whether `path` is text that proposals, own changes and local history may change: a text
+/// document kind ([`DocumentKind::is_text`]) or a design asset ([`is_design_asset`]).
+pub(crate) fn is_editable_text(path: &str) -> bool {
+    kind(path).is_text() || is_design_asset(path)
 }
 pub(crate) fn kind(path: &str) -> DocumentKind {
     let path = Path::new(path);

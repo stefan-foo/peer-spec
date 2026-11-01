@@ -546,6 +546,39 @@ fn added_and_deleted_files_are_whole_file_changes_not_missing_documents() {
     }
 }
 
+/// A design asset is no document the reader shows, so a changed stylesheet is reviewed as a
+/// whole-file block rather than listed as a passage no document could place.
+#[test]
+fn a_modified_design_asset_is_a_whole_file_change() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.root.join("spec/tokens.css"),
+        ":root { --accent: #06a; }\n",
+    )
+    .unwrap();
+    let app = fixture.app();
+    let proposal = fixture.propose_workspace(&app, |workspace| {
+        std::fs::write(workspace.join("tokens.css"), ":root { --accent: #0a6; }\n").unwrap();
+    });
+
+    let presentation = app
+        .proposal_presentation(&proposal.summary.proposal_id)
+        .unwrap();
+
+    assert_eq!(proposal.files.len(), 1, "{:?}", proposal.files);
+    assert_eq!(proposal.files[0].kind, crate::review::EntryKind::Modified);
+    let [file] = presentation.files.as_slice() else {
+        panic!("{:?}", presentation.files);
+    };
+    assert_eq!(file.relative_path, "tokens.css");
+    assert_eq!(
+        file.placement,
+        InlinePlacement::Unplaced {
+            reason: InlineUnplacedReason::WholeFileChange
+        }
+    );
+}
+
 #[test]
 fn presentation_of_a_real_proposal_places_it_and_offers_its_decisions() {
     let fixture = Fixture::new();
