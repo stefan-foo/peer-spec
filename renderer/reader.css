@@ -299,6 +299,50 @@ button.discussion-suggested-reply {
 button.discussion-suggested-reply:hover:not(:disabled) { background: color-mix(in srgb, CanvasText 9%, transparent); }
 button.discussion-suggested-reply:focus-visible { outline: 2px solid LinkText; outline-offset: 1px; }
 button.discussion-suggested-reply:disabled { color: color-mix(in srgb, CanvasText 45%, Canvas); }
+/* SPEC-033: the excerpts a message replies to lead its text, each a quote card with the person's note below it. The
+   renderer gives a card whose source message is still there the role of a button (it shows that message); a card whose
+   source was withdrawn only says so. A long excerpt is clipped to three lines. */
+.discussion-excerpt-replies { display: flex; flex-direction: column; gap: 4px; margin: 0 0 6px; min-width: 0; }
+.discussion-excerpt-reply { min-width: 0; }
+.discussion-quote-card {
+  display: flex; flex-direction: column; gap: 1px; padding: 1px 0 1px 8px; border-left: 2px solid color-mix(in srgb, CanvasText 42%, Canvas);
+  font-size: 12.5px; line-height: 1.4; color: color-mix(in srgb, CanvasText 68%, Canvas); overflow-wrap: anywhere;
+}
+.discussion-quote-card .quote-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.discussion-quote-card .quote-withdrawn { font-size: 11px; color: color-mix(in srgb, CanvasText 55%, Canvas); }
+.discussion-quote-card[role="button"] { cursor: default; }
+.discussion-quote-card[role="button"]:hover { color: CanvasText; border-left-color: CanvasText; }
+.discussion-quote-card[role="button"]:focus-visible { outline: 2px solid LinkText; outline-offset: 2px; }
+.discussion-transcript .discussion-message-body .discussion-quote-note { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The text of a revealed excerpt takes the tint of a revealed span; it is steady until it goes, which is also how
+   Reduce Motion shows it. */
+::highlight(revealed-excerpt) { background-color: color-mix(in srgb, var(--accent, Highlight) 30%, transparent); color: inherit; }
+/* SPEC-033: one link per side chat below the parent message, and "N more side chats" for the rest in a native
+   disclosure that opens in place. A dot says the side chat needs the person. The renderer makes the links of buttons,
+   so they reset the button's own look. */
+.discussion-side-chats { margin: 4px 0 0; min-width: 0; }
+.discussion-side-chats-more > summary, button.discussion-side-chat {
+  display: flex; align-items: center; gap: 5px; width: max-content; max-width: 100%; margin: 2px 0 0; padding: 0; border: 0;
+  background: none; font: 12.5px/1.45 system-ui, sans-serif; text-align: start; cursor: default; list-style: none;
+}
+.discussion-side-chats > :first-child, .discussion-side-chats > :first-child > summary { margin-top: 0; }
+.discussion-side-chats-more > summary::-webkit-details-marker { display: none; }
+button.discussion-side-chat { color: LinkText; }
+button.discussion-side-chat::before {
+  content: ""; flex: none; width: 7px; height: 7px; margin-top: -4px; border-left: 1px solid currentColor;
+  border-bottom: 1px solid currentColor; border-bottom-left-radius: 3px; opacity: 0.6;
+}
+button.discussion-side-chat > .side-chat-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.discussion-side-chats-more > summary { color: color-mix(in srgb, CanvasText 68%, Canvas); }
+.discussion-side-chats-more > summary::after { content: "›"; transform: rotate(90deg); }
+.discussion-side-chats-more[open] > summary::after { transform: rotate(-90deg); }
+button.discussion-side-chat.needs-you::after, .discussion-side-chats-more > summary.needs-you::before {
+  content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--warning-accent);
+}
+button.discussion-side-chat:hover, .discussion-side-chats-more > summary:hover { text-decoration: underline; }
+button.discussion-side-chat:focus-visible, .discussion-side-chats-more > summary:focus-visible {
+  outline: 2px solid LinkText; outline-offset: 2px; border-radius: 3px;
+}
 /* A message's attachments (`.discussion-attachments`, before its bubble) take the first line above it, aligned with it.
    Images: one up to 240 x 180 at its own aspect (the markup sizes it from the recorded size, so nothing moves while it
    loads); several in a two-column grid of 132 x 96 tiles, the fourth dimmed with "+N" when there are more than four.

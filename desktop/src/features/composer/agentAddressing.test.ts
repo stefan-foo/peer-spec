@@ -171,7 +171,11 @@ describe("the / list (SCN-364)", () => {
     });
     // Deleting /ask from the text ends answer only; To stays.
     const asked = type(toChat(""), "/ask why?");
-    expect(addressEdit(asked, plain("why?"))).toEqual({ projection: plain("why?"), to: ownAgent, answerOnly: false });
+    expect(addressEdit(asked, plain("why?"))).toEqual({
+      projection: plain("why?"),
+      to: ownAgent,
+      answerOnly: false,
+    });
   });
 
   it("removes /edit: it stays text", () => {
@@ -194,7 +198,9 @@ describe("typed @agent and Alt+1", () => {
   it("switches Chat and your agent with Alt+1, and another agent goes to Chat", () => {
     const agent = toggleChat(toChat("hello"));
     expect(agent).toEqual({ projection: plain("hello"), to: ownAgent, answerOnly: false });
-    expect(toggleChat({ projection: plain("/ask hello"), to: ownAgent, answerOnly: true })).toEqual(toChat("hello"));
+    expect(toggleChat({ projection: plain("/ask hello"), to: ownAgent, answerOnly: true })).toEqual(
+      toChat("hello"),
+    );
     expect(toggleChat({ ...toChat("hi"), to: personAgent(jana) }).to).toEqual(chat);
   });
 });
@@ -224,7 +230,11 @@ describe("/ask anywhere and the mode toggle", () => {
 
   it("switches an agent's message between continuing with the agent and asking; Chat has no mode", () => {
     const toAgent: Addressed = { projection: plain("hello"), to: ownAgent, answerOnly: false };
-    expect(toggleAnswerOnly(toAgent)).toEqual({ ...toAgent, projection: plain("/ask hello"), answerOnly: true });
+    expect(toggleAnswerOnly(toAgent)).toEqual({
+      ...toAgent,
+      projection: plain("/ask hello"),
+      answerOnly: true,
+    });
     expect(toggleAnswerOnly(toggleAnswerOnly(toAgent))).toEqual(toAgent);
     // Turning it off removes /ask wherever it was typed.
     expect(
