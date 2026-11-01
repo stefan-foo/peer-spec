@@ -192,6 +192,9 @@ pub(super) fn decide(
 /// provider part of `run`'s turn, when `capture` established a start: a fork only once the
 /// side chat's context is bound to the forked session, a transcript start once its turn context
 /// was written. Later context starts keep the first record ([`side_chats::record_context_start`]).
+/// An ask beside the side chat's own turn starts a context of its own, so it records nothing
+/// while that turn is active: the turn records its own start. In One session mode every Answer
+/// turn is such an ask, with no turn beside it, and records as the first context.
 pub(super) fn record_established(
     state: &CoreState,
     run: &AgentRun,
@@ -202,6 +205,11 @@ pub(super) fn record_established(
     };
     let guard = state.writer()?;
     let connection = &guard.store.connection;
+    if asks::is_ask(connection, &run.run_id)?
+        && super::run_summaries::discussion_turn_id(connection, &run.conversation_id)?.is_some()
+    {
+        return Ok(());
+    }
     let (kind, reason) = match start {
         SideChatStart::Fork { .. } => {
             let bound: bool = connection

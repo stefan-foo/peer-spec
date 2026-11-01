@@ -621,11 +621,13 @@ impl ShareAuthority {
         }
         replications.push(posted);
         let message_id = input.message.to_string();
+        // A replay carries the excerpt replies recorded with the message, and adds none.
         let replies = self.received_replies(log, &input.excerpt_replies)?;
         replications.push(record_shared_excerpt_replies(
             log.connection(),
             &message_id,
             &replies,
+            replayed,
         )?);
         if let Some((action, owner)) = addressed {
             agent_requests::mark_request(

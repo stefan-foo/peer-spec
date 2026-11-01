@@ -2322,7 +2322,22 @@ fn excerpt_share_a_guests_excerpts_and_side_chat_go_to_the_host_and_private_ones
             }],
         },
     );
-    replica.sink.apply(&[posted, recorded]).unwrap();
+    // A record that left a source out (one the host never received) lists other excerpt replies
+    // at the same positions; the own message still keeps its own.
+    let filtered = replica.record(
+        KnownEventKind::ExcerptRepliesRecorded,
+        Actor::Member(replica.target().member),
+        ExcerptRepliesRecordedBody {
+            message,
+            first: 0,
+            replies: vec![crate::collaboration::share::WireExcerptReply {
+                source_message: parent,
+                excerpt: "another excerpt".into(),
+                note: String::new(),
+            }],
+        },
+    );
+    replica.sink.apply(&[posted, recorded, filtered]).unwrap();
     let replies: i64 = replica.query(
         "SELECT COUNT(*) FROM message_excerpt_replies WHERE message_id=?1",
         &reply.message_id,
