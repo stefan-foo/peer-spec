@@ -139,6 +139,14 @@
   min-width: 0;
 }
 
+/* Over the blank frame, so nothing moves when the content is drawn. */
+.content-surface-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  pointer-events: none;
+}
+
 .content-surface-reading-area > .content-surface-scroller {
   min-width: 0;
 }
