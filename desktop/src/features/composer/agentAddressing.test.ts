@@ -142,6 +142,20 @@ describe("the / list (SCN-364)", () => {
     expect(type(toChat(""), "/designer leave this as text").to).toEqual(chat);
   });
 
+  it("reads /ask after a leading /design as text, and drops an /ask that acted when /design is chosen", () => {
+    const body = "/design a help page explaining the /ask command";
+    const pasted = type(toChat(""), body);
+    expect(pasted).toEqual({ projection: plain(body), to: ownAgent, answerOnly: false });
+    const typed = type(type(toChat(""), "/design a help page explaining the"), " /ask command");
+    expect(typed).toEqual({ projection: plain(body), to: ownAgent, answerOnly: false });
+    expect(commandSpans(plain(body), { compacts: false })).toEqual([{ start: 0, end: 7 }]);
+    expect(chooseCommand({ projection: plain("/ask /des"), to: ownAgent, answerOnly: true }, "design", 5, 9)).toEqual({
+      projection: plain("/design "),
+      to: ownAgent,
+      answerOnly: false,
+    });
+  });
+
   it("sets To with /chat and /agent, and both leave the text; /chat drops /ask", () => {
     const agent = type(toChat(""), "/agent tighten REQ-012");
     expect(agent).toEqual({ projection: plain("tighten REQ-012"), to: ownAgent, answerOnly: false });

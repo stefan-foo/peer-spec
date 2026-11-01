@@ -2,7 +2,8 @@
 //! Peer Spec shows. It is application context (`peerspec_design_guide`), sent with the turns that
 //! act on a design request, look-again turns ([`look_again_guide`]), Design a screen and Add,
 //! and the `/design` chat command, in a specification or a project chat
-//! ([`project_design_guide`]). Each action adds its own instruction.
+//! ([`project_design_guide`]). Each action adds its own instruction; Variations sent from a canvas
+//! write new screens beside it ([`canvas_variations_guide`]).
 use super::requests::{
     ADD_STATES_WORDING, CHECK_SIZES_WORDING, DesignAction, FILL_CONTENT_WORDING, POLISH_WORDING,
 };
@@ -12,13 +13,16 @@ use super::requests::{
 const GUIDE: &str = "Peer Spec shows HTML designs as rendered pages in a sandboxed frame, at the size the person chose. The request below names places on a design: each place is an element (its byte range and lines in the file), the whole screen or an area, with the person's words and what the page showed there (box in CSS pixels, computed styles, accessible role and name). The ranges are those of the revision the person saw; your working copy is the current file, so when it differs, find the element by its path and text. Read the whole screen file before you change it, so you know what it already contains; the pictures, when given, show the screen with the places numbered.
 
 How to write and change designs:
-- Keep each screen one self-contained .html file: its own <style> block, or the design system's tokens stylesheet when the specification has one. Link other files by relative paths inside the project.
-- Put colours, spacing, radii and type sizes in custom properties on :root (--color-primary, --space-2, ...) and use them through var(); reuse the design's existing properties before adding new ones.
+- Keep each screen one self-contained .html file: no build step, only files of the project (linked by relative paths) and the remote files allowed below. Use the design system's tokens stylesheet when the specification has one; without one, keep the tokens in each screen's own <style> and give the screens of a specification the same custom property names and values. Write designs only as .html files (and a .canvas): changes to other kinds of files, such as .css or .js, do not reach the person's review.
+- Put colours, spacing, radii and type sizes in custom properties on :root (--color-primary, --space-2, ...), with a small type scale and one spacing rhythm, and use them through var(); reuse the design's existing properties before adding new ones.
+- Follow the existing design and the design system first. Give each screen a clear visual hierarchy (one primary action, ranked headings, related items grouped) and text contrast of at least WCAG AA.
+- Use realistic content, never lorem ipsum. Show images and illustrations as labelled placeholder boxes, not hand-drawn pictures.
+- Avoid generic template looks (default purple gradients, a stock hero with three feature cards, one font for everything) unless the design already uses them.
 - Show states (empty, loading, error, signed in, ...) from the address's fragment (#empty), read with location.hash and the hashchange event, so each state can be opened directly.
 - Make no API calls and open no connections: the frame blocks fetch, XHR, WebSocket, EventSource and beacons. Use fixture data written in the page.
 - Load remote files only from https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net and https://unpkg.com (scripts, styles, fonts), and fonts from https://fonts.googleapis.com and https://fonts.gstatic.com. Anything else is blocked; the request lists what this design tried.
 - No frames, workers, forms that submit, <base> or navigation away from the page.
-- To offer alternatives of an element, write them in its place inside one wrapper carrying data-ps-variants, each alternative in an element carrying data-ps-variant=\"1\", \"2\" and \"3\". Write no other data-ps- attribute.
+- Write no data-ps- attribute unless the instruction of this request below says to.
 - Change each place where it is: edit or replace the selected element itself. An area is a region of the screen, not a new slot: change the elements drawn inside it. A whole-screen place changes the existing sections.
 - Never add a second copy of content the screen already has (a hero, heading, intro, call to action or section). When the request needs it elsewhere or changed, move or change the existing one.
 - Change only what the request asks for and keep everything else byte for byte; the person reviews the change rendered.";
@@ -32,9 +36,9 @@ pub(crate) fn design_guide(action: DesignAction) -> String {
         DesignAction::Polish => format!(
             "This request: \"{POLISH_WORDING}\". Tidy the selected places' spacing, alignment, type and colour with the design's own custom properties; change no content or behaviour."
         ),
-        DesignAction::Variations => {
-            "This request: write exactly three alternatives of the selection in its place, with the variation markup above: one wrapper element carrying data-ps-variants whose only child elements are the three alternatives, each a complete replacement of the selected element carrying data-ps-variant=\"1\", \"2\" or \"3\". Make them clearly different. Peer Spec shows one at a time, and the person keeps one: the wrapper and the other two are removed and the kept one loses its data-ps-variant attribute, so each must stand on its own.".to_owned()
-        }
+        DesignAction::Variations => format!(
+            "This request: write exactly three alternatives of the selection in its place, so the person can compare directions and keep one. Write them in one wrapper element carrying data-ps-variants whose only children are the three alternatives, each carrying data-ps-variant=\"1\", \"2\" or \"3\"; put no text, <style> or <script> directly in the wrapper. For an element, the wrapper takes its place and each alternative is a complete replacement of it. For an area, the wrapper wraps the elements drawn in it. For the whole screen, the wrapper wraps the body's content elements and the page's scripts stay outside it; this replaces changing the existing sections. {DIVERGENT_ALTERNATIVES} Peer Spec shows one at a time, and the person keeps one: the wrapper and the other two are removed and the kept one loses its data-ps-variant attribute, so each must stand on its own. Each alternative keeps the selected element's id and every id and class that page scripts or canvas steps use (only one alternative is on the page at a time), and puts its own extra styles in a <style> inside it, never in the head."
+        ),
         DesignAction::ComponentEdit => {
             "This request: edit the shared component in the design system, not the screen.".to_owned()
         }
@@ -62,8 +66,11 @@ pub(crate) fn design_guide(action: DesignAction) -> String {
     }
 }
 
+/// How three alternatives differ, in place (Variations) or as new screens (from a canvas).
+const DIVERGENT_ALTERNATIVES: &str = "Make the three diverge with intent: 1 refines the current direction, 2 changes the structure (layout or hierarchy), 3 takes a bolder, different direction. They differ in layout or hierarchy, not only in colour or font; when the person's words name what should vary (layout, colour, type, copy), vary that.";
+
 /// How a `/design` turn shows a flow and checks its work, in a specification or a project chat.
-const DESIGN_COMMAND_FLOW: &str = "For a flow, multiple screens or states, create or update a .canvas file in the specification so the whole journey is visible together: use file nodes for actual HTML screens, subpath fragments for their states, labelled edges for transitions and a peerspec.start screen for Play. Do not draw screens as text nodes or combine the whole journey into one HTML page. Use realistic fixture content, consistent tokens, readable spacing between screens and stable element ids for clickable transitions. Update only the design files, shared design assets and canvas needed for this request; keep unrelated specification text unchanged. Before finishing, parse the canvas JSON, verify every file node names a screen you wrote, every edge connects existing screen ids, every clickable selector exists and screens do not overlap. In your reply link the canvas and screens by relative path so the person can open and review them.";
+const DESIGN_COMMAND_FLOW: &str = "For a flow, multiple screens or states, create or update a .canvas file in the specification so the whole journey is visible together: use file nodes for actual HTML screens, subpath fragments for their states, labelled edges for transitions and a peerspec.start screen for Play. Do not draw screens as text nodes or combine the whole journey into one HTML page. When the person asks for options, directions or alternatives of a screen, write each direction as its own screen file (for example designs/<screen>-<direction>.html), side by side in a labelled canvas section, so the person can compare them, Play them and continue with one; never write variation markup. Use realistic fixture content, the same tokens on every screen, readable spacing between screens and stable element ids for clickable transitions. Keep the specification's design document listing the screens, their states, the tokens and the flow, so a later implementation turn can build the app from it. Update only the design files and canvas needed for this request; keep unrelated specification text unchanged. Before finishing, parse the canvas JSON, verify every file node names a screen you wrote, every edge connects existing screen ids, every clickable selector exists and screens do not overlap. In your reply link the canvas and screens by relative path so the person can open and review them.";
 
 /// The guide of a `/design` message in a project chat, which has no specification of its own:
 /// the turn writes a new specification with its designs (or designs for the specification the
@@ -82,10 +89,40 @@ const NEW_SPECIFICATION_DESIGN: &str = "This request: follow the person's /desig
 /// pictures show its copy after its change, and it fixes what is wrong once.
 const LOOK_AGAIN: &str = "This turn: Peer Spec rendered your copy of the changed screens at the request's size after your last change; the pictures of the message are what it shows. Compare them with the request and fix what is wrong (layout, overflow, contrast, missing states). Change nothing when it already looks right. Peer Spec does not look again after this turn.";
 
+/// What a look-again turn of a Variations request is also told: its copy already holds the
+/// alternatives, which wrapping again would leave without valid markup ("No variations found").
+const LOOK_AGAIN_VARIATIONS: &str = "Your copy already holds the three alternatives: keep its one data-ps-variants wrapper and the three alternatives in it, fix what is wrong inside them and never wrap them again.";
+
 /// The guide of a look-again turn: [`design_guide`] of the request's `action` with
-/// [`LOOK_AGAIN`].
+/// [`LOOK_AGAIN`], and for Variations [`LOOK_AGAIN_VARIATIONS`].
 pub(crate) fn look_again_guide(action: DesignAction) -> String {
-    format!("{}\n\n{LOOK_AGAIN}", design_guide(action))
+    match action {
+        DesignAction::Variations => format!(
+            "{}\n\n{LOOK_AGAIN} {LOOK_AGAIN_VARIATIONS}",
+            design_guide(action)
+        ),
+        _ => format!("{}\n\n{LOOK_AGAIN}", design_guide(action)),
+    }
+}
+
+/// The instruction of Variations of a whole screen sent from a canvas: a canvas shows no
+/// alternatives inside a screen, so they arrive as three new screens in a section beside it.
+const VARIATIONS_ON_CANVAS: &str = "This request comes from the canvas named in the request and varies the whole screen of its place: write three new screen files next to that screen's file, named after it with -v1, -v2 and -v3 (designs/checkout.html gives designs/checkout-v1.html, designs/checkout-v2.html and designs/checkout-v3.html), each a complete alternative of that screen. Leave the screen itself unchanged and write no data-ps- attribute. Each alternative keeps the ids and classes its scripts and the canvas steps use.";
+
+/// Where a canvas Variations request puts its three screens (as [`NEW_SCREEN_ON_CANVAS`] does).
+const VARIATIONS_ON_CANVAS_PLACEMENT: &str = "Then change the canvas, the one other file to change: add a new section labelled \"Variations of <screen name>\" (the screen's label or file name) holding three \"file\" nodes for the new files, each at the screen's size, side by side with gaps of 80 pixels, the section sized to hold them wholly with a margin of 80 pixels and placed to the right of the screen with a gap of 80 pixels. Put the new section before every other node and do not overlap other nodes.";
+
+/// The guide of a Variations request on a whole screen sent from a canvas, with the
+/// look-again instruction on a look-again turn and the canvas format.
+pub(crate) fn canvas_variations_guide(look_again: bool) -> String {
+    let instruction =
+        format!("{VARIATIONS_ON_CANVAS} {DIVERGENT_ALTERNATIVES} {VARIATIONS_ON_CANVAS_PLACEMENT}");
+    let guide = format!("{}\n\n{instruction}", guide_for(DesignAction::Variations));
+    with_canvas_format(if look_again {
+        format!("{guide}\n\n{LOOK_AGAIN}")
+    } else {
+        guide
+    })
 }
 
 /// The canvas format (D39, ADR-007), told on turns whose request involves a canvas.
