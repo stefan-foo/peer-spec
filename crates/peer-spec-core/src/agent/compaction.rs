@@ -510,6 +510,7 @@ impl Workbench {
             new_specification: new_specification.as_deref(),
             project_directory: project_directory.as_deref(),
             extensions: &extensions,
+            parent_workspace: None,
         };
         let outcome = match provider {
             ProviderKind::Codex => {

@@ -279,6 +279,7 @@ mod project_write_tests {
             new_specification: None,
             project_directory: None,
             extensions: &extensions,
+            parent_workspace: None,
         };
         let direct = SessionPlace {
             project_directory: Some(&project),

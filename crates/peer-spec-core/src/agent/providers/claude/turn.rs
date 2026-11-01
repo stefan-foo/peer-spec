@@ -160,6 +160,13 @@ pub(in crate::agent) fn turn(
     );
     let continuation =
         continuity::load(&*state.reads()?, run)?.for_extension_boundary(&requested)?;
+    if continuation.thread_id.is_none()
+        && let Some(parent) = capture.planned_fork()
+    {
+        capture.settle_side_chat_start(crate::agent::side_chat_start::SideChatStart::Fork {
+            parent_thread_id: parent.to_owned(),
+        })?;
+    }
     capture.write_turn_context(
         &continuation,
         continuation.thread_id.is_some(),
@@ -168,9 +175,18 @@ pub(in crate::agent) fn turn(
         image_input,
     )?;
     let folder = turn_folder::prepare(state.directory(), &run.context_id, &capture.directory)?;
+    // A side chat's first context forks the parent's session when admission planned it (SPEC-033
+    // REQ-255, D18). Claude Code has no answer before the process starts, so a failed fork ends
+    // the turn and never falls back.
     let session = match continuation.thread_id {
         Some(id) => Session::Resume(id),
-        None => Session::New(uuid::Uuid::new_v4().to_string()),
+        None => match capture.planned_fork() {
+            Some(parent) => Session::Fork {
+                parent: parent.to_owned(),
+                new: uuid::Uuid::new_v4().to_string(),
+            },
+            None => Session::New(uuid::Uuid::new_v4().to_string()),
+        },
     };
     let launch = SessionLaunch::new(
         state.claude_processes(),
@@ -1190,7 +1206,8 @@ impl Live<'_> {
         self.dirty = false;
     }
 
-    /// Records a verified session start (every turn's `system/init`): binds a new session, the
+    /// Records a verified session start (every turn's `system/init`): binds a new or forked
+    /// session (a fork reports the identity Peer Spec chose, as `system/init` verified), the
     /// run's containment record, and whether the session takes steered messages (its live turn,
     /// else the reason Steer now is disabled). The fence stays until the message started
     /// ([`Self::acknowledge`]).
@@ -1202,7 +1219,7 @@ impl Live<'_> {
     ) -> Result<(), WorkbenchError> {
         let guard = state.writer()?;
         let connection = &guard.store.connection;
-        if let Session::New(id) = &self.session {
+        if let Session::New(id) | Session::Fork { new: id, .. } = &self.session {
             continuity::bind(connection, run, id, &self.requested)?;
             continuity::pending(connection, run)?;
         }

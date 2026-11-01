@@ -141,6 +141,46 @@ pub(super) fn of_conversation(
     of_draft(connection, "", Some(conversation_id))
 }
 
+/// The link of the posted side chat `conversation_id` as its agent turns read it (SPEC-033
+/// REQ-255), with whether its first agent context was already established
+/// (`side_chats.context_start` is set); `None` for a discussion that is not a side chat.
+pub(crate) fn for_agent(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Option<(SideChatParent, bool)>, WorkbenchError> {
+    let started: Option<bool> = connection
+        .query_row(
+            "SELECT context_start IS NOT NULL FROM side_chats WHERE conversation_id=?1",
+            [conversation_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(started) = started else {
+        return Ok(None);
+    };
+    let link = of_conversation(connection, conversation_id)?.ok_or_else(|| {
+        WorkbenchError::RecoveryRequired("A side chat lost its link while it was read.".into())
+    })?;
+    Ok(Some((link, started)))
+}
+
+/// Records how the first agent context of the side chat `conversation_id` started (REQ-255.7):
+/// `forked`, or `transcript` with its `reason`. Written once; a later context start (Start new
+/// session) leaves the first record. Does nothing for a discussion that is not a side chat.
+pub(crate) fn record_context_start(
+    connection: &Connection,
+    conversation_id: &str,
+    start: &str,
+    reason: Option<&str>,
+) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "UPDATE side_chats SET context_start=?2,context_start_reason=?3
+         WHERE conversation_id=?1 AND context_start IS NULL",
+        params![conversation_id, start, reason],
+    )?;
+    Ok(())
+}
+
 /// `link` with its parent's title read again, for a live value that kept an older one.
 pub(super) fn refreshed(
     connection: &Connection,
