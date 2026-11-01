@@ -638,6 +638,52 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     assert!(boundary.verify_requested(&elsewhere).is_err());
 }
 
+/// A resumed thread reports the directories Codex recorded, in its own spelling: under a
+/// virtualized application-data folder the text differs from the requested path while naming the
+/// same directory. The boundary compares directories by identity; another directory is refused.
+#[test]
+fn reported_directories_in_another_spelling_keep_the_boundary_but_other_directories_do_not() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+    let requested =
+        boundary::requested(&configuration(), &capture, &[], &context_policy(&app, &run)).unwrap();
+    let response = establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
+    let respelled = |response: &Value, spell: &dyn Fn(&str) -> String| {
+        let mut response = response.clone();
+        let respell = |value: &mut Value| *value = json!(spell(value.as_str().unwrap()));
+        respell(&mut response["cwd"]);
+        respell(&mut response["thread"]["cwd"]);
+        respell(&mut response["thread"]["environments"][0]["cwd"]);
+        let roots = |value: &mut Value| value.as_array_mut().unwrap().iter_mut().for_each(respell);
+        roots(&mut response["runtimeWorkspaceRoots"]);
+        roots(&mut response["thread"]["environments"][0]["runtimeWorkspaceRoots"]);
+        response
+    };
+    let mut spellings: Vec<Box<dyn Fn(&str) -> String>> = vec![Box::new(|path| {
+        format!("{path}{}.", std::path::MAIN_SEPARATOR)
+    })];
+    if cfg!(windows) {
+        spellings.push(Box::new(|path| format!(r"\\?\{path}")));
+    }
+    for spell in &spellings {
+        let response = respelled(&response, spell.as_ref());
+        Boundary::from_response(requested.clone(), &response, &configuration(), &capture).unwrap();
+    }
+    let other = fixture.root.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let mut elsewhere = response.clone();
+    elsewhere["thread"]["environments"][0]["cwd"] = json!(other);
+    assert!(
+        Boundary::from_response(requested.clone(), &elsewhere, &configuration(), &capture).is_err()
+    );
+    let mut missing = response.clone();
+    missing["thread"]["cwd"] = json!(fixture.root.join("missing"));
+    assert!(Boundary::from_response(requested, &missing, &configuration(), &capture).is_err());
+}
+
 /// Opens a thread on `provider` and stops the setup 200 ms into `thread/start` or
 /// `thread/resume`.
 fn stopped_during_thread_setup(

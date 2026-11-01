@@ -974,7 +974,7 @@ pub(in crate::agent) fn verify_thread(
         || approvals
             .reviewer()
             .is_some_and(|reviewer| value["approvalsReviewer"] != reviewer)
-        || value["cwd"] != json!(cwd)
+        || !reports_directory(&value["cwd"], cwd)
     {
         return Err(unavailable(
             "Provider effective model, effort, directory or permissions differ from the selected run.",
@@ -996,6 +996,40 @@ pub(in crate::agent) fn verify_thread(
         ));
     }
     Ok(())
+}
+
+/// Whether the directory Codex reported is `expected`. A resumed thread reports the directory
+/// Codex recorded when it started, in Codex's spelling: a verbatim `\\?\` prefix, or under a
+/// virtualized application-data folder (a packaged app's `LocalCache`) a path whose text differs
+/// from the one requested. The same text after [`platform::reported_path`] matches; otherwise
+/// both directories are opened and compared by file identity. Anything else, including a
+/// directory that cannot be opened, is another directory.
+pub(in crate::agent) fn reports_directory(reported: &Value, expected: &Path) -> bool {
+    let Some(text) = reported.as_str() else {
+        return false;
+    };
+    let reported = platform::reported_path(text);
+    if reported == expected {
+        return true;
+    }
+    let identity = |path: &Path| {
+        platform::open_directory_following(path)
+            .ok()
+            .and_then(|directory| crate::files::identity(&directory).ok())
+    };
+    reported.is_absolute() && identity(&reported).is_some_and(|id| Some(id) == identity(expected))
+}
+
+/// Whether Codex reported exactly the `expected` directories, in order, each by
+/// [`reports_directory`].
+pub(in crate::agent) fn reports_directories(reported: &Value, expected: &[PathBuf]) -> bool {
+    reported.as_array().is_some_and(|reported| {
+        reported.len() == expected.len()
+            && reported
+                .iter()
+                .zip(expected)
+                .all(|(reported, expected)| reports_directory(reported, expected))
+    })
 }
 
 #[cfg(test)]
