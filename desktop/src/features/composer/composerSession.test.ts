@@ -251,6 +251,41 @@ describe("Design commands", () => {
   });
 });
 
+describe("A design's selection dialog", () => {
+  it("never shows the plain answer read before the design was attached", async () => {
+    const host = fakeApi();
+    let answerPlain: (value: ComposerState) => void = () => undefined;
+    host.api.composerStateForDraft = () =>
+      new Promise((resolve) => {
+        answerPlain = resolve;
+      });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const session = new ComposerSession(
+      { ...draft, scope: "Inline", conversation_id: null },
+      { api: host.api, newId: () => "id", later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    // An empty draft loads at once, and its first read is the plain one.
+    await session.load();
+    let answerDesign: (value: ComposerState) => void = () => undefined;
+    session.attachDesign({
+      composerState: () =>
+        new Promise((resolve) => {
+          answerDesign = resolve;
+        }),
+      submit: () => Promise.reject(new Error("not used in this test")),
+      digestContext: "0",
+    });
+    answerPlain(state);
+    await settle();
+    // An Enter now must not meet the plain answer, which offers no empty send.
+    expect(session.getSnapshot().state).toBeNull();
+    answerDesign({ ...state, send_without_text: true });
+    await settle();
+    expect(session.getSnapshot().state?.send_without_text).toBe(true);
+  });
+});
+
 describe("Continue conversation", () => {
   it("captures the displayed discussion revision and the newest comment, and admits once", async () => {
     const host = fakeApi();
