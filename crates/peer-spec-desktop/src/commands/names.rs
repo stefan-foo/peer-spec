@@ -166,6 +166,7 @@ macro_rules! application_commands {
             discussions::open_discussion_window,
             composer::start_chat_draft,
             composer::start_reply_draft,
+            composer::start_side_chat_draft,
             composer::start_inline_discussion_draft,
             composer::read_draft,
             composer::list_drafts,

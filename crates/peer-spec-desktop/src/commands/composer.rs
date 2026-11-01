@@ -56,6 +56,24 @@ pub async fn start_reply_draft(
     .await
 }
 
+/// Opens an empty composer of a side chat of the posted message `parent_message_id` of
+/// `parent_conversation_id`, about `excerpt`, without creating durable data; the core names the
+/// draft. Refused for a parent that is itself a side chat or a message outside the parent
+/// (`invalid_input`) and an excerpt over its limit (`limit`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn start_side_chat_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    parent_conversation_id: String,
+    parent_message_id: String,
+    excerpt: String,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.start_side_chat_draft(&parent_conversation_id, &parent_message_id, &excerpt)
+    })
+    .await
+}
+
 /// Opens a composer for a new inline discussion on the resolved `selection` of `relative_path` at
 /// the displayed `expected_revision`; the core captures the source evidence. Repeating a
 /// `draft_id` with the same input returns the same composer.

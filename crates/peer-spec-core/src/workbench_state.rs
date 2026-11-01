@@ -551,8 +551,8 @@ impl<'a> WriterSection<'a> {
     }
 
     /// Announces the group and attention just derived from committed rows for discussions of
-    /// one owner when it changed (`ChangeFeed::publish_groups`). Refuses while a
-    /// transaction is open, like [`Self::publish`].
+    /// one owner when it changed (`ChangeFeed::publish_groups`), and returns the discussions whose
+    /// "needs you" state changed. Refuses while a transaction is open, like [`Self::publish`].
     pub(crate) fn publish_groups(
         &self,
         project_id: Option<String>,
@@ -562,7 +562,7 @@ impl<'a> WriterSection<'a> {
             Option<crate::conversations::DiscussionAttention>,
             Option<crate::conversations::DiscussionGroup>,
         )>,
-    ) -> Result<bool, WorkbenchError> {
+    ) -> Result<Vec<String>, WorkbenchError> {
         self.require_committed("A change notice")?;
         Ok(self
             .core
