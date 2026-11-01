@@ -7,10 +7,16 @@ export const maximumLines = 15;
 
 /**
  * The input's height in pixels for text that needs `contentHeight` (its scroll height without the
- * padding), given the line height and the vertical padding of both edges.
+ * padding), given the line height and the vertical padding of both edges, and whether the text
+ * needs more than the most lines and so scrolls. Below that the input must not scroll: a fractional
+ * line height (13 px at 1.3) leaves the height a fraction of a pixel under the rounded scroll height.
  */
-export function composerHeight(contentHeight: number, lineHeight: number, verticalPadding: number): number {
+export function composerHeight(
+  contentHeight: number,
+  lineHeight: number,
+  verticalPadding: number,
+): { height: number; scrolls: boolean } {
   const lines = Math.ceil((contentHeight - 0.5) / lineHeight);
   const clamped = Math.min(maximumLines, Math.max(minimumLines, lines));
-  return clamped * lineHeight + verticalPadding;
+  return { height: clamped * lineHeight + verticalPadding, scrolls: lines > maximumLines };
 }

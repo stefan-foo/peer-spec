@@ -1,6 +1,6 @@
 import { memo } from "react";
 
-import { Icon } from "../../components";
+import { Icon, pluralize } from "../../components";
 import type { DiscussionAnchor, DiscussionSummary } from "../../generated/bindings";
 import {
   activityTime,
@@ -22,11 +22,17 @@ import type { RowAgentStatus } from "./rowAgentStatus";
  * activity; the second is the newest message, with the place at the right ("Whole spec" or the
  * passage's file). Every value is the core's; `anchor` is the inline discussion's current
  * attachment, absent for a specification-wide one or while it is read. A discussion only you can
- * see (SPEC-018 REQ-116.2) shows a lock before its title.
+ * see (SPEC-018 REQ-116.2) shows a lock before its title. A parent with side chats nested under it
+ * has a disclosure chevron under its mark that hides or shows them; a nested side chat hangs from
+ * its parent by a tree line.
  */
 export const PostedDiscussionRow = memo(function PostedDiscussionRow({
   summary,
   depth,
+  lastSideChat,
+  sideChatCount,
+  sideChatsCollapsed,
+  onFoldSideChats,
   sidePlace,
   anchor,
   status,
@@ -35,6 +41,12 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
   summary: DiscussionSummary;
   /** 1 for a side chat nested under its parent's row, which is indented. */
   depth: 0 | 1;
+  /** A nested side chat that ends its parent's branch. */
+  lastSideChat: boolean;
+  /** How many side chats are nested under this row, shown or hidden. */
+  sideChatCount: number;
+  sideChatsCollapsed: boolean;
+  onFoldSideChats: (discussionId: string, collapsed: boolean) => void;
   /** A side chat's place ("Side chat of ‹Parent›") when it is not nested under its parent. */
   sidePlace: string | null;
   anchor: DiscussionAnchor | undefined;
@@ -81,8 +93,24 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
       data-unread={summary.is_unread || undefined}
       data-resolved={summary.resolved || undefined}
       data-depth={depth || undefined}
+      data-last-side-chat={lastSideChat || undefined}
+      data-side-chats={sideChatCount > 0 ? (sideChatsCollapsed ? "collapsed" : "expanded") : undefined}
     >
       <span className="discussion-row-mark" data-tone={status?.tone} aria-hidden="true" />
+      {sideChatCount > 0 && (
+        // Not a separate control in the list box: the keyboard folds with Left and Right.
+        <span
+          className="discussion-row-disclosure"
+          aria-hidden="true"
+          title={sideChatsCollapsed ? "Show side chats" : "Hide side chats"}
+          onClick={(event) => {
+            event.stopPropagation();
+            onFoldSideChats(summary.id, !sideChatsCollapsed);
+          }}
+        >
+          <Icon name={sideChatsCollapsed ? "disclosure" : "disclosureExpanded"} size={10} />
+        </span>
+      )}
       <span className="discussion-row-heading">
         {summary.visibility === "OnlyMe" && (
           <span className="discussion-lock" title={onlyYouCanSee}>
@@ -120,6 +148,8 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
         <span className="ps-visually-hidden">
           {summary.visibility === "OnlyMe" ? `, ${onlyYouCanSee}` : ""},{" "}
           {location === null ? kind : `${kind} at ${location}`}, {rowStatus(summary, attachment)}, {preview}
+          {sideChatCount > 0 &&
+            `, ${pluralize(sideChatCount, "side chat")}${sideChatsCollapsed ? ", collapsed" : ""}`}
         </span>
       </span>
     </div>

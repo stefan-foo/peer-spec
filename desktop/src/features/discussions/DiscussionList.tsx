@@ -26,6 +26,7 @@ import {
   draftIdOf,
   entryId,
   countLabel,
+  foldSideChats,
   groupHeadingAt,
   inDocumentOrder,
   inPlace,
@@ -102,7 +103,7 @@ export function DiscussionList({
 }) {
   const discussions = useDiscussionActions();
   const { specificationId, canComment } = useDiscussionScope();
-  const { showResolved, creationFailure } = useDiscussionListOptions();
+  const { showResolved, creationFailure, collapsedSideChats } = useDiscussionListOptions();
   const { selectedId, selectedDraftId } = useDiscussionSelection();
   const anchors = useDiscussionAnchors();
   const unposted = useUnpostedDrafts();
@@ -136,10 +137,17 @@ export function DiscussionList({
       shownPath,
     ),
   );
-  // Side chats follow their parent in both orders (REQ-257.3).
-  const entries = nestSideChats(
+  const selectedEntryId =
+    selectedDraftId === null ? (selectedId ?? undefined) : draftEntryId(selectedDraftId);
+  // Side chats follow their parent in both orders (REQ-257.3); a collapsed parent hides them.
+  const nested = nestSideChats(
     order === "activity" ? listed : allLoaded ? inDocumentOrder(listed, anchorOf, documentPaths) : [],
     listed,
+  );
+  const { entries, sideChatCounts, lastSideChats } = foldSideChats(
+    nested,
+    collapsedSideChats,
+    selectedEntryId,
   );
   // The discussions the list holds, which name the One session strip's requests.
   const summaries = useMemo(
@@ -152,8 +160,6 @@ export function DiscussionList({
       ),
     [needsYou.items, open.items, resolved.items, showResolved],
   );
-  const selectedEntryId =
-    selectedDraftId === null ? (selectedId ?? undefined) : draftEntryId(selectedDraftId);
   const loading = needsYou.loading || open.loading || !allLoaded;
   const failures = [needsYou.failure, open.failure, showResolved ? resolved.failure : null].filter(
     (failure): failure is string => failure !== null,
@@ -169,11 +175,34 @@ export function DiscussionList({
     const entry = entries.find((candidate) => entryId(candidate) === id);
     onOpen(via, id, entry === undefined ? null : sideChatParentOf(entry));
   };
+  // Left and Right fold the selected parent's side chats, as in an outline; Left on a side chat selects its parent.
+  const foldByKey = (key: string): boolean => {
+    const entry = entries.find((candidate) => entryId(candidate) === selectedEntryId);
+    if (entry === undefined || selectedEntryId === undefined) return false;
+    if (entry.depth === 1) {
+      const parent = sideChatParentOf(entry)?.conversation_id;
+      if (key !== "ArrowLeft" || parent === undefined) return false;
+      discussions.select(parent);
+      return true;
+    }
+    if (!sideChatCounts.has(selectedEntryId)) return false;
+    const collapse = key === "ArrowLeft";
+    if (collapsedSideChats.has(selectedEntryId) === collapse) return false;
+    discussions.setSideChatsCollapsed(selectedEntryId, collapse);
+    return true;
+  };
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const inList = event.target instanceof Element && event.target.closest('[role="listbox"]') !== null;
-    if (inList && event.key === "Enter" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (!inList || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "Enter") {
       event.preventDefault();
       if (selectedEntryId !== undefined) openRow("keyboard", selectedEntryId);
+    } else if (
+      (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+      !event.shiftKey &&
+      foldByKey(event.key)
+    ) {
+      event.preventDefault();
     }
   };
   // Document order has loaded every page.
@@ -254,7 +283,8 @@ export function DiscussionList({
           groupHeading={(entry, index) => {
             const heading = groupHeadingAt(entries, index);
             if (heading === null) return null;
-            const size = entries.filter((other) => other.group === entry.group).length;
+            // Folded side chats still count: folding hides rows, not discussions.
+            const size = nested.filter((other) => other.group === entry.group).length;
             const more =
               entry.group === "open" ? open.hasMore : entry.group === "resolved" && resolved.hasMore;
             return (
@@ -274,11 +304,20 @@ export function DiscussionList({
           }
           renderItem={(entry) =>
             entry.kind === "draft" ? (
-              <DraftRow draft={entry.draft} depth={entry.depth} sidePlace={sideChatPlaceOf(entry)} />
+              <DraftRow
+                draft={entry.draft}
+                depth={entry.depth}
+                lastSideChat={lastSideChats.has(entryId(entry))}
+                sidePlace={sideChatPlaceOf(entry)}
+              />
             ) : (
               <PostedDiscussionRow
                 summary={entry.summary}
                 depth={entry.depth}
+                lastSideChat={lastSideChats.has(entry.summary.id)}
+                sideChatCount={sideChatCounts.get(entry.summary.id) ?? 0}
+                sideChatsCollapsed={collapsedSideChats.has(entry.summary.id)}
+                onFoldSideChats={discussions.setSideChatsCollapsed}
                 sidePlace={sideChatPlaceOf(entry)}
                 anchor={anchors.anchors.get(entry.summary.id)}
                 status={rowAgentStatus(entry.summary, jobs)}
@@ -319,10 +358,13 @@ function sideChatPlaceOf(entry: DiscussionEntry): string | null {
 function DraftRow({
   draft,
   depth,
+  lastSideChat,
   sidePlace,
 }: {
   draft: Draft;
   depth: 0 | 1;
+  /** A nested side chat that ends its parent's branch. */
+  lastSideChat: boolean;
   /** A side chat's place when it is not nested under its parent. */
   sidePlace: string | null;
 }) {
@@ -340,7 +382,12 @@ function DraftRow({
         ? `${firstLine.slice(0, draftPreviewCharacters)}…`
         : firstLine;
   return (
-    <div className="discussion-row" data-draft="" data-depth={depth || undefined}>
+    <div
+      className="discussion-row"
+      data-draft=""
+      data-depth={depth || undefined}
+      data-last-side-chat={lastSideChat || undefined}
+    >
       <span className="discussion-row-heading">
         <span className="discussion-row-title">{preview}</span>
       </span>

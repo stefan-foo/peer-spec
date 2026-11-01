@@ -649,18 +649,20 @@ export function Composer({
             onChooseItem={chooseItem}
             commandWords={(projection) => commandSpans(projection, { compacts: !starting && compactsOnSend })}
           />
-          {/* Refine prompt shows over the input's bottom corner while it has text and is hovered or focused. */}
-          {showsAgentControls && hasText && (
+          {/* Refine prompt has its own slot beside the input; the button shows while it has text and is hovered or focused. */}
+          {showsAgentControls && (
             <span className="composer-refine">
-              <IconButton
-                size="small"
-                label="Refine prompt"
-                icon={<Icon name="agent" size={14} />}
-                disabled={busy || refining}
-                onClick={() => {
-                  session.refine();
-                }}
-              />
+              {hasText && (
+                <IconButton
+                  size="small"
+                  label="Refine prompt"
+                  icon={<Icon name="agent" size={14} />}
+                  disabled={busy || refining}
+                  onClick={() => {
+                    session.refine();
+                  }}
+                />
+              )}
             </span>
           )}
         </div>
