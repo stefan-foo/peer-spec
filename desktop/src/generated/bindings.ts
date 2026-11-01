@@ -2782,6 +2782,15 @@ export type DiscussionVisibility =
 /**  Only the person who started it: it never leaves this device. */
 "OnlyMe";
 
+/**  How an explicit action opens an inventory document. */
+export type DocumentDestination = 
+/**  The saved editor, or the system association when none is saved. */
+"preferred_editor" | 
+/**  The system association, whatever editor is saved. */
+"system_default" | 
+/**  Select the file in the file manager without opening it. */
+"reveal";
+
 /**  A regular file in the bounded specification inventory. */
 export type DocumentEntry = {
 	relative_path: string,

@@ -222,7 +222,7 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
   const revealFile = useCallback(() => {
     if (document?.kind !== "Design") return;
     setOpenInBrowserFailure(null);
-    openDocumentExternally(document.key.specificationId, document.key.path, true).catch((error: unknown) => {
+    openDocumentExternally(document.key.specificationId, document.key.path, "reveal").catch((error: unknown) => {
       setOpenInBrowserFailure(describeFailure(error));
     });
   }, [document]);

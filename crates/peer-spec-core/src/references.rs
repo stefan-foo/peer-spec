@@ -177,7 +177,9 @@ impl Workbench {
     /// identity and inventory authority (including links and exclusions), then applies T1.26's
     /// launcher policy even for specification source. Launchers are only revealed; other files
     /// may use the system application. Text must pass the citation policy's bounded UTF-8/binary
-    /// checks, but needs no cited line (empty files are valid). Images need no text read.
+    /// checks, but needs no cited line (empty files are valid). Images and files the reader cannot
+    /// preview (PDF, Office, archives) need no text read: they are opened by their system
+    /// association, never read here.
     /// The core launches nothing and changes no source or persistent state.
     pub fn resolve_document_reference(
         &self,
@@ -202,7 +204,7 @@ impl Workbench {
         if is_reveal_only(&path) {
             Ok(ReferenceTarget::RevealOnly { path: path_string })
         } else {
-            if !matches!(kind, DocumentKind::Image) {
+            if !matches!(kind, DocumentKind::Image | DocumentKind::Unsupported) {
                 let bytes = files::read_verified_with_cancellation(
                     &root,
                     &relative,

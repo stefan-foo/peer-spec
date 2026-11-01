@@ -62,7 +62,9 @@ import { imageMarkup } from "./imageMarkup";
 import { readingRecords } from "./readingRecords";
 import { useReaderControls } from "./ReaderControls";
 import { LazySourceView } from "./LazySourceView";
+import { NativeAppActions } from "./NativeAppActions";
 import { PluginViewerFrame } from "./PluginViewerFrame";
+import { UnsupportedFileView } from "./UnsupportedFileView";
 import { useDocumentDiscussions } from "./useDocumentDiscussions";
 import { useFileReference } from "./useFileReference";
 
@@ -229,7 +231,7 @@ export function DocumentReader({
           }
           setLinkFailure(null);
           if (target.kind !== "Markdown") {
-            openDocumentExternally(specification.id, linkPath, false).catch((error: unknown) => {
+            openDocumentExternally(specification.id, linkPath, "preferred_editor").catch((error: unknown) => {
               setLinkFailure(describeFailure(error));
             });
             return;
@@ -292,7 +294,7 @@ export function DocumentReader({
         setLinkFailure(describeFailure(error));
       };
       if (link.kind === "document") {
-        openDocumentExternally(specification.id, link.path, false).catch(failed);
+        openDocumentExternally(specification.id, link.path, "preferred_editor").catch(failed);
       } else if (link.kind === "citation") {
         openReference(specificationOwner(specification.id), `${link.path}#L${String(link.line)}`)
           .then((target) =>
@@ -300,7 +302,7 @@ export function DocumentReader({
               ? openDocumentExternally(
                   target.Specification.specification_id,
                   target.Specification.relative_path,
-                  false,
+                  "preferred_editor",
                 )
               : undefined,
           )
@@ -932,7 +934,7 @@ export function DocumentReader({
     return (
       <section className="document-reader" aria-label={document.title}>
         {review.toolbar}
-        <p className="empty-state">{`${document.title}: Peer Spec can’t preview this file.`}</p>
+        <UnsupportedFileView specification={specification} document={document} />
       </section>
     );
   }
@@ -1017,7 +1019,10 @@ export function DocumentReader({
     >
       {review.toolbar}
       {result?.kind === "failed" && (
-        <InlineNotice title="Couldn’t open the document">{result.message}</InlineNotice>
+        <>
+          <InlineNotice title="Couldn’t open the document">{result.message}</InlineNotice>
+          <NativeAppActions specification={specification} document={document} />
+        </>
       )}
       {reattaching !== null && (
         <InlineNotice

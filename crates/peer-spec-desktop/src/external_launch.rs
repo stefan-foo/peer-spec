@@ -5,9 +5,10 @@
 //! application (a classic desktop editor, for example) as a direct child of the calling process,
 //! inside that job: quitting Peer Spec would end the editor with any unsaved work. So on Windows
 //! the host runs the shell call in a short-lived copy of its own executable started outside the
-//! job (`--shell-open <path>`, `--shell-open-url <url>`, `--shell-open-in-browser <path>` or
-//! `--shell-reveal <path>`), which waits for nothing but the shell call and reports a failure on
-//! standard error. macOS uses Launch Services for generic apps;
+//! job (`--shell-open <path>`, `--shell-open-url <url>`, `--shell-open-in-browser <path>`,
+//! `--shell-reveal <path>` or `--shell-open-with <application> <path>`), which waits for nothing
+//! but the shell call and reports a failure on standard error. macOS uses Launch Services for
+//! generic apps;
 //! IntelliJ uses its bundle launcher with detached streams and a separate process group, so
 //! opening does not wait for the editor to exit or end it when Peer Spec exits.
 //!
@@ -18,12 +19,14 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use peer_spec_core::WorkbenchError;
 use peer_spec_core::web_browser::WebBrowserLaunch;
 
 const OPEN_OPTION: &str = "--shell-open";
 const OPEN_URL_OPTION: &str = "--shell-open-url";
 const OPEN_IN_BROWSER_OPTION: &str = "--shell-open-in-browser";
 const REVEAL_OPTION: &str = "--shell-reveal";
+const OPEN_WITH_OPTION: &str = "--shell-open-with";
 
 /// One shell action on a path or link the core already checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +43,9 @@ pub(crate) enum ShellAction {
     OpenInBrowser { file: PathBuf },
     /// Select in the platform file manager without opening.
     Reveal(PathBuf),
+    /// Open with one chosen application (the person's saved editor), given the path as its only
+    /// argument.
+    OpenWith { application: PathBuf, path: PathBuf },
 }
 
 /// A shell action that did not happen, with the shell's or the launch's own message.
@@ -69,7 +75,9 @@ impl ShellAction {
     /// What to tell the person when the action `failure` did not happen.
     pub(crate) fn failure_message(&self, failure: &ShellFailure) -> String {
         match self {
-            Self::Open(path) => format!("{} could not be opened: {failure}", path.display()),
+            Self::Open(path) | Self::OpenWith { path, .. } => {
+                format!("{} could not be opened: {failure}", path.display())
+            }
             Self::OpenUrl(url) => format!("{url} could not be opened: {failure}"),
             Self::OpenInBrowser { file } => format!(
                 "{} could not be opened in the browser: {failure}",
@@ -89,6 +97,7 @@ impl ShellAction {
             Self::OpenUrl(url) => tauri_plugin_opener::open_url(url, None::<&str>),
             Self::OpenInBrowser { file } => return open_in_browser(file),
             Self::Reveal(path) => tauri_plugin_opener::reveal_item_in_dir(path),
+            Self::OpenWith { application, path } => open_with(application, path),
         }
         .map_err(|error| ShellFailure(error.to_string()))
     }
@@ -100,30 +109,42 @@ impl ShellAction {
     fn perform_outside_application_job(&self) -> Result<(), ShellFailure> {
         let executable = std::env::current_exe()
             .map_err(|error| ShellFailure(format!("Peer Spec's executable is unknown: {error}")))?;
-        let (option, argument) = match self {
-            Self::Open(path) => (OPEN_OPTION, path.as_os_str()),
-            Self::OpenUrl(url) => (OPEN_URL_OPTION, std::ffi::OsStr::new(url)),
-            Self::OpenInBrowser { file } => (OPEN_IN_BROWSER_OPTION, file.as_os_str()),
-            Self::Reveal(path) => (REVEAL_OPTION, path.as_os_str()),
-        };
         let mut command = std::process::Command::new(executable);
+        match self {
+            Self::Open(path) => command.arg(OPEN_OPTION).arg(path),
+            Self::OpenUrl(url) => command.arg(OPEN_URL_OPTION).arg(url),
+            Self::OpenInBrowser { file } => command.arg(OPEN_IN_BROWSER_OPTION).arg(file),
+            Self::Reveal(path) => command.arg(REVEAL_OPTION).arg(path),
+            Self::OpenWith { application, path } => {
+                command.arg(OPEN_WITH_OPTION).arg(application).arg(path)
+            }
+        };
         command
-            .arg(option)
-            .arg(argument)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped());
-        let output = peer_spec_core::launch_outside_application_job(&mut command)
-            .output()
+        let mut copy = peer_spec_core::launch_outside_application_job(&mut command)
+            .spawn()
             .map_err(|error| ShellFailure(format!("the shell could not be started: {error}")))?;
-        if output.status.success() {
+        // Wait for the copy itself, not for the end of its standard error: a program the copy
+        // started with a chosen application could hold that pipe open for as long as it runs.
+        let status = copy
+            .wait()
+            .map_err(|error| ShellFailure(format!("the shell call was lost: {error}")))?;
+        if status.success() {
             return Ok(());
         }
-        let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        // A failed copy started nothing, so its standard error ends with it.
+        let mut stderr = String::new();
+        if let Some(mut pipe) = copy.stderr.take() {
+            // The message is best effort: the exit status already says the call failed.
+            let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
+        }
+        let message = stderr.trim();
         Err(ShellFailure(if message.is_empty() {
-            format!("the shell call ended with {}", output.status)
+            format!("the shell call ended with {status}")
         } else {
-            message
+            message.to_owned()
         }))
     }
 }
@@ -272,7 +293,8 @@ fn editor_command(
 }
 
 /// The shell action this process was started to perform outside the application job, if its
-/// arguments (after the program name) are exactly one shell option and a path. The entry point
+/// arguments (after the program name) are exactly one shell option and its path (two paths for
+/// `--shell-open-with`). The entry point
 /// checks this before anything else, so such a process never opens a workbench or a window.
 pub(crate) fn requested_action(arguments: &[OsString]) -> Option<ShellAction> {
     match arguments {
@@ -288,8 +310,59 @@ pub(crate) fn requested_action(arguments: &[OsString]) -> Option<ShellAction> {
             Some(ShellAction::OpenUrl(url.to_owned()))
         }
         [option, path] if option == REVEAL_OPTION => Some(ShellAction::Reveal(PathBuf::from(path))),
+        [option, application, path] if option == OPEN_WITH_OPTION => Some(ShellAction::OpenWith {
+            application: PathBuf::from(application),
+            path: PathBuf::from(path),
+        }),
         _ => None,
     }
+}
+
+/// Checks that `path`, the person's chosen editor, is a program this platform can start: an
+/// existing `.exe` on Windows, an application bundle on macOS, otherwise an existing file. Run when
+/// an editor is chosen and again when a file is opened with it, because the program may have been
+/// uninstalled since. The interface never supplies the program: it is only ever the saved choice.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn check_launchable_editor(path: &Path) -> Result<(), WorkbenchError> {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    let launchable = if cfg!(target_os = "windows") {
+        path.is_file() && extension.as_deref() == Some("exe")
+    } else if cfg!(target_os = "macos") {
+        path.is_dir() && extension.as_deref() == Some("app")
+    } else {
+        path.is_file()
+    };
+    if launchable {
+        Ok(())
+    } else {
+        Err(WorkbenchError::Unavailable(format!(
+            "{} is not an application that can be started. Choose another editor, or use the default application.",
+            path.display()
+        )))
+    }
+}
+
+/// Starts `application` with `path` as its only argument and does not wait for it. The standard
+/// handles are the null device so that the started program holds none of our pipes. Windows passes the path
+/// as one quoted argument; the opener plugin's own `with` form would not quote a path with spaces.
+#[cfg(target_os = "windows")]
+fn open_with(application: &Path, path: &Path) -> Result<(), tauri_plugin_opener::Error> {
+    std::process::Command::new(application)
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    Ok(())
+}
+
+/// Elsewhere the opener plugin starts the application through the platform's own launcher.
+#[cfg(not(target_os = "windows"))]
+fn open_with(application: &Path, path: &Path) -> Result<(), tauri_plugin_opener::Error> {
+    tauri_plugin_opener::open_path(path, Some(application.to_string_lossy()))
 }
 
 /// Performs `action` in this process and returns the process exit code: 0 when the shell call
@@ -437,6 +510,21 @@ mod tests {
             requested_action(&arguments(&["--shell-reveal", r"C:\d"])),
             Some(ShellAction::Reveal(PathBuf::from(r"C:\d")))
         );
+        assert_eq!(
+            requested_action(&arguments(&[
+                "--shell-open-with",
+                r"C:\e d\edit.exe",
+                r"C:\a b\c.pdf"
+            ])),
+            Some(ShellAction::OpenWith {
+                application: PathBuf::from(r"C:\e d\edit.exe"),
+                path: PathBuf::from(r"C:\a b\c.pdf"),
+            })
+        );
+        assert_eq!(
+            requested_action(&arguments(&["--shell-open-with", r"C:\e\edit.exe"])),
+            None
+        );
         assert_eq!(requested_action(&arguments(&[])), None);
         assert_eq!(
             requested_action(&arguments(&["--data-directory", r"C:\data"])),
@@ -446,5 +534,35 @@ mod tests {
             requested_action(&arguments(&["--shell-open", "a", "--data-directory", "b"])),
             None
         );
+    }
+
+    /// A chosen editor must be a program the platform can start; a missing or other file is a
+    /// typed refusal that names the path.
+    #[test]
+    fn an_editor_must_be_a_startable_program() {
+        let folder = std::env::temp_dir().join(format!("peer-editor-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let program = folder.join(if cfg!(target_os = "windows") {
+            "edit.exe"
+        } else {
+            "edit"
+        });
+        let document = folder.join("notes.txt");
+        std::fs::write(&program, b"").unwrap();
+        std::fs::write(&document, b"").unwrap();
+        let startable = check_launchable_editor(&program);
+        let text = check_launchable_editor(&document);
+        let missing = check_launchable_editor(&folder.join("gone.exe"));
+        std::fs::remove_dir_all(&folder).unwrap();
+        if cfg!(target_os = "macos") {
+            // A plain file is not an application bundle.
+            assert!(startable.is_err());
+        } else {
+            assert!(startable.is_ok());
+        }
+        assert!(
+            matches!(text, Err(WorkbenchError::Unavailable(message)) if message.contains("notes.txt"))
+        );
+        assert!(matches!(missing, Err(WorkbenchError::Unavailable(_))));
     }
 }
