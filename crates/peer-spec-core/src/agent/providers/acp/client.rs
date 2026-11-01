@@ -270,13 +270,33 @@ fn offered_efforts(
     Ok((levels, selected))
 }
 
+/// ACP's `auth_required` error code: the agent needs its sign-in before it takes the request.
+const AUTH_REQUIRED: i64 = -32000;
+
+/// The setup failure of a request the agent refused with ACP's `auth_required` error; `None`
+/// for any other response. Its details stay private, as for every refusal.
+pub(super) fn sign_in_required(provider: ProviderKind, frame: &Value) -> Option<WorkbenchError> {
+    let name = provider.display_name();
+    (frame["error"]["code"].as_i64() == Some(AUTH_REQUIRED)).then(|| {
+        crate::agent::turn_failure(
+            crate::TurnFailureKind::ProviderSetup,
+            &format!(
+                "{name} asks you to sign in to its model backend. Sign in, then check {name} in Settings → Providers."
+            ),
+        )
+    })
+}
+
 /// The result of a correlated response; an error response is refused without its details.
 pub(super) fn response(provider: ProviderKind, frame: Value) -> Result<Value, WorkbenchError> {
     let name = provider.display_name();
     if frame.get("error").is_some() {
+        if let Some(failure) = sign_in_required(provider, &frame) {
+            return Err(failure);
+        }
         // Provider errors may include source, credentials or arbitrary tool output.
         return Err(unavailable(&format!(
-            "{name} refused the ACP request. Check its authentication and the selected model, then retry with a new agent context if needed."
+            "{name} refused the ACP request. Check its sign-in and the selected model in Settings → Providers."
         )));
     }
     frame
@@ -300,6 +320,29 @@ pub(in crate::agent) fn required_text<'a>(
                 provider.display_name()
             ))
         })
+}
+
+/// The model `id` a session selected, with the reasoning levels its selection `response`
+/// (`session/set_config_option`) offers, as a discovery lists it; the turn's own session reads
+/// it instead of a separate discovery.
+pub(in crate::agent) fn selected_model(
+    client: &Client,
+    id: &str,
+    preference: EffortPreference,
+    response: &Value,
+) -> Result<AgentModel, WorkbenchError> {
+    let (reasoning_efforts, default_reasoning_effort) =
+        offered_efforts(client.provider, preference(id), response)?;
+    Ok(AgentModel {
+        provider: client.provider,
+        id: id.to_owned(),
+        display_name: id.to_owned(),
+        description: format!("{}'s connected backend.", client.provider.display_name()),
+        reasoning_efforts,
+        default_reasoning_effort,
+        image_input: client.images,
+        resolved_id: None,
+    })
 }
 
 /// Validated model IDs and names from connected backends. These become offered models only

@@ -80,7 +80,7 @@ export async function run(app) {
       must(menu, "The Approve menu button is missing.");
       await host.waitForSelector('[role="menuitem"]');
       const allow = await host.evaluate(`document.querySelector('[role="menuitem"]').innerText`);
-      must(allow.includes("Always allow Anna") && allow.includes("Also lets your agent read Anna's messages"), `The Approve menu reads ${JSON.stringify(allow)}.`);
+      must(allow.includes("Always allow Anna") && allow.includes("Also lets your agent read Anna’s messages"), `The Approve menu reads ${JSON.stringify(allow)}.`);
       await host.screenshot("t9-05b-host-always-allow-menu");
       await host.press("Escape");
       await host.waitUntil("the Approve menu to close", () => host.evaluate(`document.querySelector('[role="menuitem"]') === null`));

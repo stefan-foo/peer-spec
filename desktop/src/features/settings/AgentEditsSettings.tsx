@@ -91,13 +91,13 @@ export function AgentEditsSettings(): ReactElement {
       )}
       {approval.value !== null && (
         <SettingsRow
-          label="Auto-accept agent changes"
+          label="Auto-accept edits"
           info={approvalInfo}
           status={approval.status}
           onRetry={approval.retry}
         >
           <Switch
-            label="Auto-accept agent changes"
+            label="Auto-accept edits"
             checked={approval.value}
             disabled={approval.busy}
             onChange={approval.choose}
@@ -122,13 +122,13 @@ export function AgentEditsSettings(): ReactElement {
       )}
       {defaultMode.value !== null && (
         <SettingsRow
-          label="Default for new specifications"
+          label="Agent mode for new specifications"
           info={defaultModeInfo}
           status={defaultMode.status}
           onRetry={defaultMode.retry}
         >
           <PopUpButton<EditingMode>
-            label="Default for new specifications"
+            label="Agent mode for new specifications"
             options={modeChoices}
             value={defaultMode.value}
             disabled={defaultMode.busy}

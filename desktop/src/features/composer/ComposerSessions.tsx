@@ -21,13 +21,12 @@ import {
   updateDraftExcerptReplyNote,
 } from "../../ipc/composer";
 import {
-  agentAction,
   beginAgentAction,
   compactAgentContext,
   dismissRunFailure,
-  findAgentRun,
   latestHumanMessage,
   resetAgentContext,
+  retryFailedRun,
   stopAgent,
 } from "../../ipc/agentRuns";
 import { addDraftAttachment, removeDraftAttachment } from "../../ipc/attachments";
@@ -63,8 +62,7 @@ const hostApi: ComposerApi = {
   conversationSnapshot,
   latestHumanMessage,
   beginAgentAction,
-  findAgentRun,
-  agentAction,
+  retryFailedRun,
   dismissRunFailure,
   resetAgentContext,
   compactAgentContext,
@@ -151,8 +149,8 @@ export class ComposerRegistry {
 
   /**
    * Saves every session before quitting and tells whether nothing would be lost: no unsaved text or
-   * choice, no submission whose outcome is unknown, no file still being added and no explicit agent action the core has not
-   * acknowledged (what the native app checks before it quits).
+   * choice, no submission whose outcome is unknown, no file still being added and no agent action still being admitted
+   * (what the native app checks before it quits).
    */
   async prepareToQuit(): Promise<boolean> {
     await this.saveAll();
@@ -161,7 +159,7 @@ export class ComposerRegistry {
       return (
         !snapshot.unsaved &&
         !snapshot.submissionPending &&
-        snapshot.pendingAction === null &&
+        !snapshot.continuing &&
         snapshot.pendingAttachments.length === 0
       );
     });

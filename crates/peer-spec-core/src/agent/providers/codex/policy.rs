@@ -110,7 +110,7 @@ fn run_probe(
     policy: &ContainmentPolicy,
     stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
-    let probe_policy = fixture.policy(policy);
+    let probe_policy = process_policy(&fixture.policy(policy), platform::HOST_OS);
     let plan = fixture.plan(platform::HOST_OS);
     // The probe checks the network-off profile: it proves the sandbox every property relies
     // on, whatever a turn's web setting is (`RunContainment::new`).
@@ -445,6 +445,35 @@ fn list_models(transport: &mut Transport) -> Result<Vec<AgentModel>, WorkbenchEr
         "Provider model catalog exceeds the supported pagination bound.",
     ))
 }
+/// `policy` as one Codex process on `os` is given it. Codex's elevated Windows sandbox protects a
+/// `deny` location that does not exist by creating it as an empty directory with deny entries
+/// (observed with Codex 0.160.0), which turned missing credential files such as `~/.npmrc` and
+/// the data directory's `user-key` and SQLite journal into directories that break their owners.
+/// On Windows a process is therefore given only the denied locations that exist when it starts;
+/// one created while it runs is not denied to its commands. An entry whose existence cannot be
+/// checked is kept. Elsewhere every location is given: the sandbox denies a missing one without
+/// creating it. The recorded boundary keeps the whole policy (`boundary::requested`), so a file
+/// appearing between turns does not change the context.
+pub(in crate::agent) fn process_policy(
+    policy: &ContainmentPolicy,
+    os: HostOs,
+) -> ContainmentPolicy {
+    if !matches!(os, HostOs::Windows) {
+        return policy.clone();
+    }
+    ContainmentPolicy {
+        denied_reads: policy
+            .denied_reads
+            .iter()
+            .filter(|path| {
+                !matches!(std::fs::symlink_metadata(path),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+            })
+            .cloned()
+            .collect(),
+    }
+}
+
 /// The `-c` overrides of a turn's provider process under `policy` (SPEC-016 DD-08): the
 /// `peer-ask` permission profile (reads, a `deny` entry per denied location, writes only to the
 /// private `workspace`, the selected `project_directory`, historical `new_specification` and the
@@ -1419,6 +1448,29 @@ mod tests {
                 .iter()
                 .all(|row| row.enforcement == Enforcement::Unverified)
         );
+    }
+
+    /// Codex's Windows sandbox turns a missing denied location into a directory, so a Windows
+    /// process is given only the denied locations that exist; nothing is created, and other
+    /// hosts keep every location.
+    #[test]
+    fn a_windows_process_is_denied_only_existing_locations() {
+        let base = std::env::temp_dir().join(format!("peer-existing-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join("keys")).unwrap();
+        std::fs::write(base.join("settings.toml"), b"").unwrap();
+        let policy = catalog(vec![
+            base.join("keys"),
+            base.join("settings.toml"),
+            base.join("user-key"),
+            base.join("workbench.sqlite-journal"),
+        ]);
+        assert_eq!(
+            process_policy(&policy, HostOs::Windows).denied_reads,
+            vec![base.join("keys"), base.join("settings.toml")]
+        );
+        assert!(!base.join("user-key").exists());
+        assert_eq!(process_policy(&policy, HostOs::Macos), policy);
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     /// In unelevated mode Codex refuses every command when deny entries are present (P2), so the

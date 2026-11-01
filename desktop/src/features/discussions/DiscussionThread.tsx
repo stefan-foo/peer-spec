@@ -408,7 +408,8 @@ export function DiscussionThread({
   const { setup, pickable } = useAgentModels();
   const advertised = setup?.models ?? pickable?.models;
   const modelNames = useMemo(() => advertisedModelNames(advertised ?? []), [advertised]);
-  // A turn that ended with an error is the failed state of its work line, with Retry, Open settings and Dismiss.
+  // A turn that ended with an error is the failed state of its work line, with Retry and Dismiss
+  // (and Open settings when its provider is not set up).
   const failure = useTranscriptFailure(
     specificationId,
     selectedId,
@@ -981,6 +982,7 @@ export function DiscussionThread({
         )}
         <ContentSurface
           title="Discussion"
+          readingKind="discussion"
           content={content}
           workUpdates={workUpdates}
           hidden={!shown || content === null}
@@ -1068,12 +1070,14 @@ export function DiscussionThread({
               </span>
               <Button
                 size="small"
-                title="Send this message to the host again"
+                variant="borderless"
+                title="Send again"
                 disabled={retrying === message.id}
                 onClick={() => {
                   retry(message.id);
                 }}
               >
+                <Icon name="refresh" size={12} />
                 Retry
               </Button>
             </li>

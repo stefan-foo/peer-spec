@@ -875,7 +875,7 @@ const HOST_MESSAGES: &[HostMessage] = &[
     HostMessage {
         name: "setPresentation",
         function: "peerSpecSetPresentation",
-        purpose: "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium`, `wide`, or `full` for no maximum) or an optional custom `widthPercent` (30 to 100, null selects the preset), and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only.",
+        purpose: "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium`, `wide`, `full` for no maximum, or `fluid`, the clamped fluid column of the project pages, which a discussion frame uses) or an optional custom `widthPercent` (30 to 100, null selects the preset), and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). A document frame is given the document line width and a discussion frame the discussion width. `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only.",
         arguments: &[
             Field::new("appearance", Kind::String),
             Field::new("fontFamily", Kind::String).limited("maximumIdentifierBytes"),

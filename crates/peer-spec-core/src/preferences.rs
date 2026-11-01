@@ -286,6 +286,24 @@ pub enum ReaderMeasure {
     Full,
 }
 
+/// The width of the discussion conversation column: fluid, which is the centred fluid column the
+/// project pages use (75% of the thread area, at least 640 px and at most 1040 px, never wider
+/// than the area), or a fixed share of the thread area like [`ReaderMeasure`]: narrow 60, medium
+/// 70 or wide 100 characters, or full, which sets no maximum. Documents keep their own
+/// [`ReaderMeasure`]. A build older than this value cannot read preferences saved with a variant
+/// it does not know (the file's unknown-variant refusal).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum DiscussionMeasure {
+    #[default]
+    Fluid,
+    Narrow,
+    Medium,
+    Wide,
+    Full,
+}
+
 /// The reading line spacing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -373,6 +391,13 @@ pub struct PresentationPreferences {
     /// Absent keeps the selected preset; an invalid stored percentage is refused.
     #[serde(default)]
     pub reader_width_percent: Option<u32>,
+    /// The width of the discussion conversation column; documents use `reader_measure`.
+    #[serde(default)]
+    pub discussion_measure: DiscussionMeasure,
+    /// An optional custom discussion column width, 30 to 100 percent of the thread area. Absent
+    /// keeps the selected preset; an invalid stored percentage is refused.
+    #[serde(default)]
+    pub discussion_width_percent: Option<u32>,
     #[serde(default)]
     pub reader_line_spacing: ReaderLineSpacing,
     /// Whether a ribbon connects the open block discussion's pin in the document to its quoted
@@ -429,6 +454,8 @@ impl Default for PresentationPreferences {
             reader_size: default_reader_size(),
             reader_measure: ReaderMeasure::default(),
             reader_width_percent: None,
+            discussion_measure: DiscussionMeasure::default(),
+            discussion_width_percent: None,
             reader_line_spacing: ReaderLineSpacing::default(),
             discussion_tether: false,
         }
@@ -512,6 +539,14 @@ impl PresentationPreferences {
         {
             return Err(WorkbenchError::InvalidInput(
                 "The custom reading width must be 30 to 100 percent.".into(),
+            ));
+        }
+        if self
+            .discussion_width_percent
+            .is_some_and(|percent| !(30..=100).contains(&percent))
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "The custom discussion width must be 30 to 100 percent.".into(),
             ));
         }
         if !READER_SIZE.contains(&self.reader_size) {
@@ -1302,6 +1337,60 @@ mod tests {
                 .unwrap();
         assert!(saved["reader_width_percent"].is_null());
         assert_eq!(saved["reader_measure"], "medium");
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn discussion_width_defaults_to_fluid_round_trips_and_refuses_invalid_percentages() {
+        let root =
+            std::env::temp_dir().join(format!("peer-discussion-width-{}", uuid::Uuid::new_v4()));
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        let path = root.join("presentation.json");
+        let mut preferences = app.presentation_preferences().unwrap();
+        assert_eq!(preferences.discussion_measure, DiscussionMeasure::Fluid);
+        assert_eq!(preferences.discussion_width_percent, None);
+
+        // A file saved before the discussion width existed keeps loading, with Fluid.
+        let mut old = serde_json::to_value(&preferences).unwrap();
+        old.as_object_mut().unwrap().remove("discussion_measure");
+        old.as_object_mut().unwrap().remove("discussion_width_percent");
+        std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let loaded = app.presentation_preferences().unwrap();
+        assert_eq!(loaded.discussion_measure, DiscussionMeasure::Fluid);
+        assert_eq!(loaded.discussion_width_percent, None);
+        assert_eq!(loaded.reader_measure, preferences.reader_measure);
+
+        preferences.discussion_measure = DiscussionMeasure::Narrow;
+        preferences.discussion_width_percent = Some(80);
+        preferences.reader_measure = ReaderMeasure::Wide;
+        app.save_presentation_preferences(preferences.clone())
+            .unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["discussion_measure"], "narrow");
+        assert_eq!(saved["discussion_width_percent"], 80);
+        assert_eq!(saved["reader_measure"], "wide");
+        drop(app);
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert_eq!(app.presentation_preferences().unwrap(), preferences);
+
+        for percent in [0, 29, 101, u32::MAX] {
+            let mut invalid = preferences.clone();
+            invalid.discussion_width_percent = Some(percent);
+            assert!(matches!(
+                app.save_presentation_preferences(invalid.clone()),
+                Err(WorkbenchError::InvalidInput(_))
+            ));
+            assert_eq!(app.presentation_preferences().unwrap(), preferences);
+            std::fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+            assert!(matches!(
+                app.presentation_preferences(),
+                Err(WorkbenchError::InvalidInput(_))
+            ));
+            app.save_presentation_preferences(preferences.clone())
+                .unwrap();
+        }
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }

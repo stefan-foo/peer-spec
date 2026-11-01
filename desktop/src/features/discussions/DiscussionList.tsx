@@ -269,7 +269,7 @@ export function DiscussionList({
                 Loading…
               </span>
             ) : (
-              <span className="discussion-list-empty">No discussions yet</span>
+              <span className="discussion-list-empty">{emptyListText(place, showResolved)}</span>
             )
           }
           renderItem={(entry) =>
@@ -302,6 +302,12 @@ export function DiscussionList({
       )}
     </div>
   );
+}
+
+/** What an empty list says: "No discussions yet" only while the filters are at their defaults. */
+function emptyListText(place: PlaceFilter, showResolved: boolean): string {
+  if (place === "document") return "No discussions in this document";
+  return place === "all" && !showResolved ? "No discussions yet" : "No discussions match these filters";
 }
 
 /** The place text of a side chat row that is not nested under its parent; `null` for a nested row or any other. */

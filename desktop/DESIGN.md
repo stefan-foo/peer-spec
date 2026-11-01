@@ -154,7 +154,7 @@ SwiftUI text styles at macOS point sizes; 1 pt = 1 CSS px at the default root si
 | callout                              | 12       | regular                              | `--font-size-callout`                | Notices, popovers, sidebar header                                            |
 | subheadline                          | 12       | regular, semibold for section titles | `--font-size-subheadline`            | Breadcrumb, "Requests", "Submitted instruction"                              |
 | caption / caption2 / mini controls   | 12       | regular, semibold for row status     | `--font-size-caption`, `-mini`       | Row footers, status lines, counts, mini controls                             |
-| reading prose                        | 15 / 1.6 | regular                              | Renderer host presentation variables | Document and thread messages; core reading preferences, default measure 70ch |
+| reading prose                        | 15 / 1.6 | regular                              | Renderer host presentation variables | Document and thread messages; core reading preferences, default document measure 70ch, discussions fluid |
 | monospaced body                      | 13       | regular                              | `--font-family-mono`                 | Source, selected text                                                        |
 
 UI text is never below 12 px (REQ-097.2). Line height 1.3 for UI text, 1.45 for popover prose.
@@ -910,8 +910,10 @@ Each is a deliberate departure, with its reason:
       exclusive, so a thread is never on screen twice and no intermediate "Open at its passage"
       state exists. Reattach switches to Document, where the new passage is chosen. An agent's reply
       streams in place and never switches views or takes the focus.
-    - _Text measure._ The reader's text column and a thread's text are each at most 720 px wide
-      (the layout document's budget), centred in their view: the reader's document frame is
+    - _Text measure._ The reader's text column is at most 720 px wide
+      (the layout document's budget) and a thread's conversation column follows the separate Discussion
+      width setting (by default the fluid column of the project pages, 75% of the thread between 640 and
+      1040 px, so it fills a side panel), each centred in their view: the reader's document frame is
       capped in `renderer/hosts/tauri.html` (the shared renderer's own 980 px cap stays for the
       native app); in the thread the header, passage, transcript and composer share one gutter
       (`--thread-gutter`) so their text aligns while the separators run the column's width.

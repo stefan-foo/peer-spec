@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 
-import { Button, InlineNotice } from "../../components";
+import { Button, Icon, InlineNotice } from "../../components";
 import type { AgentRun } from "../../generated/bindings";
 import { retryCapacityRun } from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
@@ -32,17 +32,18 @@ export function CapacityRetryNotice({
   }
 
   return (
-    <div className="agent-pending agent-capacity-retry">
+    <div className="agent-capacity-retry">
       <InlineNotice severity="warning" density="compact">
         {retry.message}
       </InlineNotice>
-      <div className="agent-pending-actions">
+      <div className="agent-capacity-retry-actions">
         <span role="status">
           {busy || retry.remaining_seconds === 0
             ? "Retrying…"
             : `Retrying in ${String(retry.remaining_seconds)}s`}
         </span>
         <Button size="small" variant="borderless" disabled={busy} onClick={() => void retryNow()}>
+          <Icon name="refresh" size={12} />
           Retry now
         </Button>
       </div>

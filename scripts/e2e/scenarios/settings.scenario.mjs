@@ -63,34 +63,44 @@ async function checkCommandsSwitch(window) {
   await window.waitUntil("the commands switch to be on again", async () => (await checked()) === "true");
 }
 
-/** The "Approvals" row in the details of the provider at `position` in the list (1 Codex, 2 Claude Code, 3 OpenCode): Ask by default, the provider's offered modes, an info button, and it saves at once. */
+/** The "Approvals" row in the details of the provider at `position` in the list (1 Codex, 2 Claude Code, 3 OpenCode): Ask by default, the provider's offered modes (the others disabled), an info button, an icon before the mode, and it saves at once. */
 async function checkApprovalsPopUp(window, position, provider, offered) {
   await window.click(`.settings-view .provider-layout [role=option]:nth-child(${position})`);
-  const selectSelector = 'select[aria-label="Approvals"]';
-  const value = () => window.evaluate(`document.querySelector(${JSON.stringify(selectSelector)})?.value`);
-  const idle = () => window.evaluate(`!document.querySelector(${JSON.stringify(selectSelector)}).disabled`);
-  const choose = (mode) =>
-    window.evaluate(`(() => {
-      const select = document.querySelector(${JSON.stringify(selectSelector)});
-      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
-      setter.call(select, ${JSON.stringify(mode)});
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    })()`);
-  await window.waitUntil(`${provider}'s approvals to be Ask by default`, async () => (await value()) === "ask");
+  const trigger = 'button[aria-label="Approvals"]';
+  const menu = '.ps-menu[aria-label="Approvals"]';
+  const value = () => window.evaluate(`document.querySelector(${JSON.stringify(trigger)})?.textContent.trim()`);
+  const idle = () => window.evaluate(`!document.querySelector(${JSON.stringify(trigger)}).disabled`);
+  const choose = async (mode) => {
+    await window.click(trigger);
+    await window.waitForSelector(menu);
+    await window.clickByName(mode, { role: "menuitemradio" });
+    await window.waitUntil("the menu to close", () => window.evaluate(`document.querySelector(${JSON.stringify(menu)}) === null`));
+  };
+  await window.waitUntil(`${provider}'s approvals to be Ask by default`, async () => (await value()) === "Ask");
   const row = await window.evaluate(`(() => {
-    const select = document.querySelector(${JSON.stringify(selectSelector)});
-    const row = select.closest(".settings-row");
-    return { label: row.querySelector(".settings-row-label")?.childNodes[0]?.textContent ?? "", buttons: [...row.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")), previous: row.previousElementSibling?.querySelector(".settings-row-label")?.childNodes[0]?.textContent ?? "", options: [...select.options].map((option) => option.textContent) };
+    const button = document.querySelector(${JSON.stringify(trigger)});
+    const row = button.closest(".settings-row");
+    const comboHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--size-combo-height"));
+    return { label: row.querySelector(".settings-row-label")?.childNodes[0]?.textContent ?? "", buttons: [...row.querySelectorAll("button")].map((item) => item.getAttribute("aria-label")), previous: row.previousElementSibling?.querySelector(".settings-row-label")?.childNodes[0]?.textContent ?? "", icon: button.querySelector(".approval-mode-icon svg path") !== null, height: button.getBoundingClientRect().height, comboHeight };
   })()`);
-  if (row.label !== "Approvals" || row.previous !== "Web access" || !row.buttons.some((label) => /about/i.test(label ?? "")) || JSON.stringify(row.options) !== JSON.stringify(offered)) {
-    throw new StepFailure(`${provider}'s approvals row reads ${JSON.stringify(row)}; expected the label Approvals right after Web access with an About info button and the options ${JSON.stringify(offered)}.`);
+  if (row.label !== "Approvals" || row.previous !== "Web access" || !row.buttons.some((label) => /about/i.test(label ?? "")) || !row.icon || row.height !== row.comboHeight) {
+    throw new StepFailure(`${provider}'s approvals row reads ${JSON.stringify(row)}; expected the label Approvals right after Web access with an About info button and a pop-up with the mode's icon.`);
   }
+  await window.click(trigger);
+  await window.waitForSelector(menu);
+  const entries = await window.evaluate(`[...document.querySelector(${JSON.stringify(menu)}).querySelectorAll("[role=menuitemradio]")].map((item) => ({ label: item.textContent.trim(), disabled: item.disabled || item.getAttribute("aria-disabled") === "true", icon: item.querySelector(".ps-menu-icon svg path") !== null }))`);
+  const enabled = entries.filter((entry) => !entry.disabled).map((entry) => entry.label);
+  if (JSON.stringify(enabled) !== JSON.stringify(offered) || entries.length !== 3 || entries.some((entry) => !entry.icon)) {
+    throw new StepFailure(`${provider}'s approvals menu reads ${JSON.stringify(entries)}; expected three entries with icons, enabled ${JSON.stringify(offered)}.`);
+  }
+  await window.press("Escape");
+  await window.waitUntil("the menu to close", () => window.evaluate(`document.querySelector(${JSON.stringify(menu)}) === null`));
   await window.waitUntil("the write to be possible", idle);
-  await choose("full_access");
-  await window.waitUntil(`${provider}'s approvals to be Full access`, async () => (await value()) === "full_access");
+  await choose("Full access");
+  await window.waitUntil(`${provider}'s approvals to be Full access`, async () => (await value()) === "Full access");
   await window.waitUntil("the write to finish", idle);
-  await choose("ask");
-  await window.waitUntil(`${provider}'s approvals to be Ask again`, async () => (await value()) === "ask");
+  await choose("Ask");
+  await window.waitUntil(`${provider}'s approvals to be Ask again`, async () => (await value()) === "Ask");
   await window.waitUntil("the write to finish", idle);
 }
 

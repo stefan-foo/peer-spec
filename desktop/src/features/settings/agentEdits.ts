@@ -16,5 +16,5 @@ export const conflictChoices: ReadonlyArray<{ value: ConflictPolicy; label: stri
 export const conflictInfo = {
   title: "About conflict handling",
   details:
-    "Applies to future requests. Clean merging preserves unambiguous independent line changes. Reconciliation permits one additional model turn for overlap and requires a compatibility decision. Automatic source application still requires each request's separate Auto-approve selection. A clean text merge does not prove that requirements agree.",
+    "Applies to future requests. Clean merging preserves unambiguous independent line changes. Reconciliation permits one additional model turn for overlap and requires a compatibility decision. Automatic source application still requires each request’s separate Auto-accept edits selection. A clean text merge does not prove that requirements agree.",
 };

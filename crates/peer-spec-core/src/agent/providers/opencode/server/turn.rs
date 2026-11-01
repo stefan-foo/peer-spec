@@ -252,6 +252,7 @@ pub(in crate::agent) fn turn(
         sessions: BTreeSet::from([session_id]),
         prompt_id,
         prompt_delivered: false,
+        worked: false,
         idle: false,
         text: Text::default(),
         authority,
@@ -533,6 +534,10 @@ struct Live {
     sessions: BTreeSet<String>,
     prompt_id: String,
     prompt_delivered: bool,
+    /// The agent reported work on the turn (text, reasoning, a tool, a step, usage, a request).
+    /// A delivered prompt that ends without any never reached the model, so the context is not
+    /// counted as having received it.
+    worked: bool,
     /// The session's execution ended after the last delivered input.
     idle: bool,
     text: Text,
@@ -591,7 +596,8 @@ impl Live {
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if self.last_item.elapsed() >= SILENCE_LIMIT {
                         self.cancel();
-                        return Err(unavailable(
+                        return Err(crate::agent::turn_failure(
+                            crate::TurnFailureKind::Transient,
                             "OpenCode stopped sending events. Its context will not be resumed automatically.",
                         ));
                     }
@@ -602,6 +608,9 @@ impl Live {
                     return Err(unavailable(
                         "OpenCode completed with an unanswered request.",
                     ));
+                }
+                if !self.worked && self.text.joined().trim().is_empty() {
+                    return Err(crate::agent::no_output("OpenCode"));
                 }
                 let writer = state.writer()?;
                 continuity::acknowledged(&writer.store.connection, run, capture)?;
@@ -624,12 +633,15 @@ impl Live {
         while self.lease.server.running() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
+        let transient = |message: &str| {
+            crate::agent::turn_failure(crate::TurnFailureKind::Transient, message)
+        };
         if self.lease.server.running() {
-            unavailable(
+            transient(
                 "OpenCode closed its event stream before completing the prompt. Its context will not be resumed automatically.",
             )
         } else {
-            unavailable(
+            transient(
                 "OpenCode ended before completing the prompt. Its context will not be resumed automatically.",
             )
         }
@@ -660,6 +672,19 @@ impl Live {
             return Ok(());
         };
         let root = session == self.session_id;
+        if kind.starts_with("session.text.")
+            || kind.starts_with("session.reasoning.")
+            || kind.starts_with("session.tool.")
+            || matches!(
+                kind,
+                "session.step.ended"
+                    | "session.usage.updated"
+                    | "permission.asked"
+                    | "form.created"
+            )
+        {
+            self.worked = true;
+        }
         match kind {
             "session.inbox.delivered" if root => {
                 let inbox = data["inboxID"].as_str();
@@ -693,9 +718,7 @@ impl Live {
                                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
                     })
                     .unwrap_or("unknown");
-                return Err(unavailable(&format!(
-                    "OpenCode could not complete the turn ({reason}). Check its authentication and the selected model."
-                )));
+                return Err(execution_failure(reason));
             }
             "session.execution.interrupted" if root => {
                 return Err(unavailable("OpenCode interrupted the turn."));
@@ -1470,9 +1493,50 @@ fn form_answer(fields: &[(String, bool)], answers: &[AgentAnswer]) -> Value {
     Value::Object(answer)
 }
 
+/// OpenCode's error types (`session.execution.failed`) that say its model backend is not set up:
+/// a missing or expired sign-in, or a model the backend does not know. Every next turn repeats
+/// them until the person fixes the provider.
+const SETUP_ERRORS: [&str; 4] = [
+    "ProviderAuthError",
+    "ProviderModelNotFoundError",
+    "ModelNotFoundError",
+    "ProviderInitError",
+];
+
+/// The failure of a turn OpenCode ended with the error type `reason`: a provider-setup failure
+/// for [`SETUP_ERRORS`], else a passing one (an overloaded, rate-limited or unreachable backend).
+fn execution_failure(reason: &str) -> WorkbenchError {
+    if SETUP_ERRORS.contains(&reason) {
+        return crate::agent::turn_failure(
+            crate::TurnFailureKind::ProviderSetup,
+            &format!(
+                "OpenCode could not use its model backend ({reason}). Sign in to the backend or choose another model, then check OpenCode in Settings → Providers."
+            ),
+        );
+    }
+    crate::agent::turn_failure(
+        crate::TurnFailureKind::Transient,
+        &format!("OpenCode could not complete the turn ({reason})."),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backend_that_is_not_set_up_fails_as_provider_setup() {
+        for (reason, code) in [
+            ("ProviderAuthError", "turn_provider_setup"),
+            ("ProviderModelNotFoundError", "turn_provider_setup"),
+            ("APIError", "turn_transient"),
+            ("unknown", "turn_transient"),
+        ] {
+            let failure = execution_failure(reason);
+            assert_eq!(failure.code(), code, "{reason}");
+            assert!(failure.to_string().contains(reason), "{failure}");
+        }
+    }
 
     #[test]
     fn message_ids_ascend_in_opencode_form() {

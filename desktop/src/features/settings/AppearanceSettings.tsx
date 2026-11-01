@@ -11,6 +11,7 @@ export function AppearanceSettings({ appearance }: { appearance: AppearanceModel
       <SettingsRow
         label="Theme"
         searchTerms={["Appearance", ...appearanceOptions.map((option) => option.label)]}
+        status={appearance.saved ? { kind: "saved" } : { kind: "idle" }}
       >
         <SegmentedControl<AppearancePreference>
           label="Appearance"

@@ -67,7 +67,8 @@ function matches(text: string, needle: string): boolean {
  * specifications of other projects under section headers, and the
  * project's actions. The actions run the navigator's own commands (Add specification…, Refresh
  * project) and Open project page, so the navigator stays the one owner of project behavior. The
- * specification name ends in an ellipsis when the bar is short; the project label keeps its room.
+ * specification name ends in an ellipsis when the bar is short; the project label keeps its room
+ * and opens the project's page.
  */
 export function SpecificationSwitcher({
   specification,
@@ -111,9 +112,16 @@ export function SpecificationSwitcher({
     <span className="titlebar-crumb">
       {project !== null && (
         <>
-          <span className="titlebar-crumb-project" title={project.path}>
-            {project.label}
-          </span>
+          <button
+            type="button"
+            className="titlebar-crumb-project"
+            title={project.path}
+            onClick={() => {
+              onShowProject(project.id);
+            }}
+          >
+            <span className="titlebar-crumb-project-name">{project.label}</span>
+          </button>
           <Icon name="breadcrumbSeparator" size={12} />
         </>
       )}

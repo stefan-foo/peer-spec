@@ -113,7 +113,24 @@ Merge lanes as they finish, two or three branches at a time:
 - Each changed behaviour documented in its `docs/features/<area>.md` entry with its focused validation command.
 - `.specs/README.md` updated: the specification moved to Implemented, or In progress with what is left; next free IDs
   kept correct.
-- Worktrees cleaned up; everything merged to `main` and **pushed to `origin`** (this skill is the user's explicit
-  request to push).
+- Everything merged to `main` and **pushed to `origin`** (this skill is the user's explicit request to push).
+- Cleaned up once remote `main` names the merged commit (section 8).
 - Final report: summary; changed areas; validation run and not run (with the exact commands still needed, e.g.
-  macOS); assumptions and remaining risks.
+  macOS); assumptions and remaining risks; what was cleaned up and the space freed.
+
+## 8. Clean up after the push
+
+Drive C: is small and every worktree build leaves 15-20 GB behind, so remove everything this implementation created
+once its work is on remote `main`:
+
+- **Worktrees:** every worktree created for the implementation and its lanes. Check each has no uncommitted or
+  untracked work and that its branch is merged, remove a `desktop/node_modules` junction first (`cmd /c rmdir`;
+  `git worktree remove` follows junctions and would empty the main checkout's), then `git worktree remove` without
+  force and confirm it is gone from `git worktree list`. Keep the branches.
+- **Build output that the next build recreates anyway:** the private Cargo target directories made for these
+  worktrees (`PEER_SPEC_TARGET_DIR`, e.g. `%LOCALAPPDATA%\pst-*`), temporary validation checkouts and their targets,
+  e2e run data directories, and build logs written outside `.build/`.
+- **Keep download caches and shared state:** the Cargo registry and git caches, the npm cache, the prepared CEF and
+  reviewed SQLite under `%LOCALAPPDATA%`, the main checkout's shared `peerspec-target` and `.build/`, fake or real
+  provider installs used by tests (e.g. `pst-opencode2`), and anything owned by another session or worktree.
+- If a removal is blocked (a file still held, unmerged or uncommitted work), keep it and report its path and the blocker.

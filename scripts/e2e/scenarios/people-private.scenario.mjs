@@ -4,7 +4,7 @@
 // discussion reaching the other (checked after a shared one synced).
 // See people-steps.mjs.
 
-import { choose } from "./collaboration-steps.mjs";
+import { choose, visibilityChip } from "./collaboration-steps.mjs";
 import { PANEL_THREAD, recipient, setRecipient, showPanelList } from "./fixture-project.mjs";
 import {
   COMPOSER,
@@ -35,15 +35,12 @@ export async function run(app) {
       await host.click(".discussion-start-field");
       await host.waitForSelector(`${PANEL_THREAD} .composer textarea:focus`);
       // The core offers the choice once the specification's sharing state reached the window.
-      const choice = await host.waitUntil("a new discussion of a shared specification to offer 'Visible to'", () => host.evaluate(`(() => {
-        const select = document.querySelector(${JSON.stringify(`${PANEL_THREAD} select[aria-label="Chat visibility"]`)});
-        return select === null ? null : { value: select.value, options: [...select.options].map((option) => option.textContent) };
-      })()`));
-      must(choice.value === "Everyone" && choice.options.join("|") === "Everyone|Only me", `'Visible to' reads ${JSON.stringify(choice)}.`);
+      const choice = await host.waitUntil("a new discussion of a shared specification to offer 'Visible to'", () => visibilityChip(host, PANEL_THREAD));
+      must(choice === "Everyone", `'Visible to' reads ${JSON.stringify(choice)}.`);
       await host.screenshot("t7-01-visible-to");
       await choose(host, PANEL_THREAD, "Chat visibility", "OnlyMe");
       await host.waitUntil("'Visible to' to read Only me", () =>
-        host.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} select[aria-label="Chat visibility"]`)})?.value === "OnlyMe"`),
+        visibilityChip(host, PANEL_THREAD).then((name) => name === "Only me"),
       );
       // "Only me" starts like a solo discussion: To is Your agent, and the host's agent may change the specification there.
       const to = await recipient(host, PANEL_THREAD);
@@ -74,7 +71,7 @@ export async function run(app) {
       await guest.waitForSelector(`${PANEL_THREAD} .composer textarea:focus`);
       await choose(guest, PANEL_THREAD, "Chat visibility", "OnlyMe");
       await guest.waitUntil("'Visible to' to read Only me", () =>
-        guest.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} select[aria-label="Chat visibility"]`)})?.value === "OnlyMe"`),
+        visibilityChip(guest, PANEL_THREAD).then((name) => name === "Only me"),
       );
       await guest.waitUntil("Send to name an answer-only send", async () => (await sendTitle(guest)).includes("for an answer"), { timeout: 20_000 });
       must((await recipient(guest, PANEL_THREAD)) === "own_agent", "The guest's Only me discussion does not start To Your agent.");

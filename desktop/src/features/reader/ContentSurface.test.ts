@@ -24,6 +24,7 @@ describe("live discussion work", () => {
     );
     const props = {
       title: "Discussion",
+      readingKind: "discussion" as const,
       content: {
         document: { specificationId: "spec", path: "previous-discussion" },
         markup: "Previous transcript",
@@ -81,6 +82,7 @@ describe("live discussion work", () => {
     mocks.call.mockReset().mockResolvedValue({});
     const props = {
       title: "Discussion",
+      readingKind: "discussion" as const,
       content: {
         document: { specificationId: "spec", path: "discussion" },
         markup: "<section>Agent</section>",
@@ -101,6 +103,11 @@ describe("live discussion work", () => {
       mocks.events?.ready();
       await Promise.resolve();
     });
+    // A discussion frame gets the discussion width, not the document's line width.
+    expect(mocks.call).toHaveBeenCalledWith(
+      "setPresentation",
+      expect.objectContaining({ measure: "fluid", widthPercent: null }),
+    );
     expect(mocks.call).toHaveBeenCalledWith("setDiscussionWork", {
       runID: "r1",
       markup: "<div>Preparing</div>",
@@ -165,6 +172,8 @@ vi.mock("./useReadingPreferences", () => ({
     reader_size: 18,
     reader_measure: "wide",
     reader_width_percent: 85,
+    discussion_measure: "fluid",
+    discussion_width_percent: null,
     reader_line_spacing: "compact",
   }),
 }));
@@ -196,6 +205,7 @@ describe("reader inline slot wiring", () => {
     const onCitation = vi.fn();
     const props = {
       title: "Requirements",
+      readingKind: "document" as const,
       content: { document: { specificationId: "spec", path: "requirements.md" }, markup: "<p>Text</p>" },
       hidden: false,
       zoom: 1.5,
@@ -303,6 +313,7 @@ describe("reader inline slot wiring", () => {
     };
     const props = {
       title: "Requirements",
+      readingKind: "document" as const,
       content,
       hidden: false,
       zoom: 2,
@@ -366,6 +377,7 @@ describe("diagram repair host wiring", () => {
     const content = { document: { specificationId: "s", path: "design.md" }, markup: "<p>Diagram</p>" };
     const props = {
       title: "Design",
+      readingKind: "document" as const,
       content,
       hidden: false,
       zoom: 1,
@@ -429,6 +441,7 @@ describe("reader viewport reporting", () => {
     const view = mount(
       h(ContentSurface, {
         title: "Requirements",
+        readingKind: "document" as const,
         content: { document: { specificationId: "s", path: "requirements.md" }, markup: "<p>Text</p>" },
         hidden: false,
         zoom: 1,
@@ -458,6 +471,7 @@ describe("discussion frame Back navigation", () => {
     const onEscape = vi.fn();
     const props = {
       title: "Discussion",
+      readingKind: "discussion" as const,
       content: { document: { specificationId: "s", path: "transcript" }, markup: "Chat" },
       hidden: false,
       zoom: 1,
@@ -516,6 +530,7 @@ describe("discussion markers arriving during rendering", () => {
       };
       const props = {
         title: "Design",
+        readingKind: "document" as const,
         content,
         discussions,
         hidden: false,
@@ -596,6 +611,7 @@ describe("discussion markers arriving during rendering", () => {
     };
     const props = {
       title: "Discussion",
+      readingKind: "discussion" as const,
       content: {
         document: { specificationId: "spec", path: "discussion" },
         markup: '<article data-ps-source="2">Reply</article>',
@@ -668,6 +684,7 @@ describe("discussion tether wiring", () => {
     mocks.call.mockResolvedValue({});
     const props = {
       title: "Requirements",
+      readingKind: "document" as const,
       content: { document: { specificationId: "spec", path: "requirements.md" }, markup: "<p>Text</p>" },
       hidden: false,
       zoom: 1,
@@ -762,6 +779,7 @@ describe("copy requests from the frame", () => {
     const onCopyMessage = vi.fn((id: string) => Promise.resolve(`Text of ${id}`));
     const props = {
       title: "Discussion",
+      readingKind: "discussion" as const,
       content: { document: { specificationId: "spec", path: "discussion" }, markup: "<p>Reply</p>" },
       hidden: false,
       zoom: 1,
@@ -815,6 +833,7 @@ describe("failed agent turn actions from the frame", () => {
     const onShowInstructions = vi.fn();
     const props = {
       title: "Discussion",
+      readingKind: "discussion" as const,
       content: { document: { specificationId: "spec", path: "discussion" }, markup: "<p>Reply</p>" },
       hidden: false,
       zoom: 1,
@@ -847,6 +866,7 @@ describe("failed agent turn actions from the frame", () => {
     const digest = "a1".repeat(32);
     const props = {
       title: "Discussion",
+      readingKind: "discussion" as const,
       content: { document: { specificationId: "spec", path: "discussion" }, markup: "<p>Reply</p>" },
       hidden: false,
       zoom: 1,
@@ -880,6 +900,7 @@ describe("failed agent turn actions from the frame", () => {
     const view = mount(
       h(ContentSurface, {
         title: "Discussion",
+        readingKind: "discussion" as const,
         content: { document: { specificationId: "spec", path: "discussion" }, markup: "<p>Reply</p>" },
         hidden: false,
         zoom: 1,
@@ -908,6 +929,7 @@ describe("failed agent turn actions from the frame", () => {
 describe("links in the frame", () => {
   const surfaceProps = () => ({
     title: "Design",
+    readingKind: "document" as const,
     content: { document: { specificationId: "spec", path: "design.md" }, markup: "<p>Text</p>" },
     hidden: false,
     zoom: 1,

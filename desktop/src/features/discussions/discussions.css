@@ -100,7 +100,7 @@
 
 /*
  * An expanded browser with a thread open shows the list as a column beside it: the header (title,
- * New discussion, menu) over the list, the thread's own bar (with the panel controls) over the
+ * menu) over the list, the thread's own bar (with the panel controls) over the
  * thread. The thread starts where the list column ends, so nothing is hidden or inert.
  */
 .discussions-panel {
@@ -514,9 +514,9 @@
 }
 
 /*
- * The thread follows the reading width in Settings, centred in its
+ * The thread follows the discussion width in Settings, centred in its
  * column. The header, passage and transcript share a gutter; the composer uses a smaller minimum
- * inset while retaining the reading-width limit. The percentage resolves against the thread column.
+ * inset while retaining the discussion-width limit. The percentage resolves against the thread column.
  */
 .discussion-thread {
   --thread-gutter: max(var(--space-5), calc((100% - var(--thread-column-width, 70ch)) / 2));

@@ -784,11 +784,15 @@ pub(super) fn run_proposal_id(
 }
 
 /// Snapshot keys the run's typed value does not carry: the work steps, the context usage
-/// (SPEC-012 D4), steering availability (SPEC-016 DD-13a), and the capacity retry request/budget.
-/// The turn records them; [`save`] keeps whichever exist when it rewrites the run.
-const RECORDED_KEYS: [&str; 5] = [
+/// (SPEC-012 D4), steering availability (SPEC-016 DD-13a), the capacity retry request/budget,
+/// the failed run an automatic retry repeats (`retries`) and the failed run after which a
+/// follow-up was delivered (`follow_ups`). The turn or its admission records them;
+/// [`save`] keeps whichever exist when it rewrites the run.
+const RECORDED_KEYS: [&str; 7] = [
     "$.capacity_retry_requested",
     "$.capacity_retry_used",
+    super::retries::AUTOMATIC_RETRY_KEY,
+    super::follow_ups::FAILURE_FOLLOW_UP_KEY,
     "$.work_steps",
     "$.context_usage",
     super::steering::UNAVAILABLE_KEY,

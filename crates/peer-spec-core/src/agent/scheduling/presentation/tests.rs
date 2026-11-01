@@ -25,6 +25,7 @@ fn run(id: &str) -> AgentRun {
         effective_reasoning_effort: None,
         provisional_text: String::new(),
         provisional_html: None,
+        failure_kind: None,
         capacity_retry: None,
         error: None,
         question_request: None,

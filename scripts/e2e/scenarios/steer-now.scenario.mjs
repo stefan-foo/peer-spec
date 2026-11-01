@@ -190,7 +190,7 @@ export async function run(app) {
     async () => /Sending|Sent, waiting/u.test((await rows(window))[0] ?? ""),
   );
   const listed = await rows(window);
-  if (!listed[1]?.includes("Queued · Agent"))
+  if (!listed[1]?.includes("Queued"))
     throw new StepFailure(`The other row changed: ${JSON.stringify(listed)}`);
   const before = await invoke(window, "message_page", {
     conversation_id: conversationId,

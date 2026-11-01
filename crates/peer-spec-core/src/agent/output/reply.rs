@@ -39,11 +39,19 @@ pub(crate) enum ReplyError {
     Empty,
 }
 
-impl From<ReplyError> for crate::WorkbenchError {
-    fn from(error: ReplyError) -> Self {
-        match error {
-            ReplyError::Empty => crate::agent::unavailable(
-                "The agent's reply had no text, so no answer was posted. Files it changed are offered as a change for review.",
+impl ReplyError {
+    /// The run failure of a reply with this error ([`crate::TurnFailureKind::NoOutput`]);
+    /// `changed` says whether the turn's changed files were offered for review, which only then
+    /// is said.
+    pub(crate) fn failure(self, changed: bool) -> crate::WorkbenchError {
+        match self {
+            Self::Empty => crate::agent::turn_failure(
+                crate::TurnFailureKind::NoOutput,
+                if changed {
+                    "The agent's reply had no text, so no answer was posted. Files it changed are offered as a change for review."
+                } else {
+                    "The agent ended without answering."
+                },
             ),
         }
     }

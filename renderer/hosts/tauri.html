@@ -45,8 +45,8 @@
     #document:not(:has(> .discussion-transcript)):not(:has(> .native-message-body)) li > :is(ul, ol) { margin-block: 4px 0; }
     /* Inline code: 13 px on a 7 % fill in a generic monospace stack. */
     :not(pre) > code { padding: 1px 4px; font-size: 13px; background: color-mix(in srgb, var(--text) 7%, transparent); border-radius: 4px; }
-    /* A discussion's transcript is as wide as the chosen line width too, centred like the rest of the thread
-       column (discussions.css, --thread-gutter). */
+    /* A discussion's transcript is as wide as the chosen discussion width (--host-measure; fluid by default), centred
+       like the rest of the thread column (discussions.css, --thread-gutter). */
     #document:has(> .discussion-transcript) { width: min(100%, var(--host-measure, 70ch)); }
     /* A find match, and the selected one (the colours of the native discussion find). */
     ::highlight(peer-spec-find) { background-color: #ffd65a; color: #151515; }

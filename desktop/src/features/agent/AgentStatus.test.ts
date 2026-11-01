@@ -105,7 +105,7 @@ describe("Agent Status popover", () => {
     mounted = mount(createElement(AgentStatus, { specificationId: null, onOpen }));
     const button = query(mounted.container, ".agent-status-button");
     expect(button.textContent).toContain("1 need you");
-    expect(button.textContent).toContain("3 running");
+    expect(button.textContent).toContain("3 working");
     expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
     click(button);
     expect(query(mounted.container, '[role="dialog"]').getAttribute("popover")).toBe("manual");
@@ -141,7 +141,7 @@ describe("Agent Status popover", () => {
     ]);
     expect(state.refresh).toHaveBeenCalled();
     expect(query(mounted.container, ".agent-status-button").textContent).toContain("1 need you");
-    expect(query(mounted.container, ".agent-status-button").textContent).toContain("3 running");
+    expect(query(mounted.container, ".agent-status-button").textContent).toContain("3 working");
   });
   it("updates a reply badge without opening a surface or taking focus", () => {
     reset();
@@ -151,7 +151,7 @@ describe("Agent Status popover", () => {
     button.focus();
     state = { ...state, items: [], count: 0, replies: { items: [reply], attention_count: 0 } };
     mounted.rerender(createElement(AgentStatus, { specificationId: null, onOpen }));
-    expect(query(mounted.container, ".agent-status-button").textContent).toContain("3 running");
+    expect(query(mounted.container, ".agent-status-button").textContent).toContain("3 working");
     expect(document.activeElement).toBe(button);
     expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
     expect(onOpen).not.toHaveBeenCalled();

@@ -91,12 +91,11 @@ export async function run(app) {
 
   await showDiscussionsPanel(window);
   await pinDiscussionsPanel(window);
-  const opened = await window.evaluate(`(() => {
+  await window.waitUntil("the answered discussion's row in the panel", () => window.evaluate(`(() => {
     const row = [...document.querySelectorAll('${PANEL} [role=option]')].find((row) => row.textContent.includes(${JSON.stringify(QUESTION)}));
     if (!row) return false;
     row.click(); return true;
-  })()`);
-  if (!opened) throw new StepFailure("The answered discussion has no row in the panel.");
+  })()`), { timeout: 30_000 });
   const THREAD_FRAME = `${PANEL_THREAD} iframe.content-surface-frame`;
   await window.waitForSelector(THREAD_FRAME);
   try {

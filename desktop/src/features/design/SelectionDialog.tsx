@@ -248,7 +248,12 @@ export function SelectionDialog({
   );
 
   const empty = snapshot.projection.text.trim() === "" && snapshot.draft.attachments.length === 0;
-  const advice = sendAdvice({ snapshot, discoveringModels: false, modelName: "The selected model" });
+  const advice = sendAdvice({
+    snapshot,
+    discoveringModels: false,
+    modelName: "The selected model",
+    latestRunFailed: false,
+  });
   const places = controls.draft?.places.length ?? 0;
   // The field takes the focus once the composer is loaded (a disabled field cannot), and again after a starter.
   const [starterTicks, setStarterTicks] = useState(0);

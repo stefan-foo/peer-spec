@@ -1,9 +1,9 @@
 // Runs end-to-end scenarios against the real debug app: node scripts/e2e/run.mjs [--jobs N] [scenario...]
-// Without scenario names every scenario in scenarios/ runs. Each scenario runs in its own Node process
-// (`--single`) and app launch; up to N (default 1) run at once. A scenario that exports
-// `exclusive = true` (it uses the system clipboard or the OS window state) or `productionPainting = true`
-// runs alone, after the others. Screenshots and the app log of each go to .build/e2e/<scenario>/.
-// Exits with 1 when any scenario fails.
+// Without scenario names every scenario in scenarios/ runs except opt-in ones (`explicitOnly`). Each
+// scenario runs in its own Node process (`--single`) and app launch; up to N (default 1) run at once.
+// A scenario that exports `exclusive = true` (it uses the system clipboard or the OS window state) or
+// `productionPainting = true` runs alone, after the others. Screenshots and the app log of each go to
+// .build/e2e/<scenario>/. Exits with 1 when any scenario fails.
 
 import { spawn } from "node:child_process";
 import { readdirSync, rmSync } from "node:fs";
@@ -165,7 +165,9 @@ if (unknown.length > 0) {
 }
 
 const started = Date.now();
-const results = await runAll(requested.length > 0 ? requested : [...scenarios.keys()], scenarios, jobs);
+// A scenario that exports `explicitOnly = true` (real provider calls) runs only when named.
+const selected = requested.length > 0 ? requested : [...scenarios.keys()].filter((name) => scenarios.get(name).explicitOnly !== true);
+const results = await runAll(selected, scenarios, jobs);
 const failed = results.filter((result) => !result.passed);
 console.log(
   `${String(results.length - failed.length)} passed, ${String(failed.length)} failed in ${String(Math.round((Date.now() - started) / 1000))} s with up to ${String(jobs)} at once` +

@@ -155,7 +155,10 @@ export async function run(app) {
   check(guide.value.includes("self-contained .html file") && guide.value.includes("JSON Canvas 1.0"), "The guide does not describe a new screen.");
   check(contexts[0].peerspec_design_request === undefined, "The turn holds a design request although it names no place.");
   const [card] = await waitForCards(window, 1, (cards) => cards[0].buttons.includes("Accept"), "the change card with Accept");
-  const text = await window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .proposal-card`)}).innerText`);
+  // The card's controls are laid out again (briefly absent) whenever the transcript renders anew,
+  // so its text is read once it is there again.
+  const text = await window.waitUntil("the change card's text", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .proposal-card`)})?.innerText ?? null`));
   check(text.includes("settings.html"), `The change card does not list the added file: ${JSON.stringify(card)} ${JSON.stringify(text)}.`);
   check(!existsSync(join(folder, DESIGN)), "The design exists before Accept.");
   // SCN-484, REQ-186: the new design renders in the card, after side only, with its elements outlined.
@@ -171,7 +174,8 @@ export async function run(app) {
   await window.waitUntil("the new design's title in the card", () =>
     window.evaluateInFrame(`${PANEL_THREAD} .proposal-card iframe.rendered-review-frame`, `document.getElementById("title")?.textContent === "Settings"`), { timeout: 20_000 });
   await shot(window, "03-change-card");
-  await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${PANEL_THREAD} .proposal-card button`)})].find((button) => button.textContent.trim() === "Accept").click()`);
+  await window.waitUntil("Accept on the change card", () =>
+    window.evaluate(`(() => { const accept = [...document.querySelectorAll(${JSON.stringify(`${PANEL_THREAD} .proposal-card button`)})].find((button) => button.textContent.trim() === "Accept"); accept?.click(); return accept !== undefined; })()`));
   await window.waitUntil("the design on disk", () => existsSync(join(folder, DESIGN)), { timeout: 30_000 });
   check(readFileSync(join(folder, DESIGN), "utf8") === SETTINGS, "The accepted design differs from the agent's file.");
 

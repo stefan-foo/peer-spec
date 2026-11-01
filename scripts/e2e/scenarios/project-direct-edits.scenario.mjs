@@ -36,11 +36,11 @@ async function reply(window, text) {
 
 async function assertRootThread(window) {
   const state = await window.evaluate(`({
-    title: document.querySelector("main.home .home-title")?.textContent,
+    label: document.querySelector(${JSON.stringify(THREAD)})?.getAttribute("aria-label") ?? null,
     rootThread: document.querySelector(${JSON.stringify(THREAD)}) !== null,
     creationCards: document.querySelectorAll(".creation-card").length,
   })`);
-  if (state.title !== FIXTURE_PROJECT_NAME || !state.rootThread || state.creationCards !== 0) {
+  if (state.label !== `Discussion in ${FIXTURE_PROJECT_NAME}` || !state.rootThread || state.creationCards !== 0) {
     throw new StepFailure(`The project operation changed root navigation or created a review card: ${JSON.stringify(state)}`);
   }
 }
