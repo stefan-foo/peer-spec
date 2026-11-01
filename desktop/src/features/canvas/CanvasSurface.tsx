@@ -67,6 +67,8 @@ import "./canvas.css";
 
 /** The room the tray takes at the bottom of the canvas, which the dialog keeps clear of, in CSS pixels. */
 const trayReserve = 96;
+/** The longest double click (the platforms' default is at most 500 ms), in milliseconds. */
+const doubleClickMilliseconds = 500;
 
 /** The canvases (by specification, path and revision) this window already switched to Source for being invalid. */
 const switchedToSource = new Set<string>();
@@ -437,6 +439,8 @@ function CanvasView({
 
   // A click on empty canvas space (not a drag, which moves the canvas) clears the selection.
   const pressed = useRef<{ x: number; y: number } | null>(null);
+  // When a press last ended as a drag: two quick drags make a double click, which must not open a screen.
+  const draggedAt = useRef(Number.NEGATIVE_INFINITY);
   const stageHandlers = {
     ...view.stageHandlers,
     onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
@@ -449,14 +453,20 @@ function CanvasView({
       if (at !== null && Math.hypot(event.clientX - at.x, event.clientY - at.y) < dragThreshold) {
         arrange.clearSelection();
         requestSelection.clear(event.shiftKey);
+      } else if (at !== null) {
+        draggedAt.current = event.timeStamp;
       }
       view.stageHandlers.onPointerUp(event);
     },
   };
-  /** A double click on a screen opens it (REQ-232.4); with Select on, the frame's own double click does. */
+  /**
+   * A double click on a screen opens it (REQ-232.4); with Select on, the frame's own double click
+   * does. Moving the canvas with two quick drags is not one.
+   */
   const onStageDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
     const element = stage.current;
     if (model === null || element === null || focused !== null) return;
+    if (event.timeStamp - draggedAt.current < doubleClickMilliseconds) return;
     const rect = element.getBoundingClientRect();
     const point = {
       x: (event.clientX - rect.left - transform.x) / transform.scale,

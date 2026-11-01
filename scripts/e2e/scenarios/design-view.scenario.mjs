@@ -5,7 +5,7 @@
 // Esc order; in an untrusted project the design shows without scripts and the note, and Trust…
 // reloads it with scripts. Opening a design writes nothing to the project. Checks that need the
 // network report "skipped (offline)" in the log instead of failing. T1.9 adds the button labels, the
-// panel that floats in design mode, the bar's order, the default sizes, the frame edge and the thin
+// panel that stays pinned in design mode, the bar's order, the default sizes, the frame edge and the thin
 // scrollbars of the served copy, and that a specification without designs shows no design control (D67).
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -211,12 +211,12 @@ async function resizeSweep(window, label) {
 }
 
 /**
- * With the Discussions panel floated and open in design mode, its top lies below the document bar
- * and the design bar: Done and the size control are visible and the topmost element at their centres
- * (REQ-178.6). Checked at three window widths, with a screenshot of each.
+ * In a window too narrow to keep it pinned, the open Discussions panel floats in design mode with
+ * its top below the document bar and the design bar: Done and the size control are visible and the
+ * topmost element at their centres (REQ-178.6). Checked at two narrow widths, with a screenshot of each.
  */
 async function assertPanelBelowBars(window) {
-  for (const width of [1500, 1200, 900]) {
+  for (const width of [840, 760]) {
     await window.emulateViewport(width, 800);
     const found = await window.evaluate(`(() => {
       const hit = (selector) => {
@@ -329,17 +329,18 @@ export async function run(app) {
   check(done === "Done", `In design mode the main action reads ${JSON.stringify(done)}; expected Done.`);
   await window.waitUntil("the blocked requests to be counted", async () => (await blockedControlText(window)) !== null, { timeout: 15_000 });
   await window.screenshot("03-design-mode");
-  // SCN-587: design mode floats the pinned Discussions panel and Done pins it again.
-  check((await panelState(window)) === "overlay", `In design mode the pinned panel is ${JSON.stringify(await panelState(window))}; expected it to float.`);
+  // Design mode keeps the person's panel layout: the pinned Discussions panel stays pinned, and
+  // floats only where the window is too narrow for it, below both bars.
+  check((await panelState(window)) === "column", `In design mode the pinned panel is ${JSON.stringify(await panelState(window))}; expected it to stay pinned.`);
   await assertPanelBelowBars(window);
+  await window.waitUntil("the panel to be pinned at the full width", async () => (await panelState(window)) === "column");
   await window.press("Escape");
-  await window.waitUntil("the panel to be pinned again after Done", async () => (await panelState(window)) === "column");
   await window.waitForSelector(`${DESIGN_BUTTON}:not([data-active])`);
+  check((await panelState(window)) === "column", `After Done the panel is ${JSON.stringify(await panelState(window))}; expected it pinned.`);
   await window.screenshot("03-after-done");
   await window.click(`${DESIGN_BUTTON} > .ps-button`);
   await window.waitForSelector(DESIGN_BAR);
-  await window.waitUntil("the panel to float again", async () => (await panelState(window)) === "overlay");
-  // The rest of the scenario works without the floating panel over the stage: hide it.
+  // The rest of the scenario works without the panel beside the stage: hide it.
   await window.press("d", { ctrl: true, shift: true });
   await window.waitUntil("the Discussions panel to hide", async () => (await panelState(window)) === "hidden");
   await assertBarOrder(window, "Design mode");

@@ -9,7 +9,7 @@ use super::requests::{
 
 /// What every design turn is told: the shape of a design file and the limits of the frame that
 /// shows it (REQ-173.2, D4).
-const GUIDE: &str = "Peer Spec shows HTML designs as rendered pages in a sandboxed frame, at the size the person chose. The request below names places on a design: each place is an element (its start tag's byte range and lines in the file), the whole screen or an area, with the person's words and what the page showed there (box in CSS pixels, computed styles, accessible role and name). Read the file at the revision named before you change it; the pictures, when given, show the screen with the places numbered.
+const GUIDE: &str = "Peer Spec shows HTML designs as rendered pages in a sandboxed frame, at the size the person chose. The request below names places on a design: each place is an element (its byte range and lines in the file), the whole screen or an area, with the person's words and what the page showed there (box in CSS pixels, computed styles, accessible role and name). The ranges are those of the revision the person saw; your working copy is the current file, so when it differs, find the element by its path and text. Read the whole screen file before you change it, so you know what it already contains; the pictures, when given, show the screen with the places numbered.
 
 How to write and change designs:
 - Keep each screen one self-contained .html file: its own <style> block, or the design system's tokens stylesheet when the specification has one. Link other files by relative paths inside the project.
@@ -19,6 +19,8 @@ How to write and change designs:
 - Load remote files only from https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net and https://unpkg.com (scripts, styles, fonts), and fonts from https://fonts.googleapis.com and https://fonts.gstatic.com. Anything else is blocked; the request lists what this design tried.
 - No frames, workers, forms that submit, <base> or navigation away from the page.
 - To offer alternatives of an element, write them in its place inside one wrapper carrying data-ps-variants, each alternative in an element carrying data-ps-variant=\"1\", \"2\" and \"3\". Write no other data-ps- attribute.
+- Change each place where it is: edit or replace the selected element itself. An area is a region of the screen, not a new slot: change the elements drawn inside it. A whole-screen place changes the existing sections.
+- Never add a second copy of content the screen already has (a hero, heading, intro, call to action or section). When the request needs it elsewhere or changed, move or change the existing one.
 - Change only what the request asks for and keep everything else byte for byte; the person reviews the change rendered.";
 
 /// The guide with `action`'s instruction.
