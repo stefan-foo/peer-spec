@@ -656,14 +656,15 @@ impl Follow<'_> {
     }
 
     /// The excerpt replies of the message `message` whose source this session holds (sent or
-    /// received), in order.
+    /// received, not refused: the host refuses a quote of a message it never recorded), in order.
     fn excerpt_replies(&self, message: &str) -> Result<Vec<WireExcerptReply>, WorkbenchError> {
         let replies = crate::conversations::excerpt_replies::list(
             self.connection,
             crate::attachments::Holder::Message(message),
         )?;
         let mut held = self.connection.prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM replica_sent WHERE session=?1 AND local_key=?2)",
+            "SELECT EXISTS(SELECT 1 FROM replica_sent WHERE session=?1 AND local_key=?2
+                 AND refusal IS NULL)",
         )?;
         let mut shared = Vec::with_capacity(replies.len());
         for reply in replies {
@@ -694,7 +695,7 @@ impl Follow<'_> {
                 "SELECT l.parent_conversation_id,l.parent_message_id,l.excerpt FROM side_chats l
                  WHERE l.conversation_id=?1
                  AND EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?2
-                     AND s.local_key='message:'||l.parent_message_id)",
+                     AND s.local_key='message:'||l.parent_message_id AND s.refusal IS NULL)",
                 params![conversation, self.session().to_string()],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )

@@ -444,22 +444,35 @@ fn checked_replies(
 }
 
 /// Records the complete excerpt replies of a guest's shared message `message_id`, just posted
-/// with [`post_shared_message`] (the host executing `PostMessage`), idempotently: the same list
-/// again is `Unchanged`, and another list for a message that already has excerpt replies is a
-/// `Conflict`. An empty list records nothing. Sources are checked as a local post checks them
-/// (REQ-252.2); the caller also checks that the member may read each source. Errors:
-/// `InvalidInput`, `Limit`, `Conflict`, `Unavailable` for an unknown message.
+/// with [`post_shared_message`] (the host executing `PostMessage`). A `replayed` message (one
+/// [`post_shared_message`] found recorded) must carry exactly the excerpt replies it was recorded
+/// with and stays `Unchanged`: a posted message's list is immutable (D16), and its
+/// `ExcerptRepliesRecorded` records were announced once. An empty list records nothing. Sources
+/// are checked as a local post checks them (REQ-252.2); the caller also checks that the member
+/// may read each source. Errors: `InvalidInput`, `Limit`, `Conflict`, `Unavailable` for an
+/// unknown message.
 pub(crate) fn record_shared_excerpt_replies(
     connection: &Connection,
     message_id: &str,
     replies: &[ExcerptReply],
+    replayed: bool,
 ) -> Result<Replication, WorkbenchError> {
+    if !replayed {
+        return apply_shared_excerpt_replies(connection, message_id, 0, replies);
+    }
     let recorded =
         excerpt_replies::list(connection, crate::attachments::Holder::Message(message_id))?;
-    if recorded.len() > replies.len() {
+    if recorded.len() != replies.len()
+        || !recorded.iter().zip(replies).all(|(a, b)| same_reply(a, b))
+    {
         return Err(different_excerpt_replies());
     }
-    apply_shared_excerpt_replies(connection, message_id, 0, replies)
+    Ok(Replication::Unchanged)
+}
+
+/// Whether two excerpt replies hold the same stored values.
+fn same_reply(a: &ExcerptReply, b: &ExcerptReply) -> bool {
+    a.source_message_id == b.source_message_id && a.excerpt == b.excerpt && a.note == b.note
 }
 
 /// Applies the excerpt replies of the shared message `message_id` that an
@@ -487,10 +500,7 @@ pub(crate) fn apply_shared_excerpt_replies(
     }
     let held = &recorded[first..];
     let overlap = held.len().min(checked.len());
-    let same = |a: &ExcerptReply, b: &ExcerptReply| {
-        a.source_message_id == b.source_message_id && a.excerpt == b.excerpt && a.note == b.note
-    };
-    if !held.iter().zip(&checked).all(|(a, b)| same(a, b)) {
+    if !held.iter().zip(&checked).all(|(a, b)| same_reply(a, b)) {
         return Err(different_excerpt_replies());
     }
     let adding = &checked[overlap..];

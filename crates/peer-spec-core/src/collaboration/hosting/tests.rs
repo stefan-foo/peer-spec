@@ -2350,6 +2350,22 @@ fn excerpt_share_a_guests_excerpt_replies_reach_the_host_and_the_session() {
         failure(&fixture.run(&ana, &post(&message, &source, "Changed"))),
         Some(ErrorCategory::OperationConflict)
     );
+    // A replay never adds excerpt replies to the immutable list, nor leaves them out.
+    for replies in [
+        json!([]),
+        json!([{"source_message": source, "excerpt": "the export", "note": "Why first?"},
+               {"source_message": source, "excerpt": "first", "note": "Added later"}]),
+    ] {
+        let replay = fixture.command(
+            CommandKind::PostMessage,
+            json!({"conversation": conversation, "message": message, "body": "Agreed otherwise.",
+                   "excerpt_replies": replies}),
+        );
+        assert_eq!(
+            failure(&fixture.run(&ana, &replay)),
+            Some(ErrorCategory::OperationConflict)
+        );
+    }
     assert_eq!(
         fixture
             .run(&ana, &post(&message, &source, "Why first?"))
@@ -2357,6 +2373,16 @@ fn excerpt_share_a_guests_excerpt_replies_reach_the_host_and_the_session() {
         ReceiptState::Committed
     );
     assert_eq!(fixture.records().len(), records.len());
+    assert_eq!(
+        app.list_messages(&parent.conversation_id, 0)
+            .unwrap()
+            .into_iter()
+            .find(|posted| posted.id == message)
+            .unwrap()
+            .excerpt_replies
+            .len(),
+        1
+    );
     // The field is required (strict inputs).
     let missing = fixture.command(
         CommandKind::PostMessage,
