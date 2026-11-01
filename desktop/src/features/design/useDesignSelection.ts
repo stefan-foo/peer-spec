@@ -12,7 +12,7 @@ import { readDraftAnchor } from "../../ipc/composer";
 import { reattachDiscussionToElement, startDesignDiscussionDraft } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
 import { useComposerRegistry } from "../composer/ComposerSessions";
-import { emptyProjection } from "../composer/mentionProjection";
+import { emptyProjection, type Projection } from "../composer/mentionProjection";
 import {
   useDiscussionActions,
   useDiscussionAnchors,
@@ -110,6 +110,15 @@ export function useDesignSelection(context: DesignSelectionContext) {
   }, []);
   // The composer started for each element of each revision, so it reopens with its text.
   const draftIds = useRef(new Map<string, string>());
+  // The unsent words of the selection a reload closed (scope change), for the same place when the
+  // reloaded design selects it again: a new revision starts a new composer, which takes them over.
+  const carried = useRef<{
+    specificationId: string;
+    key: string;
+    words: Projection;
+    draft: Draft;
+    draftKey: string;
+  } | null>(null);
   // One pick is settled before the next starts.
   const queue = useRef<Promise<void>>(Promise.resolve());
   const latest = useRef({ controls, screen, reattach, canComment });
@@ -146,10 +155,21 @@ export function useDesignSelection(context: DesignSelectionContext) {
     scopeGeneration.current += 1;
     const open = selectionNow.current;
     if (open !== null) {
+      const words = registry.session(open.draft).getSnapshot().projection;
+      carried.current =
+        words.text.trim() === ""
+          ? null
+          : {
+              specificationId: open.place.input.specification_id,
+              key: placeKey(open.place),
+              words,
+              draft: open.draft,
+              draftKey: keyOf(open.place),
+            };
       forgetting.current(open.draft.id);
       setSelection(null);
     }
-  }, [specificationId, scope, setSelection]);
+  }, [specificationId, scope, setSelection, registry, keyOf]);
 
   /** The number of the kept element place `place` is (same screen, node and element), or `null`. */
   const keptNumber = useCallback(
@@ -228,6 +248,13 @@ export function useDesignSelection(context: DesignSelectionContext) {
       restored = false,
       companions: readonly DesignPlaceInput[] = [],
     ) => {
+      // Only the place a reload selected again takes over the words of the closed selection.
+      const earlier = carried.current;
+      carried.current = null;
+      const carry =
+        restored && earlier?.specificationId === place.input.specification_id && earlier.key === placeKey(place)
+          ? earlier
+          : null;
       const key = keyOf(place);
       const draftId = draftIds.current.get(key) ?? crypto.randomUUID();
       draftIds.current.set(key, draftId);
@@ -241,11 +268,21 @@ export function useDesignSelection(context: DesignSelectionContext) {
       const anchor = await readDraftAnchor(draft.id);
       if (stale()) return;
       beginInlineDraft(draft, anchor);
+      // The carried words keep their mentions.
       if (words !== "") registry.session(draft).setProjection({ text: words, mentions: [] });
+      else if (carry !== null) registry.session(draft).setProjection(carry.words);
       setFailure(null);
       setSelection({ place, companions, draft, restored });
+      if (carry !== null && carry.draft.id !== draft.id) {
+        // The words moved to the new composer: the closed one is cleared, which forgets it.
+        const closed = registry.session(carry.draft);
+        closed.setProjection(emptyProjection);
+        await closed.save();
+        forgetEmptyDraft(carry.draft.id);
+        draftIds.current.delete(carry.draftKey);
+      }
     },
-    [keyOf, specificationId, beginInlineDraft, registry, setSelection],
+    [keyOf, specificationId, beginInlineDraft, forgetEmptyDraft, registry, setSelection],
   );
 
   /**

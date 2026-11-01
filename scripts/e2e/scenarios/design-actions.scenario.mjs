@@ -1,9 +1,9 @@
 // SPEC-024 T5.8 (REQ-179.8, REQ-181.1, D37): the strip's More menu. On a selected button More lists Add states, Fill
-// with realistic content, Check at other sizes and Link to screen…; the menu and the strip fit inside the
+// with realistic content and Check at other sizes (Link to screen… is offered on a canvas only); the menu and the strip fit inside the
 // window light and dark at 1400 and 900 px. Add states sent with the field empty posts "Add the empty, loading and
 // error states" and its turn (fake-codex) carries the design request and the action's guide; Fill with realistic
 // content sends the field's words after its wording; Check at other sizes names the sizes in its guide. On a single
-// design Link to screen… is disabled with "Only on a canvas" (it starts a step on a canvas). Remove takes the
+// design Link to screen… is not offered (it starts a step on a canvas). Remove takes the
 // element out of the file as the person's own change, and its selection dialog and outline close. SCN-556 (Match) is cut (D58). Needs fake-codex.
 
 import { randomUUID } from "node:crypto";
@@ -18,11 +18,11 @@ import { DIALOG, DIALOG_FIELD, SELECT, dialogState, enterDesignMode, inDesign, i
 
 export const name = "design-actions";
 export const description =
-  "the strip's More menu: Add states, Fill with realistic content and Check at other sizes send with their wording and guide, Link to screen is disabled off a canvas, Remove; menu fit at 1400 and 900 px";
+  "the strip's More menu: Add states, Fill with realistic content and Check at other sizes send with their wording and guide, Link to screen is not offered off a canvas, Remove; menu fit at 1400 and 900 px";
 
 const STRIP = `${DIALOG} .design-tool-strip`;
 const MENU = '[role="menu"][aria-label="More"]';
-const MORE_ENTRIES = ["Add states", "Fill with realistic content", "Check at other sizes", "Link to screen…"];
+const MORE_ENTRIES = ["Add states", "Fill with realistic content", "Check at other sizes"];
 
 const check = (condition, message) => {
   if (!condition) throw new StepFailure(message);
@@ -134,7 +134,7 @@ export async function run(app) {
   await pinDiscussionsPanel(window);
   await enterDesignMode(window);
 
-  // More lists its actions; on a single design Link to screen is disabled and says why.
+  // More lists its actions; Link to screen is for canvases and is not offered on a single design.
   await select(window, "#pay", "Button “Pay”");
   await setRecipient(window, DIALOG, "own_agent");
   for (const appearance of ["Light", "Dark"]) {
@@ -148,9 +148,7 @@ export async function run(app) {
       check(menu.menuInside, `The More menu leaves the window at ${String(width)} px (${appearance}).`);
       check(menu.stripInside, `The strip leaves the window at ${String(width)} px (${appearance}).`);
       check(menu.clipped.length === 0, `The strip clips ${JSON.stringify(menu.clipped)} at ${String(width)} px.`);
-      const link = menu.entries.find((entry) => entry.label === "Link to screen…");
-      check(link?.disabled === true && link.title === "Only on a canvas", `Link to screen reads ${JSON.stringify(link)} on a single design.`);
-      check(menu.entries.filter((entry) => entry.label !== "Link to screen…").every((entry) => !entry.disabled), `Entries are disabled: ${JSON.stringify(menu.entries)}.`);
+      check(menu.entries.every((entry) => !entry.disabled), `Entries are disabled: ${JSON.stringify(menu.entries)}.`);
       await window.screenshot(`01-more-${appearance.toLowerCase()}-${String(width)}`);
       // Closes the menu with its own button.
       await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${STRIP} button`)})].find((candidate) => candidate.textContent === "More")?.click()`);

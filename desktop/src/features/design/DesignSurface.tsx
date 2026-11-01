@@ -31,6 +31,7 @@ import { DesignPopover } from "./DesignPopover";
 import { useDesignMode } from "./DesignMode";
 import { type PictureSending, pictureClip, withControlsHidden } from "./designPictures";
 import { DesignResultLayer, useShownResult } from "./DesignResultLayer";
+import { steppedVariant } from "./ResultBar";
 import { areaRegion, drawnBox, elementOffset, maximumPlaces, regionBox } from "./designSelection";
 import { type DesignLayout, layoutIn } from "./designSizes";
 import { placeMarks } from "./placeMarks";
@@ -227,7 +228,8 @@ export function DesignSurface({
   );
   const selection = useDesignSelection({
     specificationId,
-    scope: `${path}\u0000${shownRevision}`,
+    // The variants of a result share a revision: the one shown is part of what is selected.
+    scope: `${path}\u0000${shownRevision}\u0000${String(variant ?? "")}`,
     screen: selectionScreen,
     controls: draftControls,
     onPicked: focusApp,
@@ -357,6 +359,7 @@ export function DesignSurface({
     refreshAccounting,
     openLink,
     shell: () => surface.current?.closest<HTMLElement>(".shell") ?? null,
+    scrollKey: `${specificationId}\u0000${path}`,
   });
   const { hover, reports, moveSelection } = messages;
   const scriptsOff = view !== null && !view.scripts;
@@ -431,6 +434,21 @@ export function DesignSurface({
     }
     if (editing.onKey(event)) {
       event.preventDefault();
+      return;
+    }
+    // Alt+← and Alt+→ flip the variations of the shown result, unless a selection dialog is open.
+    if (
+      event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+      variant !== null &&
+      results.shown !== null &&
+      selection.selection === null
+    ) {
+      event.preventDefault();
+      showVariant(steppedVariant(variant, event.key === "ArrowLeft" ? -1 : 1));
       return;
     }
     if (event.altKey || event.ctrlKey || event.metaKey) return;

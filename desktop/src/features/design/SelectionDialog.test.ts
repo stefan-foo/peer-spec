@@ -25,7 +25,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function renderSelection() {
+function renderSelection(keptPlaces = 0) {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -41,8 +41,9 @@ function renderSelection() {
   const selection = {
     place: { kind: "container", label: "<div>", offset: 10, tag: "div", reason: "Own" },
     draft: { id: "selection-draft" } as Draft,
+    companions: [],
     restored: false,
-  } as DesignSelection;
+  } as unknown as DesignSelection;
   const view = mount(
     h(SelectionDialog, {
       selection,
@@ -50,7 +51,11 @@ function renderSelection() {
       specificationId: "spec",
       path: "screen.html",
       viewIds: () => [],
-      controls: { draft: null, lookAgain: false, setLookAgain: vi.fn() } as unknown as DesignDraftControls,
+      controls: {
+        draft: keptPlaces === 0 ? null : { places: new Array(keptPlaces) },
+        lookAgain: false,
+        setLookAgain: vi.fn(),
+      } as unknown as DesignDraftControls,
       placement: {
         anchor: { left: 10, top: 10, right: 100, bottom: 100 },
         stage: { width: 900, height: 700 },
@@ -98,5 +103,18 @@ describe("design selection controls", () => {
     pressKey(query(view.container, '[role="dialog"]'), "Escape");
     expect(cancel).toHaveBeenCalledOnce();
     view.unmount();
+  });
+
+  it("offers Variations in the compact controls and says why it is off", () => {
+    const alone = renderSelection();
+    const variations = (container: HTMLElement) =>
+      [...container.querySelectorAll("button")].find((button) => button.textContent === "Variations");
+    // The compact controls open the request first, which then says whether it can send.
+    expect(variations(alone.view.container)?.disabled).toBe(false);
+    alone.view.unmount();
+    const several = renderSelection(1);
+    expect(variations(several.view.container)?.disabled).toBe(true);
+    expect(variations(several.view.container)?.title).toBe("Variations work on one place at a time");
+    several.view.unmount();
   });
 });

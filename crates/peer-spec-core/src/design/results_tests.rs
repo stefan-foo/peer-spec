@@ -14,6 +14,7 @@ use crate::design::requests::{
     DesignDraftInput, DesignPlaceBox, DesignPlaceDetails, DesignPlaceInput, DesignSubmitRequest,
     DesignViewport,
 };
+use crate::design::variations::CHOOSE_ONE_ALTERNATIVE;
 use crate::design::views::{DesignViewRequest, DesignViewSource};
 use crate::preferences::InlineChatDefaults;
 use crate::{KeptVariation, OwnChangeRefusal, ResultVariation, WorkbenchError};
@@ -768,6 +769,52 @@ fn keep_this_with_other_files_leaves_the_revision_for_review() {
     assert!(served.contains(">Buy now</button>") && !served.contains("data-ps-variant"));
 }
 
+/// The change card cannot accept a variation result whole (REQ-230.4): all three alternatives
+/// would land in the design. The version Keep this re-derives holds no markup and accepts.
+#[test]
+fn a_variation_result_is_not_accepted_whole() {
+    let fixture = Fixture::new();
+    fixture.requested_turn_as(
+        DesignAction::Variations,
+        false,
+        write_design(&varied(), &[("README.md", "# Checkout
+Revised
+")]),
+    );
+    let result = fixture.results(DESIGN).results.remove(0);
+    let summary = &result.summary;
+    let refused =
+        fixture
+            .app
+            .accept_proposal(&summary.proposal_id, &summary.group_digest, &summary.base_revision);
+    assert!(
+        matches!(&refused, Err(WorkbenchError::Conflict(message)) if message.starts_with(CHOOSE_ONE_ALTERNATIVE)),
+        "{refused:?}"
+    );
+    assert_eq!(std::fs::read_to_string(fixture.design_file()).unwrap(), SOURCE);
+    assert_eq!(
+        fixture.app.read_proposal(&summary.proposal_id).unwrap().summary.status,
+        ProposalStatus::Pending
+    );
+
+    let KeptVariation::Review { proposal_id } = fixture
+        .app
+        .keep_design_variation(&summary.proposal_id, &summary.group_digest, 3)
+        .unwrap()
+    else {
+        panic!("a result with other files is reviewed first");
+    };
+    let revision = fixture.app.read_proposal(&proposal_id).unwrap().summary;
+    fixture
+        .app
+        .accept_proposal(&proposal_id, &revision.group_digest, &revision.base_revision)
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(fixture.design_file()).unwrap(),
+        SOURCE.replace(">Pay now<", ">Buy now<")
+    );
+}
+
 /// Auto-accept applies an ordinary result, but never a Variations one: applied as written, all
 /// three alternatives would land in the design. It waits for Keep this.
 #[test]
@@ -922,4 +969,27 @@ fn a_canvas_result_of_its_screens_alone_has_no_after_canvas() {
             revision: Some(files::digest(blue().as_bytes())),
         }]
     );
+}
+
+/// An agent's canvas that does not parse shows its problem on After, and Keep reviews it first:
+/// the canvas file is among the result's other files.
+#[test]
+fn an_agent_canvas_that_does_not_parse_is_reviewed_first() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.root.join("project/specs/checkout").join(CANVAS),
+        canvas_of(&[("checkout", DESIGN, 0)]),
+    )
+    .unwrap();
+    fixture.requested_turn(false, edit(&[(CANVAS, "{ \"nodes\": [
+")]));
+
+    let result = fixture.results(CANVAS).results.remove(0);
+    let on_canvas = result.canvas.as_ref().unwrap();
+    assert!(
+        matches!(on_canvas.after, Some(CanvasContent::Invalid(_))),
+        "{:?}",
+        on_canvas.after
+    );
+    assert_eq!(result.other_files, vec![CANVAS.to_owned()]);
 }
