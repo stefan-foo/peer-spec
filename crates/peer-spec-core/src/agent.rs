@@ -41,6 +41,7 @@ mod runner;
 mod runtime_tests;
 pub mod scheduling;
 mod shutdown;
+mod side_chat_start;
 mod sign_in;
 pub mod skills;
 pub(crate) mod steering;
@@ -1361,6 +1362,7 @@ impl Workbench {
                 ));
             }
         };
+        let mut frozen = frozen;
         let configuration = frozen.configuration.clone();
         if queued_dispatch {
             let input = serde_json::to_string(&frozen)?;
@@ -1409,6 +1411,32 @@ impl Workbench {
                      provider_thread_id=NULL,closed_reason=NULL
                  WHERE agent_contexts.closed_reason IS NOT NULL",
                 params![conversation_id, context_id],
+            )?;
+        }
+        // A side chat's turn names its parent's workspace, and one that starts its context
+        // decides how, once (SPEC-033 REQ-255). A queued input is written again with it.
+        let side_chat = side_chat_start::admit(
+            state,
+            transaction,
+            &self.agents.compactions,
+            conversation_id,
+            &context_id,
+            if side_ask {
+                side_chat_start::SideChatTurn::Ask
+            } else if editing_worker {
+                side_chat_start::SideChatTurn::Worker
+            } else {
+                side_chat_start::SideChatTurn::Discussion
+            },
+            &configuration,
+            self.core.provider_cache(),
+            &mut frozen,
+        )?;
+        if queued_dispatch && side_chat {
+            let input = serde_json::to_string(&frozen)?;
+            transaction.execute(
+                "UPDATE agent_admissions SET input=?2,digest=?3 WHERE run_id=?1",
+                params![run_id, input, crate::files::digest(input.as_bytes())],
             )?;
         }
         // Every turn of a specification's context, Ask included, works in its workspace, which

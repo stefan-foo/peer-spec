@@ -272,6 +272,40 @@ pub(super) fn load(
     }
 }
 
+/// The provider session of the discussion `conversation_id` that a side chat may fork
+/// (SPEC-033 REQ-255.1), read only: the thread its open agent context is bound to, when that
+/// binding has no pending run, can continue ([`unusable`]), belongs to `provider` and runs under
+/// the containment policy version of this build. `None` otherwise. Unlike [`load`] it needs no
+/// run and never judges or changes the parent's own next turn.
+pub(super) fn forkable(
+    connection: &Connection,
+    conversation_id: &str,
+    provider: super::ProviderKind,
+) -> Result<Option<String>, WorkbenchError> {
+    let bound: Option<(String, String)> = connection
+        .query_row(
+            "SELECT a.context_id,c.provider_thread_id FROM agent_contexts a
+             JOIN agent_continuity c ON c.context_id=a.context_id
+             WHERE a.conversation_id=?1 AND a.closed_reason IS NULL
+               AND c.provider_thread_id IS NOT NULL AND c.provider_thread_id=a.provider_thread_id
+               AND c.boundary IS NOT NULL AND c.pending_run_id IS NULL
+               AND c.provider=?2 AND c.policy_version=?3",
+            params![
+                conversation_id,
+                provider.id(),
+                policy::CONTAINMENT_POLICY_VERSION
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match bound {
+        Some((context_id, thread_id)) if !unusable(connection, &context_id, None)? => {
+            Ok(Some(thread_id))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// Whether `context_id` cannot take the turn of `run_id` (Compact now: `None`, no run) and is
 /// replaced instead of refusing it: an uncertain delivery of another run that has already ended
 /// fences it (that run stopped, failed or was interrupted after sending, so it will never

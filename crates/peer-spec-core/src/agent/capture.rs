@@ -5,6 +5,7 @@ use super::{
     providers::EditingMeans,
     repository::RepositoryContext,
     review_comments,
+    side_chat_start::{self, SideChatStart},
 };
 use crate::conversations::DiscussionOwner;
 use crate::platform::{self, AccessMode, FileCreation};
@@ -70,6 +71,14 @@ pub(super) struct Capture {
     /// What the context holds once this turn is acknowledged, set when
     /// [`Self::write_turn_context`] decided what the turn states.
     delivered: std::sync::OnceLock<super::continuity::Delivered>,
+    /// A side chat's parent's private workspace, which this turn's agent may not write (SPEC-033
+    /// REQ-255.6); `None` outside a side chat or when the parent has no open context.
+    pub parent_workspace: Option<PathBuf>,
+    /// How the side chat's context starts as admission planned it, on a turn that starts one.
+    planned_side_chat_start: Option<SideChatStart>,
+    /// How the side chat's context started in this turn ([`Self::settle_side_chat_start`], or the
+    /// planned transcript start when [`Self::write_turn_context`] ran without one).
+    side_chat_start: std::sync::OnceLock<SideChatStart>,
 }
 /// Where a provider reaches a turn's scratch and `turn-context.json` when they are not the run's
 /// own ([`Capture::additional_context`]).
@@ -129,6 +138,33 @@ struct CapturedExcerptReply {
 struct CapturedSource {
     actor: String,
     author: CapturedPerson,
+}
+
+/// A side chat's part of a turn's input (SPEC-033 REQ-255), frozen at admission
+/// ([`FrozenInput::attach_side_chat`]).
+#[derive(Clone, Serialize, Deserialize)]
+struct SideChatCapture {
+    /// The parent's private workspace (its open context's), denied to the side chat's agent;
+    /// `None` when the parent has no open context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent_workspace: Option<PathBuf>,
+    /// Set on a turn that starts a context of the side chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start: Option<SideChatContextStart>,
+}
+
+/// What a turn that starts a side chat's context gives the agent besides the side chat itself.
+#[derive(Clone, Serialize, Deserialize)]
+struct SideChatContextStart {
+    /// The start admission decided ([`side_chat_start::decide`]).
+    start: SideChatStart,
+    /// The parent's title at admission; `None` when it was deleted.
+    parent_title: Option<String>,
+    excerpt: String,
+    /// The parent message's author as the agent reads it.
+    parent_message_author: String,
+    /// The parent's messages the owner may read, sent only on a transcript start.
+    parent_messages: Vec<CapturedMessage>,
 }
 
 /// The latest explicitly revised human request for one immutable message version. Frozen from
@@ -495,6 +531,10 @@ struct TurnDelivery {
     /// Whether the turn sends the extensions' agent notes (`peerspec_extensions`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     extensions: bool,
+    /// How the side chat's context started in this turn (SPEC-033 REQ-255.7), on a turn that
+    /// started one: it sends the preamble, and the parent's messages on a transcript start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    side_chat_start: Option<SideChatStart>,
 }
 
 /// A project discussion's run (SPEC-014 §4.3) has no specification: `specification_id` is `None`,
@@ -606,6 +646,9 @@ pub(super) struct Manifest {
     /// capture's `attachments/` folder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     turn_files: Vec<attachments::TurnFile>,
+    /// A side chat's part of the turn (SPEC-033 REQ-255); absent in any other discussion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    side_chat: Option<SideChatCapture>,
 }
 /// The context's workspace a run holds, as its frozen context records it (SPEC-016 A7).
 #[derive(Clone, Serialize, Deserialize)]
@@ -1034,6 +1077,63 @@ impl FrozenInput {
         self.manifest.worker_options = Some(options);
         Ok(())
     }
+    /// Adds a side chat's part to this input at admission (SPEC-033 REQ-255), replacing any a
+    /// queued input carried: the parent's `parent_workspace`, and on a turn that starts the side
+    /// chat's context its decided `start` with the parent's title, the excerpt, the parent
+    /// message's author and the parent's messages the owner may read (with their excerpt
+    /// replies), read now on `connection`.
+    ///
+    /// Errors: the discussion capture limits of the parent's messages (`InvalidInput`).
+    pub(super) fn attach_side_chat(
+        &mut self,
+        connection: &rusqlite::Connection,
+        link: &crate::conversations::side_chats::SideChatParent,
+        parent_workspace: Option<PathBuf>,
+        start: Option<SideChatStart>,
+    ) -> Result<(), WorkbenchError> {
+        let start = start
+            .map(|start| -> Result<SideChatContextStart, WorkbenchError> {
+                // No trigger of the parent's: only the owner's rules decide what it may read.
+                let parent_messages = capture_messages(connection, &link.conversation_id, "")?;
+                let author = connection
+                    .query_row(
+                        "SELECT v.actor,p.is_self,p.label FROM messages m
+                         JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
+                         JOIN people p ON p.id=v.person_id WHERE m.id=?1",
+                        [&link.message_id],
+                        |row| {
+                            Ok(CapturedMessage {
+                                id: link.message_id.clone(),
+                                version: 0,
+                                actor: row.get(0)?,
+                                body: String::new(),
+                                author: Some(CapturedPerson::from_row(row, 1)?),
+                                attachments: Vec::new(),
+                                excerpt_replies: Vec::new(),
+                                ask_answer: false,
+                            })
+                        },
+                    )
+                    .optional()?;
+                Ok(SideChatContextStart {
+                    start,
+                    parent_title: link.parent_title.clone(),
+                    excerpt: link.excerpt.clone(),
+                    parent_message_author: author.map_or_else(
+                        || "someone (the message was removed)".into(),
+                        |message| author_name(self.manifest.owner_name.as_deref(), &message),
+                    ),
+                    parent_messages,
+                })
+            })
+            .transpose()?;
+        self.manifest.side_chat = Some(SideChatCapture {
+            parent_workspace,
+            start,
+        });
+        Ok(())
+    }
+
     pub fn identity(&self) -> CaptureIdentity {
         CaptureIdentity {
             action: self.manifest.action.clone(),
@@ -1568,6 +1668,7 @@ pub(super) fn freeze_prepared(
             repository_instructions: None,
             delivery: None,
             turn_files: Vec::new(),
+            side_chat: None,
         },
     })
 }
@@ -1874,6 +1975,15 @@ pub(super) fn build(
         .design_request
         .as_ref()
         .is_some_and(|request| !request.pictures.is_empty());
+    let parent_workspace = manifest
+        .side_chat
+        .as_ref()
+        .and_then(|side_chat| side_chat.parent_workspace.clone());
+    let planned_side_chat_start = manifest
+        .side_chat
+        .as_ref()
+        .and_then(|side_chat| side_chat.start.as_ref())
+        .map(|start| start.start.clone());
     let bytes = serde_json::to_vec_pretty(&manifest)?;
     write_captured(&directory.join("context.json"), &bytes)?;
     sync_directories(&run_root, checkpoint)?;
@@ -1902,6 +2012,9 @@ pub(super) fn build(
         project_directory,
         extensions: AgentExtensions::default(),
         delivered: std::sync::OnceLock::new(),
+        parent_workspace,
+        planned_side_chat_start,
+        side_chat_start: std::sync::OnceLock::new(),
     })
 }
 
@@ -1941,6 +2054,9 @@ pub(super) struct SessionPlace<'a> {
     /// The selected registered project, whose files are changed directly.
     pub project_directory: Option<&'a Path>,
     pub extensions: &'a AgentExtensions,
+    /// A side chat's parent's private workspace, which the session may not write (SPEC-033
+    /// REQ-255.6).
+    pub parent_workspace: Option<&'a Path>,
 }
 
 impl<'a> SessionPlace<'a> {
@@ -1998,6 +2114,7 @@ impl Capture {
             new_specification: self.new_specification.as_deref(),
             project_directory: self.project_directory.as_deref(),
             extensions: &self.extensions,
+            parent_workspace: self.parent_workspace.as_deref(),
         }
     }
 
@@ -2005,6 +2122,44 @@ impl Capture {
     /// selected project, or the repository context for a historical staging turn.
     pub(super) fn working_directory(&self) -> &Path {
         self.place().working_directory()
+    }
+
+    /// The parent session this turn forks, when admission planned a fork for the side chat's
+    /// context (SPEC-033 REQ-255.1); the provider then settles the outcome
+    /// ([`Self::settle_side_chat_start`]) before it writes the turn context.
+    pub(super) fn planned_fork(&self) -> Option<&str> {
+        match &self.planned_side_chat_start {
+            Some(SideChatStart::Fork { parent_thread_id }) => Some(parent_thread_id),
+            _ => None,
+        }
+    }
+
+    /// Settles how the side chat's context starts in this turn, once, before
+    /// [`Self::write_turn_context`]: forked, or a transcript start when the provider rejected the
+    /// fork before any response or does not list it.
+    ///
+    /// Errors: `RecoveryRequired` for a turn that starts no side chat context or one already
+    /// settled.
+    pub(super) fn settle_side_chat_start(
+        &self,
+        start: SideChatStart,
+    ) -> Result<(), WorkbenchError> {
+        if self.planned_side_chat_start.is_none() {
+            return Err(WorkbenchError::RecoveryRequired(
+                "This turn starts no side chat context.".into(),
+            ));
+        }
+        self.side_chat_start.set(start).map_err(|_| {
+            WorkbenchError::RecoveryRequired(
+                "The side chat's context start was already settled.".into(),
+            )
+        })
+    }
+
+    /// How the side chat's context started in this turn; `None` before it was settled or
+    /// written, and for a turn that starts none.
+    pub(super) fn side_chat_start(&self) -> Option<&SideChatStart> {
+        self.side_chat_start.get()
     }
 
     pub(super) fn compact_requested(&self) -> Result<bool, WorkbenchError> {
@@ -2168,6 +2323,16 @@ impl Capture {
                 serde_json::json!({"kind":"application","value":note}),
             );
         }
+        if delivery.side_chat_start.is_some() {
+            let start = side_chat_context_start(&manifest)?;
+            context.insert(
+                "peerspec_side_chat".into(),
+                serde_json::json!({"kind":"application","value":side_chat_start::preamble(
+                    &start.parent_message_author,
+                    self.working_directory(),
+                )}),
+            );
+        }
         let attachments = paths
             .as_ref()
             .map_or(own_attachments.as_path(), |paths| paths.attachments);
@@ -2282,6 +2447,21 @@ impl Capture {
             .extensions
             .note()
             .map(|note| files::digest(note.as_bytes()));
+        // A planned fork is sent only once the provider settled it; a planned transcript start is
+        // what the turn sends.
+        let side_chat_start = match (&self.planned_side_chat_start, self.side_chat_start.get()) {
+            (None, _) => None,
+            (Some(_), Some(settled)) => Some(settled.clone()),
+            (Some(SideChatStart::Fork { .. }), None) => {
+                return Err(WorkbenchError::RecoveryRequired(
+                    "The side chat's fork has no outcome yet.".into(),
+                ));
+            }
+            (Some(planned), None) => {
+                self.settle_side_chat_start(planned.clone())?;
+                Some(planned.clone())
+            }
+        };
         manifest.delivery = Some(TurnDelivery {
             instructions: if !continuing {
                 super::instructions::AgentInstructionsDelivery::Initial
@@ -2300,6 +2480,7 @@ impl Capture {
                 && held.design_guide_digest != design_guide_digest,
             design_pictures_as_images: image_input == super::InputSupport::Supported,
             extensions: extensions_digest.is_some() && held.extensions_digest != extensions_digest,
+            side_chat_start,
         });
         let delivered = super::continuity::Delivered {
             instructions_digest: Some(instructions_digest),
@@ -2402,6 +2583,20 @@ fn turn_delivery(manifest: &Manifest) -> Result<&TurnDelivery, WorkbenchError> {
     })
 }
 
+/// The side chat context start that the turn of `manifest` (its `turn-context.json`) sends.
+fn side_chat_context_start(manifest: &Manifest) -> Result<&SideChatContextStart, WorkbenchError> {
+    manifest
+        .side_chat
+        .as_ref()
+        .and_then(|side_chat| side_chat.start.as_ref())
+        .ok_or_else(|| {
+            WorkbenchError::RecoveryRequired(
+                "The turn context starts a side chat context that its capture does not hold."
+                    .into(),
+            )
+        })
+}
+
 /// The untrusted context entries of a turn by name with their text, in the order sent: the
 /// discussion's other messages, the references' text, and the inline source fragment and the
 /// design request when the turn sends them.
@@ -2411,33 +2606,54 @@ fn untrusted_entries(
 ) -> Result<Vec<(&'static str, String)>, WorkbenchError> {
     let delivery = turn_delivery(manifest)?;
     let mut entries = Vec::new();
-    let background: Vec<_> =
-        manifest
-            .messages
-            .iter()
-            .filter(|message| {
-                message.id != manifest.action.trigger_message_id
-                    || message.version != manifest.action.trigger_message_version
-            })
-            .map(|message| {
-                let mut entry = serde_json::json!({
-                    "from": author_name(manifest.owner_name.as_deref(), message),
-                    "body": message.body,
-                });
-                if !message.excerpt_replies.is_empty() {
-                    entry["excerpt_replies"] = serde_json::Value::Array(excerpt_reply_entries(
-                        manifest.owner_name.as_deref(),
-                        message,
-                    ));
-                }
-                if !message.attachments.is_empty() {
-                    entry["attachments"] = serde_json::Value::Array(
-                        attachments::described_message(manifest, message, attachments),
-                    );
-                }
-                entry
-            })
-            .collect();
+    let entry = |message: &CapturedMessage| {
+        let mut entry = serde_json::json!({
+            "from": author_name(manifest.owner_name.as_deref(), message),
+            "body": message.body,
+        });
+        if !message.excerpt_replies.is_empty() {
+            entry["excerpt_replies"] = serde_json::Value::Array(excerpt_reply_entries(
+                manifest.owner_name.as_deref(),
+                message,
+            ));
+        }
+        if !message.attachments.is_empty() {
+            entry["attachments"] = serde_json::Value::Array(attachments::described_message(
+                manifest,
+                message,
+                attachments,
+            ));
+        }
+        entry
+    };
+    // A side chat's context start (SPEC-033 REQ-255): the parent's title and the excerpt, and on
+    // a transcript start the parent's messages, before the side chat's own.
+    if let Some(start) = &delivery.side_chat_start {
+        let side_chat = side_chat_context_start(manifest)?;
+        entries.push((
+            "peerspec_side_chat_excerpt",
+            serde_json::json!({"parent_title": side_chat.parent_title, "excerpt": side_chat.excerpt})
+                .to_string(),
+        ));
+        if matches!(start, SideChatStart::Transcript { .. })
+            && !side_chat.parent_messages.is_empty()
+        {
+            let parent: Vec<_> = side_chat.parent_messages.iter().map(entry).collect();
+            entries.push((
+                "peerspec_parent_discussion",
+                serde_json::to_string(&parent)?,
+            ));
+        }
+    }
+    let background: Vec<_> = manifest
+        .messages
+        .iter()
+        .filter(|message| {
+            message.id != manifest.action.trigger_message_id
+                || message.version != manifest.action.trigger_message_version
+        })
+        .map(entry)
+        .collect();
     if !background.is_empty() {
         entries.push(("peerspec_discussion", serde_json::to_string(&background)?));
     }
