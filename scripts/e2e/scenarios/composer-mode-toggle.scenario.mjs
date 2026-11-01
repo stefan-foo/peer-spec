@@ -1,7 +1,7 @@
 // The composer's answer-only mode on the real window: in a reply to your agent the To chip names
 // only the agent and nothing sits under the field, Shift+Tab in the field turns Send into a
-// question mark (answer only) and back without moving the focus or changing the text, and the To
-// menu's Answer only item switches too. Needs fake-codex.exe.
+// question mark (answer only) and back without moving the focus; the text gains a leading "/ask "
+// and loses it again, and the To menu's Answer only item switches too. Needs fake-codex.exe.
 import { StepFailure } from "../window.mjs";
 import { FIELD, fixtureSpecification, openDiscussionRow, transcriptShows } from "./conversation-steps.mjs";
 import { ask, installFakeProvider } from "./fake-provider.mjs";
@@ -12,6 +12,7 @@ export const description =
   "Shift+Tab in the reply composer switches the To chip between your agent and answer only, as the To menu's Answer only item does; nothing sits under the field";
 
 const QUESTION = "Summarize the reading fixture";
+const DRAFT = "Then shorten it";
 const CHIP = `${PANEL_THREAD} ${TO_CHIP}`;
 const ANSWER_ONLY_ITEM = '[role="menu"][aria-label="Send to"] [role="menuitemcheckbox"]';
 
@@ -49,15 +50,15 @@ export async function run(app) {
   await setRecipient(window, PANEL_THREAD, "own_agent");
 
   await window.click(FIELD);
-  await window.type("Then shorten it");
+  await window.type(DRAFT);
   await expectAnswerOnly(window, false);
   await window.screenshot("01-agent-mode");
 
   await window.press("Tab", { shift: true });
   const asking = await expectAnswerOnly(window, true);
   if (!asking.focused) throw new StepFailure("Shift+Tab moved the focus out of the field.");
-  if ((await window.evaluate(`document.querySelector(${JSON.stringify(FIELD)}).value`)) !== "Then shorten it")
-    throw new StepFailure("Shift+Tab changed the text.");
+  const fieldValue = () => window.evaluate(`document.querySelector(${JSON.stringify(FIELD)}).value`);
+  if ((await fieldValue()) !== `/ask ${DRAFT}`) throw new StepFailure(`Answer only shows ${JSON.stringify(await fieldValue())}, not "/ask " before the text.`);
   await window.setAppearance("Light");
   await window.screenshot("02-ask-mode");
   await window.setAppearance("Dark");
@@ -67,6 +68,7 @@ export async function run(app) {
   await window.click(FIELD);
   await window.press("Tab", { shift: true });
   await expectAnswerOnly(window, false);
+  if ((await fieldValue()) !== DRAFT) throw new StepFailure(`Toggling back shows ${JSON.stringify(await fieldValue())}, not the original text.`);
 
   // The To menu's Answer only item switches too.
   await window.click(CHIP);

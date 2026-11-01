@@ -63,7 +63,8 @@ export async function run(app) {
   await app.window.waitUntil("the launch discovery to ask the provider for its models", () => modelListRequests(log) > answered, { timeout: 20_000 });
 
   const started = Date.now();
-  await app.quit();
+  // The discovery is the work being tested: do not wait for the app to settle first.
+  await app.quit({ settle: false });
   const elapsed = Date.now() - started;
   console.log(`    quit during the launch discovery: ${elapsed} ms`);
   if (elapsed > QUIT_LIMIT_MS) {

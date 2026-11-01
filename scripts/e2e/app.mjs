@@ -23,6 +23,8 @@ const CDP_PORT_VARIABLE = "PEER_SPEC_E2E_CDP_PORT";
 const PRODUCTION_PAINTING_VARIABLE = "PEER_SPEC_E2E_PRODUCTION_PAINTING";
 const LAUNCH_TIMEOUT_MS = 60_000;
 const QUIT_TIMEOUT_MS = 20_000;
+/** How long `quit` waits for the app to report no background operation before it quits anyway. */
+const SETTLE_TIMEOUT_MS = 30_000;
 /** How long the app may take to exit after its windows are asked to close, before it is killed. */
 const CLOSE_TIMEOUT_MS = 5_000;
 
@@ -187,11 +189,17 @@ export class LaunchedApp {
    * not exit in time the app is ended (`endApp`: its windows are asked to close, then its process
    * tree is killed) and a failure is thrown, because an app that does not quit is a defect the
    * scenario must report.
+   *
+   * Quitting while a background operation runs (a sign-in read, a limits refresh, a model
+   * discovery) asks the person to confirm, so the app would wait for an answer. Unless `settle` is
+   * false, the quit first waits (bounded by `SETTLE_TIMEOUT_MS`) until `prepare_shutdown` reports
+   * the app idle. A scenario that tests quitting during work passes `{ settle: false }`.
    */
-  async quit() {
+  async quit({ settle = true } = {}) {
     const { process: child, connection, window } = this.#session;
     // A scenario that quit itself (to time it) leaves nothing to quit.
     if (child.exitCode !== null) return;
+    if (settle) await this.#waitUntilIdle(window);
     const exited = new Promise((resolveExit) => {
       if (child.exitCode !== null) resolveExit(true);
       else child.once("exit", () => resolveExit(true));
@@ -210,6 +218,19 @@ export class LaunchedApp {
     if (!quitInTime) {
       const ended = await endApp(child, this.#run.dataDirectory);
       throw new StepFailure(`The app did not exit within ${QUIT_TIMEOUT_MS} ms of Ctrl+Q; ${ended}.`);
+    }
+  }
+
+  /** Waits until the app reports no background operation; gives up quietly after the bound. */
+  async #waitUntilIdle(window) {
+    try {
+      await window.waitUntil(
+        "no background operation to run",
+        async () => (await window.evaluate(`window.__TAURI_INTERNALS__.invoke("prepare_shutdown", {})`)).idle === true,
+        { timeout: SETTLE_TIMEOUT_MS },
+      );
+    } catch {
+      // Still busy (or the window is gone): quit anyway; the exit check below reports a real hang.
     }
   }
 
@@ -281,7 +302,7 @@ async function startApp({ executable, dataDirectory, outputDirectory, logPath, p
       () => window.evaluate(`document.visibilityState === "visible"`),
     );
     // Input sent before the interface's script mounted reaches no handler: a Ctrl+Q then is lost.
-    await window.waitUntil("the interface to mount", () => window.evaluate(`document.querySelector(".startup-gate") !== null`));
+    await window.waitUntil("the interface to mount", () => window.evaluate(`document.querySelector(".startup-gate") !== null`), { timeout: 30_000 });
     return { process: child, connection, window };
   } catch (error) {
     // No scenario can quit an app it never reached; end the app this launch started.
