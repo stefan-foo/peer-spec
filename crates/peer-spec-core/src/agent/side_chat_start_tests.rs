@@ -468,6 +468,47 @@ fn side_chat_start_a_parent_turn_racing_the_fork_leaves_the_parent_unchanged() {
     assert_eq!(fixture.parent_rows(), before);
 }
 
+/// REQ-255.7: an ask beside the side chat's first turn starts a context of its own; ending first,
+/// it never records how the side chat's context started, so the first turn's fork is the record.
+#[test]
+fn side_chat_start_an_ask_beside_the_first_turn_records_nothing() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    fixture.bind_forkable_parent("ask-beside-parent-thread");
+    let side_chat = fixture.side_chat();
+    // An edit request, since an ask runs only beside a turn that is not an answer.
+    let version = app
+        .read_conversation(&side_chat.conversation_id)
+        .unwrap()
+        .message_version;
+    let side_run = app
+        .begin_agent_action(
+            &side_chat.conversation_id,
+            &id(),
+            version,
+            &side_chat.message_id,
+            AgentActionIntent::RequestEdit,
+            None,
+        )
+        .unwrap();
+    await_run(app, &side_run.run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let draft = app
+        .start_reply_draft(&side_chat.conversation_id, &id())
+        .unwrap();
+    let asked = post(app, &draft.id, draft.revision, "And beside the turn?");
+    let ask_run = begin(app, &asked).unwrap();
+    completed(&answer_and_finish(app, &ask_run.run_id));
+    assert!(asks::is_ask(&fixture.database(), &ask_run.run_id).unwrap());
+    assert_eq!(fixture.recorded(&side_chat.conversation_id), (None, None));
+    answer_and_finish(app, &side_run.run_id);
+    assert_eq!(
+        fixture.recorded(&side_chat.conversation_id),
+        (Some("forked".into()), None)
+    );
+}
+
 /// REQ-255.8: Start new session on a forked side chat starts a transcript-fed session that
 /// includes the parent's messages again; the first start stays on record.
 #[test]

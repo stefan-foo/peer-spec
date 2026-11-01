@@ -635,12 +635,26 @@ impl Applying<'_> {
     }
 
     /// Records a shared message's excerpt replies (SPEC-033 REQ-259.1). This person's own message
-    /// already holds the ones it was sent with, which stay unchanged.
+    /// already holds the ones it was posted with, which stay unchanged: the host's record lists
+    /// only those whose source it holds, so it may leave some out.
     fn excerpt_replies(
         &mut self,
         recorded: ExcerptRepliesRecordedBody,
     ) -> Result<(), ReplicaFailure> {
         let message = recorded.message.to_string();
+        let own: Option<bool> = self
+            .connection
+            .query_row(
+                "SELECT p.is_self FROM message_versions v JOIN people p ON p.id=v.person_id
+                 WHERE v.message_id=?1 AND v.version=1",
+                [&message],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| failure(error.into()))?;
+        if own == Some(true) {
+            return Ok(());
+        }
         let replies: Vec<ExcerptReply> = recorded
             .replies
             .into_iter()
