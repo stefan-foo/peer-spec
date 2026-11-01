@@ -1,9 +1,10 @@
 import type { DocumentEntry } from "../generated/bindings";
+import { directoryOf, documentTree, fileNameOf, treeFilePaths } from "./documentTree";
 
 /**
  * The title bar's document navigation as presentation (desktop/DESIGN.md, improvement 66): the
  * specification's documents, in the order the core's inventory lists them, shaped for the quick
- * tabs and the document switcher menu. This holds no domain rule: which files exist, their order
+ * tabs, Ctrl+Tab and the review's file list (the Documents pop-up's tree is `documentTree.ts`). This holds no domain rule: which files exist, their order
  * and whether a file is Markdown all come from the core's {@link DocumentEntry} list, and nothing
  * here assumes a specification has any particular file.
  *
@@ -43,20 +44,20 @@ export interface QuickDocument {
   label: string;
 }
 
-/** One document of a switcher section. */
-export interface SwitcherDocument {
+/** One document of a folder section. */
+export interface SectionDocument {
   path: string;
   /** The real file name; the relative path for a file in the "Other files" section. */
   label: string;
 }
 
-/** A labelled group of the switcher menu. */
-export interface SwitcherSection {
+/** A labelled group of documents: the top level, a folder, the designs or the other files. */
+export interface FolderSection {
   /** Stable identity of the section, also used to build entry ids. */
   id: string;
   /** The folder ("adrs") or "Other files"; absent for the top level, which comes first. */
   heading: string | null;
-  documents: SwitcherDocument[];
+  documents: SectionDocument[];
 }
 
 /** The quick tabs of a specification: the conventional documents that exist, in their fixed order. */
@@ -71,34 +72,22 @@ function conventionalRank(path: string): number {
   return rank < 0 ? conventionalDocuments.length : rank;
 }
 
-/** The directory of a specification-relative path, "" at the top level. */
-function directoryOf(path: string): string {
-  const slash = path.lastIndexOf("/");
-  return slash < 0 ? "" : path.slice(0, slash);
-}
-
-function fileNameOf(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
-}
-
 /**
- * Every document of the specification, grouped for the switcher menu: top-level Markdown first
+ * Every document of the specification in flat labelled groups (the review's file list): top-level Markdown first
  * (conventional documents, then the rest in inventory order), then one section per folder holding
- * Markdown, in order of first appearance, then the designs, then every other file. When `query` is not
- * blank, only documents whose relative path contains it (ignoring case) remain, and empty sections
+ * Markdown, in order of first appearance, then the designs, then every other file. Empty sections
  * are dropped.
  */
-export function switcherSections(entries: readonly DocumentEntry[], query = ""): SwitcherSection[] {
-  const needle = query.trim().toLowerCase();
-  const matching = entries.filter((entry) => entry.relative_path.toLowerCase().includes(needle));
+export function folderSections(entries: readonly DocumentEntry[]): FolderSection[] {
+  const matching = entries;
 
-  const topLevel: SwitcherDocument[] = matching
+  const topLevel: SectionDocument[] = matching
     .filter((entry) => entry.kind === "Markdown" && directoryOf(entry.relative_path) === "")
     .map((entry) => ({ path: entry.relative_path, label: entry.relative_path }));
   // A stable sort: documents of equal rank keep the inventory order.
   topLevel.sort((a, b) => conventionalRank(a.path) - conventionalRank(b.path));
 
-  const folders = new Map<string, SwitcherDocument[]>();
+  const folders = new Map<string, SectionDocument[]>();
   for (const entry of matching) {
     const directory = directoryOf(entry.relative_path);
     if (entry.kind !== "Markdown" || directory === "") continue;
@@ -129,14 +118,14 @@ export function switcherSections(entries: readonly DocumentEntry[], query = ""):
   ].filter((section) => section.documents.length > 0);
 }
 
-/** The paths of every document, in the switcher's order. */
+/** The paths of every document, in the order the Documents pop-up's tree lists them with every folder open. */
 export function switcherPaths(entries: readonly DocumentEntry[]): string[] {
-  return switcherSections(entries).flatMap((section) => section.documents.map(({ path }) => path));
+  return treeFilePaths(documentTree(entries));
 }
 
 /**
  * The document Ctrl+Tab (`next`) or Ctrl+Shift+Tab (`previous`) moves to from `shownPath`, in the
- * switcher's order, wrapping around. With no document shown (or one the inventory does not list)
+ * Documents pop-up's order, wrapping around. With no document shown (or one the inventory does not list)
  * the first or last is chosen. `null` when there is nothing to move to.
  */
 export function adjacentDocument(

@@ -1,6 +1,6 @@
 // SPEC-024 T6.2, the canvas view (SCN-557, SCN-558, SCN-559, SCN-579 for a canvas): `app.canvas` of
 // the fixture (two sections, six screens, one in the `#payment-failed` state, five steps, an unknown
-// node type) opens view only from the Documents menu's Designs group; labels and arrows keep their
+// node type) opens view only from the Documents pop-up; labels and arrows keep their
 // size from 10 % to 100 %; the failed state shows its error sheet; screens at a readable size near
 // the view run live (each one registered view, never more than 12), the others show the picture of
 // their last render, and panning a screen back into view runs it live again; a step whose start
@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { StepFailure } from "../window.mjs";
 import { addFixtureProject, FIXTURE_SPECIFICATION, selectedFileTab } from "./fixture-project.mjs";
 import { chooseMenuEntry } from "./design-steps.mjs";
+import { chooseDocument, listedDocuments, openDocumentsPopover } from "./documents-steps.mjs";
 import { invoke } from "./fake-provider.mjs";
 
 export const name = "canvas-view";
@@ -41,23 +42,21 @@ const cachedPictures = (app) => {
   return existsSync(folder) ? readdirSync(folder).filter((file) => !file.endsWith(".tmp")) : [];
 };
 
-/** Opens `path` of the fixture specification from the Documents menu, which lists it under Designs. */
+/**
+ * Opens `path` of the fixture specification from the Documents pop-up, which lists a file of the
+ * specification's top level in its tree and finds any file by its path.
+ */
 export async function openCanvasDocument(window, path) {
-  const switcher = 'button[aria-label="More documents"], button.file-strip-switcher';
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    if ((await selectedFileTab(window))?.includes(path)) return;
-    await window.click(switcher);
-    await window.waitForSelector('[role="menu"]');
-    const menu = await window.evaluate(`document.querySelector('[role="menu"]').innerText`);
-    const designs = menu.indexOf("Designs");
-    check(designs >= 0 && menu.indexOf(path) > designs, `The Documents menu does not list ${path} under Designs: ${JSON.stringify(menu)}.`);
-    await chooseMenuEntry(window, path);
-    await window
-      .waitUntil(`${path} to be the shown document`, async () => (await selectedFileTab(window))?.includes(path), { timeout: 5_000 })
-      .catch((error) => {
-        if (attempt === 3) throw error;
-      });
+  if ((await selectedFileTab(window))?.includes(path)) return;
+  await openDocumentsPopover(window);
+  if (!path.includes("/")) {
+    const listed = await listedDocuments(window);
+    check(
+      listed.some((row) => row.kind === "file" && !row.recent && row.path === path),
+      `The Documents pop-up's tree does not list ${path}: ${JSON.stringify(listed.map((row) => row.path))}.`,
+    );
   }
+  await chooseDocument(window, path);
 }
 
 /** What the canvas shows: its zoom, each screen's box, whether it runs live and has a picture, and its frame's view. */

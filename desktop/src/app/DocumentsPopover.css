@@ -1,0 +1,86 @@
+/*
+ * The Documents pop-up (DocumentsPopover.tsx): a raised panel like the menus, a search field at the
+ * top that stays in place, and the recent documents and folder tree (or the matches) scrolling under
+ * it. Its width is fixed, so it does not jump as folders open or a search narrows the list.
+ */
+.documents-popover {
+  position: fixed;
+  inset: auto;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(360px, calc(100vw - 16px));
+  max-height: min(560px, calc(100vh - 16px));
+  margin: 0;
+  padding: 0;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-regular);
+  line-height: 18px;
+  color: var(--text);
+  background: var(--surface-raised);
+  border: 0;
+  border-radius: var(--radius-popover);
+  box-shadow: var(--shadow-menu);
+  overflow: hidden;
+  animation: ps-menu-appear var(--dur-fast) var(--ease-enter);
+}
+
+.documents-popover-field {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  height: 36px;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.documents-popover-field-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-3);
+}
+
+.documents-popover-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+
+.documents-popover-input::placeholder {
+  color: var(--text-3);
+}
+
+.documents-popover-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px 0 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* "All documents" under the recent ones. */
+.documents-popover-separated {
+  margin-top: 4px;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+/* The field keeps the focus, so the keyboard's row is marked as in a focused list. */
+.documents-popover-field:focus-within + .documents-popover-list .document-tree-row[data-active="true"] {
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .documents-popover {
+    animation: none;
+  }
+}

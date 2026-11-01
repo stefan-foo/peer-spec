@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DocumentEntry, DocumentKind } from "../generated/bindings";
-import { adjacentDocument, quickDocuments, switcherSections } from "./fileStripModel";
+import { adjacentDocument, folderSections, quickDocuments } from "./fileStripModel";
 
 function entry(relativePath: string, kind: DocumentKind = "Markdown"): DocumentEntry {
   return { relative_path: relativePath, title: relativePath, kind, size: 1, viewer: null };
@@ -57,9 +57,9 @@ describe("quick documents", () => {
   });
 });
 
-describe("switcher sections", () => {
+describe("folder sections", () => {
   it("lists the top level first with the conventional documents leading, then folders, then other files", () => {
-    const sections = switcherSections(conventional);
+    const sections = folderSections(conventional);
     expect(sections.map((section) => [section.heading, section.documents.map((doc) => doc.label)])).toEqual([
       [null, ["requirements.md", "design.md", "tasks.md", "analysis.md"]],
       ["adrs/", ["ADR-001-opening.md", "ADR-002-closing.md"]],
@@ -68,7 +68,7 @@ describe("switcher sections", () => {
   });
 
   it("shows real file names and keeps the inventory order when nothing is conventional", () => {
-    const sections = switcherSections(other);
+    const sections = folderSections(other);
     expect(sections.map((section) => [section.heading, section.documents.map((doc) => doc.label)])).toEqual([
       [null, ["api.md", "data-model.md"]],
       ["docs/", ["overview.md"]],
@@ -77,44 +77,34 @@ describe("switcher sections", () => {
     expect(sections[1]?.documents[0]?.path).toBe("docs/overview.md");
   });
 
-  it("filters by relative path ignoring case and drops empty sections", () => {
-    expect(
-      switcherSections(conventional, "ADR-002").map((section) => section.documents.map((doc) => doc.path)),
-    ).toEqual([["adrs/ADR-002-closing.md"]]);
-    expect(switcherSections(conventional, "  LOG ").map((section) => section.heading)).toEqual([
-      "Other files",
-    ]);
-    expect(switcherSections(conventional, "nothing like this")).toEqual([]);
-  });
-
   it("lists designs and canvases in their own group before other files, and has none for a specification without designs", () => {
     const withDesigns = [
       ...conventional,
       entry("designs/settings.html", "Design"),
       entry("app.canvas", "Canvas"),
     ];
-    expect(switcherSections(withDesigns).map((section) => section.heading)).toEqual([
+    expect(folderSections(withDesigns).map((section) => section.heading)).toEqual([
       null,
       "adrs/",
       "Designs",
       "Other files",
     ]);
-    expect(switcherSections(withDesigns)[2]?.documents.map((doc) => doc.path)).toEqual([
+    expect(folderSections(withDesigns)[2]?.documents.map((doc) => doc.path)).toEqual([
       "designs/settings.html",
       "app.canvas",
     ]);
-    expect(switcherSections(conventional).some((section) => section.heading === "Designs")).toBe(false);
+    expect(folderSections(conventional).some((section) => section.heading === "Designs")).toBe(false);
   });
 
   it("has no sections for a specification without documents", () => {
-    expect(switcherSections([])).toEqual([]);
+    expect(folderSections([])).toEqual([]);
   });
 });
 
 describe("moving between documents", () => {
   const entries = [entry("api.md"), entry("design.md"), entry("adrs/a.md"), entry("gwt.yaml", "SourceText")];
 
-  it("steps through the switcher's order and wraps around", () => {
+  it("steps through the Documents tree's order and wraps around", () => {
     // design.md leads: design, api, adrs/a, gwt.yaml.
     expect(adjacentDocument(entries, "design.md", "next")).toBe("api.md");
     expect(adjacentDocument(entries, "gwt.yaml", "next")).toBe("design.md");

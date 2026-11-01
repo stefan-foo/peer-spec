@@ -188,14 +188,25 @@ function wordScore(word: string, text: string): number | undefined {
 /** The weight of a match in the secondary line relative to one in the label. */
 const DETAIL_WEIGHT = 0.4;
 
-/** The score of `entry` for the typed `words` (all must match), or `undefined` when one does not. */
-function entryScore(words: readonly string[], entry: PaletteEntry): number | undefined {
-  const label = normalised(entry.label);
-  const detail = entry.detail === undefined ? undefined : normalised(entry.detail);
+/** The typed words of `query`, normalised as {@link matchScore} compares them; none for a blank query. */
+export function queryWords(query: string): string[] {
+  return normalised(query)
+    .split(/\s+/u)
+    .filter((word) => word !== "");
+}
+
+/**
+ * The score of a `label` with an optional secondary `detail` for the typed `words` (from
+ * {@link queryWords}; all must match), or `undefined` when one does not. A match in the detail
+ * counts less than one in the label. The document switcher ranks files by the same rule.
+ */
+export function matchScore(words: readonly string[], label: string, detail?: string): number | undefined {
+  const normalisedLabel = normalised(label);
+  const normalisedDetail = detail === undefined ? undefined : normalised(detail);
   let total = 0;
   for (const word of words) {
-    const inLabel = wordScore(word, label);
-    const inDetail = detail === undefined ? undefined : wordScore(word, detail);
+    const inLabel = wordScore(word, normalisedLabel);
+    const inDetail = normalisedDetail === undefined ? undefined : wordScore(word, normalisedDetail);
     const best = Math.max(inLabel ?? 0, (inDetail ?? 0) * DETAIL_WEIGHT);
     if (best === 0) {
       return undefined;
@@ -212,15 +223,13 @@ function entryScore(words: readonly string[], entry: PaletteEntry): number | und
  * the group holding the best match comes first.
  */
 export function rankPalette(entries: readonly PaletteEntry[], query: string): PaletteSection[] {
-  const words = normalised(query)
-    .split(/\s+/u)
-    .filter((word) => word !== "");
+  const words = queryWords(query);
   const limits = words.length === 0 ? idleLimits : queryLimits;
   const ranked = entries.flatMap((entry, order) => {
     if (words.length === 0) {
       return [{ entry, order, score: 0 }];
     }
-    const score = entryScore(words, entry);
+    const score = matchScore(words, entry.label, entry.detail);
     return score === undefined ? [] : [{ entry, order, score }];
   });
   const sections = groupOrder.flatMap((group) => {

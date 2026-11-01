@@ -8,7 +8,8 @@ import { randomUUID } from "node:crypto";
 
 import { StepFailure } from "../window.mjs";
 import { sendMessage, startDiscussion, waitForCards } from "./conversation-steps.mjs";
-import { DESIGN_BAR, DESIGN_BUTTON, DESIGN_FRAME, chooseMenuEntry, inDesign } from "./design-steps.mjs";
+import { DESIGN_BAR, DESIGN_BUTTON, DESIGN_FRAME, inDesign } from "./design-steps.mjs";
+import { chooseDocument, closeDocumentsPopover, listedDocuments, openDocumentsPopover, searchDocuments } from "./documents-steps.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import {
   addFixtureProject,
@@ -28,7 +29,6 @@ export const description =
 const SETTINGS = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "design-create", "settings.html"), "utf8");
 const DESIGN = "designs/settings.html";
 const BACKEND_ONLY = "E2E-002-backend-only";
-const SWITCHER = "button.file-strip-switcher";
 const MENU = '[role="menu"]';
 
 const check = (condition, message) => {
@@ -69,12 +69,14 @@ async function setTheme(window, appearance) {
 const menuLabels = (window) =>
   window.evaluate(`[...document.querySelectorAll('${MENU} .ps-menu-label, ${MENU} .ps-menu-header')].map((item) => item.textContent.trim())`);
 
-/** Opens the Documents pop-up of the shown specification and returns its labels. */
-async function openDocumentsMenu(window) {
-  await window.click(SWITCHER);
-  await window.waitForSelector(MENU);
-  return menuLabels(window);
+/** Opens the Documents pop-up of the shown specification and returns the rows of its tree. */
+async function openDocumentsPopup(window) {
+  await openDocumentsPopover(window);
+  return listedDocuments(window);
 }
+
+/** Whether the pop-up's tree lists the `designs` folder (the folder is closed unless it holds the shown file). */
+const hasDesignsFolder = (rows) => rows.some((row) => row.kind === "folder" && row.path === "designs");
 
 /** Opens the ⋯ menu of the specification row whose title starts with `title` and returns its labels. */
 async function openSpecificationMenu(window, title) {
@@ -119,10 +121,10 @@ export async function run(app) {
   await showDiscussionsPanel(window);
   await pinDiscussionsPanel(window);
 
-  // D67: no design control and no Designs group where there is no design.
-  let documents = await openDocumentsMenu(window);
-  check(!documents.includes("Designs"), `A specification without designs lists a Designs group: ${JSON.stringify(documents)}.`);
-  await window.press("Escape");
+  // D67: no design control and no designs folder where there is no design.
+  let documents = await openDocumentsPopup(window);
+  check(!hasDesignsFolder(documents), `A specification without designs lists a designs folder: ${JSON.stringify(documents.map((row) => row.path))}.`);
+  await closeDocumentsPopover(window);
   const none = await designControls(window);
   check(!none.button && !none.bar, `A specification without designs shows design controls: ${JSON.stringify(none)}.`);
 
@@ -179,17 +181,16 @@ export async function run(app) {
   await window.waitUntil("the design on disk", () => existsSync(join(folder, DESIGN)), { timeout: 30_000 });
   check(readFileSync(join(folder, DESIGN), "utf8") === SETTINGS, "The accepted design differs from the agent's file.");
 
-  // REQ-187.3: the Documents pop-up now lists it in its own Designs group, and it opens rendered.
-  await window.waitUntil("the Designs group", async () => {
-    const labels = await openDocumentsMenu(window);
-    if (labels.includes("Designs")) return true;
-    await window.press("Escape");
+  // REQ-187.3: the Documents pop-up now lists the designs folder, finds the design by its path, and it opens rendered.
+  await window.waitUntil("the designs folder", async () => {
+    if (hasDesignsFolder(await openDocumentsPopup(window))) return true;
+    await closeDocumentsPopover(window);
     return false;
   }, { timeout: 20_000 });
-  documents = await menuLabels(window);
-  check(documents.indexOf(DESIGN) > documents.indexOf("Designs"), `The Designs group does not list the design: ${JSON.stringify(documents)}.`);
-  await shot(window, "04-designs-group");
-  await chooseMenuEntry(window, DESIGN);
+  await shot(window, "04-designs-folder");
+  const found = await searchDocuments(window, DESIGN);
+  check(found.some((match) => match.path === DESIGN), `The Documents pop-up does not find the design by its path: ${JSON.stringify(found)}.`);
+  await chooseDocument(window, DESIGN);
   await window.waitForSelector(DESIGN_FRAME, { timeout: 20_000 });
   await window.waitUntil("the design to render", () => inDesign(window, `document.getElementById("title")?.textContent === "Settings"`), { timeout: 20_000 });
   check((await selectedFileTab(window))?.includes(DESIGN), `The file strip names ${JSON.stringify(await selectedFileTab(window))}; expected ${DESIGN}.`);
@@ -200,15 +201,15 @@ export async function run(app) {
   await window.waitUntil("the backend-only specification to be shown", () => window.evaluateInFrame("iframe.content-surface-frame", `document.querySelector("h1")?.textContent.includes("Backend only") ?? false`), { timeout: 20_000 });
   const plain = await designControls(window);
   check(!plain.button && !plain.bar, `A backend-only specification shows design controls: ${JSON.stringify(plain)}.`);
-  documents = await openDocumentsMenu(window);
-  check(!documents.includes("Designs"), `A backend-only specification lists a Designs group: ${JSON.stringify(documents)}.`);
-  await window.press("Escape");
+  documents = await openDocumentsPopup(window);
+  check(!hasDesignsFolder(documents), `A backend-only specification lists a designs folder: ${JSON.stringify(documents.map((row) => row.path))}.`);
+  await closeDocumentsPopover(window);
   const only = await openSpecificationMenu(window, "E2E-002");
   check(!only.includes("Design a screen…"), "The backend-only menu still has the obsolete design action.");
   await shot(window, "06-backend-only-menu");
   await window.press("Escape");
 
-  // The other appearance: the menu, the Designs group and the design.
+  // The other appearance: the menu, the designs folder and the design.
   const first = await theme(window);
   await setTheme(window, first === "dark" ? "Light" : "Dark");
   await openSpecificationMenu(window, "E2E-002");
@@ -216,9 +217,9 @@ export async function run(app) {
   await window.press("Escape");
   await window.clickByName(FIXTURE_SPECIFICATION, { role: "treeitem" });
   await window.waitForSelector(DESIGN_FRAME, { timeout: 20_000 });
-  await openDocumentsMenu(window);
-  await shot(window, "04-designs-group");
-  await window.press("Escape");
+  await openDocumentsPopup(window);
+  await shot(window, "04-designs-folder");
+  await closeDocumentsPopover(window);
   await shot(window, "05-design-open");
   const discussions = await invoke(window, "discussion_summaries", { specification_id: specification.id, scope: null, filter: "All", sort: "OldestCreated", cursor: null });
   const proposals = await invoke(window, "list_proposals", { conversation_id: discussions.items[0].id, after_ordinal: 0 });

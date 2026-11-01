@@ -41,8 +41,23 @@ function labels(container: HTMLElement): string[] {
   return tabs(container).map((tab) => tab.textContent);
 }
 
-function menuItems(): HTMLElement[] {
-  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')];
+/** The names of the rows of the open Documents pop-up. */
+function rowNames(): string[] {
+  return [...document.querySelectorAll(".documents-popover .document-tree-name")].map(
+    (name) => name.textContent,
+  );
+}
+
+function popoverRow(name: string): HTMLElement {
+  const row = [...document.querySelectorAll<HTMLElement>(".documents-popover .document-tree-row")].find(
+    (candidate) => candidate.querySelector(".document-tree-name")?.textContent === name,
+  );
+  if (row === undefined) throw new Error(`No row ${name}`);
+  return row;
+}
+
+function searchField(): HTMLInputElement {
+  return query(document.body, ".documents-popover-input") as HTMLInputElement;
 }
 
 /** Sets a field's value the way typing does, so React sees the change. */
@@ -51,8 +66,14 @@ function typeInto(field: HTMLInputElement, text: string): void {
   fire(field, "input");
 }
 
+// Each strip has its own specification, so folders opened in one test stay closed in the next.
+let specifications = 0;
+
 function strip(documents: DocumentEntry[], shownPath: string | null, onOpen = vi.fn()) {
-  return mount(h(FileStrip, { documents, shownPath, onOpen }));
+  specifications += 1;
+  return mount(
+    h(FileStrip, { specificationId: `spec-${String(specifications)}`, documents, shownPath, onOpen }),
+  );
 }
 
 describe("FileStrip", () => {
@@ -77,7 +98,7 @@ describe("FileStrip", () => {
     const switcher = tabs(view.container)[0] as HTMLElement;
     expect(switcher.title).toBe("docs/b.md");
     expect(switcher.getAttribute("aria-selected")).toBe("true");
-    expect(switcher.getAttribute("aria-haspopup")).toBe("menu");
+    expect(switcher.getAttribute("aria-haspopup")).toBe("dialog");
     view.unmount();
   });
 
@@ -95,6 +116,7 @@ describe("FileStrip", () => {
     expect(tabs(view.container).map((tab) => tab.tabIndex)).toEqual([-1, 0, -1, -1]);
     view.rerender(
       h(FileStrip, {
+        specificationId: "spec-tab-stop",
         documents: conventional,
         shownPath: null,
         onOpen: vi.fn(),
@@ -121,56 +143,87 @@ describe("FileStrip", () => {
     view.unmount();
   });
 
-  it("lists every document in the switcher menu by section with the shown one checked", () => {
+  it("opens the Documents pop-up on the folder tree with the shown file's folder open", () => {
     const onOpen = vi.fn();
-    const view = strip(conventional, "design.md", onOpen);
-    click(tabs(view.container)[3] as HTMLElement);
-    expect(menuItems().map((item) => item.textContent)).toEqual([
+    const view = strip(conventional, "adrs/ADR-001-opening.md", onOpen);
+    const switcher = tabs(view.container)[3] as HTMLElement;
+    expect(switcher.getAttribute("aria-haspopup")).toBe("dialog");
+    click(switcher);
+    expect(query(document.body, ".documents-popover [role='tree']").getAttribute("aria-label")).toBe(
+      "Documents",
+    );
+    // Markdown first, then folders, then other files.
+    expect(rowNames()).toEqual([
       "requirements.md",
       "design.md",
       "tasks.md",
+      "adrs",
       "ADR-001-opening.md",
       "gwt.yaml",
     ]);
-    // Section headings are headers, not choices.
-    expect([...document.querySelectorAll(".ps-menu-header")].map((header) => header.textContent)).toEqual([
-      "adrs/",
-      "Other files",
-    ]);
-    expect(menuItems().find((item) => item.getAttribute("aria-checked") === "true")?.textContent).toBe(
-      "design.md",
-    );
-    // No filter for a short list.
-    expect(document.querySelector(".ps-menu-filter-field")).toBeNull();
-    click(menuItems()[3] as HTMLElement);
-    expect(onOpen).toHaveBeenCalledWith("adrs/ADR-001-opening.md");
+    expect(popoverRow("adrs").getAttribute("aria-expanded")).toBe("true");
+    expect(popoverRow("ADR-001-opening.md").getAttribute("aria-current")).toBe("page");
+    // A folder toggles; a file opens and closes the pop-up.
+    click(popoverRow("adrs"));
+    expect(rowNames()).toEqual(["requirements.md", "design.md", "tasks.md", "adrs", "gwt.yaml"]);
+    expect(popoverRow("adrs").getAttribute("aria-description")).toBe("1 file");
+    click(popoverRow("gwt.yaml"));
+    expect(onOpen).toHaveBeenCalledWith("gwt.yaml");
+    expect(document.querySelector(".documents-popover")).toBeNull();
     view.unmount();
   });
 
-  it("filters a long list by what is typed, from the keyboard anywhere in the menu", () => {
+  it("moves through the tree from the search field and opens and closes folders with the arrows", () => {
+    const onOpen = vi.fn();
+    const view = strip(conventional, "design.md", onOpen);
+    click(tabs(view.container)[3] as HTMLElement);
+    const field = searchField();
+    const active = () => document.getElementById(field.getAttribute("aria-activedescendant") ?? "");
+    expect(active()?.textContent).toContain("design.md");
+    pressKey(field, "ArrowDown");
+    pressKey(field, "ArrowDown");
+    expect(active()?.textContent).toContain("adrs");
+    pressKey(field, "ArrowRight");
+    expect(rowNames()).toContain("ADR-001-opening.md");
+    pressKey(field, "ArrowRight");
+    expect(active()?.textContent).toContain("ADR-001-opening.md");
+    pressKey(field, "ArrowLeft");
+    expect(active()?.textContent).toContain("adrs");
+    pressKey(field, "ArrowLeft");
+    expect(rowNames()).not.toContain("ADR-001-opening.md");
+    pressKey(field, "ArrowUp");
+    pressKey(field, "Enter");
+    expect(onOpen).toHaveBeenCalledWith("tasks.md");
+    view.unmount();
+  });
+
+  it("lists the matches of what is typed, file name first, and Escape clears before it closes", () => {
     const onOpen = vi.fn();
     const view = strip(many, "api.md", onOpen);
-    click(tabs(view.container)[0] as HTMLElement);
-    const field = query(document.body, ".ps-menu-filter-field") as HTMLInputElement;
-    expect(field.getAttribute("aria-label")).toBe("Filter documents");
-    // Opens on the checked entry; typing from there goes into the field.
-    expect(document.activeElement?.textContent).toBe("api.md");
-    pressKey(document.activeElement as HTMLElement, "d");
-    expect(field.value).toBe("d");
-    expect(document.activeElement).toBe(field);
-    typeInto(field, "doc");
-    expect(menuItems().map((item) => item.textContent)).toEqual(["a.md", "b.md", "c.md"]);
-    // Return chooses the first remaining document.
-    pressKey(field, "Enter");
-    expect(onOpen).toHaveBeenCalledWith("docs/a.md");
+    const switcher = tabs(view.container)[0] as HTMLElement;
+    click(switcher);
+    typeInto(searchField(), "docs b");
+    expect(query(document.body, ".documents-popover [role='listbox']").getAttribute("aria-label")).toBe(
+      "Matching documents",
+    );
+    expect(rowNames()[0]).toBe("b.md");
+    expect(popoverRow("b.md").querySelector(".document-tree-detail")?.textContent).toBe("docs");
+    pressKey(searchField(), "Escape");
+    expect(searchField().value).toBe("");
+    expect(rowNames()).toContain("api.md");
+    pressKey(searchField(), "Escape");
+    expect(document.querySelector(".documents-popover")).toBeNull();
+    expect(document.activeElement).toBe(switcher);
     view.unmount();
   });
 
-  it("says so when the filter matches nothing", () => {
+  it("says so when the search matches nothing", () => {
     const view = strip(many, "api.md");
     click(tabs(view.container)[0] as HTMLElement);
-    typeInto(query(document.body, ".ps-menu-filter-field") as HTMLInputElement, "zq");
-    expect(menuItems().map((item) => item.textContent)).toEqual(["No matching documents"]);
+    typeInto(searchField(), "zq");
+    expect(query(document.body, ".documents-popover .document-tree-empty").textContent).toBe(
+      "No matching documents",
+    );
     view.unmount();
   });
 

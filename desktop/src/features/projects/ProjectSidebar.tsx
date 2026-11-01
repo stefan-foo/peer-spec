@@ -48,6 +48,7 @@ import { useRepositories } from "../repositories/useRepositories";
 import { currentPlatform, fileManagerLabel } from "../../theme/platform";
 import type { OpenedWorktree } from "../repositories/WorktreeCheckoutDialog";
 import { AddProjectDialog } from "./AddProjectDialog";
+import { FilesNavigator } from "./FilesNavigator";
 import { CatalogTree } from "./CatalogTree";
 import { catalogSortFrom, projectSortOptions, specificationSortOptions } from "./catalogSort";
 import { locateSpecification } from "./locateSpecification";
@@ -58,6 +59,8 @@ import { SpecificationArchiveDialog } from "./SpecificationArchiveDialog";
 import { SpecificationLocationsDialog } from "./SpecificationLocationsDialog";
 import { useCollapsedProjects } from "./useCollapsedProjects";
 import { useSpecificationMarks } from "./useSpecificationMarks";
+import { documentTree, treeFolderPaths } from "../../app/documentTree";
+import { useOpenFolders } from "../../app/openFolders";
 import { VisibleSpecificationsDialog } from "./VisibleSpecificationsDialog";
 import {
   type CatalogSelection,
@@ -134,13 +137,20 @@ function toggled(set: ReadonlySet<string>, id: string, member: boolean): Readonl
   return next;
 }
 
+/** What the navigator lists. */
+type NavigatorView = "projects" | "files";
+
+const navigatorViewLabels: Readonly<Record<NavigatorView, string>> = { projects: "Projects", files: "Files" };
+
 /**
  * The projects navigator (T2.8, SPEC-015 REQ-087), following the native sidebar
  * (`WorkbenchView.swift`, `desktop/design/swift-reference/projects.md`): a header with collapse
  * all / expand all, search, the Projects menu (orders, the specification archive and the selected
  * project's actions) and Add project; the search row; and the project tree: project headers (name,
  * caret, ⋯) over single-line specification rows with one state mark. Ordering, search, archive
- * membership, the state marks and every rule come from the core.
+ * membership, the state marks and every rule come from the core. The heading's menu also switches
+ * the navigator to its Files view (FilesNavigator.tsx), the shown specification's files as a folder
+ * tree, where collapse all and search act on its folders and filter instead.
  *
  * Shortcuts: Ctrl+Shift+O adds a project, Ctrl+N adds a specification, Ctrl+Shift+F searches, Ctrl+R
  * refreshes the selected project, Ctrl+Shift+R renames it and Ctrl+Shift+Delete closes it (Cmd on
@@ -176,6 +186,10 @@ export function ProjectSidebar({
   const [busyProjects, setBusyProjects] = useState<ReadonlySet<string>>(new Set());
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  // What the navigator lists: the projects (the default) or the shown specification's files. A
+  // choice for this window, not saved.
+  const [view, setView] = useState<NavigatorView>("projects");
+  const filesFilterRef = useRef<HTMLInputElement>(null);
 
   const searching = query.trim() !== "";
   const presentation = catalog.presentation;
@@ -696,6 +710,21 @@ export function ProjectSidebar({
         ]),
   ];
 
+  const viewActions: MenuAction[] = (["projects", "files"] as const).map((choice) => ({
+    label: navigatorViewLabels[choice],
+    checked: view === choice,
+    onSelect: () => {
+      setView(choice);
+    },
+  }));
+  const headingMenu: MenuAction[] =
+    view === "projects"
+      ? [
+          ...viewActions,
+          ...projectsMenu.map((action, index) => (index === 0 ? { ...action, separated: true } : action)),
+        ]
+      : viewActions;
+
   const showSearch = useCallback(() => {
     setSearchVisible(true);
     // Focus after the row renders, and again on each activation.
@@ -808,6 +837,13 @@ export function ProjectSidebar({
   // Collapse all / expand all act on the projects of the tree; with every one collapsed the button expands.
   const projectIds = presentation?.projects.map((project) => project.id) ?? [];
   const allCollapsed = projectIds.length > 0 && projectIds.every((id) => projects.collapsed.has(id));
+  const shownFiles = documents?.documents.kind === "loaded" ? documents.documents.entries : null;
+  const folderPaths = useMemo(
+    () => (shownFiles === null ? [] : treeFolderPaths(documentTree(shownFiles))),
+    [shownFiles],
+  );
+  const openFolders = useOpenFolders(activeSpecification ?? "");
+  const allFoldersClosed = folderPaths.every((folder) => !openFolders.open.has(folder));
 
   const hasEntries =
     presentation !== null && (presentation.projects.length > 0 || presentation.standalone_specs.length > 0);
@@ -867,6 +903,37 @@ export function ProjectSidebar({
         <p className="sidebar-empty-hint">{addProjectShortcut}</p>
       </div>
     );
+  } else if (view === "files") {
+    content =
+      activeSpecification === null ? (
+        <div className="sidebar-empty">
+          <span className="sidebar-empty-icon">
+            <Icon name="project" size={28} />
+          </span>
+          <p className="sidebar-empty-title">No specification open</p>
+          <p className="sidebar-empty-text">Open a specification to see its files.</p>
+          <Button
+            size="small"
+            onClick={() => {
+              setView("projects");
+            }}
+          >
+            Show projects
+          </Button>
+        </div>
+      ) : documents?.documents.kind === "loaded" ? (
+        <FilesNavigator
+          specificationId={activeSpecification}
+          documents={documents.documents.entries}
+          shownPath={selection?.kind === "document" ? selection.path : null}
+          onOpen={(path) => {
+            onSelectionChange({ kind: "document", specificationId: activeSpecification, path });
+          }}
+          filterRef={filesFilterRef}
+        />
+      ) : documents?.documents.kind === "failed" ? null : (
+        <p className="sidebar-placeholder">Loading files…</p>
+      );
   } else {
     content = (
       <CatalogTree
@@ -932,56 +999,87 @@ export function ProjectSidebar({
       <div className="sidebar-header">
         <span className="sidebar-heading">
           <MenuButton
-            label="Projects"
+            label={navigatorViewLabels[view]}
             icon={
               <>
-                <span>Projects</span>
+                <span>{navigatorViewLabels[view]}</span>
                 <Icon name="menu" size={12} />
               </>
             }
             variant="toolbar"
-            actions={projectsMenu}
+            actions={headingMenu}
             open={menuOpen}
             onOpenChange={setMenuOpen}
             align="start"
           />
         </span>
-        <IconButton
-          variant="toolbar"
-          size="small"
-          label={allCollapsed ? "Expand all projects" : "Collapse all projects"}
-          icon={
-            <span className="sidebar-collapse-icon" data-collapsing={!allCollapsed}>
-              <Icon name="popUp" size={15} />
-            </span>
-          }
-          disabled={projectIds.length === 0 || searching}
-          onClick={() => {
-            setRevealed(new Set());
-            projects.setAllCollapsed(projectIds, !allCollapsed);
-          }}
-        />
-        <IconButton
-          variant="toolbar"
-          size="small"
-          label="Search projects and specifications"
-          shortcut={searchShortcut}
-          icon={<Icon name="search" size={15} />}
-          disabled={!ready}
-          aria-pressed={searchVisible}
-          onClick={searchVisible ? closeSearch : showSearch}
-        />
-        <IconButton
-          variant="toolbar"
-          size="small"
-          label="Add project…"
-          shortcut={addProjectShortcut}
-          icon={<Icon name="add" size={15} />}
-          disabled={!ready}
-          onClick={() => {
-            setDialog({ kind: "add" });
-          }}
-        />
+        {view === "projects" ? (
+          <>
+            <IconButton
+              variant="toolbar"
+              size="small"
+              label={allCollapsed ? "Expand all projects" : "Collapse all projects"}
+              icon={
+                <span className="sidebar-collapse-icon" data-collapsing={!allCollapsed}>
+                  <Icon name="popUp" size={15} />
+                </span>
+              }
+              disabled={projectIds.length === 0 || searching}
+              onClick={() => {
+                setRevealed(new Set());
+                projects.setAllCollapsed(projectIds, !allCollapsed);
+              }}
+            />
+            <IconButton
+              variant="toolbar"
+              size="small"
+              label="Search projects and specifications"
+              shortcut={searchShortcut}
+              icon={<Icon name="search" size={15} />}
+              disabled={!ready}
+              aria-pressed={searchVisible}
+              onClick={searchVisible ? closeSearch : showSearch}
+            />
+            <IconButton
+              variant="toolbar"
+              size="small"
+              label="Add project…"
+              shortcut={addProjectShortcut}
+              icon={<Icon name="add" size={15} />}
+              disabled={!ready}
+              onClick={() => {
+                setDialog({ kind: "add" });
+              }}
+            />
+          </>
+        ) : (
+          <>
+            <IconButton
+              variant="toolbar"
+              size="small"
+              label={allFoldersClosed ? "Expand all folders" : "Collapse all folders"}
+              icon={
+                <span className="sidebar-collapse-icon" data-collapsing={!allFoldersClosed}>
+                  <Icon name="popUp" size={15} />
+                </span>
+              }
+              disabled={folderPaths.length === 0}
+              onClick={() => {
+                openFolders.setAllOpen(folderPaths, allFoldersClosed);
+              }}
+            />
+            <IconButton
+              variant="toolbar"
+              size="small"
+              label="Filter files"
+              icon={<Icon name="search" size={15} />}
+              disabled={shownFiles === null}
+              onClick={() => {
+                filesFilterRef.current?.focus();
+              }}
+            />
+          </>
+        )}
         <IconButton
           variant="toolbar"
           size="small"
@@ -994,7 +1092,7 @@ export function ProjectSidebar({
           }}
         />
       </div>
-      {searchVisible && (
+      {view === "projects" && searchVisible && (
         <div className="sidebar-search-row">
           <div className="search-field">
             <span className="search-field-icon" aria-hidden="true">
@@ -1067,12 +1165,14 @@ export function ProjectSidebar({
         <InlineNotice severity="warning">Changes on disk are no longer followed: {feed.message}</InlineNotice>
       )}
       <div className="sidebar-content">
-        <HomeSidebarRow
-          selected={selection === null}
-          onSelect={() => {
-            onSelectionChange(null);
-          }}
-        />
+        {view === "projects" && (
+          <HomeSidebarRow
+            selected={selection === null}
+            onSelect={() => {
+              onSelectionChange(null);
+            }}
+          />
+        )}
         {content}
       </div>
       {(footerTrailing !== undefined ||

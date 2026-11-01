@@ -804,3 +804,16 @@
 .sidebar-collapse-icon[data-collapsing="true"] {
   transform: scaleY(-1);
 }
+
+/* The navigator's Files view (FilesNavigator.tsx): the filter row, then the tree. Its focus shows on
+   the active row (DocumentTreeRows.css), not around the whole list. */
+.files-navigator {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.files-navigator-list {
+  padding-bottom: var(--space-1);
+  outline: none;
+}

@@ -8,21 +8,21 @@ import {
   useState,
 } from "react";
 
-import { Icon, type MenuAction, MenuPopup, nextIndexForKey } from "../components";
+import { Icon, nextIndexForKey } from "../components";
 import type { DocumentEntry } from "../generated/bindings";
 import { useSpecificationReview } from "../features/review/useSpecificationReview";
 import { useAppCommand } from "./appCommands";
-import { adjacentDocument, quickDocuments, switcherSections } from "./fileStripModel";
+import { DocumentsPopover } from "./DocumentsPopover";
+import { adjacentDocument, quickDocuments } from "./fileStripModel";
 
 import "./FileStrip.css";
-
-/** A specification with more documents than this gets a filter field in the switcher menu. */
-const filterThreshold = 8;
 
 /** No document has outstanding changes; one array, so the strip's memoised sets keep their identity. */
 const noAffectedPaths: readonly string[] = [];
 
 interface FileStripProps {
+  /** The specification whose documents these are. */
+  specificationId: string;
   /** The specification's documents in the core's inventory order. */
   documents: readonly DocumentEntry[];
   /** The specification-relative path of the document the reader shows, if any. */
@@ -33,43 +33,8 @@ interface FileStripProps {
   affectedPaths?: readonly string[];
 }
 
-/** The menu entries of the switcher: section headers, then their documents. */
-function switcherActions(
-  documents: readonly DocumentEntry[],
-  query: string,
-  shownPath: string | null,
-  changed: ReadonlySet<string>,
-  onOpen: (path: string) => void,
-): MenuAction[] {
-  const sections = switcherSections(documents, query);
-  if (sections.length === 0) {
-    return [{ id: "none", label: "No matching documents", disabled: true, onSelect: () => undefined }];
-  }
-  return sections.flatMap((section, index) => {
-    const entries: MenuAction[] = section.documents.map((document) => ({
-      // The path, because a file in a folder and one at the top can share a name.
-      id: document.path,
-      label: changed.has(document.path) ? `${document.label} · Outstanding changes` : document.label,
-      checked: document.path === shownPath,
-      onSelect: () => {
-        onOpen(document.path);
-      },
-    }));
-    return section.heading === null
-      ? entries
-      : [
-          {
-            id: `heading:${section.id}`,
-            kind: "header" as const,
-            label: section.heading,
-            ...(index > 0 ? { separated: true } : {}),
-          },
-          ...entries,
-        ];
-  });
-}
-
 interface DocumentSwitcherProps {
+  specificationId: string;
   documents: readonly DocumentEntry[];
   shownPath: string | null;
   /** The button names the shown document (no quick tab does); otherwise it reads "More", so the quick tabs keep the room. */
@@ -84,11 +49,12 @@ interface DocumentSwitcherProps {
 }
 
 /**
- * One pop-up tab listing every document of the specification, grouped by folder, with a filter
- * field when there are many. It names the shown document by its real file name (its relative path
- * inside a folder) unless a quick tab already does.
+ * One pop-up tab opening the Documents pop-up (DocumentsPopover.tsx): every document of the
+ * specification as a folder tree with a search field. It names the shown document by its real file
+ * name (its relative path inside a folder) unless a quick tab already does.
  */
 function DocumentSwitcher({
+  specificationId,
   documents,
   shownPath,
   named,
@@ -99,16 +65,10 @@ function DocumentSwitcher({
   onOpen,
 }: DocumentSwitcherProps) {
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
   const buttonRef = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => {
     setOpen(false);
-    setQuery("");
   }, []);
-  const actions = useMemo(
-    () => switcherActions(documents, query, shownPath, changed, onOpen),
-    [documents, query, shownPath, changed, onOpen],
-  );
   return (
     <span className="file-strip-menu">
       <button
@@ -117,14 +77,13 @@ function DocumentSwitcher({
         role="tab"
         className="file-strip-tab file-strip-switcher"
         aria-selected={selected}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-expanded={open}
         tabIndex={tabStop ? 0 : -1}
         aria-label={named ? undefined : "More documents"}
         title={named ? (shownPath ?? undefined) : "Documents"}
         onClick={() => {
-          if (open) close();
-          else setOpen(true);
+          setOpen(!open);
         }}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") {
@@ -138,14 +97,13 @@ function DocumentSwitcher({
         <Icon name="menu" size={12} />
       </button>
       {open && (
-        <MenuPopup
-          label="Documents"
-          actions={actions}
-          {...(documents.length > filterThreshold
-            ? { filter: { label: "Filter documents", query, onQueryChange: setQuery } }
-            : {})}
+        <DocumentsPopover
+          specificationId={specificationId}
+          documents={documents}
+          shownPath={shownPath}
+          changed={changed}
           anchor={buttonRef}
-          align="start"
+          onOpen={onOpen}
           onDismiss={close}
           onCloseAll={() => {
             close();
@@ -161,13 +119,19 @@ function DocumentSwitcher({
  * The document tabs of the document bar (desktop/DESIGN.md, improvement 66), as a tab list in this
  * order: a quick tab for each of the conventional `README.md`, `requirements.md`, `design.md` and
  * `tasks.md` the specification has (none is assumed), then the Documents pop-up ("More"). The pop-up
- * is a tab listing every document, so a specification of any format and size is reachable; it names
- * the shown document unless a quick tab does. One indicator under the selected tab glides between
+ * tab opens a searchable folder tree of every document, so a specification of any format and size is
+ * reachable; it names the shown document unless a quick tab does. One indicator under the selected tab glides between
  * tabs (prototype `.tab-ind`). Left and Right arrow, Home and End move between tabs, Enter or Space
  * opens one. Ctrl+Tab and Ctrl+Shift+Tab (the `next_file` and `previous_file` commands, also in the
- * host's View menu) move to the next and previous document in the pop-up's order.
+ * host's View menu) move to the next and previous document in the tree's order.
  */
-export function FileStrip({ documents, shownPath, onOpen, affectedPaths = noAffectedPaths }: FileStripProps) {
+export function FileStrip({
+  specificationId,
+  documents,
+  shownPath,
+  onOpen,
+  affectedPaths = noAffectedPaths,
+}: FileStripProps) {
   const quick = useMemo(() => quickDocuments(documents), [documents]);
   const changed = useMemo(() => new Set(affectedPaths), [affectedPaths]);
   const quickPaths = new Set(quick.map((tab) => tab.path));
@@ -240,6 +204,7 @@ export function FileStrip({ documents, shownPath, onOpen, affectedPaths = noAffe
         ))}
         {hasSwitcher && (
           <DocumentSwitcher
+            specificationId={specificationId}
             documents={documents}
             shownPath={shownPath}
             named={switcherNamesShown}
@@ -298,11 +263,8 @@ function useTabIndicator(strip: RefObject<HTMLDivElement | null>, selection: str
 }
 
 /** The document bar and reader share the specification's core discovery read and notice lifecycle. */
-export function SpecificationFileStrip({
-  specificationId,
-  ...props
-}: FileStripProps & { specificationId: string }) {
-  const review = useSpecificationReview(specificationId);
+export function SpecificationFileStrip(props: FileStripProps) {
+  const review = useSpecificationReview(props.specificationId);
   return (
     <FileStrip
       {...props}
