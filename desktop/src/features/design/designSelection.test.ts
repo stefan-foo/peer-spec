@@ -19,4 +19,13 @@ describe("dialogPosition", () => {
     const opened = dialogPosition(placement, { width: 640, height: 300 }, closed.side);
     expect(opened).toEqual({ left: 40, top: 600 - 300 - 8, side: "below" });
   });
+
+  it("stays inside the stage when the element is scrolled out of it", () => {
+    const size = { width: 420, height: 80 };
+    const above = { ...placement, anchor: { left: 40, top: -300, right: 240, bottom: -260 } };
+    expect(dialogPosition(above, size, "below").top).toBe(8);
+    const beneath = { ...placement, anchor: { left: 40, top: 900, right: 240, bottom: 940 } };
+    expect(dialogPosition(beneath, size, "above").top).toBe(600 - 80 - 8);
+    expect(dialogPosition(beneath, size).top).toBe(600 - 80 - 8);
+  });
 });
