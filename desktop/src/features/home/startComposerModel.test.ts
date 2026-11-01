@@ -37,14 +37,14 @@ describe("the start composer's project", () => {
 });
 
 describe("the project menu", () => {
-  it("lists every loaded project in order with the chosen one checked, then Open project…", () => {
+  it("lists every loaded project in order with the chosen one checked, then Add project…", () => {
     const choose = vi.fn();
     const open = vi.fn();
     const actions = projectMenuActions(projects, "p2", choose, open);
     expect(actions.map((action) => [action.label, action.checked, action.separated])).toEqual([
       ["peer-spec", false, undefined],
       ["catalog-service", true, undefined],
-      ["Open project…", undefined, true],
+      ["Add project…", undefined, true],
     ]);
     actions[0]?.onSelect();
     expect(choose).toHaveBeenCalledWith("p1");
@@ -52,8 +52,8 @@ describe("the project menu", () => {
     expect(open).toHaveBeenCalledOnce();
   });
 
-  it("offers only Open project… without a separator when no project is loaded", () => {
+  it("offers only Add project… without a separator when no project is loaded", () => {
     const actions = projectMenuActions([], null, vi.fn(), vi.fn());
-    expect(actions.map((action) => [action.label, action.separated])).toEqual([["Open project…", false]]);
+    expect(actions.map((action) => [action.label, action.separated])).toEqual([["Add project…", false]]);
   });
 });

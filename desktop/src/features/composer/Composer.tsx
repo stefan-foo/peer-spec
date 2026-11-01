@@ -28,7 +28,7 @@ import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 import { ContextMeter } from "../usage/ContextMeter";
 import { useAgentRun } from "../agent/useRunData";
 import { WorkerRunArea } from "../agent/WorkerRunArea";
-import { isActiveStatus } from "../agent/runPresentation";
+import { isActiveStatus, isDismissibleFailure } from "../agent/runPresentation";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { sessionDestination } from "../editing/oneSessionModel";
 import { useAgentModels } from "./AgentModels";
@@ -234,9 +234,11 @@ export function Composer({
     () => advertisedName ?? chosenId ?? "The selected model",
     [advertisedName, chosenId],
   );
-  const advice = sendAdvice({ snapshot, discoveringModels: models.discovering, modelName });
+  const latestRunFailed =
+    run !== null && isDismissibleFailure(run.status) && run.error !== null && !snapshot.latestRunFailureDismissed;
+  const advice = sendAdvice({ snapshot, discoveringModels: models.discovering, modelName, latestRunFailed });
   const hasText = snapshot.projection.text.trim() !== "";
-  const admitting = snapshot.pendingAction?.admitting === true;
+  const admitting = snapshot.continuing;
   const busy = snapshot.posting || admitting;
   // The discussion’s own turn is in progress, so the composer offers its Stop (the worker has its own).
   const running = snapshot.activeRunId !== null;
@@ -511,6 +513,7 @@ export function Composer({
           <span className="composer-notice-action">
             <Button
               size="small"
+              variant="borderless"
               onClick={() => {
                 session.retrySave();
               }}

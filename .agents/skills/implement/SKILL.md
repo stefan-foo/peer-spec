@@ -100,8 +100,12 @@ Do not rewrite pre-existing history or other people's commits to change their id
 - Verify that remote `main` names the intended commit before removing any task worktree.
 - Remove the task-owned implementation worktree and any task-owned temporary worker worktrees
   after successful publication. Run cleanup from a retained checkout, using `git worktree remove`
-  without force. Verify that each worktree has no uncommitted or untracked work and preserve
-  build caches before removal. Never remove the primary checkout or unrelated worktrees. If
-  safe removal is blocked, retain the worktree and report its path and the blocker.
+  without force. Verify that each worktree has no uncommitted or untracked work before removal.
+  Never remove the primary checkout or unrelated worktrees. If safe removal is blocked, retain
+  the worktree and report its path and the blocker.
+- Also delete the build output those worktrees leave behind that the next build recreates
+  anyway: their private Cargo target directories (`PEER_SPEC_TARGET_DIR`), temporary validation
+  checkouts, e2e run data and stray build logs. Keep download caches (Cargo registry, npm cache,
+  the prepared CEF and SQLite) and shared or other sessions' caches.
 - Confirm the removed worktrees are absent from `git worktree list`. Report the commit IDs,
-  validation and worktree cleanup outcome.
+  validation, worktree and cache cleanup outcome and the space freed.

@@ -135,7 +135,7 @@ function DocumentSwitcher({
       >
         <span className="file-strip-label">{named ? shownPath : "More"}</span>
         {marked && <span className="file-strip-change-dot" aria-label="Outstanding changes" />}
-        <Icon name="menu" size={10} />
+        <Icon name="menu" size={12} />
       </button>
       {open && (
         <MenuPopup

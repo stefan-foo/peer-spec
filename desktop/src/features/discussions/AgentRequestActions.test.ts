@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { click, mount, query } from "../../components/mountForTest";
 import type { Message, PersonRef } from "../../generated/bindings";
 import {
+  locateExtensionCommands,
   locatePeerTokens,
   locateReferences,
   locateSkillMentions,
@@ -17,6 +18,7 @@ vi.mock("../../ipc/composer", () => ({
   locateSkillMentions: vi.fn(),
   locatePeerTokens: vi.fn(),
   locateReferences: vi.fn(),
+  locateExtensionCommands: vi.fn(),
 }));
 
 const self: PersonRef = { id: "self", label: "", is_self: true, pin: null };
@@ -56,6 +58,7 @@ describe("Steer my agent under the transcript", () => {
     vi.mocked(locateSkillMentions).mockResolvedValue([]);
     vi.mocked(locatePeerTokens).mockResolvedValue([]);
     vi.mocked(locateReferences).mockResolvedValue([]);
+    vi.mocked(locateExtensionCommands).mockResolvedValue([]);
   });
 
   function show(messages: Message[], steerableAfter: number | null) {

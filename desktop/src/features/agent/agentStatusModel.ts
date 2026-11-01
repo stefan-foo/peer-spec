@@ -8,7 +8,7 @@ import type { BellPage, DiscussionInboxPage, DiscussionInboxRow, ReadTarget } fr
 export function agentStatusModel(attentionCount: number, workingCount: number) {
   const text = [
     ...(attentionCount > 0 ? [`${String(attentionCount)} need you`] : []),
-    ...(workingCount > 0 ? [`${String(workingCount)} running`] : []),
+    ...(workingCount > 0 ? [`${String(workingCount)} working`] : []),
   ].join(" · ");
   if (attentionCount > 0)
     return {

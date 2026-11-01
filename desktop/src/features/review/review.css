@@ -421,6 +421,15 @@
 }
 
 /* Proposed specifications of a discussion (SPEC-014 T8): one-line records like the suggestions. */
+.creation-card .proposal-record {
+  flex-wrap: nowrap;
+}
+
+.creation-card .proposal-record > :not(.creation-card-title) {
+  flex: none;
+  white-space: nowrap;
+}
+
 .creation-card-title {
   min-width: 0;
   overflow: hidden;
@@ -603,7 +612,7 @@ button.change-card-header:focus-visible,
 
 .change-card-title {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: 10ch;
   overflow: hidden;
   font-weight: var(--font-weight-medium);
   text-overflow: ellipsis;

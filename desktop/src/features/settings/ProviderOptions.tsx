@@ -61,7 +61,7 @@ function ClaudeCodeOptions(): ReactElement {
 function OpenCodeOptions(): ReactElement {
   return (
     <>
-      <DetailRow label="Commands" value={<span>Not sandboxed</span>} />
+      <DetailRow label="Commands" value={<span className="settings-tag">Not sandboxed</span>} />
       <WebAccessRow provider="opencode" />
       <ApprovalsRow provider="opencode" />
     </>

@@ -8,7 +8,7 @@ import { FIXTURE_PROJECT_NAME } from "./fixture-project.mjs";
 
 export const name = "project-discussions";
 export const description =
-  "check Send waits for a project on Home, add the project through the composer's Open project…, offer no To chip, post a message to the agent, find it on the project page, open it from the list, and keep an unsent draft across a restart";
+  "check Send waits for a project on Home, add the project through the composer's Add project…, offer no To chip, post a message to the agent, find it on the project page, open it from the list, and keep an unsent draft across a restart";
 
 const HOME_ROW = "button.sidebar-home-row";
 const PROJECT_BUTTON = ".home-project-button";
@@ -81,10 +81,10 @@ export async function run(app) {
   }
   await window.screenshot("01-home-no-project");
 
-  // Open project… in the composer's menu runs Add project (the folder typed: the native dialog
+  // Add project… in the composer's menu runs Add project (the folder typed: the native dialog
   // cannot be driven); the added project is selected and its page shows it chosen.
   await window.click(PROJECT_BUTTON);
-  await window.clickByName("Open project…", { role: "menuitem" });
+  await window.clickByName("Add project…", { role: "menuitem" });
   await window.waitForName("Add project", { role: "dialog" });
   await window.click(".add-project-dialog input[type=text]:not([placeholder])");
   await window.type(FIXTURE_PROJECT_NAME);
@@ -110,7 +110,7 @@ export async function run(app) {
   await window.waitUntil("Send to be available", async () => (await sendState(window))?.disabled === false);
   await window.screenshot("02-project-page-text-moved");
 
-  // On Home the composer keeps the project; its menu lists it checked, then Open project…, and
+  // On Home the composer keeps the project; its menu lists it checked, then Add project…, and
   // choosing in the menu stays on Home.
   await window.click(HOME_ROW);
   await window.waitForSelector("main.home[aria-label=Home]");
@@ -118,7 +118,7 @@ export async function run(app) {
     (await window.evaluate(`document.querySelector(${JSON.stringify(PROJECT_BUTTON)})?.textContent`)) === FIXTURE_PROJECT_NAME,
   );
   await window.click(PROJECT_BUTTON);
-  await window.waitForName("Open project…", { role: "menuitem" });
+  await window.waitForName("Add project…", { role: "menuitem" });
   const checked = await window.evaluate(
     `[...document.querySelectorAll('[role=menuitemradio]')].map((item) => [item.textContent, item.getAttribute("aria-checked")])`,
   );
@@ -158,6 +158,16 @@ export async function run(app) {
   if (thread.name !== "Your agent" || thread.title !== "A project discussion goes to your agent" || thread.oldControl) {
     throw new StepFailure(`A project discussion's composer reads ${JSON.stringify(thread)}; expected the To chip "Your agent" alone.`);
   }
+  // The conversation uses the fluid discussion width: on this wide page its transcript is the centred
+  // column of the project pages (at least 640 px, or nearly the whole frame when that is narrower), not squeezed to ~70ch.
+  const measure = await window.evaluateInFrame(`${THREAD} iframe.content-surface-frame`, `(() => {
+    const column = document.getElementById("document");
+    const padding = parseFloat(getComputedStyle(column).paddingLeft) + parseFloat(getComputedStyle(column).paddingRight);
+    return { column: column.getBoundingClientRect().width - padding, frame: document.documentElement.clientWidth - padding };
+  })()`);
+  if (measure.column < Math.min(640, measure.frame * 0.9)) {
+    throw new StepFailure(`The project discussion's transcript is ${String(Math.round(measure.column))} px wide in a ${String(Math.round(measure.frame))} px frame; the fluid discussion width should give it at least ${String(Math.round(Math.min(640, measure.frame * 0.9)))} px.`);
+  }
   await window.screenshot("04-project-thread");
 
   // Back to the project's page: the discussion is listed there, from the project's inbox.
@@ -187,7 +197,7 @@ export async function run(app) {
   await window.type(UNSENT);
   await window.screenshot("07-home-draft-light");
   await window.click(PROJECT_BUTTON);
-  await window.waitForName("Open project…", { role: "menuitem" });
+  await window.waitForName("Add project…", { role: "menuitem" });
   await window.screenshot("08-project-menu-light");
   await window.press("Escape");
   await appearance(window, "Dark");

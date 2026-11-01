@@ -13,6 +13,12 @@ import type {
  * snapshot; this file only names them and picks the requests a view shows.
  */
 
+const modeNames: Readonly<Record<EditingMode, string>> = {
+  ParallelSessions: "Separate sessions",
+  SequentialSessions: "Separate sessions, edits in order",
+  SingleWorker: "One session",
+};
+
 /**
  * The agent modes of a specification, in sentence case (SPEC-015 REQ-089.5, REQ-099): separate
  * sessions whose edits run at the same time, separate sessions whose edits run in order, or one
@@ -21,31 +27,24 @@ import type {
 export const modeChoices: ReadonlyArray<{ value: EditingMode; label: string; description: string }> = [
   {
     value: "ParallelSessions",
-    label: "Separate sessions",
+    label: modeNames.ParallelSessions,
     description: "Edits at the same time; questions right away",
   },
   {
     value: "SequentialSessions",
-    label: "Separate sessions, edits in order",
+    label: modeNames.SequentialSessions,
     description: "Questions still right away",
   },
   {
     value: "SingleWorker",
-    label: "One session",
+    label: modeNames.SingleWorker,
     description: "Questions and edits in order, shared context",
   },
 ];
 
-/** The short name of a mode. */
+/** The name of a mode, the same label the mode menus show. */
 export function modeName(mode: EditingMode): string {
-  switch (mode) {
-    case "ParallelSessions":
-      return "At the same time";
-    case "SequentialSessions":
-      return "One at a time";
-    case "SingleWorker":
-      return "One session";
-  }
+  return modeNames[mode];
 }
 
 /** What a mode does, as the Activity header words it. */

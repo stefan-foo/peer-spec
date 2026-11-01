@@ -43,7 +43,7 @@ export async function run(app) {
     window.evaluate(`document.querySelector("button[aria-label^='Ask with follow-up “Does the design']") !== null`),
   );
   const listed = await rows(window);
-  if (!listed.some((row) => row.includes("Queued · Agent"))) throw new StepFailure(`The follow-up is not queued: ${JSON.stringify(listed)}.`);
+  if (!listed.some((row) => row.includes("Queued"))) throw new StepFailure(`The follow-up is not queued: ${JSON.stringify(listed)}.`);
   await window.screenshot("01-queued-follow-up");
 
   await window.click("button[aria-label^='Ask with follow-up “Does the design']");

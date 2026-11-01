@@ -1096,6 +1096,7 @@ export function DocumentReader({
         {showsSurface && (
           <ContentSurface
             title={document.title}
+            readingKind="document"
             content={surface}
             hidden={mode === "source"}
             zoom={zoom}

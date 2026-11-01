@@ -169,15 +169,15 @@
   outline-offset: 0;
 }
 
-/* The retained agent action. */
-.agent-pending {
+/* The countdown of a retried turn: its reason, the seconds left and Retry now. */
+.agent-capacity-retry {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
 }
 
-.agent-pending-actions {
+.agent-capacity-retry-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);

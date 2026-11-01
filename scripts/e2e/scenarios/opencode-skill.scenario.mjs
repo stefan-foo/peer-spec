@@ -31,6 +31,10 @@ export async function run(app) {
       steps: [openCodeChunk("The skill's instructions arrived."), openCodeEnd] }],
     prompt: [openCodeChunk("No skill instructions in the prompt."), openCodeEnd],
   });
+  // Only the fake OpenCode is needed. The person's own Codex (on by default; Claude Code is off)
+  // stays out of the launch's discovery, which lasts as long as its slowest provider and holds
+  // Send until it settles.
+  await invoke(app.window, "save_provider_program", { provider: "codex", program: { enabled: false, executable_path: null } });
   await app.restart();
   const { window } = app;
   await window.waitForSelector("main.home", { timeout: 20_000 });
@@ -50,6 +54,10 @@ export async function run(app) {
   await window.press("Escape");
   await window.evaluate(`(() => { const field = document.querySelector(${JSON.stringify(FIELD)}); field.select(); })()`);
   await window.press("Backspace");
+
+  // Send stays disabled while the launch's model discovery runs (the chip reads "Loading models…").
+  await window.waitUntil("the model discovery to settle", () =>
+    window.evaluate(`!document.body.innerText.includes("Loading models…")`), { timeout: 60_000 });
 
   // Typed, not chosen: the send pins it.
   await sendMessage(window, `Grill me with $${SKILL} now`);

@@ -16,6 +16,11 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
 const THREAD_SETUP_TIMEOUT: Duration = Duration::from_secs(300);
 /// The account reads of Refresh limits are short metadata requests (SPEC-012 D5).
 const LIMITS_READ_TIMEOUT: Duration = Duration::from_secs(15);
+/// The enforcement probe's `command/exec` (`policy::run_probe`) bounds its command at 30 seconds,
+/// and on Windows Codex first sets up its elevated sandbox for the probe's new folders (access
+/// entries, the sandbox helper). That took 5 to 9 seconds on an idle machine and over 30 seconds
+/// on a busy one (Codex 0.160.0), so the response may come after the command's own bound.
+const COMMAND_EXEC_TIMEOUT: Duration = Duration::from_secs(120);
 /// Frames processed after a deadline passed before the deadline is enforced anyway. Larger than
 /// the reader's queue, so every frame received before the deadline is processed first.
 pub(in crate::agent) const LATE_FRAME_BOUND: usize = 1024;
@@ -23,6 +28,7 @@ fn setup_timeout(method: &str) -> Duration {
     match method {
         "thread/start" | "thread/resume" | "thread/fork" => THREAD_SETUP_TIMEOUT,
         "account/read" | "account/rateLimits/read" => LIMITS_READ_TIMEOUT,
+        "command/exec" => COMMAND_EXEC_TIMEOUT,
         _ => SETUP_TIMEOUT,
     }
 }
@@ -145,7 +151,9 @@ impl Transport {
     }
     /// Sends one setup request and waits for its response within the phase's deadline, observing
     /// the stop checkpoint between waits. Fails without retrying on rejection, timeout, stop or
-    /// disconnect.
+    /// disconnect. A timeout is a provider that went silent, a passing failure
+    /// ([`crate::TurnFailureKind::Transient`]), so a turn that failed on it is retried once on its
+    /// own (`retries`).
     pub fn request(&mut self, method: &str, params: Value) -> Result<Value, WorkbenchError> {
         self.request_with_timeout(method, params, setup_timeout(method))
     }
@@ -257,10 +265,13 @@ impl Transport {
             "request_timeout",
             json!({"id":id,"method":method,"timeout_seconds":timeout.as_secs()}),
         )?;
-        Err(unavailable(&format!(
-            "Codex setup timed out waiting for {method} after {} seconds. The captured action remains retained.",
-            timeout.as_secs()
-        )))
+        Err(crate::agent::turn_failure(
+            crate::TurnFailureKind::Transient,
+            &format!(
+                "Codex setup timed out waiting for {method} after {} seconds. The captured action remains retained.",
+                timeout.as_secs()
+            ),
+        ))
     }
     /// Returns the next received frame, waiting at most `wait` (zero only takes a frame that has
     /// already arrived).
@@ -356,6 +367,37 @@ pub(super) fn capacity_message(error: &Value) -> Option<String> {
     (lower.contains("model") && lower.contains("at capacity")).then(|| message.to_owned())
 }
 
+/// The connection categories of `codexErrorInfo` that carry the HTTP status of the failure.
+const CONNECTION_CATEGORIES: [&str; 4] = [
+    "httpConnectionFailed",
+    "responseStreamConnectionFailed",
+    "responseStreamDisconnected",
+    "responseTooManyFailedAttempts",
+];
+
+/// Whether `error` (a turn error, or an RPC rejection's error with its `data`) says Codex could
+/// not authenticate: an expired or missing sign-in, which every next turn repeats until the
+/// person signs in again.
+pub(super) fn authentication_failed(error: &Value) -> bool {
+    [error, &error["data"]].into_iter().any(|error| {
+        let info = &error["codexErrorInfo"];
+        info.as_str() == Some("unauthorized")
+            || CONNECTION_CATEGORIES
+                .iter()
+                .any(|category| info[*category]["httpStatusCode"].as_u64() == Some(401))
+    })
+}
+
+/// `failure` of a turn as a provider-setup failure ([`crate::agent::setup_failure`]) when its
+/// `error` says Codex could not authenticate; otherwise unchanged.
+pub(super) fn classified(failure: WorkbenchError, error: &Value) -> WorkbenchError {
+    if authentication_failed(error) {
+        crate::agent::setup_failure(failure)
+    } else {
+        failure
+    }
+}
+
 /// The guidance for a failed turn: [`error_guidance`], else a generic account and configuration hint.
 pub(super) fn turn_failure_guidance(error: &Value) -> &'static str {
     error_guidance(error)
@@ -390,12 +432,7 @@ pub(super) fn error_guidance(error: &Value) -> Option<&'static str> {
             _ => None,
         };
     }
-    for category in [
-        "httpConnectionFailed",
-        "responseStreamConnectionFailed",
-        "responseStreamDisconnected",
-        "responseTooManyFailedAttempts",
-    ] {
+    for category in CONNECTION_CATEGORIES {
         if let Some(detail) = info.get(category).and_then(Value::as_object) {
             return Some(match detail.get("httpStatusCode").and_then(Value::as_u64) {
                 Some(401) => "Codex could not authenticate. Sign in to Codex again, then retry.",
@@ -472,6 +509,26 @@ mod tests {
                 rpc_rejection("turn/start", &json!({"code":-32000,"data":error})).to_string();
             assert!(rejected.contains(expected), "{rejected}");
             assert!(!rejected.contains("SECRET"));
+        }
+        for (error, signed_out) in [
+            (json!({"codexErrorInfo":"unauthorized"}), true),
+            (
+                json!({"code":-32000,"data":{"codexErrorInfo":{"responseStreamConnectionFailed":{"httpStatusCode":401}}}}),
+                true,
+            ),
+            (json!({"codexErrorInfo":"rateLimitExceeded"}), false),
+            (
+                json!({"codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":429}}}),
+                false,
+            ),
+        ] {
+            assert_eq!(authentication_failed(&error), signed_out, "{error}");
+            let code = classified(rpc_rejection("turn/start", &error), &error).code();
+            assert_eq!(
+                code == "turn_provider_setup",
+                signed_out,
+                "{error}: {code}"
+            );
         }
         for error in [
             json!({"message":"unauthorized SECRET"}),
@@ -594,6 +651,8 @@ mod tests {
         for method in ["thread/start", "thread/resume"] {
             assert_eq!(setup_timeout(method), Duration::from_secs(300));
         }
+        // The probe's command has its own 30-second bound; Codex's sandbox setup comes first.
+        assert_eq!(setup_timeout("command/exec"), Duration::from_secs(120));
         for method in ["initialize", "thread/start", "thread/resume"] {
             let provider = DelayedProvider::new(31);
             let mut transport = provider.spawn(&Cancellation::new());
@@ -601,6 +660,11 @@ mod tests {
                 .request_with_timeout(method, json!({}), Duration::from_millis(1))
                 .unwrap_err();
             assert!(error.to_string().contains(method));
+            // A silent provider is a passing failure: the turn is retried once on its own.
+            assert_eq!(
+                crate::agent::RunFailureKind::of(&error),
+                crate::agent::RunFailureKind::Transient
+            );
             assert_eq!(transport.next_id, 3, "timeout must not retry the RPC");
         }
     }

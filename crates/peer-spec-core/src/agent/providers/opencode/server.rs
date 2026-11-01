@@ -176,6 +176,9 @@ pub(crate) struct OpenCodeServers {
     digests: ProgramDigests,
     /// Serializes starts, so concurrent first uses start one server.
     starting: Mutex<()>,
+    /// The version each program reported, by its identity, so a turn does not start the program
+    /// again to ask ([`Self::version`]); a replaced program is asked again.
+    versions: Mutex<std::collections::HashMap<ProgramIdentity, String>>,
 }
 
 impl Default for OpenCodeServers {
@@ -194,6 +197,7 @@ impl Default for OpenCodeServers {
             reaper: Mutex::new(None),
             digests: ProgramDigests::default(),
             starting: Mutex::new(()),
+            versions: Mutex::default(),
         }
     }
 }
@@ -254,6 +258,26 @@ impl OpenCodeServers {
         drop(registry);
         self.start_reaper()?;
         Ok(lease)
+    }
+
+    /// The version the program at `executable` reports, from `read` once per program identity.
+    /// A failed read is not kept.
+    pub(in crate::agent) fn version(
+        &self,
+        executable: &Path,
+        read: impl FnOnce() -> Result<String, WorkbenchError>,
+    ) -> Result<String, WorkbenchError> {
+        let program = self.digests.identity(executable, "OpenCode")?;
+        if let Some(version) = recover_lock(&self.versions).get(&program) {
+            return Ok(version.clone());
+        }
+        let version = read()?;
+        let mut versions = recover_lock(&self.versions);
+        if versions.len() >= 16 {
+            versions.clear();
+        }
+        versions.insert(program, version.clone());
+        Ok(version)
     }
 
     fn lease(&self, registry: &mut Registry, server: Arc<Server>) -> Lease {

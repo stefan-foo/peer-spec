@@ -43,11 +43,15 @@ export async function run(app) {
     ),
   );
 
-  // Reading from the top, far from the end.
-  await window.evaluate(`document.querySelector(${JSON.stringify(SCROLLER)}).scrollTo({ top: 0, behavior: "instant" })`);
-  const reading = await position(window);
+  // Reading from the top, far from the end. A transcript that is still laying out (the answer's
+  // paragraphs, the model name) keeps its end in view and moves a scroll back, so scroll until it stays.
+  const reading = await window.waitUntil("the transcript to stay scrolled up", async () => {
+    await window.evaluate(`document.querySelector(${JSON.stringify(SCROLLER)}).scrollTo({ top: 0, behavior: "instant" })`);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const shown = await position(window);
+    return shown.top <= 5 ? shown : null;
+  });
   if (reading.room < 200) throw new StepFailure(`The transcript has only ${String(reading.room)} px to scroll; the check needs more.`);
-  if (reading.top > 5) throw new StepFailure(`The transcript did not stay scrolled up (${String(reading.top)} px).`);
   await window.screenshot("01-scrolled-up");
 
   await sendMessage(window, "Then shorten it");

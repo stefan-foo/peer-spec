@@ -7,6 +7,8 @@
 
 const dayMilliseconds = 24 * 60 * 60_000;
 
+const clockOptions: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const clock = new Intl.DateTimeFormat(undefined, clockOptions);
 const dayAndMonth = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
 const dayMonthAndYear = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
@@ -29,4 +31,9 @@ export function calendarDaysBetween(earlier: number, later: number): number {
 /** The local day and month of `instant` ("3 Oct"), with the year when it is not the year of `now`. */
 export function shortDate(instant: Date, now: Date): string {
   return (instant.getFullYear() === now.getFullYear() ? dayAndMonth : dayMonthAndYear).format(instant);
+}
+
+/** The local time of day of `instant` ("2:02 PM", "14:02"): the hour without a leading zero, in `locale` or the person's. */
+export function timeOfDay(instant: Date, locale?: string): string {
+  return locale === undefined ? clock.format(instant) : instant.toLocaleTimeString(locale, clockOptions);
 }

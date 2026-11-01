@@ -270,7 +270,7 @@ async function checkSearchFieldStaysPut(window) {
     const added = document.createElement("span");
     added.id = "e2e-simulated-status";
     added.style.display = "contents";
-    added.innerHTML = '<span class="agent-status-segment" data-kind="needs-you"><span class="agent-status-dot"></span><span class="agent-status-words">12 need you</span><span class="agent-status-count">12</span></span><span class="agent-status-segment" data-kind="running"><span class="agent-status-words">3 running</span><span class="agent-status-count">3</span></span>';
+    added.innerHTML = '<span class="agent-status-segment" data-kind="needs-you"><span class="agent-status-dot"></span><span class="agent-status-words">12 need you</span><span class="agent-status-count">12</span></span><span class="agent-status-segment" data-kind="running"><span class="agent-status-words">3 working</span><span class="agent-status-count">3</span></span>';
     button.append(added);
   })()`);
   try {

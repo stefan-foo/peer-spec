@@ -1,5 +1,6 @@
 import type { PopUpOption } from "../../components";
 import { capitalize } from "../../components/capitalize";
+import { timeOfDay } from "../../components/localTime";
 import type { AgentModel, ModelRef } from "../../generated/bindings";
 
 /** A model and its reasoning effort: one choice, always saved together (the proposal's save rules). */
@@ -123,5 +124,5 @@ export function levelForChosenModel(model: AgentModel, current: string): string 
 
 /** "Updated 14:02": when the models were last loaded, in the person's locale. */
 export function updatedText(at: Date, locale?: string): string {
-  return `Updated ${at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}`;
+  return `Updated ${timeOfDay(at, locale)}`;
 }

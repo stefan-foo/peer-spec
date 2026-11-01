@@ -122,7 +122,8 @@ pub(in crate::agent) fn turn(
     }
     let settings = persistence::settings_at(state.directory())?;
     let executable =
-        executable::require_ready(&settings.claude, &capture.scratch, stop.cancellation())?;
+        executable::require_ready(&settings.claude, &capture.scratch, stop.cancellation())
+            .map_err(crate::agent::setup_failure)?;
     // The models the program lists (cached; discovered on a miss), as Codex's session opening
     // does: a saved level the model no longer offers becomes its default (SPEC-021 REQ-137.2), a
     // model it does not list is refused.
@@ -801,7 +802,8 @@ impl Live<'_> {
                     if self.interrupt.is_some() {
                         return Err(self.stopped());
                     }
-                    return Err(unavailable(
+                    return Err(crate::agent::turn_failure(
+                        crate::TurnFailureKind::Transient,
                         "Claude Code ended without a result. Retained output is provisional.",
                     ));
                 }

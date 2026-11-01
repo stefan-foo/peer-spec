@@ -161,12 +161,22 @@
   min-height: 0;
 }
 
+/* Centred over the page's column; the hidden overflow keeps the scrolling page's scrollbar gutter, so both centre alike. */
 .settings-header {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
+  width: 100%;
   max-width: calc(720px + 80px);
   padding: 26px 40px var(--space-5);
+  margin-inline: auto;
+  overflow-y: hidden;
+  scrollbar-gutter: stable;
+}
+
+/* The Providers page is wider; its title follows the page's column. */
+.settings-content:has(.settings-page:not([hidden]) .settings-pane-body[data-wide]) .settings-header {
+  max-width: calc(1040px + 80px);
 }
 
 .settings-empty {
@@ -207,6 +217,7 @@
 
 .settings-pane-body {
   max-width: 720px;
+  margin-inline: auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-7);
@@ -398,6 +409,22 @@
 .settings-row-control > .ps-popup {
   flex: 0 1 240px;
   width: 240px;
+}
+
+/* The Approvals pop-up is a button (it opens the shared menu) with the mode's icon before its label. */
+.settings-approvals-select {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  overflow: hidden;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.settings-approvals-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* A text field of a row, like the dialogs' fields and as wide as a row's pop-up. */
@@ -710,6 +737,11 @@
 
 .provider-detail-value [data-tone="warning"] {
   color: var(--color-warning);
+}
+
+/* A state tag as the value of a row (OpenCode's commands) starts the value; it follows no label text. */
+.provider-detail-value > .settings-tag {
+  margin-inline-start: 0;
 }
 
 .provider-detail-actions {

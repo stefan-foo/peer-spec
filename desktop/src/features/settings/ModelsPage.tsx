@@ -31,7 +31,7 @@ const discussionInfo = {
 const refinerInfo = {
   title: "About the prompt refiner",
   details:
-    "The prompt refiner improves a draft prompt using the instructions on the Prompts page. Same as Discussions follows the app's Discussions model and reasoning for each new refinement.",
+    "The prompt refiner improves a draft prompt using the instructions on the Prompts page. Same as Discussions follows the app’s Discussions model and reasoning for each new refinement.",
 };
 
 const diagramInfo = {
