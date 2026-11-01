@@ -156,6 +156,16 @@ fn link(holder: Holder<'_>) -> (&'static str, &'static [&'static str], Vec<Value
     }
 }
 
+/// The SQL condition that `keys` (each prefixed with `prefix`) equal the parameters numbered from
+/// `first`, as `link` lists their values.
+fn matching(prefix: &str, keys: &[&str], first: usize) -> String {
+    keys.iter()
+        .enumerate()
+        .map(|(index, key)| format!("{prefix}{key}=?{}", first + index))
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+
 /// The columns [`from_row`] maps, over a link table `l`: the stored values and whether the source
 /// is still a message.
 const COLUMNS: &str = "l.source_message_id,l.excerpt,l.note,
@@ -176,14 +186,9 @@ pub(crate) fn list(
     holder: Holder<'_>,
 ) -> Result<Vec<ExcerptReply>, WorkbenchError> {
     let (table, keys, values) = link(holder);
-    let condition = keys
-        .iter()
-        .enumerate()
-        .map(|(index, key)| format!("l.{key}=?{}", index + 1))
-        .collect::<Vec<_>>()
-        .join(" AND ");
     let mut query = connection.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM {table} l WHERE {condition} ORDER BY l.ordinal"
+        "SELECT {COLUMNS} FROM {table} l WHERE {} ORDER BY l.ordinal",
+        matching("l.", keys, 1)
     ))?;
     let rows = query
         .query_map(params_from_iter(values), |row| from_row(row, 0))?
@@ -272,14 +277,8 @@ fn replace(
     replies: &[ExcerptReply],
 ) -> Result<(), WorkbenchError> {
     let (table, keys, values) = link(holder);
-    let condition = keys
-        .iter()
-        .enumerate()
-        .map(|(index, key)| format!("{key}=?{}", index + 1))
-        .collect::<Vec<_>>()
-        .join(" AND ");
     connection.execute(
-        &format!("DELETE FROM {table} WHERE {condition}"),
+        &format!("DELETE FROM {table} WHERE {}", matching("", keys, 1)),
         params_from_iter(values),
     )?;
     append(connection, holder, replies)
@@ -298,12 +297,7 @@ pub(crate) fn copy(
     let target_values = (1..=to_keys.len())
         .map(|index| format!("?{index}"))
         .collect::<Vec<_>>();
-    let source_condition = from_keys
-        .iter()
-        .enumerate()
-        .map(|(index, key)| format!("{key}=?{}", to_keys.len() + index + 1))
-        .collect::<Vec<_>>()
-        .join(" AND ");
+    let source_condition = matching("", from_keys, to_keys.len() + 1);
     let sql = format!(
         "INSERT INTO {to_table}({},ordinal,source_message_id,excerpt,note)
          SELECT {},ordinal,source_message_id,excerpt,note FROM {from_table} WHERE {source_condition}",

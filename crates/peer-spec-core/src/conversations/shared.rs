@@ -392,10 +392,7 @@ pub(crate) fn set_message_sync(
         "UPDATE messages SET sync=?2 WHERE id=?1",
         params![message_id, sync.as_str()],
     )?;
-    connection.execute(
-        "UPDATE conversations SET version=version+1 WHERE id=?1",
-        [&conversation_id],
-    )?;
+    touch(connection, &conversation_id)?;
     Ok(Replication::applied(&conversation_id))
 }
 
