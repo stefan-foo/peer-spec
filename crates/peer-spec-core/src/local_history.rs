@@ -256,7 +256,7 @@ pub(crate) fn record_agent_changes(
     };
     let renamed = crate::review::rename_pairs(entries);
     for (index, entry) in entries.iter().enumerate() {
-        if !files::kind(&entry.relative_path).is_text()
+        if !files::is_editable_text(&entry.relative_path)
             || renamed.iter().any(|(deleted, _)| *deleted == index)
         {
             continue;
