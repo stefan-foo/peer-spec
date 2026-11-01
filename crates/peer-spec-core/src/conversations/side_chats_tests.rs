@@ -78,6 +78,19 @@ fn side_chat(app: &Workbench, parent: &Submission) -> Draft {
         .unwrap()
 }
 
+/// The device's own person as a parent message's author.
+fn own_author() -> SideChatParentAuthor {
+    SideChatParentAuthor {
+        author: crate::conversations::Actor::LocalHuman,
+        person: crate::people::PersonRef {
+            id: crate::people::SELF_PERSON_ID.into(),
+            label: String::new(),
+            is_self: true,
+            pin: None,
+        },
+    }
+}
+
 fn links(app: &Workbench, parent: &Submission) -> Vec<SideChatLink> {
     app.list_messages(&parent.conversation_id, 0)
         .unwrap()
@@ -172,6 +185,7 @@ fn side_chats_empty_draft_is_forgotten_and_the_first_save_keeps_the_link() {
         message_id: parent.message_id.clone(),
         excerpt: "the excerpt".into(),
         parent_title: Some("Parent question".into()),
+        parent_author: Some(own_author()),
     };
     assert_eq!(live.side_chat_parent.as_ref(), Some(&link));
     assert_eq!(
@@ -592,4 +606,110 @@ fn side_chats_parent_change_notice_is_published() {
         .unwrap();
     post(app, &reply, "A plain reply");
     assert_eq!(version(&fixture, &parent.conversation_id), before);
+}
+
+/// REQ-254.2, .5: a posted side chat's snapshot names its parent with the parent's current title
+/// and message author; renaming the parent advances the side chat's version and announces it, so
+/// the snapshot reads the new title, and deleting the parent does the same and the snapshot shows
+/// the parent deleted. Other discussions' snapshots name no parent.
+#[test]
+fn side_chats_snapshot_follows_the_parent_rename_and_deletion() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let parent = fixture.discussion("Parent question");
+    let posted = post(app, &side_chat(app, &parent), "Side question");
+    let snapshot_parent = |app: &Workbench| {
+        app.conversation_snapshot(&posted.conversation_id)
+            .unwrap()
+            .side_chat_parent
+    };
+    let read = snapshot_parent(app).unwrap();
+    assert_eq!(read.conversation_id, parent.conversation_id);
+    assert_eq!(read.message_id, parent.message_id);
+    assert_eq!(read.parent_title.as_deref(), Some("Parent question"));
+    assert_eq!(read.parent_author, Some(own_author()));
+    assert_eq!(
+        summary_parent(app, &fixture, &posted.conversation_id),
+        Some(read)
+    );
+    assert_eq!(
+        app.conversation_snapshot(&parent.conversation_id)
+            .unwrap()
+            .side_chat_parent,
+        None
+    );
+
+    let before = version(&fixture, &posted.conversation_id);
+    let sequence = app.latest_change_sequence();
+    app.rename_conversation(&parent.conversation_id, "Parent question", "Renamed parent")
+        .unwrap();
+    assert!(version(&fixture, &posted.conversation_id) > before);
+    assert!(parent_announced(app, sequence, &posted.conversation_id));
+    assert_eq!(
+        snapshot_parent(app).unwrap().parent_title.as_deref(),
+        Some("Renamed parent")
+    );
+
+    // A plain reply in the parent leaves the side chat as it was.
+    let before = version(&fixture, &posted.conversation_id);
+    let reply = app
+        .start_reply_draft(&parent.conversation_id, &id())
+        .unwrap();
+    post(app, &reply, "A plain reply");
+    assert_eq!(version(&fixture, &posted.conversation_id), before);
+
+    let sequence = app.latest_change_sequence();
+    let preview = app
+        .preview_discussion_deletion(&parent.conversation_id)
+        .unwrap();
+    app.delete_discussion(&parent.conversation_id, &preview.revision_token)
+        .unwrap();
+    assert!(version(&fixture, &posted.conversation_id) > before);
+    assert!(parent_announced(app, sequence, &posted.conversation_id));
+    let deleted = snapshot_parent(app).unwrap();
+    assert_eq!(deleted.parent_title, None);
+    assert_eq!(deleted.parent_author, None);
+    assert_eq!(deleted.excerpt, "the excerpt");
+}
+
+/// REQ-253.3: a side chat of a project discussion belongs to the project, like its parent, and
+/// posting links it to the parent message.
+#[test]
+fn side_chats_of_a_project_discussion_belong_to_the_project() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    std::fs::create_dir_all(fixture.root.join("project")).unwrap();
+    let project_id = app
+        .add_project(
+            fixture.root.join("project").to_str().unwrap(),
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap()
+        .project_id;
+    let draft = app
+        .start_chat_draft(&DiscussionOwner::project(&project_id), &id())
+        .unwrap();
+    let parent = post(app, &draft, "Project question");
+
+    let live = side_chat(app, &parent);
+    assert_eq!(live.project_id.as_deref(), Some(project_id.as_str()));
+    assert_eq!(live.specification_id, None);
+    let posted = post(app, &live, "Side question");
+    let conversation = app.read_conversation(&posted.conversation_id).unwrap();
+    assert_eq!(
+        conversation.project_id.as_deref(),
+        Some(project_id.as_str())
+    );
+    assert_eq!(conversation.specification_id, None);
+    assert_eq!(
+        app.conversation_snapshot(&posted.conversation_id)
+            .unwrap()
+            .side_chat_parent
+            .unwrap()
+            .parent_title
+            .as_deref(),
+        Some("Project question")
+    );
+    assert_eq!(links(app, &parent).len(), 1);
 }

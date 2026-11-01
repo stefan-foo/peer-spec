@@ -7,6 +7,7 @@ import { useDiscussionActions, useDraftAnchors } from "./DiscussionsContext";
 import { attachmentOf } from "./discussionModel";
 import { PassageHeader, SourceEvidence, type SideChatOfThread } from "./DiscussionThread";
 import { SideChatExcerpt } from "./SideChatExcerpt";
+import { closeOnEscape } from "./SideChatSurfaces";
 import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
 import { useThreadColumnStyle } from "./useThreadColumnStyle";
 
@@ -38,6 +39,7 @@ export function UnpostedDiscussion({
   const anchor = useDraftAnchors().get(draft.id);
   const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
   const inline = draft.scope === "Inline";
+  const parent = draft.side_chat_parent;
   const showInDocument =
     inline && attachment?.kind === "attached" && panel !== undefined
       ? () => {
@@ -52,6 +54,15 @@ export function UnpostedDiscussion({
       data-presentation="pane"
       data-side-chat={sideChat?.form}
       style={columnStyle}
+      onKeyDown={
+        sideChat?.form === "stacked"
+          ? (event) => {
+              closeOnEscape(event, () => {
+                sideChat.onBackToParent(parent);
+              });
+            }
+          : undefined
+      }
     >
       <ThreadBar
         panel={panel}
@@ -60,16 +71,16 @@ export function UnpostedDiscussion({
             ? undefined
             : {
                 form: sideChat.form,
-                parentTitle: sideChat.parent?.parent_title ?? "Parent discussion",
-                onBackToParent: sideChat.onBackToParent,
+                parentTitle: parent?.parent_title ?? "Parent discussion",
+                onBackToParent: () => {
+                  sideChat.onBackToParent(parent);
+                },
                 onClose: sideChat.onClose,
               }
         }
         title={<h2 className="discussion-title">New discussion</h2>}
       />
-      {sideChat !== undefined && (
-        <SideChatExcerpt parent={sideChat.parent} onReveal={sideChat.onRevealInParent} />
-      )}
+      {sideChat !== undefined && <SideChatExcerpt parent={parent} onReveal={sideChat.onRevealInParent} />}
       {inline && anchor !== undefined && attachment !== undefined && (
         <PassageHeader
           anchor={anchor}

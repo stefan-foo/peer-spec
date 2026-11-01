@@ -46,7 +46,6 @@ vi.mock("./DiscussionsContext", () => ({
   }),
   useDiscussionAnchors: () => ({ anchors: new Map() }),
   useUnpostedDrafts: () => [],
-  useSideChatOrigin: () => undefined,
 }));
 // The layout only hosts the thread here; side chats have their own tests.
 vi.mock("./SideChatLayout", () => ({

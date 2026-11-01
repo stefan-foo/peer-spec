@@ -21,7 +21,6 @@ import {
   useDiscussionAnchors,
   useDiscussionScope,
   useDiscussionSelection,
-  useSideChatOrigin,
   useUnpostedDrafts,
 } from "./DiscussionsContext";
 import { attachmentOf } from "./discussionModel";
@@ -151,8 +150,6 @@ export function DiscussionsPanel({
     onClose,
   };
   const threadControls: ThreadPanelControls = { ...chrome, onBack: backToList };
-  // A side chat shown alone in place of a thread (its parent was deleted) says where it came from.
-  const aloneOrigin = useSideChatOrigin(selectedId);
   const renderThread: RenderThread = (id, thread) => (
     <DiscussionThread
       conversationId={id}
@@ -163,11 +160,6 @@ export function DiscussionsPanel({
       onOpenDocument={onOpenDocument}
       sideChats={thread.sideChats}
       sideChat={thread.sideChat}
-      sideChatOrigin={
-        id === selectedId && thread.sideChat === undefined && aloneOrigin?.parent_title === null
-          ? aloneOrigin
-          : undefined
-      }
     />
   );
 

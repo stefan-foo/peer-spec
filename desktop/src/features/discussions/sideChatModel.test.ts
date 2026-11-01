@@ -6,8 +6,9 @@ import {
   clampSideChatSize,
   defaultSideChatSize,
   maximumColumnWidth,
+  maximumSideChatSize,
   minimumSideChatSize,
-  parseSideChatSize,
+  savedSideChatSize,
 } from "./sideChatModel";
 
 describe("where a side chat fits", () => {
@@ -37,11 +38,10 @@ describe("the size of a side chat", () => {
     expect(clampSideChatSize({ width: 320, height: 800 }, { width: 1200, height: 600 }).height).toBe(576);
   });
 
-  it("reads a saved preference and refuses anything that is not a size", () => {
-    expect(parseSideChatSize('{"width":400,"height":500}')).toEqual({ width: 400, height: 500 });
-    expect(parseSideChatSize(null)).toBeNull();
-    expect(parseSideChatSize("{")).toBeNull();
-    expect(parseSideChatSize('{"width":"wide","height":500}')).toBeNull();
+  it("is saved within the range the core keeps, in whole pixels", () => {
+    expect(savedSideChatSize({ width: 400.4, height: 500 })).toEqual({ width: 400, height: 500 });
+    expect(savedSideChatSize({ width: 5000, height: 5000 })).toEqual(maximumSideChatSize);
+    expect(savedSideChatSize({ width: 10, height: 10 })).toEqual(minimumSideChatSize);
   });
 });
 
