@@ -50,7 +50,7 @@ const toChips = (window) =>
 /** The title of the Home or project page. */
 const pageTitle = (window) => window.evaluate(`document.querySelector("main.home .home-title")?.textContent ?? null`);
 
-/** Chooses the Light or Dark appearance in Settings > General, as the appearance scenario does. */
+/** Chooses the Light or Dark appearance in Settings > General. */
 async function appearance(window, choice) {
   await window.press(",", { ctrl: true });
   await window.waitForSelector(".settings-view");
