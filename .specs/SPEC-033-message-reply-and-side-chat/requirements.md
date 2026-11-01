@@ -1,6 +1,6 @@
 # SPEC-033 — Reply to an excerpt and side chats
 
-Status: **Draft (2026-11-01), waiting for approval.** Decisions D1–D21 were settled with the user on 2026-10-31 and
+Status: **Implemented (2026-11-01, Windows).** Decisions D1–D21 were settled with the user on 2026-10-31 and
 2026-11-01. The independent review of 2026-10-31 is folded in (see [design.md](design.md#review-2026-10-31)).
 Design: [design.md](design.md). Tasks: [tasks.md](tasks.md). ADR: [ADR-001](adrs/ADR-001-side-chat-forks-provider-session.md).
 Visual proposal: [design/proposal.html](design/proposal.html). Builds on SPEC-014 (chat-first discussions), SPEC-018
