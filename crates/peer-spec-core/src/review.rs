@@ -1357,6 +1357,7 @@ fn accept_review(
             "This suggestion is no longer available for acceptance.".into(),
         ));
     }
+    crate::design::variations::require_one_alternative(core, proposal_id, &proposal.entries)?;
     let row = crate::specification(&core.catalog(), &specification_id)?;
     require_no_reservation(&*core.reads()?, &specification_id)?;
     let prepared = preview::prepare_checked(core, previous, &proposal, &row.path);

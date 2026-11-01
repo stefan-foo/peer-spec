@@ -1534,6 +1534,7 @@ pub(super) fn freeze_prepared(
         &state.store.connection,
         &state.store.directory,
         &action.trigger_message_id,
+        intent,
     )?;
     let admission = admission?;
     admission.require_current(state, &owner)?;
@@ -4272,6 +4273,15 @@ Later.
     }
 
     fn request_edit_input(fixture: &ProposalFixture, app: &crate::Workbench) -> FrozenInput {
+        frozen_input(fixture, app, AgentActionIntent::RequestEdit)
+    }
+
+    /// The capture of the latest human message for a turn of `intent`.
+    fn frozen_input(
+        fixture: &ProposalFixture,
+        app: &crate::Workbench,
+        intent: AgentActionIntent,
+    ) -> FrozenInput {
         let configuration = AgentConfiguration {
             executable_path: "/unused".into(),
             model: crate::agent::ModelRef::codex("fixture"),
@@ -4294,7 +4304,7 @@ Later.
                 .message_version,
             &configuration,
             None,
-            (AgentActionIntent::RequestEdit, &selected.id),
+            (intent, &selected.id),
         )
         .unwrap()
     }
@@ -4566,6 +4576,31 @@ Later.
                 .get("peerspec_design_guide")
                 .is_none()
         );
+    }
+
+    /// An answer-only turn on a `/design` message answers it as written: it gets no design guide
+    /// that would ask it for design files.
+    #[test]
+    fn an_answer_only_design_command_receives_no_design_guide() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let draft = app
+            .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let body = "/design What screens would checkout need?";
+        let draft = app.save_draft(&draft.id, draft.revision, "", body).unwrap();
+        app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let answer = frozen_input(&fixture, &app, AgentActionIntent::Answer);
+        assert!(answer.manifest.design_request.is_none());
+        let turn = continued_turn(&fixture, &answer, None, true);
+        assert!(
+            turn.additional_context(EditingMeans::ConfinedCommands, None)
+                .unwrap()
+                .get("peerspec_design_guide")
+                .is_none()
+        );
+        assert!(turn.prompt.contains(body));
     }
 
     /// Peer Spec's own command words and any other leading slash get a lead-in, so no provider

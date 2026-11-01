@@ -1001,6 +1001,7 @@ fn the_request_and_its_views_blocked_files_reach_the_agent_context() {
             &state.store.connection,
             &state.store.directory,
             &receipt.message_id,
+            crate::agent::AgentActionIntent::RequestEdit,
         )
         .unwrap()
         .unwrap()
@@ -1158,6 +1159,7 @@ fn more_actions_say_what_they_ask_with_the_words() {
                 &state.store.connection,
                 &state.store.directory,
                 &receipt.message_id,
+                crate::agent::AgentActionIntent::RequestEdit,
             )
             .unwrap()
             .unwrap()
@@ -1225,6 +1227,69 @@ fn variations_ask_for_three_alternatives_with_the_words() {
         .unwrap_err();
     assert!(matches!(error, WorkbenchError::InvalidInput(_)), "{error}");
     assert_eq!(fixture.written(), before);
+}
+
+/// Variations vary one place: several places are refused, and so is an element of a canvas
+/// screen, with nothing written. A whole screen sent from a canvas is accepted, and its turn is
+/// told to write three new screens beside it instead of variation markup.
+#[test]
+fn variations_take_one_place_and_a_canvas_varies_a_whole_screen() {
+    let fixture = Fixture::new();
+    let saved = fixture.save(vec![fixture.element("<p", ""), fixture.screen()], "");
+    let before = fixture.written();
+    let error = fixture
+        .send(fixture.request(&saved, None, None, DesignAction::Variations))
+        .unwrap_err();
+    assert!(matches!(error, WorkbenchError::InvalidInput(_)), "{error}");
+    assert!(error.to_string().contains("one place at a time"), "{error}");
+    assert_eq!(fixture.written(), before);
+
+    std::fs::write(
+        fixture.project.join("specs/checkout/flow.canvas"),
+        r#"{"nodes":[{"id":"pay","type":"file","file":"designs/checkout.html","x":0,"y":0,"width":393,"height":852}],"edges":[]}"#,
+    )
+    .unwrap();
+    let on_canvas = |place: DesignPlaceInput, expected: Option<i64>| {
+        let place = DesignPlaceInput {
+            screen_node: Some("pay".into()),
+            ..place
+        };
+        fixture
+            .app
+            .save_design_draft(
+                fixture.specification(),
+                "flow.canvas",
+                expected,
+                fixture.draft(vec![place], ""),
+            )
+            .unwrap()
+    };
+    let element = on_canvas(fixture.element("<button", "bolder"), None);
+    let error = fixture
+        .send(fixture.request(&element, None, None, DesignAction::Variations))
+        .unwrap_err();
+    assert!(error.to_string().contains("Open the design file for Variations"), "{error}");
+    assert_eq!(fixture.written(), before);
+
+    let screen = on_canvas(fixture.screen(), Some(element.revision));
+    let receipt = fixture
+        .send(fixture.request(&screen, None, None, DesignAction::Variations))
+        .unwrap();
+    let state = fixture.app.writer().unwrap();
+    let context = crate::design::request_context::request_context(
+        &state.store.connection,
+        &state.store.directory,
+        &receipt.message_id,
+        crate::agent::AgentActionIntent::RequestEdit,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(context.canvas.as_deref(), Some("flow.canvas"));
+    let guide = context.guide();
+    for expected in ["-v1", "Variations of <screen name>", "80 pixels", "JSON Canvas 1.0"] {
+        assert!(guide.contains(expected), "{expected}");
+    }
+    assert!(!guide.contains("data-ps-variants"));
 }
 
 /// SPEC-024 T7.2 (REQ-235.3, D52): with `specs/brand` as the design system, Use here sends a
@@ -1302,6 +1367,7 @@ fn component_actions_name_a_component_of_the_design_system() {
             &state.store.connection,
             &state.store.directory,
             &receipt.message_id,
+            crate::agent::AgentActionIntent::RequestEdit,
         )
         .unwrap()
         .unwrap()
@@ -1354,6 +1420,7 @@ fn a_screen_request_is_recorded_with_its_message_and_names_no_place() {
             &state.store.connection,
             &state.store.directory,
             &posted.message_id,
+            crate::agent::AgentActionIntent::RequestEdit,
         )
         .unwrap()
         .unwrap()
@@ -1823,6 +1890,7 @@ fn a_screen_request_from_a_canvas_names_the_canvas_and_the_node_beside() {
         &state.store.connection,
         &state.store.directory,
         &message_id,
+        crate::agent::AgentActionIntent::RequestEdit,
     )
     .unwrap()
     .unwrap();

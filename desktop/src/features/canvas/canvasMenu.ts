@@ -70,6 +70,10 @@ export interface CanvasMenuCommands {
   /** Whether arranging is offered now: available and no write is being saved. */
   canArrange: boolean;
   playUnavailable: string | null;
+  /** Why Variations of a screen cannot be asked for (a guest, an untrusted project), or `null`. */
+  variationsUnavailable: string | null;
+  /** Opens the selection dialog on the whole screen `id`, where Variations is sent. */
+  variations: (id: string) => void;
   openScreen: (id: string) => void;
   play: (from: string) => void;
   write: (edits: ArrangeEdit[]) => void;
@@ -112,6 +116,14 @@ export function canvasMenuActions(target: CanvasMenu, commands: CanvasMenuComman
                 title: commands.playUnavailable ?? undefined,
                 onSelect: () => {
                   commands.play(target.id);
+                },
+              },
+              {
+                label: "Variations…",
+                disabled: commands.variationsUnavailable !== null,
+                title: commands.variationsUnavailable ?? undefined,
+                onSelect: () => {
+                  commands.variations(target.id);
                 },
               },
             ]

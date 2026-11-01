@@ -3,7 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useSpecificationDocuments } from "../../app/useSpecificationDocuments";
 import { useDiscussionActions } from "../discussions/DiscussionsContext";
 import type { CanvasBarAdd } from "./CanvasBar";
-import { type AddNear, freePlace, newScreenSize, newSectionSize } from "./canvasAdd";
+import { type AddNear, freePlace, newScreenSize, newSectionSize, placeInSection } from "./canvasAdd";
 import type { Box, Room, StageTransform } from "./canvasGeometry";
 import type { CanvasModel } from "./canvasModel";
 import type { CanvasArrange } from "./useCanvasArrange";
@@ -90,8 +90,9 @@ export function useCanvasAdd({
   const addSection = () => {
     if (model === null) return;
     const by = nearSelection()?.near ?? null;
-    const place = freePlace(model, newSectionSize, by?.kind === "screen" ? by : null, view(), true);
-    const box = { ...place, ...newSectionSize };
+    const size = newSectionSize(model);
+    const place = freePlace(model, size, by?.kind === "screen" ? by : null, view(), true);
+    const box = { ...place, ...size };
     const label = `Section ${String(model.sections.filter((section) => model.ownNodes.has(section.id)).length + 1)}`;
     arrange.write([{ AddSection: { label, ...box } }]);
     show(box);
@@ -101,7 +102,18 @@ export function useCanvasAdd({
     setChoosing(false);
     if (model === null) return;
     const size = newScreenSize(model);
-    const place = freePlace(model, size, nearSelection()?.near ?? null, view());
+    const near = nearSelection();
+    if (near?.near?.kind === "section") {
+      const { place, grown } = placeInSection(model, size, near.id, near.near.box);
+      const box = { ...place, ...size };
+      arrange.write([
+        ...(grown === null ? [] : [{ ResizeNode: { id: near.id, ...grown } }]),
+        { AddScreen: { file, state: null, ...box } },
+      ]);
+      show(box);
+      return;
+    }
+    const place = freePlace(model, size, near?.near ?? null, view());
     const box = { ...place, ...size };
     arrange.write([{ AddScreen: { file, state: null, ...box } }]);
     show(box);

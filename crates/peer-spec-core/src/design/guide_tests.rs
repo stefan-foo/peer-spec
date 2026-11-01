@@ -1,4 +1,5 @@
-//! The design guide: its canvas part (SPEC-024 REQ-187.2, D39) and the variation markup (REQ-230.2).
+//! The design guide: its canvas part (SPEC-024 REQ-187.2, D39), the variation markup (REQ-230.2)
+//! and the `/design` flow.
 use super::*;
 
 /// A canvas turn's guide is the action's guide followed by the canvas format, which names the
@@ -32,6 +33,70 @@ fn the_variations_guide_names_the_markup_the_core_checks() {
         "data-ps-variant=\"1\", \"2\" or \"3\"",
         "exactly three alternatives",
         "each must stand on its own",
+        "2 changes the structure",
+        "keeps the selected element's id",
+        "<style> inside it, never in the head",
+        "the page's scripts stay outside it",
+    ] {
+        assert!(guide.contains(expected), "{expected}");
+    }
+}
+
+/// Only a Variations request writes the variation markup the core checks; every other turn,
+/// `/design` and Variations sent from a canvas (which writes new screens) are told to write none.
+#[test]
+fn only_the_variations_instruction_writes_variation_markup() {
+    for action in [
+        DesignAction::Describe,
+        DesignAction::Polish,
+        DesignAction::ComponentEdit,
+        DesignAction::ComponentUse,
+        DesignAction::AddStates,
+        DesignAction::FillContent,
+        DesignAction::CheckSizes,
+        DesignAction::NewScreen,
+    ] {
+        let guide = design_guide(action);
+        assert!(!guide.contains("data-ps-variants"), "{action:?}");
+        assert!(guide.contains("Write no data-ps- attribute"), "{action:?}");
+    }
+    assert!(!project_design_guide().contains("data-ps-variants"));
+    let canvas = canvas_variations_guide(false);
+    assert!(!canvas.contains("data-ps-variants"));
+    for expected in [
+        "-v1, -v2 and -v3",
+        "Leave the screen itself unchanged",
+        "2 changes the structure",
+        "Variations of <screen name>",
+        "gap of 80 pixels",
+        "before every other node",
+        "JSON Canvas 1.0",
+    ] {
+        assert!(canvas.contains(expected), "{expected}");
+    }
+}
+
+/// A look-again turn of Variations keeps the alternatives it wrote instead of wrapping them
+/// again, which would leave no valid markup; other look-again turns are not told so.
+#[test]
+fn a_variations_look_again_keeps_its_one_wrapper() {
+    let again = look_again_guide(DesignAction::Variations);
+    assert!(again.starts_with(&design_guide(DesignAction::Variations)));
+    assert!(again.contains("never wrap them again"));
+    assert!(!look_again_guide(DesignAction::Describe).contains("never wrap them again"));
+    assert!(!canvas_variations_guide(true).contains("never wrap them again"));
+}
+
+/// `/design` brainstorms directions as screens of their own on the canvas and keeps the design
+/// document listing what a later turn needs to build the app.
+#[test]
+fn design_command_directions_are_separate_screens_and_the_design_document_lists_them() {
+    let guide = design_guide(DesignAction::NewScreen);
+    for expected in [
+        "write each direction as its own screen file",
+        "never write variation markup",
+        "design document listing the screens, their states, the tokens and the flow",
+        "same custom property names and values",
     ] {
         assert!(guide.contains(expected), "{expected}");
     }
