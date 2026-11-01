@@ -40,29 +40,25 @@ const moreRequests: readonly { action: MoreRequest; label: string }[] = [
   { action: "CheckSizes", label: "Check at other sizes" },
 ];
 
-/** More in the strip (REQ-179.8, D37). Remove is an element's direct edit ({@link ToolStripActions.remove}). */
+/** More in the strip (REQ-179.8, D37). */
 export interface MoreActions {
   /** Why the requests cannot be sent now, or `null`. */
   unavailable: string | null;
   /** Sends the request as `action`. */
   onRequest: (action: MoreRequest) => void;
-  /** Link to screen: on a canvas, starts a step from the selection as the round handle does (REQ-234). */
-  linkToScreen: StripAction;
+  /** Link to screen: on a canvas, starts a step from the selection as the round handle does (REQ-234); `null` off a canvas, where the entry is not offered. */
+  linkToScreen: StripAction | null;
 }
 
 /** The actions of the strip. */
 export interface ToolStripActions {
+  /** Whether the field holds no words and no attachment: the request then reads Polish, else Describe (D32). */
+  emptyField: boolean;
   /** Sends the request. */
   request: StripAction;
   /** Sends the request as Variations: three alternatives of the selection (REQ-230.1). */
   variations: StripAction;
   anotherPlace: StripAction;
-  /** Opens the properties panel (REQ-180.2); an element's action, absent for an area. */
-  style?: StripAction;
-  /** Edits the element's text in place (REQ-180.1); an element's action, absent for an area. */
-  text?: StripAction;
-  /** Removes the element from the file (REQ-180.4), in More; an element's action, absent for an area. */
-  remove?: StripAction;
   /** The design system's components (REQ-235.3); an element's action. */
   component?: ComponentActions;
   /** A choice of the Component menu. */
@@ -72,19 +68,17 @@ export interface ToolStripActions {
 
 /**
  * The tool strip at the side of the selection dialog (SPEC-024 REQ-179.8, design §24): a vertical
- * toolbar of the actions the selection has: the request itself (Describe; the core sends an empty
- * request as Polish, D32), Variations (REQ-230), Another place, for an element Style, Text and,
- * with a design system, Component, and More (Add states, Fill with realistic content, Check at
- * other sizes, Link to screen and, for an element, Remove; D37). Arrow keys move between the
- * actions.
+ * toolbar of the actions the selection has: the request itself (Polish while the field is empty, as
+ * the core sends an empty request, Describe once it holds words, D32), Variations (REQ-230),
+ * Another place, with a design system Component, and More (Add states, Fill with realistic
+ * content, Check at other sizes and, on a canvas, Link to screen; D37). Style, Text and Remove are
+ * the compact controls' direct edits, not the strip's. Arrow keys move between the actions.
  */
 export function ToolStrip({
+  emptyField,
   request,
   variations,
   anotherPlace,
-  style,
-  text,
-  remove,
   component,
   onComponent,
   more,
@@ -148,8 +142,7 @@ export function ToolStrip({
         },
       }),
     ),
-    entry(more.linkToScreen, "Link to screen…"),
-    ...(remove === undefined ? [] : [{ ...entry(remove, "Remove"), destructive: true }]),
+    ...(more.linkToScreen === null ? [] : [entry(more.linkToScreen, "Link to screen…")]),
   ];
   return (
     <div
@@ -160,11 +153,9 @@ export function ToolStrip({
       aria-label="Design tools"
       onKeyDown={onKeyDown}
     >
-      {action(request, <Icon name="agent" size={14} />, "Describe")}
+      {action(request, <Icon name="agent" size={14} />, emptyField ? "Polish" : "Describe")}
       {action(variations, <Icon name="variations" size={14} />, "Variations")}
       {action(anotherPlace, <Icon name="add" size={14} />, "Another place")}
-      {style !== undefined && action(style, <Icon name="tweaks" size={14} />, "Style")}
-      {text !== undefined && action(text, <Icon name="rename" size={14} />, "Text")}
       {component !== undefined && (
         <StripMenuButton
           icon={<Icon name="copy" size={14} />}

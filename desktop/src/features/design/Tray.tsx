@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { Button, Icon, IconButton, InlineNotice, MenuButton, ModalDialog, Switch } from "../../components";
+import { Button, Icon, IconButton, InlineNotice, ModalDialog, Switch } from "../../components";
 import type { ComposerRecipient, DesignDraft, DesignPlace, SubmitReceipt } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { KeptPlacesSend } from "./KeptPlacesSend";
@@ -55,7 +55,7 @@ export const lookAgainLabel = "Look again at the result";
  * request, and sends the places together (Describe; the core posts an empty request as Polish, D32).
  * For your own agent it has the look-again switch (REQ-185.5, D14): on, Peer Spec shows the agent a
  * picture of its result once and lets it fix what it sees.
- * Clear, in its menu, discards the request after the person confirms. A send names a retry
+ * Clear discards the request after the person confirms. A send names a retry
  * identity that it keeps while its outcome is unknown, so a second click cannot post twice.
  */
 export function Tray({
@@ -83,7 +83,6 @@ export function Tray({
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [confirmingClear, setConfirmingClear] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   // Keeps the identity of a send whose outcome is not known, so a retry replays it.
   const [sender] = useState(() => new KeptPlacesSend());
 
@@ -194,22 +193,15 @@ export function Tray({
             />
           </span>
         )}
-        <MenuButton
-          label="More tray actions"
-          icon={<Icon name="more" size={14} />}
+        <Button
           variant="borderless"
           size="small"
-          open={menuOpen}
-          onOpenChange={setMenuOpen}
-          actions={[
-            {
-              label: "Clear…",
-              onSelect: () => {
-                setConfirmingClear(true);
-              },
-            },
-          ]}
-        />
+          onClick={() => {
+            setConfirmingClear(true);
+          }}
+        >
+          Clear…
+        </Button>
         <Button
           variant="prominent"
           size="small"

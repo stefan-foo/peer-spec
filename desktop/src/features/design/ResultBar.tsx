@@ -1,4 +1,4 @@
-import { type CSSProperties, type Ref, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type Ref, useState } from "react";
 
 import {
   Button,
@@ -38,13 +38,28 @@ const resultSides = [
 /** How many alternatives a variation result holds (REQ-230.1). */
 export const variationCount = 3;
 
-/** The ‹ n / 3 › control of a variation result (REQ-230.3): shows the previous or next alternative, wrapping. */
+/** The alternative `by` steps from `variant` (1–3), wrapping at both ends. */
+export function steppedVariant(variant: number, by: number): number {
+  return ((variant - 1 + by + variationCount) % variationCount) + 1;
+}
+
+/**
+ * The ‹ n / 3 › control of a variation result (REQ-230.3): shows the previous or next alternative,
+ * wrapping. With the focus on either button, ← and → do the same.
+ */
 function VariationFlip({ variant, onVariant }: { variant: number; onVariant: (variant: number) => void }) {
   const step = (by: number) => () => {
-    onVariant(((variant - 1 + by + variationCount) % variationCount) + 1);
+    onVariant(steppedVariant(variant, by));
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    event.stopPropagation();
+    step(event.key === "ArrowLeft" ? -1 : 1)();
   };
   return (
-    <span className="design-result-flip" role="group" aria-label="Variations">
+    <span className="design-result-flip" role="group" aria-label="Variations" onKeyDown={onKeyDown}>
       <IconButton size="small" label="Previous variation" icon={<Icon name="back" size={12} />} onClick={step(-1)} />
       <span className="design-result-flip-count" aria-live="polite">
         {`${String(variant)} / ${String(variationCount)}`}
@@ -60,7 +75,8 @@ function VariationFlip({ variant, onVariant }: { variant: number; onVariant: (va
  * opening its change card. Keep accepts the whole proposal; when it changes other files or a file
  * changed since, Keep is "Keep…" and opens the full review first, titled "Keep the design and ‹n› more
  * files" (D35) or "Keep the refreshed change" (D54), whose Accept keeps it. Try again is off while
- * the agent still cooks the request, with the reason as its tooltip. A variation result (REQ-230.3)
+ * the agent still cooks the request, with the reason as its tooltip; so are Keep and Keep this, and
+ * Keep and Discard while the change is still loading. A variation result (REQ-230.3)
  * starts with ‹ n / 3 › to flip through the alternatives shown in place, and Keep this keeps the one
  * shown; a Variations request whose agent wrote no variations says "No variations found".
  */
@@ -101,7 +117,8 @@ export function ResultBar({
   const [moreOpen, setMoreOpen] = useState(false);
   const reason = keepReason(result);
   const decisionsOff = decisions.busy || !decisions.ready;
-  const tryAgainReason = stillCooking ? "Your agent is still cooking" : null;
+  const cookingReason = stillCooking ? "Your agent is still cooking" : null;
+  const loadingReason = decisions.ready ? null : "Loading the change";
   const olderActions: MenuAction[] = older.map((other) => ({
     id: other.summary.proposal_id,
     label: titleOf(other.summary.conversation_id),
@@ -135,8 +152,8 @@ export function ResultBar({
           <Button
             size="small"
             variant="prominent"
-            disabled={decisions.busy || (reason === null && !decisions.ready)}
-            title={reason ?? undefined}
+            disabled={decisions.busy || stillCooking || (reason === null && !decisions.ready)}
+            title={cookingReason ?? (reason === null ? loadingReason : reason) ?? undefined}
             onClick={decisions.keep}
           >
             {reason === null ? "Keep" : "Keep…"}
@@ -146,7 +163,7 @@ export function ResultBar({
             size="small"
             variant="prominent"
             disabled={decisions.busy || stillCooking}
-            title={stillCooking ? "Your agent is still cooking" : (reason ?? undefined)}
+            title={cookingReason ?? reason ?? undefined}
             onClick={() => {
               decisions.keepVariation(variant);
             }}
@@ -154,13 +171,13 @@ export function ResultBar({
             {reason === null ? "Keep this" : "Keep this…"}
           </Button>
         )}
-        <Button size="small" disabled={decisionsOff} onClick={decisions.discard}>
+        <Button size="small" disabled={decisionsOff} title={loadingReason ?? undefined} onClick={decisions.discard}>
           Discard
         </Button>
         <Button
           size="small"
-          disabled={decisions.busy || tryAgainReason !== null}
-          title={tryAgainReason ?? undefined}
+          disabled={decisions.busy || cookingReason !== null}
+          title={cookingReason ?? undefined}
           onClick={decisions.tryAgain}
         >
           Try again

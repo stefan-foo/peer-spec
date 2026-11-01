@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { Button, Icon, IconButton } from "../../components";
 import type { DesignComponent, DesignSystem, SubmitReceipt } from "../../generated/bindings";
@@ -25,7 +25,6 @@ import {
   type MoreRequest,
   type StripAction,
   ToolStrip,
-  type ToolStripActions,
 } from "./ToolStrip";
 import type { DesignDraftControls } from "./useDesignDraft";
 import type { DesignSelection, DraftChoices } from "./useDesignSelection";
@@ -51,8 +50,20 @@ export interface ComponentRequest {
  */
 type StripRequest = ComponentRequest | { action: "Variations" | MoreRequest; component: null };
 
-/** Link to screen off a canvas: there is no other screen to link to (REQ-179.8). */
-const linkOffCanvas: StripAction = { disabled: true, unavailable: "Only on a canvas", onClick: () => undefined };
+/** Style, Text and Remove of the compact controls (REQ-180.1, REQ-180.2, REQ-180.4); an element's direct edits. */
+export interface ElementEdits {
+  /** Opens the properties panel. */
+  style?: StripAction;
+  /** Edits the element's text in place. */
+  text?: StripAction;
+  /** Removes the element from the file. */
+  remove?: StripAction;
+}
+
+/** Why Variations is off for a request of several places: the core refuses it too (REQ-230). */
+const variationsOnePlace = "Variations work on one place at a time";
+/** Why Variations is off for a part of a canvas screen: the core refuses it too (REQ-230). */
+const variationsWholeScreen = "Open the screen for Variations";
 
 /**
  * The project's design system as the dialog offers it (REQ-235.3, D67): Component in the strip
@@ -92,7 +103,7 @@ export function SelectionDialog({
   onPosted,
   keepCompanions,
   edits = {},
-  linkToScreen = linkOffCanvas,
+  linkToScreen,
   pictures,
   designSystem,
   componentRequest,
@@ -125,10 +136,11 @@ export function SelectionDialog({
   /** Keeps the other screens' parts of an area drawn across screens before the send (REQ-236.1). */
   keepCompanions?: (choices: DraftChoices) => Promise<boolean>;
   /** Style and Text of the tool strip (REQ-180.1, REQ-180.2); none on a canvas's overview. */
-  edits?: Pick<ToolStripActions, "style" | "text" | "remove">;
+  edits?: ElementEdits;
   /**
    * More ▸ Link to screen: on a canvas, starts a step from the selection as the round handle does
-   * (REQ-234); off a canvas it is disabled ("Only on a canvas").
+   * (REQ-234). Its presence also says the dialog is on a canvas: off a canvas the entry is not
+   * offered, and Variations needs a whole screen.
    */
   linkToScreen?: StripAction;
   /** Takes the request's pictures as it is sent (REQ-183). */
@@ -142,8 +154,10 @@ export function SelectionDialog({
   const registry = useComposerRegistry();
   const session = registry.session(draft);
   const snapshot = useComposerSnapshot(session);
-  // Direct editing keeps the keyboard in the design. The composer opens only on request.
-  const [requestOpen, setRequestOpen] = useState(componentRequest !== null);
+  // Direct editing keeps the keyboard in the design. The composer opens on request, and by itself
+  // for an element that still holds unsent words, until the person closes it.
+  const [requestChoice, setRequestChoice] = useState<boolean | null>(componentRequest !== null ? true : null);
+  const requestOpen = requestChoice ?? snapshot.projection.text.trim() !== "";
   const root = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const narrow = placement.stage.width < narrowBelow;
@@ -188,6 +202,8 @@ export function SelectionDialog({
   });
   // A strip action sends the field's words as that action (D37); Send uses the dialog's own.
   const sendingAs = useRef<StripRequest | null>(null);
+  // Variations chosen in the compact controls waits for the request to open: the composer carries the send.
+  const variationsQueued = useRef(false);
   const design = useMemo<DesignSending>(
     () => ({
       composerState: (draftId) =>
@@ -282,12 +298,20 @@ export function SelectionDialog({
   // Style, Text and Component act on an element; an area or a whole screen has none (REQ-179.8).
   const elementActions = component === undefined ? {} : { component };
   /** Sends the field's words (or nothing) as a strip action (D37). */
-  const sendAs = (request: StripRequest) => {
-    sendingAs.current = request;
-    void session.submit().finally(() => {
-      sendingAs.current = null;
-    });
-  };
+  const sendAs = useCallback(
+    (request: StripRequest) => {
+      sendingAs.current = request;
+      void session.submit().finally(() => {
+        sendingAs.current = null;
+      });
+    },
+    [session],
+  );
+  useEffect(() => {
+    if (!variationsQueued.current || !requestOpen || !snapshot.loaded) return;
+    variationsQueued.current = false;
+    sendAs({ action: "Variations", component: null });
+  }, [requestOpen, snapshot.loaded, sendAs]);
   /**
    * Edit sends at once in the design system's own specification, else opens its gallery with the
    * component selected; Use here sends at once on this screen (D37, D52).
@@ -301,8 +325,20 @@ export function SelectionDialog({
     }
     sendAs({ action: choice.kind === "edit" ? "ComponentEdit" : "ComponentUse", component: chosen.tag });
   };
+  // Variations vary one place, and on a canvas a whole screen; the core refuses anything else too.
+  const variationsUnavailable =
+    places > 0 || selection.companions.length > 0
+      ? variationsOnePlace
+      : linkToScreen !== undefined && place.kind !== "screen"
+        ? variationsWholeScreen
+        : advice.canSend
+          ? null
+          : advice.help;
+  const anotherPlaceUnavailable =
+    places >= maximumPlaces ? `A request holds at most ${String(maximumPlaces)} places` : null;
   const stripped = (
     <ToolStrip
+      emptyField={empty}
       request={{
         disabled: !advice.canSend,
         unavailable: advice.canSend ? null : advice.help,
@@ -311,15 +347,15 @@ export function SelectionDialog({
         },
       }}
       variations={{
-        disabled: !advice.canSend,
-        unavailable: advice.canSend ? null : advice.help,
+        disabled: variationsUnavailable !== null,
+        unavailable: variationsUnavailable,
         onClick: () => {
           sendAs({ action: "Variations", component: null });
         },
       }}
       anotherPlace={{
-        disabled: places >= maximumPlaces,
-        unavailable: places >= maximumPlaces ? `A request holds at most ${String(maximumPlaces)} places` : null,
+        disabled: anotherPlaceUnavailable !== null,
+        unavailable: anotherPlaceUnavailable,
         onClick: onAnotherPlace,
       }}
       {...elementActions}
@@ -329,7 +365,7 @@ export function SelectionDialog({
         onRequest: (action) => {
           sendAs({ action, component: null });
         },
-        linkToScreen,
+        linkToScreen: linkToScreen ?? null,
       }}
     />
   );
@@ -387,7 +423,7 @@ export function SelectionDialog({
               label={requestOpen ? "Close request" : "Clear selection"}
               icon={<Icon name="close" size={10} />}
               onClick={() => {
-                if (requestOpen) setRequestOpen(false);
+                if (requestOpen) setRequestChoice(false);
                 else onCancel();
               }}
             />
@@ -399,12 +435,26 @@ export function SelectionDialog({
             variant="borderless"
             aria-expanded={requestOpen}
             onClick={() => {
-              setRequestOpen((open) => !open);
+              setRequestChoice(!requestOpen);
             }}
           >
             <Icon name="agent" size={14} />
             Discuss…
           </Button>
+          {!requestOpen && (
+            <Button
+              size="small"
+              variant="borderless"
+              disabled={variationsUnavailable !== null}
+              title={variationsUnavailable ?? undefined}
+              onClick={() => {
+                variationsQueued.current = true;
+                setRequestChoice(true);
+              }}
+            >
+              Variations
+            </Button>
+          )}
           {element !== null &&
             (["style", "text", "remove"] as const).map((name) => {
               const action = edits[name];
@@ -426,7 +476,8 @@ export function SelectionDialog({
             <Button
               size="small"
               variant="borderless"
-              disabled={places >= maximumPlaces}
+              disabled={anotherPlaceUnavailable !== null}
+              title={anotherPlaceUnavailable ?? undefined}
               onClick={onAnotherPlace}
             >
               Another place
