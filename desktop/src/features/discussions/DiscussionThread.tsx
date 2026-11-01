@@ -974,7 +974,8 @@ export function DiscussionThread({
       {transcript !== null && transcript.messages.length === 0 && working === null && (
         <p className="empty-state discussion-empty">No messages yet</p>
       )}
-      <div className="discussion-transcript-area" data-empty={content === null || undefined}>
+      {/* Collapsed only once read with nothing to show: while it loads, it holds the composer at the bottom. */}
+      <div className="discussion-transcript-area" data-empty={(transcript !== null && content === null) || undefined}>
         {work?.failure !== null && work?.failure !== undefined && (
           <InlineNotice density="compact" title="Couldn’t read work steps">
             {work.failure}
