@@ -12,7 +12,8 @@ The mockups in [design/proposal.html](design/proposal.html) are the visual refer
 - the stacked fallback and a side chat whose parent was deleted;
 - the margin column in the expanded browser;
 - the card in a discussion window;
-- the list rows, the link overflow menu and the delete dialog.
+- the list rows, the link overflow and the delete dialog. The overflow is a native disclosure in the transcript
+  (see Renderer and interface), not a menu.
 
 The bar, the box and the chips use the shared components and tokens of the document's selection bar
 (`SelectionCommentBar`) and the composer attachments (`ComposerAttachments`). Quote cards use the transcript's quote
@@ -37,7 +38,7 @@ style (left rule, secondary text).
 | Renderer protocol | `core/renderer_protocol.rs` → `renderer/protocol.json` (generated) | `messageSelection`, `openSideChat`, `revealMessage`; reference attributes `data-ps-source-message`, `data-ps-side-chat`. |
 | Renderer | `renderer/renderer.js` | Selection tracking with exclusions, quote card clicks (local reveal), side-chat link clicks, `revealMessage`. |
 | Transcript markup | `desktop/src/features/discussions/transcriptMarkup.ts` | Quote cards (with the withdrawn state), side-chat links and overflow. |
-| Interface | `desktop/src/features/discussions/`: `MessageSelectionBar.tsx`, `ExcerptReplyBox.tsx`, `SideChatLayout.tsx`, `SideChatCard.tsx`, `SideChatColumn.tsx` (all new); `DiscussionsPanel.tsx`, `DiscussionWindow.tsx`, `DiscussionThread.tsx`, `ThreadBar.tsx`, `DiscussionList.tsx`, `DiscussionRow.tsx`, `discussionsViewModel.ts`, `DeleteDiscussionDialog.tsx`. `desktop/src/features/composer/`: `Composer.tsx`, `composerSession.ts`, `ExcerptReplyChips.tsx` (new). | Bar, box, chips, card, column, stacked view, list nesting and the delete line. |
+| Interface | `desktop/src/features/discussions/`: `MessageSelectionBar.tsx`, `SideChatLayout.tsx`, `SideChatSurfaces.tsx` (`SideChatCard`, `SideChatColumn`), `SideChatResizeHandle.tsx`, `SideChatExcerpt.tsx`, `sideChatModel.ts`, `useSideChatSize.ts` (all new); `DiscussionsPanel.tsx`, `DiscussionWindow.tsx`, `DiscussionThread.tsx`, `ThreadBar.tsx`, `DiscussionList.tsx`, `DiscussionRow.tsx`, `discussionsViewModel.ts`, `DeleteDiscussionDialog.tsx`. `desktop/src/features/composer/`: `Composer.tsx`, `composerSession.ts`, `ExcerptReplyBox.tsx`, `ExcerptReplyChips.tsx` (new). `desktop/src/features/home/HomeView.tsx` (project thread) and `desktop/src/app/App.tsx` (Home and project rows open a side chat beside its parent). | Bar, box, chips, card, column, stacked view, list nesting and the delete line. |
 | Host | `crates/peer-spec-desktop/src/commands/composer.rs`, `commands/discussions.rs`, `bindings.rs` | Forward the new commands; regenerate `desktop/src/generated/bindings.ts`. |
 | Docs | `docs/features/discussions.md` | New sections **Reply to an excerpt** and **Side chats**, with validation commands. |
 | E2E | `scripts/e2e/scenarios/message-reply.scenario.mjs`, `side-chat.scenario.mjs` (new) | Real-window scenarios with the fake provider. |
@@ -92,8 +93,14 @@ CREATE TABLE draft_side_chats ( draft_id TEXT PRIMARY KEY REFERENCES drafts(id),
 /// One excerpt of a message in the same discussion that a message, draft or follow-up replies to, with the author's note.
 pub struct ExcerptReply { pub source_message_id: String, pub excerpt: String, pub note: String, pub source_withdrawn: bool }
 
-/// Where a side chat came from. `parent_title` is None when the parent was deleted.
-pub struct SideChatParent { pub conversation_id: String, pub message_id: String, pub excerpt: String, pub parent_title: Option<String> }
+/// Where a side chat came from. `parent_title` is None when the parent was deleted; `parent_author` is None when the
+/// parent or the message is gone.
+pub struct SideChatParent { pub conversation_id: String, pub message_id: String, pub excerpt: String,
+  pub parent_title: Option<String>, pub parent_author: Option<SideChatParentAuthor> }
+
+/// Who wrote the parent message: the actor and the person (or whose agent), as `DiscussionPreview` names them.
+/// The interface builds the label ("From ‹title› · ‹author›") the way the transcript names authors.
+pub struct SideChatParentAuthor { pub author: Actor, pub person: PersonRef }
 
 /// A posted side chat linked to a message, as the reader may see it.
 pub struct SideChatLink { pub conversation_id: String, pub title: String, pub needs_you: bool }
@@ -183,6 +190,10 @@ trigger prompt (`turn_prompt`) lists the trigger message's excerpt replies, as q
 - **`revealMessage`** (host→renderer): `{messageID, excerpt}`. It scrolls the message a third down and highlights the
   excerpt's first match in its body, or the whole message when there is none. It uses the same highlight as
   `revealSpan`.
+- **Side-chat link overflow.** Past the third link, the rest sit in a native `<details>` disclosure, "N more side
+  chats", that opens in place (with the pending mark when one of them needs you). The renderer keeps its open state
+  through transcript refreshes like the question-answer disclosures. It is not a menu (implementation deviation from
+  REQ-256.1's "menu", accepted in T5).
 - **Quote cards and side-chat links** carry `data-ps-source-message` and `data-ps-side-chat`. These are added to the
   protocol's reference attributes (`renderer_protocol.rs:27-55`), so the sanitizer keeps them, and `protocol.json` is
   regenerated.
@@ -212,11 +223,13 @@ trigger prompt (`turn_prompt`) lists the trigger message's excerpt replies, as q
   - **Window position.** It sits at the right with 12 px insets and the same bottom alignment.
   - **Surface.** The floating-panel surface (`--radius-popover`, the floating shadow) and the panel's motion token: it
     slides in normally and fades in with Reduce Motion.
-  - **Saved size.** One per-device interface preference (`sideChatSize`), saved when a resize drag ends. It is not
-    stored in the core.
+  - **Saved size.** Saved in the core's window layout preferences (`preferences.rs`), like the panel width, when a
+    resize drag ends (or a resize key is pressed): `side_chat_width` (280..=960, default 320) and `side_chat_height`
+    (320..=1600, default 480). The core refuses values outside those ranges. Every window follows a save. (Deviation
+    from the first design, which kept it as an interface-only preference.)
 - **`SideChatColumn`.** It sits in the reading area's right margin, at full height. The reading column's centring
   offset shrinks first, then its width (minimum 360 px), before the stacked form is used. Its width is the same
-  `sideChatSize.width`.
+  saved `side_chat_width`.
 - **Stacked form.** It is used when the card's minimum size would cover the whole parent.
   - `ThreadBar` shows the parent back link in place of **Back to list**. In a discussion window, where there is no
     `panel`, the back link is the only Back.

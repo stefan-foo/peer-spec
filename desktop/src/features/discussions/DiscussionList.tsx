@@ -31,6 +31,7 @@ import {
   inPlace,
   nestSideChats,
   placeFilterLabels,
+  sideChatParentOf,
   sideChatPlace,
 } from "./discussionsViewModel";
 import { FilterMenu } from "./FilterMenu";
@@ -166,13 +167,7 @@ export function DiscussionList({
 
   const openRow = (via: "keyboard" | "pointer", id: string) => {
     const entry = entries.find((candidate) => entryId(candidate) === id);
-    const sideChat =
-      entry === undefined
-        ? null
-        : entry.kind === "draft"
-          ? entry.draft.side_chat_parent
-          : entry.summary.side_chat_parent;
-    onOpen(via, id, sideChat);
+    onOpen(via, id, entry === undefined ? null : sideChatParentOf(entry));
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const inList = event.target instanceof Element && event.target.closest('[role="listbox"]') !== null;
