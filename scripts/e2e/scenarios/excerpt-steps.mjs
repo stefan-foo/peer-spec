@@ -68,6 +68,9 @@ export async function clickInFrame(window, frame, selector, text = null) {
  */
 export async function selectInMessage(window, phrase, frame = TRANSCRIPT) {
   await clickInFrame(window, frame, "article.discussion-message[id^='message-'] .discussion-message-body", phrase);
+  // Let the frame report the click's collapse before the range is set: the renderer sends a selection only when it
+  // differs from the one it sent last, so a collapse and a re-selection inside one animation frame report nothing.
+  await new Promise((resolve) => setTimeout(resolve, 150));
   const selected = await window.evaluateInFrame(frame, `(() => {
     for (const body of document.querySelectorAll("article.discussion-message[id^='message-'] .discussion-message-body")) {
       const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);

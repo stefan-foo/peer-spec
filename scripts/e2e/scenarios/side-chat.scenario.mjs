@@ -40,8 +40,17 @@ function near(what, actual, expected, tolerance = 1.5) {
   if (Math.abs(actual - expected) > tolerance) throw new StepFailure(`${what} is ${String(actual)}; expected ${String(expected)} (within ${String(tolerance)}).`);
 }
 
-/** The side chat card or column, once shown. */
-const shownCard = (window) => window.waitUntil("the side chat to be shown", () => rectOf(window, CARD), { timeout: 20_000 });
+/** The side chat card or column, once shown and no longer sliding in. */
+async function shownCard(window, selector = CARD) {
+  let previous = null;
+  return window.waitUntil("the side chat to be shown and at rest", async () => {
+    const rect = await rectOf(window, selector);
+    const settled = rect !== null && previous !== null && JSON.stringify(rect) === JSON.stringify(previous);
+    previous = rect;
+    if (!settled) await new Promise((resolve) => setTimeout(resolve, 150));
+    return settled ? rect : null;
+  }, { timeout: 20_000 });
+}
 
 /** Waits until nothing is shown as a side chat. */
 const noCard = (window, description) => window.waitUntil(description, () => window.evaluate(`document.querySelector(${JSON.stringify(CARD)}) === null`));
@@ -78,6 +87,30 @@ async function sendInSideChat(window, text) {
   { timeout: 60_000 });
 }
 
+/**
+ * Clicks the first side chat link of the transcript `frame` once the frame has stopped moving (the expanded browser
+ * lays out in an animation), and again when no side chat showed (the first click can only focus the frame).
+ */
+async function openLink(window, frame) {
+  for (let attempt = 1; ; attempt += 1) {
+    let previous = null;
+    await window.waitUntil("the transcript frame to be at rest", async () => {
+      const rect = await rectOf(window, frame);
+      const settled = JSON.stringify(rect) === JSON.stringify(previous);
+      previous = rect;
+      if (!settled) await new Promise((resolve) => setTimeout(resolve, 150));
+      return settled;
+    });
+    await clickInFrame(window, frame, LINK);
+    try {
+      await window.waitUntil("the side chat to open", () => window.evaluate(`document.querySelector(${JSON.stringify(CARD)}) !== null`), { timeout: 2_500 });
+      return;
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
+  }
+}
+
 /** The side chat rows of the panel's list: title, indent of the title and whether the row follows its parent's. */
 const listRows = (window) =>
   window.evaluate(`(() => [...document.querySelectorAll(${JSON.stringify(`${PANEL} [role=option]`)})].map((option) => {
@@ -101,7 +134,7 @@ export async function run(app) {
 
   // The first side chat: a 320 x 480 card, bottom-aligned with the panel, with only Close and the menu in its bar.
   await startSideChat(window);
-  const card = await rectOf(window, CARD);
+  const card = await shownCard(window);
   const panel = await rectOf(window, PANEL);
   near("The card's width", card.width, 320);
   near("The card's height", card.height, 480);
@@ -173,10 +206,12 @@ export async function run(app) {
   await window.clickByName("Close side chat", { role: "button" });
   await noCard(window, "the second side chat to close");
 
-  // Expanded browser: the side chat is a column in the margin that covers nothing.
+  // Expanded browser: the side chat is a column in the margin that covers nothing (a wide window; a narrower one
+  // would not leave the reading column its minimum and would stack the side chat in place of its parent).
+  await window.emulateViewport(1800, 900);
   await window.clickByName("Expand discussion", { role: "button" });
   await window.waitUntil("the thread to expand", () => window.evaluate(`document.querySelector(".shell")?.hasAttribute("data-expanded") === true`));
-  await clickInFrame(window, TRANSCRIPT, LINK);
+  await openLink(window, TRANSCRIPT);
   const column = await shownCard(window);
   const isColumn = await window.evaluate(`document.querySelector(${JSON.stringify(`${CARD}`)}).classList.contains("side-chat-column")`);
   if (!isColumn) throw new StepFailure("The expanded browser shows the side chat as a card, not a column.");
@@ -184,9 +219,9 @@ export async function run(app) {
   near("The column's width", column.width, 320);
   near("The column's height", column.height, region.height, 4);
   near("The column's right edge", column.right, region.right, 2);
-  const composer = await rectOf(window, `${PANEL_THREAD} .composer`);
-  if (composer.right > column.left + 1) throw new StepFailure(`The parent's message box (right edge ${String(composer.right)}) runs under the column (left edge ${String(column.left)}).`);
   await window.screenshot("06-column-light");
+  const composer = await rectOf(window, `${PANEL_THREAD} .composer textarea`);
+  if (composer.right > column.left + 1) throw new StepFailure(`The parent's message box (right edge ${String(composer.right)}) runs under the column (left edge ${String(column.left)}).`);
   await window.setAppearance("Dark");
   await window.screenshot("07-column-dark");
   await window.setAppearance("Light");
@@ -203,7 +238,7 @@ export async function run(app) {
     await popout.waitForSelector(POPOUT_FRAME, { timeout: 30_000 });
     await transcriptInPopout(popout);
     await clickInFrame(popout, POPOUT_FRAME, LINK);
-    const windowCard = await popout.waitUntil("the card in the discussion window", () => rectOf(popout, `${CARD}[data-host="window"]`), { timeout: 20_000 });
+    const windowCard = await shownCard(popout, `${CARD}[data-host="window"]`);
     const size = await popout.evaluate(`({ width: innerWidth, height: innerHeight })`);
     near("The window card's right inset", size.width - windowCard.right, 12);
     near("The window card's bottom inset", size.height - windowCard.bottom, 12);
