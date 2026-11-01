@@ -1617,6 +1617,12 @@ pub(super) fn freeze_prepared(
         editing_generation,
         ..
     } = owner_input;
+    // Variations hold three alternatives of which the person keeps one (SPEC-024 REQ-230.4):
+    // applied as written, all three would land in the design, so they always wait for Keep this.
+    let automatically_apply_edits = automatically_apply_edits
+        && !design_request.as_ref().is_some_and(|request| {
+            request.action == crate::design::requests::DesignAction::Variations
+        });
     Ok(FrozenInput {
         submitted_at: Some(state.store.connection.query_row(
             "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')",

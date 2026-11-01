@@ -286,21 +286,29 @@ const dialogGap = 8;
 /** The room the dialog keeps at the stage's edges. */
 export const dialogMargin = 8;
 
+/** Which side of the element the selection dialog went to. */
+export type DialogSide = "below" | "above";
+
 /**
  * Where the selection dialog goes (design §24): under the element at its left edge, inside the
  * stage; above the element when there is no room below, and as low as fits when there is none
- * above either.
+ * above either. `side` is the side the dialog already has for this element: the dialog keeps it
+ * when its size changes (Discuss opens the field), so it does not jump across the element; below,
+ * a taller dialog rises only as far as it must to stay inside the stage.
  */
 export function dialogPosition(
   placement: DialogPlacement,
   size: { width: number; height: number },
-): { left: number; top: number } {
+  side: DialogSide | null = null,
+): { left: number; top: number; side: DialogSide } {
   const { anchor, stage, reservedBottom } = placement;
   const left = Math.max(dialogMargin, Math.min(anchor.left, stage.width - size.width - dialogMargin));
   const room = stage.height - reservedBottom;
   const below = anchor.bottom + dialogGap;
   const above = anchor.top - dialogGap - size.height;
-  if (below + size.height + dialogMargin <= room) return { left, top: below };
-  if (above >= dialogMargin) return { left, top: above };
-  return { left, top: Math.max(dialogMargin, room - size.height - dialogMargin) };
+  const lowest = Math.max(dialogMargin, room - size.height - dialogMargin);
+  const fitsBelow = below + size.height + dialogMargin <= room;
+  if (side === "below" || (side === null && fitsBelow)) return { left, top: Math.min(below, lowest), side: "below" };
+  if (side === "above" || above >= dialogMargin) return { left, top: Math.max(dialogMargin, above), side: "above" };
+  return { left, top: lowest, side: "below" };
 }
