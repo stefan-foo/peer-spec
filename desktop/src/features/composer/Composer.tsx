@@ -4,7 +4,6 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -65,7 +64,7 @@ import { type CompletionItem, addressingSource, commandSource, extensionCommandI
 import { useAddressablePeople } from "./addressablePeople";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { ExcerptReplyChips } from "./ExcerptReplyChips";
-import { type DesignSending, draftOwner } from "./composerSession";
+import { draftOwner } from "./composerSession";
 import { chooseCompact, compactUnavailableText, isCompactCommand } from "./compactCommand";
 import { ComposerApprovals } from "./ComposerApprovals";
 import { ComposerOptions, type LookAgainOption } from "./ComposerOptions";
@@ -109,7 +108,6 @@ export function Composer({
   placeholder,
   suggestedPrompt = null,
   leading,
-  design,
   lookAgain,
 }: {
   draft: Draft;
@@ -123,11 +121,6 @@ export function Composer({
   suggestedPrompt?: string | null;
   /** A control at the start of the control row (Home: the project the discussion starts in). */
   leading?: ReactNode;
-  /**
-   * A design's selection dialog (SPEC-024 §24): the core answers for the design, an empty field may
-   * send, and Send posts the design request. Keep the object stable between renders.
-   */
-  design?: DesignSending;
   /** The look-again switch of a design request to your own agent, in the model menu (D14). */
   lookAgain?: LookAgainOption;
 }) {
@@ -180,15 +173,6 @@ export function Composer({
   useTypingReport(specificationId, conversationId, snapshot.projection.text, audience === "Shared");
 
   useEffect(() => (onPosted === undefined ? undefined : session.handlePosted(onPosted)), [session, onPosted]);
-
-  // Before the effect below reads the core's answer, which depends on it.
-  useLayoutEffect(() => {
-    if (design === undefined) return undefined;
-    session.attachDesign(design);
-    return () => {
-      session.attachDesign(null);
-    };
-  }, [session, design]);
 
   // The core's answer follows what it depends on: the discussion, the specification’s editing
   // state and sharing, the turn in progress, and the models the provider advertises.

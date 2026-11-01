@@ -8,7 +8,7 @@ import { SelectionDialog } from "./SelectionDialog";
 import type { DesignDraftControls } from "./useDesignDraft";
 import type { DesignSelection } from "./useDesignSelection";
 
-const session = vi.hoisted(() => ({ requestState: vi.fn(), submit: vi.fn(), setProjection: vi.fn() }));
+const session = vi.hoisted(() => ({ attachDesign: vi.fn(), requestState: vi.fn(), submit: vi.fn(), setProjection: vi.fn() }));
 vi.mock("../composer/ComposerSessions", () => ({
   useComposerRegistry: () => ({ session: () => session }),
   useComposerSnapshot: () => ({ loaded: true, projection: { text: "" }, draft: { attachments: [] } }),
