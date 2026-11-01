@@ -3,10 +3,12 @@ import type {
   AgentModel,
   AgentQuestionAnswer,
   Attachment,
+  ExcerptReply,
   Message,
   MessageSync,
   PersonRef,
   RunCorrection,
+  SideChatLink,
 } from "../../generated/bindings";
 import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
@@ -468,6 +470,56 @@ function questionAnswersMarkup(messageId: string, questions: readonly AgentQuest
   return `<section class="discussion-question-answers" aria-label="Answers to agent questions"><p class="question-answers-title">${String(questions.length)} ${questions.length === 1 ? "question answered" : "questions answered"}</p>${cards}</section>`;
 }
 
+/**
+ * The excerpts a message replies to (SPEC-033 REQ-252.3), one quote card each with the person's note below
+ * it, which lead the message's text. A card names the message its excerpt came from
+ * (`data-ps-source-message`), which the renderer makes a control that shows that message with the excerpt
+ * highlighted. A card whose source was withdrawn keeps its excerpt and reads "Message withdrawn", with no
+ * source: it is not a control (D20). Empty when the message replies to no excerpt.
+ */
+export function excerptRepliesMarkup(replies: ReadonlyArray<ExcerptReply>): string {
+  if (replies.length === 0) return "";
+  const cards = replies.map((reply) => {
+    const excerpt = `<span class="quote-excerpt">${escapeText(reply.excerpt)}</span>`;
+    const card = reply.source_withdrawn
+      ? `<div class="discussion-quote-card is-withdrawn">${excerpt}<span class="quote-withdrawn">Message withdrawn</span></div>`
+      : `<div class="discussion-quote-card" data-ps-source-message="${escapeText(reply.source_message_id)}">${excerpt}</div>`;
+    const note =
+      reply.note.trim() === "" ? "" : `<p class="discussion-quote-note">${escapeText(reply.note.trim())}</p>`;
+    return `<div class="discussion-excerpt-reply">${card}${note}</div>`;
+  });
+  return `<div class="discussion-excerpt-replies">${cards.join("")}</div>`;
+}
+
+/** Side-chat links shown below a message; the rest wait behind "N more side chats" (REQ-256.1). */
+const shownSideChatLinks = 3;
+
+function sideChatLinkMarkup(link: SideChatLink): string {
+  const label = `Side chat · ${link.title}`;
+  return (
+    `<span class="discussion-side-chat${link.needs_you ? " needs-you" : ""}" data-ps-side-chat="${escapeText(link.conversation_id)}"` +
+    ` aria-label="${escapeText(link.needs_you ? `${label}, needs you` : label)}"><span class="side-chat-title">${escapeText(label)}</span></span>`
+  );
+}
+
+/**
+ * The links to a message's side chats (REQ-256.1), below its text: "Side chat · ‹title›" each, with a dot
+ * when the side chat needs the person. The first three show; the rest are behind a native disclosure,
+ * "N more side chats", that opens in place and carries the dot when any of them needs the person. The
+ * renderer makes a button of each link, which posts `openSideChat`. Empty when the message has no side chat.
+ */
+export function sideChatsMarkup(messageId: string, links: ReadonlyArray<SideChatLink>): string {
+  if (links.length === 0) return "";
+  const rest = links.slice(shownSideChatLinks);
+  const more =
+    rest.length === 0
+      ? ""
+      : `<details class="discussion-side-chats-more" id="side-chats-more-${escapeText(messageId)}">` +
+        `<summary${rest.some((link) => link.needs_you) ? ' class="needs-you"' : ""}>${String(rest.length)} more side ${rest.length === 1 ? "chat" : "chats"}</summary>` +
+        `${rest.map(sideChatLinkMarkup).join("")}</details>`;
+  return `<div class="discussion-side-chats">${links.slice(0, shownSideChatLinks).map(sideChatLinkMarkup).join("")}${more}</div>`;
+}
+
 function messageMarkup(
   message: Message,
   previous: Message | undefined,
@@ -553,7 +605,11 @@ function messageMarkup(
   const actions = `<div class="discussion-message-actions">${time}${instructions}</div>`;
   const messageBody =
     questionAnswers === undefined ? message.html : questionAnswersMarkup(message.id, questionAnswers);
-  const body = `<div class="discussion-message-body">${agent ? staticWorkMarkup(message.id, agentWork) : ""}${messageBody}</div>`;
+  // The quote cards follow an agent's work (which the renderer expects first) and lead the text; the links to
+  // side chats end the body.
+  const body =
+    `<div class="discussion-message-body">${agent ? staticWorkMarkup(message.id, agentWork) : ""}` +
+    `${excerptRepliesMarkup(message.excerpt_replies)}${messageBody}${sideChatsMarkup(message.id, message.side_chats)}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed under their name; people's messages are bubbles with the avatar beside.
   return `${open}${avatar}${attachmentsMarkup(message.attachments, pictureScreens(message))}<div class="discussion-bubble">${header}${body}${missingPicturesMarkup(message)}${status}</div>${actions}</article>`;

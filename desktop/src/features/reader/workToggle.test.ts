@@ -239,6 +239,8 @@ describe("an agent's work toggle", () => {
     expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(toggle());
     expect(document.querySelector("time.discussion-work-clock")).toBeNull();
+    // The frame that reports the test's selections (messageSelection) is not the clock.
+    vi.advanceTimersByTime(20);
     expect(vi.getTimerCount()).toBe(0);
     expect(rendererWindow.peerSpecSetDiscussionWork("r1", workFragment(), "done")).toBe(false);
   });

@@ -27,6 +27,7 @@ const summary = (overrides: Partial<DiscussionSummary> = {}): DiscussionSummary 
   attention: null,
   group: "Recent",
   design_request: null,
+  side_chat_parent: null,
   ...overrides,
 });
 

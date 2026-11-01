@@ -24,6 +24,8 @@ const message = (id: string, ordinal: number, html: string, human = false): Mess
   recorded_at: "2026-10-13T10:00:00Z",
   attachments: [],
   design_pictures: [],
+  excerpt_replies: [],
+  side_chats: [],
 });
 
 function row(id: string, messageId: string, status: "Pending" | "Accepted" | "Rejected" = "Pending") {
