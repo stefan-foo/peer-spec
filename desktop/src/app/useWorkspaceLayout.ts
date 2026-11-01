@@ -92,8 +92,6 @@ export interface WorkspaceLayout {
   openPanel: () => void;
   closePanel: () => void;
   setPanelPinned: (pinned: boolean) => void;
-  /** Floats the panel without changing the saved pin, and gives it back (design mode, SPEC-024 REQ-178.6). */
-  floatPanel: (floated: boolean) => void;
   toggleExpanded: () => void;
   setExpanded: (expanded: boolean) => void;
   /** Takes a width a divider settled on: shown at once, saved after a pause. */
@@ -118,7 +116,6 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
   const [navigatorShown, setNavigatorShown] = useState(true);
   const [peek, setPeek] = useState(false);
   const [expanded, setExpandedState] = useState(false);
-  const [panelFloated, setPanelFloated] = useState(false);
   const width = useSyncExternalStore(subscribeToResize, windowWidth);
   const { navigator: navigatorRegion, main: mainRegion, panel: panelRegion } = regions;
   const pendingMove = useRef<{
@@ -168,7 +165,7 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
   const effective =
     navigatorChoice === null || panelChoice === null
       ? null
-      : effectiveLayout(width, navigatorChoice, panelChoice, panelFloated);
+      : effectiveLayout(width, navigatorChoice, panelChoice);
   const navigatorPinnedNow = effective?.navigator.pinned ?? true;
   const navigatorVisible = navigatorPinnedNow ? navigatorShown : peek;
   // An overlay closes when the navigator is pinned again, so it is not open behind the column.
@@ -264,14 +261,6 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
     },
     [move, save],
   );
-  const floatPanel = useCallback(
-    (floated: boolean) => {
-      if (floated === panelFloated) return;
-      move();
-      setPanelFloated(floated);
-    },
-    [panelFloated, move],
-  );
   const setExpanded = useCallback(
     (next: boolean) => {
       if (next === expanded) return;
@@ -335,7 +324,6 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
     openPanel,
     closePanel,
     setPanelPinned,
-    floatPanel,
     toggleExpanded,
     setExpanded,
     commitNavigatorWidth,

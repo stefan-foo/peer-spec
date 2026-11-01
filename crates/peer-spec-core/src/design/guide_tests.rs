@@ -37,6 +37,22 @@ fn the_variations_guide_names_the_markup_the_core_checks() {
     }
 }
 
+/// Every request on places tells the agent to change them where they are and never to repeat
+/// content the screen already has, the cause of a page holding the same hero several times.
+#[test]
+fn the_guide_edits_places_in_place_without_repeating_content() {
+    for action in [DesignAction::Describe, DesignAction::Polish, DesignAction::Variations] {
+        let guide = design_guide(action);
+        for expected in [
+            "Read the whole screen file before you change it",
+            "Change each place where it is",
+            "Never add a second copy of content the screen already has",
+        ] {
+            assert!(guide.contains(expected), "{action:?}: {expected}");
+        }
+    }
+}
+
 /// The command is a complete leading word, never an incidental mention or a path prefix.
 #[test]
 fn design_command_boundaries() {
