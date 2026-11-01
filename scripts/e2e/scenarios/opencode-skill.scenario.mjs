@@ -31,6 +31,10 @@ export async function run(app) {
       steps: [openCodeChunk("The skill's instructions arrived."), openCodeEnd] }],
     prompt: [openCodeChunk("No skill instructions in the prompt."), openCodeEnd],
   });
+  // Only the fake OpenCode is needed. The person's own Codex (on by default; Claude Code is off)
+  // stays out of the launch's discovery, which lasts as long as its slowest provider and holds
+  // Send until it settles.
+  await invoke(app.window, "save_provider_program", { provider: "codex", program: { enabled: false, executable_path: null } });
   await app.restart();
   const { window } = app;
   await window.waitForSelector("main.home", { timeout: 20_000 });
