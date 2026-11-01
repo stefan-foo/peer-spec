@@ -648,8 +648,13 @@ fn reported_directories_in_another_spelling_keep_the_boundary_but_other_director
     let run = app.agent_run(&fixture.run_id).unwrap();
     bind_context(&app, &run);
     let capture = captured(&app, &run);
-    let requested =
-        boundary::requested(&configuration(), &capture, &[], &context_policy(&app, &run)).unwrap();
+    let requested = boundary::requested(
+        &configuration(),
+        &capture.place(),
+        &[],
+        &context_policy(&app, &run),
+    )
+    .unwrap();
     let response = establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
     let respelled = |response: &Value, spell: &dyn Fn(&str) -> String| {
         let mut response = response.clone();
@@ -670,18 +675,41 @@ fn reported_directories_in_another_spelling_keep_the_boundary_but_other_director
     }
     for spell in &spellings {
         let response = respelled(&response, spell.as_ref());
-        Boundary::from_response(requested.clone(), &response, &configuration(), &capture).unwrap();
+        Boundary::from_response(
+            requested.clone(),
+            &response,
+            &configuration(),
+            &capture.place(),
+            policy::Approvals::Person,
+        )
+        .unwrap();
     }
     let other = fixture.root.join("other");
     std::fs::create_dir_all(&other).unwrap();
     let mut elsewhere = response.clone();
     elsewhere["thread"]["environments"][0]["cwd"] = json!(other);
     assert!(
-        Boundary::from_response(requested.clone(), &elsewhere, &configuration(), &capture).is_err()
+        Boundary::from_response(
+            requested.clone(),
+            &elsewhere,
+            &configuration(),
+            &capture.place(),
+            policy::Approvals::Person,
+        )
+        .is_err()
     );
     let mut missing = response.clone();
     missing["thread"]["cwd"] = json!(fixture.root.join("missing"));
-    assert!(Boundary::from_response(requested, &missing, &configuration(), &capture).is_err());
+    assert!(
+        Boundary::from_response(
+            requested,
+            &missing,
+            &configuration(),
+            &capture.place(),
+            policy::Approvals::Person,
+        )
+        .is_err()
+    );
 }
 
 /// Opens a thread on `provider` and stops the setup 200 ms into `thread/start` or

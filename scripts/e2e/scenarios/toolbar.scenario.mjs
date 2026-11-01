@@ -373,8 +373,14 @@ async function checkQuitAfterViewMenu(app) {
   await window.waitUntil("the View menu to close", () => window.evaluate(`document.querySelector(".ps-menu") === null`));
   const focused = await window.evaluate(`document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName`);
   if (focused !== "View") throw new StepFailure(`After Escape the focus is on ${String(focused)}; expected the View button, which is the state this check needs.`);
+  // Timed from the key press: the background work the harness waits for first is not Quit's.
+  await window.waitUntil(
+    "no background operation to run",
+    async () => (await window.evaluate(`window.__TAURI_INTERNALS__.invoke("prepare_shutdown", {})`)).idle === true,
+    { timeout: 30_000 },
+  );
   const started = Date.now();
-  await app.quit();
+  await app.quit({ settle: false });
   const elapsed = Date.now() - started;
   console.log(`    quit after the View menu was closed with Escape: ${String(elapsed)} ms`);
   if (elapsed > QUIT_AFTER_MENU_LIMIT_MS) {
