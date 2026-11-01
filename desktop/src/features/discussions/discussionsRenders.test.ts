@@ -175,6 +175,9 @@ function typingSession(): ComposerSession {
     saveDraft: never,
     addDraftAttachment: never,
     removeDraftAttachment: never,
+    addDraftExcerptReply: never,
+    updateDraftExcerptReplyNote: never,
+    removeDraftExcerptReply: never,
     readDraft: never,
     saveComposerPreferences: never,
     setDraftVisibility: never,
@@ -321,7 +324,7 @@ describe("what a change in the discussions state re-renders", () => {
     act(() => {
       row.click();
     });
-    expect(opened).toHaveBeenCalledWith("pointer", "c2");
+    expect(opened).toHaveBeenCalledWith("pointer", "c2", null);
   });
 
   it("re-renders the reader when a thread opens, for its focused marker", () => {

@@ -113,6 +113,70 @@ export function saveDraft(
   });
 }
 
+/**
+ * `add_draft_excerpt_reply`: adds an excerpt of the posted message `sourceMessageId` with its note to
+ * a reply draft as its next revision; the returned draft lists it last.
+ */
+export function addDraftExcerptReply(
+  draftId: string,
+  expectedRevision: number,
+  sourceMessageId: string,
+  excerpt: string,
+  note: string,
+): Promise<Draft> {
+  return call("add_draft_excerpt_reply", {
+    draft_id: draftId,
+    expected_revision: expectedRevision,
+    source_message_id: sourceMessageId,
+    excerpt,
+    note,
+  });
+}
+
+/** `update_draft_excerpt_reply_note`: replaces the note of the draft's excerpt reply at `index`. */
+export function updateDraftExcerptReplyNote(
+  draftId: string,
+  expectedRevision: number,
+  index: number,
+  note: string,
+): Promise<Draft> {
+  return call("update_draft_excerpt_reply_note", {
+    draft_id: draftId,
+    expected_revision: expectedRevision,
+    index,
+    note,
+  });
+}
+
+/** `remove_draft_excerpt_reply`: takes the draft's excerpt reply at `index` off. */
+export function removeDraftExcerptReply(
+  draftId: string,
+  expectedRevision: number,
+  index: number,
+): Promise<Draft> {
+  return call("remove_draft_excerpt_reply", {
+    draft_id: draftId,
+    expected_revision: expectedRevision,
+    index,
+  });
+}
+
+/**
+ * `start_side_chat_draft`: an empty composer of a side chat of the posted message `parentMessageId`
+ * of `parentConversationId`, about `excerpt`. Nothing is stored until the composer holds something.
+ */
+export function startSideChatDraft(
+  parentConversationId: string,
+  parentMessageId: string,
+  excerpt: string,
+): Promise<Draft> {
+  return call("start_side_chat_draft", {
+    parent_conversation_id: parentConversationId,
+    parent_message_id: parentMessageId,
+    excerpt,
+  });
+}
+
 /** `save_composer_preferences`: the composer's mode and model choice. */
 export function saveComposerPreferences(draftId: string, preferences: ComposerPreferences): Promise<null> {
   return call("save_composer_preferences", { draft_id: draftId, preferences });

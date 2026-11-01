@@ -7,7 +7,9 @@ import type {
   CodeContextStatus,
   Conversation,
   DiscussionAnchor,
+  Draft,
   Message,
+  SideChatParent,
 } from "../../generated/bindings";
 import { type OpenAttachmentRequest, openAttachment } from "../../ipc/attachments";
 import { retryMessage } from "../../ipc/collaboration";
@@ -34,7 +36,12 @@ import { firstTranscriptSpan } from "../review/transcriptSlots";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { attachmentOpening } from "./attachmentModel";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
-import { useDiscussions } from "./DiscussionsContext";
+import { useDiscussionScope, useDiscussions, useOwnerDrafts } from "./DiscussionsContext";
+import { excerptRepliesMarkdown } from "../composer/excerptReplies";
+import type { MessageSelection } from "../reader/messageSelection";
+import { MessageSelectionOverlay, type ReplyTarget } from "./MessageSelectionBar";
+import { SideChatExcerpt } from "./SideChatExcerpt";
+import type { SideChatForm } from "./sideChatModel";
 import { WorkspaceContextIndicator } from "../collaboration/CodeContext";
 import { isCollaborating } from "../collaboration/collaborationModel";
 import { usePresence, usePresenceReading } from "../collaboration/usePresence";
@@ -90,6 +97,33 @@ const copiedStatusMilliseconds = 2000;
  */
 export type ThreadPresentation = "pane" | "page";
 
+/**
+ * What a thread that can have side chats gets from the layout around it (SPEC-033): the bar's
+ * **Start a side chat** and the links below its messages, and a message to bring into view when the
+ * side chat's excerpt was pressed.
+ */
+export interface ParentSideChats {
+  /** Starts a side chat about `excerpt` of message `messageId` and shows it; rejects with the core's refusal. */
+  onStart: (messageId: string, excerpt: string) => Promise<void>;
+  /** Shows the side chat `conversationId` (a link below a message was pressed). */
+  onOpen: (conversationId: string) => void;
+  reveal: { messageId: string; excerpt: string; serial: number } | null;
+  onRevealed: (serial: number) => void;
+}
+
+/** What a thread that is a side chat gets from the layout around it: how it is shown, and its way back. */
+export interface SideChatOfThread {
+  form: SideChatForm;
+  /** Where it came from; `null` while that is being read. */
+  parent: SideChatParent | null;
+  /** Close side chat: it goes away, nothing is deleted. */
+  onClose: () => void;
+  /** The stacked side chat's back link, Back and Escape: the parent at the parent message. */
+  onBackToParent: () => void;
+  /** The excerpt was pressed: the parent shows the parent message with the excerpt highlighted. */
+  onRevealInParent: () => void;
+}
+
 /** What the detached window adds around its thread: what the window does when the discussion changes. */
 export interface PageThreadChrome {
   /** The discussion no longer exists (it was deleted); the window has nothing left to show. */
@@ -121,6 +155,9 @@ export function DiscussionThread({
   onOpenDocument,
   panel,
   page,
+  sideChats,
+  sideChat,
+  sideChatOrigin,
 }: {
   /** The discussion to show; `null` shows an empty thread. */
   conversationId: string | null;
@@ -135,6 +172,12 @@ export function DiscussionThread({
   panel?: ThreadPanelControls;
   /** Required for the `page` presentation. */
   page?: PageThreadChrome;
+  /** Set where this thread can start side chats and show their links. */
+  sideChats?: ParentSideChats | undefined;
+  /** Set where this thread is a side chat shown by a layout (card, column or stacked). */
+  sideChat?: SideChatOfThread | undefined;
+  /** Set where this thread is a side chat shown alone in place of a thread, as its parent was deleted. */
+  sideChatOrigin?: SideChatParent | undefined;
 }) {
   const discussions = useDiscussions();
   const { specificationId, anchors } = discussions;
@@ -166,6 +209,8 @@ export function DiscussionThread({
       : null,
   );
 
+  const own = useRef<HTMLDivElement>(null);
+  const isSideChat = sideChat !== undefined;
   const [actionFailure, setActionFailure] = useState<string | null>(null);
   // What an action on another person's message did that is not a failure (e.g. kept as a follow-up).
   const [actionNotice, setActionNotice] = useState<string | null>(null);
@@ -180,6 +225,9 @@ export function DiscussionThread({
   const [preview, setPreview] = useState<{ images: readonly MessageAttachment[]; index: number } | null>(
     null,
   );
+  // The selection in a message, the excerpt being replied to, and the thread's reply draft (SPEC-033).
+  const [messageSelection, setMessageSelection] = useState<MessageSelection | null>(null);
+  const [replying, setReplying] = useState<ReplyTarget | null>(null);
   const [find, setFind] = useState<ReaderControls["find"]>({ open: false, focusRequest: 0, step: null });
   const [findTarget, setFindTarget] = useState<FindTarget | null>(null);
   // Resolve and Reopen wait for the core; Copy says it worked for a moment.
@@ -221,6 +269,8 @@ export function DiscussionThread({
     setDeleting(false);
     setPreview(null);
     setCopied(false);
+    setMessageSelection(null);
+    setReplying(null);
     setFind((current) => ({ ...current, open: false }));
   }
 
@@ -230,8 +280,14 @@ export function DiscussionThread({
   useEffect(
     () =>
       addFindOverride((request) => {
+        // A side chat finds in its own thread; its parent's find leaves focus inside the side chat alone.
+        const active = document.activeElement;
+        const inSideChatRegion = active?.closest('[aria-label="Side chat"]') != null;
         const inside =
-          shown && (presentation === "page" || scope.current?.contains(document.activeElement) === true);
+          shown &&
+          (isSideChat
+            ? own.current?.contains(active) === true
+            : !inSideChatRegion && (presentation === "page" || scope.current?.contains(active) === true));
         if (!inside || selectedId === null) return false;
         setFind((current) =>
           request !== "open" && current.open
@@ -240,7 +296,7 @@ export function DiscussionThread({
         );
         return true;
       }),
-    [addFindOverride, shown, presentation, scope, selectedId],
+    [addFindOverride, shown, presentation, scope, selectedId, isSideChat],
   );
 
   // The detached window follows its discussion: a deleted one leaves it nothing to show, and a
@@ -467,15 +523,52 @@ export function DiscussionThread({
     },
     [messages],
   );
+  // Copy puts each excerpt reply first, as a quote followed by its note (REQ-252.4).
   const copyMessage = useCallback(
     (messageId: string) => {
       const copied = messages?.find((message) => message.id === messageId);
       return copied === undefined
         ? Promise.reject(new Error("the message is no longer in this discussion"))
-        : messageText(copied.body);
+        : messageText(copied.body).then((text) => excerptRepliesMarkdown(copied.excerpt_replies) + text);
     },
     [messages],
   );
+  // The thread's reply draft is where Reply puts its chips; it is the composer's own draft.
+  const { canComment } = useDiscussionScope();
+  const ownerDrafts = useOwnerDrafts();
+  const { loaded: draftsLoaded, replyDraft } = ownerDrafts;
+  const [reply, setReply] = useState<{ conversationId: string; draft: Draft } | null>(null);
+  useEffect(() => {
+    if (!draftsLoaded || !canComment || selectedId === null) return;
+    let current = true;
+    replyDraft(selectedId).then(
+      (draft) => {
+        if (current) setReply({ conversationId: selectedId, draft });
+      },
+      (error: unknown) => {
+        if (current) setActionFailure(`Replies to excerpts are unavailable: ${describeFailure(error)}`);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [draftsLoaded, canComment, replyDraft, selectedId]);
+  const replyDraftOfThread = reply?.conversationId === selectedId ? reply.draft : null;
+  const origin = sideChat?.parent ?? sideChatOrigin ?? null;
+  const inSideChat = sideChat !== undefined || sideChatOrigin !== undefined;
+  const startSideChat = sideChats?.onStart;
+  const startSideChatAbout = useCallback(
+    (messageId: string, excerpt: string) => {
+      setMessageSelection(null);
+      startSideChat?.(messageId, excerpt).catch((error: unknown) => {
+        setActionFailure(`The side chat could not be started: ${describeFailure(error)}`);
+      });
+    },
+    [startSideChat],
+  );
+  const openSideChatLink = sideChats?.onOpen;
+  const messageReveal = sideChats?.reveal ?? null;
+  const onMessageRevealed = sideChats?.onRevealed;
 
   if (selectedId === null) {
     return (
@@ -560,6 +653,8 @@ export function DiscussionThread({
     run(() => renameConversation(conversation.id, conversation.title, title));
   };
 
+  // A side chat in its card or column keeps its bar small: Resolve and Reopen are in the menu.
+  const floatingSideChat = sideChat !== undefined && sideChat.form !== "stacked";
   const reattachable =
     presentation === "pane" &&
     anchor !== undefined &&
@@ -584,7 +679,20 @@ export function DiscussionThread({
           },
         ]),
     { label: "Copy as Markdown", onSelect: copyDiscussion },
-    ...(presentation === "pane" ? [{ label: "Open in window", onSelect: openInWindow }] : []),
+    ...(presentation === "pane" || floatingSideChat
+      ? [{ label: "Open in window", onSelect: openInWindow }]
+      : []),
+    ...(floatingSideChat && conversation !== null
+      ? [
+          {
+            label: conversation.resolved ? "Reopen" : "Resolve",
+            disabled: resolving,
+            onSelect: () => {
+              toggleResolved(conversation);
+            },
+          },
+        ]
+      : []),
     ...(reattachable
       ? [
           {
@@ -622,9 +730,25 @@ export function DiscussionThread({
       : undefined;
 
   return (
-    <div className="discussion-thread" data-presentation={presentation} style={columnStyle}>
+    <div
+      ref={own}
+      className="discussion-thread"
+      data-presentation={presentation}
+      data-side-chat={sideChat?.form ?? (sideChatOrigin === undefined ? undefined : "alone")}
+      style={columnStyle}
+    >
       <ThreadBar
-        panel={panel}
+        panel={sideChat?.form === "stacked" || sideChat === undefined ? panel : undefined}
+        sideChat={
+          sideChat === undefined
+            ? undefined
+            : {
+                form: sideChat.form,
+                parentTitle: displayTitle(sideChat.parent?.parent_title ?? "Parent discussion"),
+                onBackToParent: sideChat.onBackToParent,
+                onClose: sideChat.onClose,
+              }
+        }
         participants={
           showPeople ? (
             <>
@@ -709,7 +833,8 @@ export function DiscussionThread({
           )
         }
         actions={
-          conversation !== null && (
+          conversation !== null &&
+          !floatingSideChat && (
             <Button
               size="small"
               disabled={resolving}
@@ -737,6 +862,12 @@ export function DiscussionThread({
           />
         }
       />
+      {inSideChat && (
+        <SideChatExcerpt
+          parent={origin}
+          onReveal={sideChat === undefined ? undefined : sideChat.onRevealInParent}
+        />
+      )}
       {anchor !== undefined && attachment !== undefined && (
         <PassageHeader
           anchor={anchor}
@@ -826,7 +957,35 @@ export function DiscussionThread({
           onShowInstructions={showInstructions}
           onOpenAttachment={openMessageAttachment}
           onRunFailureAction={failure.act}
-          onEscape={panel?.onBack}
+          onEscape={
+            sideChat === undefined
+              ? panel?.onBack
+              : sideChat.form === "stacked"
+                ? sideChat.onBackToParent
+                : sideChat.onClose
+          }
+          overlay={
+            replyDraftOfThread !== null && (messageSelection !== null || replying !== null) ? (
+              <MessageSelectionOverlay
+                draft={replyDraftOfThread}
+                selection={messageSelection}
+                replying={replying}
+                inSideChat={inSideChat}
+                canStartSideChat={sideChats !== undefined && canComment}
+                onReply={(target) => {
+                  setReplying(target);
+                }}
+                onCloseReply={() => {
+                  setReplying(null);
+                }}
+                onStartSideChat={startSideChatAbout}
+              />
+            ) : undefined
+          }
+          onMessageSelection={shown ? setMessageSelection : undefined}
+          onOpenSideChat={openSideChatLink}
+          messageReveal={messageReveal}
+          onMessageRevealed={onMessageRevealed}
           onFindTarget={setFindTarget}
           startAt="end"
           endRequest={endRequest}
@@ -915,6 +1074,7 @@ export function DiscussionThread({
           onDeleted={() => {
             setDeleting(false);
             if (discussions.selectedId === selectedId) discussions.select(null);
+            sideChat?.onClose();
             page?.onGone();
           }}
           onClose={() => {
