@@ -3,7 +3,7 @@ use super::*;
 use crate::collaboration::protocol::frame::{Frame, FrameLimits};
 
 const LOCAL_HELLO: &str = concat!(
-    r#"{"major":1,"min_minor":0,"max_minor":0,"#,
+    r#"{"major":1,"min_minor":1,"max_minor":1,"#,
     r#""required":["durable-review","verified-objects","role-enforcement"],"#,
     r#""optional":["presence","presence-activity","agent-requests","attachments","design"],"#,
     r#""limits":{"control_frame_bytes":262144,"event_batch_events":128,"object_credits":8,"#,
@@ -77,7 +77,7 @@ fn refuses_malformed_hellos() {
         Err(DecodeError::DuplicateKey)
     );
     assert_eq!(
-        decode(&LOCAL_HELLO.replace(r#""min_minor":0"#, r#""min_minor":1"#)),
+        decode(&LOCAL_HELLO.replace(r#""min_minor":1"#, r#""min_minor":2"#)),
         Err(DecodeError::Inconsistent)
     );
     assert_eq!(
@@ -95,7 +95,7 @@ fn refuses_malformed_hellos() {
         Err(DecodeError::Schema)
     );
     assert_eq!(
-        decode(&LOCAL_HELLO.replace(r#""max_minor":0"#, r#""max_minor":65536"#)),
+        decode(&LOCAL_HELLO.replace(r#""max_minor":1"#, r#""max_minor":65536"#)),
         Err(DecodeError::Schema)
     );
     // Limits must be an object, not a positional array.
@@ -117,6 +117,30 @@ fn refuses_malformed_hellos() {
         Err(DecodeError::TooManyItems {
             limit: MAX_CAPABILITIES
         })
+    );
+}
+
+/// SPEC-033 D19: a peer of an older build (minor 0) has no common minor in either direction, so
+/// the join is refused in Hello; the joining person is told to update.
+#[test]
+fn excerpt_share_a_minor_zero_peer_is_refused_in_hello() {
+    let older = decode(
+        &LOCAL_HELLO
+            .replace(r#""min_minor":1"#, r#""min_minor":0"#)
+            .replace(r#""max_minor":1"#, r#""max_minor":0"#),
+    )
+    .unwrap();
+    assert_eq!(
+        negotiate(&Hello::local(), &older),
+        Err(Incompatible::NoCommonMinor)
+    );
+    assert_eq!(
+        negotiate(&older, &Hello::local()),
+        Err(Incompatible::NoCommonMinor)
+    );
+    assert_eq!(
+        negotiate(&Hello::local(), &Hello::local()).unwrap().minor,
+        1
     );
 }
 
@@ -171,7 +195,7 @@ fn reports_each_incompatibility() {
         negotiate(
             &local,
             &Hello {
-                min_minor: 1,
+                min_minor: 2,
                 max_minor: 4,
                 ..Hello::local()
             }
