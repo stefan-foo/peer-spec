@@ -3,8 +3,9 @@
 // behind a running turn is delivered after it. Each message asks the agent to join two halves of a
 // code word, so a reply that holds the whole word proves the person's text reached the model.
 // Paid model calls: run deliberately with `node scripts/e2e/run.mjs real-agents`.
-// PEER_SPEC_E2E_REAL_PROVIDERS (default "opencode,claude") picks the providers;
-// PEER_SPEC_REAL_OPENCODE / PEER_SPEC_REAL_CLAUDE override the executables.
+// PEER_SPEC_E2E_REAL_PROVIDERS (default "opencode,claude,codex") picks the providers;
+// PEER_SPEC_REAL_OPENCODE / PEER_SPEC_REAL_CLAUDE / PEER_SPEC_REAL_CODEX override the executables and
+// PEER_SPEC_REAL_CODEX_MODEL names Codex's model.
 
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -30,6 +31,12 @@ const PROVIDERS = {
   claude: {
     executable: process.env.PEER_SPEC_REAL_CLAUDE ?? join(homedir(), ".local", "bin", "claude.exe"),
     choice: { model: { provider: "claude", model_id: "haiku" }, reasoning_effort: null, integrations: null },
+  },
+  // Codex lists its models at discovery; a small one keeps the paid calls cheap.
+  codex: {
+    executable: process.env.PEER_SPEC_REAL_CODEX ?? join(process.env.APPDATA ?? "", "npm", "node_modules", "@openai", "codex",
+      "node_modules", "@openai", "codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe"),
+    choice: { model: { provider: "codex", model_id: process.env.PEER_SPEC_REAL_CODEX_MODEL ?? null }, reasoning_effort: null, integrations: null },
   },
 };
 
@@ -65,7 +72,7 @@ async function waitForWord(window, conversationId, runId, word, label) {
 }
 
 export async function run(app) {
-  const providers = (process.env.PEER_SPEC_E2E_REAL_PROVIDERS ?? "opencode,claude").split(",").map((value) => value.trim()).filter(Boolean);
+  const providers = (process.env.PEER_SPEC_E2E_REAL_PROVIDERS ?? "opencode,claude,codex").split(",").map((value) => value.trim()).filter(Boolean);
   await addFixtureProject(app);
   for (const provider of providers) {
     const setup = PROVIDERS[provider];
@@ -87,10 +94,15 @@ export async function run(app) {
     // takes longer than one evaluation may, so start it without awaiting it and wait for its result.
     await window.evaluate(`void window.__TAURI_INTERNALS__.invoke("discover_agent", ${JSON.stringify({ operation_id: randomUUID() })}).catch(() => {}); true`);
     const wanted = PROVIDERS[provider].choice;
-    const listed = (setup) => setup?.models.find((candidate) => candidate.provider === wanted.model.provider && candidate.id === wanted.model.model_id);
-    const model = await window.waitUntil(`${provider} to list ${wanted.model.model_id}`,
+    // Without a named model (Codex), the provider's smallest-sounding model ("mini"), else its first.
+    const listed = (setup) => {
+      const offered = setup?.models.filter((candidate) => candidate.provider === wanted.model.provider) ?? [];
+      if (wanted.model.model_id !== null) return offered.find((candidate) => candidate.id === wanted.model.model_id);
+      return offered.find((candidate) => candidate.id.includes("mini")) ?? offered[0];
+    };
+    const model = await window.waitUntil(`${provider} to list ${wanted.model.model_id ?? "a model"}`,
       async () => listed(await invoke(window, "latest_agent_setup")), { timeout: 180_000 });
-    const choice = { ...wanted, reasoning_effort: model.default_reasoning_effort };
+    const choice = { ...wanted, model: { ...wanted.model, model_id: model.id }, reasoning_effort: model.default_reasoning_effort };
     // A turn needs a Settings default; make this provider's model the default for its part.
     await invoke(window, "configure_agent", { defaults: { model: choice.model, reasoning_effort: choice.reasoning_effort } });
 
