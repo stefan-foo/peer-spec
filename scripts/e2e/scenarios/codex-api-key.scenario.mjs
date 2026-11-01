@@ -2,16 +2,20 @@
 // field, Show / Hide, Save disabled while empty); Save passes the key to the fake Codex's own key
 // login, the sheet closes and the row and details read "API key" from what Codex reports; Sign out
 // asks Codex to remove it. The key never shows in the page after Save. Screenshots never show the
-// key in clear text: light, dark and 900 px.
+// key in clear text: light, dark and 900 px. A key Codex refuses keeps the sheet open with "The key was
+// not saved" and the core's message, which quotes neither the key nor Codex's own text (the fake
+// Codex's error does quote the key); the field is empty again, Codex stays Not signed in, and Cancel
+// or Escape closes the sheet (light and dark).
 
 import { StepFailure } from "../window.mjs";
 import { codexKeyAccount, installFakeProvider, text, waitForParts } from "./fake-provider.mjs";
 
 export const name = "codex-api-key";
 export const description =
-  "Settings > Providers: Codex's Use API key… sheet (masked, Show / Hide, Save disabled while empty), Save signs Codex in with the key (row and details read API key), Sign out returns to Not signed in; the key never stays in the page; light, dark and 900 px screenshots (needs fake-codex)";
+  "Settings > Providers: Codex's Use API key… sheet (masked, Show / Hide, Save disabled while empty), Save signs Codex in with the key (row and details read API key), Sign out returns to Not signed in; the key never stays in the page; a refused key keeps the sheet open with an error that never quotes the key, an empty field and Codex still Not signed in, and Cancel or Escape closes it; light, dark and 900 px screenshots (needs fake-codex)";
 
 const KEY = "sk-proj-e2e-fixture-accepted-7Qx2";
+const REFUSED = "sk-proj-e2e-fixture-refused-9Kp4";
 const VIEW = ".settings-view";
 const CODEX_ROW = `${VIEW} .provider-layout [role=option]:nth-child(1)`;
 const DETAILS = `${VIEW} .provider-details`;
@@ -28,6 +32,29 @@ async function expectKeyGone(window, when) {
   if (found !== null) throw new StepFailure(`The API key is still in the page (${found}) ${when}.`);
 }
 
+/** Saves the refused key in the open sheet and checks the refusal; the sheet stays open. */
+async function saveRefusedKey(window) {
+  await window.clickByName("Use API key…", { role: "button" });
+  await window.waitForSelector(FIELD);
+  await window.type(REFUSED);
+  await window.clickByName("Save", { role: "button" });
+  await waitForParts(window, "the refusal in the sheet", SHEET, "The key was not saved", "Codex refused the API key");
+  const after = await window.evaluate(`(() => {
+    const key = ${JSON.stringify(REFUSED)};
+    return {
+      field: document.querySelector(${JSON.stringify(FIELD)})?.value ?? null,
+      inPage: document.documentElement.outerHTML.includes(key),
+      codexText: document.documentElement.outerHTML.includes("Invalid API key"),
+    };
+  })()`);
+  if (after.field !== "") throw new StepFailure("The key field still holds the refused key.");
+  if (after.inPage) throw new StepFailure("The refused key shows in the page.");
+  if (after.codexText) throw new StepFailure("Codex's own error text, which quotes the key, shows in the page.");
+  await waitForParts(window, "Codex still Not signed in", CODEX_ROW, "Not signed in");
+}
+
+const sheetClosed = (window) => window.evaluate(`document.querySelector(${JSON.stringify(SHEET)}) === null`);
+
 export async function run(app) {
   const { window } = app;
   await window.waitForText("No projects", { timeout: 20_000 });
@@ -40,6 +67,13 @@ export async function run(app) {
   await window.clickByName("Check again", { role: "button" });
   await waitForParts(window, "Codex to read Not signed in", CODEX_ROW, "Codex", "Not signed in");
   await waitForParts(window, "the Codex sign-in buttons", DETAILS, "Use API key…", "Sign in");
+
+  // A refused key: the sheet stays open with the core's message; Cancel closes it.
+  await saveRefusedKey(window);
+  await window.screenshot("00-key-refused-light");
+  await window.clickByName("Cancel", { role: "button" });
+  await window.waitUntil("the key sheet to close on Cancel", () => sheetClosed(window));
+  await waitForParts(window, "the sign-in buttons after Cancel", DETAILS, "Use API key…", "Sign in");
 
   await window.clickByName("Use API key…", { role: "button" });
   await window.waitForSelector(FIELD);
@@ -92,6 +126,12 @@ export async function run(app) {
   await waitForParts(window, "Codex to read Not signed in again", CODEX_ROW, "Not signed in");
   await waitForParts(window, "the sign-in buttons again", DETAILS, "Use API key…", "Sign in");
   await window.screenshot("06-signed-out-dark");
+
+  // The refusal in dark; Escape closes the sheet first, then Settings.
+  await saveRefusedKey(window);
+  await window.screenshot("07-key-refused-dark");
+  await window.press("Escape");
+  await window.waitUntil("the key sheet to close on Escape", () => sheetClosed(window));
   await window.press("Escape");
   await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}) === null`));
 }

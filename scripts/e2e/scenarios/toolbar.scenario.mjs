@@ -19,6 +19,8 @@ import {
 
 export const name = "toolbar";
 export const description = "read the title bar's breadcrumb, specification switcher, search field and app menu, the document bar's tabs, Documents pop-up and View menu, the shrink order down to 900 px without wrapping, then Home's title bar";
+/** Runs alone: it maximizes and restores the OS window. */
+export const exclusive = true;
 
 /** The specification name, the tabs and which of them the strip's box cuts off, read in the page. */
 const titleBarLayout = `(() => {
@@ -403,12 +405,9 @@ export async function run(app) {
 
   await checkNarrowTitleBar(window);
 
-  // A reopened window returns to the specification it last showed (the home scenario checks that);
-  // choosing the Home row shows Home, whose title bar has no switcher and no document bar.
-  await app.restart();
-  const home = app.window;
-  await home.waitForSelector("button.sidebar-home-row", { timeout: 20_000 });
-  await home.waitForSelector(".titlebar-content .titlebar-crumb-specification", { timeout: 20_000 });
+  // Choosing the Home row shows Home, whose title bar has no switcher and no document bar (the home
+  // scenario checks that a reopened window returns to the specification it last showed).
+  const home = window;
   await home.click("button.sidebar-home-row");
   await home.waitForSelector("main.home", { timeout: 20_000 });
   const contents = await titleBarContents(home);
