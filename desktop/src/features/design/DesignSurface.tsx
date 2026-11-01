@@ -288,9 +288,7 @@ export function DesignSurface({
   const selected = selection.selection;
   const selectedElement =
     selected === null || selected.place.kind === "area" || selected.place.kind === "screen" ? null : selected.place;
-  // An open area is drawn only at the size it was drawn at, as the kept ones are.
-  const selectedAreaRegion = selected?.place.kind === "area" ? areaRegion(selected.place.input) : null;
-  const selectedRegion = selectedAreaRegion === null ? null : regionBox(selectedAreaRegion, viewport);
+  const selectedRegion = selected?.place.kind === "area" ? selected.place.box : null;
   const selectedOffset = selectedElement?.offset ?? null;
   const selectedAt = useMemo<MarkPosition | null>(
     () => (selectedRegion !== null ? { area: selectedRegion } : selectedOffset !== null ? { offset: selectedOffset } : null),
