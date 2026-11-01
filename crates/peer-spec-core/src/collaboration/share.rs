@@ -434,6 +434,80 @@ pub struct MessagePostedBody {
     pub replies_to: Option<WireUuid>,
 }
 
+/// One excerpt reply of a shared message (SPEC-033 REQ-259): the quoted message of the same
+/// discussion, the excerpt and the author's note, as [`crate::conversations::ExcerptReply`]
+/// stores them. Whether the source was withdrawn later is each reader's own state, never sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireExcerptReply {
+    pub source_message: WireUuid,
+    pub excerpt: String,
+    pub note: String,
+}
+
+/// `ExcerptRepliesRecorded` (SPEC-033): excerpt replies of `message` in order, the first of them
+/// at position `first` of the message's list. Written in the batch of the message's
+/// `MessagePosted`, right after it, so no participant (or their agent) reads the message
+/// without them. A message whose excerpt replies do not fit one record within the event batch
+/// bound has several consecutive records ([`excerpt_reply_records`]); `first` lets a store that
+/// already holds some of them (the author's own, or one applied through another session of the
+/// same host) apply each record once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExcerptRepliesRecordedBody {
+    pub message: WireUuid,
+    pub first: u32,
+    pub replies: Vec<WireExcerptReply>,
+}
+
+/// Most serialized bytes of the excerpt replies one [`ExcerptRepliesRecordedBody`] carries: half
+/// the protocol's control frame bound, so the record with its envelope always fits an event
+/// batch. A single larger excerpt reply (a 4,000-character excerpt with a 64 KiB note stays
+/// below it) still gets a record of its own.
+pub const MAX_EXCERPT_REPLY_RECORD_BYTES: usize = 128 * 1024;
+
+/// The `ExcerptRepliesRecorded` bodies of `message`'s `replies`, in order, each within
+/// [`MAX_EXCERPT_REPLY_RECORD_BYTES`]; none for a message without excerpt replies.
+pub fn excerpt_reply_records(
+    message: WireUuid,
+    replies: Vec<WireExcerptReply>,
+) -> Vec<ExcerptRepliesRecordedBody> {
+    let mut records: Vec<ExcerptRepliesRecordedBody> = Vec::new();
+    let mut size: usize = 0;
+    // At most `MAX_EXCERPT_REPLIES` (20) replies, so every position fits a `u32`.
+    for (position, reply) in (0u32..).zip(replies) {
+        let added = serde_json::to_vec(&reply).map_or(usize::MAX, |bytes| bytes.len());
+        match records.last_mut() {
+            Some(last) if size.saturating_add(added) <= MAX_EXCERPT_REPLY_RECORD_BYTES => {
+                last.replies.push(reply);
+                size += added;
+            }
+            _ => {
+                records.push(ExcerptRepliesRecordedBody {
+                    message,
+                    first: position,
+                    replies: vec![reply],
+                });
+                size = added;
+            }
+        }
+    }
+    records
+}
+
+/// `SideChatLinked` (SPEC-033): the discussion `conversation` is a side chat of
+/// `parent_message` in `parent_conversation`, about `excerpt`. Written in the batch of the side
+/// chat's first message, only for a side chat visible to everyone whose parent the session
+/// discloses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SideChatLinkedBody {
+    pub conversation: WireUuid,
+    pub parent_conversation: WireUuid,
+    pub parent_message: WireUuid,
+    pub excerpt: String,
+}
+
 /// `MessageCorrected`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -526,6 +600,20 @@ pub struct CreateDiscussionInput {
     /// command for a host without it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub design: Option<DesignPost>,
+    /// The parent of a side chat visible to everyone (SPEC-033 REQ-259.3); `None` for any other
+    /// discussion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_chat: Option<WireSideChat>,
+}
+
+/// Where a guest's new side chat came from: a disclosed message of a disclosed discussion and
+/// the excerpt selected there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireSideChat {
+    pub parent_conversation: WireUuid,
+    pub parent_message: WireUuid,
+    pub excerpt: String,
 }
 
 /// `PostMessage` (Commenter): a human message, or the author's own agent's answer.
@@ -548,6 +636,9 @@ pub struct PostMessageInput {
     /// command for a host without it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub design: Option<DesignPost>,
+    /// The message's excerpt replies in order (SPEC-033 REQ-259.2); always present, empty when it
+    /// has none.
+    pub excerpt_replies: Vec<WireExcerptReply>,
 }
 
 /// `CorrectOwnMessage` (Commenter, own human messages only).

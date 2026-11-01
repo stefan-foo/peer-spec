@@ -300,6 +300,10 @@ pub enum ReaderLineSpacing {
 pub const NAVIGATOR_WIDTH: std::ops::RangeInclusive<u32> = 200..=360;
 /// The pixel range of [`PresentationPreferences::discussions_panel_width`].
 pub const DISCUSSIONS_PANEL_WIDTH: std::ops::RangeInclusive<u32> = 300..=520;
+/// The pixel range of [`PresentationPreferences::side_chat_width`].
+pub const SIDE_CHAT_WIDTH: std::ops::RangeInclusive<u32> = 280..=960;
+/// The pixel range of [`PresentationPreferences::side_chat_height`].
+pub const SIDE_CHAT_HEIGHT: std::ops::RangeInclusive<u32> = 320..=1600;
 /// The pixel range of [`PresentationPreferences::reader_size`].
 pub const READER_SIZE: std::ops::RangeInclusive<u32> = 12..=22;
 /// The most projects [`PresentationPreferences::collapsed_projects`] names.
@@ -339,6 +343,15 @@ pub struct PresentationPreferences {
     /// The pinned Discussions panel's width in pixels, 300 to 520 ([`DISCUSSIONS_PANEL_WIDTH`]).
     #[serde(default = "default_discussions_panel_width")]
     pub discussions_panel_width: u32,
+    /// The width in pixels of side chats on this device (SPEC-033 REQ-254.1), 280 to 960
+    /// ([`SIDE_CHAT_WIDTH`]): a card's and the expanded browser's column. A side chat is never
+    /// wider than the room it is shown in.
+    #[serde(default = "default_side_chat_width")]
+    pub side_chat_width: u32,
+    /// The height in pixels of a side chat card on this device, 320 to 1600
+    /// ([`SIDE_CHAT_HEIGHT`]). A card is never taller than its area.
+    #[serde(default = "default_side_chat_height")]
+    pub side_chat_height: u32,
     /// The ids of the projects collapsed in the navigator; every other project is expanded, so a
     /// newly added project starts expanded. Collapse all lists every open project and expand
     /// all clears the list. Ids of closed projects may remain; at most
@@ -385,6 +398,12 @@ fn default_navigator_width() -> u32 {
 fn default_discussions_panel_width() -> u32 {
     360
 }
+fn default_side_chat_width() -> u32 {
+    320
+}
+fn default_side_chat_height() -> u32 {
+    480
+}
 fn default_reader_size() -> u32 {
     15
 }
@@ -402,6 +421,8 @@ impl Default for PresentationPreferences {
             navigator_pinned: default_navigator_pinned(),
             navigator_width: default_navigator_width(),
             discussions_panel_width: default_discussions_panel_width(),
+            side_chat_width: default_side_chat_width(),
+            side_chat_height: default_side_chat_height(),
             collapsed_projects: Vec::new(),
             collapsed_model_providers: Vec::new(),
             reader_font: ReaderFont::default(),
@@ -458,6 +479,13 @@ impl PresentationPreferences {
         {
             return Err(WorkbenchError::InvalidInput(
                 "The navigator or Discussions panel width is out of range.".into(),
+            ));
+        }
+        if !SIDE_CHAT_WIDTH.contains(&self.side_chat_width)
+            || !SIDE_CHAT_HEIGHT.contains(&self.side_chat_height)
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "The side chat size is out of range.".into(),
             ));
         }
         if self.collapsed_projects.len() > MAX_COLLAPSED_PROJECTS
@@ -795,6 +823,8 @@ impl Workbench {
         preferences.discussions_panel_width = preferences
             .discussions_panel_width
             .min(*DISCUSSIONS_PANEL_WIDTH.end());
+        preferences.side_chat_width = preferences.side_chat_width.min(*SIDE_CHAT_WIDTH.end());
+        preferences.side_chat_height = preferences.side_chat_height.min(*SIDE_CHAT_HEIGHT.end());
         preferences.validate()?;
         Ok(preferences)
     }
@@ -1148,6 +1178,10 @@ mod tests {
             ),
             (248, 360)
         );
+        assert_eq!(
+            (preferences.side_chat_width, preferences.side_chat_height),
+            (320, 480)
+        );
         assert!(preferences.collapsed_projects.is_empty());
         assert!(preferences.collapsed_model_providers.is_empty());
         assert_eq!(preferences.reader_font, ReaderFont::SystemSans);
@@ -1162,6 +1196,8 @@ mod tests {
         preferences.navigator_pinned = false;
         preferences.navigator_width = 200;
         preferences.discussions_panel_width = 520;
+        preferences.side_chat_width = 280;
+        preferences.side_chat_height = 1600;
         preferences.collapsed_projects = vec![uuid::Uuid::new_v4().to_string()];
         preferences.collapsed_model_providers = vec![ProviderKind::ClaudeCode];
         preferences.reader_font = ReaderFont::Charter;
@@ -1186,11 +1222,15 @@ mod tests {
         let app = Workbench::new(root.to_str().unwrap()).unwrap();
         assert_eq!(app.presentation_preferences().unwrap(), preferences);
 
-        let refused: [fn(&mut PresentationPreferences); 9] = [
+        let refused: [fn(&mut PresentationPreferences); 13] = [
             |p| p.navigator_width = 199,
             |p| p.navigator_width = 361,
             |p| p.discussions_panel_width = 299,
             |p| p.discussions_panel_width = 521,
+            |p| p.side_chat_width = 279,
+            |p| p.side_chat_width = 961,
+            |p| p.side_chat_height = 319,
+            |p| p.side_chat_height = 1601,
             |p| p.reader_size = 11,
             |p| p.reader_size = 23,
             |p| p.collapsed_projects.push(p.collapsed_projects[0].clone()),
@@ -1277,6 +1317,8 @@ mod tests {
             let saved = PresentationPreferences {
                 navigator_width,
                 discussions_panel_width,
+                side_chat_width: discussions_panel_width.saturating_add(440),
+                side_chat_height: discussions_panel_width.saturating_add(1080),
                 appearance: "dark".into(),
                 ..PresentationPreferences::default()
             };
@@ -1285,15 +1327,26 @@ mod tests {
             let loaded = app.presentation_preferences().unwrap();
             assert_eq!(loaded.navigator_width, 360);
             assert_eq!(loaded.discussions_panel_width, 520);
+            assert_eq!(
+                (loaded.side_chat_width, loaded.side_chat_height),
+                (960, 1600)
+            );
             assert_eq!(loaded.appearance, "dark");
             assert_eq!(std::fs::read(&path).unwrap(), bytes, "loading is read-only");
             app.save_presentation_preferences(loaded.clone()).unwrap();
             assert_eq!(app.presentation_preferences().unwrap(), loaded);
         }
-        for (navigator_width, discussions_panel_width) in [(199, 720), (480, 299)] {
+        for (navigator_width, discussions_panel_width, side_chat_width, side_chat_height) in [
+            (199, 720, 320, 480),
+            (480, 299, 320, 480),
+            (248, 360, 279, 480),
+            (248, 360, 320, 319),
+        ] {
             let invalid = PresentationPreferences {
                 navigator_width,
                 discussions_panel_width,
+                side_chat_width,
+                side_chat_height,
                 ..PresentationPreferences::default()
             };
             std::fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();

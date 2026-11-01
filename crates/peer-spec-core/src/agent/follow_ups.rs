@@ -4,8 +4,8 @@
 //! messages waiting.
 //!
 //! - **Queue** ([`Workbench::queue_follow_up`]) takes a saved reply-draft revision in one
-//!   transaction, idempotently by its submission identity like `submit_and_act`: the text and
-//!   attachments move into the list and the draft is cleared as a submission clears it. Every
+//!   transaction, idempotently by its submission identity like `submit_and_act`: the text,
+//!   attachments and excerpt replies move into the list and the draft is cleared as a submission clears it. Every
 //!   message is a row of its own, posted as its own message and turn, so what is shown is exactly
 //!   what will be posted. When the discussion has neither a turn nor waiting
 //!   follow-ups, the call is a plain `submit_and_act` and its receipt says so. A composer steer
@@ -39,7 +39,7 @@ use super::{
     },
 };
 use crate::attachments::{Attachment, Holder};
-use crate::conversations::{ComposerRecipient, Draft, valid_id};
+use crate::conversations::{ComposerRecipient, Draft, ExcerptReply, excerpt_replies, valid_id};
 use crate::{ChangeKind, Workbench, WorkbenchError, WriterSection, wire::required_option};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -191,6 +191,8 @@ pub struct FollowUp {
     pub state: FollowUpState,
     /// The files it posts with its text, in order.
     pub attachments: Vec<Attachment>,
+    /// The excerpts it replies to, in order; posted with its text.
+    pub excerpt_replies: Vec<ExcerptReply>,
 }
 
 /// A discussion's follow-ups in delivery order, at the version a `FollowUpsChanged` notice names.
@@ -448,13 +450,13 @@ impl Workbench {
             &request.draft_id,
             request.draft_revision,
         )?;
-        let attachments = crate::attachments::list(
-            &transaction,
-            Holder::Draft {
-                draft_id: &request.draft_id,
-                revision: request.draft_revision,
-            },
-        )?;
+        let draft_holder = Holder::Draft {
+            draft_id: &request.draft_id,
+            revision: request.draft_revision,
+        };
+        let attachments = crate::attachments::list(&transaction, draft_holder)?;
+        let replies = excerpt_replies::list(&transaction, draft_holder)?;
+        excerpt_replies::require_sources(&transaction, Some(conversation_id.as_str()), &replies)?;
         if follow_ups.len() >= MAX_FOLLOW_UPS {
             return Err(WorkbenchError::Limit(format!(
                 "A discussion keeps at most {MAX_FOLLOW_UPS} follow-ups. Send or remove one first."
@@ -472,6 +474,7 @@ impl Workbench {
             params![follow_up_id, conversation_id, body, mode.stored(), choice],
         )?;
         crate::attachments::append(&transaction, Holder::FollowUp(&follow_up_id), &attachments)?;
+        excerpt_replies::append(&transaction, Holder::FollowUp(&follow_up_id), &replies)?;
         // A turn that ended meanwhile leaves the row waiting: its end delivers it.
         let steered = match steering {
             Some((target, prepared)) => matches!(
@@ -562,6 +565,7 @@ impl Workbench {
             expected_draft_revision,
             &follow_up.body,
             &follow_up.attachments,
+            &follow_up.excerpt_replies,
         )?;
         transaction.execute(
             "DELETE FROM discussion_follow_ups WHERE id=?1",
@@ -870,6 +874,12 @@ impl Workbench {
             submission_id: submission_id.to_owned(),
             action,
         };
+        // A source withdrawn while the follow-up waited refuses its delivery (REQ-252.2).
+        excerpt_replies::require_sources(
+            transaction,
+            Some(conversation_id),
+            &follow_up.excerpt_replies,
+        )?;
         let mut reason = None;
         if let Some((target, prepared)) = steer {
             match steering::admit(transaction, prepared, target, submission_id, &follow_up.id)? {
@@ -1385,6 +1395,7 @@ fn decode(row: Row, position: i64) -> Result<FollowUp, WorkbenchError> {
         version,
         state,
         attachments: Vec::new(),
+        excerpt_replies: Vec::new(),
     })
 }
 
@@ -1407,8 +1418,11 @@ fn load_all(
     let ids: Vec<String> = follow_ups.iter().map(|item| item.id.clone()).collect();
     let mut attachments =
         crate::attachments::list_many(connection, crate::attachments::HolderKind::FollowUp, &ids)?;
+    let mut replies =
+        excerpt_replies::list_many(connection, crate::attachments::HolderKind::FollowUp, &ids)?;
     for follow_up in &mut follow_ups {
         follow_up.attachments = attachments.remove(&follow_up.id).unwrap_or_default();
+        follow_up.excerpt_replies = replies.remove(&follow_up.id).unwrap_or_default();
     }
     Ok(follow_ups)
 }
@@ -1431,6 +1445,7 @@ fn load_one(connection: &Connection, follow_up_id: &str) -> Result<FollowUp, Wor
         })?;
     let mut follow_up = decode(row.0, row.1)?;
     follow_up.attachments = crate::attachments::list(connection, Holder::FollowUp(&follow_up.id))?;
+    follow_up.excerpt_replies = excerpt_replies::list(connection, Holder::FollowUp(&follow_up.id))?;
     Ok(follow_up)
 }
 

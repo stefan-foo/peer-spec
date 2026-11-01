@@ -8,6 +8,7 @@ import {
   useDiscussionSelection,
 } from "../discussions/DiscussionsContext";
 import { DiscussionThread } from "../discussions/DiscussionThread";
+import { type RenderThread, SideChatLayout } from "../discussions/SideChatLayout";
 import { useCatalog } from "../projects/useCatalog";
 import { useSpecificationMarks } from "../projects/useSpecificationMarks";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
@@ -216,7 +217,8 @@ export function ProjectPage({
 /**
  * A project discussion over the page's whole width, as the Discussions view shows a
  * specification's thread: the standard thread (title, actions, transcript, Comment and Ask) under
- * a bar that returns to the project's page.
+ * a bar that returns to the project's page. A side chat of it (SPEC-033 REQ-253.3) is shown as in
+ * the expanded browser: a column in the margin of the reading column.
  */
 function ProjectThread({
   project,
@@ -228,6 +230,16 @@ function ProjectThread({
   onBack: () => void;
 }) {
   const scope = useRef<HTMLElement>(null);
+  const renderThread: RenderThread = (id, thread) => (
+    <DiscussionThread
+      conversationId={id}
+      presentation="pane"
+      shown={thread.shown}
+      scope={scope}
+      sideChats={thread.sideChats}
+      sideChat={thread.sideChat}
+    />
+  );
   return (
     <section
       ref={scope}
@@ -240,7 +252,7 @@ function ProjectThread({
             Back to {project.label}
           </Button>
         </div>
-        <DiscussionThread conversationId={conversationId} presentation="pane" shown scope={scope} />
+        <SideChatLayout host="browser" parentId={conversationId} shown renderThread={renderThread} />
       </div>
     </section>
   );

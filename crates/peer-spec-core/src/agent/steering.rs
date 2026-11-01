@@ -227,7 +227,9 @@ fn not_accepting() -> WorkbenchError {
 /// returns its receipt, a terminal run returns [`SteeringAdmission::Ended`], and an active run that
 /// cannot take the message (a session without message delivery, stopping, waiting for answers other
 /// than an approval its provider takes messages during, not yet acknowledged) is refused with the reason, as is a follow-up with attachments
-/// ([`crate::attachments::steer_refusal`]). The request carries the follow-up row
+/// ([`crate::attachments::steer_refusal`]). The steering text states the follow-up's excerpt
+/// replies as Markdown quotes with their notes before its text; the caller checked their sources.
+/// The request carries the follow-up row
 /// `follow_up_id` of the run's discussion, which delivery posts as version 1 of a message with the
 /// row's id. A row being sent is refused; admitting one advances its version, so the list shows it
 /// as sending.
@@ -307,18 +309,25 @@ pub(super) fn admit(
             "A turn supports at most 100 steering requests.".into(),
         ));
     }
-    // Steering bypasses turn capture, so a built-in command brings its guide with the steering
-    // input. The follow-up's stored source stays untouched for the transcript.
+    // Steering bypasses turn capture, so the excerpts the message replies to precede its text,
+    // and a built-in command brings its guide with the steering input. The follow-up's stored
+    // source stays untouched for the transcript.
     // A project chat's run has no specification, so its guide also creates one.
+    let quoted = crate::conversations::excerpt_replies::markdown(
+        &crate::conversations::excerpt_replies::list(
+            db,
+            crate::attachments::Holder::FollowUp(follow_up_id),
+        )?,
+    );
     let body = if crate::design::guide::is_design_command(&body) {
         let guide = if run.specification_id.is_some() {
             crate::design::guide::design_guide(crate::design::requests::DesignAction::NewScreen)
         } else {
             crate::design::guide::project_design_guide()
         };
-        format!("{guide}\n\n{body}")
+        format!("{guide}\n\n{quoted}{body}")
     } else {
-        body
+        format!("{quoted}{body}")
     };
     let templates = &prepared.templates;
     let body = if templates.steer.contains("{{repository_path}}")
@@ -560,17 +569,15 @@ pub(super) fn complete(
             )
             .optional()?;
         if let Some((body, mode)) = follow_up {
-            crate::conversations::post_question_answer(
+            // Delivered already, so posted with its attachments and excerpt replies as they are.
+            let holder = crate::attachments::Holder::FollowUp(&receipt.message_id);
+            crate::conversations::post_attached_message(
                 &transaction,
                 &run.conversation_id,
                 &receipt.message_id,
                 &body,
-            )?;
-            crate::attachments::copy(
-                &transaction,
-                crate::attachments::Holder::FollowUp(&receipt.message_id),
-                crate::attachments::Holder::Message(&receipt.message_id),
-                None,
+                holder,
+                &crate::attachments::list(&transaction, holder)?,
             )?;
             // The steering message went to the own agent with its follow-up's action.
             crate::conversations::mark_sent_to_own_agent(

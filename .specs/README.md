@@ -22,7 +22,6 @@ What is waiting on you, in a suggested order. Each line names the decision, not 
 | 4a | [SPEC-028](SPEC-028-remote-reach-and-mobile/requirements.md) Remote reach and mobile | Answer Q1–Q14 (who runs the relay, Android or iOS first, may the phone accept changes, dependencies); then design and tasks; then authorize I1. |
 | 4c | [SPEC-029](SPEC-029-git-find-and-check-out/requirements.md) Git, version 1: find and check out | T1 (core read facts) done 2026-10-24. Answer Q1–Q3, then authorize T2. Commit and push and the rest are version 2 (design in `desktop/design/git-final-2026-10-24.md`). |
 | 4d | [SPEC-030](SPEC-030-git-save-share-and-review-changes/requirements.md) Git, version 2: save, send and review changes | Drafted 2026-10-24 (requirements, design, tasks, 2 ADRs). After SPEC-029. Answer Q1–Q6 (hooks environment, identity, remote, single-file specifications, reset past pushed commits, hooks for other commands); approve the hooks rule change (ADR-001); then authorize T1. |
-| 4e | [SPEC-033](SPEC-033-message-reply-and-side-chat/requirements.md) Reply to an excerpt and side chats | Drafted 2026-11-01 (requirements, design, tasks, ADR-001, visual proposal; D1–D21 settled, review folded in). Approve the spec, then authorize T0–T7 on one branch. |
 | 6 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) ACP providers | Decisions settled (D1–D9). Next: design and tasks; after SPEC-022. |
 | 7 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) Guest change cards | Re-specify on SPEC-020's card format, or drop. |
 | 8 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Updater | Hosting decision (also gates the SPEC-022 catalog). |
@@ -77,6 +76,7 @@ full text; answering here is enough, the answers are then recorded there.
 
 | ID | Specification | What it delivered | Notes |
 |---|---|---|---|
+| [SPEC-033](SPEC-033-message-reply-and-side-chat/requirements.md) | Reply to an excerpt and side chats | Selecting text in a posted message offers Reply (an excerpt chip with a note in the message box, sent as a quote card linked to its source) and Start a side chat (a saved discussion linked to the excerpt, forking the parent's provider session or starting from its transcript), shown as a floating card, a margin column or stacked; shared over LAN (protocol minor 1). | 2026-11-01 on Windows. Not run: macOS, a real-provider side chat (Codex and Claude Code), resizing the card by drag, the stacked form. |
 | [SPEC-002](SPEC-002-agent-editing-coordination/requirements.md) | Agent editing coordination | Editing modes, durable editing queue, clean merge, overlap reconciliation. | 2026-10-03 to 06; Tauri offers a subset. |
 | [SPEC-007](SPEC-007-core-foundations/requirements.md) | Core foundations | Baseline store, data directory, execution lanes, change feed, recoverable operations, shared renderer. | Open: T2.10 performance budgets, T6.3 parity ledger. |
 | [SPEC-014](SPEC-014-chat-first-discussions/requirements.md) | Chat-first discussions | Home inbox and bell, project discussions, creation proposals. | 2026-10-09; layout superseded by SPEC-015, T11 by SPEC-016. |

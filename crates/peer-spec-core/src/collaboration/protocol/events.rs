@@ -43,6 +43,11 @@ wire_names! {
         ProposalAccepted,
         SourceRevisionPublished,
         RunStateChanged,
+        /// A shared message's excerpt replies, in the batch of its `MessagePosted` (SPEC-033).
+        ExcerptRepliesRecorded,
+        /// A side chat's link to its parent message, in the batch of its first message
+        /// (SPEC-033).
+        SideChatLinked,
     }
 }
 

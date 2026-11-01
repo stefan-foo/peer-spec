@@ -341,7 +341,7 @@ const refusals: Readonly<Record<string, string>> = {
   FeatureDisabled: "The host has turned collaboration off.",
   NotAdmitted: "The host did not admit you.",
   RoleDenied: "Your role does not allow this.",
-  IncompatibleProtocol: "The host runs an incompatible version of Peer Spec.",
+  IncompatibleProtocol: "Update Peer Spec to join.",
   HistoryMismatch: "Your copy and the host's histories differ. Remove the copy and join again.",
 };
 

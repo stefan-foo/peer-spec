@@ -1,4 +1,10 @@
-import type { DiscussionAnchor, DiscussionScope, DiscussionSummary, Draft } from "../../generated/bindings";
+import type {
+  DiscussionAnchor,
+  DiscussionScope,
+  DiscussionSummary,
+  Draft,
+  SideChatParent,
+} from "../../generated/bindings";
 import { attachmentOf } from "./discussionModel";
 
 /**
@@ -17,10 +23,14 @@ export const groupHeadings: Readonly<Record<DiscussionGroup, string>> = {
   resolved: "Resolved",
 };
 
-/** A row of the list: an unposted discussion (a composer without a message yet), or a posted one. */
-export type DiscussionEntry =
+/**
+ * A row of the list: an unposted discussion (a composer without a message yet), or a posted one.
+ * `depth` is 1 for a side chat listed directly under its parent (SPEC-033 REQ-257.1), else 0.
+ */
+export type DiscussionEntry = (
   | { kind: "draft"; group: "open"; draft: Draft }
-  | { kind: "posted"; group: DiscussionGroup; summary: DiscussionSummary };
+  | { kind: "posted"; group: DiscussionGroup; summary: DiscussionSummary }
+) & { depth: 0 | 1 };
 
 const draftPrefix = "draft:";
 
@@ -56,16 +66,68 @@ export function discussionEntries(
     summaries.flatMap((summary) => {
       if (listed.has(summary.id)) return [];
       listed.add(summary.id);
-      return [{ kind: "posted", group, summary }];
+      return [{ kind: "posted", group, summary, depth: 0 }];
     });
   return [
     ...posted("needsYou", needsYou),
     ...drafts
       .filter((draft) => draft.conversation_id === null)
-      .map((draft): DiscussionEntry => ({ kind: "draft", group: "open", draft })),
+      .map((draft): DiscussionEntry => ({ kind: "draft", group: "open", draft, depth: 0 })),
     ...posted("open", open),
     ...posted("resolved", resolved ?? []),
   ];
+}
+
+/** Where a side chat came from, if the entry is one. */
+export function sideChatParentOf(entry: DiscussionEntry): SideChatParent | null {
+  return entry.kind === "draft" ? entry.draft.side_chat_parent : entry.summary.side_chat_parent;
+}
+
+/**
+ * The place a side chat row shows when it is not nested under its parent: "Side chat of ‹Parent
+ * title›", or "Side chat · parent deleted" (REQ-257.2); `null` for any other entry.
+ */
+export function sideChatPlace(entry: DiscussionEntry): string | null {
+  const parent = sideChatParentOf(entry);
+  if (parent === null) return null;
+  return parent.parent_title === null ? "Side chat · parent deleted" : `Side chat of ${parent.parent_title}`;
+}
+
+/**
+ * Nests each side chat directly below its parent's row when both are in the same group and the
+ * parent's row is listed (REQ-257.1); any other side chat stays where it is, as a normal row whose
+ * place is {@link sideChatPlace}. `entries` are in the order to show; the side chats of one parent
+ * follow it by last activity, newest first, which is the order of `byActivity` (the list as the
+ * core ordered it). Document order nests the same way (REQ-257.3). Up and Down move through the
+ * nested rows like any others, so nesting changes only the sequence and `depth`.
+ */
+export function nestSideChats(
+  entries: ReadonlyArray<DiscussionEntry>,
+  byActivity: ReadonlyArray<DiscussionEntry>,
+): DiscussionEntry[] {
+  const rank = new Map(byActivity.map((entry, index) => [entryId(entry), index]));
+  const parentRows = new Map(
+    entries.flatMap((entry) => (entry.kind === "posted" ? [[entry.summary.id, entry] as const] : [])),
+  );
+  const nestedUnder = (entry: DiscussionEntry): string | null => {
+    const parent = sideChatParentOf(entry);
+    if (parent === null || parent.parent_title === null) return null;
+    const row = parentRows.get(parent.conversation_id);
+    return row !== undefined && row.group === entry.group && row.depth === 0 ? parent.conversation_id : null;
+  };
+  const children = new Map<string, DiscussionEntry[]>();
+  for (const entry of entries) {
+    const under = nestedUnder(entry);
+    if (under !== null) children.set(under, [...(children.get(under) ?? []), entry]);
+  }
+  const rankOf = (entry: DiscussionEntry): number => rank.get(entryId(entry)) ?? Number.MAX_SAFE_INTEGER;
+  return entries.flatMap((entry) => {
+    if (nestedUnder(entry) !== null) return [];
+    const nested = [...(entry.kind === "posted" ? (children.get(entry.summary.id) ?? []) : [])]
+      .sort((a, b) => rankOf(a) - rankOf(b))
+      .map((child): DiscussionEntry => ({ ...child, depth: 1 }));
+    return [entry, ...nested];
+  });
 }
 
 /** The heading above `entries[index]` when it starts a group, else `null`. */
