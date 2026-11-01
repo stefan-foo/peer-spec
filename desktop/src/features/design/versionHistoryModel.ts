@@ -1,4 +1,4 @@
-import { calendarDaysBetween, shortDate } from "../../components/localTime";
+import { calendarDaysBetween, shortDate, timeOfDay } from "../../components/localTime";
 import type { VersionEntry } from "../../generated/bindings";
 
 /** The person of this device's own changes, as the core records it. */
@@ -18,8 +18,6 @@ export interface VersionDay {
   rows: readonly VersionRow[];
 }
 
-const timeOfDay = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
-
 function instantOf(entry: VersionEntry): number {
   return Date.parse(entry.recorded_at);
 }
@@ -32,7 +30,7 @@ export function versionAuthor(entry: VersionEntry): string {
 
 /** "14:32", in the device's local time. */
 export function versionTime(recordedAt: string): string {
-  return timeOfDay.format(new Date(recordedAt));
+  return timeOfDay(new Date(recordedAt));
 }
 
 /** "Today", "Yesterday" or the date ("21 Oct") of a local day. */

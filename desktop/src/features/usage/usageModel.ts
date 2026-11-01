@@ -10,7 +10,7 @@ import type {
   UsageGap,
 } from "../../generated/bindings";
 import { capitalize } from "../../components/capitalize";
-import { shortDate } from "../../components/localTime";
+import { shortDate, timeOfDay } from "../../components/localTime";
 import { providerNames } from "../settings/providerState";
 
 /**
@@ -23,13 +23,12 @@ import { providerNames } from "../settings/providerState";
 /** The word for a figure that is not reported. */
 export const unavailableText = "Unavailable";
 
-const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
 const dayMilliseconds = 24 * 60 * 60_000;
 
 /** The local time of an instant for people: "10:42" today, "Mon 09:00" within a week, else "3 Oct 09:00". */
 export function localInstant(instant: Date, now: Date): string {
-  const time = clock.format(instant);
+  const time = timeOfDay(instant);
   const days = Math.round(
     (new Date(instant.getFullYear(), instant.getMonth(), instant.getDate()).getTime() -
       new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) /

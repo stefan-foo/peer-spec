@@ -29,6 +29,8 @@ use std::time::{Duration, Instant};
 /// Live run snapshots are persisted at most this often while only the preview changes; status
 /// and question transitions are persisted at once.
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(1);
+/// How long a confirmed capacity refusal waits before its one automatic retry.
+const CAPACITY_RETRY_DELAY: Duration = Duration::from_secs(10);
 
 /// Routes turn events and independent request acknowledgements on one owned transport.
 ///
@@ -57,7 +59,13 @@ pub(in crate::agent) fn drive_turn(
             session.decode_preview(run);
             session.work_steps.flush(state, &run.run_id)?;
             session.context_usage.flush(state, &run.run_id)?;
-            let retry = wait_for_capacity_retry(state, run, stop, message);
+            let retry = crate::agent::runner::wait_for_retry(
+                state,
+                run,
+                stop,
+                message,
+                CAPACITY_RETRY_DELAY,
+            );
             run.capacity_retry = None;
             retry?;
             stop.check_now()?;
@@ -92,55 +100,6 @@ fn capacity_retry_available(state: &CoreState, run: &AgentRun) -> Result<bool, W
         "SELECT EXISTS(SELECT 1 FROM agent_runs r JOIN agent_admissions a ON a.run_id=r.id JOIN agent_admissions current ON current.run_id=?2 WHERE r.conversation_id=?1 AND json_extract(r.snapshot,'$.capacity_retry_used')=1 AND json_extract(a.input,'$.manifest.action.trigger_message_id')=json_extract(current.input,'$.manifest.action.trigger_message_id') AND json_extract(a.input,'$.manifest.action.intent')=json_extract(current.input,'$.manifest.action.intent'))",
         rusqlite::params![run.conversation_id, run.run_id], |row| row.get::<_, bool>(0),
     )?)
-}
-
-/// The owned worker keeps its reservation and observes cancellation throughout the wait.
-/// The durable request flag makes Retry now work from another window/workbench too.
-fn wait_for_capacity_retry(
-    state: &Arc<CoreState>,
-    run: &mut AgentRun,
-    stop: &StopCheckpoint,
-    message: String,
-) -> Result<(), WorkbenchError> {
-    {
-        let guard = state.writer()?;
-        let transaction = guard.store.connection.unchecked_transaction()?;
-        steering::finish(&transaction, &run.run_id)?;
-        questions::finish(&transaction, &run.run_id)?;
-        run.question_request = None;
-        run.status = AgentRunStatus::Running;
-        transaction.execute(
-            "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.capacity_retry_used',json('true'),'$.capacity_retry_requested',json('false')) WHERE id=?1", [&run.run_id],
-        )?;
-        transaction.commit()?;
-    }
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        stop.check()?;
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let seconds = remaining
-            .as_secs()
-            .saturating_add(u64::from(remaining.subsec_nanos() != 0)) as u32;
-        if run
-            .capacity_retry
-            .as_ref()
-            .map(|retry| retry.remaining_seconds)
-            != Some(seconds)
-        {
-            run.capacity_retry = Some(CapacityRetry {
-                message: message.clone(),
-                remaining_seconds: seconds,
-            });
-            persist(state, run)?;
-        }
-        let requested = state.reads()?.query_row(
-            "SELECT COALESCE(json_extract(snapshot,'$.capacity_retry_requested'),0) FROM agent_runs WHERE id=?1", [&run.run_id], |row| row.get::<_, bool>(0),
-        )?;
-        if requested || remaining.is_zero() {
-            return Ok(());
-        }
-        std::thread::sleep(remaining.min(Duration::from_millis(100)));
-    }
 }
 
 /// The outcome of taking one provider frame.
@@ -893,7 +852,10 @@ impl TurnSession {
                 self.capacity_confirmed = true;
                 return Err(unavailable(&message));
             }
-            return Err(transport::rpc_rejection("turn/start", error));
+            return Err(transport::classified(
+                transport::rpc_rejection("turn/start", error),
+                error,
+            ));
         }
         let response = frame
             .result
@@ -1232,10 +1194,14 @@ impl TurnSession {
                     }
                 }
                 if status != "completed" {
-                    return Err(unavailable(&format!(
-                        "Codex turn ended with status {status}. {} Retained output is provisional.",
-                        transport::turn_failure_guidance(&params["turn"]["error"])
-                    )));
+                    let error = &params["turn"]["error"];
+                    return Err(transport::classified(
+                        unavailable(&format!(
+                            "Codex turn ended with status {status}. {} Retained output is provisional.",
+                            transport::turn_failure_guidance(error)
+                        )),
+                        error,
+                    ));
                 }
                 // Outstanding answer receipts can arrive after the terminal event.
                 self.pending_questions.clear();
@@ -1248,10 +1214,13 @@ impl TurnSession {
                         Some(Instant::now() + Duration::from_secs(30));
                     return Ok(());
                 }
-                return Err(unavailable(&format!(
-                    "Codex reported a turn error. {} Retained output is provisional.",
-                    transport::turn_failure_guidance(&params["error"])
-                )));
+                return Err(transport::classified(
+                    unavailable(&format!(
+                        "Codex reported a turn error. {} Retained output is provisional.",
+                        transport::turn_failure_guidance(&params["error"])
+                    )),
+                    &params["error"],
+                ));
             }
             // Codex owns its retry/backoff. Do not resubmit input or fail the conversation.
             _ => {}

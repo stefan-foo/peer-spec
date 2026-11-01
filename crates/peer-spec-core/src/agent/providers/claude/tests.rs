@@ -486,6 +486,27 @@ fn deletion_is_unavailable_without_commands() {
     );
 }
 
+/// A message that starts with a slash reaches Claude Code as the person's words, never as the
+/// start of the prompt, where Claude Code would take it for one of its own commands.
+#[test]
+fn a_slash_message_reaches_claude_as_the_persons_words() {
+    let claude = Claude::new(json!({}));
+    let app = &claude.app;
+    let draft = app
+        .start_reply_draft(&claude.fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, &draft.title, "/ask why x")
+        .unwrap();
+    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let run = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let text = last_user_text(&claude);
+    assert!(!text.trim_start().starts_with('/'), "{text}");
+    assert!(text.contains("/ask why x"), "{text}");
+}
+
 /// A new run of the fixture's discussion after a new message, stored as the fixture's run is.
 fn follow_up(claude: &Claude, previous: &AgentRun) -> AgentRun {
     let app = &claude.app;
@@ -2104,8 +2125,9 @@ fn the_fence_clears_only_when_the_message_started() {
         pending_run(&claude, &run).as_deref(),
         Some(run.run_id.as_str())
     );
+    // The interrupted turn showed nothing, so it is retried once on its own.
     claude.rescript(json!({}));
-    let next = claude.finished(AgentActionIntent::Answer);
+    let next = crate::agent::retries::await_automatic_retry(&claude.app, &run.run_id);
     assert_eq!(next.status, AgentRunStatus::Completed, "{:?}", next.error);
     assert_ne!(next.context_id, run.context_id);
     let invocations = claude.invocations();
@@ -2127,7 +2149,7 @@ fn the_fence_clears_only_when_the_message_started() {
 }
 
 /// D10: a process that dies after its message started fails the turn; the context holds the
-/// message, so the next turn restarts the process with `--resume`.
+/// message, so the next turn (its automatic retry) restarts the process with `--resume`.
 #[test]
 fn a_process_that_dies_mid_turn_fails_it_and_the_next_turn_restarts() {
     let claude = Claude::new(json!({"turns": [{}, {"die": true}]}));
@@ -2140,7 +2162,7 @@ fn a_process_that_dies_mid_turn_fails_it_and_the_next_turn_restarts() {
     assert_eq!(died.status, AgentRunStatus::Failed);
     assert_eq!(pending_run(&claude, &died), None);
 
-    let next = claude.finished(AgentActionIntent::Answer);
+    let next = crate::agent::retries::await_automatic_retry(&claude.app, &died.run_id);
     assert_eq!(next.status, AgentRunStatus::Completed, "{:?}", next.error);
     let invocations = claude.invocations();
     assert_eq!(invocations.len(), 2);

@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 
-import { Button, Icon, IconButton, InlineNotice } from "../../components";
+import { Button, Icon, InlineNotice } from "../../components";
 import type { AgentQuestion } from "../../generated/bindings";
 import { ImeGuard } from "../composer/imeGuard";
 import { ApprovalCard } from "./ApprovalCard";
@@ -211,15 +211,17 @@ export function QuestionForm({
           <span className="agent-question-delivery">{state.deliveryLabel}</span>
         )}
         {state.failure !== null && state.canEdit && (
-          <IconButton
+          <Button
             size="small"
-            label="Retry save"
+            variant="borderless"
             title="Retry saving these answers"
-            icon={<Icon name="refresh" size={12} />}
             onClick={() => {
               session.retrySave();
             }}
-          />
+          >
+            <Icon name="refresh" size={12} />
+            Retry save
+          </Button>
         )}
         <span className="agent-question-spacer" />
         {state.live && (

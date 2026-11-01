@@ -3,7 +3,7 @@ import { act, createElement as h, useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mount } from "../../components/mountForTest";
-import type { AgentRunStatus, ConversationSnapshot } from "../../generated/bindings";
+import type { AgentRunStatus, ConversationSnapshot, RunFailureKind } from "../../generated/bindings";
 import { workLineModel } from "../agent/workLineModel";
 import { useTranscriptFailure } from "./useTranscriptFailure";
 
@@ -33,14 +33,17 @@ function Probe({
   status,
   dismissed = false,
   contextRefused = false,
+  failureKind = null,
 }: {
   status: AgentRunStatus;
   dismissed?: boolean;
   contextRefused?: boolean;
+  failureKind?: RunFailureKind | null;
 }) {
   const working = {
     runId: "r1",
     contextRefused,
+    failureKind,
     work: workLineModel(status, null, 0, "", "The provider stopped"),
   };
   const snapshot = { latest_run_id: "r1", latest_run_failure_dismissed: dismissed } as ConversationSnapshot;
@@ -64,7 +67,7 @@ beforeEach(() => {
 
 describe("the transcript's failed agent turn", () => {
   it("offers Retry, Open settings and Dismiss, each acting on the discussion's own run", async () => {
-    const view = mount(h(Probe, { status: "Failed" }));
+    const view = mount(h(Probe, { status: "Failed", failureKind: "ProviderSetup" }));
     expect(actions()).toEqual(["retry", "openSettings", "dismiss"]);
     await act(async () => {
       result()?.act("r1", "retry");
@@ -80,8 +83,8 @@ describe("the transcript's failed agent turn", () => {
   });
 
   it("offers Start new session instead of Retry when the agent context cannot continue", async () => {
-    const view = mount(h(Probe, { status: "Failed", contextRefused: true }));
-    expect(actions()).toEqual(["newSession", "openSettings", "dismiss"]);
+    const view = mount(h(Probe, { status: "Failed", contextRefused: true, failureKind: "ContextRefused" }));
+    expect(actions()).toEqual(["newSession", "dismiss"]);
     await act(async () => {
       result()?.act("r1", "newSession");
       await Promise.resolve();
@@ -93,7 +96,13 @@ describe("the transcript's failed agent turn", () => {
   it("leaves Retry to a queued request's receipt", () => {
     mocks.jobs = [{ job_id: "r1" }];
     const view = mount(h(Probe, { status: "Failed" }));
-    expect(actions()).toEqual(["openSettings", "dismiss"]);
+    expect(actions()).toEqual(["dismiss"]);
+    view.unmount();
+  });
+
+  it("offers Open settings only when the provider is not set up", () => {
+    const view = mount(h(Probe, { status: "Failed", failureKind: "Transient" }));
+    expect(actions()).toEqual(["retry", "dismiss"]);
     view.unmount();
   });
 

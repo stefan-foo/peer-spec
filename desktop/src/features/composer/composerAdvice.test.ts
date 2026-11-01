@@ -84,7 +84,7 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     latestRunFailureDismissed: false,
     runFailureBusy: false,
     runFailureActionFailure: null,
-    pendingAction: null,
+    continuing: false,
     stopFailure: null,
     stopping: false,
     posting: false,
@@ -128,8 +128,8 @@ const comment: Message = {
 const anna = { kind: "person_agent", person_id: "anna" } as const;
 const empty = { projection: { text: "", mentions: [] } };
 
-const advise = (overrides: Partial<ComposerSnapshot>, discoveringModels = false) =>
-  sendAdvice({ snapshot: snapshot(overrides), discoveringModels, modelName: "Fixture" });
+const advise = (overrides: Partial<ComposerSnapshot>, discoveringModels = false, latestRunFailed = false) =>
+  sendAdvice({ snapshot: snapshot(overrides), discoveringModels, modelName: "Fixture", latestRunFailed });
 
 /** Whether the composer offers Steer now for `overrides`, with the core's reason when the turn takes no messages. */
 const steerable = (overrides: Partial<ComposerSnapshot>, steerUnavailable: string | null = null) =>
@@ -204,7 +204,7 @@ describe("sendAdvice", () => {
     expect(advise({ submissionPending: true, state: refused }).canSend).toBe(true);
   });
 
-  it("queues whatever the turn is doing but steers only a working one, and settles a held action first", () => {
+  it("queues whatever the turn is doing but steers only a working one, and admits Continue conversation first", () => {
     expect(steerable({ activeRunId: "r1", state: duringTurn })).toBe(true);
     // A session that takes no messages: the message waits for the next turn instead.
     expect(advise({ activeRunId: "r1", state: duringTurn }).canSend).toBe(true);
@@ -219,20 +219,9 @@ describe("sendAdvice", () => {
     // An ordered edit queues new work, yet a message for the discussion's own turn still follows it (DD-13a).
     const queuedTurn = { ...readyState, next_submission_queued: true, turn_run_id: "r1" };
     expect(steerable({ activeRunId: "r1", state: queuedTurn })).toBe(true);
-    const pending = {
-      runId: "a",
-      conversationId: "c1",
-      expectedMessageVersion: 3,
-      triggerMessageId: "m1",
-      intent: "Answer",
-      admitting: false,
-      mayRetire: false,
-      waitsForTurn: false,
-      notice: null,
-    } as const;
-    expect(advise({ pendingAction: pending }).canSend).toBe(false);
-    // Chat posts whatever agent action is held.
-    expect(advise({ to: chat, pendingAction: pending }).canSend).toBe(true);
+    expect(advise({ continuing: true }).canSend).toBe(false);
+    // Chat posts while your agent's Continue conversation is admitted.
+    expect(advise({ to: chat, continuing: true }).canSend).toBe(true);
   });
 });
 
@@ -316,6 +305,13 @@ describe("Play", () => {
     expect(advise({ ...play, latestHuman: null }).resume).toBe(false);
     const worker = { ...readyState, editing_action: "SubmitWork" } as const;
     expect(advise({ ...play, state: worker }).resume).toBe(false);
+  });
+
+  it("offers no Continue conversation while the transcript's Retry is the way to run a failed turn again", () => {
+    expect(advise(play).resume).toBe(true);
+    expect(advise(play, false, true)).toMatchObject({ canSend: false, resume: false });
+    // A message that is written still sends.
+    expect(advise({ latestHuman: comment }, false, true).canSend).toBe(true);
   });
 
   it("asks for a Request edit turn, or an answer under /ask or where edits are not offered", () => {

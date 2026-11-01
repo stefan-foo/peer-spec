@@ -25,17 +25,17 @@ export function ProviderCostRow({ provider }: { provider: ProviderKind }): React
       <DetailRow
         label="Cost"
         value={
-          cost === null ? (
-            <span title={failure ?? undefined}>{unavailableText}</span>
-          ) : (
-            <span>{fullCostText(cost.totals)}</span>
-          )
-        }
-        actions={
-          <InfoButton
-            title="About the reported cost"
-            details={`The total of what ${name} reported its sessions cost, kept when discussions are deleted. It is not a bill or a balance.`}
-          />
+          <>
+            {cost === null ? (
+              <span title={failure ?? undefined}>{unavailableText}</span>
+            ) : (
+              <span>{fullCostText(cost.totals)}</span>
+            )}
+            <InfoButton
+              title="About the reported cost"
+              details={`The total of what ${name} reported its sessions cost, kept when discussions are deleted. It is not a bill or a balance.`}
+            />
+          </>
         }
       />
     </Searchable>

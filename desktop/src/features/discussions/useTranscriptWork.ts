@@ -33,7 +33,8 @@ const noRuns: ReadonlyMap<string, ConversationRunWorkSteps> = new Map();
  * with the run's `status`), and a turn followed here that stopped as its neutral "Stopped" line
  * (`working.work.stopped`, told by status, not by error), until a later turn or an answer replaces it. `latestRunId` (the snapshot's
  * newest personal run) is followed when no admitted turn is, so the failure is still shown after a
- * restart; through it only a failure is shown, never a settled turn.
+ * restart; through it only a failure is shown, never a settled turn. A remembered turn that is no
+ * longer the newest (`latestRunId` moved on) and has ended is superseded and not followed.
  */
 export function useTranscriptWork(
   conversationId: string | null,
@@ -108,7 +109,17 @@ export function useTranscriptWork(
     refresh();
   }, [messages, activeRunId, refresh]);
   const current = state?.id === conversationId ? state : null;
-  const admittedRunId = activeRunId ?? current?.runId ?? null;
+  // A remembered turn that a newer run superseded (a retry, a follow-up) is no longer followed, so
+  // its stale failure leaves the transcript.
+  const remembered = current?.runId ?? null;
+  const rememberedStatus = remembered === null ? undefined : current?.runs.get(remembered)?.status;
+  const superseded =
+    remembered !== null &&
+    latestRunId !== null &&
+    remembered !== latestRunId &&
+    rememberedStatus !== undefined &&
+    !isActiveStatus(rememberedStatus);
+  const admittedRunId = activeRunId ?? (superseded ? null : remembered);
   const followedRunId = admittedRunId ?? latestRunId;
   useEffect(
     () =>
@@ -145,6 +156,7 @@ export function useTranscriptWork(
         ? {
             runId: followedRunId,
             contextRefused: ownRun?.context_refused === true,
+            failureKind: ownRun?.failure_kind ?? null,
             work: workLineModel(
               status,
               evidence?.steps ?? null,

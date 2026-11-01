@@ -461,7 +461,7 @@ export function ProjectSidebar({
     const busy = busyProjects.has(project.id);
     return [
       {
-        label: "New specification…",
+        label: "Add specification…",
         disabled: busy || project.roots.length === 0,
         onSelect: () => {
           setDialog({ kind: "new_specification", projectId: project.id });
@@ -474,7 +474,7 @@ export function ProjectSidebar({
         },
       },
       {
-        label: "Branches and worktrees…",
+        label: "Git branches and worktrees…",
         separated: true,
         // A folder outside Git has nothing to browse (the footer is absent for it too).
         disabled: busy || repositories.entries.get(project.id)?.snapshot === null,

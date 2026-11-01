@@ -309,7 +309,9 @@
   // The reading presentation (REQ-094.3): line width as a count of characters, line spacing as a line height.
   // Settings' live preview and the thread chrome use the same presets.
   // "full" sets no maximum: the column fills the frame (tauri.html caps the width at 100%).
-  const measures = { narrow: "60ch", medium: "70ch", wide: "100ch", full: "100%" };
+  // "fluid" (discussions) is the centred fluid column of the project pages: 75% of the frame, at least 640 px and
+  // at most 1040 px, and never wider than the frame (tauri.html caps it at 100%).
+  const measures = { narrow: "60ch", medium: "70ch", wide: "100ch", full: "100%", fluid: "clamp(640px, 75%, 1040px)" };
   const lineSpacings = { compact: "1.45", comfortable: "1.6" };
 
   // The host's theme: its appearance (which may differ from the system's), font stacks and reading

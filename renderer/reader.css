@@ -403,9 +403,9 @@ button.attachment-file { border: 0; }
 .attachment-more > summary::-webkit-details-marker { display: none; }
 .attachment-more[open] { display: none; }
 .attachment-files:not(:has(> .attachment-more[open])) > .attachment-file.is-extra { display: none; }
-/* "Cooking…" shimmers slowly while the turn runs; Reduce Motion keeps it still, and forced colours keep it readable. */
+/* "Cooking…" shimmers slowly while the turn runs (not while it waits for the person); Reduce Motion keeps it still, and forced colours keep it readable. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .discussion-work.is-running .discussion-work-label {
+  .discussion-work.is-running:not(.is-waiting) .discussion-work-label {
     color: transparent; background: linear-gradient(90deg, color-mix(in srgb, CanvasText 55%, Canvas) 0%, CanvasText 50%, color-mix(in srgb, CanvasText 55%, Canvas) 100%);
     background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; animation: work-shimmer 2.4s linear infinite;
   }

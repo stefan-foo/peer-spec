@@ -1,6 +1,6 @@
 import { type ReactElement, useLayoutEffect, useRef } from "react";
 
-import { Button, Icon, InlineNotice } from "../../components";
+import { InlineNotice } from "../../components";
 import type { AgentRun } from "../../generated/bindings";
 import type { ComposerSession, ComposerSnapshot } from "../composer/composerSession";
 import { QuestionForm } from "./QuestionForm";
@@ -37,19 +37,25 @@ export function AgentRunArea({
   const active = run !== null && isActiveStatus(run.status);
   const shown = run !== null && (!singleWorker || active || run.error !== null) ? run : null;
   const { sessions: questions, failure: questionFailure } = useQuestionSessions(run);
-  const { pendingAction: pending, stopFailure, runFailureActionFailure } = snapshot;
+  const { stopFailure, runFailureActionFailure } = snapshot;
   const compacting = snapshot.compactionOperation !== null;
   // Only a turn in progress has a status line; an ended turn says nothing here ("Stopped", "Interrupted").
   // A starting or running turn is the transcript's work line ("Starting…", "Cooking…").
-  const showRunLine = shown !== null && active && shown.status !== "Preparing" && shown.status !== "Running";
+  // A waiting turn's question or approval card says what it waits for, so its status line is left out.
+  const showsQuestionForm = questions.some((question) => question.getSnapshot().showsForm);
+  const showRunLine =
+    shown !== null &&
+    active &&
+    shown.status !== "Preparing" &&
+    shown.status !== "Running" &&
+    !(shown.status === "WaitingForAnswers" && showsQuestionForm);
 
   const nothing =
     !compacting &&
     shown === null &&
-    !questions.some((question) => question.getSnapshot().showsForm) &&
+    !showsQuestionForm &&
     questionFailure === null &&
     readFailure === null &&
-    pending === null &&
     stopFailure === null &&
     runFailureActionFailure === null;
   if (nothing) return null;
@@ -110,7 +116,15 @@ export function AgentRunArea({
         />
       ))}
       {runFailureActionFailure !== null && (
-        <InlineNotice density="compact">{runFailureActionFailure}</InlineNotice>
+        <InlineNotice
+          density="compact"
+          title="The agent action failed"
+          onDismiss={() => {
+            session.dismissRunFailureActionFailure();
+          }}
+        >
+          {runFailureActionFailure}
+        </InlineNotice>
       )}
       {stopFailure !== null && (
         <InlineNotice
@@ -122,40 +136,6 @@ export function AgentRunArea({
         >
           {stopFailure}
         </InlineNotice>
-      )}
-      {pending !== null && (
-        <div className="agent-pending">
-          <InlineNotice severity={pending.notice?.severity ?? "information"}>
-            {pending.notice?.text ?? "Agent action pending"}
-          </InlineNotice>
-          <div className="agent-pending-actions">
-            <Button
-              size="small"
-              variant="borderless"
-              disabled={pending.admitting}
-              title="Retry the retained agent action without posting another comment"
-              onClick={() => {
-                session.retryAgentAction();
-              }}
-            >
-              <Icon name="refresh" size={12} />
-              Retry agent action
-            </Button>
-            {pending.mayRetire && !pending.admitting && (
-              <Button
-                size="small"
-                variant="borderless"
-                title="Discard this retained action and capture a newer one explicitly"
-                onClick={() => {
-                  session.retireAgentAction();
-                }}
-              >
-                <Icon name="close" size={12} />
-                Retire agent action
-              </Button>
-            )}
-          </div>
-        </div>
       )}
     </div>
   );

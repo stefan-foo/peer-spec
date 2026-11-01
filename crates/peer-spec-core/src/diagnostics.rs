@@ -194,6 +194,7 @@ impl Workbench {
                 "reader_font": p.reader_font,
                 "reader_size": p.reader_size,
                 "reader_measure": p.reader_measure,
+                "discussion_measure": p.discussion_measure,
                 "reader_line_spacing": p.reader_line_spacing,
                 "discussion_tether": p.discussion_tether,
             })),

@@ -269,7 +269,8 @@ export async function run(app) {
   await clickBar(window, "Try again");
   await waitForMarker(window);
   check((await shownBar(window)) === null, "The rejected result's bar stays after Try again.");
-  check(!(await payIsBlue(window)), "The screen does not show the saved file after Try again.");
+  // The frame reloads the saved file a moment after the marker appears.
+  await window.waitUntil("the screen to show the saved file after Try again", async () => !(await payIsBlue(window).catch(() => true)), { timeout: 20_000 });
   await waitForRow(window, "Make it a blue pill", "the row to read Cooking again", (row) => row.status === "Cooking");
   await window.screenshot("03-try-again-cooking");
   writeFileSync(release, "");

@@ -48,10 +48,11 @@ export function AboutSettings({ host }: { host: HostState }) {
           </p>
           <ul className="settings-list">
             <li>
-              <strong>Agent provider.</strong> Only when you start an agent turn, Codex sends your prompts and
-              the document context it needs to its model provider (OpenAI unless your Codex configuration says
-              otherwise). The tools and integrations it uses, such as web search, MCP servers and plugins, may
-              make their own requests, following your Codex configuration.
+              <strong>Agent provider.</strong> Only when you start an agent turn, your provider (Codex, Claude
+              Code or OpenCode) sends your prompts and the document context it needs to its model provider
+              (for Codex, OpenAI unless your Codex configuration says otherwise). The tools and integrations
+              it uses, such as web search, MCP servers and plugins, may make their own requests, following
+              that provider’s configuration.
             </li>
             <li>
               <strong>Web engine.</strong>{" "}
@@ -63,7 +64,7 @@ export function AboutSettings({ host }: { host: HostState }) {
         </details>
       </SettingsSection>
       <SettingsSection
-        title="Licences"
+        title="Licenses"
         description="The third-party notices and the software bill of materials are in the THIRD_PARTY_NOTICES folder of the installation folder."
       />
     </SettingsPage>

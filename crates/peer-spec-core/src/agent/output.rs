@@ -84,10 +84,18 @@ impl FinalOutput {
         }
     }
 
-    /// The run error of a reply with no text; `None` for every other result.
-    fn failure(&self) -> Option<String> {
+    /// Whether the result is a reply with no text, which fails the run.
+    fn fails(&self) -> bool {
         matches!(self, Self::EmptyReply)
-            .then(|| WorkbenchError::from(ReplyError::Empty).to_string())
+    }
+
+    /// Fails `run` as a reply with no text does ([`ReplyError::failure`]); call it only when
+    /// [`Self::fails`]. `changed` says whether a change of the turn was published.
+    fn fail_without_text(run: &mut AgentRun, changed: bool) {
+        let failure = ReplyError::Empty.failure(changed);
+        run.status = AgentRunStatus::Failed;
+        run.failure_kind = Some(super::RunFailureKind::of(&failure));
+        run.error = Some(failure.to_string());
     }
 
     /// The suggested replies posted with the answer.
@@ -259,9 +267,8 @@ fn commit_creation(
     }
     let retitled = adopt_title(&tx, run, output.reply())?;
     // The turn completed, so its creation was published; without a reply it then fails.
-    if let Some(failure) = output.failure() {
-        completed.status = AgentRunStatus::Failed;
-        completed.error = Some(failure);
+    if output.fails() {
+        FinalOutput::fail_without_text(&mut completed, id.is_some());
         persistence::save(&tx, &completed)?;
     }
     tx.execute(
@@ -553,7 +560,7 @@ pub(super) fn commit(
         completed.error = None;
         completed.question_request = None;
         completed.trailer_issue = output.reply().and_then(|reply| reply.trailer_issue.clone());
-        if output.failure().is_some() {
+        if output.fails() {
             // The change of a reply with no text waits for review; it is never applied at once.
             identity.automatically_apply_edits = false;
         }
@@ -626,7 +633,7 @@ pub(super) fn commit(
             }
             super::workspace::record_derivation(&transaction, &plan, proposal_id.as_deref())?;
         }
-        if output.failure().is_none() {
+        if !output.fails() {
             crate::conversations::append_agent_message(
                 &transaction,
                 &run.conversation_id,
@@ -639,9 +646,8 @@ pub(super) fn commit(
         }
         let retitled = adopt_title(&transaction, run, output.reply())?;
         // The turn completed, so its change was published; without a reply it then fails.
-        if let Some(failure) = output.failure() {
-            completed.status = AgentRunStatus::Failed;
-            completed.error = Some(failure);
+        if output.fails() {
+            FinalOutput::fail_without_text(&mut completed, proposal_id.is_some());
             persistence::save(&transaction, &completed)?;
         }
         transaction.execute(
@@ -1430,7 +1436,7 @@ mod tests {
         assert_eq!(ended.status, AgentRunStatus::Failed);
         assert_eq!(
             ended.error.as_deref(),
-            Some(WorkbenchError::from(ReplyError::Empty).to_string().as_str())
+            Some(ReplyError::Empty.failure(true).to_string().as_str())
         );
         let messages = app.list_messages(&fixture.conversation_id, 0).unwrap();
         assert_eq!(messages.len(), 1, "no answer is posted");

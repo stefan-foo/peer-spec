@@ -50,10 +50,10 @@ describe("peer activity lines (SPEC-018 REQ-117, REQ-119)", () => {
   it("says whom the agent waits for (Q4) and stops counting", () => {
     const status = presence(person({ activity: { discussion, elapsed_ms: 1_000, waiting_for_owner: true } }));
     expect(peerActivityLines(status, discussion, names)).toEqual([
-      { key: `agent-${janaPin}`, text: "Jana's agent is waiting for Jana" },
+      { key: `agent-${janaPin}`, text: "Jana’s agent is waiting for Jana" },
     ]);
     expect(peerAgentTurns(status, 0, discussion, names)).toEqual([]);
-    expect(waitingForOwnerText("Jana")).toBe("Jana's agent is waiting for Jana");
+    expect(waitingForOwnerText("Jana")).toBe("Jana’s agent is waiting for Jana");
   });
 
   it("shows typing and never this device's own person", () => {

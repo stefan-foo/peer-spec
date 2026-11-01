@@ -1,5 +1,6 @@
-// A failed turn of the person's own agent: the discussion needs them until they Retry or Dismiss
-// the failure, and neither the failure nor the "need you" count blocks the composer.
+// A failed turn of the person's own agent: a turn that ends without answering is retried once on its
+// own (after a 5 s countdown); when the retry fails too, the discussion needs the person until they
+// Retry or Dismiss the failure, and neither the failure nor the "need you" count blocks the composer.
 
 import { StepFailure } from "../window.mjs";
 import { ask, installFakeProvider, invoke } from "./fake-provider.mjs";
@@ -14,7 +15,7 @@ import {
 
 export const name = "failed-run";
 export const description =
-  "a failed turn turns the transcript's work line into its failed state, opened on the reason with Retry, Open settings and Dismiss, with no failure, model line or placeholder in the composer; Dismiss removes it and clears the need-you state, the composer stays usable; screenshots at the default size and at 700 px";
+  "a turn that ends without answering is retried once on its own; the retry's failure turns the transcript's work line into its failed state, opened on the reason with Retry and Dismiss, with no failure, model line or placeholder in the composer; Dismiss removes it and clears the need-you state, the composer stays usable; screenshots at the default size and at 700 px";
 
 const QUESTION = "Question that fails";
 const TRANSCRIPT_FRAME = `${PANEL_THREAD} iframe.content-surface-frame`;
@@ -46,6 +47,18 @@ export async function run(app) {
   await pinDiscussionsPanel(window);
   await window.waitUntil("the discussion row", async () => window.evaluate(`!![...document.querySelectorAll('${PANEL} [role=option]')].find((row) => row.textContent.includes(${JSON.stringify(QUESTION)}))`), { timeout: 60_000 });
   await window.evaluate(`[...document.querySelectorAll('${PANEL} [role=option]')].find((row) => row.textContent.includes(${JSON.stringify(QUESTION)})).click()`);
+  // The turn ends without answering, so the core retries it once after its countdown; the failed
+  // state shown is the retry's.
+  const firstRun = turn.action.TurnStarted?.run_id;
+  if (firstRun === undefined) throw new StepFailure(`The question started no turn: ${JSON.stringify(turn.action)}.`);
+  await window.waitUntil(
+    "the automatic retry to fail",
+    async () => {
+      const latest = (await invoke(window, "conversation_snapshot", { conversation_id: turn.conversation_id })).latest_run_id;
+      return latest !== null && latest !== firstRun && (await invoke(window, "agent_run", { run_id: latest })).status === "Failed";
+    },
+    { timeout: 90_000 },
+  );
   await window.waitUntil(
     "the failed work line in the transcript",
     async () => window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelectorAll(${JSON.stringify(ACTION_BUTTONS)}).length > 0`).catch(() => false),
@@ -74,9 +87,9 @@ export async function run(app) {
       overflow: document.documentElement.scrollWidth > innerWidth,
     };
   })()`);
-  if (!shape.expanded || shape.label !== "Failed" || shape.icons !== 0 || shape.cooking || !shape.red || shape.reason === "" || !/no text/i.test(shape.reason)
+  if (!shape.expanded || shape.label !== "Failed" || shape.icons !== 0 || shape.cooking || !shape.red || shape.reason === "" || !/without answering/i.test(shape.reason)
     || shape.reasonWidth < shape.line * 0.6
-    || JSON.stringify(shape.buttons) !== JSON.stringify(["Retry", "Open settings", "Dismiss"]) || shape.overflow) {
+    || JSON.stringify(shape.buttons) !== JSON.stringify(["Retry", "Dismiss"]) || shape.overflow) {
     throw new StepFailure(`The failed work line reads ${JSON.stringify(shape)}.`);
   }
   const composerArea = await window.evaluate(`(() => ({

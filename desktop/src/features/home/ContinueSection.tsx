@@ -25,7 +25,7 @@ export function ContinueSection({
       title="Continue"
       notice={
         readings.failure === null ? undefined : (
-          <InlineNotice title="Couldn't read recent specifications">{readings.failure}</InlineNotice>
+          <InlineNotice title="Couldn’t read recent specifications">{readings.failure}</InlineNotice>
         )
       }
     >

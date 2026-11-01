@@ -100,6 +100,7 @@ vi.mock("./ReaderControls", () => ({
 vi.mock("../../ipc/plugins", () => ({
   // happy-dom cannot load the app's own scheme, so the frame is a blank page.
   pluginViewerUrl: () => "about:blank",
+  pluginPreferences: () => Promise.resolve(null),
 }));
 vi.mock("./LazySourceView", () => ({
   LazySourceView: (props: { text: string }) => h("pre", { className: "source-view" }, props.text),

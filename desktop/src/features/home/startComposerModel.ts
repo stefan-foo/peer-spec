@@ -38,7 +38,7 @@ export function composerProjectAfterSelection(
 
 /**
  * The project menu, as Claude Code's and Codex's folder menu without a Recent section: every
- * loaded project in the sidebar's order, the chosen one checked, then "Open project…" (the Add
+ * loaded project in the sidebar's order, the chosen one checked, then "Add project…" (the Add
  * project flow) after a separator.
  */
 export function projectMenuActions(
@@ -56,6 +56,6 @@ export function projectMenuActions(
         onChoose(project.id);
       },
     })),
-    { id: "open-project", label: "Open project…", separated: projects.length > 0, onSelect: onOpenProject },
+    { id: "open-project", label: "Add project…", separated: projects.length > 0, onSelect: onOpenProject },
   ];
 }

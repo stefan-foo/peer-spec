@@ -78,7 +78,7 @@ function Harness() {
     h("input", { "aria-label": "Workspace draft", defaultValue: "Unsent comment" }),
     open
       ? h(SettingsView, {
-          appearance: { preference: "system", failure: null, reload: vi.fn(), setPreference: vi.fn() },
+          appearance: { preference: "system", saved: false, failure: null, reload: vi.fn(), setPreference: vi.fn() },
           host: { kind: "loading" },
           onClose: () => {
             setOpen(false);
@@ -143,7 +143,7 @@ describe("full-window Settings", () => {
     for (const models of ["Default models", "Discussions", "Diagram repair", "Refresh models"]) {
       expect(found(models)).toEqual(["Models"]);
     }
-    for (const agent of ["Conflict handling", "Auto-accept agent changes", "Let others talk to my agent"]) {
+    for (const agent of ["Conflict handling", "Auto-accept edits", "Let others talk to my agent"]) {
       expect(found(agent)).toEqual(["Agent"]);
     }
     // The refiner's model is a default model; its instructions are a prompt.
