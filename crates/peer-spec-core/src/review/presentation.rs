@@ -634,8 +634,11 @@ impl Workbench {
         file: &ProposalFile,
     ) -> Result<InlinePlacement, WorkbenchError> {
         // An added file has no document to read yet and a deleted one has no passage to place:
-        // both are reviewed as whole-file blocks, never as an unavailable document.
-        if file.kind != super::EntryKind::Modified {
+        // both are reviewed as whole-file blocks, never as an unavailable document. So is a design
+        // asset (a stylesheet or script), which is no document the reader shows.
+        if file.kind != super::EntryKind::Modified
+            || crate::files::is_design_asset(&file.relative_path)
+        {
             return Ok(InlinePlacement::Unplaced {
                 reason: InlineUnplacedReason::WholeFileChange,
             });

@@ -560,10 +560,13 @@ fn derivation_reports_each_kind_and_rename() {
 }
 
 #[test]
-fn derivation_excludes_non_text_oversized_and_skipped_folders() {
+fn derivation_keeps_design_assets_and_excludes_non_text_oversized_and_skipped_folders() {
     let fixture = Fixture::new();
     let record = fixture.prepare(None, None).record;
     fixture.write("requirements.md", "# Requirements, revised\n");
+    // Design assets are no document kind, but text a proposal may add.
+    fixture.write("designs/tokens.css", ":root { --accent: #0a6; }\n");
+    fixture.write("designs/app.js", "document.body.dataset.ready = '1';\n");
     std::fs::write(fixture.workspace("diagram.png"), [0x89, b'P', b'N', b'G']).unwrap();
     fixture.write("fix.py", "print('helper')\n");
     fixture.write("nul.md", "# Text\0with a null byte\n");
@@ -587,10 +590,19 @@ fn derivation_excludes_non_text_oversized_and_skipped_folders() {
             ("nul.md", ExcludedReason::NotText),
         ]
     );
-    let derived = entries(derivation);
-    assert_eq!(derived.len(), 1);
-    assert_eq!(derived[0].relative_path, "requirements.md");
-    assert_eq!(derived[0].kind, EntryKind::Modified);
+    let mut derived: Vec<_> = entries(derivation)
+        .into_iter()
+        .map(|e| (e.relative_path, e.kind))
+        .collect();
+    derived.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        derived,
+        [
+            ("designs/app.js".to_owned(), EntryKind::Added),
+            ("designs/tokens.css".to_owned(), EntryKind::Added),
+            ("requirements.md".to_owned(), EntryKind::Modified),
+        ]
+    );
 }
 
 /// Review finding (T3): a proposal changes only text files, so a non-text or oversized base file
