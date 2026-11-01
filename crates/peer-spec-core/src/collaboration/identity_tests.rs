@@ -126,6 +126,35 @@ fn the_user_key_round_trips_through_an_owner_only_file_in_the_data_directory() {
     assert!(!DeviceIdentity::delete(&directory.0).unwrap());
 }
 
+/// An empty directory a provider sandbox left at the key's name holds no identity: it is removed
+/// and the key created in its place. A directory with contents is refused and kept.
+#[test]
+fn an_empty_directory_at_the_key_name_is_replaced_by_the_key() {
+    let directory = ScratchDirectory::new();
+    let file = directory.0.join(USER_KEY_FILE);
+    std::fs::create_dir(&file).unwrap();
+    assert!(DeviceIdentity::load(&directory.0).unwrap().is_none());
+    std::fs::create_dir(&file).unwrap();
+    let created = DeviceIdentity::load_or_create(&directory.0).unwrap();
+    assert!(file.is_file());
+    assert_eq!(
+        DeviceIdentity::load(&directory.0).unwrap().unwrap().pin(),
+        created.pin()
+    );
+
+    let occupied = ScratchDirectory::new();
+    let file = occupied.0.join(USER_KEY_FILE);
+    std::fs::create_dir(&file).unwrap();
+    std::fs::write(file.join("kept"), b"kept").unwrap();
+    assert!(matches!(
+        DeviceIdentity::load_or_create(&occupied.0),
+        Err(IdentityError::File(
+            crate::WorkbenchError::RecoveryRequired(_)
+        ))
+    ));
+    assert_eq!(std::fs::read(file.join("kept")).unwrap(), b"kept");
+}
+
 #[test]
 fn a_copied_key_file_is_the_same_identity_elsewhere() {
     let first = ScratchDirectory::new();

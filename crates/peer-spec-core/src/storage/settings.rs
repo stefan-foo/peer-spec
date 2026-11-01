@@ -34,6 +34,37 @@ pub(crate) fn create_personal_file(
     publish(directory, filename, bytes, false)
 }
 
+/// Removes an empty directory found where the personal or store file `filename` belongs, so the
+/// file can be created again; returns whether one was removed. Codex's Windows sandbox protects a
+/// denied location that does not exist yet by creating it as a directory
+/// (`agent::providers::codex::policy::process_policy`), which left such placeholders in data
+/// directories. A file, a link or a missing entry is left alone.
+///
+/// Errors: a directory with contents is never removed and refuses with
+/// [`WorkbenchError::RecoveryRequired`]; other I/O failures are returned as they are.
+pub(crate) fn remove_placeholder_directory(
+    directory: &Path,
+    filename: &str,
+) -> Result<bool, WorkbenchError> {
+    let path = directory.join(filename);
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    }
+    match std::fs::remove_dir(&path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+            Err(WorkbenchError::RecoveryRequired(format!(
+                "The data directory holds a folder named {filename} where Peer Spec keeps a file. Move the folder out of {} and try again.",
+                directory.display()
+            )))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Stages `bytes` beside `filename` and renames the stage over it (`replace`) or only into an
 /// absent name. Returns whether the stage was published.
 fn publish(
@@ -157,6 +188,31 @@ mod tests {
             std::fs::read_dir(&directory).unwrap().count(),
             1,
             "the refused stage must be removed"
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// An empty directory a provider sandbox left at a personal file's name is removed; a file
+    /// or a directory with contents is never touched.
+    #[test]
+    fn only_an_empty_placeholder_directory_is_removed() {
+        let directory = fixture_directory("placeholder");
+        assert!(!remove_placeholder_directory(&directory, "user-key").unwrap());
+        std::fs::create_dir(directory.join("user-key")).unwrap();
+        assert!(remove_placeholder_directory(&directory, "user-key").unwrap());
+        assert!(create_personal_file(&directory, "user-key", b"key").unwrap());
+        assert!(!remove_placeholder_directory(&directory, "user-key").unwrap());
+        assert_eq!(std::fs::read(directory.join("user-key")).unwrap(), b"key");
+
+        std::fs::create_dir(directory.join("settings.toml")).unwrap();
+        std::fs::write(directory.join("settings.toml").join("kept"), b"kept").unwrap();
+        assert!(matches!(
+            remove_placeholder_directory(&directory, "settings.toml"),
+            Err(WorkbenchError::RecoveryRequired(_))
+        ));
+        assert_eq!(
+            std::fs::read(directory.join("settings.toml").join("kept")).unwrap(),
+            b"kept"
         );
         std::fs::remove_dir_all(directory).unwrap();
     }

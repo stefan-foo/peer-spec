@@ -13,7 +13,9 @@ use objects::OBJECT_LAYOUT_FILE;
 #[cfg(test)]
 use objects::install_object;
 pub(crate) use objects::{ObjectEntry, ObjectStore, object_path};
-pub(crate) use settings::{create_personal_file, write_personal_settings};
+pub(crate) use settings::{
+    create_personal_file, remove_placeholder_directory, write_personal_settings,
+};
 
 use crate::domain::*;
 use crate::files;
@@ -706,9 +708,16 @@ impl Store {
     /// unmodified. An empty directory receives the baseline schema in one immediate transaction,
     /// which must pass `PRAGMA quick_check`, and then `objects/LAYOUT`. A baseline or later store
     /// below [`SCHEMA_VERSION`] (including a new baseline) is then upgraded in one transaction.
+    /// First, an empty directory at the name of one of [`PRIVATE_STORE_FILES`] is removed
+    /// ([`remove_placeholder_directory`]); one with contents refuses the open.
     pub fn open(ownership: DataDirectory) -> Result<Self, WorkbenchError> {
         sqlite_build::verify()?;
         let directory = ownership.path().to_owned();
+        // An empty directory a provider sandbox left at a private file's name would make SQLite
+        // fail on its side file, or the directory look unrelated, before anything else runs.
+        for name in PRIVATE_STORE_FILES {
+            remove_placeholder_directory(&directory, name)?;
+        }
         let generation = inspect(&directory)?;
         match generation {
             StoreGeneration::PreBaseline => {

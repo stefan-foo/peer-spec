@@ -61,7 +61,9 @@ const EXTENSION_ENTRIES: usize = 256;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::agent) struct ContainmentPolicy {
     /// Absolute locations agent commands may not read, whether or not they exist now: the OS's
-    /// credential catalog, the user's additions and the store's private files.
+    /// credential catalog, the user's additions and the store's private files. A provider whose
+    /// sandbox would create a missing location is given only the existing ones
+    /// (`providers::codex::policy::process_policy`).
     pub denied_reads: Vec<PathBuf>,
 }
 

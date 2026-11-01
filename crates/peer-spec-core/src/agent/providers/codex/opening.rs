@@ -143,7 +143,7 @@ pub(in crate::agent) fn open(
         target.project_directory,
         target.scratch,
         configuration,
-        target.policy,
+        &policy::process_policy(target.policy, crate::platform::HOST_OS),
         target.network,
     )?;
     policy::add_mcp_servers(
