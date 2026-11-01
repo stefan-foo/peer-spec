@@ -33,6 +33,7 @@ const summary = (id: string, overrides: Partial<DiscussionSummary> = {}): Discus
   attention: null,
   group: "Recent",
   design_request: null,
+  side_chat_parent: null,
   ...overrides,
 });
 

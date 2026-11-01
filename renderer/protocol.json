@@ -208,6 +208,24 @@
       "function": "peerSpecRevealAnchor",
       "purpose": "Scrolls a heading anchor into view."
     },
+    "revealMessage": {
+      "arguments": [
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "messageID",
+          "type": "string"
+        },
+        {
+          "limit": "maximumExcerptCharacters",
+          "limitIn": "characters",
+          "name": "excerpt",
+          "nullable": true,
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecRevealMessage",
+      "purpose": "Shows a posted message of the discussion transcript (`messageID`) a third of the way down the view and briefly highlights the first match of `excerpt` in its body, or the whole message when `excerpt` is null or no longer found there, with the tint of revealSpan; returns false when the transcript has no such message."
+    },
     "revealSpan": {
       "arguments": [
         {
@@ -476,6 +494,7 @@
     "maximumDiscussionPins": 1024,
     "maximumDiscussionTitleBytes": 512,
     "maximumDiscussionWorkMarkupCharacters": 1000000,
+    "maximumExcerptCharacters": 4000,
     "maximumExternalUrlBytes": 2048,
     "maximumFindQueryBytes": 1024,
     "maximumGeometryMagnitude": 1000000,
@@ -741,6 +760,33 @@
       },
       "purpose": "The user asked for the menu of a link (right click, context-menu key or Shift+F10): what the link opens (`kind` document, citation or external; `target` is the document or cited path, or the URL; `fragment` is a document link's heading anchor; `line` a citation's first line) and where, as fractions of the frame's viewport. The host shows the menu; the frame opens nothing. Posted by the Tauri host's shim only."
     },
+    "messageSelection": {
+      "fields": {
+        "excerpt": {
+          "limit": "maximumExcerptCharacters",
+          "limitIn": "characters",
+          "nullable": true,
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "geometry": {
+          "nullable": true,
+          "record": "viewportRectangle",
+          "type": "record"
+        },
+        "messageID": {
+          "limit": "maximumIdentifierBytes",
+          "nullable": true,
+          "type": "string"
+        },
+        "tooLong": {
+          "type": "boolean"
+        }
+      },
+      "purpose": "The person's text selection changed in a discussion transcript. It lies in the body of one posted message (`messageID`, the id of its `article` without `message-`), outside the message's reported work, quote cards and side-chat links; `excerpt` is its text with white space runs collapsed, or null with `tooLong` true when it has more than `maximumExcerptCharacters` characters; `geometry` is where the selection is. `messageID`, `excerpt` and `geometry` are null and `tooLong` is false when no such selection exists (it was cleared, collapsed or reaches outside one message body). The host decides whether to offer a reply."
+    },
     "openAttachment": {
       "fields": {
         "digest": {
@@ -801,6 +847,18 @@
         }
       },
       "purpose": "The user followed a file citation in a message; the host resolves it against the discussion owner before opening or revealing it."
+    },
+    "openSideChat": {
+      "fields": {
+        "conversationID": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        }
+      },
+      "purpose": "The person chose a side-chat link below a message of a discussion transcript (the `span` carrying `data-ps-side-chat`, whose value is `conversationID`). The host shows that side chat beside its parent, or refuses when the discussion no longer lists it."
     },
     "pointerModeRequest": {
       "fields": {
@@ -1198,6 +1256,12 @@
     "peerToken": {
       "attribute": "data-ps-peer",
       "pinAttribute": "data-ps-peer-pin"
+    },
+    "sideChat": {
+      "attribute": "data-ps-side-chat"
+    },
+    "sourceMessage": {
+      "attribute": "data-ps-source-message"
     }
   }
 }

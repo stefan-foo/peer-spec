@@ -29,6 +29,8 @@ const draft: Draft = {
   title: "",
   body: "",
   attachments: [],
+  excerpt_replies: [],
+  side_chat_parent: null,
 };
 
 const state: ComposerState = {
@@ -73,6 +75,8 @@ const comment = {
   recorded_at: "2026-10-06T10:00:00Z",
   attachments: [],
   design_pictures: [],
+  excerpt_replies: [],
+  side_chats: [],
 } satisfies Message;
 
 const admittedRun = { run_id: "ignored", status: "Preparing" } as AgentRun;
