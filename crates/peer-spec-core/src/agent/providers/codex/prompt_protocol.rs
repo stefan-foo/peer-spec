@@ -18,13 +18,16 @@ use std::time::{Duration, Instant};
 /// `contract` adds what the session needs on top of the separate prompt context: both explicit
 /// skill activation routes before a selected skill reaches Codex, `localImage` input items,
 /// and compaction before a captured context-maintenance request starts.
+///
+/// Returns whether the schema also lists `thread/fork` with its required `threadId` (SPEC-033
+/// REQ-255.1). It is never required: a program without it gives side chats the transcript start.
 pub(in crate::agent) fn verify(
     executable: &Path,
     scratch: &Path,
     overrides: &[(String, String)],
     stop: &StopCheckpoint,
     contract: ProtocolContract,
-) -> Result<(), WorkbenchError> {
+) -> Result<bool, WorkbenchError> {
     stop.check()?;
     let directory = scratch.join(format!("prompt-protocol-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory)?;
@@ -111,12 +114,36 @@ pub(in crate::agent) fn verify(
                 ));
             }
         }
-        Ok(())
+        advertises_fork(&directory.join("v2/ThreadForkParams.json"))
     })();
     let cleanup = std::fs::remove_dir_all(directory);
-    result?;
+    let forks = result?;
     cleanup?;
-    Ok(())
+    Ok(forks)
+}
+
+/// Whether the generated `ThreadForkParams` schema at `path` exists and requires a string
+/// `threadId`; a missing file means the program has no `thread/fork`.
+fn advertises_fork(path: &Path) -> Result<bool, WorkbenchError> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let mut bytes = Vec::new();
+    file.take(2 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err(unavailable("Codex fork protocol schema exceeds its limit."));
+    }
+    Ok(fork_schema(&serde_json::from_slice(&bytes)?))
+}
+
+/// Whether `schema` (`ThreadForkParams`) takes the parent thread as a required string `threadId`.
+fn fork_schema(schema: &Value) -> bool {
+    schema["properties"]["threadId"]["type"] == "string"
+        && schema["required"]
+            .as_array()
+            .is_some_and(|required| required.contains(&Value::from("threadId")))
 }
 
 fn validate_skill_input(schema: &Value) -> Result<(), WorkbenchError> {
@@ -200,6 +227,20 @@ mod tests {
         schema["definitions"]["UserInput"]["oneOf"][1]["properties"]["path"] = json!({});
         assert!(validate_local_image_input(&schema).is_err());
         assert!(validate_local_image_input(&json!({})).is_err());
+    }
+
+    /// SPEC-033: a schema that takes the parent thread as a required string `threadId` lists
+    /// `thread/fork`; anything else does not.
+    #[test]
+    fn side_chat_start_fork_schema_requires_the_parent_thread() {
+        let mut schema = json!({"properties":{"threadId":{"type":"string"},"cwd":{"type":"string"}},
+            "required":["threadId"]});
+        assert!(fork_schema(&schema));
+        schema["required"] = json!([]);
+        assert!(!fork_schema(&schema));
+        assert!(!fork_schema(&json!({})));
+        let missing = std::env::temp_dir().join(format!("no-fork-{}.json", uuid::Uuid::new_v4()));
+        assert!(!advertises_fork(&missing).unwrap());
     }
 
     #[test]

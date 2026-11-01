@@ -38,6 +38,12 @@ pub(super) fn execute(
 ) -> Result<(), WorkbenchError> {
     let stop = StopCheckpoint::for_run(state.clone(), &run.run_id, &cancellation);
     let outcome = turn(&state, &mut run, &configuration, &capture, &stop, &commands);
+    // How a side chat's context started is evidence whatever the turn's outcome (SPEC-033
+    // REQ-255.7); a failure to record it fails a turn that otherwise succeeded.
+    let outcome = match super::side_chat_start::record_established(&state, &run, &capture) {
+        Ok(()) => outcome,
+        Err(error) => outcome.and(Err(error)),
+    };
     close_commands(&state, &run.run_id, commands)?;
     run.question_request = None;
     let outcome = outcome

@@ -64,6 +64,9 @@ pub(crate) struct ProviderCache {
 struct CacheState {
     discoveries: HashMap<DiscoveryKey, Vec<AgentModel>>,
     protocols: HashSet<(ProgramIdentity, ProtocolContract)>,
+    /// Whether each checked program's protocol schema lists `thread/fork` (SPEC-033), recorded
+    /// by every passed protocol check.
+    forks: HashMap<ProgramIdentity, bool>,
     probes: HashMap<ProbeKey, Vec<PropertyRecord>>,
 }
 
@@ -196,13 +199,29 @@ impl ProviderCache {
             return Ok(());
         }
         let overrides = policy::spawn_overrides(&configuration.switches());
-        prompt_protocol::verify(executable, scratch, &overrides, stop, contract)?;
+        let forks = prompt_protocol::verify(executable, scratch, &overrides, stop, contract)?;
         let mut state = self.lock();
-        if state.protocols.len() >= ENTRY_LIMIT {
+        if state.protocols.len() >= ENTRY_LIMIT || state.forks.len() >= ENTRY_LIMIT {
             state.protocols.clear();
+            state.forks.clear();
         }
+        state.forks.insert(key.0.clone(), forks);
         state.protocols.insert(key);
         Ok(())
+    }
+
+    /// Whether the configured program's protocol schema lists `thread/fork`, as its last passed
+    /// protocol check in this process found (SPEC-033 REQ-255.1); `None` when none ran for it
+    /// yet. Reads only memoized identities: it never hashes the executable or starts a process,
+    /// so admission may ask it under the writer.
+    pub(in crate::agent) fn advertised_fork(
+        &self,
+        configuration: &AgentConfiguration,
+    ) -> Option<bool> {
+        let executable = self
+            .digests
+            .memoized(Path::new(&configuration.executable_path))?;
+        self.lock().forks.get(&executable).copied()
     }
 
     /// The enforcement matrix of `containment`, running the probe (`probe` is its executable)
