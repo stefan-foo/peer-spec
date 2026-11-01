@@ -176,7 +176,23 @@ export async function run(app) {
     return at >= 0 && found[at + 1]?.depth === "1" ? { parent: found[at], child: found[at + 1] } : null;
   });
   if (rows.child.left <= rows.parent.left + 4) throw new StepFailure(`The side chat's row is not indented: ${JSON.stringify(rows)}.`);
+  const treeLine = await window.evaluate(`(() => {
+    const row = document.querySelector(${JSON.stringify(`${PANEL} .discussion-row[data-depth="1"]`)});
+    const line = getComputedStyle(row, "::before");
+    // A 1 px border computes to a device pixel (0.8 px at 125 %), so any width counts.
+    const drawn = line.content !== "none" && parseFloat(line.borderLeftWidth) > 0 && parseFloat(line.borderBottomWidth) > 0;
+    return { drawn, last: row.hasAttribute("data-last-side-chat"), content: line.content, left: line.borderLeftWidth, bottom: line.borderBottomWidth };
+  })()`);
+  if (!treeLine.drawn || !treeLine.last) throw new StepFailure(`The side chat hangs from no tree line: ${JSON.stringify(treeLine)}.`);
   await window.screenshot("04-list-nested");
+
+  // The parent's chevron hides its side chats and shows them again.
+  const DISCLOSURE = `${PANEL} .discussion-row[data-side-chats] .discussion-row-disclosure`;
+  await window.click(DISCLOSURE);
+  await window.waitUntil("the side chat to fold under its parent", async () => !(await listRows(window)).some((row) => row.depth === "1"));
+  await window.screenshot("04b-list-folded");
+  await window.click(DISCLOSURE);
+  await window.waitUntil("the side chat to show under its parent again", async () => (await listRows(window)).some((row) => row.depth === "1"));
 
   // Opening the parent never opens its side chat; its link does, and Escape in the card closes it.
   await openDiscussionRow(window, QUESTION);

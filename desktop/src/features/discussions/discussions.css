@@ -330,9 +330,57 @@
   min-width: 0;
 }
 
-/* A side chat nested under its parent is indented by the mark column (REQ-257.1). */
+/*
+ * A side chat nested under its parent is indented by the mark column (REQ-257.1) and hangs from the
+ * parent by a tree line down the middle of that column: a rounded elbow into its title line, and a
+ * line on down to the next side chat unless it is the last. The line reaches up across the rows'
+ * padding and the list's 1 px gap to the parent's text.
+ */
 .discussion-row[data-depth="1"] {
+  --discussion-tree-reach: calc(2 * var(--space-3-5) + 1px);
+  --discussion-tree-line: 1px solid color-mix(in srgb, var(--color-text-tertiary) 85%, transparent);
+
+  position: relative;
   padding-inline-start: calc(10px + var(--space-3));
+}
+
+.discussion-row[data-depth="1"]::before,
+.discussion-row[data-depth="1"]:not([data-last-side-chat])::after {
+  position: absolute;
+  inset-inline-start: 4px;
+  pointer-events: none;
+  content: "";
+  border-inline-start: var(--discussion-tree-line);
+}
+
+.discussion-row[data-depth="1"]::before {
+  top: calc(-1 * var(--discussion-tree-reach));
+  width: 11px;
+  height: calc(var(--discussion-tree-reach) + 0.5lh);
+  border-block-end: var(--discussion-tree-line);
+  border-end-start-radius: var(--radius-small);
+}
+
+.discussion-row[data-depth="1"]:not([data-last-side-chat])::after {
+  top: 0;
+  bottom: 0;
+}
+
+/* The chevron under a parent's mark that hides or shows its side chats. */
+.discussion-row-disclosure {
+  display: inline-flex;
+  grid-row: 2;
+  grid-column: 1;
+  place-self: center;
+  padding: var(--space-1);
+  margin: calc(-1 * var(--space-1));
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-small);
+}
+
+.discussion-row-disclosure:hover {
+  color: var(--color-text);
+  background: var(--color-borderless-hover);
 }
 
 .discussion-row-heading,

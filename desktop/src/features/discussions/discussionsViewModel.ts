@@ -130,6 +130,40 @@ export function nestSideChats(
   });
 }
 
+/**
+ * The rows of nested side chats as shown: a parent in `collapsed` hides the side chats nested under
+ * it, unless one of them is `selectedId` (the selection is never hidden). Also returns how many side
+ * chats are nested under each parent, shown or hidden, and the nested rows that end their parent's
+ * branch. `entries` are {@link nestSideChats}'s.
+ */
+export function foldSideChats(
+  entries: ReadonlyArray<DiscussionEntry>,
+  collapsed: ReadonlySet<string>,
+  selectedId: string | undefined,
+): { entries: DiscussionEntry[]; sideChatCounts: Map<string, number>; lastSideChats: Set<string> } {
+  const parentOf = new Map<string, string>();
+  const sideChatCounts = new Map<string, number>();
+  let parent: string | null = null;
+  for (const entry of entries) {
+    if (entry.depth === 0) parent = entryId(entry);
+    else if (parent !== null) {
+      parentOf.set(entryId(entry), parent);
+      sideChatCounts.set(parent, (sideChatCounts.get(parent) ?? 0) + 1);
+    }
+  }
+  const selectedParent = selectedId === undefined ? undefined : parentOf.get(selectedId);
+  const shown = entries.filter((entry) => {
+    const under = parentOf.get(entryId(entry));
+    return under === undefined || !collapsed.has(under) || under === selectedParent;
+  });
+  const lastSideChats = new Set(
+    shown.flatMap((entry, index) =>
+      entry.depth === 1 && shown[index + 1]?.depth !== 1 ? [entryId(entry)] : [],
+    ),
+  );
+  return { entries: shown, sideChatCounts, lastSideChats };
+}
+
 /** The heading above `entries[index]` when it starts a group, else `null`. */
 export function groupHeadingAt(entries: ReadonlyArray<DiscussionEntry>, index: number): string | null {
   const entry = entries[index];

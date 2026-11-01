@@ -1,6 +1,7 @@
-// Refine prompt is a quiet button over the bottom corner of the composer's input: absent while the input is
-// empty, hidden while the text is written but the input is neither hovered nor focused, visible on hover,
-// and clear of the control row (it takes no room there). Needs fake-codex.exe.
+// Refine prompt is a quiet button in its own slot at the end of the composer's input, beside the text so it
+// never covers the text or its scroll bar: absent while the input is empty, hidden while the text is written
+// but the input is neither hovered nor focused, visible on hover, and clear of the control row (it takes no
+// room there). A three-line draft does not scroll. Needs fake-codex.exe.
 
 import { StepFailure } from "../window.mjs";
 import { ask, installFakeProvider } from "./fake-provider.mjs";
@@ -9,7 +10,7 @@ import { fixtureSpecification, openDiscussionRow, transcriptShows } from "./conv
 
 export const name = "composer-refine";
 export const description =
-  "the composer's Refine prompt button shows over the input's bottom corner only while the input has text and is hovered or focused, and is not in the control row";
+  "the composer's Refine prompt button sits beside the input's text, not over it, only while the input has text and is hovered or focused, and is not in the control row; a short draft does not scroll";
 
 const COMPOSER = `${PANEL_THREAD} .composer`;
 const INPUT = `${COMPOSER} .composer-input`;
@@ -20,13 +21,18 @@ const refine = (window) =>
   window.evaluate(`(() => {
     const wrapper = document.querySelector(${JSON.stringify(REFINE)});
     if (wrapper === null) return null;
-    const box = wrapper.getBoundingClientRect();
+    const button = wrapper.querySelector('button');
+    if (button === null) return null;
+    const box = button.getBoundingClientRect();
+    const input = document.querySelector(${JSON.stringify(INPUT)});
     const field = document.querySelector(${JSON.stringify(`${COMPOSER} .composer-field`)}).getBoundingClientRect();
+    const frame = document.querySelector(${JSON.stringify(`${COMPOSER} .composer-box`)}).getBoundingClientRect();
     const controls = document.querySelector(${JSON.stringify(`${COMPOSER} .composer-controls`)});
     return {
       opacity: Number(getComputedStyle(wrapper).opacity),
-      label: wrapper.querySelector('button')?.getAttribute('aria-label'),
-      insideField: box.right <= field.right && box.bottom <= field.bottom && box.left >= field.left && box.top >= field.top,
+      label: button.getAttribute('aria-label'),
+      besideText: box.left >= field.right && box.right <= frame.right && box.bottom <= field.bottom,
+      scrolls: getComputedStyle(input).overflowY !== 'hidden' || input.scrollHeight > input.clientHeight + 1,
       inControls: controls.contains(wrapper),
     };
   })()`);
@@ -50,8 +56,8 @@ export async function run(app) {
   await window.type("Make this clearer");
   await window.waitForSelector(REFINE);
   const focused = await refine(window);
-  if (focused.opacity !== 1 || focused.label !== "Refine prompt" || !focused.insideField || focused.inControls) {
-    throw new StepFailure(`The focused input shows the Refine prompt button as ${JSON.stringify(focused)}; expected it visible inside the field and outside the control row.`);
+  if (focused.opacity !== 1 || focused.label !== "Refine prompt" || !focused.besideText || focused.inControls || focused.scrolls) {
+    throw new StepFailure(`The focused input shows the Refine prompt button as ${JSON.stringify(focused)}; expected it visible beside the text, outside the control row, with the short draft not scrolling.`);
   }
   await window.screenshot("01-focused");
 
