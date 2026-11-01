@@ -21,7 +21,7 @@ use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use crate::collaboration::share::{
     DiscussionCreatedBody, DiscussionRef, DiscussionRenamedBody, GenesisBody, ManifestFile,
     MemberAdmittedBody, MemberRevokedBody, MessageCorrectedBody, MessagePostedBody,
-    ProposalPublishedBody, ProposalRejectedBody, SourceRevisionBody,
+    ProposalPublishedBody, ProposalRejectedBody, SideChatLinkedBody, SourceRevisionBody,
 };
 use rusqlite::{Connection, Transaction, params};
 use serde::Serialize;
@@ -77,6 +77,8 @@ pub(super) struct SessionView {
     pub host_label: Option<String>,
     /// Agent edits the session announced, by proposal identity.
     pub proposals: HashMap<WireUuid, ViewedProposal>,
+    /// Side chats whose link the session announced (`SideChatLinked`).
+    pub side_chats: HashSet<WireUuid>,
 }
 
 impl SessionView {
@@ -200,6 +202,10 @@ impl SessionView {
                 let body: ProposalRejectedBody = body(record)?;
                 self.proposals
                     .insert(body.proposal, ViewedProposal::Rejected);
+            }
+            KnownEventKind::SideChatLinked => {
+                let body: SideChatLinkedBody = body(record)?;
+                self.side_chats.insert(body.conversation);
             }
             _ => {}
         }

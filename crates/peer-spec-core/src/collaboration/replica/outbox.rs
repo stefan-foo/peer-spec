@@ -16,6 +16,11 @@
 //! (`design_notes::post_of`, SPEC-024 design §13); the link uploads the pictures before it sends
 //! the command, and refuses the command for a host without `design`.
 //!
+//! A message carries its excerpt replies (SPEC-033), limited to sources the session holds: a
+//! message this device never sent nor received (a Peer Spec message) is not quoted to the host.
+//! A new side chat carries its parent and excerpt. Owner-only discussions, side chats among them,
+//! and unposted drafts are never read here.
+//!
 //! An agent edit arrives from the source-write boundary of `review` ([`submit_edit`]) as a
 //! `PublishProposal`; its local proposal stays pending until the host decides.
 use super::binding::{self, Binding, key};
@@ -34,6 +39,7 @@ use crate::collaboration::share::{
     AgentAuthor, CorrectMessageInput, CreateDiscussionInput, DiscussionRef, LinkTarget,
     PROPOSAL_APPLIED, PROPOSAL_OUTCOME, PostMessageInput, PublishProposalInput, RemoteEdit,
     RenameDiscussionInput, ReportAgentOutcomeInput, Scope, SharedAnchor, Space, WireAddressed,
+    WireExcerptReply, WireSideChat,
 };
 use crate::collaboration::trust::MemberRole;
 use crate::conversations::shared::{Replication, set_message_sync};
@@ -649,6 +655,60 @@ impl Follow<'_> {
         }))
     }
 
+    /// The excerpt replies of the message `message` whose source this session holds (sent or
+    /// received), in order.
+    fn excerpt_replies(&self, message: &str) -> Result<Vec<WireExcerptReply>, WorkbenchError> {
+        let replies = crate::conversations::excerpt_replies::list(
+            self.connection,
+            crate::attachments::Holder::Message(message),
+        )?;
+        let mut held = self.connection.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM replica_sent WHERE session=?1 AND local_key=?2)",
+        )?;
+        let mut shared = Vec::with_capacity(replies.len());
+        for reply in replies {
+            let known: bool = held.query_row(
+                params![
+                    self.session().to_string(),
+                    key::message(&reply.source_message_id)
+                ],
+                |row| row.get(0),
+            )?;
+            if known {
+                shared.push(WireExcerptReply {
+                    source_message: uuid(&reply.source_message_id)?,
+                    excerpt: reply.excerpt,
+                    note: reply.note,
+                });
+            }
+        }
+        Ok(shared)
+    }
+
+    /// The parent of the side chat `conversation` when its parent message is one this session
+    /// holds; `None` for any other discussion.
+    fn side_chat(&self, conversation: &str) -> Result<Option<WireSideChat>, WorkbenchError> {
+        let link: Option<(String, String, String)> = self
+            .connection
+            .query_row(
+                "SELECT l.parent_conversation_id,l.parent_message_id,l.excerpt FROM side_chats l
+                 WHERE l.conversation_id=?1
+                 AND EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?2
+                     AND s.local_key='message:'||l.parent_message_id)",
+                params![conversation, self.session().to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        link.map(|(parent_conversation, parent_message, excerpt)| {
+            Ok(WireSideChat {
+                parent_conversation: uuid(&parent_conversation)?,
+                parent_message: uuid(&parent_message)?,
+                excerpt,
+            })
+        })
+        .transpose()
+    }
+
     /// The own agent's outcomes of other people's messages the host does not have yet.
     fn outcomes(&mut self) -> Result<(), WorkbenchError> {
         let mut query = self.connection.prepare(&format!(
@@ -752,6 +812,7 @@ impl Follow<'_> {
                 body,
                 addressed: self.addressed(&message)?,
                 design: design_notes::post_of(self.connection, &message)?,
+                side_chat: self.side_chat(&conversation.id)?,
             })?;
             let mut keys = vec![key::conversation(&conversation.id), key::message(&message)];
             if chosen_title {
@@ -833,6 +894,7 @@ impl Follow<'_> {
             addressed,
             replies_to,
             design: design_notes::post_of(self.connection, message)?,
+            excerpt_replies: self.excerpt_replies(message)?,
         })?;
         let sent = self.submit(CommandKind::PostMessage, value, &[key::message(message)])?;
         self.mark_message(message, sent)
@@ -889,6 +951,7 @@ impl Follow<'_> {
                 addressed,
                 replies_to,
                 design: design_notes::post_of(self.connection, &message)?,
+                excerpt_replies: self.excerpt_replies(&message)?,
             })?;
             if !self.submit(CommandKind::PostMessage, value, &[key::message(&message)])? {
                 self.pass.changed.push(set_message_sync(
