@@ -253,6 +253,15 @@ export function SelectionDialog({
     [specificationId, path],
   );
 
+  // The dialog's session answers for the design while the dialog is open, whether or not its
+  // composer is: the strip's actions and an empty field's Polish depend on that answer.
+  useLayoutEffect(() => {
+    session.attachDesign(design);
+    return () => {
+      session.attachDesign(null);
+    };
+  }, [session, design]);
+
   // Changing the kept places or the note changes what Send is allowed to do.
   const keptKey = String(controls.draft?.revision ?? 0);
   useLayoutEffect(() => {
@@ -494,7 +503,6 @@ export function SelectionDialog({
                 : `Comment, or ask the agent about this ${element !== null ? "element" : place.kind === "screen" ? "screen" : "area"}…`
             }
             focusRequest={snapshot.loaded && !selection.restored ? 1 + starterTicks : starterTicks}
-            design={design}
             lookAgain={lookAgain}
             onPosted={onPosted}
           />
