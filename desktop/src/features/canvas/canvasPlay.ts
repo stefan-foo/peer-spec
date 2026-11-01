@@ -46,24 +46,41 @@ export interface FlowScreen {
 }
 
 /**
+ * `screens` in reading order: rows of screens whose vertical extents overlap, top to bottom, each
+ * left to right; so screens laid out side by side read as one row though their tops differ.
+ */
+function readingOrder<T extends { box: Box }>(screens: T[]): T[] {
+  const rows: { bottom: number; screens: T[] }[] = [];
+  for (const screen of [...screens].sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x)) {
+    const row = rows.at(-1);
+    if (row !== undefined && screen.box.y < row.bottom) {
+      row.screens.push(screen);
+      row.bottom = Math.max(row.bottom, screen.box.y + screen.box.height);
+    } else {
+      rows.push({ bottom: screen.box.y + screen.box.height, screens: [screen] });
+    }
+  }
+  return rows.flatMap((row) => row.screens.sort((a, b) => a.box.x - b.box.x));
+}
+
+/**
  * The flow of screen `id` (REQ-233.1): the screens of its section (or, outside every section, the
- * screens outside every section) in reading order, top to bottom, then left to right.
+ * screens outside every section) in reading order, by rows top to bottom, then left to right.
  */
 export function flowOf(model: CanvasModel, id: string): FlowScreen[] {
   const section = sectionOf(model, id);
   const playable = new Set(model.screens.map((screen) => screen.id));
-  return [...model.labels]
-    .flatMap(([screen, label]) => {
+  return readingOrder(
+    [...model.labels].flatMap(([screen, label]) => {
       const box = model.boxes.get(screen);
       return box !== undefined && sectionOf(model, screen) === section ? [{ id: screen, label, box }] : [];
-    })
-    .sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x)
-    .map(({ id: screen, label }) => ({
-      id: screen,
-      name: label.name,
-      state: label.state,
-      playable: playable.has(screen),
-    }));
+    }),
+  ).map(({ id: screen, label }) => ({
+    id: screen,
+    name: label.name,
+    state: label.state,
+    playable: playable.has(screen),
+  }));
 }
 
 /** A step leaving the shown screen as Play offers it. */
@@ -75,7 +92,8 @@ export interface PlayStep {
   playable: boolean;
   /**
    * The step has no element to click on the screen: no start element, or one the screen did not
-   * find. Play lists it as a button so every step stays reachable (design §21).
+   * find or that has no visible size (the screen reports no box for either). Play lists it as a
+   * button so every step stays reachable (design §21).
    */
   needsButton: boolean;
 }
