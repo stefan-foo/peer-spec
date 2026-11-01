@@ -5,9 +5,8 @@ import type { Draft } from "../../generated/bindings";
 import { Composer } from "../composer/Composer";
 import { useDiscussionActions, useDraftAnchors } from "./DiscussionsContext";
 import { attachmentOf } from "./discussionModel";
-import { PassageHeader, SourceEvidence, type SideChatOfThread } from "./DiscussionThread";
+import { PassageHeader, SourceEvidence, type SideChatOfThread, sideChatChrome } from "./DiscussionThread";
 import { SideChatExcerpt } from "./SideChatExcerpt";
-import { closeOnEscape } from "./SideChatSurfaces";
 import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
 import { useThreadColumnStyle } from "./useThreadColumnStyle";
 
@@ -25,7 +24,7 @@ export function UnpostedDiscussion({
   sideChat,
 }: {
   draft: Draft;
-  /** Absent for a side chat shown as a card or column, which has no panel controls. */
+  /** Absent outside the panel; a side chat's card or column shows none of its controls. */
   panel: ThreadPanelControls | undefined;
   /** Set for an unposted side chat (SPEC-033): how it is shown, and the excerpt it is about. */
   sideChat?: SideChatOfThread;
@@ -40,6 +39,9 @@ export function UnpostedDiscussion({
   const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
   const inline = draft.scope === "Inline";
   const parent = draft.side_chat_parent;
+  const sideChatParts = sideChatChrome(sideChat, parent);
+  // A side chat shown alone (its parent was deleted) still says where it came from.
+  const showsExcerpt = parent !== null && (sideChat !== undefined || parent.parent_title === null);
   const showInDocument =
     inline && attachment?.kind === "attached" && panel !== undefined
       ? () => {
@@ -54,33 +56,14 @@ export function UnpostedDiscussion({
       data-presentation="pane"
       data-side-chat={sideChat?.form}
       style={columnStyle}
-      onKeyDown={
-        sideChat?.form === "stacked"
-          ? (event) => {
-              closeOnEscape(event, () => {
-                sideChat.onBackToParent(parent);
-              });
-            }
-          : undefined
-      }
+      onKeyDown={sideChatParts.onKeyDown}
     >
       <ThreadBar
         panel={panel}
-        sideChat={
-          sideChat === undefined
-            ? undefined
-            : {
-                form: sideChat.form,
-                parentTitle: parent?.parent_title ?? "Parent discussion",
-                onBackToParent: () => {
-                  sideChat.onBackToParent(parent);
-                },
-                onClose: sideChat.onClose,
-              }
-        }
+        sideChat={sideChatParts.bar}
         title={<h2 className="discussion-title">New discussion</h2>}
       />
-      {sideChat !== undefined && <SideChatExcerpt parent={parent} onReveal={sideChat.onRevealInParent} />}
+      {showsExcerpt && <SideChatExcerpt parent={parent} onReveal={sideChat?.onRevealInParent} />}
       {inline && anchor !== undefined && attachment !== undefined && (
         <PassageHeader
           anchor={anchor}

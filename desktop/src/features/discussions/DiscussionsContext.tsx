@@ -249,6 +249,11 @@ function withShown(state: SelectionState): SelectionState {
   return { ...state, shown: { selectedId, selectedDraftId, threadOpen } };
 }
 
+/** A side chat is shown while its parent's thread is not open (the list, another discussion or owner). */
+function sideChatOrphaned({ sideChat, shown }: SelectionState): boolean {
+  return sideChat !== null && !(shown.threadOpen && shown.selectedId === sideChat.parentId);
+}
+
 /** The drafts state for `drafts`, keeping `unposted` from `previous` when the same composers are unposted. */
 function draftsState(drafts: DiscussionDrafts, previous: DraftsState | null): DraftsState {
   const unposted = drafts.drafts.filter((draft) => draft.conversation_id === null);
@@ -363,9 +368,7 @@ function DiscussionsStateProvider({
     const changeSelection = (change: (selection: Selection | null) => Selection | null) => {
       stores.selection.update((state) => withShown({ ...state, selection: change(state.selection) }));
       // The side chat belongs to the open thread: another discussion, or the list, ends it (D17).
-      const { sideChat } = stores.selection.get();
-      const { selectedId, threadOpen } = stores.selection.get().shown;
-      if (sideChat !== null && !(threadOpen && selectedId === sideChat.parentId)) setSideChat(null);
+      if (sideChatOrphaned(stores.selection.get())) setSideChat(null);
     };
     const selectedDraftId = (): string | null => {
       const current = selectionOf(stores.selection.get().selection, shownKey);
@@ -593,7 +596,9 @@ function DiscussionsStateProvider({
       },
       openSideChat: (id, origin) => {
         if (origin.parent_title === null) {
-          openDiscussion(id);
+          const unposted = stores.drafts.get().unposted.some((draft) => draft.id === id);
+          if (unposted) openDraft(id);
+          else openDiscussion(id);
           return;
         }
         openDiscussion(origin.conversation_id);
@@ -642,6 +647,14 @@ function DiscussionsStateProvider({
       }),
     [registry, draftList, adoptPosted],
   );
+
+  // Showing another owner (navigating away) ends the side chat too, so coming back does not show it
+  // again (D17).
+  const { closeSideChat } = actions;
+  useLayoutEffect(() => {
+    const state = stores.selection.get();
+    if (state.sideChat !== null && sideChatOrphaned(state)) closeSideChat(state.sideChat.parentId);
+  }, [stores, scope, closeSideChat]);
 
   const { designScreen } = actions;
   useEffect(() => {

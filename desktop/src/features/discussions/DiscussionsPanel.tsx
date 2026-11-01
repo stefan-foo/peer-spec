@@ -304,10 +304,11 @@ export function DiscussionsPanel({
                 parentId={selectedId}
                 shown={shown}
                 panelRef={root}
+                panel={threadControls}
                 renderThread={renderThread}
               />
             ) : (
-              renderThread(selectedId ?? "", { shown: true })
+              renderThread(selectedId, { shown: true })
             )}
           </div>
         )}
