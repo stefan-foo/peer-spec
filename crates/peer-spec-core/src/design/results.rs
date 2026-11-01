@@ -29,6 +29,7 @@ use crate::spec_path::SpecPath;
 use crate::{Cancellation, CoreState, DocumentKind, Workbench, WorkbenchError, files};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 /// The refusal of Try again while a turn of the discussion's context runs.
@@ -301,6 +302,34 @@ fn changed_after(core: &CoreState, entry: &Entry) -> Result<Vec<u32>, WorkbenchE
     Ok(changed_elements(&parse(&before)?, &parse(&after)?).after)
 }
 
+/// The revision of saved screen `screen` of the specification rooted at `root` and the files of
+/// the specification it loads; `None` for a screen outside the inventory or one that cannot be
+/// read, which the canvas shows as a stand-in that loads nothing.
+///
+/// Errors: `Cancelled`.
+fn saved_loads(
+    root: &std::fs::File,
+    links: &super::custom_properties::LinkScope,
+    screen: &SpecPath,
+    cancellation: &Cancellation,
+) -> Result<Option<(String, Vec<SpecPath>)>, WorkbenchError> {
+    if !matches!(files::kind(screen.as_str()), DocumentKind::Design)
+        || files::inventory_entry(root, screen, cancellation)?.is_none()
+    {
+        return Ok(None);
+    }
+    match files::read_verified_with_cancellation(root, screen, files::TEXT_LIMIT, cancellation) {
+        Ok(bytes) => {
+            let text = String::from_utf8_lossy(&bytes);
+            let loaded = super::canvas::linked_specification_files(links, screen, &text);
+            Ok(Some((files::digest(&bytes), loaded)))
+        }
+        Err(error @ WorkbenchError::Cancelled(_)) => Err(error),
+        // An unreadable screen shows why on the canvas and loads nothing.
+        Err(_) => Ok(None),
+    }
+}
+
 impl Workbench {
     /// The agent results of design `relative_path` of `specification_id` (design §18): the
     /// pending results newest first, the edits applied automatically and still on disk, and the
@@ -429,7 +458,10 @@ impl Workbench {
     /// [`Self::design_results`] of the canvas `relative_path` (REQ-238, D63): the pending results
     /// whose proposal changes the canvas file or a file a screen of it names (on the saved canvas
     /// or on the proposal's after side), newest first, each with the canvas on its after side and
-    /// the screens it changes or adds; their other files are those that are neither. A canvas file
+    /// the screens it changes or adds; their other files are those that are neither. A saved
+    /// screen that loads one of those other files (a shared stylesheet or script such as
+    /// `tokens.css`; the files [`super::canvas::dependencies_revision`] counts) is listed as changed
+    /// at its saved revision, so a result that changes only such files shows too. A canvas file
     /// the proposal deletes or leaves unable to parse is among the other files, so Keep reviews it
     /// first. Results on a canvas have no place or element outlines and show no variations. The
     /// cooking requests are those sent from this canvas, at the screen as a whole; nothing applied
@@ -455,6 +487,10 @@ impl Workbench {
                 .collect::<Result<Vec<_>, WorkbenchError>>()?;
             (pending, cooking_requests(&reads, specification_id)?)
         };
+        let links = super::custom_properties::LinkScope::open(&self.core, specification_id, None)?;
+        // The saved screens' revisions and the files they load, read once for the results that
+        // change files other than the canvas and its screens.
+        let mut loads = HashMap::new();
         let mut results = Vec::new();
         for (candidate, summary, entries) in pending {
             cancellation.check()?;
@@ -473,6 +509,7 @@ impl Workbench {
             let mut screens = Vec::new();
             let mut recorded = Vec::new();
             let mut other_files = Vec::new();
+            let mut other_paths = Vec::new();
             for entry in &entries {
                 let path = SpecPath::parse(&entry.relative_path)?;
                 if path == canvas {
@@ -487,6 +524,32 @@ impl Workbench {
                     recorded.push((path, entry.after_digest.clone()));
                 } else {
                     other_files.push(entry.relative_path.clone());
+                    other_paths.push(path);
+                }
+            }
+            // A screen the result leaves as it is still looks changed when the result changes a
+            // file the screen loads (a shared stylesheet or script).
+            if !other_paths.is_empty() {
+                let mut unchanged: Vec<&SpecPath> = saved_screens
+                    .union(&after_screens)
+                    .filter(|screen| !recorded.iter().any(|(path, _)| path == *screen))
+                    .collect();
+                unchanged.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+                for screen in unchanged {
+                    if !loads.contains_key(screen) {
+                        let read = saved_loads(&root, &links, screen, cancellation)?;
+                        loads.insert(screen.clone(), read);
+                    }
+                    let Some((revision, loaded)) = &loads[screen] else {
+                        continue;
+                    };
+                    if loaded.iter().any(|path| other_paths.contains(path)) {
+                        screens.push(CanvasResultScreen {
+                            file: screen.as_str().to_owned(),
+                            added: false,
+                            revision: Some(revision.clone()),
+                        });
+                    }
                 }
             }
             if canvas_entry.is_none() && screens.is_empty() {
