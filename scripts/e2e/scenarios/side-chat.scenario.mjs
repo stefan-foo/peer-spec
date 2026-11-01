@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { REPOSITORY } from "../app.mjs";
 import { AppWindow, StepFailure } from "../window.mjs";
 import { openDiscussionRow, TRANSCRIPT, transcriptShows } from "./conversation-steps.mjs";
-import { ANSWER, centreInFrame, clickInFrame, EXCERPT, openAnsweredDiscussion, QUESTION, selectInMessage, waitForBar } from "./excerpt-steps.mjs";
+import { ANSWER, centreInFrame, clickInFrame, EXCERPT, openAnsweredDiscussion, QUESTION, selectInMessage, SELECTION_BAR, waitForBar } from "./excerpt-steps.mjs";
 import { PANEL, PANEL_THREAD, showPanelList } from "./fixture-project.mjs";
 import { discussionWindowTarget, POPOUT_FRAME } from "./people-steps.mjs";
 
@@ -220,6 +220,11 @@ export async function run(app) {
   near("The column's height", column.height, region.height, 4);
   near("The column's right edge", column.right, region.right, 2);
   await window.screenshot("06-column-light");
+  // The selection is still shown after the layout change, and its bar follows it into the wider thread.
+  await window.waitUntil("the selection bar to follow the selection", async () => {
+    const [bar, frame] = await Promise.all([rectOf(window, SELECTION_BAR), rectOf(window, TRANSCRIPT)]);
+    return bar !== null && frame !== null && bar.left >= frame.left;
+  });
   const composer = await rectOf(window, `${PANEL_THREAD} .composer textarea`);
   if (composer.right > column.left + 1) throw new StepFailure(`The parent's message box (right edge ${String(composer.right)}) runs under the column (left edge ${String(column.left)}).`);
   await window.setAppearance("Dark");
