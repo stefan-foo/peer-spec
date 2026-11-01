@@ -3,7 +3,7 @@ import { type ReactNode, act, createElement as h } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mount } from "../../components/mountForTest";
-import { type DiscussionsState, DiscussionsProvider, useDiscussions } from "./DiscussionsContext";
+import { type DiscussionsState, DiscussionsProvider, useDiscussions, useSideChatId } from "./DiscussionsContext";
 
 const stubs = vi.hoisted(() => {
   const blockAnchor = {
@@ -176,9 +176,10 @@ describe("the panel's selection of the shown specification", () => {
       body: string,
       attachments: unknown[] = [],
       pendingAttachments: unknown[] = [],
+      excerptReplies: unknown[] = [],
     ) => ({
       projection: { text },
-      draft: { body, attachments },
+      draft: { body, attachments, excerpt_replies: excerptReplies },
       pendingAttachments,
       unsaved: true,
       posting: false,
@@ -186,6 +187,7 @@ describe("the panel's selection of the shown specification", () => {
     stubs.composers.set("empty", composer("", ""));
     stubs.composers.set("stored-file", composer("", "", [{ id: "a1" }]));
     stubs.composers.set("uploading-file", composer("", "", [], [{ key: "pending-1" }]));
+    stubs.composers.set("quoted", composer("", "", [], [], [{ excerpt: "kept" }]));
     stubs.composers.set("typed", composer("A question", ""));
     stubs.composers.set("cleared", composer("", "Saved text"));
     const view = mount(provider("s1"));
@@ -195,6 +197,7 @@ describe("the panel's selection of the shown specification", () => {
       discussions.forgetEmptyDraft("cleared");
       discussions.forgetEmptyDraft("stored-file");
       discussions.forgetEmptyDraft("uploading-file");
+      discussions.forgetEmptyDraft("quoted");
     });
     expect(stubs.drafts.remove.mock.calls).toEqual([["empty"]]);
     view.unmount();
@@ -217,6 +220,31 @@ describe("the panel's selection of the shown specification", () => {
     expect(current().selectedId).toBeNull();
     view.rerender(projectPage("p2"));
     expect(current().selectedId).toBeNull();
+    view.unmount();
+  });
+
+  it("shows a side chat beside its parent opened from elsewhere, and not again after navigating away and back", () => {
+    let sideChat: string | null = null;
+    function SideChatProbe() {
+      sideChat = useSideChatId("parent");
+      return h(Probe);
+    }
+    const page = (projectId: string) =>
+      h(DiscussionsProvider, { owner: { Project: { project_id: projectId } }, children: h(SideChatProbe) });
+    const view = mount(provider("s1"));
+    // A Home row of a side chat opens its parent's thread on the project page with the side chat beside it.
+    run((discussions) => {
+      discussions.openProjectDiscussion("p1", "parent");
+      discussions.showSideChat("parent", "side");
+    });
+    view.rerender(page("p1"));
+    expect(current().selectedId).toBe("parent");
+    expect(sideChat).toBe("side");
+    // Leaving the project ends the side chat; coming back shows the parent alone (D17).
+    view.rerender(page("p2"));
+    view.rerender(page("p1"));
+    expect(current().selectedId).toBe("parent");
+    expect(sideChat).toBeNull();
     view.unmount();
   });
 

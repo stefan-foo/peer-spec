@@ -239,6 +239,8 @@ impl Workbench {
             title: String::new(),
             body: String::new(),
             attachments: Vec::new(),
+            excerpt_replies: Vec::new(),
+            side_chat_parent: None,
         };
         draft.composer_preferences = self.new_draft_preferences(&state.store.connection, &draft)?;
         // A composer left without text stays live; those on one revision share its bytes.

@@ -1716,6 +1716,12 @@ export type ConversationSnapshot = {
 	 *  (REQ-115.7, "Steer my agent"). `None` while nothing runs.
 	 */
 	steerable_after_ordinal: number | null,
+	/**
+	 *  Where the discussion came from when it is a posted side chat (SPEC-033 REQ-254.2, .5),
+	 *  with the parent's current title and message author; `None` for any other discussion. A
+	 *  rename or deletion of the parent announces the side chat, so this stays current.
+	 */
+	side_chat_parent: SideChatParent | null,
 };
 
 /**  A design request on this screen whose agent is cooking (D66). */
@@ -2582,6 +2588,8 @@ export type DiscussionDeletionPreview = {
 	retained_run_count: number,
 	retained_proposal_count: number,
 	retained_source_operation_count: number,
+	/**  The posted side chats of this discussion; deleting it keeps them (SPEC-033 REQ-258.2). */
+	side_chats_kept: number,
 	revision_token: string,
 };
 
@@ -2745,6 +2753,11 @@ export type DiscussionSummary = {
 	 *  number of places, or as "Whole design"; `None` for any other discussion.
 	 */
 	design_request: DesignRequestListing | null,
+	/**
+	 *  Where the discussion came from when it is a side chat (SPEC-033 REQ-257); `None` for any
+	 *  other discussion.
+	 */
+	side_chat_parent: SideChatParent | null,
 };
 
 /**  Who can read a discussion. */
@@ -2833,6 +2846,13 @@ export type Draft = {
 	body: string,
 	/**  The files this revision carries, in order; a submission posts them with its text. */
 	attachments: Attachment[],
+	/**
+	 *  The excerpts this revision replies to, in the order they were added; a submission posts
+	 *  them with its text, and the revision after a submission has none.
+	 */
+	excerpt_replies: ExcerptReply[],
+	/**  Where the side chat this draft starts or replies in came from; `None` for any other draft. */
+	side_chat_parent: SideChatParent | null,
 };
 
 /**  A saved draft revision the interface names. */
@@ -3055,6 +3075,20 @@ export type Enforcement =
 /**  The kind of one affected file (SPEC-016 REQ-101.1). Interfaces name it `ProposalEntryKind`. */
 export type EntryKind = "Modified" | "Added" | "Deleted";
 
+/**
+ *  One excerpt of a message in the same discussion that a message, draft or follow-up replies to,
+ *  with the author's note. The excerpt is the rendered text the person selected, not Markdown
+ *  source.
+ */
+export type ExcerptReply = {
+	source_message_id: string,
+	excerpt: string,
+	/**  What the person wrote about the excerpt; may be empty. */
+	note: string,
+	/**  The source message was withdrawn after the excerpt was taken (D20); read, never stored. */
+	source_withdrawn: boolean,
+};
+
 /**  One workspace entry left out of a derived proposal, with its reason. */
 export type ExcludedFile = {
 	relative_path: string,
@@ -3112,6 +3146,8 @@ export type FollowUp = {
 	state: FollowUpState,
 	/**  The files it posts with its text, in order. */
 	attachments: Attachment[],
+	/**  The excerpts it replies to, in order; posted with its text. */
+	excerpt_replies: ExcerptReply[],
 };
 
 /**  What [`Workbench::ask_follow_up_now`] did. */
@@ -3849,6 +3885,13 @@ export type Message = {
 	suggested_replies: string[],
 	/**  The files posted with the message, in order; every version of the message has them. */
 	attachments: Attachment[],
+	/**  The excerpts the message replies to, in order; immutable, every version has them (D16). */
+	excerpt_replies: ExcerptReply[],
+	/**
+	 *  The posted side chats of this message its reader may see, newest activity first
+	 *  ([`SideChatLink`]); empty for every other message.
+	 */
+	side_chats: SideChatLink[],
 	/**
 	 *  For a design request's message, the screen of each picture and the attachment that holds
 	 *  it, or why it is missing (SPEC-024 REQ-183); empty for every other message.
@@ -4365,6 +4408,17 @@ export type PresentationPreferences = {
 	navigator_width?: number,
 	/**  The pinned Discussions panel's width in pixels, 300 to 520 ([`DISCUSSIONS_PANEL_WIDTH`]). */
 	discussions_panel_width?: number,
+	/**
+	 *  The width in pixels of side chats on this device (SPEC-033 REQ-254.1), 280 to 960
+	 *  ([`SIDE_CHAT_WIDTH`]): a card's and the expanded browser's column. A side chat is never
+	 *  wider than the room it is shown in.
+	 */
+	side_chat_width?: number,
+	/**
+	 *  The height in pixels of a side chat card on this device, 320 to 1600
+	 *  ([`SIDE_CHAT_HEIGHT`]). A card is never taller than its area.
+	 */
+	side_chat_height?: number,
 	/**
 	 *  The ids of the projects collapsed in the navigator; every other project is expanded, so a
 	 *  newly added project starts expanded. Collapse all lists every open project and expand
@@ -5788,6 +5842,47 @@ export type ShutdownRun = {
 export type ShutdownSourceOperation = {
 	specification_id: string,
 	operation_id: string,
+};
+
+/**
+ *  A posted side chat of a message, as the message's reader may see it (REQ-256): an owner-only
+ *  side chat only on its owner's screen, never an unposted or deleted one.
+ */
+export type SideChatLink = {
+	conversation_id: string,
+	title: string,
+	/**
+	 *  The side chat needs the person: it is in the list's "Needs you" group
+	 *  ([`super::DiscussionGroup::NeedsInput`]).
+	 */
+	needs_you: boolean,
+};
+
+/**
+ *  Where a side chat came from: its parent discussion, the parent message and the excerpt the
+ *  person selected there. The link is never changed after the side chat started; the parent's
+ *  title and the message's author are read as they are now.
+ */
+export type SideChatParent = {
+	conversation_id: string,
+	message_id: string,
+	excerpt: string,
+	/**  The parent's current title; `None` when the parent was deleted (REQ-257.2, REQ-258.2). */
+	parent_title: string | null,
+	/**
+	 *  Who wrote the parent message's current version (REQ-254.5), which interfaces name as the
+	 *  transcript does; `None` when the parent or the message is gone.
+	 */
+	parent_author: SideChatParentAuthor | null,
+};
+
+/**
+ *  The author of a side chat's parent message: what wrote it and who wrote it, or whose agent
+ *  did, like [`super::DiscussionPreview`]'s.
+ */
+export type SideChatParentAuthor = {
+	author: Actor,
+	person: PersonRef,
 };
 
 /**  How a provider's program is signed in, as it reports it. */

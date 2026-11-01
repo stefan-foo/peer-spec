@@ -64,6 +64,7 @@ import { ToChip } from "./ToChip";
 import { type CompletionItem, addressingSource, commandSource, extensionCommandItems } from "./completion";
 import { useAddressablePeople } from "./addressablePeople";
 import { ComposerAttachments } from "./ComposerAttachments";
+import { ExcerptReplyChips } from "./ExcerptReplyChips";
 import { type DesignSending, draftOwner } from "./composerSession";
 import { chooseCompact, compactUnavailableText, isCompactCommand } from "./compactCommand";
 import { ComposerApprovals } from "./ComposerApprovals";
@@ -580,6 +581,16 @@ export function Composer({
         ref={box}
         data-drop={drop.over ? "over" : drop.ready ? "ready" : undefined}
       >
+        <ExcerptReplyChips
+          replies={snapshot.draft.excerpt_replies}
+          disabled={busy}
+          onSaveNote={(index, note) => {
+            void session.updateExcerptReplyNote(index, note);
+          }}
+          onRemove={(index) => {
+            void session.removeExcerptReply(index);
+          }}
+        />
         <ComposerAttachments
           attachments={snapshot.draft.attachments}
           pending={snapshot.pendingAttachments}
@@ -633,9 +644,7 @@ export function Composer({
             sources={sources}
             catalogs={catalogs}
             onChooseItem={chooseItem}
-            commandWords={(projection) =>
-              commandSpans(projection, { compacts: !starting && compactsOnSend })
-            }
+            commandWords={(projection) => commandSpans(projection, { compacts: !starting && compactsOnSend })}
           />
           {/* Refine prompt shows over the input's bottom corner while it has text and is hovered or focused. */}
           {showsAgentControls && hasText && (

@@ -154,6 +154,7 @@ fn durable_stop_is_observed_during_every_provider_check_within_one_second() {
             stop,
             crate::agent::providers::codex::provider_cache::ProtocolContract::default(),
         )
+        .map(drop)
     });
 
     let runtime = stalled_provider(&directory, "command/exec");

@@ -43,6 +43,8 @@ function savedWithCollapsed(...collapsed: ProviderKind[]): PresentationPreferenc
     inline_chat_rail_docked: false,
     inline_chat_rail_expanded: false,
     discussions_panel_width: 360,
+    side_chat_width: 320,
+    side_chat_height: 480,
     collapsed_projects: [],
     collapsed_model_providers: collapsed,
   };

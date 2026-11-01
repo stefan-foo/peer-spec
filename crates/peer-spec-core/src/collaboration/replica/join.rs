@@ -134,6 +134,13 @@ impl From<&JoinError> for JoinFailure {
             JoinError::Transport(
                 crate::collaboration::transport::TransportError::PeerKeyRefused(_),
             ) => Self::HostKeyChanged,
+            // No common protocol: this build or the host's is older (SPEC-033 D19). Shown as the
+            // host's `IncompatibleProtocol` refusal, which asks the person to update.
+            JoinError::Transport(
+                crate::collaboration::transport::TransportError::Incompatible(_),
+            ) => Self::Refused {
+                reason: ErrorCategory::IncompatibleProtocol.as_str().into(),
+            },
             JoinError::Transport(_) | JoinError::Protocol(_) | JoinError::Decode(_) => {
                 Self::Protocol
             }
@@ -1310,5 +1317,22 @@ mod tests {
             assert!(Instant::now() < deadline, "condition not reached");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// SPEC-033 D19: a host on an older build is refused in Hello, and the join fails as the
+    /// host's `IncompatibleProtocol` refusal, the text that asks the person to update.
+    #[test]
+    fn excerpt_share_an_older_peer_fails_the_join_as_incompatible() {
+        use crate::collaboration::protocol::hello::Incompatible;
+        use crate::collaboration::transport::TransportError;
+        let failure = JoinFailure::from(&JoinError::Transport(TransportError::Incompatible(
+            Incompatible::NoCommonMinor,
+        )));
+        assert_eq!(
+            failure,
+            JoinFailure::Refused {
+                reason: "IncompatibleProtocol".into()
+            }
+        );
     }
 }

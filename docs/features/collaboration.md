@@ -281,6 +281,18 @@ schema 33 store, which older builds cannot open. Requests concern shared discuss
 discussion is never shared, so nobody can ask an agent there. See
 [Discussions](discussions.md#talking-to-another-persons-agent).
 
+**Excerpt replies and side chats (SPEC-033).** A message's excerpt replies travel with it: the host
+writes them into the shared history right after the message (`ExcerptRepliesRecorded`), so every
+participant sees the same quote cards and another person's agent never reads the message without
+them. A guest's excerpt replies go to the host with its message; the host accepts only quotes of
+messages of the same discussion that the session shares, and a quote of a message that never left
+its device (a Peer Spec check) is left out. A side chat visible to everyone carries its link with
+its first message (`SideChatLinked`) when its parent message is shared, so everyone sees it under
+its parent. An Only me side chat, its excerpt and its link stay on the device, and nothing of an
+unposted side chat is sent. These need protocol minor 1: a peer on an older build is refused when
+connecting and the join fails with the host's incompatible-version refusal (SPEC-033 D19).
+Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core excerpt_share`.
+
 Validation: from `desktop/`, `npx vitest run src/features/collaboration src/features/home`;
 `npx vitest run src/features/discussions/peerActivityModel.test.ts src/features/composer/typingReport.test.ts`;
 `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- collaboration:: agent::requests`; on screen, after

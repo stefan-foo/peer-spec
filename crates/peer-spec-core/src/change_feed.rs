@@ -354,16 +354,18 @@ impl ChangeFeed {
 
     /// Records the group and attention just derived from committed rows for discussions of one
     /// owner (`specification_id`, or a project discussion's `project_id` alone) and appends one [`ChangeKind::DiscussionGroupChanged`] when any of
-    /// its owner or derived value differs from what was last announced, or was never announced. Returns whether
-    /// a notice was appended.
+    /// its owner or derived value differs from what was last announced, or was never announced.
+    /// Returns the discussions whose "needs you" state ([`DiscussionGroup::NeedsInput`]) differs
+    /// from the last announcement, or that were never announced.
     pub(crate) fn publish_groups(
         &self,
         project_id: Option<String>,
         specification_id: Option<&str>,
         observed: Vec<(String, Option<DiscussionAttention>, Option<DiscussionGroup>)>,
-    ) -> bool {
+    ) -> Vec<String> {
         let mut state = recover_lock(&self.state);
         let mut changed = false;
+        let mut needs_you_changed = Vec::new();
         for (conversation_id, attention, group) in observed {
             let derived = GroupObservation {
                 project_id: project_id.clone(),
@@ -371,7 +373,13 @@ impl ChangeFeed {
                 attention,
                 group,
             };
-            if state.attention.get(&conversation_id) != Some(&derived) {
+            let previous = state.attention.get(&conversation_id);
+            if previous != Some(&derived) {
+                let needs_you =
+                    |group: Option<DiscussionGroup>| group == Some(DiscussionGroup::NeedsInput);
+                if previous.is_none_or(|previous| needs_you(previous.group) != needs_you(group)) {
+                    needs_you_changed.push(conversation_id.clone());
+                }
                 if state.attention.len() >= REMEMBERED_VERSIONS {
                     state.attention.clear();
                 }
@@ -379,14 +387,16 @@ impl ChangeFeed {
                 changed = true;
             }
         }
-        changed
-            && self.append(
+        if changed {
+            self.append(
                 state,
                 ChangeKind::DiscussionGroupChanged {
                     project_id,
                     specification_id: specification_id.map(str::to_owned),
                 },
-            )
+            );
+        }
+        needs_you_changed
     }
 
     /// Appends `kind` under the held feed lock and wakes every waiting subscriber, skipping a

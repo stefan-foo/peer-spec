@@ -1,8 +1,7 @@
 # SPEC-033 tasks
 
-Status: **Draft (2026-11-01), waiting for approval.** After approval, all tasks run on one branch
-(`feature/SPEC-033-message-reply-and-side-chat`) in a worktree (D14), and the result is reported before merging.
-Windows is the validation host. macOS checks are written best-effort and not run.
+Status: **Implemented (2026-11-01).** T0–T7 done on `feature/SPEC-033-message-reply-and-side-chat`, merged to `main`.
+Windows was the validation host; macOS checks were not run. What ran is in [evidence/t7-validation.md](evidence/t7-validation.md).
 
 | Task | Work | Requirements | Validation |
 |---|---|---|---|

@@ -8,17 +8,108 @@
 //! edit, edits its workspace or, in a project discussion, its `new-specification` folder
 //! ([`edit_folder`]); the core derives the proposal or the creation. It cannot compact context
 //! ([`ProviderKind::compact_context`](super::ProviderKind::compact_context)).
+//!
+//! A turn that starts a side chat's context (SPEC-033 REQ-255) opens it after the question, so
+//! a test can run a parent turn between the side chat's admission and its fork request: a planned
+//! fork follows the parent thread's [`ForkMode`], then the turn context and the effective input
+//! are written as a real provider writes them. Other turns bind no context.
 use crate::agent::{
     AgentAnswerDelivery, AgentModel, AgentQuestion, AgentQuestionOption, AgentQuestionRequest,
-    AgentRun, AgentRunStatus, InputSupport, ProviderKind, capture::Capture, output::FinalOutput,
-    persistence, questions, runner::Command, runner::persist, stop::StopCheckpoint, unavailable,
-    workspace,
+    AgentRun, AgentRunStatus, InputSupport, ProviderKind,
+    capture::Capture,
+    continuity, instructions,
+    output::FinalOutput,
+    persistence,
+    providers::EditingMeans,
+    questions,
+    runner::Command,
+    runner::persist,
+    side_chat_start::{SideChatStart, TranscriptReason},
+    stop::StopCheckpoint,
+    unavailable, workspace,
 };
 use crate::spec_path::SpecPath;
 use crate::{CoreState, WorkbenchError};
 use serde_json::{Value, json};
-use std::sync::{Arc, mpsc};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
+
+/// How the fake answers a side chat's fork of one parent thread (SPEC-033 REQ-255.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::agent) enum ForkMode {
+    /// A new thread holding the parent's history, bound to the side chat's context.
+    Succeed,
+    /// An explicit rejection before any response: the turn starts from the transcript.
+    RejectBeforeResponse,
+    /// A response that fails verification: the context is refused.
+    BadResponse,
+}
+
+/// The fork mode of each parent thread a test named ([`set_fork_mode`]); others succeed. Keyed by
+/// thread, so tests running at once never share a mode.
+static FORK_MODES: Mutex<Option<HashMap<String, ForkMode>>> = Mutex::new(None);
+
+/// Makes the fake answer forks of `parent_thread_id` as `mode`.
+pub(in crate::agent) fn set_fork_mode(parent_thread_id: &str, mode: ForkMode) {
+    crate::execution::recover_lock(&FORK_MODES)
+        .get_or_insert_with(HashMap::new)
+        .insert(parent_thread_id.to_owned(), mode);
+}
+
+/// The mode a test set for forks of `parent_thread_id`, else [`ForkMode::Succeed`].
+fn fork_mode(parent_thread_id: &str) -> ForkMode {
+    crate::execution::recover_lock(&FORK_MODES)
+        .as_ref()
+        .and_then(|modes| modes.get(parent_thread_id).copied())
+        .unwrap_or(ForkMode::Succeed)
+}
+
+/// Opens a side chat's context as its capture planned (see the module documentation), writes the
+/// turn context and records the effective input. Errors: a bad fork response refuses the context
+/// and keeps its fence, as Codex does.
+fn start_side_chat_context(
+    state: &Arc<CoreState>,
+    run: &AgentRun,
+    capture: &Capture,
+) -> Result<(), WorkbenchError> {
+    if let Some(parent) = capture.planned_fork() {
+        match fork_mode(parent) {
+            ForkMode::Succeed => {
+                let guard = state.writer()?;
+                continuity::pending(&guard.store.connection, run)?;
+                continuity::bind(
+                    &guard.store.connection,
+                    run,
+                    &format!("fake-fork-{}", uuid::Uuid::new_v4()),
+                    &json!({"provider":"fake","forked_from":parent}),
+                )?;
+                capture.settle_side_chat_start(SideChatStart::Fork {
+                    parent_thread_id: parent.to_owned(),
+                })?;
+            }
+            ForkMode::RejectBeforeResponse => {
+                capture.settle_side_chat_start(SideChatStart::Transcript {
+                    reason: TranscriptReason::Rejected,
+                })?;
+            }
+            ForkMode::BadResponse => {
+                let guard = state.writer()?;
+                continuity::pending(&guard.store.connection, run)?;
+                return Err(continuity::refused());
+            }
+        }
+    }
+    capture.write_turn_context(
+        &continuity::Continuation::new_context(),
+        false,
+        false,
+        &[],
+        InputSupport::Supported,
+    )?;
+    let context = capture.additional_context(EditingMeans::EditTools, None)?;
+    instructions::record_effective_input(capture, &capture.turn_prompt()?, &context, None)
+}
 
 /// The fake's only model.
 pub(in crate::agent) const MODEL: &str = "fake-model";
@@ -64,6 +155,9 @@ pub(in crate::agent) fn turn(
     }
     let reply = ask(state, run, stop, commands)?;
     let manifest: Value = serde_json::from_str(&capture.manifest)?;
+    if manifest["side_chat"]["start"].is_object() {
+        start_side_chat_context(state, run, capture)?;
+    }
     let request_edit = manifest["action"]["intent"] == "RequestEdit";
     if let Some(folder) = capture
         .project_directory

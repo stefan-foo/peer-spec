@@ -29,6 +29,8 @@ const draft: Draft = {
   title: "",
   body: "",
   attachments: [],
+  excerpt_replies: [],
+  side_chat_parent: null,
 };
 
 const state: ComposerState = {
@@ -73,6 +75,8 @@ const comment = {
   recorded_at: "2026-10-06T10:00:00Z",
   attachments: [],
   design_pictures: [],
+  excerpt_replies: [],
+  side_chats: [],
 } satisfies Message;
 
 const admittedRun = { run_id: "ignored", status: "Preparing" } as AgentRun;
@@ -106,6 +110,9 @@ function fakeApi() {
     saveDraft: never,
     addDraftAttachment: never,
     removeDraftAttachment: never,
+    addDraftExcerptReply: never,
+    updateDraftExcerptReplyNote: never,
+    removeDraftExcerptReply: never,
     readDraft: never,
     saveComposerPreferences: never,
     setDraftVisibility: never,
@@ -999,5 +1006,91 @@ describe("Attachments", () => {
     session.addAttachments([new File(["z"], "z.pdf")], false);
     expect(added).toHaveLength(2);
     expect(session.getSnapshot().attachmentFailure).toMatch(/shared discussion you joined/);
+  });
+});
+
+describe("Excerpt reply chips", () => {
+  const reply = (excerpt: string, note = "") => ({
+    source_message_id: "m1",
+    excerpt,
+    note,
+    source_withdrawn: false,
+  });
+
+  /** A host that keeps the draft's chips as the core does: added last, edited and removed by position. */
+  function chipHost() {
+    const host = fakeApi();
+    let head: Draft = { ...draft, revision: 1 };
+    host.api.addDraftExcerptReply = (_id, expected, source, excerpt, note) => {
+      if (expected !== head.revision) return Promise.reject(failure("conflict", "stale"));
+      head = {
+        ...head,
+        revision: head.revision + 1,
+        excerpt_replies: [
+          ...head.excerpt_replies,
+          { source_message_id: source, excerpt, note, source_withdrawn: false },
+        ],
+      };
+      return Promise.resolve(head);
+    };
+    host.api.updateDraftExcerptReplyNote = (_id, _expected, index, note) => {
+      head = {
+        ...head,
+        revision: head.revision + 1,
+        excerpt_replies: head.excerpt_replies.map((item, at) => (at === index ? { ...item, note } : item)),
+      };
+      return Promise.resolve(head);
+    };
+    host.api.removeDraftExcerptReply = (_id, _expected, index) => {
+      head = {
+        ...head,
+        revision: head.revision + 1,
+        excerpt_replies: head.excerpt_replies.filter((_item, at) => at !== index),
+      };
+      return Promise.resolve(head);
+    };
+    const session = new ComposerSession(
+      draft,
+      { api: host.api, newId: () => "id", later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    return { session, host, head: () => head };
+  }
+
+  it("keeps chips in the order they were added, edits a note and removes one by position", async () => {
+    const { session } = chipHost();
+    await session.load();
+    await session.addExcerptReply("m1", "first", "why?");
+    await session.addExcerptReply("m1", "second", "");
+    await session.updateExcerptReplyNote(1, "and this?");
+    expect(session.getSnapshot().draft.excerpt_replies.map(({ excerpt, note }) => [excerpt, note])).toEqual([
+      ["first", "why?"],
+      ["second", "and this?"],
+    ]);
+
+    await session.removeExcerptReply(0);
+    expect(session.getSnapshot().draft.excerpt_replies).toEqual([reply("second", "and this?")]);
+  });
+
+  it("continues from the draft's head when another editor saved first, and shows a refusal", async () => {
+    const { session, host, head } = chipHost();
+    await session.load();
+    const add = host.api.addDraftExcerptReply;
+    let refused = 0;
+    host.api.addDraftExcerptReply = (id, _expected, source, excerpt, note) => {
+      refused += 1;
+      return refused === 1
+        ? Promise.reject(failure("conflict", "stale"))
+        : add(id, head().revision, source, excerpt, note);
+    };
+    host.api.readDraft = () => Promise.resolve(head());
+    await session.addExcerptReply("m1", "kept", "");
+    expect(session.getSnapshot().draft.excerpt_replies).toHaveLength(1);
+
+    host.api.addDraftExcerptReply = () =>
+      Promise.reject(failure("limit", "A message can quote at most 20 excerpts."));
+    await session.addExcerptReply("m1", "one too many", "");
+    expect(session.getSnapshot().draft.excerpt_replies).toHaveLength(1);
+    expect(session.getSnapshot().attachmentFailure).toMatch(/at most 20/);
   });
 });
