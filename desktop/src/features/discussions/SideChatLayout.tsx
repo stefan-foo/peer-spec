@@ -14,6 +14,7 @@ import type { SideChatParent } from "../../generated/bindings";
 import { useDiscussionActions, useSideChatId, useUnpostedDrafts } from "./DiscussionsContext";
 import type { ParentSideChats, SideChatOfThread } from "./DiscussionThread";
 import { SideChatCard, SideChatColumn } from "./SideChatSurfaces";
+import type { ThreadPanelControls } from "./ThreadBar";
 import {
   type Area,
   type SideChatForm,
@@ -39,8 +40,8 @@ export interface LayoutThread {
   sideChat?: SideChatOfThread;
 }
 
-/** Draws the thread of discussion `id`, as the host (the panel or a discussion window) does. */
-export type RenderThread = (id: string, thread: LayoutThread) => ReactElement;
+/** Draws the thread of discussion `id` (`null`: an empty thread), as the host (the panel or a window) does. */
+export type RenderThread = (id: string | null, thread: LayoutThread) => ReactElement;
 
 /** Where the panel's card hangs: the shell body it floats in, and the room beside the panel. */
 interface PanelRoom {
@@ -130,6 +131,7 @@ export function SideChatLayout({
   parentId,
   shown,
   panelRef,
+  panel,
   renderThread,
 }: {
   host: SideChatHost;
@@ -139,6 +141,8 @@ export function SideChatLayout({
   shown: boolean;
   /** For the `panel` host: the panel the card floats beside. */
   panelRef?: RefObject<HTMLElement | null>;
+  /** For the `panel` host: its controls, which an unposted side chat stacked in place of its parent keeps. */
+  panel?: ThreadPanelControls | undefined;
   renderThread: RenderThread;
 }): ReactElement {
   const actions = useDiscussionActions();
@@ -174,10 +178,10 @@ export function SideChatLayout({
 
   const [reveal, setReveal] = useState<{ messageId: string; excerpt: string; serial: number } | null>(null);
   // Each request has a serial of its own, so a repeated one for the same message is not taken for a stale one.
-  const [revealCount, setRevealCount] = useState(0);
+  const revealSerial = useRef(0);
   const revealInParent = (parent: SideChatParent): void => {
-    setRevealCount(revealCount + 1);
-    setReveal({ messageId: parent.message_id, excerpt: parent.excerpt, serial: revealCount + 1 });
+    revealSerial.current += 1;
+    setReveal({ messageId: parent.message_id, excerpt: parent.excerpt, serial: revealSerial.current });
   };
   const parentSideChats = useMemo<ParentSideChats>(
     () => ({
@@ -210,9 +214,9 @@ export function SideChatLayout({
 
   const sideChatThread =
     sideChatId === null || sideChat === undefined ? null : unposted !== undefined ? (
-      <UnpostedDiscussion key={unposted.id} draft={unposted} panel={undefined} sideChat={sideChat} />
+      <UnpostedDiscussion key={unposted.id} draft={unposted} panel={panel} sideChat={sideChat} />
     ) : (
-      renderThread(sideChatId, { shown: shown, sideChat })
+      renderThread(sideChatId, { shown, sideChat })
     );
 
   const stacked = form === "stacked";
@@ -239,13 +243,7 @@ export function SideChatLayout({
       {host === "browser" && open && <div ref={probe} className="side-chat-probe" aria-hidden="true" />}
       {form === "card" && sideChat !== undefined && host === "panel" && room !== null && (
         <SideChatCard
-          placement={{
-            host: "panel",
-            container: room.container,
-            right: room.right,
-            bottom: room.bottom,
-            area: room.area,
-          }}
+          placement={{ host: "panel", ...room }}
           size={size}
           onResize={saveSize}
           onClose={sideChat.onClose}
@@ -265,7 +263,7 @@ export function SideChatLayout({
       )}
       {form === "column" && sideChat !== undefined && rootSize !== null && (
         <SideChatColumn
-          width={clampSideChatSize(size, { width: rootSize.width, height: rootSize.height }).width}
+          width={clampSideChatSize(size, rootSize).width}
           maximumWidth={maximumColumnWidth(rootSize.width)}
           onResize={(width) => {
             saveSize({ width, height: size.height });

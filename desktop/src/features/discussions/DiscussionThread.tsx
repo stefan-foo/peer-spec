@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button, Icon, InlineNotice, type MenuAction, MenuButton, useFocusAfterBusy } from "../../components";
 import { useOpenDocument } from "../../app/OpenDocuments";
@@ -63,7 +63,7 @@ import { useDesignPlaceKind } from "./useDesignPlaceKind";
 import { useTetheredQuote } from "./tetherEnds";
 import { EditMessageDialog } from "./EditMessageDialog";
 import { messageText } from "./messageText";
-import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
+import { type SideChatBar, ThreadBar, type ThreadPanelControls } from "./ThreadBar";
 import { AgentRequestActions } from "./AgentRequestActions";
 import { useRequestCardSlots } from "./AgentRequestCard";
 import { type AgentRequestOutcome, ownerCheckout } from "./agentRequestModel";
@@ -128,6 +128,42 @@ export interface SideChatOfThread {
   onBackToParent: (parent: SideChatParent | null) => void;
   /** The excerpt was pressed: the parent shows the parent message with the excerpt highlighted. */
   onRevealInParent: (parent: SideChatParent) => void;
+}
+
+/**
+ * What a thread shown as `sideChat` (posted or unposted) that came from `parent` (`null` while it is
+ * read) puts in its bar, and its way back: stacked, the back link, Back and Escape show the parent at
+ * the parent message; in the card or the column, Escape closes it (the card's own handler).
+ */
+export function sideChatChrome(
+  sideChat: SideChatOfThread | undefined,
+  parent: SideChatParent | null,
+): {
+  bar: SideChatBar | undefined;
+  /** Escape while the side chat is stacked in place of its parent. */
+  onKeyDown: ((event: KeyboardEvent<HTMLElement>) => void) | undefined;
+  /** Escape in the transcript, when nothing in it used the key. */
+  onEscape: (() => void) | undefined;
+} {
+  if (sideChat === undefined) return { bar: undefined, onKeyDown: undefined, onEscape: undefined };
+  const back = (): void => {
+    sideChat.onBackToParent(parent);
+  };
+  const stacked = sideChat.form === "stacked";
+  return {
+    bar: {
+      form: sideChat.form,
+      parentTitle: displayTitle(parent?.parent_title ?? "Parent discussion"),
+      onBackToParent: back,
+      onClose: sideChat.onClose,
+    },
+    onKeyDown: stacked
+      ? (event) => {
+          closeOnEscape(event, back);
+        }
+      : undefined,
+    onEscape: stacked ? back : sideChat.onClose,
+  };
 }
 
 /** What the detached window adds around its thread: what the window does when the discussion changes. */
@@ -564,6 +600,7 @@ export function DiscussionThread({
   // A side chat shown alone in place of a thread (its parent was deleted) still says where it came from.
   const alone = sideChat === undefined && origin !== null && origin.parent_title === null;
   const inSideChat = sideChat !== undefined || alone;
+  const sideChatParts = sideChatChrome(sideChat, origin);
   const startSideChat = sideChats?.onStart;
   const startSideChatAbout = useCallback(
     (messageId: string, excerpt: string) => {
@@ -744,30 +781,11 @@ export function DiscussionThread({
       data-presentation={presentation}
       data-side-chat={sideChat?.form ?? (alone ? "alone" : undefined)}
       style={columnStyle}
-      onKeyDown={
-        sideChat?.form === "stacked"
-          ? (event) => {
-              closeOnEscape(event, () => {
-                sideChat.onBackToParent(origin);
-              });
-            }
-          : undefined
-      }
+      onKeyDown={sideChatParts.onKeyDown}
     >
       <ThreadBar
-        panel={sideChat?.form === "stacked" || sideChat === undefined ? panel : undefined}
-        sideChat={
-          sideChat === undefined
-            ? undefined
-            : {
-                form: sideChat.form,
-                parentTitle: displayTitle(origin?.parent_title ?? "Parent discussion"),
-                onBackToParent: () => {
-                  sideChat.onBackToParent(origin);
-                },
-                onClose: sideChat.onClose,
-              }
-        }
+        panel={panel}
+        sideChat={sideChatParts.bar}
         participants={
           showPeople ? (
             <>
@@ -976,23 +994,16 @@ export function DiscussionThread({
           onShowInstructions={showInstructions}
           onOpenAttachment={openMessageAttachment}
           onRunFailureAction={failure.act}
-          onEscape={
-            sideChat === undefined
-              ? panel?.onBack
-              : sideChat.form === "stacked"
-                ? () => {
-                    sideChat.onBackToParent(origin);
-                  }
-                : sideChat.onClose
-          }
+          onEscape={sideChat === undefined ? panel?.onBack : sideChatParts.onEscape}
           overlay={
             replyDraftOfThread !== null && (messageSelection !== null || replying !== null) ? (
               <MessageSelectionOverlay
                 draft={replyDraftOfThread}
                 selection={messageSelection}
                 replying={replying}
+                canWrite={canComment}
                 inSideChat={inSideChat}
-                canStartSideChat={sideChats !== undefined && canComment}
+                canStartSideChat={sideChats !== undefined}
                 onReply={(target) => {
                   setReplying(target);
                 }}

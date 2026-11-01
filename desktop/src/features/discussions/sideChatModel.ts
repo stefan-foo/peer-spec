@@ -54,15 +54,22 @@ export interface Area {
 }
 
 /**
- * `size` kept within what the card can be: at least the minimum, and no taller than `area`'s height
- * less the insets above and below it (REQ-254.1), nor wider than its width.
+ * The largest a card can be in `area`: no taller than its height less the insets above and below it
+ * (REQ-254.1), nor wider than its width less the same insets, and never below the minimum.
  */
-export function clampSideChatSize(size: SideChatSize, area: Area): SideChatSize {
-  const maximumHeight = Math.max(minimumSideChatSize.height, area.height - 2 * cardInset);
-  const maximumWidth = Math.max(minimumSideChatSize.width, area.width - 2 * cardInset);
+export function largestSideChatSize(area: Area): SideChatSize {
   return {
-    width: Math.round(Math.min(maximumWidth, Math.max(minimumSideChatSize.width, size.width))),
-    height: Math.round(Math.min(maximumHeight, Math.max(minimumSideChatSize.height, size.height))),
+    width: Math.max(minimumSideChatSize.width, area.width - 2 * cardInset),
+    height: Math.max(minimumSideChatSize.height, area.height - 2 * cardInset),
+  };
+}
+
+/** `size` kept within what the card can be in `area`: at least the minimum, at most {@link largestSideChatSize}. */
+export function clampSideChatSize(size: SideChatSize, area: Area): SideChatSize {
+  const largest = largestSideChatSize(area);
+  return {
+    width: Math.round(Math.min(largest.width, Math.max(minimumSideChatSize.width, size.width))),
+    height: Math.round(Math.min(largest.height, Math.max(minimumSideChatSize.height, size.height))),
   };
 }
 

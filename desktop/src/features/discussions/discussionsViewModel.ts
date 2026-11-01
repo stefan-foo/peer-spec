@@ -79,7 +79,7 @@ export function discussionEntries(
 }
 
 /** Where a side chat came from, if the entry is one. */
-function sideChatParentOf(entry: DiscussionEntry): SideChatParent | null {
+export function sideChatParentOf(entry: DiscussionEntry): SideChatParent | null {
   return entry.kind === "draft" ? entry.draft.side_chat_parent : entry.summary.side_chat_parent;
 }
 

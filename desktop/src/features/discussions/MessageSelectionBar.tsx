@@ -95,6 +95,7 @@ export function MessageSelectionOverlay({
   draft,
   selection,
   replying,
+  canWrite,
   inSideChat,
   canStartSideChat,
   onReply,
@@ -104,6 +105,8 @@ export function MessageSelectionOverlay({
   draft: Draft;
   selection: MessageSelection | null;
   replying: ReplyTarget | null;
+  /** The reader may write in the discussion; without it nothing is offered (REQ-249.4). */
+  canWrite: boolean;
   inSideChat: boolean;
   canStartSideChat: boolean;
   onReply: (target: ReplyTarget) => void;
@@ -137,7 +140,7 @@ export function MessageSelectionOverlay({
   }
   if (selection?.rect == null) return null;
   const offers = selectionOffers({
-    canWrite: true,
+    canWrite,
     canStartSideChat,
     inSideChat,
     tooLong: selection.tooLong,

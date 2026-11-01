@@ -10,7 +10,13 @@ import { createPortal } from "react-dom";
 
 import { enter } from "./enterMotion";
 import { SideChatResizeHandle } from "./SideChatResizeHandle";
-import { type Area, minimumSideChatSize, type SideChatSize, clampSideChatSize } from "./sideChatModel";
+import {
+  type Area,
+  type SideChatSize,
+  clampSideChatSize,
+  largestSideChatSize,
+  minimumSideChatSize,
+} from "./sideChatModel";
 
 /**
  * Escape in a side chat closes it (or, stacked, goes back to its parent). The key is taken only when
@@ -62,8 +68,7 @@ export function SideChatCard({
 }): ReactElement {
   const card = useRef<HTMLDivElement>(null);
   const fitted = clampSideChatSize(size, placement.area);
-  const maximumWidth = Math.max(minimumSideChatSize.width, placement.area.width - 24);
-  const maximumHeight = Math.max(minimumSideChatSize.height, placement.area.height - 24);
+  const largest = largestSideChatSize(placement.area);
   useLayoutEffect(() => {
     if (card.current !== null) enter(card.current);
   }, []);
@@ -89,7 +94,7 @@ export function SideChatCard({
         label="Side chat width"
         value={fitted.width}
         minimum={minimumSideChatSize.width}
-        maximum={maximumWidth}
+        maximum={largest.width}
         property="--side-chat-width"
         target={card}
         onCommit={(width) => {
@@ -101,7 +106,7 @@ export function SideChatCard({
         label="Side chat height"
         value={fitted.height}
         minimum={minimumSideChatSize.height}
-        maximum={maximumHeight}
+        maximum={largest.height}
         property="--side-chat-height"
         target={card}
         onCommit={(height) => {
