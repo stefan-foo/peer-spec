@@ -26,17 +26,34 @@ export interface TranscriptState {
   reload: () => void;
 }
 
+/** Whether two messages link to the same side chats, with the same titles and attention marks. */
+function sameSideChatLinks(a: Message["side_chats"], b: Message["side_chats"]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((link, index) => {
+      const other = b[index];
+      return (
+        other?.conversation_id === link.conversation_id &&
+        other.title === link.title &&
+        other.needs_you === link.needs_you
+      );
+    })
+  );
+}
+
 /** Whether two readings show the same messages, so the content surface is not rendered again. */
 function sameMessages(a: ReadonlyArray<Message>, b: ReadonlyArray<Message>): boolean {
   return (
     a.length === b.length &&
     a.every((message, index) => {
       const other = b[index];
-      // An owner's decision on a request changes the message without a new version (REQ-115.3).
+      // An owner's decision on a request changes the message without a new version (REQ-115.3), and so does
+      // a change of its side chat links (REQ-256.4).
       return (
         other?.id === message.id &&
         other.version === message.version &&
-        other.agent_request?.state === message.agent_request?.state
+        other.agent_request?.state === message.agent_request?.state &&
+        sameSideChatLinks(message.side_chats, other.side_chats)
       );
     })
   );
