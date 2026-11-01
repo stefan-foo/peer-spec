@@ -22,9 +22,9 @@
 }
 
 /* Home's start composer is one card (see `.composer-box`); its text sits closer to the card's edge. */
-.composer[data-presentation="start"] .composer-input,
-.composer[data-presentation="start"] .composer-highlight-text {
-  padding: var(--space-1) var(--space-2);
+.composer[data-presentation="start"] {
+  --composer-padding-block: var(--space-1);
+  --composer-padding-inline: var(--space-2);
 }
 
 .home-start-composer .composer[data-presentation="start"]:focus-within {
@@ -98,7 +98,7 @@
   box-sizing: border-box;
   width: 100%;
   margin: 0;
-  padding: var(--space-3);
+  padding: var(--composer-padding-block, var(--space-3)) var(--composer-padding-inline, var(--space-3));
   font: inherit;
   font-size: var(--font-size-body);
   line-height: var(--line-height-body);
@@ -150,7 +150,7 @@
 }
 
 .composer-highlight-text {
-  padding-right: calc(var(--space-3) + var(--composer-scrollbar, 0px));
+  padding-right: calc(var(--composer-padding-inline, var(--space-3)) + var(--composer-scrollbar, 0px));
   color: var(--color-text);
   transform: translateY(var(--composer-scroll, 0px));
 }
@@ -327,20 +327,28 @@
 }
 
 /*
- * Refine prompt: a quiet button over the bottom corner of the field, on the field's own fill so text
- * under it stays legible. It appears only while the field has text and is hovered or holds the
- * focus (a keyboard user reaches it with Tab, which shows it).
+ * Refine prompt: a quiet button in its own slot at the bottom of the field's end, so it never covers
+ * the text or the field's scroll bar. The slot is kept while the field is empty (the text does not
+ * rewrap when the button comes); the button shows only while the field has text and is hovered or
+ * holds the focus (a keyboard user reaches it with Tab, which shows it).
  */
 .composer-input-host {
-  position: relative;
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+}
+
+.composer-input-host > .composer-field {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .composer-refine {
-  position: absolute;
-  inset-block-end: var(--space-1);
-  inset-inline-end: var(--space-1);
-  background: var(--color-content);
-  border-radius: var(--radius-medium);
+  display: flex;
+  flex: none;
+  min-width: 24px; /* a small icon button, so the slot keeps its width while the button is absent */
+  padding-block-end: var(--space-1);
+  margin-inline-end: var(--space-1);
   opacity: 0;
   transition: opacity var(--dur-fade);
 }

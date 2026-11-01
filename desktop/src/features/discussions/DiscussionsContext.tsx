@@ -82,11 +82,15 @@ export interface DiscussionListOptions {
   showResolved: boolean;
   /** Why a new discussion could not be started. */
   creationFailure: string | null;
+  /** The discussions whose side chats the list hides under them. */
+  collapsedSideChats: ReadonlySet<string>;
 }
 
 /** What changes the discussions state; stable while the shown owner stays the same. */
 export interface DiscussionActions {
   setShowResolved: (shown: boolean) => void;
+  /** Hides or shows the side chats nested under a discussion's row. */
+  setSideChatsCollapsed: (discussionId: string, collapsed: boolean) => void;
   /** Selects a discussion in the list without opening its thread (the arrow keys). */
   select: (id: string | null) => void;
   /** Back to the list; the selection stays, so the list shows the row the thread was. */
@@ -339,7 +343,11 @@ function DiscussionsStateProvider({
       sideChat: null,
       revealSerial: 0,
     }),
-    list: new ValueStore<DiscussionListOptions>({ showResolved: false, creationFailure: null }),
+    list: new ValueStore<DiscussionListOptions>({
+      showResolved: false,
+      creationFailure: null,
+      collapsedSideChats: new Set(),
+    }),
     drafts: new ValueStore<DraftsState>(draftsState(drafts, null)),
     anchors: new ValueStore<SpecificationAnchors>(anchors),
   }));
@@ -485,6 +493,15 @@ function DiscussionsStateProvider({
         stores.list.update((options) =>
           options.showResolved === shown ? options : { ...options, showResolved: shown },
         );
+      },
+      setSideChatsCollapsed: (discussionId, collapsed) => {
+        stores.list.update((options) => {
+          if (options.collapsedSideChats.has(discussionId) === collapsed) return options;
+          const next = new Set(options.collapsedSideChats);
+          if (collapsed) next.add(discussionId);
+          else next.delete(discussionId);
+          return { ...options, collapsedSideChats: next };
+        });
       },
       select: (id) => {
         leaveDraft(null);

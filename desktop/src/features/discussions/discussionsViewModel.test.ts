@@ -8,6 +8,7 @@ import {
   inDocumentOrder,
   inPlace,
   needsYouCountLabel,
+  foldSideChats,
   nestSideChats,
   openDiscussionCount,
   sideChatPlace,
@@ -258,5 +259,34 @@ describe("side chats in the list (SPEC-033 REQ-257)", () => {
     } as Draft;
     const { nested } = list([summary("p")], [], [unposted]);
     expect(shown(nested)).toEqual(["p", "draft:d1>"]);
+  });
+
+  it("hides the side chats of a collapsed parent unless one is selected, and marks each branch's last", () => {
+    const { nested } = list([
+      summary("p"),
+      sideChat("s1", "p"),
+      sideChat("s2", "p"),
+      summary("q"),
+      sideChat("t", "q"),
+    ]);
+    const open = foldSideChats(nested, new Set(), undefined);
+    expect(shown(open.entries)).toEqual(["p", "s1>", "s2>", "q", "t>"]);
+    expect([...open.sideChatCounts]).toEqual([
+      ["p", 2],
+      ["q", 1],
+    ]);
+    expect([...open.lastSideChats]).toEqual(["s2", "t"]);
+
+    const folded = foldSideChats(nested, new Set(["p"]), undefined);
+    expect(shown(folded.entries)).toEqual(["p", "q", "t>"]);
+    expect(folded.sideChatCounts.get("p")).toBe(2);
+
+    expect(shown(foldSideChats(nested, new Set(["p"]), "s2").entries)).toEqual([
+      "p",
+      "s1>",
+      "s2>",
+      "q",
+      "t>",
+    ]);
   });
 });

@@ -255,7 +255,13 @@ export function SkillInput({
       const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
       element.style.height = "auto";
       const content = element.scrollHeight - padding;
-      element.style.height = `${String(composerHeight(content, Number.isFinite(lineHeight) ? lineHeight : 17, padding))}px`;
+      const { height, scrolls } = composerHeight(
+        content,
+        Number.isFinite(lineHeight) ? lineHeight : 17,
+        padding,
+      );
+      element.style.height = `${String(height)}px`;
+      element.style.overflowY = scrolls ? "auto" : "hidden";
       // The text area's scroll bar narrows its text, so the highlight layer is narrowed alike.
       element.parentElement?.style.setProperty(
         "--composer-scrollbar",
