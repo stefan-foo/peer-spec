@@ -26,11 +26,17 @@ import type { RowAgentStatus } from "./rowAgentStatus";
  */
 export const PostedDiscussionRow = memo(function PostedDiscussionRow({
   summary,
+  depth,
+  sidePlace,
   anchor,
   status,
   now,
 }: {
   summary: DiscussionSummary;
+  /** 1 for a side chat nested under its parent's row, which is indented. */
+  depth: 0 | 1;
+  /** A side chat's place ("Side chat of ‹Parent›") when it is not nested under its parent. */
+  sidePlace: string | null;
   anchor: DiscussionAnchor | undefined;
   status: RowAgentStatus | null;
   /** The window's minute clock, which relative times follow. */
@@ -45,7 +51,9 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
     request?.state === "Kept" ? " · Kept" : request?.state === "Discarded" ? " · Discarded" : "";
   const place =
     request === null
-      ? rowPlace(summary.scope, anchor)
+      ? summary.side_chat_parent === null
+        ? rowPlace(summary.scope, anchor)
+        : sidePlace
       : (request.whole_design
           ? "Whole design"
           : `${String(request.places)} ${request.places === 1 ? "place" : "places"}`) + decided;
@@ -53,7 +61,12 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
   // are isolated left to right, or "1 place · Kept" would read "place · Kept 1".
   const shownPlace = request === null || place === null ? place : `⁦${place}⁩`;
   const location = rowLocation(anchor, attachment);
-  const kind = summary.scope === "Global" ? "Specification discussion" : "Inline discussion";
+  const kind =
+    summary.side_chat_parent !== null
+      ? "Side chat"
+      : summary.scope === "Global"
+        ? "Specification discussion"
+        : "Inline discussion";
   const preview = previewLine(summary.preview) ?? "No messages";
   const problem =
     summary.scope === "Inline" && attachment !== undefined && attachment.kind !== "attached"
@@ -67,6 +80,7 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
       data-scope={summary.scope}
       data-unread={summary.is_unread || undefined}
       data-resolved={summary.resolved || undefined}
+      data-depth={depth || undefined}
     >
       <span className="discussion-row-mark" data-tone={status?.tone} aria-hidden="true" />
       <span className="discussion-row-heading">

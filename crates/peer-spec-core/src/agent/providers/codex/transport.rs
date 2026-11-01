@@ -26,7 +26,7 @@ const COMMAND_EXEC_TIMEOUT: Duration = Duration::from_secs(120);
 pub(in crate::agent) const LATE_FRAME_BOUND: usize = 1024;
 fn setup_timeout(method: &str) -> Duration {
     match method {
-        "thread/start" | "thread/resume" => THREAD_SETUP_TIMEOUT,
+        "thread/start" | "thread/resume" | "thread/fork" => THREAD_SETUP_TIMEOUT,
         "account/read" | "account/rateLimits/read" => LIMITS_READ_TIMEOUT,
         "command/exec" => COMMAND_EXEC_TIMEOUT,
         _ => SETUP_TIMEOUT,
@@ -41,6 +41,13 @@ pub(in crate::agent) struct Frame {
     pub params: Value,
     pub result: Option<Value>,
     pub error: Option<Value>,
+}
+/// The answer to a setup request ([`Transport::request_or_rejection`]).
+pub(in crate::agent) enum SetupResponse {
+    /// The request's result.
+    Accepted(Value),
+    /// The provider's JSON-RPC error answer: it refused the request before any result.
+    Rejected(Value),
 }
 /// Correlates bounded JSON-RPC requests and owns one provider process through setup and turns.
 /// Process teardown also runs when setup, tracing or initialization fails.
@@ -114,7 +121,7 @@ impl Transport {
     pub fn begin_request(&mut self, method: &str, params: Value) -> Result<u64, WorkbenchError> {
         let id = self.next_id;
         self.next_id += 1;
-        if matches!(method, "thread/start" | "thread/resume") {
+        if matches!(method, "thread/start" | "thread/resume" | "thread/fork") {
             let mut context = json!({"method":method});
             for key in [
                 "cwd",
@@ -150,6 +157,20 @@ impl Transport {
     pub fn request(&mut self, method: &str, params: Value) -> Result<Value, WorkbenchError> {
         self.request_with_timeout(method, params, setup_timeout(method))
     }
+    /// [`Self::request`] that returns the provider's explicit rejection (a JSON-RPC error answer
+    /// to the request) as [`SetupResponse::Rejected`] instead of an error, for a caller that
+    /// continues differently then (a side chat's `thread/fork`, SPEC-033 REQ-255.4). A timeout,
+    /// a stop or a disconnect stays an error: none of them is an explicit answer.
+    pub fn request_or_rejection(
+        &mut self,
+        method: &str,
+        params: Value,
+    ) -> Result<SetupResponse, WorkbenchError> {
+        self.stop.check()?;
+        let id = self.begin_request(method, params)?;
+        let timeout = setup_timeout(method);
+        self.await_setup_response(id, method, Instant::now() + timeout, timeout)
+    }
     /// [`Self::request`] with an explicit deadline.
     ///
     /// The deadline is judged only when no received provider frame is waiting (C-07): a response
@@ -173,6 +194,19 @@ impl Transport {
         deadline: Instant,
         timeout: Duration,
     ) -> Result<Value, WorkbenchError> {
+        match self.await_setup_response(id, method, deadline, timeout)? {
+            SetupResponse::Accepted(result) => Ok(result),
+            SetupResponse::Rejected(error) => Err(rpc_rejection(method, &error)),
+        }
+    }
+    /// [`Self::await_response`] with the provider's explicit rejection returned as such.
+    fn await_setup_response(
+        &mut self,
+        id: u64,
+        method: &str,
+        deadline: Instant,
+        timeout: Duration,
+    ) -> Result<SetupResponse, WorkbenchError> {
         let mut next_progress = Instant::now() + Duration::from_secs(10);
         let mut drained_after_deadline = 0_usize;
         loop {
@@ -213,11 +247,12 @@ impl Transport {
                 continue;
             };
             if frame.id == Some(json!(id)) && frame.method.is_none() {
-                if let Some(error) = frame.error.as_ref() {
-                    return Err(rpc_rejection(method, error));
+                if let Some(error) = frame.error {
+                    return Ok(SetupResponse::Rejected(error));
                 }
                 return frame
                     .result
+                    .map(SetupResponse::Accepted)
                     .ok_or_else(|| unavailable("Provider response has no result."));
             }
             if frame.id.is_some() && frame.method.is_some() {

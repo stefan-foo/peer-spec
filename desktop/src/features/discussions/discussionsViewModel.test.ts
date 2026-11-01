@@ -8,7 +8,9 @@ import {
   inDocumentOrder,
   inPlace,
   needsYouCountLabel,
+  nestSideChats,
   openDiscussionCount,
+  sideChatPlace,
 } from "./discussionsViewModel";
 
 const summary = (id: string, overrides: Partial<DiscussionSummary> = {}): DiscussionSummary => ({
@@ -33,6 +35,7 @@ const summary = (id: string, overrides: Partial<DiscussionSummary> = {}): Discus
   attention: null,
   group: "Recent",
   design_request: null,
+  side_chat_parent: null,
   ...overrides,
 });
 
@@ -185,5 +188,75 @@ describe("document order", () => {
       ]).map(entryId),
     ).toEqual(["a", "g", "b", "r"]);
     expect(order([inline("b"), inline("a")], anchors).join()).toBe("b,a");
+  });
+});
+
+describe("side chats in the list (SPEC-033 REQ-257)", () => {
+  const sideChat = (id: string, parent: string, title: string | null = parent, overrides = {}) =>
+    summary(id, {
+      side_chat_parent: {
+        conversation_id: parent,
+        message_id: "m1",
+        excerpt: "x",
+        parent_title: title,
+        parent_author: null,
+      },
+      ...overrides,
+    });
+  const shown = (entries: ReturnType<typeof discussionEntries>) =>
+    entries.map((entry) => `${entryId(entry)}${entry.depth === 1 ? ">" : ""}`);
+  const list = (open: DiscussionSummary[], needsYou: DiscussionSummary[] = [], drafts: Draft[] = []) => {
+    const listed = discussionEntries(needsYou, open, null, drafts);
+    return { listed, nested: nestSideChats(listed, listed) };
+  };
+
+  it("sits indented right below its parent, the newest activity first, when both are in the same group", () => {
+    const { nested } = list([
+      sideChat("s-new", "p"),
+      summary("a"),
+      summary("p"),
+      sideChat("s-old", "p"),
+      summary("b"),
+    ]);
+    expect(shown(nested)).toEqual(["a", "p", "s-new>", "s-old>", "b"]);
+  });
+
+  it("stays a normal row in its own group when the parent is in another group", () => {
+    const { nested } = list([summary("p")], [sideChat("s", "p", "Parent", { attention: "Question" })]);
+    expect(shown(nested)).toEqual(["s", "p"]);
+    expect(nested.map(sideChatPlace)).toEqual(["Side chat of Parent", null]);
+  });
+
+  it("stays a normal row when the parent is filtered out, on a later page or deleted", () => {
+    const { nested } = list([sideChat("s1", "elsewhere", "Elsewhere"), sideChat("s2", "gone", null)]);
+    expect(shown(nested)).toEqual(["s1", "s2"]);
+    expect(nested.map(sideChatPlace)).toEqual(["Side chat of Elsewhere", "Side chat · parent deleted"]);
+  });
+
+  it("follows its parent in document order, ordered by activity under it", () => {
+    const { listed } = list([
+      sideChat("s-new", "p"),
+      summary("g"),
+      summary("p", { scope: "Inline" }),
+      sideChat("s-old", "p"),
+    ]);
+    const byDocument = inDocumentOrder(listed, () => undefined, []);
+    // The specification-wide rows come first, the inline parent after them; its side chats are nested by activity.
+    expect(shown(nestSideChats(byDocument, listed))).toEqual(["g", "p", "s-new>", "s-old>"]);
+  });
+
+  it("nests an unposted side chat under its parent too, and names no place for a nested row", () => {
+    const unposted = {
+      ...draft("d1"),
+      side_chat_parent: {
+        conversation_id: "p",
+        message_id: "m1",
+        excerpt: "x",
+        parent_title: "Parent",
+        parent_author: null,
+      },
+    } as Draft;
+    const { nested } = list([summary("p")], [], [unposted]);
+    expect(shown(nested)).toEqual(["p", "draft:d1>"]);
   });
 });

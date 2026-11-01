@@ -59,6 +59,8 @@ function request(
     suggested_replies: [],
     attachments: [],
     design_pictures: [],
+    excerpt_replies: [],
+    side_chats: [],
     recorded_at: "2026-10-16T10:00:00Z",
   };
 }

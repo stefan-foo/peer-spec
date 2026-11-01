@@ -19,18 +19,19 @@ use crate::collaboration::protocol::events::{
 use crate::collaboration::protocol::presence::is_commit;
 use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use crate::collaboration::share::{
-    AgentNote, DiscussionCreatedBody, DiscussionRef, DiscussionRenamedBody, GenesisBody, LinkState,
-    LinkTarget, MemberAdmittedBody, MemberRevokedBody, MemberRoleChangedBody, MessageCorrectedBody,
-    MessagePostedBody, PresenceEntry, ProposalRejectedBody, ReplicaFailure, ReplicaSink, Scope,
+    AgentNote, DiscussionCreatedBody, DiscussionRef, DiscussionRenamedBody,
+    ExcerptRepliesRecordedBody, GenesisBody, LinkState, LinkTarget, MemberAdmittedBody,
+    MemberRevokedBody, MemberRoleChangedBody, MessageCorrectedBody, MessagePostedBody,
+    PresenceEntry, ProposalRejectedBody, ReplicaFailure, ReplicaSink, Scope, SideChatLinkedBody,
     SourceRevisionBody, Space,
 };
 use crate::collaboration::trust::MemberRole;
 use crate::conversations::shared::{
-    PostedMessage, Replication, SharedConversation, correct_shared_message,
-    insert_shared_conversation, post_shared_message, rename_shared_conversation, set_message_sync,
-    set_shared_resolution,
+    PostedMessage, Replication, SharedConversation, SharedSideChat, apply_shared_excerpt_replies,
+    correct_shared_message, insert_shared_conversation, link_shared_side_chat, post_shared_message,
+    rename_shared_conversation, set_message_sync, set_shared_resolution,
 };
-use crate::conversations::{Actor, DiscussionOwner, DiscussionScope, MessageSync};
+use crate::conversations::{Actor, DiscussionOwner, DiscussionScope, ExcerptReply, MessageSync};
 use crate::people::PersonId;
 use crate::spec_path::SpecPath;
 use crate::{ChangeKind, CoreState, ProjectTrust, WorkbenchError, files};
@@ -334,6 +335,22 @@ impl Applying<'_> {
                 .map_err(failure)?;
                 self.conversation_changed(changed, &conversation)?;
             }
+            KnownEventKind::ExcerptRepliesRecorded => self.excerpt_replies(body(record)?)?,
+            KnownEventKind::SideChatLinked => {
+                let linked: SideChatLinkedBody = body(record)?;
+                let conversation = linked.conversation.to_string();
+                let changed = link_shared_side_chat(
+                    self.connection,
+                    &SharedSideChat {
+                        conversation_id: conversation.clone(),
+                        parent_conversation_id: linked.parent_conversation.to_string(),
+                        parent_message_id: linked.parent_message.to_string(),
+                        excerpt: linked.excerpt,
+                    },
+                )
+                .map_err(failure)?;
+                self.conversation_changed(changed, &conversation)?;
+            }
             KnownEventKind::SourceRevisionPublished => self.source_revision(body(record)?)?,
             KnownEventKind::ProposalRejected => {
                 let rejected: ProposalRejectedBody = body(record)?;
@@ -615,6 +632,44 @@ impl Applying<'_> {
             .map_err(failure)?;
         binding::mark_conversation_state(self.connection, self.session(), &conversation)
             .map_err(failure)
+    }
+
+    /// Records a shared message's excerpt replies (SPEC-033 REQ-259.1). This person's own message
+    /// already holds the ones it was posted with, which stay unchanged: the host's record lists
+    /// only those whose source it holds, so it may leave some out.
+    fn excerpt_replies(
+        &mut self,
+        recorded: ExcerptRepliesRecordedBody,
+    ) -> Result<(), ReplicaFailure> {
+        let message = recorded.message.to_string();
+        let own: Option<bool> = self
+            .connection
+            .query_row(
+                "SELECT p.is_self FROM message_versions v JOIN people p ON p.id=v.person_id
+                 WHERE v.message_id=?1 AND v.version=1",
+                [&message],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| failure(error.into()))?;
+        if own == Some(true) {
+            return Ok(());
+        }
+        let replies: Vec<ExcerptReply> = recorded
+            .replies
+            .into_iter()
+            .map(|reply| ExcerptReply {
+                source_message_id: reply.source_message.to_string(),
+                excerpt: reply.excerpt,
+                note: reply.note,
+                source_withdrawn: false,
+            })
+            .collect();
+        let first = usize::try_from(recorded.first).map_err(|_| ReplicaFailure::Invalid)?;
+        let changed = apply_shared_excerpt_replies(self.connection, &message, first, &replies)
+            .map_err(failure)?;
+        self.effects.changed.push(changed);
+        Ok(())
     }
 
     fn conversation_changed(

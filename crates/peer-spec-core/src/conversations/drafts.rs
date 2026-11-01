@@ -1,4 +1,5 @@
 //! Live and durable draft transitions, including the empty-composer boundary.
+use super::excerpt_replies::{self, ExcerptReply};
 use super::{
     DiscussionScope, Draft, conflict, deletion, load_draft, required_conversation, required_draft,
     stale_draft,
@@ -12,7 +13,8 @@ use std::sync::Arc;
 ///
 /// The writer state owns this value. Inline drafts retain their captured source only until
 /// their first nonblank save; the caller installs the object first, without the writer, then
-/// the durable draft and anchor publish in one transaction.
+/// the durable draft and anchor publish in one transaction. A side chat's draft keeps its link
+/// on the draft value ([`Draft::side_chat_parent`]) until the same save writes it.
 #[derive(Clone)]
 pub(crate) struct TransientDraft {
     pub(crate) draft: Draft,
@@ -71,7 +73,7 @@ pub(crate) fn save_transient_draft(
 /// inside the caller's transaction: an unposted draft gets its row (and an inline draft its
 /// anchor, whose source object `installed` must name), a reply draft its row if it had none.
 /// The caller commits, then removes the live value (`transient_drafts.remove`).
-fn publish_transient(
+pub(super) fn publish_transient(
     transaction: &Connection,
     transient: &TransientDraft,
     installed: Option<&str>,
@@ -115,6 +117,9 @@ fn publish_transient(
                     inline.anchor.evidence_digest()
                 ],
             )?;
+        }
+        if let Some(link) = &draft.side_chat_parent {
+            super::side_chats::save_draft_link(transaction, &draft.id, link)?;
         }
         return Ok(());
     };
@@ -173,7 +178,7 @@ fn require_overlay(
 }
 
 /// Saves a durable draft whose next revision `revision` would hold nothing (blank text, no
-/// attachments), inside the caller's transaction: an unposted draft returns to memory only (an
+/// attachments, no excerpt replies), inside the caller's transaction: an unposted draft returns to memory only (an
 /// inline one keeps its captured source with the live value), a posted reply draft keeps its
 /// submitted revisions and gets an empty one. Returns the live value the writer keeps once the
 /// caller has committed.
@@ -210,6 +215,7 @@ pub(super) fn clear_durable(
             title: title.to_owned(),
             body: body.to_owned(),
             attachments: Vec::new(),
+            excerpt_replies: Vec::new(),
             ..draft
         },
         inline,
@@ -219,10 +225,13 @@ pub(super) fn clear_durable(
 
 /// Adds `text` to a discussion's reply draft inside the caller's open transaction, after the
 /// draft's current text and a blank line (or as its text when it has none), as a new saved
-/// revision, with `attachments` after the draft's own. `transient` is the draft's live value, if
-/// the writer holds one; it must still overlay the durable draft. Refuses a draft of another
-/// discussion, a revision that is not the head and more attachments than a message holds
-/// (`Limit`). The caller commits, then removes the live value (`transient_drafts.remove`).
+/// revision, with `attachments` and `replies` after the draft's own. The excerpt replies move as
+/// they were taken (a withdrawn source stays named, [`ExcerptReply::source_withdrawn`]); posting
+/// checks their sources again. `transient` is the draft's live value, if the writer holds one; it
+/// must still overlay the durable draft. Refuses a draft of another discussion, a revision that is
+/// not the head and more attachments or excerpt replies than a message holds (`Limit`). The caller
+/// commits, then removes the live value (`transient_drafts.remove`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn append_to_reply(
     transaction: &Connection,
     transient: Option<&TransientDraft>,
@@ -231,6 +240,7 @@ pub(crate) fn append_to_reply(
     expected_revision: i64,
     text: &str,
     attachments: &[Attachment],
+    replies: &[ExcerptReply],
 ) -> Result<Draft, WorkbenchError> {
     deletion::require_draft_identity(transaction, draft_id)?;
     let durable = load_draft(transaction, draft_id)?;
@@ -281,6 +291,8 @@ pub(crate) fn append_to_reply(
     let holder = Holder::Draft { draft_id, revision };
     crate::attachments::append(transaction, holder, &current.attachments)?;
     crate::attachments::append(transaction, holder, attachments)?;
+    excerpt_replies::append(transaction, holder, &current.excerpt_replies)?;
+    excerpt_replies::append(transaction, holder, replies)?;
     transaction.execute(
         "UPDATE drafts SET revision=?2 WHERE id=?1",
         params![draft_id, revision],
@@ -393,9 +405,10 @@ pub(crate) fn transient_inline_anchor(
     }))
 }
 
-/// Saves the next revision of the durable `draft` with the same text and attachments, but for the
-/// attachment `without`, inside the caller's transaction, and returns its number.
-fn next_revision(
+/// Saves the next revision of the durable `draft` with the same text, attachments and excerpt
+/// replies, but for the attachment `without`, inside the caller's transaction, and returns its
+/// number.
+pub(super) fn next_revision(
     transaction: &Connection,
     draft: &Draft,
     without: Option<&str>,
@@ -417,6 +430,17 @@ fn next_revision(
             revision,
         },
         without,
+    )?;
+    excerpt_replies::copy(
+        transaction,
+        Holder::Draft {
+            draft_id: &draft.id,
+            revision: draft.revision,
+        },
+        Holder::Draft {
+            draft_id: &draft.id,
+            revision,
+        },
     )?;
     transaction.execute(
         "UPDATE drafts SET revision=?2 WHERE id=?1",
@@ -528,9 +552,9 @@ impl Workbench {
     }
 
     /// Removes attachment `attachment_id` from a draft as its next revision and returns the saved
-    /// draft. A draft left with blank text and no attachments is cleared as a blank
-    /// [`Self::save_draft`] clears it. Errors: `Conflict` when `expected_revision` is not the
-    /// draft's head; `NotFound` when the head revision does not list the attachment.
+    /// draft. A draft left with blank text and no attachments or excerpt replies is cleared as a
+    /// blank [`Self::save_draft`] clears it. Errors: `Conflict` when `expected_revision` is not
+    /// the draft's head; `NotFound` when the head revision does not list the attachment.
     pub fn remove_draft_attachment(
         &self,
         draft_id: &str,
@@ -565,7 +589,7 @@ impl Workbench {
             return Err(not_listed());
         }
         let last_attachment = draft.attachments.len() == 1;
-        if draft.body.trim().is_empty() && last_attachment {
+        if draft.body.trim().is_empty() && last_attachment && draft.excerpt_replies.is_empty() {
             let revision = super::next_version(draft.revision)?;
             let (title, body) = (draft.title.clone(), draft.body.clone());
             let live = clear_durable(&state.store, &transaction, draft, revision, &title, &body)?;

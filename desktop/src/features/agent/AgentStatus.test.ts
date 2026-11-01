@@ -65,6 +65,7 @@ const row = (
     attention,
     group,
     design_request: null,
+    side_chat_parent: null,
   },
 });
 const question = row("Question thread", "NeedsInput", "Question", true);

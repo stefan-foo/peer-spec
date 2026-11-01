@@ -90,7 +90,8 @@ export async function updatePresentationPreferences(
  * panel keeps the earlier rail's fields: `inline_chat_rail_docked` is pinned and
  * `inline_chat_rail_expanded` is open. `collapsed_projects` lists the collapsed project ids;
  * every other project is expanded. `collapsed_model_providers` lists the providers whose group is
- * collapsed in Settings > Models; every other group is expanded.
+ * collapsed in Settings > Models; every other group is expanded. `side_chat_width` and
+ * `side_chat_height` are the size of side chats (SPEC-033 REQ-254.1).
  */
 export type LayoutPreferences = Required<
   Pick<
@@ -100,6 +101,8 @@ export type LayoutPreferences = Required<
     | "inline_chat_rail_docked"
     | "inline_chat_rail_expanded"
     | "discussions_panel_width"
+    | "side_chat_width"
+    | "side_chat_height"
     | "collapsed_projects"
     | "collapsed_model_providers"
   >
@@ -136,6 +139,8 @@ export function layoutPreferencesOf(preferences: PresentationPreferences): Layou
     inline_chat_rail_docked: returned(preferences.inline_chat_rail_docked, "inline_chat_rail_docked"),
     inline_chat_rail_expanded: returned(preferences.inline_chat_rail_expanded, "inline_chat_rail_expanded"),
     discussions_panel_width: returned(preferences.discussions_panel_width, "discussions_panel_width"),
+    side_chat_width: returned(preferences.side_chat_width, "side_chat_width"),
+    side_chat_height: returned(preferences.side_chat_height, "side_chat_height"),
     collapsed_projects: returned(preferences.collapsed_projects, "collapsed_projects"),
     collapsed_model_providers: returned(preferences.collapsed_model_providers, "collapsed_model_providers"),
   };
@@ -154,7 +159,7 @@ export function readingPreferencesOf(preferences: PresentationPreferences): Read
   };
 }
 
-/** Saves `change` to the layout fields; the core refuses widths outside their ranges. */
+/** Saves `change` to the layout fields; the core refuses widths and sizes outside their ranges. */
 export function updateLayoutPreferences(change: Partial<LayoutPreferences>): Promise<void> {
   return updatePresentationPreferences((saved) => ({ ...saved, ...change }));
 }

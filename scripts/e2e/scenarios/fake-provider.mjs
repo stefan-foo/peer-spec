@@ -71,7 +71,7 @@ const finishSteps = (finalText, thread = "${/params/threadId}") => [
 const PERSON_APPROVALS = { policy: "on-request", reviewer: "user" };
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
-function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null, accountRules = [], approval = null, approvals, requests = null, localImages = false, answers = [] }) {
+function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null, accountRules = [], approval = null, approvals, requests = null, localImages = false, answers = [], fork = null }) {
   // A started thread gets an id of its own (a request id and the turn's workspace), as Codex gives
   // each thread one: the core keeps one provider thread per agent context. A resumed thread is the one asked for.
   const boundary = (threadId) => ({
@@ -112,6 +112,8 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
     },
     // The compaction request Compact now verifies before it starts (`/compact`).
     "ThreadCompactStartParams.json": { properties: { threadId: { type: "string" } } },
+    // `thread/fork` of a side chat's first context (SPEC-033): listed only when a scenario asks for it.
+    ...(fork === null ? {} : { "ThreadForkParams.json": { properties: { threadId: { type: "string" } }, required: ["threadId"] } }),
     } },
     rules: [
       ...accountRules,
@@ -133,6 +135,12 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
       { method: "turn/steer", steps: [{ respond: { turnId: "fixture-turn" } }] },
       { method: "thread/start", steps: [...threadSteps, { respond: boundary("fixture-thread ${/id} ${/params/cwd}") }] },
       { method: "thread/resume", steps: [...threadSteps, { respond: boundary("${/params/threadId}") }] },
+      // A side chat's fork of its parent's thread (SPEC-033): a thread of its own, or, while the scenario's
+      // `rejectFile` exists, Codex's refusal, which gives the side chat the transcript start.
+      ...(fork === null ? [] : [
+        { method: "thread/fork", when: [{ exists: fork.rejectFile }], steps: [{ error: { code: -32600, message: "no rollout found for thread id ${/params/threadId}" } }] },
+        { method: "thread/fork", steps: [{ respond: boundary("fixture-fork ${/id} ${/params/cwd}") }] },
+      ]),
       // Compact now (`/compact`): acknowledged, then its own turn with the compaction item, held
       // briefly so the composer's "Compacting…" line can be seen.
       { method: "thread/compact/start", steps: [
@@ -206,16 +214,18 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * Historical creation fixtures used the third runtime workspace root for staged files.
  * `accountRules` are fake-codex rules matched before all others, for a scenario that scripts the
  * sign-in (`account/read`, `account/login/start`, `account/logout`); see `codexKeyAccount`.
+ * `fork` (`{ rejectFile }`) makes the program list `thread/fork` and answer it with a thread of its own, or, while
+ * `rejectFile` exists, with an error (a side chat's fork, SPEC-033); pair it with `requests` to see which start a side chat had.
  * `answers` (`[{ contains, finalText, workspaceSteps }]`) answer a turn whose prompt contains `contains` with
  * `finalText` after its own `workspaceSteps` (none by default), without `releaseFile`, `workSteps` or `approval`:
  * an ask beside a held turn, or an automatic fix (its prompt names the attempt) that writes a corrected file.
  */
-export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider", stream = null, accountRules = [], approval = null, approvals = PERSON_APPROVALS, requests = null, localImages = false, answers = [] } = {}) {
+export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider", stream = null, accountRules = [], approval = null, approvals = PERSON_APPROVALS, requests = null, localImages = false, answers = [], fork = null } = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(targetDirectory(), "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, `${fileName}.exe`);
   copyFileSync(fake, executable);
-  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps, threadSteps, stream, accountRules, approval, approvals, requests, localImages, answers })));
+  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps, threadSteps, stream, accountRules, approval, approvals, requests, localImages, answers, fork })));
   await invoke(app.window, "save_provider_program", { provider: "codex", program: { enabled: true, executable_path: executable } });
   for (const name of ["mcp_servers_enabled", "plugins_enabled", "skills_enabled"]) {
     await invoke(app.window, "save_session_switch", { switch: name, enabled: false });

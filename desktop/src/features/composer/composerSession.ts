@@ -97,6 +97,23 @@ export interface ComposerApi extends SubmissionApi {
   ) => Promise<Draft>;
   /** `remove_draft_attachment`: takes one attachment off the draft as its next revision. */
   removeDraftAttachment: (draftId: string, expectedRevision: number, attachmentId: string) => Promise<Draft>;
+  /** `add_draft_excerpt_reply`: adds an excerpt reply (chip) to the draft as its next revision. */
+  addDraftExcerptReply: (
+    draftId: string,
+    expectedRevision: number,
+    sourceMessageId: string,
+    excerpt: string,
+    note: string,
+  ) => Promise<Draft>;
+  /** `update_draft_excerpt_reply_note`: replaces the note of the chip at `index`. */
+  updateDraftExcerptReplyNote: (
+    draftId: string,
+    expectedRevision: number,
+    index: number,
+    note: string,
+  ) => Promise<Draft>;
+  /** `remove_draft_excerpt_reply`: takes the chip at `index` off the draft. */
+  removeDraftExcerptReply: (draftId: string, expectedRevision: number, index: number) => Promise<Draft>;
   readDraft: (draftId: string) => Promise<Draft>;
   saveComposerPreferences: (draftId: string, preferences: ComposerPreferences) => Promise<unknown>;
   /** `set_draft_visibility`: who can read the discussion an unposted draft starts. */
@@ -401,7 +418,8 @@ export class ComposerSession {
       draft,
       projection: { text: draft.body, mentions: [] },
       to: draft.composer_preferences.to,
-      answerOnly: draft.composer_preferences.to.kind !== "chat" && answersOnly({ text: draft.body, mentions: [] }),
+      answerOnly:
+        draft.composer_preferences.to.kind !== "chat" && answersOnly({ text: draft.body, mentions: [] }),
       screenCanvas: null,
       toNotice: null,
       agents: [],
@@ -553,7 +571,8 @@ export class ComposerSession {
     if (this.current.toNotice !== null) this.patch({ toNotice: null });
     if (sameRecipient(to, this.current.to)) return;
     // Chat has no `/ask`.
-    if (to.kind === "chat" && this.current.answerOnly) this.replaceProjection(withoutAsk(this.current.projection));
+    if (to.kind === "chat" && this.current.answerOnly)
+      this.replaceProjection(withoutAsk(this.current.projection));
     this.patch({ to });
     this.scheduleSave();
     this.requestState();
@@ -574,7 +593,8 @@ export class ComposerSession {
 
   /** Turns `/ask` (answer only) on or off for the next message: adds it at the start or removes it from the text. */
   setAnswerOnly(answerOnly: boolean): void {
-    if (this.current.posting || this.current.submissionPending || answerOnly === this.current.answerOnly) return;
+    if (this.current.posting || this.current.submissionPending || answerOnly === this.current.answerOnly)
+      return;
     this.address((state) =>
       answerOnly ? chooseCommand(state, "ask", 0, 0) : { ...state, projection: withoutAsk(state.projection) },
     );
@@ -849,6 +869,46 @@ export class ComposerSession {
     });
   }
 
+  // --- excerpt replies (chips) ---------------------------------------------------------------------
+
+  /**
+   * Adds an excerpt of the message `sourceMessageId` with its `note` (which may be empty) as a chip.
+   * Resolves once the core stored it; a refusal (the 20-chip limit, a source outside the discussion)
+   * is shown with the attachment failures and rejects no one.
+   */
+  addExcerptReply(sourceMessageId: string, excerpt: string, note: string): Promise<void> {
+    return this.changeExcerptReplies("The excerpt was not added", (revision) =>
+      this.deps.api.addDraftExcerptReply(this.draftId, revision, sourceMessageId, excerpt, note),
+    );
+  }
+
+  /** Replaces the note of the chip at `index`. */
+  updateExcerptReplyNote(index: number, note: string): Promise<void> {
+    return this.changeExcerptReplies("The note was not changed", (revision) =>
+      this.deps.api.updateDraftExcerptReplyNote(this.draftId, revision, index, note),
+    );
+  }
+
+  /** Takes the chip at `index` off the draft. */
+  removeExcerptReply(index: number): Promise<void> {
+    return this.changeExcerptReplies("The excerpt was not removed", (revision) =>
+      this.deps.api.removeDraftExcerptReply(this.draftId, revision, index),
+    );
+  }
+
+  private changeExcerptReplies(failure: string, change: (revision: number) => Promise<Draft>): Promise<void> {
+    if (this.current.posting || this.current.submissionPending) return Promise.resolve();
+    return this.exclusive(async () => {
+      try {
+        const changed = await this.atHead(change);
+        this.patch({ draft: changed });
+        this.patch({ unsaved: this.hasUnsaved() });
+      } catch (error: unknown) {
+        this.addFailure(`${failure}: ${failureWording(error)}`);
+      }
+    });
+  }
+
   /**
    * Changes the draft's attachments from its head revision. A conflict means another editor of the
    * draft saved first: the change continues from that head, and the text typed here stays and is
@@ -1060,6 +1120,7 @@ export class ComposerSession {
           frozen.to,
           frozen.answerOnly,
           draft.attachments.map((item) => item.digest),
+          draft.excerpt_replies,
         ),
       };
       frozen.identity = identity;
@@ -1095,7 +1156,12 @@ export class ComposerSession {
           if (head.revision !== identity.revision) {
             frozen.identity = null;
             await this.adoptHead(head);
-            if ((head.body.trim() === "" && head.attachments.length === 0) || attempt === 1) {
+            if (
+              (head.body.trim() === "" &&
+                head.attachments.length === 0 &&
+                head.excerpt_replies.length === 0) ||
+              attempt === 1
+            ) {
               this.frozen = null;
               this.patch({ failure: null });
               return;
@@ -1136,7 +1202,8 @@ export class ComposerSession {
         : api;
     }
     // An empty field has no inline draft to take; the core makes one.
-    const hasContent = draft.body.trim() !== "" || draft.attachments.length > 0;
+    const hasContent =
+      draft.body.trim() !== "" || draft.attachments.length > 0 || draft.excerpt_replies.length > 0;
     return {
       submissionReceipt: api.submissionReceipt,
       submitAndAct: (request) =>

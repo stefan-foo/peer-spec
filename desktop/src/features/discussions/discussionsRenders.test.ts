@@ -40,6 +40,7 @@ const summary = (id: string, title: string): DiscussionSummary => ({
   attention: "Question",
   group: "NeedsInput",
   design_request: null,
+  side_chat_parent: null,
 });
 
 const replyDraft = (id: string, conversationId: string): Draft => ({
@@ -54,6 +55,8 @@ const replyDraft = (id: string, conversationId: string): Draft => ({
   title: "",
   body: "",
   attachments: [],
+  excerpt_replies: [],
+  side_chat_parent: null,
 });
 
 const stubs = vi.hoisted(() => {
@@ -172,6 +175,9 @@ function typingSession(): ComposerSession {
     saveDraft: never,
     addDraftAttachment: never,
     removeDraftAttachment: never,
+    addDraftExcerptReply: never,
+    updateDraftExcerptReplyNote: never,
+    removeDraftExcerptReply: never,
     readDraft: never,
     saveComposerPreferences: never,
     setDraftVisibility: never,
@@ -317,7 +323,7 @@ describe("what a change in the discussions state re-renders", () => {
     act(() => {
       row.click();
     });
-    expect(opened).toHaveBeenCalledWith("pointer", "c2");
+    expect(opened).toHaveBeenCalledWith("pointer", "c2", null);
   });
 
   it("re-renders the reader when a thread opens, for its focused marker", () => {

@@ -1032,3 +1032,89 @@ fn steer_now_refuses_a_message_with_attachments() {
     );
     assert_eq!(follow_ups(&app, &fixture).len(), 1);
 }
+
+/// SPEC-033 REQ-251.6: a queued follow-up keeps its draft's excerpt replies (its text may be
+/// blank); Edit takes them back into the draft; Steer now states them as quotes before the text
+/// and delivery posts the message with them.
+#[test]
+fn follow_ups_carry_excerpt_replies_through_edit_and_steering() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let _turn = steerable(&app, &fixture);
+    let source = app.list_messages(&fixture.conversation_id, 0).unwrap()[0]
+        .id
+        .clone();
+    let draft = app
+        .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .add_draft_excerpt_reply(
+            &draft.id,
+            draft.revision,
+            &source,
+            "exact changes",
+            "Which?",
+        )
+        .unwrap();
+    let id = queued_id(
+        &app.queue_follow_up(request(
+            &draft,
+            &uuid::Uuid::new_v4().to_string(),
+            FollowUpMode::Agent,
+        ))
+        .unwrap(),
+    );
+    let queued = listed(&app, &fixture, &id).unwrap();
+    assert_eq!(queued.body, "");
+    assert_eq!(queued.excerpt_replies, draft.excerpt_replies);
+    let cleared = app.read_draft(&draft.id).unwrap();
+    assert!(cleared.excerpt_replies.is_empty(), "the draft starts empty");
+
+    let edited = app
+        .edit_follow_up(&id, queued.version, &cleared.id, cleared.revision)
+        .unwrap();
+    assert_eq!(edited.excerpt_replies, draft.excerpt_replies);
+    let typed = app
+        .save_draft(&edited.id, edited.revision, &edited.title, "Steer this")
+        .unwrap();
+    let id = queue_draft(&app, &typed);
+    steer(&app, &fixture, &id);
+    let claimed = steering::claim(&app.writer().unwrap().store.connection, &fixture.run_id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        claimed
+            .body
+            .contains("> exact changes\n\nWhich?\n\nSteer this"),
+        "{}",
+        claimed.body
+    );
+    steering::settle(
+        &app.core,
+        &fixture.run_id,
+        &claimed.receipt.request_id,
+        crate::agent::AgentSteeringStatus::Delivered,
+        None,
+    )
+    .unwrap();
+    let posted = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (posted.id.as_str(), posted.body.as_str()),
+        (id.as_str(), "Steer this")
+    );
+    assert_eq!(posted.excerpt_replies, draft.excerpt_replies);
+}
+
+fn queue_draft(app: &Workbench, draft: &Draft) -> String {
+    queued_id(
+        &app.queue_follow_up(request(
+            draft,
+            &uuid::Uuid::new_v4().to_string(),
+            FollowUpMode::Agent,
+        ))
+        .unwrap(),
+    )
+}

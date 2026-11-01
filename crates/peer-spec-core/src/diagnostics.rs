@@ -187,6 +187,8 @@ impl Workbench {
                 "navigator_pinned": p.navigator_pinned,
                 "navigator_width": p.navigator_width,
                 "discussions_panel_width": p.discussions_panel_width,
+                "side_chat_width": p.side_chat_width,
+                "side_chat_height": p.side_chat_height,
                 "collapsed_projects_length": p.collapsed_projects.len(),
                 "collapsed_model_providers": p.collapsed_model_providers,
                 "reader_font": p.reader_font,

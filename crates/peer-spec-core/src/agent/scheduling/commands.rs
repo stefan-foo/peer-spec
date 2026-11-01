@@ -703,8 +703,8 @@ impl Workbench {
 
     /// Takes a waiting request back to edit (Edit on a request that has not started), in one
     /// transaction: the job is withdrawn as by Remove (`Skipped`, "Taken back to edit", its run
-    /// `Stopped`), its trigger message leaves the discussion, and the message's text and
-    /// attachments go into the discussion's reply draft `draft_id` (after the draft's text and a
+    /// `Stopped`), its trigger message leaves the discussion, and the message's text,
+    /// attachments and excerpt replies go into the discussion's reply draft `draft_id` (after the draft's text and a
     /// blank line, or as its text), as `edit_follow_up` does. Returns the saved draft; sending it
     /// posts the text once. Later eligible work is woken.
     ///
@@ -762,6 +762,7 @@ impl Workbench {
                 expected_draft_revision,
                 &message.body,
                 &message.attachments,
+                &message.excerpt_replies,
             )?;
             let specification_id = withdraw_waiting_job(&tx, id, TAKEN_BACK)?;
             crate::conversations::retraction::retract(&tx, message)?;
