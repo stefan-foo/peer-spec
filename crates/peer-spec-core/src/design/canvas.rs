@@ -817,9 +817,27 @@ pub(crate) fn dependencies_revision(
 ) -> Result<String, WorkbenchError> {
     let mut encoder = DigestEncoder::new("canvas-screen-dependencies");
     encoder.text(revision);
-    // A design too large to parse shows nothing in a view either.
+    for path in followed_links(design, text) {
+        cancellation.check()?;
+        let side = links
+            .in_specification(&path)
+            .and_then(|path| recorded.iter().find(|(recorded, _)| *recorded == path));
+        let version = match side {
+            Some((_, Some(digest))) => format!("recorded {digest}"),
+            Some((_, None)) => "missing".to_owned(),
+            None => file_stamp(links.root(), &path),
+        };
+        encoder.text(path.as_str()).text(&version);
+    }
+    Ok(encoder.finish())
+}
+
+/// The local files the design at `design` (a path below the links' root) loads, as
+/// [`dependencies_revision`] counts them: in document order, once each and at most
+/// [`MAXIMUM_LINKED_FILES`]. A design too large to parse loads none (a view shows nothing either).
+fn followed_links(design: &SpecPath, text: &str) -> Vec<SpecPath> {
     let Ok(map) = SourceMap::parse(text) else {
-        return Ok(encoder.finish());
+        return Vec::new();
     };
     let mut followed: Vec<SpecPath> = Vec::new();
     for href in linked_references(&map) {
@@ -832,19 +850,23 @@ pub(crate) fn dependencies_revision(
         if followed.len() == MAXIMUM_LINKED_FILES {
             break;
         }
-        cancellation.check()?;
-        let side = links
-            .in_specification(&path)
-            .and_then(|path| recorded.iter().find(|(recorded, _)| *recorded == path));
-        let version = match side {
-            Some((_, Some(digest))) => format!("recorded {digest}"),
-            Some((_, None)) => "missing".to_owned(),
-            None => file_stamp(links.root(), &path),
-        };
-        encoder.text(path.as_str()).text(&version);
         followed.push(path);
     }
-    Ok(encoder.finish())
+    followed
+}
+
+/// The files of the specification that screen `screen` (specification-relative) with design text
+/// `text` loads, the ones [`dependencies_revision`] counts that lie inside the specification
+/// folder: a proposal changing one of them changes how the screen looks (REQ-238).
+pub(crate) fn linked_specification_files(
+    links: &LinkScope,
+    screen: &SpecPath,
+    text: &str,
+) -> Vec<SpecPath> {
+    followed_links(&links.in_root(screen), text)
+        .iter()
+        .filter_map(|path| links.in_specification(path))
+        .collect()
 }
 
 /// The URL attributes of `map`'s elements that load a file into the frame, in document order.

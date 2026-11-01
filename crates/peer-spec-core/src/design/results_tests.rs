@@ -971,6 +971,39 @@ fn a_canvas_result_of_its_screens_alone_has_no_after_canvas() {
     );
 }
 
+/// An agent's change to a stylesheet the canvas's screens load reaches review and shows on the
+/// canvas: the screen linking it is "Changed" at its saved revision, and the stylesheet is one of
+/// the result's other files.
+#[test]
+fn a_canvas_result_of_a_shared_stylesheet_marks_the_screens_loading_it() {
+    let fixture = Fixture::new();
+    let specification = fixture.root.join("project/specs/checkout");
+    let screen = "<!doctype html><html><head><link rel=\"stylesheet\" href=\"tokens.css\"></head><body><p>Receipt</p></body></html>";
+    std::fs::write(specification.join(OTHER), screen).unwrap();
+    std::fs::write(specification.join("designs/tokens.css"), ":root { --accent: red; }
+").unwrap();
+    std::fs::write(specification.join(CANVAS), canvas_of(&[("receipt", OTHER, 0)])).unwrap();
+    fixture.requested_turn(
+        false,
+        json!({ "write": [{"path": "designs/tokens.css", "text": ":root { --accent: blue; }
+"}] }),
+    );
+    let shown = fixture.results(CANVAS);
+    assert_eq!(shown.results.len(), 1);
+    let result = &shown.results[0];
+    assert_eq!(result.other_files, vec!["designs/tokens.css".to_owned()]);
+    let on_canvas = result.canvas.as_ref().unwrap();
+    assert!(on_canvas.after.is_none());
+    assert_eq!(
+        on_canvas.screens,
+        vec![CanvasResultScreen {
+            file: OTHER.into(),
+            added: false,
+            revision: Some(files::digest(screen.as_bytes())),
+        }]
+    );
+}
+
 /// An agent's canvas that does not parse shows its problem on After, and Keep reviews it first:
 /// the canvas file is among the result's other files.
 #[test]

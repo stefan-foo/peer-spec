@@ -569,9 +569,9 @@ fn peer_edit_path(
             "Overlapping replacements must be one coherent edit per file.".into(),
         ));
     }
-    if !files::kind(relative_path).is_text() {
+    if !files::is_editable_text(relative_path) {
         return Err(WorkbenchError::InvalidInput(
-            "Proposal replacements support Markdown, configuration text and design files.".into(),
+            "Proposal replacements support Markdown, configuration text, design files, stylesheets and scripts.".into(),
         ));
     }
     Ok(path)
