@@ -86,7 +86,10 @@
     [references.external.attribute, { tags: ["a"], valid: validExternalLink }],
     // An agent or person token: what it names and by which key pin. The label is the element's text.
     [references.peerToken.attribute, { tags: ["span"], valid: value => value === "person" }],
-    [references.peerToken.pinAttribute, { tags: ["span"], valid: value => digestPattern.test(value) }]
+    [references.peerToken.pinAttribute, { tags: ["span"], valid: value => digestPattern.test(value) }],
+    // A quote card names the message its excerpt came from; a side-chat link names its conversation.
+    [references.sourceMessage.attribute, { tags: ["div"], valid: value => identifierPattern.test(value) }],
+    [references.sideChat.attribute, { tags: ["span"], valid: value => identifierPattern.test(value) }]
   ]);
   const contentDataAttributes = ["data-ps-source", ...referenceRules.keys()];
   const inertContentAttributes = [...contentDataAttributes, "datetime"];
@@ -774,6 +777,180 @@
     window.peerSpecPostToHost("openAttachment", { generation: sourceGeneration, ...button.peerSpecAttachment });
   });
 
+  // --- Excerpt replies and side chats ----------------------------------------------------------------------------
+  // A message that replies to excerpts (SPEC-033) leads its text with one quote card per excerpt and the person's note
+  // (`.discussion-excerpt-replies` in the message body). A card carries the id of the message it was taken from
+  // (`data-ps-source-message`), which is always in this transcript, so the renderer shows it itself: the message a third
+  // of the way down the view, with the excerpt (or, when it is no longer found there, the whole message) briefly
+  // highlighted. A card whose source was withdrawn carries no id and is not a control. The parent of side chats ends
+  // its body with one link per side chat (`span.discussion-side-chat`, `data-ps-side-chat` holds the conversation);
+  // links past the third wait in a native disclosure. Content carries no buttons, so the renderer makes them, and only
+  // of the direct structure the host emits, so message text cannot pose as one.
+  const messageBodyPath = ":scope > .discussion-transcript > article.discussion-message[id^='message-'] > .discussion-bubble > .discussion-message-body";
+  const quoteCardSelector = `${messageBodyPath} > .discussion-excerpt-replies > .discussion-excerpt-reply > div.discussion-quote-card[${references.sourceMessage.attribute}]`;
+  const sideChatLinkSelector = `${messageBodyPath} > .discussion-side-chats span.discussion-side-chat[${references.sideChat.attribute}]`;
+
+  function installQuoteCards(root) {
+    root.querySelectorAll(quoteCardSelector).forEach(card => {
+      const messageID = card.getAttribute(references.sourceMessage.attribute);
+      card.setAttribute("role", "button");
+      card.tabIndex = 0;
+      card.title = "Show the quoted message";
+      card.peerSpecQuote = { messageID, excerpt: card.querySelector(":scope > .quote-excerpt")?.textContent ?? null };
+    });
+  }
+
+  function installSideChatLinks(root) {
+    root.querySelectorAll(sideChatLinkSelector).forEach(span => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = span.className;
+      button.setAttribute("aria-label", span.getAttribute("aria-label") ?? span.textContent);
+      button.append(...span.childNodes);
+      button.peerSpecSideChat = span.getAttribute(references.sideChat.attribute);
+      span.replaceWith(button);
+    });
+  }
+
+  function revealQuotedMessage(card) {
+    const { messageID, excerpt } = card.peerSpecQuote;
+    window.peerSpecRevealMessage(messageID, excerpt);
+  }
+
+  documentRoot.addEventListener("click", event => {
+    const target = event.target instanceof Element ? event.target : event.target.parentElement;
+    const card = target?.closest("div.discussion-quote-card");
+    if (card?.peerSpecQuote) {
+      // A drag that selected text of the card is not a choice of it.
+      if (window.getSelection()?.isCollapsed === false) return;
+      event.preventDefault();
+      revealQuotedMessage(card);
+      return;
+    }
+    const button = target?.closest("button.discussion-side-chat");
+    if (!button?.peerSpecSideChat) return;
+    event.preventDefault();
+    event.stopPropagation();
+    window.peerSpecPostToHost("openSideChat", { generation: sourceGeneration, conversationID: button.peerSpecSideChat });
+  });
+
+  documentRoot.addEventListener("keydown", event => {
+    if ((event.key !== "Enter" && event.key !== " ") || !event.target.peerSpecQuote) return;
+    event.preventDefault();
+    revealQuotedMessage(event.target);
+  });
+
+  // --- Message selection ----------------------------------------------------------------------------------------
+  // A selection inside the body of one posted message of a transcript can be replied to or started a side chat from
+  // (SPEC-033): the renderer reports it as messageSelection and the host shows the bar. The range must lie in one
+  // message's body (`article.discussion-message[id^='message-']`; a running turn has no such id) and touch neither the
+  // reported work nor the quote cards and side-chat links, which are not what the message says. The excerpt is the
+  // range's text with white space collapsed; one over the limit is reported as too long, without text. Nulls clear.
+  // A render keeps a selection that its message still shows as it was (a streamed update elsewhere in the transcript).
+  const unquotableInMessage = ".discussion-work, .discussion-work-interim, .discussion-excerpt-replies, .discussion-side-chats";
+  const maximumExcerptCharacters = limits.maximumExcerptCharacters;
+
+  function messageArticle(messageID) {
+    return documentRoot.querySelector(`:scope > .discussion-transcript > article.discussion-message#${CSS.escape(`message-${messageID}`)}`);
+  }
+
+  function messageBodyOf(article) {
+    return article.querySelector(":scope > .discussion-bubble > .discussion-message-body");
+  }
+
+  // The posted message and its body that all of `range` lies in, outside what cannot be quoted; otherwise null.
+  function quotableMessage(range) {
+    const container = range.commonAncestorContainer;
+    const element = container.nodeType === Node.ELEMENT_NODE ? container : container.parentElement;
+    const article = element?.closest("article.discussion-message[id^='message-']");
+    if (!article || article.parentElement?.parentElement !== documentRoot || messageIDOf(article) === null) return null;
+    const body = messageBodyOf(article);
+    if (!body?.contains(container)) return null;
+    for (const excluded of body.querySelectorAll(unquotableInMessage)) {
+      if (range.intersectsNode(excluded)) return null;
+    }
+    return { messageID: messageIDOf(article), body };
+  }
+
+  function currentMessageSelection() {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+    const range = selection.getRangeAt(0);
+    const message = quotableMessage(range);
+    if (!message) return null;
+    const excerpt = range.toString().replace(/\s+/g, " ").trim();
+    if (excerpt === "") return null;
+    const tooLong = excerpt.length > 2 * maximumExcerptCharacters || Array.from(excerpt).length > maximumExcerptCharacters;
+    return {
+      messageID: message.messageID,
+      excerpt: tooLong ? null : excerpt,
+      tooLong,
+      geometry: normalizedGeometry(range.getBoundingClientRect())
+    };
+  }
+
+  let messageSelectionFrame = null;
+  let messageSelectionShown = false;
+  let postedMessageSelection = "";
+
+  function reportMessageSelection() {
+    messageSelectionFrame = null;
+    const selected = currentMessageSelection();
+    if (selected === null && !messageSelectionShown) return;
+    const payload = { generation: sourceGeneration,
+      ...(selected ?? { messageID: null, excerpt: null, tooLong: false, geometry: null }) };
+    const key = JSON.stringify(payload);
+    messageSelectionShown = selected !== null;
+    if (key === postedMessageSelection) return;
+    postedMessageSelection = key;
+    window.peerSpecPostToHost("messageSelection", payload);
+  }
+
+  // Debounced to the next animation frame: a drag changes the selection on every pointer move.
+  function scheduleMessageSelection() {
+    if (messageSelectionFrame === null) messageSelectionFrame = requestAnimationFrame(reportMessageSelection);
+  }
+
+  document.addEventListener("selectionchange", scheduleMessageSelection);
+
+  // Where in `body`'s text (its text nodes in order, as Range.toString reads them) the selection starts.
+  function captureMessageSelection() {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+    const range = selection.getRangeAt(0);
+    const message = quotableMessage(range);
+    if (!message) return null;
+    const before = document.createRange();
+    before.selectNodeContents(message.body);
+    before.setEnd(range.startContainer, range.startOffset);
+    return { messageID: message.messageID, start: before.toString().length, text: range.toString() };
+  }
+
+  function textPosition(body, offset) {
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    let remaining = offset;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (remaining <= node.length) return { node, offset: remaining };
+      remaining -= node.length;
+    }
+    return null;
+  }
+
+  function restoreMessageSelection(saved) {
+    const article = saved ? messageArticle(saved.messageID) : null;
+    const body = article ? messageBodyOf(article) : null;
+    const start = body ? textPosition(body, saved.start) : null;
+    const end = body ? textPosition(body, saved.start + saved.text.length) : null;
+    if (!start || !end) return;
+    const range = document.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+    if (range.toString() !== saved.text) return;
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    scheduleMessageSelection();
+  }
+
   // --- Agent work -----------------------------------------------------------------------------------------------
   // An agent's work steps (`.discussion-work`, emitted with the steps hidden) are opened by a control the renderer
   // makes of text the host emitted, because content carries no buttons: the line "Cooking… 0:42" while the turn runs,
@@ -1175,14 +1352,15 @@
     if (message) revealMessageTime(message);
   });
 
-  // Submitted question cards use native disclosures. Retain the person's open cards while new
-  // messages arrive, just as work disclosures retain their state through transcript refreshes.
-  const openedQuestionAnswers = new Set();
+  // Submitted question cards and a message's "N more side chats" use native disclosures. Retain the person's open
+  // ones while new messages arrive, just as work disclosures retain their state through transcript refreshes.
+  const retainedDisclosure = ".discussion-question-answer[id^='question-answer-'], .discussion-side-chats-more[id^='side-chats-more-']";
+  const openedDisclosures = new Set();
   documentRoot.addEventListener("toggle", event => {
     const card = event.target;
-    if (!(card instanceof HTMLDetailsElement) || !card.matches(".discussion-question-answer[id^='question-answer-']")) return;
-    if (card.open) openedQuestionAnswers.add(card.id);
-    else openedQuestionAnswers.delete(card.id);
+    if (!(card instanceof HTMLDetailsElement) || !card.matches(retainedDisclosure)) return;
+    if (card.open) openedDisclosures.add(card.id);
+    else openedDisclosures.delete(card.id);
   }, true);
 
   window.peerSpecRender = async function (markup, generationID, discussionMarkers, preservePosition = false, savedPosition = null) {
@@ -1209,16 +1387,19 @@
     if (!preservePosition) {
       openedWork.clear();
       shownFailedWork.clear();
-      openedQuestionAnswers.clear();
+      openedDisclosures.clear();
     }
     else carryRunningWork(stage);
-    stage.querySelectorAll("details.discussion-question-answer").forEach(card => {
-      card.open = openedQuestionAnswers.has(card.id);
+    stage.querySelectorAll("details.discussion-question-answer, details.discussion-side-chats-more").forEach(card => {
+      card.open = openedDisclosures.has(card.id);
     });
     installWorkToggles(stage);
     installSuggestedReplies(stage);
     installAttachments(stage);
+    installQuoteCards(stage);
+    installSideChatLinks(stage);
     refreshRevealedMessageTime(stage);
+    const retainedMessageSelection = captureMessageSelection();
     const retainedView = retainsSelection ? captureReadingState() : null;
     const retainedPosition = preservePosition && renderedMarkup !== null ? captureRefreshPosition() : null;
     if (nextSourceGeneration !== sourceGeneration) {
@@ -1244,6 +1425,7 @@
       ? document.activeElement?.closest?.("details.discussion-question-answer > summary")?.parentElement?.id
       : null;
     documentRoot.replaceChildren(content);
+    restoreMessageSelection(retainedMessageSelection);
     if (focusedQuestion) {
       document.getElementById(focusedQuestion)?.querySelector(":scope > summary")?.focus({ preventScroll: true });
     }
@@ -2915,14 +3097,85 @@
     const lead = viewportHeight() / 3;
     const placed = block.getBoundingClientRect().height <= viewportHeight() - lead ? block : target;
     revealAtTop(placed, lead);
-    if (citedPassage !== null) citedPassage.classList.remove("cited-passage");
-    window.clearTimeout(citedPassageTimer);
+    showCitedPassage(placed);
+    return true;
+  };
+
+  // Marks `placed` (an element, or null when only a text range is marked) and `excerptRange` until the highlight has
+  // faded; a passage revealed meanwhile replaces it.
+  function showCitedPassage(placed, excerptRange = null) {
+    clearCitedPassage();
     citedPassage = placed;
-    citedPassage.classList.add("cited-passage");
-    citedPassageTimer = window.setTimeout(() => {
-      citedPassage?.classList.remove("cited-passage");
-      citedPassage = null;
-    }, 2400);
+    citedPassage?.classList.add("cited-passage");
+    if (excerptRange !== null) {
+      CSS.highlights.set(revealedExcerptHighlight, new Highlight(excerptRange));
+      excerptHighlighted = true;
+    }
+    citedPassageTimer = window.setTimeout(clearCitedPassage, 2400);
+  }
+
+  function clearCitedPassage() {
+    window.clearTimeout(citedPassageTimer);
+    citedPassage?.classList.remove("cited-passage");
+    citedPassage = null;
+    if (excerptHighlighted) {
+      CSS.highlights.delete(revealedExcerptHighlight);
+      excerptHighlighted = false;
+    }
+  }
+
+  // The text node and offset of the characters of `body`, read as a transcript message's text (its text nodes in
+  // order outside the reported work, quote cards and side-chat links) with every run of white space as one space.
+  // The excerpt of a reply is such text, so its first match in a message is the passage it was taken from.
+  function findExcerpt(body, excerpt) {
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
+      acceptNode: node => node.parentElement.closest(unquotableInMessage) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+    });
+    let text = "";
+    const origins = [];
+    let spaced = false;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      for (let offset = 0; offset < node.length; offset += 1) {
+        const space = /\s/.test(node.data[offset]);
+        if (space && spaced) continue;
+        spaced = space;
+        text += space ? " " : node.data[offset];
+        origins.push({ node, offset });
+      }
+    }
+    const wanted = excerpt.replace(/\s+/g, " ").trim();
+    const index = wanted === "" ? -1 : text.indexOf(wanted);
+    if (index < 0) return null;
+    const first = origins[index];
+    const last = origins[index + wanted.length - 1];
+    const range = document.createRange();
+    range.setStart(first.node, first.offset);
+    range.setEnd(last.node, last.offset + 1);
+    return range;
+  }
+
+  // The excerpt itself is marked with a custom highlight (`::highlight(revealed-excerpt)` in reader.css), which takes a
+  // fill but no box or animation, in the accent of the cited-passage tint. It is steady until it goes, which is also
+  // how Reduce Motion shows a revealed passage.
+  const revealedExcerptHighlight = "revealed-excerpt";
+  let excerptHighlighted = false;
+
+  /// Shows a posted message of the transcript a third of the way down the view, with the first match of `excerpt` in its
+  /// body, or the whole message when there is none, briefly highlighted like a revealed span. A message taller than the
+  /// space below that point is placed by the excerpt's block instead, so the excerpt stays in view. Returns false when
+  /// the transcript has no such message.
+  window.peerSpecRevealMessage = function (messageID, excerpt) {
+    if (typeof messageID !== "string" || !identifierPattern.test(messageID) || (excerpt !== null && typeof excerpt !== "string")) return false;
+    const article = messageArticle(messageID);
+    const bubble = article?.querySelector(":scope > .discussion-bubble");
+    if (!bubble) return false;
+    const range = excerpt === null ? null : findExcerpt(messageBodyOf(article), excerpt);
+    const lead = viewportHeight() / 3;
+    const fits = article.getBoundingClientRect().height <= viewportHeight() - lead;
+    const block = range?.startContainer.parentElement.closest("p, li, pre, blockquote, td, th, h1, h2, h3, h4, h5, h6");
+    revealAtTop(fits || !block ? article : block, lead);
+    if (range === null) showCitedPassage(bubble);
+    else showCitedPassage(null, range);
     return true;
   };
 

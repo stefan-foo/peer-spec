@@ -40,6 +40,7 @@ const summary = (id: string, title: string): DiscussionSummary => ({
   attention: "Question",
   group: "NeedsInput",
   design_request: null,
+  side_chat_parent: null,
 });
 
 const replyDraft = (id: string, conversationId: string): Draft => ({
@@ -54,6 +55,8 @@ const replyDraft = (id: string, conversationId: string): Draft => ({
   title: "",
   body: "",
   attachments: [],
+  excerpt_replies: [],
+  side_chat_parent: null,
 });
 
 const stubs = vi.hoisted(() => {
