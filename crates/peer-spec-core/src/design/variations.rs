@@ -12,7 +12,8 @@
 //!
 //! Depends on [`super::source_map`] for the markup, `review` and `agent::workspace` for the
 //! proposal and the agent's copy, and [`super::results`] for the refusals a result's decisions
-//! share; nothing depends on it but the views, the results and the look-again pass.
+//! share; nothing depends on it but the views, the results, the look-again pass and the
+//! acceptance of `review`, which refuses accepting a variation result whole.
 use super::source_map::{ElementEnd, ElementId, ProbeScript, SourceElement, SourceMap};
 use crate::review::{Entry, ProposalOrigin, ProposalStatus, proposal_record};
 use crate::spec_path::SpecPath;
@@ -28,6 +29,8 @@ pub const VARIANT_ATTRIBUTE: &str = "data-ps-variant";
 pub const VARIANT_COUNT: u8 = 3;
 /// What a result says when its request asked for variations and the markup is not there.
 pub const NO_VARIATIONS_FOUND: &str = "No variations found";
+/// Why a variation result cannot be accepted whole from the change card (REQ-230.4).
+pub const CHOOSE_ONE_ALTERNATIVE: &str = "Choose one alternative with Keep this";
 
 /// Whether a design revision holds variations (design §19).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,6 +206,48 @@ pub(crate) fn variation_text(
     let (text, _) =
         super::views::design_text(crate::review::read_object(core.directory(), digest)?)?;
     Ok(holds_variations(&text).then_some(text))
+}
+
+/// Refuses accepting proposal `proposal_id` with `entries` as it stands while it holds
+/// alternatives of a Variations request (REQ-230.4): accepted from the change card, all three
+/// would land in the design, so only Keep this decides. The version Keep this re-derives holds no
+/// markup and is accepted as any result. Reads the proposal's first design request through the
+/// read pool, then the after objects of its design entries with nothing held.
+///
+/// Errors: `Conflict` with [`CHOOSE_ONE_ALTERNATIVE`]; `RecoveryRequired` for a retained object
+/// that fails verification.
+pub(crate) fn require_one_alternative(
+    core: &crate::CoreState,
+    proposal_id: &str,
+    entries: &[Entry],
+) -> Result<(), WorkbenchError> {
+    use rusqlite::OptionalExtension;
+    let action: Option<String> = core
+        .reads()?
+        .query_row(
+            &format!(
+                "SELECT dr.action FROM proposals p
+                 JOIN design_requests dr ON dr.message_id={}
+                 WHERE p.id=?1",
+                super::results::FIRST_REQUEST
+            ),
+            [proposal_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let asked = action
+        .map(|action| super::requests::DesignAction::from_stored(&action))
+        .transpose()?
+        == Some(super::requests::DesignAction::Variations);
+    if !asked {
+        return Ok(());
+    }
+    for entry in entries {
+        if variation_text(core, entry)?.is_some() {
+            return Err(WorkbenchError::Conflict(format!("{CHOOSE_ONE_ALTERNATIVE}.")));
+        }
+    }
+    Ok(())
 }
 
 /// How a result shows variations: whether its request asked for them and its after side for

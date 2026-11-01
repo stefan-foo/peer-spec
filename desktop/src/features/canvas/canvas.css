@@ -14,6 +14,11 @@
   background: var(--color-content);
 }
 
+/* The bars and notices above the canvas: laid out as the surface's own children. */
+.canvas-chrome {
+  display: contents;
+}
+
 .canvas-bar .design-bar-text-button:disabled,
 .canvas-play-bar .design-bar-text-button:disabled {
   color: var(--color-text-disabled);
