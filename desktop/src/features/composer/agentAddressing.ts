@@ -4,7 +4,7 @@
  * `@agent`, the `@` and `/` suggestions, Alt+1 and Shift+Tab. `/chat`, `/agent` and `@agent` set
  * To and remove the command text; `/design` stays visible and requests edits from your agent. No
  * agent token is written. `/ask` stays visible too: a message whose text holds it is answer only
- * ({@link answersOnly}), and typing or choosing it sends the message to your agent when To was
+ * ({@link answersOnly}), except after a leading `/design`, where it is text, and typing or choosing it sends the message to your agent when To was
  * Chat; Shift+Tab and the To menu add or remove it. `@person` only mentions. Every function returns the new text and choice together; the composer session applies
  * both. Tokens of people come encoded by the core (`encode_peer_token`).
  */
@@ -51,14 +51,29 @@ function removeTyped(projection: Projection, start: number, end: number): Projec
 }
 
 /** Where `/ask` stands as a word of its own in `projection`, outside a person's token. */
-function askWords(projection: Projection): number[] {
+function askWordsAnywhere(projection: Projection): number[] {
   if (!projection.text.includes(askWord)) return [];
   return [...projection.text.matchAll(typedAsk)]
     .map((match) => match.index + match[0].length - askWord.length)
     .filter((start) => mentionAt(projection, start) === undefined);
 }
 
-/** Whether the text asks for an answer only: it holds `/ask` as a word of its own. */
+/** Whether the text starts with the `/design` command (not a person's token). */
+function startsWithDesign(projection: Projection): boolean {
+  return (
+    projection.text.startsWith("/") && typedDesign.test(projection.text) && mentionAt(projection, 0) === undefined
+  );
+}
+
+/**
+ * The `/ask` words that act: none in a message that starts with `/design`, which requests edits,
+ * so a later `/ask` there is text ("/design a help page for the /ask command").
+ */
+function askWords(projection: Projection): number[] {
+  return startsWithDesign(projection) ? [] : askWordsAnywhere(projection);
+}
+
+/** Whether the text asks for an answer only: it holds `/ask` as a word of its own, not after `/design`. */
 export function answersOnly(projection: Projection): boolean {
   return askWords(projection).length > 0;
 }
@@ -80,9 +95,8 @@ export function commandSpans(
   options: { compacts: boolean },
 ): TextSpan[] {
   const spans = askWords(projection).map((start) => ({ start, end: start + askWord.length }));
-  const design = projection.text.startsWith("/") ? typedDesign.exec(projection.text) : null;
-  if (design !== null && mentionAt(projection, 0) === undefined) {
-    spans.push({ start: 0, end: design[0].length });
+  if (startsWithDesign(projection)) {
+    spans.push({ start: 0, end: "/design".length });
   }
   const compact = options.compacts && isCompactCommand(projection.text);
   if (compact) {
@@ -92,9 +106,14 @@ export function commandSpans(
   return spans.sort((first, second) => first.start - second.start);
 }
 
-/** `projection` without its `/ask` words (each with the space after it). */
+/** `projection` without its acting `/ask` words (each with the space after it). */
 export function withoutAsk(projection: Projection): Projection {
-  return askWords(projection)
+  return withoutAskAt(projection, askWords(projection));
+}
+
+/** `projection` without the `/ask` words at `starts` (each with the space after it). */
+function withoutAskAt(projection: Projection, starts: number[]): Projection {
+  return [...starts]
     .reverse()
     .reduce((text, start) => removeTyped(text, start, start + askWord.length), projection);
 }
@@ -169,8 +188,14 @@ export function chooseCommand(
   end: number,
 ): Addressed {
   if (command === "design") {
+    // The `/ask` words that acted before the command was chosen go; the rest stay text.
+    const shift = "/design ".length - (end - start);
+    const acting = askWords(state.projection)
+      .filter((at) => at + askWord.length <= start || at >= end)
+      .map((at) => (at >= end ? at + shift : at));
+    const projection = replaceRange(state.projection, start, end, { text: "/design ", mentions: [] });
     return {
-      projection: withoutAsk(replaceRange(state.projection, start, end, { text: "/design ", mentions: [] })),
+      projection: withoutAskAt(projection, acting),
       to: ownAgent,
       answerOnly: false,
     };
