@@ -3,8 +3,8 @@ import { matchScore, queryWords } from "../features/palette/paletteModel";
 
 /**
  * A specification's documents as a folder tree, for the Documents pop-up and the navigator's Files
- * view: the folders, the rows a tree shows for the folders that are open, search results, the same
- * file in sibling folders and the recent documents. Presentation only: which files exist, their
+ * view: the folders, the rows a tree shows for the folders that are open, search results and the
+ * recent documents. Presentation only: which files exist, their
  * kinds and their order come from the core's {@link DocumentEntry} list.
  *
  * Every level lists its Markdown documents first (at the top level `README.md`, `requirements.md`,
@@ -189,46 +189,6 @@ export function searchDocuments(entries: readonly DocumentEntry[], query: string
 
 function fileNodes(nodes: readonly DocumentTreeNode[]): DocumentFile[] {
   return nodes.flatMap((node) => (node.kind === "file" ? [node] : fileNodes(node.children)));
-}
-
-/** The same file in one of a set of sibling folders (the proposals `p1-…`, `p2-…`). */
-export interface DocumentVariant {
-  /** The file in that folder. */
-  path: string;
-  /** The folder's full name, the variant's accessible name. */
-  folder: string;
-  /** A short label: the folder name's first word when that tells the folders apart, else its whole name. */
-  label: string;
-}
-
-const firstWord = (name: string): string => name.split(/[-_ .]/u)[0] ?? name;
-
-/**
- * The variants of `shownPath`: the same file name at the same place in each sibling folder of the
- * folder that holds it, in the tree's order, the shown one included. `null` when no sibling folder
- * holds the file, or when the shown file is at the top level.
- */
-export function documentVariants(
-  entries: readonly DocumentEntry[],
-  shownPath: string | null,
-): DocumentVariant[] | null {
-  if (shownPath === null) return null;
-  const folder = directoryOf(shownPath);
-  if (folder === "") return null;
-  const parent = directoryOf(folder);
-  const name = fileNameOf(shownPath);
-  const present = new Set(entries.map((entry) => entry.relative_path));
-  const siblings = treeFolderPaths(documentTree(entries)).filter(
-    (candidate) => directoryOf(candidate) === parent && present.has(`${candidate}/${name}`),
-  );
-  if (siblings.length < 2) return null;
-  const words = siblings.map((sibling) => firstWord(fileNameOf(sibling)));
-  const distinct = new Set(words).size === words.length && words.every((word) => word !== "");
-  return siblings.map((sibling, index) => ({
-    path: `${sibling}/${name}`,
-    folder: fileNameOf(sibling),
-    label: distinct ? (words[index] ?? fileNameOf(sibling)) : fileNameOf(sibling),
-  }));
 }
 
 /** How many recent documents the Documents pop-up offers. */

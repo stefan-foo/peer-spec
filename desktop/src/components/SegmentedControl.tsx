@@ -10,8 +10,6 @@ export interface Segment<V extends string> {
   value: V;
   /** Sentence-case label. */
   label: string;
-  /** The whole name when `label` shortens it ("p2" for "p2-jednopolna-sema"): the accessible name and tooltip. */
-  fullLabel?: string;
   disabled?: boolean;
 }
 
@@ -89,8 +87,6 @@ export function SegmentedControl<V extends string>({
             tabIndex={segment.value === tabStop ? 0 : -1}
             disabled={isDisabled}
             className="ps-segment"
-            aria-label={segment.fullLabel}
-            title={segment.fullLabel}
             data-selected={selected}
             onClick={() => {
               if (!readOnly) onChange(segment.value);

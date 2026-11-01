@@ -63,8 +63,3 @@
     display: none;
   }
 }
-
-/* The variant switch (DocumentVariants.tsx) keeps its size beside the tools; the tabs give way first. */
-.document-bar > .ps-segmented {
-  flex: none;
-}
