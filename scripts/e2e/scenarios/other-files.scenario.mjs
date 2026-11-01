@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
-import { chooseMenuEntry } from "./design-steps.mjs";
+import { chooseDocument, closeDocumentsPopover, listedDocuments, openDocumentsPopover } from "./documents-steps.mjs";
 import { addFixtureProject, FIXTURE_SPECIFICATION, selectedFileTab } from "./fixture-project.mjs";
 
 export const name = "other-files";
@@ -51,19 +51,6 @@ function chooseEditorStandIn(app) {
   );
 }
 
-/** The labels of the open Documents menu, then closes it. */
-const menuLabels = `[...document.querySelectorAll(".ps-menu-item .ps-menu-label")].map((label) => label.textContent)`;
-
-const SWITCHER = 'button[aria-label="More documents"], button.file-strip-switcher';
-
-/** Opens a file through the Documents pop-up, where files that are not Markdown are listed. */
-async function openFile(window, label) {
-  await window.click(SWITCHER);
-  await window.waitForSelector('[role="menu"]');
-  await chooseMenuEntry(window, label);
-  await window.waitUntil("the Documents pop-up to close", () => window.evaluate(`document.querySelector('[role="menu"]') === null`));
-}
-
 export async function run(app) {
   const { window } = app;
   addOtherFiles(app);
@@ -73,27 +60,34 @@ export async function run(app) {
   await window.waitUntil("the document tabs", async () => (await selectedFileTab(window)) !== null, { timeout: 20_000 });
 
   // A text format shows its source, an image its picture; neither offers the native-app screen.
-  await openFile(window, "config.json");
+  await chooseDocument(window, "config.json");
   await window.waitUntil("config.json to show its source", () =>
     window.evaluate(`document.querySelector(".source-view")?.shadowRoot?.textContent?.includes("fixture") ?? false`),
   );
   await window.screenshot("01-source-text");
-  await openFile(window, "diagram.png");
+  await chooseDocument(window, "diagram.png");
   await window.waitForSelector("iframe.content-surface-frame");
   await window.screenshot("02-image");
 
-  // The Documents menu lists the other files, the one in a folder by its relative path.
-  await window.click(".file-strip-switcher");
-  await window.waitForSelector(".ps-menu-item");
-  const labels = await window.evaluate(menuLabels);
-  for (const expected of ["config.json", "diagram.png", "settings.yaml", "assets/a b.pdf"]) {
-    if (!labels.includes(expected)) throw new StepFailure(`The Documents menu lists ${labels.join(" · ")}; "${expected}" is missing.`);
+  // The Documents pop-up lists the other files: those at the top level in the tree, the one in a
+  // folder inside its folder, which is opened to show it.
+  await openDocumentsPopover(window);
+  let listed = await listedDocuments(window);
+  const paths = () => listed.filter((row) => !row.recent).map((row) => row.path);
+  for (const expected of ["config.json", "diagram.png", "settings.yaml", "assets"]) {
+    if (!paths().includes(expected)) throw new StepFailure(`The Documents pop-up lists ${paths().join(" · ")}; "${expected}" is missing.`);
   }
-  await window.screenshot("03-documents-menu");
-  await window.press("Escape");
+  // Clicked in the page: a pop-up that has just opened may still be placing itself.
+  await window.evaluate(`document.querySelector('.documents-popover .document-tree-row[title="assets"]').click()`);
+  await window.waitUntil("the assets folder to open", async () => {
+    listed = await listedDocuments(window);
+    return paths().includes("assets/a b.pdf");
+  });
+  await window.screenshot("03-documents-popup");
+  await closeDocumentsPopover(window);
 
   // A file the reader cannot preview says so and offers the native app and the file manager.
-  await openFile(window, "assets/a b.pdf");
+  await chooseDocument(window, "assets/a b.pdf");
   await window.waitForText("Peer Spec can’t preview this file.");
   const actions = await window.evaluate(`[...document.querySelectorAll(".native-app-actions button")].map((button) => ({ label: button.textContent, disabled: button.disabled }))`);
   const expectedActions = [
@@ -124,7 +118,7 @@ export async function run(app) {
 async function checkSavedEditor(app, marker) {
   const { window } = app;
   chooseEditorStandIn(app);
-  await openFile(window, EDITOR_SCRIPT);
+  await chooseDocument(window, EDITOR_SCRIPT);
   await window.waitUntil("the script to be the shown file", () =>
     window.evaluate(`document.querySelector(".unsupported-file h1")?.textContent === ${JSON.stringify(EDITOR_SCRIPT)}`),
   );

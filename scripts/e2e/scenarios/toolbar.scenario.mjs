@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
+import { listedDocuments, openDocumentsPopover, searchDocuments } from "./documents-steps.mjs";
 import {
   addFixtureProject,
   assertHomeTitleBar,
@@ -134,33 +135,33 @@ function addExtraDocuments(app) {
   }
 }
 
-/** The switcher's section headers and entries as drawn: label, whether disabled and whether checked. */
-const switcherEntries = `[...document.querySelectorAll(".ps-menu-item, .ps-menu-header")].map((item) => ({
-  label: item.classList.contains("ps-menu-header") ? item.textContent : item.querySelector(".ps-menu-label")?.textContent ?? "",
-  disabled: item.disabled,
-  checked: item.getAttribute("aria-checked") === "true",
-}))`;
-
-/** The Documents pop-up lists every document by section, filters, and opens a file named on its button. */
+/** The Documents pop-up opens on the folder tree, searches by name or path, and opens a file named on its tab. */
 async function checkSwitcher(window) {
-  await window.clickByName("More documents", { role: "tab" });
-  await window.waitForSelector(".ps-menu-filter-field");
-  const entries = await window.evaluate(switcherEntries);
+  await openDocumentsPopover(window);
+  // The tree lists the shown document and the others (the recently read ones are also in the Recent group above it); only the
+  // folders holding the shown document are open.
+  const rows = (await listedDocuments(window)).filter((row) => !row.recent);
   const expected = [
-    "requirements.md", "design.md", "tasks.md", "api.md", "data-model.md", "glossary.md",
-    "adrs/", "ADR-001-opening.md", "ADR-002-closing.md", "notes/", "overview.md", "Other files", "openapi.yaml",
+    "requirements.md", "design.md", "tasks.md", "api.md", "data-model.md", "glossary.md", "adrs", "notes", "openapi.yaml",
   ];
-  if (JSON.stringify(entries.map((entry) => entry.label)) !== JSON.stringify(expected)) {
-    throw new StepFailure(`The switcher lists ${entries.map((entry) => entry.label).join(" · ")}; expected ${expected.join(" · ")}.`);
+  if (JSON.stringify(rows.map((row) => row.path)) !== JSON.stringify(expected)) {
+    throw new StepFailure(`The Documents pop-up lists ${rows.map((row) => row.path).join(" · ")}; expected ${expected.join(" · ")}.`);
   }
-  if (entries.find((entry) => entry.checked)?.label !== "requirements.md") throw new StepFailure("The switcher does not check the shown document.");
+  if (rows.find((row) => row.shown)?.path !== "requirements.md") throw new StepFailure("The Documents pop-up does not mark the shown document.");
+  if (rows.some((row) => row.expanded)) throw new StepFailure("The Documents pop-up opens a folder that does not hold the shown document.");
   await window.screenshot("05-document-switcher");
-  await window.click(".ps-menu-filter-field");
-  await window.type("adr");
-  await window.waitUntil("the switcher to filter", async () => (await window.evaluate(switcherEntries)).length === 3);
+  // The whole relative path finds its file.
+  const byPath = (await searchDocuments(window, "adrs/ADR-001-opening.md")).map((match) => match.path);
+  if (JSON.stringify(byPath) !== JSON.stringify(["adrs/ADR-001-opening.md"])) throw new StepFailure(`Searching a document's path finds ${byPath.join(" · ")}.`);
+  const matches = (await searchDocuments(window, "adr")).map((match) => match.path);
+  // Best match first: Enter below opens the first, ADR-001.
+  if (matches[0] !== "adrs/ADR-001-opening.md" || matches.length !== 2) {
+    throw new StepFailure(`Searching "adr" finds ${matches.join(" · ")}; expected the two decision records.`);
+  }
   await window.screenshot("06-document-switcher-filtered");
   await window.press("Enter");
   await window.waitUntil("the reader to show ADR-001", () => window.evaluate(`document.querySelector(".file-strip-switcher .file-strip-label")?.textContent === "adrs/ADR-001-opening.md"`));
+  await window.waitUntil("the Documents pop-up to close", () => window.evaluate(`document.querySelector(".documents-popover") === null`));
   if ((await selectedFileTab(window)) !== "adrs/ADR-001-opening.md") throw new StepFailure("The switcher does not name the opened document as the selected tab.");
   await window.screenshot("07-switcher-names-document");
   await window.clickByName("Requirements", { role: "tab" });
