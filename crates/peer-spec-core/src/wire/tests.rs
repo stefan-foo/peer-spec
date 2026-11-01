@@ -466,6 +466,7 @@ fn discussion_inputs_round_trip() {
                     message_id: "m".into(),
                     excerpt: "e".into(),
                     parent_title: None,
+                    parent_author: None,
                 }),
             }],
             next_cursor: None,
@@ -480,7 +481,8 @@ fn discussion_inputs_round_trip() {
             "starter": {"id": "p1", "label": "Ana", "is_self": false, "pin": "a".repeat(64)},
             "attention": "RunFailed", "group": "NeedsInput",
             "design_request": {"places": 3, "whole_design": false, "state": "Ready"},
-            "side_chat_parent": {"conversation_id": "p", "message_id": "m", "excerpt": "e", "parent_title": null}}],
+            "side_chat_parent": {"conversation_id": "p", "message_id": "m", "excerpt": "e", "parent_title": null,
+                "parent_author": null}}],
             "next_cursor": null, "has_more": false}),
     );
 }

@@ -179,6 +179,8 @@ pub(crate) fn retract(
                 next.as_deref().map(initial_title).unwrap_or_default()
             ],
         )?;
+        super::side_chats::touch_parent(connection, &retractable.conversation_id)?;
+        super::side_chats::touch_side_chats(connection, &retractable.conversation_id)?;
     }
     record_message_version(connection, &retractable.conversation_id, true)
 }

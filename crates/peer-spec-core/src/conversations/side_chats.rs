@@ -19,12 +19,14 @@
 //! - **Change notices (REQ-256.4).** A change of what a side chat's link shows (posted, renamed,
 //!   resolved, reopened, deleted, needs you) advances the parent's change version
 //!   ([`touch_parent`]) in the same transaction, and [`super::publish_changed`] then announces
-//!   the parent too.
+//!   the parent too. The other way round, renaming or deleting a parent advances its posted side
+//!   chats' versions ([`touch_side_chats`]), and [`super::publish_changed`] announces them
+//!   ([`posted_of_parent`]), so their snapshots read the parent's new title (REQ-254.2, .5).
 //!
 //! Dependency direction: called by `conversations` (drafts, posting, summaries, deletion,
 //! visibility); reads the conversation, message and people tables.
 use super::{
-    ComposerPreferences, ComposerRecipient, DiscussionScope, DiscussionVisibility, Draft,
+    Actor, ComposerPreferences, ComposerRecipient, DiscussionScope, DiscussionVisibility, Draft,
     TransientDraft, excerpt_replies, preferences, required_conversation, valid_id,
 };
 use crate::{Workbench, WorkbenchError};
@@ -57,8 +59,10 @@ CREATE TRIGGER draft_side_chats_deleted BEFORE DELETE ON drafts BEGIN
 END;";
 
 /// Where a side chat came from: its parent discussion, the parent message and the excerpt the
-/// person selected there. Read, never changed after the side chat started.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// person selected there. The link is never changed after the side chat started; the parent's
+/// title and the message's author are read as they are now.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SideChatParent {
     pub conversation_id: String,
@@ -66,6 +70,19 @@ pub struct SideChatParent {
     pub excerpt: String,
     /// The parent's current title; `None` when the parent was deleted (REQ-257.2, REQ-258.2).
     pub parent_title: Option<String>,
+    /// Who wrote the parent message's current version (REQ-254.5), which interfaces name as the
+    /// transcript does; `None` when the parent or the message is gone.
+    pub parent_author: Option<SideChatParentAuthor>,
+}
+
+/// The author of a side chat's parent message: what wrote it and who wrote it, or whose agent
+/// did, like [`super::DiscussionPreview`]'s.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SideChatParentAuthor {
+    pub author: Actor,
+    pub person: crate::people::PersonRef,
 }
 
 /// A posted side chat of a message, as the message's reader may see it (REQ-256): an owner-only
@@ -80,9 +97,9 @@ pub struct SideChatLink {
     pub needs_you: bool,
 }
 
-/// The parent of a link with its current title, read on `connection`. Errors with
-/// `RecoveryRequired` when the parent discussion has no row at all (a deleted one keeps its
-/// tombstone).
+/// The parent of a link with its current title and message author, read on `connection`.
+/// Errors with `RecoveryRequired` when the parent discussion has no row at all (a deleted one
+/// keeps its tombstone).
 fn parent(
     connection: &Connection,
     conversation_id: String,
@@ -101,11 +118,27 @@ fn parent(
         .ok_or_else(|| {
             WorkbenchError::RecoveryRequired("A side chat's parent discussion is missing.".into())
         })?;
+    let parent_author = connection
+        .query_row(
+            "SELECT v.actor,p.id,p.label,p.is_self,p.pin
+             FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
+             JOIN people p ON p.id=v.person_id
+             WHERE m.id=?1 AND m.conversation_id=?2",
+            params![message_id, conversation_id],
+            |row| {
+                Ok(SideChatParentAuthor {
+                    author: row.get(0)?,
+                    person: crate::people::person_ref(row, 1)?,
+                })
+            },
+        )
+        .optional()?;
     Ok(SideChatParent {
         conversation_id,
         message_id,
         excerpt,
         parent_title,
+        parent_author,
     })
 }
 
@@ -181,7 +214,8 @@ pub(crate) fn record_context_start(
     Ok(())
 }
 
-/// `link` with its parent's title read again, for a live value that kept an older one.
+/// `link` with its parent's title and message author read again, for a live value that kept
+/// older ones.
 pub(super) fn refreshed(
     connection: &Connection,
     link: SideChatParent,
@@ -248,6 +282,40 @@ pub(super) fn touch_parent(
         [conversation_id],
     )?;
     Ok(())
+}
+
+/// Advances the change versions of the posted, undeleted side chats of `parent_conversation_id`,
+/// so their next `ConversationChanged` notices are newer and their readers read the parent's new
+/// title. Call inside the transaction that renames or deletes the parent.
+pub(super) fn touch_side_chats(
+    connection: &Connection,
+    parent_conversation_id: &str,
+) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "UPDATE conversations SET version=version+1
+         WHERE id IN (SELECT conversation_id FROM side_chats WHERE parent_conversation_id=?1)
+           AND NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=conversations.id)",
+        [parent_conversation_id],
+    )?;
+    Ok(())
+}
+
+/// The posted, undeleted side chats of `parent_conversation_id` with their change versions, for
+/// announcing them after their parent changed ([`super::publish_changed`]).
+pub(super) fn posted_of_parent(
+    connection: &Connection,
+    parent_conversation_id: &str,
+) -> Result<Vec<(String, i64)>, WorkbenchError> {
+    let mut query = connection.prepare_cached(
+        "SELECT c.id,c.version FROM side_chats s JOIN conversations c ON c.id=s.conversation_id
+         WHERE s.parent_conversation_id=?1
+           AND NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
+    )?;
+    Ok(query
+        .query_map([parent_conversation_id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?)
 }
 
 /// The live parent of the side chat `conversation_id`; `None` for a discussion that is not a side
@@ -383,6 +451,12 @@ impl Workbench {
             ));
         }
         parent.owner()?.require_available(connection)?;
+        let link = self::parent(
+            connection,
+            parent_conversation_id.to_owned(),
+            parent_message_id.to_owned(),
+            excerpt.to_owned(),
+        )?;
         let parent_preferences = preferences::for_conversation(connection, parent_conversation_id)?;
         let mut draft = Draft {
             composer_preferences: ComposerPreferences {
@@ -401,12 +475,7 @@ impl Workbench {
             body: String::new(),
             attachments: Vec::new(),
             excerpt_replies: Vec::new(),
-            side_chat_parent: Some(SideChatParent {
-                conversation_id: parent_conversation_id.to_owned(),
-                message_id: parent_message_id.to_owned(),
-                excerpt: excerpt.to_owned(),
-                parent_title: Some(parent.title),
-            }),
+            side_chat_parent: Some(link),
         };
         if parent.visibility == DiscussionVisibility::OnlyMe
             || self.offers_visibility_choice(connection, &draft)?

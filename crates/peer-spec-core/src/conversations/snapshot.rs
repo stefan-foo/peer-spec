@@ -44,6 +44,10 @@ pub struct ConversationSnapshot {
     /// message that started the turn: another person's later human message may steer it
     /// (REQ-115.7, "Steer my agent"). `None` while nothing runs.
     pub steerable_after_ordinal: Option<i64>,
+    /// Where the discussion came from when it is a posted side chat (SPEC-033 REQ-254.2, .5),
+    /// with the parent's current title and message author; `None` for any other discussion. A
+    /// rename or deletion of the parent announces the side chat, so this stays current.
+    pub side_chat_parent: Option<side_chats::SideChatParent>,
 }
 
 /// One transcript page. `after` is the cursor that produced it: the ordinal of the message
@@ -77,6 +81,7 @@ impl Workbench {
             super::agent_requests::introduced_agents(&transaction, conversation_id)?;
         let steerable_after_ordinal =
             crate::agent::steerable_after_ordinal(&transaction, conversation_id)?;
+        let side_chat_parent = side_chats::of_conversation(&transaction, conversation_id)?;
         Ok(ConversationSnapshot {
             conversation,
             editable_message_id,
@@ -85,6 +90,7 @@ impl Workbench {
             latest_run_failure_dismissed,
             introduced_agents,
             steerable_after_ordinal,
+            side_chat_parent,
         })
     }
 

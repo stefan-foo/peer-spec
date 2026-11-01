@@ -41,6 +41,7 @@ import { excerptRepliesMarkdown } from "../composer/excerptReplies";
 import type { MessageSelection } from "../reader/messageSelection";
 import { MessageSelectionOverlay, type ReplyTarget } from "./MessageSelectionBar";
 import { SideChatExcerpt } from "./SideChatExcerpt";
+import { closeOnEscape } from "./SideChatSurfaces";
 import type { SideChatForm } from "./sideChatModel";
 import { WorkspaceContextIndicator } from "../collaboration/CodeContext";
 import { isCollaborating } from "../collaboration/collaborationModel";
@@ -111,17 +112,22 @@ export interface ParentSideChats {
   onRevealed: (serial: number) => void;
 }
 
-/** What a thread that is a side chat gets from the layout around it: how it is shown, and its way back. */
+/**
+ * What a thread that is a side chat gets from the layout around it: how it is shown, and its way back.
+ * The thread knows where it came from (an unposted side chat's composer, a posted one's snapshot) and
+ * passes it back with the way back.
+ */
 export interface SideChatOfThread {
   form: SideChatForm;
-  /** Where it came from; `null` while that is being read. */
-  parent: SideChatParent | null;
   /** Close side chat: it goes away, nothing is deleted. */
   onClose: () => void;
-  /** The stacked side chat's back link, Back and Escape: the parent at the parent message. */
-  onBackToParent: () => void;
+  /**
+   * The stacked side chat's back link, Back and Escape: the parent at the parent message, or the parent
+   * alone while `parent` is still being read (`null`).
+   */
+  onBackToParent: (parent: SideChatParent | null) => void;
   /** The excerpt was pressed: the parent shows the parent message with the excerpt highlighted. */
-  onRevealInParent: () => void;
+  onRevealInParent: (parent: SideChatParent) => void;
 }
 
 /** What the detached window adds around its thread: what the window does when the discussion changes. */
@@ -157,7 +163,6 @@ export function DiscussionThread({
   page,
   sideChats,
   sideChat,
-  sideChatOrigin,
 }: {
   /** The discussion to show; `null` shows an empty thread. */
   conversationId: string | null;
@@ -174,10 +179,11 @@ export function DiscussionThread({
   page?: PageThreadChrome;
   /** Set where this thread can start side chats and show their links. */
   sideChats?: ParentSideChats | undefined;
-  /** Set where this thread is a side chat shown by a layout (card, column or stacked). */
+  /**
+   * Set where this thread is a side chat shown by a layout (card, column or stacked). A side chat whose
+   * parent was deleted is shown alone in place of a thread, without it.
+   */
   sideChat?: SideChatOfThread | undefined;
-  /** Set where this thread is a side chat shown alone in place of a thread, as its parent was deleted. */
-  sideChatOrigin?: SideChatParent | undefined;
 }) {
   const discussions = useDiscussions();
   const { specificationId, anchors } = discussions;
@@ -554,8 +560,10 @@ export function DiscussionThread({
     };
   }, [draftsLoaded, canComment, replyDraft, selectedId]);
   const replyDraftOfThread = reply?.conversationId === selectedId ? reply.draft : null;
-  const origin = sideChat?.parent ?? sideChatOrigin ?? null;
-  const inSideChat = sideChat !== undefined || sideChatOrigin !== undefined;
+  const origin = transcript?.snapshot.side_chat_parent ?? null;
+  // A side chat shown alone in place of a thread (its parent was deleted) still says where it came from.
+  const alone = sideChat === undefined && origin !== null && origin.parent_title === null;
+  const inSideChat = sideChat !== undefined || alone;
   const startSideChat = sideChats?.onStart;
   const startSideChatAbout = useCallback(
     (messageId: string, excerpt: string) => {
@@ -734,8 +742,17 @@ export function DiscussionThread({
       ref={own}
       className="discussion-thread"
       data-presentation={presentation}
-      data-side-chat={sideChat?.form ?? (sideChatOrigin === undefined ? undefined : "alone")}
+      data-side-chat={sideChat?.form ?? (alone ? "alone" : undefined)}
       style={columnStyle}
+      onKeyDown={
+        sideChat?.form === "stacked"
+          ? (event) => {
+              closeOnEscape(event, () => {
+                sideChat.onBackToParent(origin);
+              });
+            }
+          : undefined
+      }
     >
       <ThreadBar
         panel={sideChat?.form === "stacked" || sideChat === undefined ? panel : undefined}
@@ -744,8 +761,10 @@ export function DiscussionThread({
             ? undefined
             : {
                 form: sideChat.form,
-                parentTitle: displayTitle(sideChat.parent?.parent_title ?? "Parent discussion"),
-                onBackToParent: sideChat.onBackToParent,
+                parentTitle: displayTitle(origin?.parent_title ?? "Parent discussion"),
+                onBackToParent: () => {
+                  sideChat.onBackToParent(origin);
+                },
                 onClose: sideChat.onClose,
               }
         }
@@ -961,7 +980,9 @@ export function DiscussionThread({
             sideChat === undefined
               ? panel?.onBack
               : sideChat.form === "stacked"
-                ? sideChat.onBackToParent
+                ? () => {
+                    sideChat.onBackToParent(origin);
+                  }
                 : sideChat.onClose
           }
           overlay={
