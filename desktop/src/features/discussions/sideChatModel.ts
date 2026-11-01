@@ -11,11 +11,14 @@ export interface SideChatSize {
   height: number;
 }
 
-/** The size of the first side chat on a device (REQ-254.1). */
+/** The size of the first side chat on a device (REQ-254.1), as the core keeps it (`preferences.rs`). */
 export const defaultSideChatSize: SideChatSize = { width: 320, height: 480 };
 
 /** The smallest card; where it cannot fit at this size the side chat is stacked. */
 export const minimumSideChatSize: SideChatSize = { width: 280, height: 320 };
+
+/** The largest size the core saves (`SIDE_CHAT_WIDTH`, `SIDE_CHAT_HEIGHT`); the room shown in limits it further. */
+export const maximumSideChatSize: SideChatSize = { width: 960, height: 1600 };
 
 /** Room between a card and the discussions panel it floats beside. */
 export const cardPanelGap = 8;
@@ -115,19 +118,12 @@ export function maximumColumnWidth(regionWidth: number): number {
   return Math.max(minimumSideChatSize.width, regionWidth - minimumReadingWidth - 2 * readingGutter);
 }
 
-/** The size the person's saved preference names, or `null` when it is missing or not a size. */
-export function parseSideChatSize(saved: string | null): SideChatSize | null {
-  if (saved === null) return null;
-  try {
-    const value = JSON.parse(saved) as Partial<Record<keyof SideChatSize, unknown>> | null;
-    const { width, height } = value ?? {};
-    return typeof width === "number" &&
-      typeof height === "number" &&
-      Number.isFinite(width) &&
-      Number.isFinite(height)
-      ? clampSideChatSize({ width, height }, { width: Infinity, height: Infinity })
-      : null;
-  } catch {
-    return null;
-  }
+/** `size` within what the core saves: between the minimum and the maximum, in whole pixels. */
+export function savedSideChatSize(size: SideChatSize): SideChatSize {
+  const within = (value: number, minimum: number, maximum: number): number =>
+    Math.round(Math.min(maximum, Math.max(minimum, value)));
+  return {
+    width: within(size.width, minimumSideChatSize.width, maximumSideChatSize.width),
+    height: within(size.height, minimumSideChatSize.height, maximumSideChatSize.height),
+  };
 }

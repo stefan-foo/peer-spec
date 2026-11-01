@@ -563,10 +563,16 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
                 sc.parent_message_id AS side_chat_parent_message_id,sc.excerpt AS side_chat_excerpt,
                 pc.id IS NOT NULL AS side_chat_parent_known,
                 CASE WHEN EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=pc.id)
-                     THEN NULL ELSE pc.title END AS side_chat_parent_title
+                     THEN NULL ELSE pc.title END AS side_chat_parent_title,
+                pv.actor AS side_chat_parent_author,pp.id AS side_chat_parent_person_id,
+                pp.label AS side_chat_parent_person_label,pp.is_self AS side_chat_parent_person_is_self,
+                pp.pin AS side_chat_parent_person_pin
          FROM conversations c LEFT JOIN specifications s ON s.id=c.specification_id
          LEFT JOIN side_chats sc ON sc.conversation_id=c.id
          LEFT JOIN conversations pc ON pc.id=sc.parent_conversation_id
+         LEFT JOIN messages pm ON pm.id=sc.parent_message_id AND pm.conversation_id=sc.parent_conversation_id
+         LEFT JOIN message_versions pv ON pv.message_id=pm.id AND pv.version=pm.version
+         LEFT JOIN people pp ON pp.id=pv.person_id
          LEFT JOIN projects p ON p.id=COALESCE(c.project_id,s.project_id)
          LEFT JOIN messages m ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
          LEFT JOIN message_versions head ON head.message_id=m.id AND head.version=m.version
@@ -640,6 +646,18 @@ fn side_chat_parent(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<super::S
         message_id: row.get("side_chat_parent_message_id")?,
         excerpt: row.get("side_chat_excerpt")?,
         parent_title: row.get("side_chat_parent_title")?,
+        parent_author: match row.get::<_, Option<super::Actor>>("side_chat_parent_author")? {
+            Some(author) => Some(super::SideChatParentAuthor {
+                author,
+                person: crate::people::PersonRef {
+                    id: row.get("side_chat_parent_person_id")?,
+                    label: row.get("side_chat_parent_person_label")?,
+                    is_self: row.get("side_chat_parent_person_is_self")?,
+                    pin: row.get("side_chat_parent_person_pin")?,
+                },
+            }),
+            None => None,
+        },
     }))
 }
 

@@ -1716,6 +1716,12 @@ export type ConversationSnapshot = {
 	 *  (REQ-115.7, "Steer my agent"). `None` while nothing runs.
 	 */
 	steerable_after_ordinal: number | null,
+	/**
+	 *  Where the discussion came from when it is a posted side chat (SPEC-033 REQ-254.2, .5),
+	 *  with the parent's current title and message author; `None` for any other discussion. A
+	 *  rename or deletion of the parent announces the side chat, so this stays current.
+	 */
+	side_chat_parent: SideChatParent | null,
 };
 
 /**  A design request on this screen whose agent is cooking (D66). */
@@ -4403,6 +4409,17 @@ export type PresentationPreferences = {
 	/**  The pinned Discussions panel's width in pixels, 300 to 520 ([`DISCUSSIONS_PANEL_WIDTH`]). */
 	discussions_panel_width?: number,
 	/**
+	 *  The width in pixels of side chats on this device (SPEC-033 REQ-254.1), 280 to 960
+	 *  ([`SIDE_CHAT_WIDTH`]): a card's and the expanded browser's column. A side chat is never
+	 *  wider than the room it is shown in.
+	 */
+	side_chat_width?: number,
+	/**
+	 *  The height in pixels of a side chat card on this device, 320 to 1600
+	 *  ([`SIDE_CHAT_HEIGHT`]). A card is never taller than its area.
+	 */
+	side_chat_height?: number,
+	/**
 	 *  The ids of the projects collapsed in the navigator; every other project is expanded, so a
 	 *  newly added project starts expanded. Collapse all lists every open project and expand
 	 *  all clears the list. Ids of closed projects may remain; at most
@@ -5843,7 +5860,8 @@ export type SideChatLink = {
 
 /**
  *  Where a side chat came from: its parent discussion, the parent message and the excerpt the
- *  person selected there. Read, never changed after the side chat started.
+ *  person selected there. The link is never changed after the side chat started; the parent's
+ *  title and the message's author are read as they are now.
  */
 export type SideChatParent = {
 	conversation_id: string,
@@ -5851,6 +5869,20 @@ export type SideChatParent = {
 	excerpt: string,
 	/**  The parent's current title; `None` when the parent was deleted (REQ-257.2, REQ-258.2). */
 	parent_title: string | null,
+	/**
+	 *  Who wrote the parent message's current version (REQ-254.5), which interfaces name as the
+	 *  transcript does; `None` when the parent or the message is gone.
+	 */
+	parent_author: SideChatParentAuthor | null,
+};
+
+/**
+ *  The author of a side chat's parent message: what wrote it and who wrote it, or whose agent
+ *  did, like [`super::DiscussionPreview`]'s.
+ */
+export type SideChatParentAuthor = {
+	author: Actor,
+	person: PersonRef,
 };
 
 /**  How a provider's program is signed in, as it reports it. */

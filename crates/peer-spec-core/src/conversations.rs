@@ -36,7 +36,7 @@ pub use inbox::{
 };
 pub use marks::{SpecificationMark, SpecificationMarks};
 pub use preferences::{ComposerPreferences, ComposerRecipient};
-pub use side_chats::{SideChatLink, SideChatParent};
+pub use side_chats::{SideChatLink, SideChatParent, SideChatParentAuthor};
 pub(crate) use snapshot::has_following_person_message;
 pub use snapshot::{ConversationSnapshot, MESSAGE_PAGE_SIZE, MessagePage};
 pub(crate) use summaries::preview_text;
@@ -1418,6 +1418,7 @@ impl Workbench {
             params![conversation_id, title],
         )?;
         side_chats::touch_parent(&transaction, conversation_id)?;
+        side_chats::touch_side_chats(&transaction, conversation_id)?;
         let renamed = required_conversation(&transaction, conversation_id)?;
         transaction.commit()?;
         publish_changed(&state, conversation_id)?;
@@ -1507,7 +1508,9 @@ pub(crate) fn required_conversation(
 ///
 /// For a side chat it also announces its live parent at the parent's committed change version,
 /// which is newer only when the committed change advanced it ([`side_chats::touch_parent`]):
-/// otherwise the feed skips the repeated version.
+/// otherwise the feed skips the repeated version. For a parent it likewise announces its posted
+/// side chats, which is newer only when the change renamed or deleted the parent
+/// ([`side_chats::touch_side_chats`]); their groups do not change with their parent.
 pub(crate) fn publish_changed(
     state: &WriterSection<'_>,
     conversation_id: &str,
@@ -1515,6 +1518,16 @@ pub(crate) fn publish_changed(
     publish_conversation(state, conversation_id)?;
     if let Some(parent) = side_chats::live_parent(&state.store.connection, conversation_id)? {
         publish_conversation(state, &parent)?;
+    }
+    for (side_chat, version) in
+        side_chats::posted_of_parent(&state.store.connection, conversation_id)?
+    {
+        state.publish(ChangeKind::committed(Ok(version), |version| {
+            ChangeKind::ConversationChanged {
+                conversation_id: side_chat,
+                version,
+            }
+        }))?;
     }
     Ok(())
 }
@@ -1609,6 +1622,7 @@ pub(crate) fn adopt_provider_title(
         return Ok(None);
     }
     side_chats::touch_parent(connection, conversation_id)?;
+    side_chats::touch_side_chats(connection, conversation_id)?;
     Ok(Some(required_conversation(connection, conversation_id)?))
 }
 /// The columns [`conversation_row`] maps, over `conversations c`.

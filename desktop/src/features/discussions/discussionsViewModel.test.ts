@@ -194,7 +194,13 @@ describe("document order", () => {
 describe("side chats in the list (SPEC-033 REQ-257)", () => {
   const sideChat = (id: string, parent: string, title: string | null = parent, overrides = {}) =>
     summary(id, {
-      side_chat_parent: { conversation_id: parent, message_id: "m1", excerpt: "x", parent_title: title },
+      side_chat_parent: {
+        conversation_id: parent,
+        message_id: "m1",
+        excerpt: "x",
+        parent_title: title,
+        parent_author: null,
+      },
       ...overrides,
     });
   const shown = (entries: ReturnType<typeof discussionEntries>) =>
@@ -242,7 +248,13 @@ describe("side chats in the list (SPEC-033 REQ-257)", () => {
   it("nests an unposted side chat under its parent too, and names no place for a nested row", () => {
     const unposted = {
       ...draft("d1"),
-      side_chat_parent: { conversation_id: "p", message_id: "m1", excerpt: "x", parent_title: "Parent" },
+      side_chat_parent: {
+        conversation_id: "p",
+        message_id: "m1",
+        excerpt: "x",
+        parent_title: "Parent",
+        parent_author: null,
+      },
     } as Draft;
     const { nested } = list([summary("p")], [], [unposted]);
     expect(shown(nested)).toEqual(["p", "draft:d1>"]);

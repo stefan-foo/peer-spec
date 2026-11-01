@@ -335,6 +335,8 @@ pub(crate) fn rename_shared_conversation(
         "UPDATE conversations SET title=?2,title_origin='user' WHERE id=?1",
         params![conversation_id, title],
     )?;
+    side_chats::touch_parent(connection, conversation_id)?;
+    side_chats::touch_side_chats(connection, conversation_id)?;
     Ok(Replication::applied(conversation_id))
 }
 
@@ -562,6 +564,7 @@ pub(crate) fn link_shared_side_chat(
         message_id: link.parent_message_id.clone(),
         excerpt: link.excerpt.clone(),
         parent_title: None,
+        parent_author: None,
     };
     side_chats::require_visibility(connection, &parent, DiscussionVisibility::Everyone)?;
     if link.conversation_id == link.parent_conversation_id

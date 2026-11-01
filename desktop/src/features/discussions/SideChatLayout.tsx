@@ -11,14 +11,9 @@ import {
 
 import { InlineNotice } from "../../components";
 import type { SideChatParent } from "../../generated/bindings";
-import {
-  useDiscussionActions,
-  useDiscussionScope,
-  useSideChatId,
-  useUnpostedDrafts,
-} from "./DiscussionsContext";
+import { useDiscussionActions, useSideChatId, useUnpostedDrafts } from "./DiscussionsContext";
 import type { ParentSideChats, SideChatOfThread } from "./DiscussionThread";
-import { SideChatCard, SideChatColumn, closeOnEscape } from "./SideChatSurfaces";
+import { SideChatCard, SideChatColumn } from "./SideChatSurfaces";
 import {
   type Area,
   type SideChatForm,
@@ -29,7 +24,6 @@ import {
   maximumColumnWidth,
 } from "./sideChatModel";
 import { UnpostedDiscussion } from "./UnpostedDiscussion";
-import { useSideChatParent } from "./useSideChatParent";
 import { useSideChatSize } from "./useSideChatSize";
 import { useThreadColumnStyle } from "./useThreadColumnStyle";
 
@@ -148,18 +142,16 @@ export function SideChatLayout({
   renderThread: RenderThread;
 }): ReactElement {
   const actions = useDiscussionActions();
-  const { specificationId } = useDiscussionScope();
   const sideChatId = useSideChatId(parentId);
-  const origin = useSideChatParent(specificationId, sideChatId);
   const unposted = useUnpostedDrafts().find((draft) => draft.id === sideChatId);
-  const [size, saveSize] = useSideChatSize();
   const root = useRef<HTMLDivElement>(null);
   const probe = useRef<HTMLDivElement>(null);
-  const [readingFailure, setReadingFailure] = useState<string | null>(null);
-  const reportReadingFailure = useCallback((message: string) => {
-    setReadingFailure(message);
+  const [failure, setFailure] = useState<string | null>(null);
+  const reportFailure = useCallback((message: string) => {
+    setFailure(message);
   }, []);
-  const columnStyle = useThreadColumnStyle(reportReadingFailure);
+  const columnStyle = useThreadColumnStyle(reportFailure);
+  const [size, saveSize] = useSideChatSize(reportFailure);
   const open = sideChatId !== null;
 
   const room = usePanelRoom(panelRef, open && host === "panel" && shown);
@@ -187,8 +179,6 @@ export function SideChatLayout({
     setRevealCount(revealCount + 1);
     setReveal({ messageId: parent.message_id, excerpt: parent.excerpt, serial: revealCount + 1 });
   };
-  const parent = origin.kind === "sideChat" ? origin.parent : null;
-
   const parentSideChats = useMemo<ParentSideChats>(
     () => ({
       onStart: (messageId, excerpt) => actions.startSideChat(parentId, messageId, excerpt),
@@ -208,17 +198,14 @@ export function SideChatLayout({
       ? undefined
       : {
           form,
-          parent,
           onClose: () => {
             actions.closeSideChat(parentId);
           },
-          onBackToParent: () => {
+          onBackToParent: (parent) => {
             if (parent !== null) revealInParent(parent);
             actions.closeSideChat(parentId);
           },
-          onRevealInParent: () => {
-            if (parent !== null) revealInParent(parent);
-          },
+          onRevealInParent: revealInParent,
         };
 
   const sideChatThread =
@@ -234,25 +221,15 @@ export function SideChatLayout({
     "--side-chat-parent-padding": `${String(columnPadding)}px`,
   } as CSSProperties;
   return (
-    <div
-      ref={root}
-      className="side-chat-layout"
-      data-host={host}
-      data-form={form ?? undefined}
-      style={style}
-      onKeyDown={(event) => {
-        if (sideChat === undefined || !stacked) return;
-        closeOnEscape(event, sideChat.onBackToParent);
-      }}
-    >
-      {readingFailure !== null && (
+    <div ref={root} className="side-chat-layout" data-host={host} data-form={form ?? undefined} style={style}>
+      {failure !== null && (
         <div className="side-chat-notice">
           <InlineNotice
             onDismiss={() => {
-              setReadingFailure(null);
+              setFailure(null);
             }}
           >
-            {readingFailure}
+            {failure}
           </InlineNotice>
         </div>
       )}

@@ -215,11 +215,7 @@ function DiscussionPage({
     <DiscussionsProvider owner={owner}>
       <ReaderControlsProvider document={transcript}>
         <div ref={scope} className="discussion-window-page">
-          {"Specification" in owner ? (
-            <SideChatLayout host="window" parentId={conversationId} shown renderThread={renderThread} />
-          ) : (
-            renderThread(conversationId, { shown: true })
-          )}
+          <SideChatLayout host="window" parentId={conversationId} shown renderThread={renderThread} />
         </div>
       </ReaderControlsProvider>
     </DiscussionsProvider>

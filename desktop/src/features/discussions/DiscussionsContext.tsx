@@ -201,8 +201,6 @@ interface SelectionState {
    * cleared when the parent's thread goes away.
    */
   sideChat: { parentId: string; id: string } | null;
-  /** Where the side chats opened or started in this window came from, by side chat id. */
-  origins: Readonly<Record<string, SideChatParent>>;
   /** The serial of the latest reveal request, never reused. */
   revealSerial: number;
 }
@@ -334,7 +332,6 @@ function DiscussionsStateProvider({
       reattach: null,
       reveal: null,
       sideChat: null,
-      origins: {},
       revealSerial: 0,
     }),
     list: new ValueStore<DiscussionListOptions>({ showResolved: false, creationFailure: null }),
@@ -453,9 +450,6 @@ function DiscussionsStateProvider({
         }
       });
     };
-    const rememberOrigin = (id: string, origin: SideChatParent) => {
-      stores.selection.update((state) => ({ ...state, origins: { ...state.origins, [id]: origin } }));
-    };
     /** Shows `next` as the side chat (or none); the one it replaces is forgotten when it is an empty draft. */
     const setSideChat = (next: { parentId: string; id: string } | null) => {
       const previous = stores.selection.get().sideChat;
@@ -472,18 +466,11 @@ function DiscussionsStateProvider({
       posted(draftId, receipt.conversation_id);
       reloadAnchors();
       // A side chat shown follows the discussion its composer became.
-      stores.selection.update((state) => {
-        const origin = state.origins[draftId];
-        return {
-          ...state,
-          sideChat:
-            state.sideChat?.id === draftId
-              ? { ...state.sideChat, id: receipt.conversation_id }
-              : state.sideChat,
-          origins:
-            origin === undefined ? state.origins : { ...state.origins, [receipt.conversation_id]: origin },
-        };
-      });
+      stores.selection.update((state) =>
+        state.sideChat?.id === draftId
+          ? { ...state, sideChat: { ...state.sideChat, id: receipt.conversation_id } }
+          : state,
+      );
       if (shownKey === null || selectedDraftId() !== draftId) return;
       // The panel follows the discussion the composer became.
       changeSelection((existing) =>
@@ -596,7 +583,6 @@ function DiscussionsStateProvider({
             ? state
             : draftsState({ ...state.drafts, drafts: [draft, ...state.drafts.drafts] }, state),
         );
-        if (draft.side_chat_parent !== null) rememberOrigin(draft.id, draft.side_chat_parent);
         setSideChat({ parentId, id: draft.id });
       },
       showSideChat: (parentId, id) => {
@@ -606,7 +592,6 @@ function DiscussionsStateProvider({
         if (stores.selection.get().sideChat?.parentId === parentId) setSideChat(null);
       },
       openSideChat: (id, origin) => {
-        rememberOrigin(id, origin);
         if (origin.parent_title === null) {
           openDiscussion(id);
           return;
@@ -722,12 +707,6 @@ export function useSideChatId(parentId: string | null): string | null {
   return useStoreValue(stores.selection, ({ sideChat }) =>
     sideChat !== null && sideChat.parentId === parentId ? sideChat.id : null,
   );
-}
-
-/** Where side chat `id` came from when it was opened or started in this window; `undefined` when not known. */
-export function useSideChatOrigin(id: string | null): SideChatParent | undefined {
-  const { stores } = useDiscussionsContext();
-  return useStoreValue(stores.selection, ({ origins }) => (id === null ? undefined : origins[id]));
 }
 
 /** The inline discussion waiting for the reader to pick its new passage, if any. */
