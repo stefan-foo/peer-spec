@@ -847,6 +847,7 @@
   // reported work nor the quote cards and side-chat links, which are not what the message says. The excerpt is the
   // range's text with white space collapsed; one over the limit is reported as too long, without text. Nulls clear.
   // A render keeps a selection that its message still shows as it was (a streamed update elsewhere in the transcript).
+  // A scroll or a layout change reports the selection again, so the bar follows it.
   const unquotableInMessage = ".discussion-work, .discussion-work-interim, .discussion-excerpt-replies, .discussion-side-chats";
   const maximumExcerptCharacters = limits.maximumExcerptCharacters;
 
@@ -3051,6 +3052,7 @@
 
   new ResizeObserver(() => {
     scheduleReaderGeometry(true);
+    scheduleMessageSelection();
     const transcript = documentRoot.querySelector(":scope > .discussion-transcript");
     if (!transcript) return;
     window.peerSpecPostToHost("contentHeight", {
@@ -3060,11 +3062,15 @@
 
   function scrolled() {
     scheduleReaderGeometry(false);
+    scheduleMessageSelection();
     scheduleFocusedDiscussionPlacement();
   }
 
   window.addEventListener("scroll", scrolled, { passive: true });
-  window.addEventListener("resize", () => scheduleReaderGeometry(true));
+  window.addEventListener("resize", () => {
+    scheduleReaderGeometry(true);
+    scheduleMessageSelection();
+  });
   window.addEventListener("peer-spec-diagram-resize", () => scheduleReaderGeometry(true));
   window.visualViewport?.addEventListener("scroll", scrolled, { passive: true });
   window.visualViewport?.addEventListener("resize", () => scheduleReaderGeometry(true));
