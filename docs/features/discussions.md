@@ -251,7 +251,7 @@ An agent's change appears in the discussion as one change card under its answer.
 
 **In the document.** The document shows nothing of a pending change. **Open in review** opens the review page of the change (Changes, Before, After, Current, and an **In document** button beside them). **In document** opens the first changed file at the change and starts a review: the review bar (with **Done**), the changes in the text and the overview marks appear, and J, K, A and R act on the focused change. **Done**, or deciding the last pending change, ends the review and the document shows nothing of changes again.
 
-Validation: from `desktop/`, `npx vitest run src/features/review src/features/discussions`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review::held review::presentation`. On screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs review review-added-deleted change-card-refresh change-card-folding change-card-held` (run on Windows 2026-10-16: pass).
+Validation: from `desktop/`, `npx vitest run src/features/review src/features/discussions`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review::held review::presentation`. On screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs review review-added-deleted change-card-refresh change-card-auto-accept` (run on Windows 2026-10-16: pass).
 
 ## `#` references
 

@@ -64,7 +64,7 @@ The request becomes one discussion, listed in the Discussions panel with "â€¹nâ€
 
 **F6** with the focus inside the design moves it to the next region like anywhere else. A request with no element (the whole screen) reads "Whole design" in the Discussions panel; see [Discussions](discussions.md#design-discussions).
 
-Focused checks: `node scripts/e2e/run.mjs design-select design-request design-forged-mark design-send-separately`; core rules with `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design_protocol design::views`.
+Focused checks: `node scripts/e2e/run.mjs design-select design-request design-send-separately`; core rules with `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design_protocol design::views`.
 
 ## Areas
 
