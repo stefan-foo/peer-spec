@@ -1861,7 +1861,7 @@ fn check_variations_place(draft_path: &str, places: &[StoredPlace]) -> Result<()
             .any(|place| !matches!(place.target, DesignPlaceTarget::Screen))
     {
         return Err(WorkbenchError::InvalidInput(
-            "Open the screen for Variations.".into(),
+            "Open the design file for Variations.".into(),
         ));
     }
     Ok(())
