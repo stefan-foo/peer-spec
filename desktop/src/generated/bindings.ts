@@ -395,9 +395,9 @@ export type AgentRun = {
 	trailer_issue?: string | null,
 	/**
 	 *  Whether the run failed because the discussion's agent context cannot continue
-	 *  ([`crate::WorkbenchError::ContextRefused`]). A retry would be refused again; starting a new
-	 *  agent context ([`crate::Workbench::reset_agent_context`]) is the way on. Set when the
-	 *  failure is recorded.
+	 *  ([`crate::WorkbenchError::ContextRefused`]). The next admission in the discussion (the
+	 *  automatic retry, a follow-up, or [`crate::Workbench::reset_agent_context`]) replaces the
+	 *  context with a new one. Set when the failure is recorded.
 	 */
 	context_refused?: boolean,
 	/**
@@ -2920,7 +2920,7 @@ export type EditingActivity = {
 	pause_reason: QueuePauseReason | null,
 	/**
 	 *  The toolbar's warning: a request needs attention, or the queue is paused for a reason
-	 *  other than the person's own Pause (a failure, a rejection, a restart or recovery).
+	 *  other than the person's own Pause (a failure, a question, a restart or recovery).
 	 */
 	needs_attention: boolean,
 	mode_change_pending: boolean,
@@ -5541,7 +5541,12 @@ export type RunWorkStepKind = "ReasoningSummary" | "FileRead" | "Search" | "Comm
 /**  A web search; the label and detail are the query (SPEC-026 D6). */
 "WebSearch" | 
 /**  A fetched page; the label and detail are its URL (SPEC-026 D6). */
-"WebFetch" | "Truncated" | 
+"WebFetch" | 
+/**
+ *  A message the agent wrote before its last one in the turn; the detail is its text
+ *  (SPEC-034 D5). Only the turn's last message is posted as the answer.
+ */
+"Commentary" | "Truncated" | 
 /**
  *  What Peer Spec observed about the turn itself, such as a provider refusing a feature it
  *  asked for; the label is the notice.

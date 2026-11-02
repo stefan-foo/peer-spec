@@ -33,13 +33,16 @@ export interface WorkLineModel {
    * status alone and in a neutral tone; `null` for any other status.
    */
   stopped: string | null;
-  /** Whether the line starts expanded: while the agent works, and on a failure, which needs the person. */
+  /**
+   * Whether the line starts expanded: while the agent works, on a failure, which needs the person,
+   * and once stopped with reported steps, so the person sees how far it got (SPEC-034 D5).
+   */
   open: boolean;
   /** Whether there is anything to show: a settled run without reported steps, a failure or a stop has none. */
   visible: boolean;
   steps: readonly {
     kind: RunWorkStepKind;
-    /** The verb column of the step list ("Thought", "Read", "Searched", "Ran", "Edited"); empty for a notice. */
+    /** The verb column of the step list ("Thought", "Read", "Searched", "Ran", "Edited"); empty for a notice and commentary. */
     verb: string;
     label: string;
     detail: string | null;
@@ -70,6 +73,7 @@ const stepVerbs: Readonly<Record<RunWorkStepKind, string>> = {
   ToolCall: "Used",
   WebSearch: "Searched the web",
   WebFetch: "Fetched",
+  Commentary: "",
   Truncated: "",
   Notice: "",
 };
@@ -84,6 +88,7 @@ const stepActivities: Readonly<Record<RunWorkStepKind, string>> = {
   ToolCall: "using",
   WebSearch: "searching the web for",
   WebFetch: "fetching",
+  Commentary: "writing",
   Truncated: "",
   Notice: "",
 };
@@ -95,13 +100,16 @@ function isNotice(kind: RunWorkStepKind): boolean {
 
 /**
  * The caption of a running agent's latest reported step ("reading storage.rs"), or `null` when it
- * reported none yet or the latest is a retention notice. A reasoning step reads "thinking".
+ * reported none yet or the latest is a retention notice. A reasoning step reads "thinking", a
+ * message the agent wrote "writing".
  */
 export function currentActivity(steps: readonly RunWorkStep[] | null): string | null {
   const latest = steps?.at(-1);
   if (latest === undefined || isNotice(latest.kind)) return null;
   const activity = stepActivities[latest.kind];
-  return latest.kind === "ReasoningSummary" ? activity : `${activity} ${latest.label}`;
+  return latest.kind === "ReasoningSummary" || latest.kind === "Commentary"
+    ? activity
+    : `${activity} ${latest.label}`;
 }
 
 /** Settled elapsed time ("41s", "1m 12s"), rounded down so a second is never reported early. */
@@ -138,6 +146,10 @@ function instant(value: string | null): number | null {
  * failed state. A stopped run is not a failure whatever its error: it is told by its status
  * (`stopped`).
  * A reasoning step's text is plain prose ({@link plainReasoning}).
+ *
+ * The agent's messages before its last one of a turn are commentary steps (SPEC-034 D5). While the
+ * agent works its interim message already shows them, so the step list leaves them out until the
+ * turn settles; then they are listed in order between the other steps.
  */
 export function workLineModel(
   status: AgentRunStatus | null,
@@ -177,6 +189,7 @@ export function workLineModel(
     const count = reported.filter((step) => step.kind === kind).length;
     return count === 0 ? [] : [pluralize(count, one, many)];
   });
+  const listed = active ? reported.filter((step) => step.kind !== "Commentary") : reported;
   const starting = status === "Preparing";
   const waiting = status === "WaitingForAnswers";
   const heading = starting
@@ -216,13 +229,13 @@ export function workLineModel(
         ? heading
         : `${heading} after ${duration}`
       : null,
-    open: active || failure !== null,
+    open: active || failure !== null || (stopped && reported.length > 0),
     visible: active || reported.length > 0 || failure !== null || stopped,
     // While the agent works the line reads "Working · 0:05"; the counts follow once it settles.
     summary: active ? timing : [timing, ...activities].join(" · "),
     interim: keepsInterim && interimText.trim() !== "" ? interimText : null,
     interimHtml: keepsInterim && interimHtml !== null && interimHtml.trim() !== "" ? interimHtml : null,
-    steps: reported.map((step, index) => ({
+    steps: listed.map((step, index) => ({
       kind: step.kind,
       verb: stepVerbs[step.kind],
       label: step.label,
@@ -232,7 +245,7 @@ export function workLineModel(
           : step.kind === "ReasoningSummary" && step.detail !== null
             ? plainReasoning(step.detail)
             : step.detail,
-      live: active && index === reported.length - 1 && step.ended_at === null && !isNotice(step.kind),
+      live: active && index === listed.length - 1 && step.ended_at === null && !isNotice(step.kind),
       completion:
         isNotice(step.kind) || step.ended_at !== null
           ? null

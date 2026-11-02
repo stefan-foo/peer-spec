@@ -20,7 +20,7 @@ use crate::agent::{
     AgentRunStatus, AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
     capture::{Capture, attachments::ImageInput},
     choice, continuity, extensions, images_unreadable, instructions,
-    output::{FINAL_LIMIT, FinalOutput, preview::without_trailer},
+    output::{FinalOutput, preview::without_trailer, segments::TextSegments},
     persistence,
     policy::{
         ContainmentPolicy, Enforcement, Integration, IntegrationRecord, IntegrationState,
@@ -231,7 +231,12 @@ pub(in crate::agent) fn turn(
         prompt_id,
         answered: false,
         worked: false,
-        text: String::new(),
+        text: TextSegments::new(
+            kind.display_name(),
+            format!("{}-text", kind.id()),
+        ),
+        message: None,
+        messages: 0,
         open: None,
         thought: None,
         full_access_authority: authority.reading_anywhere(),
@@ -247,7 +252,9 @@ pub(in crate::agent) fn turn(
         },
     };
     let result = live.drive(state, run, capture, stop, commands);
-    run.provisional_text = without_trailer(&live.text).to_owned();
+    // A turn that ends without an answer keeps its last message as the partial answer; the
+    // earlier ones are its commentary steps (SPEC-034 D5).
+    run.provisional_text = without_trailer(live.text.answer()).to_owned();
     // Whatever the outcome, the stream has ended, and so has its last reasoning part.
     live.end_thought(state, run)?;
     live.steps.flush(state, &run.run_id)?;
@@ -330,6 +337,14 @@ struct Steering {
     sent: Option<(u64, String)>,
 }
 
+/// The agent message that text chunks continue until other output follows.
+struct OpenMessage {
+    /// The message's key in [`Live::text`].
+    key: String,
+    /// The identity the provider reported for it, when it reports one.
+    message_id: Option<String>,
+}
+
 /// Turn-local protocol and evidence state. No child or receiver escapes its owning worker.
 struct Live {
     client: Client,
@@ -341,7 +356,12 @@ struct Live {
     /// prompt answered without any (OpenCode ends a prompt it reads as one of its commands so)
     /// never reached the model, so the context is not counted as having received it.
     worked: bool,
-    text: String,
+    /// The agent's messages of the turn; the last one is the answer (SPEC-034 D5).
+    text: TextSegments,
+    /// The message text is going to, while no other output followed it.
+    message: Option<OpenMessage>,
+    /// Messages begun this turn; names the next one.
+    messages: u64,
     open: Option<OpenApproval>,
     /// The reasoning step still open. ACP sends no completion for a reasoning part, so it ends
     /// when the stream moves on to other output or the turn ends ([`Self::end_thought`]).
@@ -432,17 +452,17 @@ impl Live {
                         self.name()
                     )));
                 }
-                if !self.worked && self.text.trim().is_empty() {
+                if !self.worked && self.text.answer().is_empty() {
                     return Err(crate::agent::no_output(self.name()));
                 }
                 let writer = state.writer()?;
                 continuity::acknowledged(&writer.store.connection, run, capture)?;
-                return FinalOutput::parse(&self.text, false);
+                return FinalOutput::parse(self.text.answer(), false);
             }
             self.steps.flush_due(state, &run.run_id)?;
             self.usage.flush_due(state, &run.run_id);
             if self.last_persisted.elapsed() >= Duration::from_millis(250) {
-                run.provisional_text = without_trailer(&self.text).to_owned();
+                run.provisional_text = without_trailer(&self.text.joined()).to_owned();
                 persist(state, run)?;
                 self.last_persisted = Instant::now();
             }
@@ -596,6 +616,20 @@ impl Live {
         ) {
             self.end_thought(state, run)?;
         }
+        // ACP reports no message boundaries either: a message ends when other output follows it,
+        // so the next text is a new message (SPEC-034 D5).
+        if matches!(
+            update["sessionUpdate"].as_str(),
+            Some(
+                "agent_thought_chunk"
+                    | "user_message_chunk"
+                    | "tool_call"
+                    | "tool_call_update"
+                    | "plan"
+            )
+        ) {
+            self.message = None;
+        }
         match update["sessionUpdate"].as_str() {
             Some("agent_thought_chunk") if update["content"]["type"] == "text" => {
                 let text = update["content"]["text"].as_str().ok_or_else(|| {
@@ -635,10 +669,29 @@ impl Live {
                 let text = update["content"]["text"].as_str().ok_or_else(|| {
                     unavailable(&format!("{name} returned a text chunk without text."))
                 })?;
-                if self.text.len().saturating_add(text.len()) > FINAL_LIMIT {
-                    return Err(unavailable(&format!("{name}'s answer exceeded 6 MiB.")));
-                }
-                self.text.push_str(text);
+                // OpenCode names the message as an extension; a different one is a new message.
+                let message_id = match update.get("messageId") {
+                    Some(_) => Some(client::required_text(provider, update, "messageId")?),
+                    None => None,
+                };
+                let key = match &self.message {
+                    Some(open)
+                        if message_id.is_none() || open.message_id.as_deref() == message_id =>
+                    {
+                        open.key.clone()
+                    }
+                    _ => {
+                        self.messages += 1;
+                        let key = self.messages.to_string();
+                        self.message = Some(OpenMessage {
+                            key: key.clone(),
+                            message_id: message_id.map(str::to_owned),
+                        });
+                        key
+                    }
+                };
+                let commentary = self.text.append(&key, text)?;
+                self.steps.record(state, &run.run_id, commentary)?;
             }
             Some("tool_call" | "tool_call_update") => {
                 let id = client::required_text(provider, update, "toolCallId")?;

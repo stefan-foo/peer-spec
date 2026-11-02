@@ -4,7 +4,8 @@
 //!
 //! - `system/init` is verified against the invocation contract ([`verify_init`]).
 //! - `stream_event` text deltas of the main conversation (no `parent_tool_use_id`) build the
-//!   preview: the streamed Markdown without its trailer (SPEC-026 D1, D15).
+//!   preview: the streamed Markdown without its trailer (SPEC-026 D1, D15). Each text block is
+//!   one agent message; a block before the turn's last one is a commentary step (SPEC-034 D5).
 //! - Main-conversation tool-use and result reports retain bounded work metadata without tool output.
 //! - A main-conversation `message_delta` stream event that ends the model's turn (`stop_reason`
 //!   `end_turn`) means the final answer is written ([`Line::Answering`]): a plain Markdown answer
@@ -27,7 +28,10 @@ use crate::agent::extensions::McpServer;
 use crate::agent::limits::LimitBucket;
 use crate::agent::usage::{SessionCost, UsageReport};
 use crate::agent::work_steps::{DETAIL_LIMIT, RunWorkStepKind as Kind, StepUpdate, bounded};
-use crate::agent::{output::preview, unavailable};
+use crate::agent::{
+    output::{preview, segments::TextSegments},
+    unavailable,
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -38,8 +42,9 @@ const PREVIEW_LIMIT: usize = 256 * 1024;
 #[derive(Debug, PartialEq)]
 pub(super) enum Line {
     Init(Init),
-    /// The preview changed.
-    Preview,
+    /// The preview changed, or text settled earlier messages as these commentary steps
+    /// (SPEC-034 D5).
+    Preview(Vec<StepUpdate>),
     /// Reported tool invocation metadata, an explicit tool result or streamed thinking (never
     /// redacted thinking).
     WorkSteps(Vec<StepUpdate>),
@@ -134,10 +139,16 @@ pub(super) struct Expected<'a> {
 }
 
 /// Accumulates the main conversation's streamed content into a preview.
-#[derive(Default)]
 pub(super) struct Stream {
     /// Text content block index → its text so far.
     blocks: BTreeMap<u64, String>,
+    /// The turn's text blocks as messages; earlier ones become commentary. The `result` line,
+    /// not these, is the answer.
+    text: TextSegments,
+    /// Text content block index → its message key in [`Self::text`].
+    text_blocks: BTreeMap<u64, String>,
+    /// Text blocks seen this turn; names the next message.
+    text_count: u64,
     preview: String,
     /// Bounded partial tool arguments; completed assistant messages provide authoritative input.
     tools: BTreeMap<u64, ToolBlock>,
@@ -151,6 +162,27 @@ pub(super) struct Stream {
     model_usage: Value,
     /// The session's cumulative cost the `result` line reported.
     session_cost: Option<SessionCost>,
+}
+
+impl Default for Stream {
+    fn default() -> Self {
+        Self {
+            blocks: BTreeMap::new(),
+            text: TextSegments::new(
+                crate::agent::ProviderKind::ClaudeCode.display_name(),
+                format!("{}-text", crate::agent::ProviderKind::ClaudeCode.id()),
+            ),
+            text_blocks: BTreeMap::new(),
+            text_count: 0,
+            preview: String::new(),
+            tools: BTreeMap::new(),
+            thoughts: BTreeMap::new(),
+            thought_count: 0,
+            request_usage: None,
+            model_usage: Value::Null,
+            session_cost: None,
+        }
+    }
 }
 
 /// One main-conversation tool block while its input JSON is arriving, never its output.
@@ -186,8 +218,9 @@ impl Stream {
                 Ok(Line::Answering)
             }
             Some("stream_event") if value["parent_tool_use_id"].is_null() => {
-                Ok(if self.event(&value["event"]) {
-                    Line::Preview
+                let (changed, commentary) = self.event(&value["event"])?;
+                Ok(if changed || !commentary.is_empty() {
+                    Line::Preview(commentary)
                 } else {
                     Line::Other
                 })
@@ -410,39 +443,51 @@ impl Stream {
         }
     }
 
-    /// Applies one stream event; whether the preview changed.
-    fn event(&mut self, event: &Value) -> bool {
+    /// Applies one stream event: whether the preview changed, and the commentary steps the text
+    /// settled.
+    fn event(&mut self, event: &Value) -> Result<(bool, Vec<StepUpdate>), WorkbenchError> {
         let Some(index) = event["index"].as_u64() else {
-            return false;
+            return Ok((false, Vec::new()));
         };
         match event["type"].as_str() {
             Some("content_block_start") => {
                 if event["content_block"]["type"] == "text" {
                     self.blocks.insert(index, String::new());
+                    self.text_count += 1;
+                    self.text_blocks
+                        .insert(index, self.text_count.to_string());
                 }
-                false
+                Ok((false, Vec::new()))
             }
             Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
                 let (Some(text), Some(chunk)) =
                     (self.blocks.get_mut(&index), event["delta"]["text"].as_str())
                 else {
-                    return false;
+                    return Ok((false, Vec::new()));
                 };
-                if text.len() + chunk.len() > crate::agent::output::FINAL_LIMIT {
-                    return false;
+                // Text past the bound is neither previewed nor commentary; the `result` line
+                // still carries the answer.
+                if text.len() + chunk.len() > crate::agent::output::FINAL_LIMIT
+                    || self.text.length() + chunk.len() > crate::agent::output::FINAL_LIMIT
+                {
+                    return Ok((false, Vec::new()));
                 }
                 text.push_str(chunk);
                 let next: String = preview::without_trailer(text)
                     .chars()
                     .take(PREVIEW_LIMIT)
                     .collect();
+                let commentary = match self.text_blocks.get(&index) {
+                    Some(key) => self.text.append(key, chunk)?,
+                    None => Vec::new(),
+                };
                 if next.is_empty() || next == self.preview {
-                    return false;
+                    return Ok((false, commentary));
                 }
                 self.preview = next;
-                true
+                Ok((true, commentary))
             }
-            _ => false,
+            _ => Ok((false, Vec::new())),
         }
     }
 }
@@ -963,7 +1008,10 @@ mod tests {
         for chunk in ["## Blue", " heron\n<!-- peer"] {
             let delta = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,
                 "delta":{"type":"text_delta","text":chunk}}});
-            assert_eq!(stream.line(&delta, &expected()).unwrap(), Line::Preview);
+            assert_eq!(
+                stream.line(&delta, &expected()).unwrap(),
+                Line::Preview(Vec::new())
+            );
         }
         assert_eq!(stream.preview(), "## Blue heron");
         let trailer = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,
@@ -994,6 +1042,35 @@ mod tests {
             finished.output.as_deref(),
             Some("## Blue heron\n<!-- peer-spec\nreply: Yes\n-->")
         );
+    }
+
+    /// SPEC-034 D5: each text block is a message. One before the turn's last becomes a commentary
+    /// step once a later block has text; the last block, which the result carries, never does.
+    #[test]
+    fn earlier_text_blocks_become_commentary_and_the_last_does_not() {
+        let mut stream = Stream::default();
+        let event = |event: Value| json!({"type":"stream_event","parent_tool_use_id":null,"event":event});
+        let block = |stream: &mut Stream, text: &str| {
+            let start = event(json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}));
+            assert_eq!(stream.line(&start, &expected()).unwrap(), Line::Other);
+            let delta = event(json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}));
+            stream.line(&delta, &expected()).unwrap()
+        };
+        assert_eq!(block(&mut stream, "Now check the variant."), Line::Preview(Vec::new()));
+        // A thinking block between the messages is its own reasoning step.
+        let thinking = event(json!({"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":""}}));
+        assert!(matches!(stream.line(&thinking, &expected()).unwrap(), Line::WorkSteps(_)));
+        assert_eq!(block(&mut stream, "  "), Line::Other);
+        let Line::Preview(steps) = block(&mut stream, "I refined the stock shelf.") else {
+            panic!("the last message changes the preview");
+        };
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].kind, Kind::Commentary);
+        assert_eq!(steps[0].detail.as_deref(), Some("Now check the variant."));
+        assert!(steps[0].started && steps[0].ended);
+        assert_eq!(stream.preview(), "I refined the stock shelf.");
+        let more = event(json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":" Done."}}));
+        assert_eq!(stream.line(&more, &expected()).unwrap(), Line::Preview(Vec::new()));
     }
 
     /// A failed turn keeps Claude Code's own explanation on one line, and never as output.
