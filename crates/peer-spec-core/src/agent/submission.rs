@@ -689,7 +689,9 @@ impl Workbench {
     /// Admits the turn of a posted message inside the submission's transaction: a queued editing
     /// job when the intent is Request edit and the effective mode is not Parallel sessions,
     /// otherwise a provider turn. The run (or job) identity is `run_id`. Marks the message as
-    /// sent to the own agent with the intent's action (`conversations::MessageAddressed`).
+    /// sent to the own agent with the intent's action (`conversations::MessageAddressed`). A
+    /// queued job continues its queue when only ended requests or a restart paused it
+    /// (`scheduling::continue_for_new_message`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn act(
         &self,
@@ -703,7 +705,7 @@ impl Workbench {
     ) -> Result<Acted, WorkbenchError> {
         // The posted message went to the own agent, whether its turn starts now or waits.
         crate::conversations::mark_sent_to_own_agent(transaction, message_id, intent)?;
-        self.admit_turn(
+        let acted = self.admit_turn(
             state,
             transaction,
             run_id,
@@ -711,7 +713,13 @@ impl Workbench {
             intent,
             refinement,
             turn,
-        )
+        )?;
+        // A person's message, unlike an automatic turn, continues a queue its predecessor's
+        // failure or a restart paused, so a message sent is a message answered.
+        if matches!(acted, Acted::Queued(_)) {
+            super::scheduling::continue_for_new_message(transaction, conversation_id)?;
+        }
+        Ok(acted)
     }
 
     /// Admits the turn of the posted message `message_id` inside the caller's transaction, as
