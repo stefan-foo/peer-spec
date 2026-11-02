@@ -61,6 +61,28 @@ pub struct RunWorkStep {
     pub started_at: Option<String>,
     /// UTC observation time of a reported completion; Stop never infers completion.
     pub ended_at: Option<String>,
+    /// A thought's or commentary's text (its detail, else its label) rendered as Markdown the way
+    /// a proposed file is ([`crate::reader::render_message`]: raw HTML stays text, citations are
+    /// inert and an options block stays a plain code block), filled when the steps are read.
+    /// Never stored: the record keeps `None` (records written before it have no field) and every
+    /// other kind reads `None`.
+    #[serde(default)]
+    pub html: Option<String>,
+}
+
+impl RunWorkStep {
+    /// The step as a reader gets it: a thought or commentary with its [`Self::html`].
+    fn presented(mut self) -> Self {
+        if matches!(
+            self.kind,
+            RunWorkStepKind::ReasoningSummary | RunWorkStepKind::Commentary
+        ) {
+            self.html = Some(crate::reader::render_message(
+                self.detail.as_deref().unwrap_or(&self.label),
+            ));
+        }
+        self
+    }
 }
 
 /// One local run's committed work evidence for a conversation transcript. Missing capture is
@@ -154,7 +176,12 @@ impl Workbench {
             let steps = steps
                 .map(|value| serde_json::from_str::<Vec<RecordedStep>>(&value))
                 .transpose()?
-                .map(|steps| steps.into_iter().map(|record| record.step).collect());
+                .map(|steps| {
+                    steps
+                        .into_iter()
+                        .map(|record| record.step.presented())
+                        .collect()
+                });
             Ok(ConversationRunWorkSteps {
                 question_answers: super::questions::posted_answers(&reads, &run_id)?,
                 steered_messages: super::steering::delivered_messages(&reads, &run_id)?,
@@ -174,7 +201,12 @@ impl Workbench {
         let reads = self.core.reads()?;
         Ok(
             load(&reads, run_id)?
-                .map(|steps| steps.into_iter().map(|record| record.step).collect()),
+                .map(|steps| {
+                    steps
+                        .into_iter()
+                        .map(|record| record.step.presented())
+                        .collect()
+                }),
         )
     }
 }
@@ -299,6 +331,7 @@ impl TurnWorkSteps {
                     detail: None,
                     started_at: None,
                     ended_at: None,
+                    html: None,
                 };
                 // The update moves into the step: a commentary detail is the whole message.
                 let id = update.id.clone();
@@ -321,6 +354,7 @@ impl TurnWorkSteps {
                         detail: None,
                         started_at: None,
                         ended_at: None,
+                        html: None,
                     },
                 });
                 self.dirty = true;
@@ -354,6 +388,7 @@ impl TurnWorkSteps {
                     detail: None,
                     started_at: None,
                     ended_at: None,
+                    html: None,
                 },
             });
             self.dirty = true;
@@ -490,6 +525,75 @@ mod tests {
         assert_eq!(steps[0].detail.as_deref(), Some(text.as_str()));
         assert_eq!(steps[1].kind, RunWorkStepKind::Command);
         assert!(steps[1].detail.as_ref().unwrap().len() <= DETAIL_LIMIT);
+    }
+
+    /// A thought or commentary reads as rendered Markdown, sanitized like a proposed file and
+    /// with an options block left plain; the record itself keeps only the text.
+    #[test]
+    fn thoughts_and_commentary_read_as_rendered_markdown() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut capture = begin(&app.core, &fixture.run_id).unwrap();
+        let text = "**Bold** and `code`
+
+- one
+- two
+
+<script>alert(1)</script>
+
+```peer-spec-options
+{}
+```
+";
+        let step = |id: &str, kind| StepUpdate {
+            id: id.into(),
+            kind,
+            label: "Agent message".into(),
+            detail: Some(text.into()),
+            started: true,
+            ended: true,
+            append_detail: false,
+        };
+        capture
+            .record(
+                &app.core,
+                &fixture.run_id,
+                vec![
+                    step("thought", RunWorkStepKind::ReasoningSummary),
+                    step("message", RunWorkStepKind::Commentary),
+                    update(2, "**not rendered**"),
+                ],
+            )
+            .unwrap();
+        capture.flush(&app.core, &fixture.run_id).unwrap();
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        for step in &steps[..2] {
+            let html = step.html.as_deref().unwrap();
+            assert!(html.contains("<strong>Bold</strong>"), "{html}");
+            assert!(html.contains("<code>code</code>"), "{html}");
+            assert!(html.contains("<ul>
+<li>one</li>"), "{html}");
+            assert!(!html.contains("<script"), "{html}");
+            assert!(html.contains("&lt;script&gt;"), "{html}");
+            assert!(html.contains("<pre><code class=\"language-peer-spec-options\">"), "{html}");
+            assert!(!html.contains("peer-option"), "{html}");
+        }
+        assert_eq!(steps[2].html, None);
+        let conversation = app
+            .conversation_work_steps(&app.agent_run(&fixture.run_id).unwrap().conversation_id)
+            .unwrap();
+        assert_eq!(conversation[0].steps.as_ref().unwrap()[1].html, steps[1].html);
+        let stored: String = app
+            .core
+            .reads()
+            .unwrap()
+            .query_row(
+                "SELECT json_extract(snapshot,'$.work_steps') FROM agent_runs WHERE id=?1",
+                [&fixture.run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!stored.contains("<strong>"), "{stored}");
     }
 
     #[test]

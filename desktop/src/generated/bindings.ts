@@ -5582,6 +5582,14 @@ export type RunWorkStep = {
 	started_at: string | null,
 	/**  UTC observation time of a reported completion; Stop never infers completion. */
 	ended_at: string | null,
+	/**
+	 *  A thought's or commentary's text (its detail, else its label) rendered as Markdown the way
+	 *  a proposed file is ([`crate::reader::render_message`]: raw HTML stays text, citations are
+	 *  inert and an options block stays a plain code block), filled when the steps are read.
+	 *  Never stored: the record keeps `None` (records written before it have no field) and every
+	 *  other kind reads `None`.
+	 */
+	html?: string | null,
 };
 
 /**
