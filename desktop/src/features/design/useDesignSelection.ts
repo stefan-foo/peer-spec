@@ -424,7 +424,7 @@ export function useDesignSelection(context: DesignSelectionContext) {
     [settleInScope, cancel],
   );
 
-  /** Another place (the tool strip): the open selection becomes a kept place and the dialog closes. */
+  /** Another place (the selection menu): the open selection becomes a kept place and the dialog closes. */
   const anotherPlace = useCallback(() => {
     settleInScope(async (stale) => {
       const current = selectionNow.current;

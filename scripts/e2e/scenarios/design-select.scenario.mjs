@@ -89,7 +89,6 @@ export async function run(app) {
   await window.press("Escape");
   await window.waitUntil("the selection to close", () => dialogClosed(window));
   await pickElement(window, "#pay", "the dialog on Pay again", () => dialogOpen(window));
-  await window.screenshot("02-selection");
   await window.screenshot("02-dialog");
   let dialog = await dialogState(window);
   check(dialog.quote === "Button “Pay”·select.html", `The quote line reads ${JSON.stringify(dialog.quote)}.`);

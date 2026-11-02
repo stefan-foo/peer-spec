@@ -38,7 +38,7 @@ function writtenFile(token: CustomProperty, design: string): string {
  * The direct edits of one shown design (SPEC-024 REQ-180, design §14, §25), as the surface needs
  * them: the elements the properties panel edits (the open selection first, then the places kept on
  * this design at the revision on screen), the panel's and Tweaks' previews and writes, Style and
- * Text of the tool strip, the text field's state, the design bar's Tweaks, Undo and Redo, and the
+ * Text of the selection menu, the text field's state, the design bar's Tweaks, Undo and Redo, and the
  * design keys Undo, Redo (Ctrl+Y too outside macOS), Delete and Backspace. Every control is off with
  * its reason for a guest (D60), while the screen shows an agent's result (D51) and while the design's
  * scripts are off (REQ-180.8).
@@ -171,7 +171,7 @@ export function useDesignEditing({
     [selected, apply],
   );
 
-  /** Removes the selected element from the file (Delete, and More ▸ Remove in the strip). */
+  /** Removes the selected element from the file (Delete, and Remove in the selection menu). */
   const removeSelected = () => {
     if (selected === null || !editable) return;
     removeElement({ offset: selected.offset, stand_in: selected.reason === "Own" ? null : selected.reason });

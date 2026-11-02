@@ -65,12 +65,12 @@ export interface DialogDesignSystem {
  * the field has the keyboard. The quote line names the element and design and ends with the parent
  * and child controls, the "…" menu (Variations, Another place, Component, the more requests, and
  * the element's direct edits Style, Text and Remove) and the close control. The To chip, attachments
- * and Send belong to the composer, with starters while the field is empty. The composer is the unposted inline discussion on the element; with
- * `design` its Send posts the design request: the kept places, the note and this selection as
- * the last place. For your own agent, the model menu holds the request's look-again switch (D14).
- * Escape closes the selection and keeps unsent words with the element. On an area
- * (REQ-236) the quote line reads “Area · ‹design›”, and the strip has no element actions and the
- * line no parent control.
+ * and Send belong to the composer, with starters while the field is empty. The composer is the
+ * unposted inline discussion on the element; with `design` its Send posts the design request: the
+ * kept places, the note and this selection as the last place. For your own agent, the model menu
+ * holds the request's look-again switch (D14). Escape closes the selection and keeps unsent words
+ * with the element. On an area (REQ-236) the quote line reads “Area · ‹design›”, the menu has no
+ * element actions and the line no parent control.
  */
 export function SelectionDialog({
   selection,
@@ -123,7 +123,7 @@ export function SelectionDialog({
   /** Style, Text and Remove of the menu (REQ-180.1, REQ-180.2, REQ-180.4); none on a canvas's overview. */
   edits?: ElementEdits;
   /**
-   * More ▸ Link to screen: on a canvas, starts a step from the selection as the round handle does
+   * Link to screen in the menu: on a canvas, starts a step from the selection as the round handle does
    * (REQ-234). Its presence also says the dialog is on a canvas: off a canvas the entry is not
    * offered, and Variations needs a whole screen.
    */
@@ -391,17 +391,17 @@ export function SelectionDialog({
           </span>
         </p>
         <Composer
-            draft={draft}
-            presentation="inline"
-            placeholder={
-              componentRequest?.action === "ComponentEdit"
-                ? `What should change in ${componentRequest.component}?`
-                : `Comment, or ask the agent about this ${element !== null ? "element" : place.kind === "screen" ? "screen" : "area"}…`
-            }
-            focusRequest={snapshot.loaded && !selection.restored ? 1 + starterTicks : starterTicks}
-            lookAgain={lookAgain}
-            onPosted={onPosted}
-          />
+          draft={draft}
+          presentation="inline"
+          placeholder={
+            componentRequest?.action === "ComponentEdit"
+              ? `What should change in ${componentRequest.component}?`
+              : `Comment, or ask the agent about this ${element !== null ? "element" : place.kind === "screen" ? "screen" : "area"}…`
+          }
+          focusRequest={snapshot.loaded && !selection.restored ? 1 + starterTicks : starterTicks}
+          lookAgain={lookAgain}
+          onPosted={onPosted}
+        />
         {empty && (
           <Starters
             kind={place.kind}
@@ -417,7 +417,7 @@ export function SelectionDialog({
 }
 
 /**
- * Component in the strip for an element with tag `tag` (REQ-235.3, D52): Edit when the tag is a
+ * Component in the menu for an element with tag `tag` (REQ-235.3, D52): Edit when the tag is a
  * component of the design system (outside its specification only when its gallery shows it, since
  * Edit selects it there) and Use here for each component. `unavailable` is why nothing can be
  * sent now.

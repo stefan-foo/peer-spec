@@ -196,15 +196,14 @@ export async function selectionMenuEntries(window) {
   return entries;
 }
 
-/** Clicks a design element and waits for `done`; `request` also opens its discussion composer. */
-export async function pickElement(window, selector, description, done, { shift = false, request = false } = {}) {
+/** Clicks a design element and waits for `done`. */
+export async function pickElement(window, selector, description, done, { shift = false } = {}) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const point = await designElementPoint(window, selector);
     await window.hoverAt(point.x, point.y);
     await window.clickAt(point.x, point.y, { shift });
     try {
       await window.waitUntil(description, done, { timeout: 4_000 });
-      if (request) await openDesignRequest(window);
       return;
     } catch (error) {
       if (attempt === 3) throw error;
