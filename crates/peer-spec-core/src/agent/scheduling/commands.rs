@@ -452,13 +452,7 @@ impl Workbench {
                 rusqlite::TransactionBehavior::Immediate,
             )?;
             if continue_after_failure {
-                tx.execute(
-                    &format!(
-                        "UPDATE editing_jobs SET state='Skipped',version=version+1 WHERE specification_id=?1 AND {}",
-                        super::presentation::HOLDS_QUEUE_UNTIL_SKIPPED
-                    ),
-                    [id],
-                )?;
+                skip_held_requests(&tx, id)?;
             }
             let n=tx.execute("UPDATE editing_specs SET paused=0,reason=NULL,revision=revision+1 WHERE specification_id=?1 AND revision=?2",params![id,revision])?;
             if n != 1 {
@@ -616,7 +610,7 @@ impl Workbench {
         persistence::save(tx, &old)?;
         Ok(spec)
     }
-    /// Withdraws waiting input (Remove), or skips one settled failed/rejected/unanswered ordered
+    /// Withdraws waiting input (Remove), or skips one settled failed/unanswered ordered
     /// request without resuming its queue. Both preserve the posted comment and immutable run
     /// evidence. Waiting input becomes `Skipped` ("Removed before it started") and wakes eligible
     /// later work. Skipping a settled blocker keeps the queue paused, including an unpaused queue;
@@ -672,9 +666,7 @@ impl Workbench {
                     && matches!(
                         pause_reason,
                         None | Some(
-                            QueuePauseReason::RequestFailed
-                                | QueuePauseReason::ResultRejected
-                                | QueuePauseReason::NeedsClarification
+                            QueuePauseReason::RequestFailed | QueuePauseReason::NeedsClarification
                         )
                     )
                 {
@@ -777,7 +769,7 @@ impl Workbench {
         Ok(draft)
     }
 
-    /// Runs a request that ended without a result again (Retry): a failed, rejected, stopped or
+    /// Runs a request that ended without a result again (Retry): a failed, stopped or
     /// unanswered request of the specification's ordered mode (`EditingJob::can_retry`). A new
     /// waiting request under the interface-chosen `new_id` takes the same frozen input and the
     /// same queue position; the ended one becomes `Skipped` and keeps its evidence. A

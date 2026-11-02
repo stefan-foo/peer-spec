@@ -191,6 +191,24 @@ fn lookup_freezes_only_unresolved_posted_threads_and_retains_historical_anchors(
     assert!(fresh.to_string().contains("LATER_REPLY"));
 }
 
+/// A discussion whose only message was taken back holds nothing to review: it is left out
+/// instead of refusing every other discussion's turn.
+#[test]
+fn a_discussion_without_posted_messages_is_left_out() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let note = post(&app, &fixture.specification_id, "Unresolved note");
+    let emptied = post(&app, &fixture.specification_id, "Taken back");
+    let message = app.latest_human_message(&emptied).unwrap().unwrap();
+    let state = app.writer().unwrap();
+    let retractable =
+        conversations::retraction::retractable(&state.store.connection, &message.id, "").unwrap();
+    conversations::retraction::retract(&state.store.connection, retractable).unwrap();
+    drop(state);
+    let frozen = frozen_ids(&snapshot(&app, &fixture.specification_id));
+    assert!(frozen.contains(&note) && !frozen.contains(&emptied));
+}
+
 #[test]
 fn global_capture_advertises_lookup_without_injecting_comments_and_old_admissions_still_decode() {
     let fixture = ProposalFixture::new();

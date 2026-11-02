@@ -1311,14 +1311,9 @@ fn scheduling_partial_review_and_rejection_retain_saved_subset_and_block_depende
         .unwrap();
     let receipt: serde_json::Value = serde_json::from_str(&receipt).unwrap();
     assert_eq!(receipt["source_operations"].as_array().unwrap().len(), 1);
-    let view = app.editing_activity(&fixture.specification_id).unwrap();
-    assert_eq!(view.pause_reason, Some(QueuePauseReason::ResultRejected));
-    let after = app.latest_change_sequence();
-    app.resume_editing_queue(&fixture.specification_id, view.revision, true)
-        .unwrap();
-    // Explicit continuation cannot fulfill a required source result: the dependent fails
-    // visibly and pauses the queue for Retry or Resume instead of holding it with no action.
-    assert!(await_notice(&app, after, run_changed(&second.run_id)));
+    // A rejected result is a regular end and does not pause the queue, but it cannot fulfill a
+    // required source result: the dependent fails visibly and pauses the queue for Retry or
+    // Resume instead of holding it with no action.
     assert_eq!(
         app.agent_run(&second.run_id).unwrap().status,
         AgentRunStatus::Failed
@@ -2514,11 +2509,6 @@ fn scheduling_cancel_settled_request_preserves_pause_history_and_dependencies() 
                 EditingJobState::Failed,
                 AgentRunStatus::Failed,
                 QueuePauseReason::RequestFailed,
-            ),
-            (
-                EditingJobState::Rejected,
-                AgentRunStatus::Completed,
-                QueuePauseReason::ResultRejected,
             ),
             (
                 EditingJobState::NeedsClarification,
