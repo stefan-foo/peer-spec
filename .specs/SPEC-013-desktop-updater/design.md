@@ -1,50 +1,98 @@
-# Design — SPEC-013 Desktop app updater
+# Design — SPEC-013 Desktop installer and updater
 
-Status: **Draft, not authorized (2026-10-16 review): nothing is implemented.** Carried from SPEC-008 design §9.3 (approved 2026-10-05); not re-reviewed. Inputs: [requirements](requirements.md), [SPEC-008 design](../SPEC-008-tauri-desktop/design.md) (§9 build and release, §7 host; the `DR-nn` labels cite SPEC-008's 2026-10-05 design review, whose resolutions are in its design §0), [ADR-005](../SPEC-008-tauri-desktop/adrs/005-dependency-gate.md) (dependency gate). The design is reviewed again before implementation, after the hosting decision (Q1) and the key custody decision (Q2).
+Status: **Implemented on Windows, 2026-11-02.** Revised from the 2026-10-06 draft (carried from SPEC-008 design §9.3). Inputs: [requirements](requirements.md), [SPEC-008 design](../SPEC-008-tauri-desktop/design.md) (§9 build and release, §7 host), [ADR-005](../SPEC-008-tauri-desktop/adrs/005-dependency-gate.md) (dependency gate), the quit flow (`crates/peer-spec-desktop/src/commands/shutdown.rs`, `desktop/src/app/quitFlow.ts`).
 
-## 1. Scope
+## 1. Scope and per target
 
-The Tauri app checks a pinned release origin for a newer version, shows it, lets the user postpone it or disable checks, and installs a signed artifact after the quit flow. Linux `.deb` installations only show a notice with a download link. The native macOS app is not updated by this mechanism.
+| Target | Package | Update artifact | Install path |
+|---|---|---|---|
+| Windows 11 x64 | NSIS per-user `*-setup.exe` (unchanged) | The same `*-setup.exe`, signed with the updater key | The host verifies it, then starts it outside the application job: `/P /UPDATE /R /ARGS …` (passive, relaunch) |
+| macOS 14+ arm64 | `.app` (no `.dmg` yet) | `.app.tar.gz` | The plugin replaces the bundle, then the app restarts. Not validated. |
+| Ubuntu 24.04 x64 | `.deb` (not built yet) | None | A notice with Download, which opens the installer's link (D12) |
 
-## 2. Per target
+## 2. Feed and manifest (D3)
 
-| Target | Package (SPEC-008 T5.2) | Update path |
-|---|---|---|
-| Windows 11 x64 | NSIS per-user installer | Tauri updater |
-| macOS 14+ arm64 | `.app` in `.dmg` | Tauri updater |
-| Ubuntu 24.04 x64 | `.deb` | In-app notice with a download link; the user installs the new `.deb` and can check the published GPG-signed checksums (SPEC-008 D23, REQ-058.2) |
+The feed is a static folder:
 
-## 3. Integrity (carried from SPEC-008 §9.3; REV-20, DR-37)
+```
+latest.json
+Peer Spec_0.2.0_x64-unsigned-internal-setup.exe
+Peer Spec_0.2.0_x64-unsigned-internal-setup.exe.sig
+```
 
-- The Tauri updater verifies each update artifact's signature against the public key embedded in the app before installing; signature checking cannot be disabled.
-- The update manifest is not signed, so it is fetched over HTTPS only from the pinned release origin. Integrity rests on TLS and on the artifact signature.
-- `requireSignedVersion` is enabled, so the version inside the artifact's signature must match the manifest's version, and `allowDowngrades` stays off (REQ-075.2, SCN-263). A test serves a mismatched manifest.
-- The updater private key is stored outside the repository (custody: Q2).
+`latest.json` uses the Tauri updater's static format. A Windows entry is written under both `windows-x86_64-nsis` (what an NSIS-marked executable asks for) and `windows-x86_64` (what an unmarked testing build asks for):
 
-## 4. Installation and the quit flow (DR-21)
+```json
+{
+  "version": "0.2.0",
+  "notes": "…",
+  "pub_date": "2026-11-02T03:00:00Z",
+  "platforms": {
+    "windows-x86_64-nsis": { "url": "https://…/Peer%20Spec_0.2.0_x64-unsigned-internal-setup.exe", "signature": "<base64 of the .sig file>" },
+    "windows-x86_64":      { "url": "…same…", "signature": "…same…" }
+  }
+}
+```
 
-Installing an update quits the app. It therefore runs SPEC-008's quit flow first: `prepare_shutdown` drives the quit warning for active turns, queued and running jobs, Git and source operations and unsaved drafts, followed by bounded stop or drain (SPEC-008 T3.5). Cancelling the warning cancels the installation; the downloaded artifact may be kept for the next attempt (REQ-075.1, SCN-264). Interrupted work recovers through the existing recovery paths, as on a normal quit. Updating keeps `~/.peerspec`.
+- The feed URL is pinned in `crates/peer-spec-desktop/tauri.conf.json` → `plugins.updater.endpoints` (empty until Q1). The plugin rejects a non-HTTPS endpoint in release builds.
+- `PEER_SPEC_UPDATE_FEED` (testing): the host reads it once at launch. It replaces the endpoints. When it is an `http://` URL on `127.0.0.1`, `[::1]` or `localhost`, the host sets the plugin's `dangerousInsecureTransportProtocol` for this process only. Any other `http://` URL is refused and reported as the feed's failure. Integrity rests on the signature, which is never optional.
+- `requireSignedVersion: true` and no `allowDowngrades` (REQ-075.2): the plugin's default comparator accepts only a higher version, and download refuses an artifact whose signed version differs from the manifest's version.
 
-## 5. User control and network discipline (REQ-058.3, REQ-058.5)
+## 3. Key and signing (D4, D6)
 
-- Settings shows the installed version, the available version and its notes, and offers Install, Postpone and a switch for update checks. Postponing reminds later only while checks are enabled (SCN-232).
-- With checks disabled the app makes no update request, so SPEC-008's idle no-connection check holds unchanged (SCN-233).
-- Update checks never start because a view rendered (SPEC-008 REQ-057.5); they run on a schedule owned by the host or on the user's request.
-- The preferences are expected in `settings.toml` with no schema change; confirm at design review.
-- Settings and the documentation already disclose provider and web-engine traffic (SPEC-008 REQ-058.5); they add the release origin.
+- The key file is the Tauri CLI's format (`tauri signer generate`): a base64 text file that holds a minisign secret key, encrypted with scrypt (an empty password is allowed). The public key is the base64 of the minisign public key file; it is pinned in `plugins.updater.pubkey`.
+- `scripts/update-feed.py` (standard library only) decrypts the key and signs the installer as minisign does with the prehashed algorithm `ED`: an Ed25519 signature over BLAKE2b-512 of the file, then a global signature over the signature and the trusted comment `timestamp:<unix>\tfile:<name>\tversion:<version>`. It writes the `.sig` file in the CLI's form (base64 of the four-line signature text), copies the installer into the feed folder and writes or merges `latest.json`. `verify` checks a signature against the pinned public key; its tests also verify a signature that the CLI made, which proves the format is compatible.
+- `scripts/package-windows.ps1` finds the key: `TAURI_SIGNING_PRIVATE_KEY` (key text or path), else `%USERPROFILE%\.peerspec-release\updater.key`. With a key it writes the feed to `.build\release\x86_64-pc-windows-msvc\update-feed\`. The base URL of the artifacts is `-UpdateBaseUrl`, else the directory of the pinned endpoint, else `http://127.0.0.1:8787/` for local testing. `-UpdateNotes` sets the notes. Without a key the script warns and builds only the installer (REQ-261.1). The Tauri bundler's own `createUpdaterArtifacts` stays off: it would sign without the version.
+- The version is the `version` of `crates/peer-spec-desktop/Cargo.toml`. A release bumps it; the updater offers only a higher version.
 
-## 6. Dependencies and supply chain
+## 4. Host (`crates/peer-spec-desktop/src/updates.rs`)
 
-- The Tauri updater plugin (`tauri-plugin-updater`) passes SPEC-008's dependency gate (ADR-005, D27) and is recorded in `supply-chain/approvals.toml` when approved. It was planned for SPEC-008 increment 5 and was never added.
-- SPEC-008 D29 moved the app to Tauri 3 alpha with the CEF runtime on Windows and Linux. Whether an updater plugin release exists for that Tauri version and runtime is **unverified**; tauri-specta had no Tauri 3 release (SPEC-008 T2.2), so this is checked first (T0 in the [tasks](tasks.md)).
-- The release build signs update artifacts with the updater key in addition to the platform signing of SPEC-008 T5.3, and publishes the manifest to the release origin.
+The host owns the updater, because it is platform integration (SPEC-008 boundary): the schedule, the plugin, the downloaded bytes and the installer start. The core owns only the person's automatic-check switch (§5).
 
-## 7. Risks
+- **Registration.** `tauri_plugin_updater::Builder::new().build()` is registered in `lib.rs`. Before the context is built, `updates::apply_feed_override` applies `PEER_SPEC_UPDATE_FEED` to the plugin's configuration. No window is granted `updater:*` permissions; the interface uses the host commands below.
+- **Support** (`UpdateSupport`): `supported` (with the feed origin and the install method `install` or `download`), `development_build` (no bundle type and no override, D7), or `no_feed`.
+- **State** (`UpdateState`, held behind one mutex in the managed `Updates`): `idle`, `checking`, `up_to_date`, `available`, `downloading { downloaded, total }`, `ready`, `installing`, or `failed { stage: check | download | install, message }`. Every state that has an update carries `AvailableUpdate { version, notes, published_at, download_url }`. A check while a download runs, or a download while one runs, joins the running one instead of starting another. The verified bytes stay in memory while the state is `ready` (D10).
+- **Status** (`UpdateStatus`): `current_version`, `support`, `state`, `automatic_checks` (the saved switch, or none when the workbench is not open), `last_checked_at` (Unix milliseconds) and `postponed_version`. After every change the host emits the status to the main window as the `update-status` event; the interface also reads it with `update_status`.
+- **Schedule** (D8). A host thread wakes once a minute, using a condition variable so that exit stops it promptly. It checks when the build is supported, the workbench is open, the saved switch is on, at least 60 s have passed since launch, and the last check (successful or failed) is six hours old or absent. Each wake reads `update-checks.json` through the core. The thread never starts because of a command a view sends.
+- **Commands** (all in `commands/updates.rs`, listed in `names.rs` and granted in `capabilities/main.json`):
+  - `update_status() -> UpdateStatus`
+  - `check_for_updates() -> UpdateStatus`: Check now; resolves after the check.
+  - `download_update() -> UpdateStatus`: downloads and verifies the update in the state, emitting progress at most every 250 ms; resolves when `ready` or `failed`.
+  - `postpone_update() -> UpdateStatus`: Later (D11), held in memory.
+  - `set_automatic_update_checks(automatic) -> UpdateStatus`: saves the switch through the core (§5).
+  - `install_update() -> ()`: requires `ready`. It releases the data directory as `release_and_quit` does, writes the installer to a new temporary folder, starts it outside the job (`peer_spec_core::launch_outside_application_job`, Windows) and calls `app.exit(0)`. It settles only on failure. If the start fails after the release, the state becomes `failed { stage: install }` and the interface offers only Quit, because storage is closed. On macOS it calls the plugin's `install`, then `app.restart()`.
+  - `open_update_download() -> ()`: Linux (D12); opens `download_url` in the browser through `external_launch`.
+- **Windows installer arguments** follow the plugin: `/P /UPDATE /R`, then `/ARGS` and the current launch arguments, each escaped as the plugin's `escape_nsis_current_exe_arg` does (copied, MIT/Apache-2.0). So a launch with `--data-directory D` relaunches with the same directory. The installer's Restart Manager check closes only processes of the installed `peer-spec-desktop.exe` path.
+
+## 5. Core preference
+
+`peer_spec_core::preferences::UpdateChecksPreference { automatic: bool }` is stored in `update-checks.json` in the data directory. It defaults to on, is read and written like `DesignLookAgainPreference`, and saving publishes `SettingsChanged { area: UpdateChecks }`. The host reads it for the schedule and saves it for `set_automatic_update_checks`; the interface never reads the file separately. The file is personal, so it is not shared with peers and needs no schema change.
+
+## 6. Interface
+
+- `desktop/src/ipc/updates.ts`: typed wrappers and `listenUpdateStatus`.
+- `desktop/src/features/updates/`: the status store (the first read plus the event), `UpdatesSection` (Settings → About, D9), `UpdateTitleButton` and `UpdateDialog`.
+- **Settings → About → Updates.** A row with the state text and Check now. Then Check for updates automatically (a switch, saved at once). When an update is available: its version, its notes behind a disclosure and Install and restart. While downloading: a progress bar. A failure is shown as an inline notice with the reason. When the support is not `supported`, the switch and Check now are disabled, and a tooltip says why: "Updates are installed only in builds made by the installer." or "This build has no update source."
+- **Title bar.** While the state carries an update whose version is not the postponed one, a compact **Update** button appears beside the window controls. It opens `UpdateDialog`: "Peer Spec <version> is available", the notes, Later and Install and restart (Download on Linux).
+- **Install and restart** calls `download_update` (the dialog shows progress and can be closed; the download continues). When the status is `ready`, it starts the quit flow with purpose `update`.
+- **Quit flow.** `QuitFlow.request(purpose)` takes `"quit"` or `"update"`. For `update`, the warning's message says that installing the update quits Peer Spec. The confirm label is "Stop sessions and update" or "Update anyway", the busy dialog says "Installing the update…", and the last step is `install_update` instead of `release_and_quit`. Keep working cancels; the host keeps the update `ready`.
+- About → Privacy names the update feed as the one kind of traffic that Peer Spec itself makes besides Git, and says that it can be turned off.
+
+## 7. Uninstall (D13)
+
+Unchanged NSIS behaviour; documented and checked (SCN-597): the Uninstall entry in Windows Settings → Apps, `uninstall.exe`, the unchecked **Delete the application data** box, and `~/.peerspec` kept.
+
+## 8. Dependencies
+
+`tauri-plugin-updater =3.0.0-alpha.3` with `default-features = false, features = ["rustls-tls"]`: reqwest uses rustls with ring and the platform certificate verifier. There is no aws-lc-rs, no zip support for the old v1 `.zip` artifacts, and no system proxy lookup. It adds hyper-rustls, minisign-verify, rustls-platform-verifier, rustls-native-certs, webpki-root-certs (Linux), schannel (Windows), security-framework, osakit and objc2-osa-kit (macOS), openssl-probe and tokio-rustls. They are recorded in `supply-chain/approvals.toml`. The user's request (D2) authorizes the updater and the dependencies it needs.
+
+## 9. Risks
 
 | Risk | Mitigation |
 |---|---|
-| A compromised release origin serves an old signed build as newer | `requireSignedVersion`, no downgrades, mismatched-manifest test (DR-37) |
-| Updater key lost or leaked | Custody decision before the first signed update (Q2); a lost key forces manual reinstalls |
-| No updater plugin for Tauri 3 with CEF | Checked in T0; if missing, the user decides between waiting, a pinned pre-release or another mechanism |
-| A Chromium fix reaches users late because updates are postponed | Q3 |
-| Until SPEC-013 ships, installed apps learn of nothing | Accepted by SPEC-008 D40 and D31: fixes ship as rebuilt signed installers |
+| A compromised origin serves an old signed build as newer | `requireSignedVersion` with the version in the signature (D6); the plugin compares versions; SCN-263 test |
+| The updater key is lost or leaks | Default custody in D4. Replace it before the first public release (Q2). A leaked key lets anyone sign an update for anyone who can serve the pinned feed |
+| The installer is ended by the app's exit | Started outside the job (D5); validated by a real update (SCN-595) |
+| Tauri 3 alpha plugin changes | Pinned exactly. The plugin is used through four calls (`updater_builder`, `check`, `download`, macOS `install`) |
+| Updates are postponed and miss a Chromium fix | Q3 |
+| Holding the verified installer in memory (about 180 MB) until restart | Only after the person chose Install, and only for this session |
