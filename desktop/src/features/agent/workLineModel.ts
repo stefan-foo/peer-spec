@@ -46,6 +46,8 @@ export interface WorkLineModel {
     verb: string;
     label: string;
     detail: string | null;
+    /** A thought's or commentary's text as the core rendered it from Markdown; `null` for other kinds. */
+    html: string | null;
     completion: string | null;
     /** The step the agent is on now: the last reported step of an active run that has not ended. */
     live: boolean;
@@ -145,7 +147,8 @@ function instant(value: string | null): number | null {
  * `error` is the run's error (`AgentRun.error`); a failed or interrupted run that ended with one is the
  * failed state. A stopped run is not a failure whatever its error: it is told by its status
  * (`stopped`).
- * A reasoning step's text is plain prose ({@link plainReasoning}).
+ * A reasoning step's text is plain prose ({@link plainReasoning}); the transcript shows its rendered
+ * `html` instead.
  *
  * The agent's messages before its last one of a turn are commentary steps (SPEC-034 D5). While the
  * agent works its streamed interim message stands for its text as before (OpenCode shows every
@@ -247,6 +250,7 @@ export function workLineModel(
           : step.kind === "ReasoningSummary" && step.detail !== null
             ? plainReasoning(step.detail)
             : step.detail,
+      html: step.html ?? null,
       live: active && index === listed.length - 1 && step.ended_at === null && !isNotice(step.kind),
       completion:
         isNotice(step.kind) || step.ended_at !== null

@@ -91,14 +91,17 @@ export function unsentMessages(messages: ReadonlyArray<Message>): Message[] {
 
 /**
  * One reported step: a thought or the agent's earlier message (`work-commentary`, SPEC-034 D5) as a
- * text row, any other step as its verb and label with its details folded.
+ * text row of the Markdown the core rendered (its plain text when the step was read without it), any
+ * other step as its verb and label with its details folded.
  */
 function workStepMarkup(step: WorkLineModel["steps"][number]): string {
   const thought = step.kind === "ReasoningSummary";
   const commentary = step.kind === "Commentary";
   const text =
     thought || commentary
-      ? `<p class="work-text">${escapeText(step.detail ?? step.label)}</p>`
+      ? step.html !== null
+        ? `<div class="work-text">${step.html}</div>`
+        : `<p class="work-text">${escapeText(step.detail ?? step.label)}</p>`
       : `<span class="work-verb">${escapeText(step.verb)}</span><code>${escapeText(step.label)}</code>`;
   const response =
     thought || commentary || step.detail === null
