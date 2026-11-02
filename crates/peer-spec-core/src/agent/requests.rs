@@ -254,11 +254,24 @@ pub(super) fn discussion_choice(
 impl Workbench {
     /// Approves another person's request for this device's agent (REQ-115.3): the agent starts
     /// on their message (or, while it cooks in the discussion, the message waits as a
-    /// follow-up), the outcome is recorded and relayed. Refused with `Conflict` for a message
-    /// that is not a pending request for your agent (an answered one included).
+    /// follow-up), the outcome is recorded and relayed. `seen_version` is the message version the
+    /// owner read: its author may correct it until an agent answers, and the agent never starts
+    /// on text the owner did not approve. Refused with `Conflict` for a message that is not a
+    /// pending request for your agent (an answered one included) or is no longer `seen_version`.
     pub fn approve_agent_request(
         &self,
         message_id: &str,
+        seen_version: i64,
+    ) -> Result<AgentRequestReceipt, WorkbenchError> {
+        self.approve_pending_request(message_id, Some(seen_version))
+    }
+
+    /// Approves the request `message_id` at `seen_version`, or at its current version when
+    /// `None`: a start without asking, which the owner allowed for whatever its author sends.
+    fn approve_pending_request(
+        &self,
+        message_id: &str,
+        seen_version: Option<i64>,
     ) -> Result<AgentRequestReceipt, WorkbenchError> {
         valid_id(message_id)?;
         let (request, owner, choice) = {
@@ -285,6 +298,11 @@ impl Workbench {
         )?;
         let request: PendingRequest =
             agent_requests::pending_request(&transaction, &request.message_id)?;
+        if seen_version.is_some_and(|seen| seen != request.version) {
+            return Err(WorkbenchError::Conflict(
+                "The request changed after you read it. Read it again before approving.".into(),
+            ));
+        }
         let conversation_id = request.conversation_id.as_str();
         crate::conversations::deletion::require_live(&transaction, conversation_id)?;
         let (receipt, effect) =
@@ -473,7 +491,7 @@ impl Workbench {
             }
         };
         for message_id in pending {
-            let Err(error) = self.approve_agent_request(&message_id) else {
+            let Err(error) = self.approve_pending_request(&message_id, None) else {
                 continue;
             };
             match self.record_auto_start_failure(&message_id, &error) {

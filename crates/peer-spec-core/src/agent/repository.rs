@@ -8,6 +8,28 @@ use std::path::{Path, PathBuf};
 
 /// The instruction files an agent reads in each folder of a repository (REQ-105.5).
 const INSTRUCTION_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
+/// Every file name a local agent may load from its working folder as its own instructions:
+/// [`INSTRUCTION_FILES`] and their local overrides.
+const AGENT_INSTRUCTION_NAMES: [&str; 4] = [
+    "AGENTS.md",
+    "AGENTS.override.md",
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+];
+/// Folders whose files local agents load as configuration, skills, commands or subagents.
+const AGENT_CONFIGURATION_FOLDERS: [&str; 4] = [".agents", ".claude", ".codex", ".opencode"];
+
+/// Whether `path` is a file a local agent running in the folder would treat as trusted
+/// instructions or configuration rather than as specification content: an instruction file in
+/// any folder, or anything inside an agent configuration folder. Names compare ignoring case,
+/// as Windows and macOS resolve them.
+pub(crate) fn is_agent_instruction_path(path: &SpecPath) -> bool {
+    let matches = |name: &str, names: &[&str]| names.iter().any(|n| n.eq_ignore_ascii_case(name));
+    matches(path.file_name(), &AGENT_INSTRUCTION_NAMES)
+        || path
+            .names()
+            .any(|name| matches(name, &AGENT_CONFIGURATION_FOLDERS))
+}
 /// Most bytes of repository instructions one turn includes (Codex's own default for project
 /// instructions is 32 KiB).
 const INSTRUCTION_LIMIT: u64 = 64 * 1024;

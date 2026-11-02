@@ -134,7 +134,7 @@ describe("the request card (SPEC-020 D6, SCN-394)", () => {
     const { view, outcomes, changed } = show([request(alex, self, "Decide")]);
     click(query(view.container, ".agent-request-approve > button"));
     await settle();
-    expect(approveAgentRequest).toHaveBeenCalledExactlyOnceWith("m1");
+    expect(approveAgentRequest).toHaveBeenCalledExactlyOnceWith("m1", 1);
     expect(setAgentTalkOverride).not.toHaveBeenCalled();
     expect(changed).toHaveBeenCalledTimes(1);
     expect(outcomes.at(-1)).toEqual({ failure: null, notice: null });
@@ -150,7 +150,7 @@ describe("the request card (SPEC-020 D6, SCN-394)", () => {
     expect(item.textContent).toContain("Also lets your agent read Alex’s messages");
     click(item);
     await settle();
-    expect(approveAgentRequest).toHaveBeenCalledExactlyOnceWith("m1");
+    expect(approveAgentRequest).toHaveBeenCalledExactlyOnceWith("m1", 1);
     expect(setAgentTalkOverride).toHaveBeenCalledExactlyOnceWith(alex.pin, "without_asking");
     expect(outcomes.at(-1)?.notice).toContain("follow-ups");
     view.unmount();

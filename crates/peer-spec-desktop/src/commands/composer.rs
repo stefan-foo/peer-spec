@@ -408,15 +408,17 @@ pub async fn ask_follow_up_now(
 }
 
 /// Approves another person's request for this device's agent: the agent starts on their message,
-/// or keeps it as a follow-up while it cooks in that discussion (SPEC-018 REQ-115.3).
+/// or keeps it as a follow-up while it cooks in that discussion (SPEC-018 REQ-115.3). Refused
+/// when the message is no longer `seen_version`, the version the person read.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn approve_agent_request(
     launched: State<'_, LaunchedWorkbench>,
     message_id: String,
+    seen_version: i64,
 ) -> Result<AgentRequestReceipt, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
-        workbench.approve_agent_request(&message_id)
+        workbench.approve_agent_request(&message_id, seen_version)
     })
     .await
 }

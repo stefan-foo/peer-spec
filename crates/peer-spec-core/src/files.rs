@@ -146,6 +146,29 @@ pub(crate) fn open_relative(
     }
     Ok(current)
 }
+/// Opens the folder `relative` below the held `root`, creating each missing folder one name at
+/// a time (shared access) without following links. `None` is the root itself.
+pub(crate) fn create_folders(
+    root: &File,
+    relative: Option<&SpecPath>,
+) -> Result<File, WorkbenchError> {
+    let mut current = root.try_clone()?;
+    for name in relative.into_iter().flat_map(SpecPath::names) {
+        current = match open_child(&current, name, true) {
+            Ok(folder) => folder,
+            Err(error) if platform::open_refusal(&error) == Some(OpenRefusal::NotFound) => {
+                platform::create_child_directory(
+                    &current,
+                    name.as_ref(),
+                    platform::AccessMode::SHARED_DIRECTORY,
+                )?;
+                open_child(&current, name, true)?
+            }
+            Err(error) => return Err(error.into()),
+        };
+    }
+    Ok(current)
+}
 /// The entries of one directory, with unaddressable names retained as typed warnings.
 pub(crate) struct DirectoryListing {
     /// Sorted, unambiguous Unicode names, without `.` and `..`.
