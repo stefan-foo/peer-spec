@@ -1677,8 +1677,8 @@ const MESSAGE_OWN_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.
                WHERE l.message_id=m.id ORDER BY l.ordinal) f
          HAVING count(*)>0),
      (SELECT json_group_array(json_object('screen_path',d.screen_path,'variant',d.variant,'role',d.role,
-             'attachment_id',d.attachment_id,'no_picture_reason',d.no_picture_reason))
-         FROM (SELECT g.screen_path,g.variant,g.role,g.no_picture_reason,l.attachment_id
+             'place',d.place,'attachment_id',d.attachment_id,'no_picture_reason',d.no_picture_reason))
+         FROM (SELECT g.screen_path,g.variant,g.role,g.place,g.no_picture_reason,l.attachment_id
                FROM design_pictures g LEFT JOIN message_attachments l
                  ON l.message_id=g.message_id AND l.ordinal=g.attachment_ordinal
                WHERE g.message_id=m.id ORDER BY g.ordinal) d

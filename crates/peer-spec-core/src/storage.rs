@@ -243,6 +243,13 @@ const UPGRADES: &[Upgrade] = &[
         apply: upgrade_to_45,
         rebuilds_tables: false,
     },
+    // Points and place close-ups (SPEC-034 D8): `design_places` rebuilt so a place may be a
+    // `Point` (every row copied unchanged) and a nullable `place` column of `design_pictures`,
+    // which no existing picture has. A schema 45 build refuses the upgraded store.
+    Upgrade {
+        apply: crate::design::requests::upgrade_to_46,
+        rebuilds_tables: true,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

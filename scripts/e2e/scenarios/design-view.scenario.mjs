@@ -134,7 +134,7 @@ async function assertBarOrder(window, where) {
   const labels = order.map((entry) => entry.label);
   check(
     order.length === 10 &&
-      JSON.stringify(labels.slice(0, 6)) === JSON.stringify(["Interact", "Select", "Area", "Tweaks", "Undo", "Redo"]) &&
+      JSON.stringify(labels.slice(0, 6)) === JSON.stringify(["Interact", "Select", "Point or area", "Tweaks", "Undo", "Redo"]) &&
       /×|Fit width/.test(order[6].text) &&
       labels[7] === "Export" &&
       labels[8] === "Full screen" &&

@@ -1,11 +1,12 @@
 import type { PlaceBounds } from "../../generated/bindings";
-import { type DrawnBox, drawnBox } from "./designSelection";
+import { type DrawnBox, type FramePoint, drawnBox } from "./designSelection";
 
 /**
  * Where a mark is: on an element, by the start tag of the element in the revision shown (its box is
- * the frame's report for it), or on an area, by its region in the frame's CSS pixels (REQ-236.3).
+ * the frame's report for it), on an area, by its region in the frame's CSS pixels (REQ-236.3), or
+ * at a point, where its pin is drawn (SPEC-034 D8).
  */
-export type MarkPosition = { offset: number } | { area: DrawnBox };
+export type MarkPosition = { offset: number } | { area: DrawnBox } | { point: FramePoint };
 
 /** What the overlay draws for one element or area of the design. */
 export interface PlaceMark {
@@ -47,6 +48,8 @@ export function placed(box: DrawnBox, scale: number): { left: number; top: numbe
 /** The box `mark` is drawn at, or `null` when its element is not measured or not drawn at this size. */
 function boxOf(mark: PlaceMark, reports: PlaceReports): DrawnBox | null {
   if ("area" in mark.at) return mark.at.area;
+  // A pin has no size: its badge is centred on the point.
+  if ("point" in mark.at) return { ...mark.at.point, width: 0, height: 0 };
   const report = reports.get(mark.at.offset);
   return report === undefined || !report.visible ? null : drawnBox(report.bounds);
 }
@@ -84,6 +87,7 @@ export function PlaceOverlay({
             className="design-mark"
             data-kind={mark.kind}
             data-area={"area" in mark.at || undefined}
+            data-point={"point" in mark.at || undefined}
             style={placed(box, scale)}
           >
             <Badge mark={mark} />
@@ -95,7 +99,13 @@ export function PlaceOverlay({
 }
 
 function Badge({ mark }: { mark: PlaceMark }) {
-  if ((mark.kind === "selection" || mark.kind === "added" || mark.kind === "removed") && mark.number === undefined) return null;
+  if (
+    (mark.kind === "selection" || mark.kind === "added" || mark.kind === "removed") &&
+    mark.number === undefined &&
+    !("point" in mark.at)
+  ) {
+    return null;
+  }
   const content = mark.number === undefined ? null : String(mark.number);
   if (mark.onOpen === undefined) {
     return (

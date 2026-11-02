@@ -113,6 +113,7 @@ fn a_design_discussion_is_reattached_to_a_clicked_element_append_only() {
         ElementPlace::Element {
             offset: original_source.find("<button").unwrap() as u64,
             stand_in: None,
+            point: None,
         },
     )
     .unwrap();

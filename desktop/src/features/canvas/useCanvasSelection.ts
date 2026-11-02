@@ -9,7 +9,12 @@ import type {
 } from "../../generated/bindings";
 import { postToDesignFrame } from "../../ipc/design";
 import type { BarTool } from "../design/DesignBar";
-import { type PictureSending, pictureClip, withControlsHidden } from "../design/designPictures";
+import {
+  type PictureSending,
+  maximumPictures,
+  pictureClip,
+  withControlsHidden,
+} from "../design/designPictures";
 import {
   type DrawnBox,
   areaRegion,
@@ -26,9 +31,6 @@ import { type StageTransform, onScreen } from "./canvasGeometry";
 import type { CanvasModel, DesignScreen } from "./canvasModel";
 import { areaParts, canvasQuote, placeScreenOf } from "./screenPlaces";
 import type { LiveFrames } from "./useScreenMessages";
-
-/** Most pictures one request carries (REQ-183.1). */
-const maximumPictures = 8;
 
 /** Where a place with `input` is drawn on `screen`: its element, its region at the node's size, or the whole screen. */
 function positionOn(input: Pick<DesignPlaceInput, "target">, screen: DesignScreen): MarkPosition | null {
@@ -258,7 +260,7 @@ export function useCanvasSelection({
 
   /** One picture per screen of the request's places (REQ-183.1): its live frame as the window shows it. */
   const pictures = useCallback<PictureSending>(
-    (send) => {
+    (_current, send) => {
       const holder = body.current;
       const stageNode = stage.current;
       if (holder === null || stageNode === null) return send([]);

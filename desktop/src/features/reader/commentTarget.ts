@@ -5,7 +5,7 @@
  * reads it into types. The selection is the same span/offset selection any rendered selection has,
  * so `resolve_rendered_selection` turns it into exact source without a separate anchor path.
  */
-import type { ComposerRecipient, RenderedSelection } from "../../generated/bindings";
+import type { ComposerRecipient, DiagramPlace, RenderedSelection } from "../../generated/bindings";
 
 /**
  * The pointer modes (SPEC-020 D3): C opens the composer to Chat, A to your agent. A mode is the
@@ -32,6 +32,11 @@ export interface CommentTarget {
   selection: RenderedSelection;
   /** `null` when the frame could not measure the target. */
   rect: TargetRect | null;
+  /**
+   * The point or box pointed at on a diagram in Your agent mode (SPEC-034 D8); `null` for the
+   * whole diagram and every other target.
+   */
+  diagramPlace: DiagramPlace | null;
 }
 
 /** The reader's text selection outside pointer mode, for the bar that offers Chat and Your agent. */
@@ -105,6 +110,25 @@ export function parseRect(value: unknown, frame: { width: number; height: number
   };
 }
 
+/**
+ * The place a `diagramPlace` payload names (fractions of the diagram, with its drawn size at zoom
+ * 1): a point without a width and height, a box with both; `null` for none or a malformed one.
+ */
+export function parseDiagramPlace(value: unknown): DiagramPlace | null {
+  const read = numbers(value, ["x", "y", "diagramWidth", "diagramHeight"]);
+  if (read === null) return null;
+  const [x, y, diagramWidth, diagramHeight] = read as [number, number, number, number];
+  const size = { diagram_width: Math.round(diagramWidth), diagram_height: Math.round(diagramHeight) };
+  const box = numbers(value, ["width", "height"]);
+  if (box === null) {
+    return field(value, "width") === null && field(value, "height") === null
+      ? { Point: { x, y, ...size } }
+      : null;
+  }
+  const [width, height] = box as [number, number];
+  return { Box: { x, y, width, height, ...size } };
+}
+
 /** The target a `commentTarget` payload names, or `null` when it is not one. */
 export function parseCommentTarget(
   payload: unknown,
@@ -114,7 +138,13 @@ export function parseCommentTarget(
   const kind = targetKinds.find((candidate) => candidate === field(payload, "kind"));
   const selection = parseSelection(field(payload, "selection"));
   if (mode == null || kind === undefined || selection === null) return null;
-  return { mode, kind, selection, rect: parseRect(field(payload, "geometry"), frame) };
+  return {
+    mode,
+    kind,
+    selection,
+    rect: parseRect(field(payload, "geometry"), frame),
+    diagramPlace: kind === "diagram" ? parseDiagramPlace(field(payload, "diagramPlace")) : null,
+  };
 }
 
 /**
