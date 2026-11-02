@@ -86,7 +86,7 @@ async function waitForAlternative(window, index) {
 async function requestVariations(window) {
   await showPanelList(window);
   await window.waitUntil("#pay in the design", () => inDesign(window, `document.getElementById("pay") !== null`).catch(() => false), { timeout: 20_000 });
-  await pickElement(window, "#pay", "the dialog on #pay", async () => (await dialogState(window))?.quote.includes("Button “") ?? false, { request: true });
+  await pickElement(window, "#pay", "the dialog on #pay", async () => (await dialogState(window))?.quote.includes("Button “") ?? false);
   await setRecipient(window, DIALOG, "own_agent");
   const entries = await selectionMenuEntries(window);
   check(entries.some((entry) => entry.label === "Variations"), `The menu offers ${JSON.stringify(entries)}.`);

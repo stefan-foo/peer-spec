@@ -741,10 +741,11 @@ impl Live {
     /// Routes one permission request: file tools are checked by the turn's [`FileAuthority`]
     /// (under Full access reading anywhere but the denied paths), web tools by the Web access
     /// switch, and commands follow the provider's approval mode ([`Self::command_approval`]). A
-    /// refused file or web request selects the agent's reject option, so the agent sees a
-    /// rejection rather than a cancelled request; ACP's permission response carries no reason.
-    /// Anything else, a foreign session or, outside full access, a second request while one
-    /// waits for the person is cancelled.
+    /// refused request (a file or web request, or one of a kind it does not know) selects the
+    /// agent's reject option, so the agent sees a rejection rather than a cancelled request; ACP's
+    /// permission response carries no reason. A request of a foreign session, one without an
+    /// allow option or, outside full access, a second request while one waits for the person is
+    /// cancelled.
     fn permission(
         &mut self,
         state: &Arc<CoreState>,

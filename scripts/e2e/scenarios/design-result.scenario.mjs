@@ -151,7 +151,7 @@ async function request(window, selector, quote, words) {
   await showPanelList(window);
   // The design may be reloading after its file changed.
   await window.waitUntil(`${selector} in the design`, () => inDesign(window, `document.querySelector(${JSON.stringify(selector)}) !== null`).catch(() => false), { timeout: 20_000 });
-  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false, { request: true });
+  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false);
   await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
   await setRecipient(window, DIALOG, "own_agent");
   await window.click(DIALOG_FIELD);
