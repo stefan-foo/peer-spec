@@ -28,6 +28,7 @@ mod instrumentation;
 mod journal;
 mod local_history;
 mod operations;
+mod options_block;
 mod own_changes;
 pub mod peer_tokens;
 pub mod people;
