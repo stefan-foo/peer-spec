@@ -2,8 +2,9 @@
 //! `ureq` to the server's own `http://127.0.0.1:<port>` origin only, with the server's Basic
 //! credentials on every request.
 //!
-//! Requests are bounded ([`REQUEST_TIMEOUT`]); proxies from the environment are never used. The
-//! event stream has no overall deadline: [`EventStream`]'s reader thread forwards each event and
+//! Requests are bounded ([`REQUEST_TIMEOUT`]; [`STOP_TIMEOUT`] for the replies and interrupts of a
+//! stopping turn, so a hung server cannot hold Stop for long); proxies from the environment are
+//! never used. The event stream has no overall deadline: [`EventStream`]'s reader thread forwards each event and
 //! each heartbeat comment, and the turn treats [`SILENCE_LIMIT`] without either as a failed
 //! stream. Provider error bodies are never shown: a refusal names only the endpoint and the
 //! error's schema tag or HTTP status. The credentials are never logged or put in a URL.
@@ -16,6 +17,8 @@ use std::time::Duration;
 
 /// Longest wait for one JSON request, connection to body.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longest wait for one request sent while a turn stops ([`Http::stop_request`]).
+const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 /// Longest wait to connect the event stream.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The server sends a heartbeat every 15 seconds; three missed ones end the stream.
@@ -71,6 +74,8 @@ pub(super) struct Http {
     origin: String,
     authorization: String,
     requests: ureq::Agent,
+    /// [`Self::requests`] with [`STOP_TIMEOUT`].
+    stop_requests: ureq::Agent,
     stream: ureq::Agent,
 }
 
@@ -100,6 +105,7 @@ impl Http {
             origin: origin.trim_end_matches('/').to_owned(),
             authorization: format!("Basic {credentials}"),
             requests: base().timeout_global(Some(REQUEST_TIMEOUT)).build().into(),
+            stop_requests: base().timeout_global(Some(STOP_TIMEOUT)).build().into(),
             stream: base()
                 .timeout_connect(Some(CONNECT_TIMEOUT))
                 .timeout_recv_response(Some(CONNECT_TIMEOUT))
@@ -117,20 +123,39 @@ impl Http {
         query: &[(&str, &str)],
         body: Option<&Value>,
     ) -> Result<Reply, WorkbenchError> {
+        self.send(&self.requests, method, path, query, body)
+    }
+
+    /// [`Self::request`] bounded by [`STOP_TIMEOUT`]: the refusals and interrupts of a stopping
+    /// turn, which must not wait on a hung server.
+    pub(super) fn stop_request(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> Result<Reply, WorkbenchError> {
+        self.send(&self.stop_requests, method, path, query, body)
+    }
+
+    fn send(
+        &self,
+        agent: &ureq::Agent,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> Result<Reply, WorkbenchError> {
         let url = format!("{}{path}", self.origin);
         let result = match (method, body) {
-            (Method::Get, _) => self.with(self.requests.get(&url), query).call(),
-            (Method::Delete, _) => self.with(self.requests.delete(&url), query).call(),
-            (Method::Post, Some(body)) => {
-                self.with(self.requests.post(&url), query).send_json(body)
-            }
-            (Method::Post, None) => self.with(self.requests.post(&url), query).send_empty(),
-            (Method::Put, Some(body)) => self.with(self.requests.put(&url), query).send_json(body),
-            (Method::Put, None) => self.with(self.requests.put(&url), query).send_empty(),
-            (Method::Patch, Some(body)) => {
-                self.with(self.requests.patch(&url), query).send_json(body)
-            }
-            (Method::Patch, None) => self.with(self.requests.patch(&url), query).send_empty(),
+            (Method::Get, _) => self.with(agent.get(&url), query).call(),
+            (Method::Delete, _) => self.with(agent.delete(&url), query).call(),
+            (Method::Post, Some(body)) => self.with(agent.post(&url), query).send_json(body),
+            (Method::Post, None) => self.with(agent.post(&url), query).send_empty(),
+            (Method::Put, Some(body)) => self.with(agent.put(&url), query).send_json(body),
+            (Method::Put, None) => self.with(agent.put(&url), query).send_empty(),
+            (Method::Patch, Some(body)) => self.with(agent.patch(&url), query).send_json(body),
+            (Method::Patch, None) => self.with(agent.patch(&url), query).send_empty(),
         };
         let mut response = result.map_err(|_| unreachable_server())?;
         let status = response.status().as_u16();

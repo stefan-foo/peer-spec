@@ -798,14 +798,26 @@ const RECORDED_KEYS: [&str; 7] = [
     super::steering::UNAVAILABLE_KEY,
 ];
 
-/// Replaces a run's snapshot with `?2`, keeping its [`RECORDED_KEYS`].
+/// A top-level key no run snapshot has: [`SAVE_SNAPSHOT`] writes the recorded keys the old
+/// snapshot lacks there and removes it, so `?2` is bound and parsed once.
+const UNRECORDED_KEY: &str = "$.__unrecorded";
+
+/// Replaces a run's snapshot with `?2`, keeping those of its [`RECORDED_KEYS`] the old snapshot
+/// has. One `json_set` applies the keys in order; an absent key is directed to
+/// [`UNRECORDED_KEY`], which is removed afterwards.
 static SAVE_SNAPSHOT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    let value = RECORDED_KEYS.iter().fold("?2".to_owned(), |value, key| {
-        format!(
-            "CASE WHEN json_type(snapshot,'{key}') IS NULL THEN {value} ELSE json_set({value},'{key}',json_extract(snapshot,'{key}')) END"
-        )
-    });
-    format!("UPDATE agent_runs SET snapshot={value} WHERE id=?1")
+    let edits = RECORDED_KEYS
+        .iter()
+        .map(|key| {
+            format!(
+                "CASE WHEN json_type(snapshot,'{key}') IS NULL THEN '{UNRECORDED_KEY}' ELSE '{key}' END,json_extract(snapshot,'{key}')"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "UPDATE agent_runs SET snapshot=json_remove(json_set(?2,{edits}),'{UNRECORDED_KEY}') WHERE id=?1"
+    )
 });
 
 pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), WorkbenchError> {
@@ -833,10 +845,9 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
         },
         ..run.clone()
     };
-    connection.execute(
-        &SAVE_SNAPSHOT,
-        params![run.run_id, serde_json::to_string(&stored)?],
-    )?;
+    connection
+        .prepare_cached(&SAVE_SNAPSHOT)?
+        .execute(params![run.run_id, serde_json::to_string(&stored)?])?;
     if !run.status.is_active() {
         super::steering::finish(connection, &run.run_id)?;
         super::questions::finish(connection, &run.run_id)?;
@@ -879,23 +890,27 @@ pub(super) fn save_published(
 /// the in-memory agent activity of hosted shares and live replicas
 /// ([`crate::collaboration::activity::run_published`]).
 pub(crate) fn publish_run(state: &WriterSection<'_>, run_id: &str) -> Result<(), WorkbenchError> {
-    let row = state.store.connection.query_row(
-        "SELECT r.version,r.steering_version,r.conversation_id,c.version,c.specification_id,json_extract(r.snapshot,'$.status'),c.project_id
-         FROM agent_runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=?1",
-        [run_id],
-        |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, Option<String>>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, Option<String>>(6)?,
-            ))
-        },
-    );
-    let Ok((
+    let row = state
+        .store
+        .connection
+        .query_row(
+            "SELECT r.version,r.steering_version,r.conversation_id,c.version,c.specification_id,json_extract(r.snapshot,'$.status'),c.project_id
+             FROM agent_runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=?1",
+            [run_id],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((
         version,
         steering,
         conversation_id,

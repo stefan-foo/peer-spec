@@ -539,11 +539,12 @@ impl TurnSession {
                         }
                     };
                     drop(state_guard);
-                    self.transport
-                        .send(&json!({"id":pending.id,"result":result}))?;
+                    // Judged before sending, so an answer past the bound never reaches Codex.
                     if self.answered_requests.len() >= 100 {
                         return Err(unavailable("Provider exceeded 100 unacknowledged answers."));
                     }
+                    self.transport
+                        .send(&json!({"id":pending.id,"result":result}))?;
                     self.answered_requests.insert(request_id.clone());
                     {
                         let guard = state.writer()?;
@@ -709,8 +710,9 @@ impl TurnSession {
             self.steering_pull
                 .claim(state, &run.run_id, &self.thread_id, turn_id)?
         {
-            self.steering =
-                SteeringState::Preparing(skill_steering::Preparation::start(delivery, capture)?);
+            self.steering = SteeringState::Preparing(skill_steering::Preparation::start(
+                state, delivery, capture,
+            )?);
         }
         Ok(())
     }
@@ -900,13 +902,10 @@ impl TurnSession {
         let approves = codex_approvals::is_approval_method(method);
         if let Some(id) = &frame.id {
             // Peer Spec shows no MCP form; declining lets the turn continue without it.
-            if method == codex_approvals::ELICITATION {
-                self.transport
-                    .send(&json!({"id":id,"result":codex_approvals::elicitation_decline()}))?;
-                return Ok(());
-            }
-            if method != "item/tool/requestUserInput" && !approves {
-                self.transport.send(&json!({"id":id,"error":{"code":-32601,"message":"Peer Spec does not implement this provider callback."}}))?;
+            if method == codex_approvals::ELICITATION
+                || (method != "item/tool/requestUserInput" && !approves)
+            {
+                self.transport.send(&codex_approvals::refusal(id, method))?;
                 return Ok(());
             }
         }

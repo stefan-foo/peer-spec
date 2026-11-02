@@ -192,6 +192,8 @@ impl Workbench {
 impl Drop for CompactionGuard<'_> {
     fn drop(&mut self) {
         recover_lock(&self.workbench.agents.compactions.0).remove(&self.conversation_id);
+        // A queue head of the discussion may have waited for the compaction to end.
+        self.workbench.core.queue_wakeups().raise_all();
         let announced = self
             .workbench
             .writer()
