@@ -23,3 +23,15 @@ merged into it again once its validation finishes.
 | T6 | MCP server, probes, `look_at_design`, "Viewed an image" row, removal of the look-again machinery | D7 | core-tools | pending (after T4) |
 | T7 | Add-on notes and scenarios | D10 | with T4 and T5 | pending |
 | T8 | Validation, docs, review, merge | all | main session | pending |
+
+## Hand-offs between lanes
+
+**From T2** (`spec035/ui-changes` dac9f646, typecheck only):
+
+- **For T4 (core):**
+  - Per-file Undo and per-file Reject commands. `FullReviewDialog` already has an `onUndoFile` hook for them.
+  - Extension preview needs a core command that returns the viewer for a path, and a way for `plugin_request` to answer
+    with a proposal's before and after content.
+- **For T5:** wire `onUndoFile` to the per-file Undo command.
+- **For T8:** check that the transcript still covers the "Applying changes" and "Waiting for approval" states, now that the
+  run-area status line is gone. Also check `CreationReviewDialog` and `JobChanges` visually.
