@@ -438,6 +438,19 @@ describe("transcriptMarkup in a shared specification", () => {
     expect(transcriptWorkUpdates(new Map([["own", running]]), null)[0]?.markup).not.toContain("work-commentary");
   });
 
+  it("shows a thought and a commentary row as the Markdown the core rendered", () => {
+    const at = "2026-10-05T10:00:00.000Z";
+    const steps = [
+      { kind: "ReasoningSummary" as const, label: "Thought", detail: "**Plan**", html: "<p><strong>Plan</strong></p>\n", started_at: at, ended_at: at },
+      { kind: "Commentary" as const, label: "Agent message", detail: "- one", html: "<ul>\n<li>one</li>\n</ul>\n", started_at: at, ended_at: at },
+    ];
+    const settled = articles(render([message({ id: "own", author: provider })], new Map([["own", workLineModel("Completed", steps, Date.now())]])))[0];
+    expect(settled).toContain(
+      '<li class="work-thought"><div class="work-text"><p><strong>Plan</strong></p>\n</div></li>' +
+        '<li class="work-commentary"><div class="work-text"><ul>\n<li>one</li>\n</ul>\n</div></li>',
+    );
+  });
+
   it("keeps a settled turn without a reported duration to the model", () => {
     const model = workLineModel(
       "Completed",
