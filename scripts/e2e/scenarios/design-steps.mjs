@@ -212,7 +212,7 @@ export async function pickElement(window, selector, description, done, { shift =
 }
 
 /** The Area tool in the design bar (SPEC-024 T4.7). */
-export const AREA_TOOL = `${DESIGN_BAR} button[aria-label="Area"]`;
+export const AREA_TOOL = `${DESIGN_BAR} button[aria-label="Point or area"]`;
 
 /**
  * Drags with the real mouse over the design from `from` to `to`, points in the design's CSS pixels

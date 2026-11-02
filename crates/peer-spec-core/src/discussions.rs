@@ -78,10 +78,13 @@ impl Workbench {
             expected_revision,
             selection,
             AnchorKind::Passage,
+            None,
         )
     }
 
-    /// Captures a passage or an exact complete fenced Mermaid source span.
+    /// Captures a passage or an exact complete fenced Mermaid source span; on a diagram,
+    /// `diagram_place` narrows the anchor to the point or box the person pointed at (SPEC-034
+    /// D8). Errors: a place on a passage, or one outside the diagram (`InvalidInput`).
     pub fn start_inline_discussion_draft(
         &self,
         specification_id: &str,
@@ -90,13 +93,18 @@ impl Workbench {
         expected_revision: &str,
         selection: Utf16Range,
         kind: AnchorKind,
+        diagram_place: Option<crate::anchors::DiagramPlace>,
     ) -> Result<Draft, WorkbenchError> {
         self.start_selected_draft(
             specification_id,
             draft_id,
             relative_path,
             expected_revision,
-            &Selected::Source { selection, kind },
+            &Selected::Source {
+                selection,
+                kind,
+                diagram_place,
+            },
         )
     }
 
@@ -366,6 +374,7 @@ enum Selected<'a> {
     Source {
         selection: Utf16Range,
         kind: AnchorKind,
+        diagram_place: Option<crate::anchors::DiagramPlace>,
     },
     Design(&'a crate::design::requests::DesignPlaceTarget),
 }
@@ -374,10 +383,16 @@ impl Selected<'_> {
     /// Whether `anchor`, captured from its retained `source`, is this selection.
     fn matches(&self, anchor: &SourceAnchor, source: &[u8]) -> Result<bool, WorkbenchError> {
         Ok(match self {
-            Self::Source { selection, kind } => {
+            Self::Source {
+                selection,
+                kind,
+                diagram_place,
+            } => {
                 let range = crate::anchors::utf16_range_to_utf8(source, *selection)
                     .map_err(crate::anchor_error)?;
-                anchor.range() == range && anchor.kind() == *kind
+                anchor.range() == range
+                    && anchor.kind() == *kind
+                    && anchor.diagram_place() == *diagram_place
             }
             Self::Design(target) => target.selects(anchor),
         })
@@ -388,9 +403,12 @@ impl Selected<'_> {
         snapshot: &crate::anchors::SourceSnapshot,
     ) -> Result<SourceAnchor, crate::anchors::AnchorError> {
         match self {
-            Self::Source { selection, kind } => {
-                SourceAnchor::capture_utf16(snapshot, *selection, *kind)
-            }
+            Self::Source {
+                selection,
+                kind,
+                diagram_place,
+            } => SourceAnchor::capture_utf16(snapshot, *selection, *kind)
+                .and_then(|anchor| anchor.on_diagram_place(*diagram_place)),
             Self::Design(target) => target.capture(snapshot),
         }
     }

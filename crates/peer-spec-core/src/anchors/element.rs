@@ -65,6 +65,10 @@ pub struct ElementLandmarks {
     pub stand_in: Option<StandIn>,
     /// The region of an area on this screen; whole-design anchors only.
     pub region: Option<Region>,
+    /// The point a person pointed at on this element (SPEC-034 D8); element anchors only. An
+    /// encoding stored before points existed has none.
+    #[serde(default)]
+    pub point: Option<DesignPoint>,
 }
 
 /// The element the frame showed when it has no source place of its own (design §5): this anchor
@@ -125,6 +129,35 @@ impl Region {
     }
 }
 
+/// A point a person pointed at on one screen (SPEC-034 D8), in CSS pixels of the viewport it was
+/// pointed at, which it lies inside.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
+pub struct DesignPoint {
+    pub x: f64,
+    pub y: f64,
+    pub viewport_width: u32,
+    pub viewport_height: u32,
+}
+
+// Capture refuses non-finite coordinates (and JSON has none), so equality is reflexive.
+impl Eq for DesignPoint {}
+
+impl DesignPoint {
+    fn validate(&self) -> Result<(), AnchorError> {
+        if self.viewport_width > 0
+            && self.viewport_height > 0
+            && (0.0..=f64::from(self.viewport_width)).contains(&self.x)
+            && (0.0..=f64::from(self.viewport_height)).contains(&self.y)
+        {
+            Ok(())
+        } else {
+            Err(AnchorError::InvalidPoint)
+        }
+    }
+}
+
 impl StandIn {
     fn validate(&self) -> Result<(), AnchorError> {
         if self.path.len() <= ELEMENT_PATH_LIMIT
@@ -144,10 +177,12 @@ impl StandIn {
 /// What the interface selected on a design; the core derives the anchor's range and landmarks.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ElementPlace {
-    /// The element whose start tag begins at `offset` (its `data-ps-at`).
+    /// The element whose start tag begins at `offset` (its `data-ps-at`); `point` is set for a
+    /// point a person pointed at on it.
     Element {
         offset: u64,
         stand_in: Option<StandIn>,
+        point: Option<DesignPoint>,
     },
     /// The whole design; `region` is set for an area drawn on this screen.
     WholeDesign { region: Option<Region> },
@@ -160,6 +195,7 @@ impl ElementLandmarks {
             ElementScope::Element => ElementPlace::Element {
                 offset: range.start(),
                 stand_in: self.stand_in.clone(),
+                point: self.point,
             },
             ElementScope::WholeDesign => ElementPlace::WholeDesign {
                 region: self.region,
@@ -209,6 +245,14 @@ impl ElementLandmarks {
                         .number(u64::from(region.viewport_height));
                 },
             );
+        // Appended only when present, so anchors captured before points existed keep their digest.
+        if let Some(point) = &self.point {
+            encoder
+                .number(point.x.to_bits())
+                .number(point.y.to_bits())
+                .number(u64::from(point.viewport_width))
+                .number(u64::from(point.viewport_height));
+        }
     }
 }
 
@@ -225,23 +269,30 @@ impl SourceAnchor {
     ) -> Result<Self, AnchorError> {
         let text = std::str::from_utf8(snapshot.source()).map_err(|_| AnchorError::InvalidUtf8)?;
         let map = SourceMap::parse(text).map_err(|_| AnchorError::DesignTooLarge)?;
-        let (element, scope, stand_in, region) = match place {
-            ElementPlace::Element { offset, stand_in } => {
+        let (element, scope, stand_in, region, point) = match place {
+            ElementPlace::Element {
+                offset,
+                stand_in,
+                point,
+            } => {
                 if let Some(stand_in) = &stand_in {
                     stand_in.validate()?;
+                }
+                if let Some(point) = &point {
+                    point.validate()?;
                 }
                 let element = usize::try_from(offset)
                     .ok()
                     .and_then(|offset| map.element_at(offset))
                     .ok_or(AnchorError::NotAStartTag)?;
-                (element, ElementScope::Element, stand_in, None)
+                (element, ElementScope::Element, stand_in, None, point)
             }
             ElementPlace::WholeDesign { region } => {
                 if let Some(region) = &region {
                     region.validate()?;
                 }
                 let element = map.elements().first().ok_or(AnchorError::NoElement)?;
-                (element, ElementScope::WholeDesign, None, region)
+                (element, ElementScope::WholeDesign, None, region, None)
             }
         };
         let mut anchor =
@@ -255,6 +306,7 @@ impl SourceAnchor {
             text_excerpt: text_excerpt_of(&map, element),
             stand_in,
             region,
+            point,
         }));
         Ok(anchor)
     }

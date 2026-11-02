@@ -325,7 +325,17 @@
   border: 1.5px dashed var(--color-accent);
 }
 
-/* The Area tool's layer takes the pointer above the frame (AreaLayer); the overlay's badges stay above it. */
+/* A point (SPEC-034 D8) is a numbered pin centred on it, with no box. */
+.design-mark[data-point] {
+  border: none;
+  background: none;
+}
+
+.design-mark[data-point] > .design-badge {
+  box-shadow: 0 1px 3px rgb(0 0 0 / 30%);
+}
+
+/* The pointing tool's layer takes the pointer above the frame (AreaLayer); the overlay's badges stay above it. */
 .design-area-layer {
   position: absolute;
   inset: 0;

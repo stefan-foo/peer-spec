@@ -66,7 +66,7 @@ function renderSelection(keptPlaces = 0) {
       onSelectParent: parent,
       onSelectChild: child,
       onPosted: vi.fn(),
-      pictures: async (send) => send([]),
+      pictures: async (_current, send) => send([]),
       designSystem: null,
       componentRequest: null,
       edits: { style: { disabled: false, unavailable: null, onClick: style } },

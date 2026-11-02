@@ -93,6 +93,7 @@ export type DesignFrameCommand =
   | { name: "applyTweaks"; payload: { tweaks: { name: string; value: string }[] } }
   | { name: "revertPreviews"; payload: Record<string, never> }
   | { name: "scrollTo"; payload: { x: number; y: number } }
+  | { name: "pickAt"; payload: { x: number; y: number } }
   | { name: "setSteps"; payload: { steps: { step: string; selector: string }[] } };
 
 /**

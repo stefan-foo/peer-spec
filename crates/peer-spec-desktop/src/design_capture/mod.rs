@@ -66,6 +66,9 @@ pub(crate) struct DesignPictureClip {
     pub height: f64,
     /// The frame's drawn size divided by the design's CSS size; 1 when it is not scaled.
     pub frame_scale: f64,
+    /// The number of the request's point or area this clip is a close-up of (SPEC-034 D8);
+    /// `null` for the whole screen.
+    pub place: Option<u8>,
 }
 
 /// The managed state of design capture: the replies of the DevTools requests in flight and the
@@ -115,6 +118,7 @@ impl DesignCapture {
                 CapturedPicture {
                     screen_path: clip.screen_path,
                     variant: None,
+                    place: clip.place,
                     result: match result {
                         Ok(bytes) => CaptureResult::Captured(bytes),
                         Err(failure) => {
