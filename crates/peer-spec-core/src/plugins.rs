@@ -37,6 +37,8 @@ mod registry;
 pub(crate) mod test_support;
 mod validation;
 
+#[cfg(test)]
+pub(crate) use validation::Finding;
 pub(crate) use validation::{Findings, Refusal, Validation, ValidationCache, Verdict};
 pub use validation::{ModelChange, ModelChangeKind};
 

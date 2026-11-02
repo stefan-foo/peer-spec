@@ -569,6 +569,9 @@ impl CapturedPerson {
     }
 }
 
+/// Peer Spec as the author of a message or a request, as the agent reads it.
+const PEER_SPEC_AUTHOR: &str = "Peer Spec (the app)";
+
 /// A person as the agent reads them: the owner as "your user", by name when they chose one
 /// (`owner_name`).
 fn person_name(owner_name: Option<&str>, person: &CapturedPerson) -> String {
@@ -593,7 +596,7 @@ fn source_author_name(owner_name: Option<&str>, reply: &CapturedExcerptReply) ->
         return "a message that was withdrawn".into();
     };
     if source.actor == crate::conversations::Actor::PeerSpec.to_stored() {
-        "Peer Spec (the app)".into()
+        PEER_SPEC_AUTHOR.into()
     } else if source.actor == crate::conversations::Actor::LocalHuman.to_stored() {
         person_name(owner_name, &source.author)
     } else {
@@ -641,7 +644,7 @@ fn request_text(owner_name: Option<&str>, trigger: &CapturedMessage) -> String {
 /// Who wrote `message` as the agent reads it.
 fn author_name(owner_name: Option<&str>, message: &CapturedMessage) -> String {
     if message.is_peer_spec() {
-        return "Peer Spec (the app)".into();
+        return PEER_SPEC_AUTHOR.into();
     }
     let Some(author) = &message.author else {
         return if message.is_human() {
@@ -660,11 +663,14 @@ fn author_name(owner_name: Option<&str>, message: &CapturedMessage) -> String {
 /// The turn context's people line (SPEC-020 REQ-132.2): who `trigger` is from, whose agent it
 /// addressed (`addressed_to`; `None`: the discussion) and who wrote in `messages`, in the order of
 /// their first message. Older captures without identities do not identify any present person.
+/// An automatic fix (`automatic_fix`, SPEC-031 §4a) is a turn of `trigger` whose request is Peer
+/// Spec's, so it is from Peer Spec.
 fn turn_people(
     owner_name: Option<&str>,
     addressed_to: Option<&CapturedPerson>,
     trigger: &CapturedMessage,
     messages: &[CapturedMessage],
+    automatic_fix: bool,
 ) -> super::instructions::TurnPeople {
     let mut present: Vec<&CapturedPerson> = Vec::new();
     for author in messages
@@ -677,7 +683,11 @@ fn turn_people(
         }
     }
     super::instructions::TurnPeople {
-        from: author_name(owner_name, trigger),
+        from: if automatic_fix {
+            PEER_SPEC_AUTHOR.into()
+        } else {
+            author_name(owner_name, trigger)
+        },
         to: addressed_to.map_or_else(|| "the discussion".into(), agent_name),
         present: present
             .into_iter()
@@ -2541,7 +2551,9 @@ impl Capture {
     /// context (`peerspec_action`), a project discussion's context, the repository instructions,
     /// the design guide (`peerspec_design_guide`), the review-comment lookup and the extensions'
     /// agent notes (`peerspec_extensions`, SPEC-031 §5) as [`Self::write_turn_context`] decided,
-    /// then the untrusted entries. `means` is how the turn's agent can change its workspace; a
+    /// the instructions of the extension commands the person's message invokes
+    /// (`peerspec_extension_commands`, on every turn that invokes them), then the untrusted
+    /// entries. `means` is how the turn's agent can change its workspace; a
     /// turn without a workspace never states it. `paths` are the scratch and turn context the provider reaches
     /// when they are not the run's own (a Claude Code context's stable folder, SPEC-026 D10);
     /// `None` states the run's scratch and its capture's turn context.
@@ -2674,6 +2686,12 @@ impl Capture {
                 serde_json::json!({"kind":"application","value":note}),
             );
         }
+        if let Some(commands) = self.extensions.command_instructions() {
+            context.insert(
+                "peerspec_extension_commands".into(),
+                serde_json::json!({"kind":"application","value":commands}),
+            );
+        }
         if delivery.side_chat_start.is_some() {
             let start = side_chat_context_start(&manifest)?;
             context.insert(
@@ -2715,7 +2733,8 @@ impl Capture {
     /// changed; the constant paths, the web access, the selected passage, the review-comments
     /// note, the design request and the design guide only when they changed or were never
     /// given; the extensions' agent notes and a project discussion's context when their text
-    /// differs from what the context holds.
+    /// differs from what the context holds. Extension command instructions are not recorded:
+    /// they belong to the message that invokes them.
     /// The people line is worded from the whole capture. In a workspace the repository's
     /// instruction files (read outside `denied_reads`)
     /// are recorded for the turn: in full on a context's first turn and whenever they differ from
@@ -2748,6 +2767,7 @@ impl Capture {
             manifest.addressed_to.as_ref(),
             trigger,
             &manifest.messages,
+            manifest.correction.is_some(),
         ));
         let receipts: Vec<(String, i64)> =
             serde_json::from_value(continuation.sent_messages.clone())?;
@@ -4068,7 +4088,7 @@ Later.
             assert!(message.author.is_none());
             assert_eq!(author_name(Some("Alex"), &message), label);
             assert_eq!(serde_json::to_value(&message).unwrap(), recorded);
-            let people = turn_people(Some("Alex"), None, &message, &[message.clone()]);
+            let people = turn_people(Some("Alex"), None, &message, &[message.clone()], false);
             assert!(
                 people.present.is_empty(),
                 "unknown identity is never counted as the owner"
@@ -4108,12 +4128,13 @@ Later.
             Some(&CapturedPerson::Owner),
             &messages[2],
             &messages,
+            false,
         );
         assert_eq!((line.from.as_str(), line.to.as_str()), ("Anna", "you"));
         assert_eq!(line.present, ["Alex (your user)", "Anna"]);
         assert_eq!(author_name(Some("Alex"), &messages[1]), "you");
         assert_eq!(author_name(Some("Alex"), &messages[3]), "Anna's agent");
-        let unaddressed = turn_people(None, None, &messages[0], &messages);
+        let unaddressed = turn_people(None, None, &messages[0], &messages, false);
         assert_eq!(
             (unaddressed.from.as_str(), unaddressed.to.as_str()),
             ("your user", "the discussion")
@@ -4365,7 +4386,12 @@ Later.
             .unwrap();
         let active = input.manifest.read_extensions(&app.core, true).unwrap();
         assert_eq!(active.servers(Path::new("/copy")).unwrap().len(), 1);
-        assert!(active.note().unwrap().contains("/flow:design"));
+        assert!(
+            active
+                .command_instructions()
+                .unwrap()
+                .contains("/flow:design")
+        );
         let trigger = input
             .manifest
             .messages
@@ -4441,7 +4467,8 @@ Later.
         }));
         let automatic = input.manifest.read_extensions(&app.core, true).unwrap();
         assert_eq!(automatic.servers(Path::new("/copy")).unwrap().len(), 1);
-        assert!(!automatic.note().unwrap().contains("Commands invoked"));
+        assert!(automatic.note().is_some());
+        assert!(automatic.command_instructions().is_none());
         input
             .revise_instruction(
                 "/flow:design Revise the design",
@@ -4453,9 +4480,8 @@ Later.
                 .manifest
                 .read_extensions(&app.core, true)
                 .unwrap()
-                .note()
-                .unwrap()
-                .contains("Commands invoked")
+                .command_instructions()
+                .is_some()
         );
         input.manifest.reconciliation = Some(ReconciliationEvidence {
             origin_run_id: "origin".into(),
@@ -4464,7 +4490,8 @@ Later.
         });
         let reconciliation = input.manifest.read_extensions(&app.core, true).unwrap();
         assert_eq!(reconciliation.servers(Path::new("/copy")).unwrap().len(), 1);
-        assert!(!reconciliation.note().unwrap().contains("Commands invoked"));
+        assert!(reconciliation.note().is_some());
+        assert!(reconciliation.command_instructions().is_none());
     }
 
     #[test]
@@ -4518,7 +4545,7 @@ Later.
             )
             .unwrap();
         let revised = input.manifest.read_extensions(&app.core, true).unwrap();
-        assert!(revised.note().unwrap().contains("Commands invoked"));
+        assert!(revised.command_instructions().is_some());
         assert_eq!(revised.servers(Path::new("/copy")).unwrap().len(), 1);
         assert!(
             input
@@ -4624,12 +4651,7 @@ Later.
                 !correction.servers(Path::new("/copy")).unwrap().is_empty(),
                 expects_tools
             );
-            assert!(
-                !correction
-                    .note()
-                    .unwrap_or_default()
-                    .contains("Commands invoked")
-            );
+            assert!(correction.command_instructions().is_none());
             crate::agent::output::action_tests::reply(&app, &fixture.conversation_id, "Continue");
             let follow_up = request_edit_input(&fixture, &app);
             let active = follow_up.manifest.read_extensions(&app.core, true).unwrap();
@@ -4637,12 +4659,7 @@ Later.
                 !active.servers(Path::new("/copy")).unwrap().is_empty(),
                 expects_tools
             );
-            assert!(
-                !active
-                    .note()
-                    .unwrap_or_default()
-                    .contains("Commands invoked")
-            );
+            assert!(active.command_instructions().is_none());
             assert_eq!(
                 follow_up
                     .manifest
@@ -4654,6 +4671,154 @@ Later.
                 original
             );
         }
+    }
+
+    /// SPEC-031 §4a: an automatic fix is a turn of the person's message, but its request is Peer
+    /// Spec's, and its turn context says so as its prompt does; who it addresses and who wrote
+    /// here stay as on the person's turn.
+    #[test]
+    fn an_automatic_fix_is_from_peer_spec_in_the_turn_context() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let person = request_edit_input(&fixture, &app);
+        let mut fix = person.clone();
+        fix.correct(Some(super::super::corrections::Correction {
+            prompt: "Fix reported validator errors".into(),
+            evidence: super::super::corrections::CorrectionEvidence {
+                root_run_id: "root".into(),
+                origin_run_id: "origin".into(),
+                proposal_id: "proposal".into(),
+                run: crate::agent::RunCorrection {
+                    attempt: 1,
+                    limit: 3,
+                },
+            },
+        }));
+        let people = |frozen: &FrozenInput| {
+            let capture = continued_turn(&fixture, frozen, None, true);
+            let action = capture
+                .additional_context(EditingMeans::ConfinedCommands, None)
+                .unwrap()["peerspec_action"]["value"]
+                .as_str()
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap()
+                .to_owned();
+            let (from, rest) = action.split_once(" to ").unwrap();
+            (from.to_owned(), rest.to_owned())
+        };
+        let (person_from, person_rest) = people(&person);
+        let (fix_from, fix_rest) = people(&fix);
+        assert_ne!(person_from, "From Peer Spec (the app)");
+        assert_eq!(fix_from, "From Peer Spec (the app)");
+        assert_eq!(fix_rest, person_rest);
+    }
+
+    /// SPEC-031 §5: the extensions' notes reach a context once per text, while an extension
+    /// command's instructions come with every message that invokes it. A repeated command states
+    /// its instructions again without the notes the context holds; an automatic fix and a
+    /// follow-up keep the activation and state neither.
+    #[test]
+    fn extension_command_instructions_come_with_each_invocation_and_notes_once() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        crate::plugins::test_support::install_program(
+            &app,
+            &fixture.root,
+            "flow",
+            "Flow",
+            ".demo.yaml",
+        );
+        // The notes and command instructions `frozen`'s turn sends against `delivered`, and
+        // what its context then holds.
+        let turn = |frozen: &FrozenInput,
+                    delivered: Option<crate::agent::continuity::Delivered>| {
+            let mut capture = build(
+                &fixture.root.join("state"),
+                &uuid::Uuid::new_v4().to_string(),
+                frozen.clone(),
+                Some(WorkspaceContext {
+                    path: fixture.root.join("workspace"),
+                    notes: Vec::new(),
+                    base: Vec::new(),
+                }),
+                &Cancellation::new(),
+                &|| Ok(()),
+            )
+            .unwrap();
+            capture.extensions = frozen.manifest.read_extensions(&app.core, true).unwrap();
+            assert!(!capture.place().mcp_servers().unwrap().is_empty());
+            let continuing = delivered.is_some();
+            capture
+                .write_turn_context(
+                    &Continuation {
+                        delivered: delivered.unwrap_or_default(),
+                        ..Continuation::new_context()
+                    },
+                    continuing,
+                    true,
+                    &[],
+                    crate::agent::InputSupport::Supported,
+                )
+                .unwrap();
+            let context = capture
+                .additional_context(EditingMeans::ConfinedCommands, None)
+                .unwrap();
+            (
+                context["peerspec_extensions"].clone(),
+                context["peerspec_extension_commands"].clone(),
+                capture.delivered().unwrap().clone(),
+            )
+        };
+        let notes = serde_json::json!({"kind": "application",
+            "value": "Extensions active for this work:\nFlow: Flow note."});
+        let commands = serde_json::json!({"kind": "application",
+            "value": "Commands invoked in the current human message:\n/flow:design: Use the flow tools to design the model."});
+        let none = serde_json::Value::Null;
+
+        crate::agent::output::action_tests::reply(
+            &app,
+            &fixture.conversation_id,
+            "/flow:design Design retries",
+        );
+        let invoked = request_edit_input(&fixture, &app);
+        let (sent_notes, sent_commands, first) = turn(&invoked, None);
+        assert_eq!((sent_notes, sent_commands), (notes, commands.clone()));
+        assert!(first.extensions_digest.is_some());
+
+        crate::agent::output::action_tests::reply(
+            &app,
+            &fixture.conversation_id,
+            "/flow:design Add a timeout",
+        );
+        let repeated = request_edit_input(&fixture, &app);
+        let (sent_notes, sent_commands, held) = turn(&repeated, Some(first.clone()));
+        assert_eq!((sent_notes, sent_commands), (none.clone(), commands));
+        assert_eq!(held.extensions_digest, first.extensions_digest);
+
+        let mut fix = repeated.clone();
+        fix.correct(Some(super::super::corrections::Correction {
+            prompt: "Fix reported validator errors".into(),
+            evidence: super::super::corrections::CorrectionEvidence {
+                root_run_id: "root".into(),
+                origin_run_id: "origin".into(),
+                proposal_id: "proposal".into(),
+                run: crate::agent::RunCorrection {
+                    attempt: 1,
+                    limit: 3,
+                },
+            },
+        }));
+        let (sent_notes, sent_commands, held) = turn(&fix, Some(held));
+        assert_eq!((sent_notes, sent_commands), (none.clone(), none.clone()));
+        assert_eq!(held.extensions_digest, first.extensions_digest);
+
+        crate::agent::output::action_tests::reply(&app, &fixture.conversation_id, "Continue");
+        let follow_up = request_edit_input(&fixture, &app);
+        let (sent_notes, sent_commands, held) = turn(&follow_up, Some(held));
+        assert_eq!((sent_notes, sent_commands), (none.clone(), none));
+        assert_eq!(held.extensions_digest, first.extensions_digest);
     }
 
     /// A Request edit capture of the fixture's discussion with a workspace, built from `frozen`,
