@@ -211,7 +211,7 @@ export async function run(app) {
   // SCN-564: Component ▸ Edit on a screen's button opens the gallery's button, and Send is a request on the design system.
   await openDesign(window, HOME);
   await enterDesignMode(window);
-  await pickElement(window, "#go", "the dialog on the button", async () => (await dialogState(window)) !== null, { request: true });
+  await pickElement(window, "#go", "the dialog on the button", async () => (await dialogState(window)) !== null);
   await window.click(SELECTION_MENU);
   await window.waitForSelector(MENU);
   await chooseMenuEntry(window, "Component");

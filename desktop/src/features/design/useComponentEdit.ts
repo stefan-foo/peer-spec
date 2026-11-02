@@ -9,7 +9,7 @@ import { useDesignSystem } from "./useDesignSystem";
 
 /**
  * The design system's part of a design's selection dialog (SPEC-024 REQ-235.3, D52): the project's
- * design system for Component in the strip, Edit of a component of another specification (which
+ * design system for Component in the selection menu, Edit of a component of another specification (which
  * opens the design system's gallery in design mode), and, on the gallery, selecting the component
  * once its frame is ready and sending that selection as Edit component. Without a design system
  * with components nothing is offered (D67).

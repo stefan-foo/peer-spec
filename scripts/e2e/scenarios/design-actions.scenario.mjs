@@ -33,11 +33,11 @@ const turnStarts = (requests) =>
     : [];
 
 /** Selects `selector` in the design and waits for the dialog on it, with the field focused. */
-async function select(window, selector, quote, { request = true } = {}) {
+async function select(window, selector, quote) {
   await showPanelList(window);
   await window.waitUntil(`${selector} in the design`, () => inDesign(window, `document.querySelector(${JSON.stringify(selector)}) !== null`).catch(() => false), { timeout: 20_000 });
-  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false, { request });
-  if (request) await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
+  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false);
+  await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
 }
 
 /** Opens the dialog's "…" menu (clicked in the page: the dialog may still be settling after a resize). */

@@ -50,7 +50,7 @@ export interface DesignMode {
   propertiesOpen: boolean;
   /** Opens the properties panel, or closes it when it is open (Ctrl+Backslash, Cmd+Backslash). */
   toggleProperties: () => void;
-  /** Opens the properties panel (Style in the tool strip). */
+  /** Opens the properties panel (Style in the selection menu). */
   openProperties: () => void;
   closeProperties: () => void;
   /** The undo stack of a design, kept while the app runs (design §14). */
