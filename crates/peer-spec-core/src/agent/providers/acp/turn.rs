@@ -231,10 +231,7 @@ pub(in crate::agent) fn turn(
         prompt_id,
         answered: false,
         worked: false,
-        text: TextSegments::new(
-            kind.display_name(),
-            format!("{}-text", kind.id()),
-        ),
+        text: TextSegments::new(kind),
         message: None,
         messages: 0,
         open: None,
@@ -690,8 +687,8 @@ impl Live {
                         key
                     }
                 };
-                let commentary = self.text.append(&key, text)?;
-                self.steps.record(state, &run.run_id, commentary)?;
+                let commentary = self.text.append(&key, text, self.steps.len())?;
+                self.steps.insert(state, &run.run_id, commentary)?;
             }
             Some("tool_call" | "tool_call_update") => {
                 let id = client::required_text(provider, update, "toolCallId")?;

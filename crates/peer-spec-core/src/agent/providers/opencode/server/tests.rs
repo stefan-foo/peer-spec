@@ -509,6 +509,23 @@ fn earlier_text_parts_are_commentary_and_the_last_is_the_answer() {
         commentary(&server, &run.run_id),
         ["Reading the plan.", "Then the room."]
     );
+    // Each commentary row stays where its text was written, around the reasoning.
+    let kinds: Vec<_> = server
+        .app
+        .run_work_steps(&run.run_id)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .map(|step| step.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            crate::agent::RunWorkStepKind::Commentary,
+            crate::agent::RunWorkStepKind::ReasoningSummary,
+            crate::agent::RunWorkStepKind::Commentary
+        ]
+    );
     let messages = server.messages();
     assert!(
         messages.iter().any(|body| body == "I refined the stock shelf."),
