@@ -30,7 +30,8 @@ export function usePageExport(
   print: (() => Promise<void>) | null,
   failureTitle: string,
 ): PageExport {
-  const [platformReason, setPlatformReason] = useState<string | null>(null);
+  // `undefined` until the host answered: the entries stay disabled meanwhile, also where they cannot work.
+  const [platformReason, setPlatformReason] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState<"pdf" | "print" | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   useEffect(() => {
@@ -51,11 +52,12 @@ export function usePageExport(
     const reason =
       platformReason ??
       (busy === null ? null : busy === "pdf" ? "Exporting the PDF" : "Opening the print dialog");
+    const disabled = run === null || platformReason === undefined || reason !== null;
     return {
-      disabled: run === null || reason !== null,
+      disabled,
       unavailable: reason,
       onSelect: () => {
-        if (run === null || reason !== null) return;
+        if (disabled || run === null) return;
         setBusy(kind);
         setFailure(null);
         run()

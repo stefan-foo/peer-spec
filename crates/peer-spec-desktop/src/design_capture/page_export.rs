@@ -314,8 +314,11 @@ impl PageWindow {
                 )
             }
         };
+        // A lazy image beyond the small window never starts loading, so it would never complete:
+        // every image is made eager first, as the PDF shows the whole page.
         let settled = format!(
             "(async () => {{ {render}
+              for (const image of document.images) image.loading = 'eager';
               await Promise.all(Array.from(document.images, (image) => image.complete ? null :
                 new Promise((done) => {{
                   image.addEventListener('load', done, {{ once: true }});

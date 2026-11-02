@@ -661,13 +661,7 @@ impl DesignViews {
             )));
         }
         let path = view_path(&copy_id, &view.design);
-        let file_name = view
-            .design
-            .as_str()
-            .rsplit('/')
-            .next()
-            .unwrap_or_default()
-            .to_owned();
+        let file_name = view.design.file_name().to_owned();
         let copy = RegisteredView {
             window: to_window.to_owned(),
             specification_id: view.specification_id.clone(),

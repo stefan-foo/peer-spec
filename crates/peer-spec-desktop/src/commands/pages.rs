@@ -7,7 +7,7 @@
 //! macOS has no rendering path yet: [`page_export_unavailable`] says so and the interface disables
 //! the entries; the commands refuse there.
 
-use peer_spec_core::{Lane, WorkbenchError, WorkbenchFailure};
+use peer_spec_core::{Lane, Workbench, WorkbenchError, WorkbenchFailure};
 use tauri::{AppHandle, State};
 
 use super::{failure, submit, workbench};
@@ -41,19 +41,11 @@ pub async fn export_design_pdf(
 ) -> Result<(), WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     let label = crate::app_windows::new_page_window_label();
-    let copy = workbench
-        .copy_design_view(
-            window.label(),
-            &view_id,
-            &label,
-            &crate::content::origin_of(DESIGN_SCHEME),
-        )
-        .map_err(failure)?;
-    let page = ExportedPage::Design { url: copy.url };
+    let (file_name, page) = design_page(&workbench, &window, &view_id, &label)?;
     let pdf = render_pdf(app, capture.inner().clone(), label.clone(), page).await;
     // The copy ends with its window; this ends it also when no window was opened.
     workbench.end_design_views_of_window(&label);
-    save_pdf(&window, pdf?, &copy.file_name, "Export design as PDF").await
+    save_pdf(&window, pdf?, &file_name, "Export design as PDF").await
 }
 
 /// Prints the calling window's design view `view_id` alone: a window shows the page with the
@@ -69,23 +61,8 @@ pub async fn print_design(
 ) -> Result<(), WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     let label = crate::app_windows::new_page_window_label();
-    let copy = workbench
-        .copy_design_view(
-            window.label(),
-            &view_id,
-            &label,
-            &crate::content::origin_of(DESIGN_SCHEME),
-        )
-        .map_err(failure)?;
-    let page = ExportedPage::Design { url: copy.url };
-    let printed = print(
-        app,
-        capture.inner().clone(),
-        label.clone(),
-        &copy.file_name,
-        page,
-    )
-    .await;
+    let (file_name, page) = design_page(&workbench, &window, &view_id, &label)?;
+    let printed = print(app, capture.inner().clone(), label.clone(), &file_name, page).await;
     if printed.is_err() {
         workbench.end_design_views_of_window(&label);
     }
@@ -123,6 +100,25 @@ pub async fn print_document(
     let (name, page) = document_page(&launched, specification_id, relative_path).await?;
     let label = crate::app_windows::new_page_window_label();
     print(app, capture.inner().clone(), label, &name, page).await
+}
+
+/// The file name of the calling window's design view `view_id` and its page: a copy of the view
+/// registered for the page window `label`, which ends with that window.
+fn design_page(
+    workbench: &Workbench,
+    window: &tauri::WebviewWindow,
+    view_id: &str,
+    label: &str,
+) -> Result<(String, ExportedPage), WorkbenchFailure> {
+    let copy = workbench
+        .copy_design_view(
+            window.label(),
+            view_id,
+            label,
+            &crate::content::origin_of(DESIGN_SCHEME),
+        )
+        .map_err(failure)?;
+    Ok((copy.file_name, ExportedPage::Design { url: copy.url }))
 }
 
 /// The file name of the document `relative_path` and its page: the core's markup of the saved
