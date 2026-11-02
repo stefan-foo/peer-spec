@@ -187,3 +187,35 @@ These follow the reference patterns of the Codex app review pane, Cursor, Claude
   - Their caches stay outside the grant.
 - **Their agent notes** in `plugin.toml` no longer promise acceptance gates that exist only at Review changes. The new
   wording: "Peer Spec checks the file after your change and reports errors".
+
+### D11 Instructions in place of prompt templates
+
+**Today** (user, 2026-11-03: "maybe like hooks… for now adding a prefix for the prompt is enough"), Settings › Prompts edits
+three wrapping templates (`ask`, `request_edit`, `steer`, each holding `{{comment}}`) and the prompt refiner's instructions.
+They default to passing the message on unchanged.
+
+**The replacement** follows the common pattern of Codex custom instructions, Claude Code's appended system prompt and
+Cursor's user rules:
+
+- **One field.** Settings › Agent has **Instructions**, a multi-line field. Its text is sent ahead of every message to the
+  agent: requests, `/ask` and steering.
+- **Visibility.** It is not shown in the transcript; a request's details show what was sent.
+- **Prompt cache.** It is part of each message rather than of the launch instructions, so it never invalidates the provider's
+  prompt cache. A change applies from the next message.
+- **Scope.** Project-specific instructions stay where the agents already read them: `AGENTS.md` and `CLAUDE.md`.
+
+**What goes:**
+
+- the Prompts page;
+- the three templates;
+- the editable refiner instructions (the refiner keeps its built-in ones);
+- the draft and dirty guard that only that page used.
+
+**Migration:**
+
+- If `prompts.json` holds a customised `request_edit` template, its text with `{{comment}}` removed becomes the
+  instructions.
+- Otherwise the instructions are empty.
+- The file is then rewritten as `{"instructions": "…"}`.
+
+**Later, if needed:** hooks (programs run before a request) can be added. They are not part of this specification.

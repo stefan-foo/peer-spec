@@ -22,6 +22,7 @@ merged into it again once its validation finishes.
 | T5 | Access interface: composer chip, Settings › Agent, removal of the approval interface and conflict handling, Undo wiring into T2's card and page | D1–D3, D5, D6, D9 A3 and A8 | ui-access | pending (after T3, T4) |
 | T6 | MCP server, probes, `look_at_design`, "Viewed an image" row, removal of the look-again machinery | D7 | core-tools | pending (after T4) |
 | T7 | Add-on notes and scenarios | D10 | with T4 and T5 | pending |
+| T10 | Instructions in place of prompt templates (core and Settings) | D11 | with T5 | pending |
 | T9 | Git branches in one popover (no separate dialog) | user request 2026-11-03 | ui-git | done (typecheck only) |
 | T8 | Validation, docs, review, merge | all | main session | pending |
 
