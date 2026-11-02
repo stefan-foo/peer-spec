@@ -118,7 +118,11 @@ export async function run(app) {
         await openShareDialog(host, FIXTURE_SPECIFICATION);
         const dialog = `dialog[aria-label=${JSON.stringify(shareDialogName(FIXTURE_SPECIFICATION))}], dialog`;
         await choose(host, dialog, "Role of Anna", "commenter");
+        // Done is disabled while the role change is applied: a click before that is lost and the open dialog keeps the panel inert.
+        await host.waitUntil("Done to be enabled", () =>
+          host.evaluate(`[...document.querySelectorAll("dialog button")].some((button) => button.textContent === "Done" && !button.disabled)`));
         await host.clickByName("Done", { role: "button" });
+        await host.waitUntil("the Share dialog to close", () => host.evaluate(`document.querySelector("dialog[open]") === null`));
         await guest.waitUntil("Design mode to be enabled for the Commenter", async () => (await designButton(guest))?.disabled === false, { timeout: 60_000 });
       });
 
