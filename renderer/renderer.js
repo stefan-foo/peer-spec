@@ -1196,9 +1196,10 @@
     toggle.peerSpecWork = work;
     toggle.setAttribute("role", "button");
     toggle.tabIndex = 0;
-    // A failed turn needs the person, so its work opens by itself the first time it is shown; a fold is kept.
-    if (ownFailedWork(message, work) && !shownFailedWork.has(work.id)) {
-      shownFailedWork.add(work.id);
+    // A failed turn needs the person and a stopped one shows how far it got (SPEC-034 D5), so their work
+    // opens by itself the first time it is shown; a fold is kept.
+    if ((ownFailedWork(message, work) || work.matches("div.discussion-work.is-stopped")) && !shownOpenedWork.has(work.id)) {
+      shownOpenedWork.add(work.id);
       openedWork.add(work.id);
     }
     showWorkOpen(toggle, work, openedWork.has(work.id));
@@ -1209,7 +1210,8 @@
   // host offers as `span.discussion-work-action` marked `action-<name>`. Content carries no buttons, so the
   // renderer makes them; a click posts runFailureAction for the run the element names, and the host acts on it.
   const failureActionNames = ["retry", "newSession", "openSettings", "dismiss"];
-  const shownFailedWork = new Set();
+  // Failed and stopped work the renderer opened by itself, so a fold the person made is kept.
+  const shownOpenedWork = new Set();
 
   function ownFailedWork(message, work) {
     return work.matches("div.discussion-work.is-failed[id^='work-']")
@@ -1387,7 +1389,7 @@
     installCopyControls(stage);
     if (!preservePosition) {
       openedWork.clear();
-      shownFailedWork.clear();
+      shownOpenedWork.clear();
       openedDisclosures.clear();
     }
     else carryRunningWork(stage);

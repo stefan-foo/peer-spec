@@ -11,6 +11,10 @@ pub(super) const STEP_LIMIT: usize = 200;
 /// query and URL (SPEC-026 D6).
 pub(super) const WEB_STEP_LIMIT: usize = 500;
 pub(super) const DETAIL_LIMIT: usize = 4096;
+/// The longest commentary detail kept: the agent's own words are larger than a reasoning summary
+/// and are read in full, but stay bounded so a run's evidence does not grow with its text
+/// (SPEC-034 D5). The posted answer keeps its own, larger bound.
+pub(super) const COMMENTARY_LIMIT: usize = 16 * 1024;
 const LABEL_LIMIT: usize = 256;
 /// Shortest interval between two persisted writes of a turn's evidence (work steps, context usage).
 pub(super) const PERSIST_INTERVAL: Duration = Duration::from_millis(250);
@@ -30,6 +34,9 @@ pub enum RunWorkStepKind {
     WebSearch,
     /// A fetched page; the label and detail are its URL (SPEC-026 D6).
     WebFetch,
+    /// A message the agent wrote before its last one in the turn; the detail is its text
+    /// (SPEC-034 D5). Only the turn's last message is posted as the answer.
+    Commentary,
     Truncated,
     /// What Peer Spec observed about the turn itself, such as a provider refusing a feature it
     /// asked for; the label is the notice.

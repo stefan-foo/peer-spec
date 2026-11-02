@@ -1,5 +1,6 @@
 //! Codex app-server work metadata. Raw reasoning, command output and file diffs never enter evidence.
 use crate::agent::work_steps::{DETAIL_LIMIT, RunWorkStepKind as Kind, StepUpdate, bounded};
+use crate::agent::output::segments::commentary_step;
 use serde_json::Value;
 
 /// Decodes only item lifecycle and summary events; the session has already verified turn ownership.
@@ -44,6 +45,15 @@ pub(super) fn notification(method: &str, params: &Value) -> Vec<StepUpdate> {
     let ended = method == "item/completed";
     let mut steps = Vec::new();
     match item["type"].as_str() {
+        // A completed commentary message is a work step; the final answer is posted instead and
+        // an asynchronous message is the person's (SPEC-034 D5).
+        Some("agentMessage")
+            if ended && item["phase"] == "commentary" && item["delivery"] != "async" =>
+        {
+            if let Some(text) = item["text"].as_str() {
+                steps.extend(commentary_step(id.to_owned(), text));
+            }
+        }
         Some("reasoning") => {
             let summary = item["summary"].as_array().map(|parts| {
                 parts
@@ -220,6 +230,30 @@ mod tests {
     use super::*;
     use crate::review::test_support::ProposalFixture;
     use serde_json::json;
+
+    /// SPEC-034 D5: a completed commentary message is a commentary step without its trailer; a
+    /// final answer, an asynchronous message and a message still streaming are not.
+    #[test]
+    fn completed_commentary_messages_are_commentary_steps() {
+        let message = |phase: &str, text: &str| {
+            json!({"item":{"id":phase,"type":"agentMessage","phase":phase,"text":text}})
+        };
+        let steps = notification(
+            "item/completed",
+            &message("commentary", "Now check the variant.\n<!-- peer-spec\nreply: x\n-->"),
+        );
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].kind, Kind::Commentary);
+        assert_eq!(steps[0].id, "commentary");
+        assert_eq!(steps[0].detail.as_deref(), Some("Now check the variant."));
+        assert!(steps[0].started && steps[0].ended);
+        assert!(notification("item/started", &message("commentary", "Now")).is_empty());
+        assert!(notification("item/completed", &message("commentary", " \n")).is_empty());
+        assert!(notification("item/completed", &message("final_answer", "Done.")).is_empty());
+        let asynchronous = json!({"item":{"id":"a","type":"agentMessage","phase":"commentary",
+            "delivery":"async","text":"Working while you decide"}});
+        assert!(notification("item/completed", &asynchronous).is_empty());
+    }
 
     #[test]
     fn codex_work_steps_capture_reported_metadata_and_ignore_raw_reasoning_and_outputs() {

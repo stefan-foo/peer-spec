@@ -102,6 +102,11 @@
   user-select: text;
 }
 
+/* The agent's earlier messages of a settled turn read as its own words, like the interim message. */
+.agent-work-line li[data-commentary] .agent-work-text {
+  color: var(--color-text-secondary);
+}
+
 /* The interim message sits below the steps, folded or not, and scrolls past 150 px. */
 .agent-work-line .agent-work-interim {
   max-height: 150px;
