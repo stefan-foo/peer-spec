@@ -179,7 +179,7 @@ pub struct EditingActivity {
     /// Why the queue is paused; absent while it runs, or for a pause without a recorded reason.
     pub pause_reason: Option<QueuePauseReason>,
     /// The toolbar's warning: a request needs attention, or the queue is paused for a reason
-    /// other than the person's own Pause (a failure, a rejection, a restart or recovery).
+    /// other than the person's own Pause (a failure, a question, a restart or recovery).
     pub needs_attention: bool,
     pub mode_change_pending: bool,
     pub options: EditingOptions,

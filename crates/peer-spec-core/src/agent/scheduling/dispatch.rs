@@ -692,8 +692,8 @@ pub(super) fn claim_head(
                 "INSERT OR REPLACE INTO editing_worker_receipts(job_id,receipt) VALUES(?1,?2)",
                 params![job.job_id, serde_json::to_string(&receipt)?],
             )?;
-            // A failure, a rejection, a question or a recovery pauses the queue; a stopped
-            // request (Stop, Quit) ends without a result and lets the next one start.
+            // A failure, a question or a recovery pauses the queue; a rejected result (the
+            // person's own decision) and a stopped request (Stop, Quit) let the next one start.
             if let Some(reason) = settled.pause_reason() {
                 pause_queue(&tx, id, reason)?;
                 tx.commit()?;
@@ -816,7 +816,7 @@ pub(super) fn claim_head(
     }
     // Round-robin eligible specification heads; blocked review/recovery heads do not take turns.
     // A job waiting for review whose revision is pending does not hold its head (REQ-102.8).
-    let first: Option<String> = tx.query_row(&format!("SELECT e.specification_id FROM editing_specs e WHERE e.paused=0 AND EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND j.state IN('Queued','NeedsResubmission') AND j.mode=e.effective_mode AND (j.requires_job_id IS NULL OR EXISTS(SELECT 1 FROM editing_jobs p WHERE p.id=j.requires_job_id AND p.state IN('Applied','AlreadySatisfied')))) AND NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND j.mode!='ParallelSessions' AND (j.state IN('Running','RecoveryRequired','Failed','Rejected','NeedsClarification') OR (j.state='WaitingForReview' AND NOT {REVISION_PENDING}))) AND NOT EXISTS(SELECT 1 FROM source_reservations s WHERE s.specification_id=e.specification_id) AND NOT EXISTS(SELECT 1 FROM agent_reservations a JOIN agent_admissions i ON i.run_id=a.run_id WHERE a.specification_id=e.specification_id AND json_extract(i.input,'$.manifest.action.intent')='RequestEdit') AND NOT EXISTS(SELECT 1 FROM specifications s JOIN projects p ON p.id=s.project_id WHERE s.id=e.specification_id AND p.opened=0) ORDER BY e.last_dispatch_order,e.specification_id LIMIT 1"),[],|r|r.get(0)).optional()?;
+    let first: Option<String> = tx.query_row(&format!("SELECT e.specification_id FROM editing_specs e WHERE e.paused=0 AND EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND j.state IN('Queued','NeedsResubmission') AND j.mode=e.effective_mode AND (j.requires_job_id IS NULL OR EXISTS(SELECT 1 FROM editing_jobs p WHERE p.id=j.requires_job_id AND p.state IN('Applied','AlreadySatisfied')))) AND NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND j.mode!='ParallelSessions' AND (j.state IN('Running','RecoveryRequired','Failed','NeedsClarification') OR (j.state='WaitingForReview' AND NOT {REVISION_PENDING}))) AND NOT EXISTS(SELECT 1 FROM source_reservations s WHERE s.specification_id=e.specification_id) AND NOT EXISTS(SELECT 1 FROM agent_reservations a JOIN agent_admissions i ON i.run_id=a.run_id WHERE a.specification_id=e.specification_id AND json_extract(i.input,'$.manifest.action.intent')='RequestEdit') AND NOT EXISTS(SELECT 1 FROM specifications s JOIN projects p ON p.id=s.project_id WHERE s.id=e.specification_id AND p.opened=0) ORDER BY e.last_dispatch_order,e.specification_id LIMIT 1"),[],|r|r.get(0)).optional()?;
     if first.as_deref().is_some_and(|first| first != id) {
         tx.commit()?;
         return Ok(HeadClaim::Wait);

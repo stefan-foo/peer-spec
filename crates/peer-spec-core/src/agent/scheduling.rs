@@ -134,6 +134,72 @@ fn pause_queue(
     Ok(())
 }
 
+/// Skips the specification's ended requests that hold its queue until skipped, as Resume with
+/// `continue_after_failure` does. The caller unpauses the queue in the same transaction.
+fn skip_held_requests(tx: &rusqlite::Connection, id: &str) -> Result<(), WorkbenchError> {
+    tx.execute(
+        &format!(
+            "UPDATE editing_jobs SET state='Skipped',version=version+1 WHERE specification_id=?1 AND {}",
+            presentation::HOLDS_QUEUE_UNTIL_SKIPPED
+        ),
+        [id],
+    )?;
+    Ok(())
+}
+
+/// A person's new message in `conversation_id` continues its specification's queue when the
+/// queue waits only on what such a message answers, inside the caller's transaction: a request
+/// that failed (and the queue it paused: its message stays in the discussion, so the new turn
+/// carries it), the discussion's own unanswered question, a restart or a dispatch that could not
+/// start. Those requests become `Skipped`, as Resume skips them. A pause the person chose, a
+/// request needing recovery or resubmission, and another discussion's question keep the queue
+/// paused. The caller's publish of the queued run wakes the queue.
+pub(super) fn continue_for_new_message(
+    tx: &rusqlite::Connection,
+    conversation_id: &str,
+) -> Result<(), WorkbenchError> {
+    let paused: Option<(String, Option<String>)> = tx
+        .query_row(
+            "SELECT e.specification_id,e.reason FROM editing_specs e JOIN conversations c
+             ON c.specification_id=e.specification_id WHERE c.id=?1 AND e.paused=1
+             AND e.effective_mode!='ParallelSessions'",
+            [conversation_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((specification_id, reason)) = paused else {
+        return Ok(());
+    };
+    let reason = reason.as_deref().map(QueuePauseReason::from_stored);
+    if !matches!(
+        reason,
+        Some(
+            QueuePauseReason::RequestFailed
+                | QueuePauseReason::NeedsClarification
+                | QueuePauseReason::Restart
+                | QueuePauseReason::DispatchFailed
+        )
+    ) {
+        return Ok(());
+    }
+    let held: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE specification_id=?1 AND mode!='ParallelSessions'
+         AND (state IN('RecoveryRequired','NeedsResubmission')
+              OR (state='NeedsClarification' AND conversation_id!=?2)))",
+        params![specification_id, conversation_id],
+        |row| row.get(0),
+    )?;
+    if held {
+        return Ok(());
+    }
+    skip_held_requests(tx, &specification_id)?;
+    tx.execute(
+        "UPDATE editing_specs SET paused=0,reason=NULL,revision=revision+1 WHERE specification_id=?1",
+        [&specification_id],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod one_session_tests;
 #[cfg(test)]

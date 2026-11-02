@@ -58,7 +58,12 @@ impl AgentExtensions {
         let mut ids = std::collections::BTreeSet::new();
         let mut command_tools = false;
         for body in human_bodies {
-            for invocation in crate::extension_commands::decode(body)? {
+            // An earlier message's damaged selection selects nothing, as a disabled one does: it
+            // was posted without validation and must not refuse every later turn.
+            let Ok(invocations) = crate::extension_commands::decode(body) else {
+                continue;
+            };
+            for invocation in invocations {
                 // Historical invocation retains availability only while its contribution remains enabled.
                 let Ok(claim) = crate::extension_commands::resolve(&claims, &invocation) else {
                     continue;
@@ -256,6 +261,12 @@ mod tests {
             AgentExtensions::read(&app.core, &["> /flow:design\n\n`/flow:design`"], None, &[])
                 .unwrap();
         assert!(inert.note().is_none());
+        // An earlier message's damaged selection selects nothing instead of refusing the turn.
+        let damaged = "[/flow:design](peer-command:flow)";
+        let after_damage =
+            AgentExtensions::read(&app.core, &[damaged, "Continue"], Some("Continue"), &[])
+                .unwrap();
+        assert!(after_damage.note().is_none());
         app.set_plugin_enabled("flow", false).unwrap();
         let disabled_history =
             AgentExtensions::read(&app.core, &[body], Some("Continue"), &[]).unwrap();

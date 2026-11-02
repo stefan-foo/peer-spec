@@ -265,3 +265,65 @@ fn one_session_entering_with_queued_work_and_fresh_action_at_dispatch() {
     assert_eq!(second_claim.0.job_id, second.run_id);
     assert!(!second_claim.1.fresh_worker_context());
 }
+
+/// A person's new message continues a queue that a failed request paused, skipping the failed
+/// request as Resume does; a pause the person chose and another discussion's open question keep
+/// the queue paused.
+#[test]
+fn a_new_message_continues_a_queue_paused_by_a_failure() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+    let failed = enqueue(&app, &fixture.conversation_id, None);
+    ended(&app, &failed, "Failed", AgentRunStatus::Failed);
+    let other = new_conversation(&app, &fixture.specification_id, "Another discussion");
+    // Paused by the person: a new message waits.
+    ask(&app, &other);
+    let view = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(view.paused);
+    assert_eq!(view.pause_reason, Some(QueuePauseReason::User));
+    // Paused by the failure: a new message continues the queue without the failed request.
+    pause_queue(
+        &app.writer().unwrap().store.connection,
+        &fixture.specification_id,
+        QueuePauseReason::RequestFailed,
+    )
+    .unwrap();
+    ask(&app, &other);
+    let view = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(!view.paused);
+    assert_eq!(
+        view.jobs
+            .iter()
+            .find(|job| job.job_id == failed.run_id)
+            .unwrap()
+            .state,
+        EditingJobState::Skipped
+    );
+}
+
+#[test]
+fn another_discussions_question_keeps_the_queue_paused() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+    let asking = enqueue(&app, &fixture.conversation_id, None);
+    ended(
+        &app,
+        &asking,
+        "NeedsClarification",
+        AgentRunStatus::Completed,
+    );
+    pause_queue(
+        &app.writer().unwrap().store.connection,
+        &fixture.specification_id,
+        QueuePauseReason::NeedsClarification,
+    )
+    .unwrap();
+    let other = new_conversation(&app, &fixture.specification_id, "Another discussion");
+    ask(&app, &other);
+    let view = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(view.paused);
+    assert_eq!(
+        view.pause_reason,
+        Some(QueuePauseReason::NeedsClarification)
+    );
+}
