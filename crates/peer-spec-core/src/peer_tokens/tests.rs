@@ -70,7 +70,7 @@ fn tokens_are_labelled_for_each_reader() {
         )
     };
     let alex =
-        crate::reader::render_discussion_message(&body, &alexs_reader(), &no_references());
+        crate::reader::render_discussion_message(&body, &alexs_reader(), &no_references(), None);
     for expected in [
         span(pin(2), "peer-token", "@Jana"),
         span(pin(1), "peer-token is-reader", "@Alex"),
@@ -85,7 +85,7 @@ fn tokens_are_labelled_for_each_reader() {
             (pin(1), person("alex-id", "Alex", Some(pin(1)))),
         ]),
     };
-    let jana = crate::reader::render_discussion_message(&body, &jana, &no_references());
+    let jana = crate::reader::render_discussion_message(&body, &jana, &no_references(), None);
     for expected in [
         span(pin(2), "peer-token is-reader", "@Jana"),
         span(pin(1), "peer-token", "@Alex"),

@@ -18,6 +18,18 @@ Global discussion titles are optional. The first posted message supplies a short
 
 An agent may end its answer with a hidden trailer of up to three short replies the person is likely to send next (for example "Yes, make this change" after it offers to do something). The core removes the trailer from the answer and its streaming preview and stores the replies with the message. While that answer is the discussion's latest message, its owner sees the first reply as placeholder text in the empty composer addressed to their own agent. No reply buttons appear under the answer. **Tab** copies the suggestion into the editable draft and keeps focus there; it does not send. **Enter** then sends normally, using the composer's current model and reasoning level. Existing draft text is preserved, and Shift+Tab keeps normal focus navigation. A new message or a running turn removes the suggestion; other people's replies and composers addressed to Chat or another agent do not offer it. Focused validation: `npx vitest run src/features/composer/SkillInput.test.ts src/features/discussions/transcriptMarkup.test.ts` in `desktop/`; on Windows, `node scripts/e2e/run.mjs suggested-replies`.
 
+## Options in answers (desktop)
+
+An agent can offer a choice as cards (SPEC-034 D10). It writes one fenced block of the language `peer-spec-options` in its answer, holding JSON; only `options` and each `title` are required:
+
+```peer-spec-options
+{"question": "Which send button?", "multiple": false, "options": [
+  {"title": "Solid", "description": "Filled with the accent colour.", "preview": "<button>Send</button>"},
+  {"title": "Outline"}]}
+```
+
+The transcript shows the question, if any, and 2 to 4 quiet cards: a title, an optional line of text and an optional preview, a small piece of HTML and CSS shown in a frame with `sandbox=""` (no scripts, forms or navigation, no network, an opaque origin; the preview takes no pointer or focus). On your own agent's latest answer the cards are controls: a card sends **Option 2 — Outline** at once as your next message; with `"multiple": true` cards toggle and **Send** sends the chosen ones as a list. **Something else…** moves the focus to the composer. After a choice the cards stay, read-only, with the chosen ones marked; older answers, other people's agents' answers and a running turn's preview show the cards without controls. One choice per answer: the core checks again that the answer is still the latest (`send_option_choice`) and records the choice with its receipt. For a larger set the agent writes an HTML page into the specification and the block is `{"page": "proposals/buttons.html"}` (optional `title`, `description`, `question`); the card opens the page in the design view once it is in the specification. A block that breaks the format (more than 4 options, a page outside the specification, unknown fields, a second block) stays a visible code block whose tooltip says why. Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core options_block`, `pwsh scripts/test-core.ps1 -p peer-spec-core an_option_choice_is_sent_once`, `pwsh scripts/test-core.ps1 -p peer-spec-core renderer_protocol`; on Windows, `node scripts/e2e/run.mjs options`.
+
 ## Streaming answers
 
 Discussion answers now appear progressively in the live response area while Codex works. The answer text is shown as it arrives (the desktop app renders it as Markdown, see [the agent's work](agent-and-proposals.md#durable-agent-status-in-the-desktop-app)); a completed answer and the changes the agent made in its copy still pass the existing publication checks.

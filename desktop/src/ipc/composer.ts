@@ -227,6 +227,19 @@ export function sendSuggestedReply(
   return call("send_suggested_reply", { conversation_id: conversationId, message_id: messageId, index });
 }
 
+/**
+ * `send_option_choice`: sends the options `chosen` (0-based) of the options block in agent answer
+ * `messageId` as the person's next message and acts on it (SPEC-034 D10). One choice per answer;
+ * a `Conflict` failure means the answer is no longer the discussion's latest message.
+ */
+export function sendOptionChoice(
+  conversationId: string,
+  messageId: string,
+  chosen: readonly number[],
+): Promise<SuggestedReplyReceipt> {
+  return call("send_option_choice", { conversation_id: conversationId, message_id: messageId, chosen });
+}
+
 /** `submission_receipt`: the stored receipt of a submission; `null` means nothing was posted. */
 export function submissionReceipt(submissionId: string): Promise<SubmitReceipt | null> {
   return call("submission_receipt", { submission_id: submissionId });

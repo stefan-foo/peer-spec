@@ -308,6 +308,24 @@ pub async fn send_suggested_reply(
     .await
 }
 
+/// Sends the person's choice of the options `chosen` (0-based) of the options block in agent
+/// answer `message_id` as their next message and acts on it (SPEC-034 D10). One choice per
+/// answer: choosing again returns the first choice's receipt; `Conflict` when the answer is no
+/// longer the discussion's latest message.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn send_option_choice(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+    message_id: String,
+    chosen: Vec<u32>,
+) -> Result<SuggestedReplyReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.send_option_choice(&conversation_id, &message_id, &chosen)
+    })
+    .await
+}
+
 /// The stored receipt of `submission_id`; `null` means nothing was posted under this identity.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn submission_receipt(
