@@ -87,7 +87,8 @@ pub(in crate::agent) fn drive_turn(
         }
     }
     if result.is_err() {
-        session.decode_preview(run);
+        // Completed commentary is in the work steps; the partial answer is the rest (SPEC-034 D5).
+        run.provisional_text = session.output.partial();
     }
     session.work_steps.flush(state, &run.run_id)?;
     session.context_usage.flush(state, &run.run_id);

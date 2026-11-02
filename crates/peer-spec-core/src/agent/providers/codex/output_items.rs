@@ -135,6 +135,26 @@ impl OutputStream {
             commentary
         }
     }
+    /// What a turn that ended without an answer keeps as its partial answer: the final answer
+    /// it began, else its last unfinished commentary, without a trailer. Completed commentary is
+    /// in the turn's work steps (SPEC-034 D5), so it is not repeated here; empty when nothing is
+    /// left.
+    pub fn partial(&self) -> String {
+        let items = || self.order.iter().filter_map(|id| self.items.get(id));
+        items()
+            .filter(|item| item.phase.as_deref() == Some("final_answer"))
+            .map(|item| preview::without_trailer(&item.text))
+            .find(|text| !text.is_empty())
+            .or_else(|| {
+                items()
+                    .filter(|item| item.phase.as_deref() == Some("commentary") && !item.completed)
+                    .map(|item| preview::without_trailer(&item.text))
+                    .rfind(|text| !text.is_empty())
+            })
+            .unwrap_or_default()
+            .to_owned()
+    }
+
     /// Call only for the matching successfully completed turn, after request/turn validation.
     pub fn finish_for(&self, reconciliation: bool) -> Result<FinalOutput, WorkbenchError> {
         let id=self.final_id.as_ref().ok_or_else(||unavailable("The provider completed without an explicit final_answer item. Unknown-phase content remains provisional."))?;
@@ -148,5 +168,29 @@ impl OutputStream {
     #[cfg(test)]
     pub fn finish(&self) -> Result<FinalOutput, WorkbenchError> {
         self.finish_for(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// SPEC-034 D5: a turn ended without an answer keeps the final answer it began, else only its
+    /// unfinished commentary; completed commentary is already a work step.
+    #[test]
+    fn the_partial_answer_leaves_completed_commentary_to_the_steps() {
+        let mut stream = OutputStream::default();
+        let item = |id: &str, phase: &str, text: &str| {
+            json!({"id":id,"type":"agentMessage","phase":phase,"text":text})
+        };
+        stream.completed(&item("c1", "commentary", "Reading.")).unwrap();
+        assert_eq!(stream.partial(), "");
+        stream.started(&item("c2", "commentary", "")).unwrap();
+        stream.delta("c2", "Now the room").unwrap();
+        assert_eq!(stream.partial(), "Now the room");
+        stream.started(&item("f", "final_answer", "")).unwrap();
+        stream.delta("f", "Done\n<!-- peer").unwrap();
+        assert_eq!(stream.partial(), "Done");
     }
 }

@@ -869,8 +869,9 @@ impl Live<'_> {
                     run.effective_reasoning_effort = Some(configuration.reasoning_effort.clone());
                     persist(state, run)?;
                 }
-                Line::Preview => {
+                Line::Preview(commentary) => {
                     self.dirty = true;
+                    self.work_steps.record(state, &run.run_id, commentary)?;
                 }
                 Line::WorkSteps(steps) => {
                     if !self.initialized {

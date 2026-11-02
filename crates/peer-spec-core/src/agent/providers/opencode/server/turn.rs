@@ -41,7 +41,7 @@ use crate::agent::{
     AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
     capture::{Capture, SessionPlace},
     choice, continuity, images_unreadable,
-    output::{FINAL_LIMIT, FinalOutput, preview::without_trailer},
+    output::{FinalOutput, preview::without_trailer, segments::TextSegments},
     persistence,
     policy::ContainmentPolicy,
     questions,
@@ -263,7 +263,7 @@ pub(in crate::agent) fn turn(
         idle: false,
         execution_ended: false,
         stopping: false,
-        text: Text::default(),
+        text: TextSegments::new(PROVIDER.display_name(), format!("{}-text", PROVIDER.id())),
         full_access_authority: authority.reading_anywhere(),
         authority,
         web,
@@ -284,7 +284,9 @@ pub(in crate::agent) fn turn(
         },
     };
     let result = live.drive(state, run, capture, stop, commands);
-    run.provisional_text = without_trailer(&live.text.joined()).to_owned();
+    // A turn that ends without an answer keeps its last message as the partial answer; the
+    // earlier ones are its commentary steps (SPEC-034 D5).
+    run.provisional_text = without_trailer(live.text.answer()).to_owned();
     live.steps.flush(state, &run.run_id)?;
     live.usage.flush(state, &run.run_id);
     result
@@ -428,64 +430,6 @@ pub(super) fn segment(id: &str) -> Result<&str, WorkbenchError> {
     }
 }
 
-/// The answer text in stream order: each text part of each assistant message, replaced by its
-/// full value when it ends.
-#[derive(Default)]
-struct Text {
-    parts: Vec<(String, String)>,
-    length: usize,
-}
-
-impl Text {
-    fn part(&mut self, key: String) -> &mut String {
-        let index = match self.parts.iter().position(|(known, _)| *known == key) {
-            Some(index) => index,
-            None => {
-                self.parts.push((key, String::new()));
-                self.parts.len() - 1
-            }
-        };
-        &mut self.parts[index].1
-    }
-
-    fn append(&mut self, key: String, delta: &str) -> Result<(), WorkbenchError> {
-        self.bound(delta.len())?;
-        self.part(key).push_str(delta);
-        self.length += delta.len();
-        Ok(())
-    }
-
-    fn replace(&mut self, key: String, text: &str) -> Result<(), WorkbenchError> {
-        let part = self.part(key);
-        let previous = part.len();
-        *part = text.to_owned();
-        self.length = self.length - previous + text.len();
-        self.bound(0)
-    }
-
-    fn bound(&self, more: usize) -> Result<(), WorkbenchError> {
-        if self.length.saturating_add(more) > FINAL_LIMIT {
-            return Err(unavailable("OpenCode's answer exceeded 6 MiB."));
-        }
-        Ok(())
-    }
-
-    /// The parts joined with a blank line where one does not end a line already.
-    fn joined(&self) -> String {
-        let mut text = String::new();
-        for (_, part) in &self.parts {
-            if part.is_empty() {
-                continue;
-            }
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push_str("\n\n");
-            }
-            text.push_str(part);
-        }
-        text
-    }
-}
-
 /// The figures of the latest usage report.
 #[derive(Default)]
 struct Reading {
@@ -558,7 +502,9 @@ struct Live {
     /// The turn is stopping ([`Self::cancel`]): its requests are stop-time requests, and it
     /// stops once.
     stopping: bool,
-    text: Text,
+    /// The text parts of the turn's assistant messages, keyed by part; the last one is the answer
+    /// and earlier ones become commentary (SPEC-034 D5). A part's ended value replaces its deltas.
+    text: TextSegments,
     authority: FileAuthority,
     /// [`Self::authority`] under Full access, chosen per request as the mode is read.
     full_access_authority: FileAuthority,
@@ -657,12 +603,12 @@ impl Live {
                         "OpenCode completed with an unanswered request.",
                     ));
                 }
-                if !self.worked && self.text.joined().trim().is_empty() {
+                if !self.worked && self.text.answer().is_empty() {
                     return Err(crate::agent::no_output("OpenCode"));
                 }
                 let writer = state.writer()?;
                 continuity::acknowledged(&writer.store.connection, run, capture)?;
-                return FinalOutput::parse(&self.text.joined(), false);
+                return FinalOutput::parse(self.text.answer(), false);
             }
             self.steps.flush_due(state, &run.run_id)?;
             self.usage.flush_due(state, &run.run_id);
@@ -781,11 +727,13 @@ impl Live {
             }
             "session.text.delta" if root => {
                 let delta = data["delta"].as_str().ok_or_else(malformed)?;
-                self.text.append(part_key(data)?, delta)?;
+                let commentary = self.text.append(&part_key(data)?, delta)?;
+                self.steps.record(state, &run.run_id, commentary)?;
             }
             "session.text.ended" if root => {
                 let text = data["text"].as_str().ok_or_else(malformed)?;
-                self.text.replace(part_key(data)?, text)?;
+                let commentary = self.text.replace(&part_key(data)?, text)?;
+                self.steps.record(state, &run.run_id, commentary)?;
             }
             "session.reasoning.started" | "session.reasoning.delta" | "session.reasoning.ended" => {
                 self.reasoning(state, run, kind, data)?;
@@ -1705,17 +1653,6 @@ mod tests {
                 && cost(&Value::Null).is_none()
                 && cost(&json!("1")).is_none()
         );
-    }
-
-    #[test]
-    fn text_parts_join_in_order_and_ended_values_replace_their_deltas() {
-        let mut text = Text::default();
-        text.append("m1-0".into(), "I'll read").unwrap();
-        text.append("m1-0".into(), " it").unwrap();
-        text.replace("m1-0".into(), "I'll read it first.").unwrap();
-        text.append("m2-0".into(), "DONE").unwrap();
-        assert_eq!(text.joined(), "I'll read it first.\n\nDONE");
-        assert_eq!(text.length, "I'll read it first.".len() + 4);
     }
 
     #[test]
