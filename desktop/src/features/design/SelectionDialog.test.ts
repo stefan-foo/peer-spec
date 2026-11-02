@@ -66,7 +66,7 @@ function renderSelection(keptPlaces = 0) {
       onSelectParent: parent,
       onSelectChild: child,
       onPosted: vi.fn(),
-      pictures: async (send) => send([]),
+      pictures: async (_current, send) => send([]),
       designSystem: null,
       componentRequest: null,
       edits: { style: { disabled: false, unavailable: null, onClick: style } },
@@ -75,17 +75,41 @@ function renderSelection(keptPlaces = 0) {
   return { view, parent, child, style, cancel };
 }
 
+/** Opens the "…" menu and returns its entries by label. */
+function openMenu(container: HTMLElement): Map<string, HTMLButtonElement> {
+  click(query(container, '[aria-label="More selection actions"]'));
+  return new Map(
+    [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].map((item) => [
+      item.textContent?.trim() ?? "",
+      item,
+    ]),
+  );
+}
+
 describe("design selection controls", () => {
-  it("keeps direct styling and parent navigation usable without an agent or request field", () => {
+  it("opens the request composer as soon as the element is selected, with no Discuss action", () => {
+    const { view } = renderSelection();
+    expect(view.container.querySelector("textarea")).not.toBeNull();
+    expect(query(view.container, '[role="dialog"]').getAttribute("aria-label")).toBe("New discussion");
+    const labels = [...view.container.querySelectorAll("button")].map((button) => button.textContent);
+    expect(labels).not.toContain("Discuss…");
+    view.unmount();
+  });
+
+  it("keeps parent and child navigation in the header and the direct edits in the menu", () => {
     const { view, parent, child, style } = renderSelection();
-    expect(view.container.querySelector("textarea")).toBeNull();
     click(query(view.container, '[aria-label="Select parent"]'));
     click(query(view.container, '[aria-label="Select child"]'));
-    const styleButton = [...view.container.querySelectorAll("button")].find(
-      (button) => button.textContent === "Style",
-    );
-    if (styleButton === undefined) throw new Error("Style action is missing");
-    click(styleButton);
+    const entries = openMenu(view.container);
+    expect([...entries.keys()]).toEqual([
+      "Variations",
+      "Another place",
+      "Add states",
+      "Fill with realistic content",
+      "Check at other sizes",
+      "Style",
+    ]);
+    click(entries.get("Style") as HTMLButtonElement);
     expect(parent).toHaveBeenCalledOnce();
     expect(child).toHaveBeenCalledOnce();
     expect(style).toHaveBeenCalledOnce();
@@ -93,28 +117,26 @@ describe("design selection controls", () => {
     view.unmount();
   });
 
-  it("opens and closes the composer explicitly while retaining the selection", () => {
+  it("closes the selection with the close control and with Escape", () => {
     const { view, cancel } = renderSelection();
-    click(query(view.container, '[aria-expanded="false"]'));
-    expect(view.container.querySelector("textarea")).not.toBeNull();
-    click(query(view.container, '[aria-label="Close request"]'));
-    expect(view.container.querySelector("textarea")).toBeNull();
-    expect(cancel).not.toHaveBeenCalled();
-    pressKey(query(view.container, '[role="dialog"]'), "Escape");
+    click(query(view.container, '[aria-label="Clear selection"]'));
     expect(cancel).toHaveBeenCalledOnce();
+    pressKey(query(view.container, '[role="dialog"]'), "Escape");
+    expect(cancel).toHaveBeenCalledTimes(2);
     view.unmount();
   });
 
-  it("offers Variations in the compact controls and says why it is off", () => {
+  it("offers Variations in the menu and says why it is off", () => {
     const alone = renderSelection();
-    const variations = (container: HTMLElement) =>
-      [...container.querySelectorAll("button")].find((button) => button.textContent === "Variations");
-    // The compact controls open the request first, which then says whether it can send.
-    expect(variations(alone.view.container)?.disabled).toBe(false);
+    // The composer says whether it can send; with no agent configured that is why Variations is off.
+    const noAgent = openMenu(alone.view.container).get("Variations");
+    expect(noAgent?.disabled).toBe(true);
+    expect(noAgent?.title).toBe("No agent configured");
     alone.view.unmount();
     const several = renderSelection(1);
-    expect(variations(several.view.container)?.disabled).toBe(true);
-    expect(variations(several.view.container)?.title).toBe("Variations work on one place at a time");
+    const refused = openMenu(several.view.container).get("Variations");
+    expect(refused?.disabled).toBe(true);
+    expect(refused?.title).toBe("Variations work on one place at a time");
     several.view.unmount();
   });
 });

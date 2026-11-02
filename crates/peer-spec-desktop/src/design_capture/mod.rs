@@ -10,8 +10,9 @@
 //! ([`PendingReplies`]) and the reasons a picture is missing ([`CaptureFailure`]). The engine
 //! transport is in `cef` (Windows and Linux) and `macos` (a snapshot of the app's WebKit view,
 //! without access to the desktop). The core's look-again notice ([`look_again`]) renders the
-//! agent's copy in an off-screen capture window on platforms that support it. Frames cannot
-//! call capture commands.
+//! agent's copy in an off-screen capture window on platforms that support it, and
+//! [`page_export`] saves a design or a document as PDF or prints it from a window of its own
+//! (SPEC-034 D9). Frames cannot call capture commands.
 //!
 //! Depends on `peer-spec-core` for the limits and image headers; the core decides what it
 //! accepts and checks every picture again.
@@ -23,8 +24,10 @@ mod look_again;
 mod macos;
 #[cfg(target_os = "windows")]
 pub(crate) mod no_activate;
+mod page_export;
 
 pub(crate) use look_again::LookAgain;
+pub(crate) use page_export::{ExportedPage, PageFailure, unavailable as page_export_unavailable};
 
 use std::collections::HashMap;
 use std::fmt;
@@ -63,6 +66,9 @@ pub(crate) struct DesignPictureClip {
     pub height: f64,
     /// The frame's drawn size divided by the design's CSS size; 1 when it is not scaled.
     pub frame_scale: f64,
+    /// The number of the request's point or area this clip is a close-up of (SPEC-034 D8);
+    /// `null` for the whole screen.
+    pub place: Option<u8>,
 }
 
 /// The managed state of design capture: the replies of the DevTools requests in flight and the
@@ -112,6 +118,7 @@ impl DesignCapture {
                 CapturedPicture {
                     screen_path: clip.screen_path,
                     variant: None,
+                    place: clip.place,
                     result: match result {
                         Ok(bytes) => CaptureResult::Captured(bytes),
                         Err(failure) => {

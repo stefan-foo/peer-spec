@@ -11,7 +11,7 @@ use peer_spec_core::agent::{
     FollowUpDelivery, FollowUpList, FollowUpReceipt, FollowUpRequest, ProviderKind,
     SteerWithMessage, SubmitReceipt, SubmitRequest, SuggestedReplyReceipt,
 };
-use peer_spec_core::anchors::{AnchorKind, Utf16Range};
+use peer_spec_core::anchors::{AnchorKind, DiagramPlace, Utf16Range};
 use peer_spec_core::conversations::{
     ComposerPreferences, DiscussionOwner, DiscussionVisibility, Draft,
 };
@@ -75,8 +75,9 @@ pub async fn start_side_chat_draft(
 }
 
 /// Opens a composer for a new inline discussion on the resolved `selection` of `relative_path` at
-/// the displayed `expected_revision`; the core captures the source evidence. Repeating a
-/// `draft_id` with the same input returns the same composer.
+/// the displayed `expected_revision`; the core captures the source evidence. On a diagram,
+/// `diagram_place` is the point or box the person pointed at (SPEC-034 D8), `null` for the whole
+/// diagram. Repeating a `draft_id` with the same input returns the same composer.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn start_inline_discussion_draft(
     launched: State<'_, LaunchedWorkbench>,
@@ -85,6 +86,7 @@ pub async fn start_inline_discussion_draft(
     relative_path: String,
     expected_revision: String,
     selection: DocumentSelection,
+    diagram_place: Option<DiagramPlace>,
 ) -> Result<Draft, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
@@ -95,6 +97,7 @@ pub async fn start_inline_discussion_draft(
             &expected_revision,
             Utf16Range::new(selection.start_utf16, selection.end_utf16),
             AnchorKind::from(selection.kind),
+            diagram_place,
         )
     })
     .await
@@ -301,6 +304,24 @@ pub async fn send_suggested_reply(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.send_suggested_reply(&conversation_id, &message_id, index)
+    })
+    .await
+}
+
+/// Sends the person's choice of the options `chosen` (0-based) of the options block in agent
+/// answer `message_id` as their next message and acts on it (SPEC-034 D10). One choice per
+/// answer: choosing again returns the first choice's receipt; `Conflict` when the answer is no
+/// longer the discussion's latest message.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn send_option_choice(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+    message_id: String,
+    chosen: Vec<u32>,
+) -> Result<SuggestedReplyReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.send_option_choice(&conversation_id, &message_id, &chosen)
     })
     .await
 }

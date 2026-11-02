@@ -1895,6 +1895,7 @@ impl Fixture {
             role: WirePictureRole::Request,
             screen_path: DESIGN.into(),
             variant: None,
+            place: None,
             attachment: Some(attachment.id),
             no_picture_reason: None,
         }];

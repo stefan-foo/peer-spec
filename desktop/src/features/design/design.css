@@ -325,7 +325,17 @@
   border: 1.5px dashed var(--color-accent);
 }
 
-/* The Area tool's layer takes the pointer above the frame (AreaLayer); the overlay's badges stay above it. */
+/* A point (SPEC-034 D8) is a numbered pin centred on it, with no box. */
+.design-mark[data-point] {
+  border: none;
+  background: none;
+}
+
+.design-mark[data-point] > .design-badge {
+  box-shadow: 0 1px 3px rgb(0 0 0 / 30%);
+}
+
+/* The pointing tool's layer takes the pointer above the frame (AreaLayer); the overlay's badges stay above it. */
 .design-area-layer {
   position: absolute;
   inset: 0;
@@ -385,8 +395,7 @@ button.design-badge {
 }
 
 /*
- * The selection dialog: the comment box of comment anywhere (its look is reader.css's), the tool
- * strip at its side, below it in a narrow design.
+ * The selection dialog: the comment box of comment anywhere (its look is reader.css's).
  */
 .comment-composer.design-selection-dialog {
   z-index: var(--z-lifted);
@@ -404,8 +413,9 @@ button.design-badge {
   min-width: 0;
 }
 
-.comment-composer.design-selection-dialog[data-narrow] {
-  flex-direction: column;
+/* The dialog's chrome is not text to select; its field is. */
+.design-selection-dialog .comment-composer-quote {
+  user-select: none;
 }
 
 /* The element's name gives way before the design's. */
@@ -424,19 +434,12 @@ button.design-badge {
   color: var(--color-text-tertiary);
 }
 
-/* The parent control ends the quote line. */
+/* The parent and child controls, the "…" menu and the close control end the quote line. */
 .design-selection-parent {
   display: inline-flex;
   flex: none;
   align-items: center;
   margin-inline-start: auto;
-}
-
-.design-selection-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  align-items: center;
 }
 
 /* A PNG export contains the design alone; agent request pictures retain their place marks. */
@@ -451,41 +454,6 @@ button.design-badge {
     .design-area-layer
   ) {
   opacity: 0;
-}
-
-.design-tool-strip {
-  display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 128px;
-  padding-inline-start: var(--space-3);
-  border-inline-start: 1px solid var(--color-separator);
-}
-
-.design-tool-strip > .ps-button {
-  justify-content: flex-start;
-  width: 100%;
-}
-
-.design-selection-dialog[data-narrow] .design-tool-strip {
-  flex-direction: row;
-  flex-wrap: wrap;
-  min-width: 0;
-  padding-inline-start: 0;
-  padding-top: var(--space-2);
-  border-inline-start: 0;
-  border-top: 1px solid var(--color-separator);
-}
-
-.design-selection-dialog[data-narrow] .design-tool-strip > .ps-button {
-  width: auto;
-}
-
-.design-starters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
 }
 
 /*

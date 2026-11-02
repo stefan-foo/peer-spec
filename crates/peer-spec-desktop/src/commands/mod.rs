@@ -42,6 +42,7 @@ pub(crate) mod folders;
 pub(crate) mod history;
 pub(crate) mod locations;
 pub(crate) mod operations;
+pub(crate) mod pages;
 pub(crate) mod plugins;
 pub(crate) mod preferences;
 pub(crate) mod projects;

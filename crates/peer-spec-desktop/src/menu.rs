@@ -14,7 +14,7 @@
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager as _, Runtime};
 
-use crate::app_windows::{MAIN, focus_main, is_application_window};
+use crate::app_windows::{MAIN, focus_main, shows_interface};
 use crate::state::LaunchedWorkbench;
 
 /// The event the interface listens to: its payload is the id of a menu action.
@@ -330,7 +330,7 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     Menu::with_items(app, &[&file, &view])
 }
 
-/// Forwards a chosen menu action to the interface of the focused application window (the main
+/// Forwards a chosen menu action to the focused window that shows the interface (the main
 /// window when none is focused, for example while the menu has the focus); Quit always goes to the
 /// main window. A
 /// detached discussion window acts on its own discussion, so Find and Zoom must not reach the
@@ -348,7 +348,7 @@ pub(crate) fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
         app.webview_windows()
             .into_iter()
             .find(|(label, window)| {
-                is_application_window(label) && window.is_focused().unwrap_or(false)
+                shows_interface(label) && window.is_focused().unwrap_or(false)
             })
             .map_or_else(|| MAIN.to_owned(), |(label, _)| label)
     };

@@ -89,7 +89,15 @@
     [references.peerToken.pinAttribute, { tags: ["span"], valid: value => digestPattern.test(value) }],
     // A quote card names the message its excerpt came from; a side-chat link names its conversation.
     [references.sourceMessage.attribute, { tags: ["div"], valid: value => identifierPattern.test(value) }],
-    [references.sideChat.attribute, { tags: ["span"], valid: value => identifierPattern.test(value) }]
+    [references.sideChat.attribute, { tags: ["span"], valid: value => identifierPattern.test(value) }],
+    // An options block of an agent answer (SPEC-034 D10): its kind, each card's position and a card's preview as
+    // base64, which stays inert text until the renderer puts it in a sandboxed frame.
+    [references.options.attribute, { tags: ["div"], valid: value => value === "single" || value === "multiple" }],
+    [references.options.optionAttribute, { tags: ["div"], valid: value => /^[0-9]$/.test(value) && Number(value) < limits.maximumOptions }],
+    [references.options.previewAttribute, {
+      tags: ["div"],
+      valid: value => value.length <= Math.ceil(limits.maximumOptionPreviewBytes / 3) * 4 && /^[A-Za-z0-9+/]*={0,2}$/.test(value)
+    }]
   ]);
   const contentDataAttributes = ["data-ps-source", ...referenceRules.keys()];
   const inertContentAttributes = [...contentDataAttributes, "datetime"];
@@ -840,6 +848,164 @@
     revealQuotedMessage(event.target);
   });
 
+  // --- Options ----------------------------------------------------------------------------------------------------
+  // An agent answer's options block (SPEC-034 D10) arrives as `div.peer-options[data-ps-options]` with one
+  // `div.peer-option[data-ps-option]` per card; the core rendered it from the agent's block and marks a made choice
+  // (`is-answered`, `is-chosen`). The renderer shows each card's preview in a nested frame with `sandbox=""`: no
+  // scripts, forms, popups or navigation, an opaque origin, and the content policy this document passes on (no
+  // network, images only from the asset origin); the frame takes no pointer or focus, so the card stays the control.
+  // Only the latest message of the transcript, an answer of the person's own agent not yet answered, can be chosen
+  // from: a single-choice card sends at once; with `multiple`, cards toggle and Send sends them. "Something else…"
+  // asks the host to focus the composer. The host decides again whether the choice is still offered.
+  const optionsSelector = `${messageBodyPath} div.peer-options[${references.options.attribute}]`;
+  const optionCardSelector = `:scope > .peer-options-cards > div.peer-option[${references.options.optionAttribute}]`;
+  // The cards the person toggled in a multiple-choice block, by message, kept through transcript renders.
+  const optionSelections = new Map();
+
+  function optionPreviewDocument(html) {
+    const scheme = isDarkAppearance() ? "dark" : "light";
+    return `<!doctype html><html style="color-scheme:${scheme}"><head><meta charset="utf-8">`
+      + "<style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}"
+      + "body{display:grid;place-items:center;font:13px/1.4 system-ui,sans-serif}</style></head>"
+      + `<body>${html}</body></html>`;
+  }
+
+  function optionPreview(encoded) {
+    let html;
+    try {
+      html = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(encoded), character => character.charCodeAt(0)));
+    } catch {
+      return null;
+    }
+    const frame = document.createElement("iframe");
+    frame.className = "peer-option-preview";
+    frame.setAttribute("sandbox", "");
+    frame.setAttribute("loading", "lazy");
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    frame.srcdoc = optionPreviewDocument(html);
+    frame.peerSpecPreviewHtml = html;
+    return frame;
+  }
+
+  function optionsButton(className, label) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.textContent = label;
+    return button;
+  }
+
+  function installOptions(root) {
+    const messages = root.querySelectorAll(":scope > .discussion-transcript > article.discussion-message[id^='message-']");
+    const latest = messages[messages.length - 1] ?? null;
+    root.querySelectorAll(optionsSelector).forEach(block => {
+      const article = block.closest("article.discussion-message");
+      const messageID = messageIDOf(article);
+      const multiple = block.getAttribute(references.options.attribute) === "multiple";
+      const cards = Array.from(block.querySelectorAll(optionCardSelector));
+      cards.forEach(card => {
+        const encoded = card.getAttribute(references.options.previewAttribute);
+        const preview = encoded === null ? null : optionPreview(encoded);
+        if (preview) card.prepend(preview);
+      });
+      const open = messageID !== null && article === latest && article.matches(".is-agent.is-own:not(.is-app)")
+        && !block.classList.contains("is-answered");
+      if (!open) return;
+      block.classList.add("is-open");
+      const selected = multiple ? (optionSelections.get(messageID) ?? new Set()) : null;
+      if (selected) optionSelections.set(messageID, selected);
+      const group = block.querySelector(":scope > .peer-options-cards");
+      group.setAttribute("role", "group");
+      const question = block.querySelector(":scope > .peer-options-question");
+      group.setAttribute("aria-label", question?.textContent ?? "Options");
+      cards.forEach(card => {
+        const index = Number(card.getAttribute(references.options.optionAttribute));
+        card.tabIndex = 0;
+        card.setAttribute("role", multiple ? "checkbox" : "button");
+        if (selected) {
+          card.setAttribute("aria-checked", String(selected.has(index)));
+          card.classList.toggle("is-selected", selected.has(index));
+        }
+        card.peerSpecOption = { messageID, index, block };
+      });
+      const actions = document.createElement("div");
+      actions.className = "peer-options-actions";
+      const other = optionsButton("peer-options-other", "Something else…");
+      other.peerSpecOptions = { messageID, block };
+      actions.appendChild(other);
+      if (multiple) {
+        const send = optionsButton("peer-options-send", "Send");
+        send.hidden = selected.size === 0;
+        send.peerSpecOptions = { messageID, block };
+        actions.appendChild(send);
+      }
+      block.appendChild(actions);
+    });
+  }
+
+  function sendOptions(block, messageID, indices) {
+    block.classList.remove("is-open");
+    block.classList.add("is-sending");
+    block.querySelectorAll("div.peer-option[tabindex]").forEach(card => {
+      card.removeAttribute("tabindex");
+      card.setAttribute("aria-disabled", "true");
+    });
+    block.querySelectorAll(".peer-options-actions > button").forEach(button => { button.disabled = true; });
+    optionSelections.delete(messageID);
+    window.peerSpecPostToHost("chooseOptions", { generation: sourceGeneration, messageID, indices });
+  }
+
+  function chooseOption(card) {
+    const { messageID, index, block } = card.peerSpecOption;
+    if (!block.classList.contains("is-open")) return;
+    const selected = optionSelections.get(messageID);
+    if (!selected) {
+      card.classList.add("is-chosen");
+      sendOptions(block, messageID, [index]);
+      return;
+    }
+    if (selected.has(index)) selected.delete(index);
+    else selected.add(index);
+    card.classList.toggle("is-selected", selected.has(index));
+    card.setAttribute("aria-checked", String(selected.has(index)));
+    const send = block.querySelector(":scope > .peer-options-actions > .peer-options-send");
+    if (send) send.hidden = selected.size === 0;
+  }
+
+  documentRoot.addEventListener("click", event => {
+    const target = event.target instanceof Element ? event.target : null;
+    const card = target?.closest("div.peer-option");
+    if (card?.peerSpecOption) {
+      // A drag that selected a card's text is not a choice of it.
+      if (window.getSelection()?.isCollapsed === false) return;
+      event.preventDefault();
+      chooseOption(card);
+      return;
+    }
+    const button = target?.closest(".peer-options-actions > button");
+    if (!button?.peerSpecOptions || button.disabled) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const { messageID, block } = button.peerSpecOptions;
+    if (button.classList.contains("peer-options-other")) {
+      window.peerSpecPostToHost("chooseOtherOption", { generation: sourceGeneration, messageID });
+      return;
+    }
+    const selected = optionSelections.get(messageID);
+    if (selected && selected.size > 0) {
+      block.querySelectorAll("div.peer-option.is-selected").forEach(chosen => chosen.classList.add("is-chosen"));
+      sendOptions(block, messageID, Array.from(selected).sort((a, b) => a - b));
+    }
+  });
+
+  documentRoot.addEventListener("keydown", event => {
+    if ((event.key !== "Enter" && event.key !== " ") || !event.target.peerSpecOption || event.target.getAttribute("tabindex") === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    chooseOption(event.target);
+  });
+
   // --- Message selection ----------------------------------------------------------------------------------------
   // A selection inside the body of one posted message of a transcript can be replied to or started a side chat from
   // (SPEC-033): the renderer reports it as messageSelection and the host shows the bar. The range must lie in one
@@ -848,7 +1014,7 @@
   // range's text with white space collapsed; one over the limit is reported as too long, without text. Nulls clear.
   // A render keeps a selection that its message still shows as it was (a streamed update elsewhere in the transcript).
   // A scroll or a layout change reports the selection again, so the bar follows it.
-  const unquotableInMessage = ".discussion-work, .discussion-work-interim, .discussion-excerpt-replies, .discussion-side-chats";
+  const unquotableInMessage = ".discussion-work, .discussion-work-interim, .discussion-excerpt-replies, .discussion-side-chats, .peer-options-actions";
   const maximumExcerptCharacters = limits.maximumExcerptCharacters;
 
   function messageArticle(messageID) {
@@ -962,7 +1128,13 @@
   // At most the latest bounded update is retained for each live work element. Closed disclosures
   // keep their live step DOM untouched until opened; the element's lifetime owns its deferred list.
   const pendingWorkSteps = new WeakMap();
-  const workStepTags = new Set(["LI", "SPAN", "P", "CODE", "SMALL", "DETAILS", "SUMMARY", "PRE"]);
+  // A thought's or commentary's text arrives as the Markdown the core rendered (`div.work-text`, SPEC-034 D5): its
+  // blocks and inline formatting are display-only too.
+  const workStepTags = new Set([
+    "LI", "SPAN", "P", "CODE", "SMALL", "DETAILS", "SUMMARY", "PRE",
+    "DIV", "STRONG", "EM", "DEL", "UL", "OL", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "BR",
+    "TABLE", "THEAD", "TBODY", "TR", "TH", "TD"
+  ]);
   let workClockTimer = null;
 
   function workClockText(milliseconds) {
@@ -1146,7 +1318,9 @@
     const clock = next.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle > time.discussion-work-clock");
     if (clock && !Number.isFinite(Date.parse(clock.getAttribute("datetime") ?? ""))) return false;
     // Work is display-only text, notices and command disclosures, without links, references,
-    // application-owned identities or executable attributes. Unexpected element kinds fail closed.
+    // application-owned identities or executable attributes. A file citation in a rendered thought keeps its words
+    // (the settled transcript links it). Unexpected element kinds fail closed.
+    steps.querySelectorAll("a").forEach(link => link.replaceWith(...link.childNodes));
     const elements = Array.from(steps.querySelectorAll("*"));
     if (elements.some(element => !workStepTags.has(element.tagName))) return false;
     elements.forEach(element => {
@@ -1196,9 +1370,10 @@
     toggle.peerSpecWork = work;
     toggle.setAttribute("role", "button");
     toggle.tabIndex = 0;
-    // A failed turn needs the person, so its work opens by itself the first time it is shown; a fold is kept.
-    if (ownFailedWork(message, work) && !shownFailedWork.has(work.id)) {
-      shownFailedWork.add(work.id);
+    // A failed turn needs the person and a stopped one shows how far it got (SPEC-034 D5), so their work
+    // opens by itself the first time it is shown; a fold is kept.
+    if ((ownFailedWork(message, work) || work.matches("div.discussion-work.is-stopped")) && !shownOpenedWork.has(work.id)) {
+      shownOpenedWork.add(work.id);
       openedWork.add(work.id);
     }
     showWorkOpen(toggle, work, openedWork.has(work.id));
@@ -1209,7 +1384,8 @@
   // host offers as `span.discussion-work-action` marked `action-<name>`. Content carries no buttons, so the
   // renderer makes them; a click posts runFailureAction for the run the element names, and the host acts on it.
   const failureActionNames = ["retry", "newSession", "openSettings", "dismiss"];
-  const shownFailedWork = new Set();
+  // Failed and stopped work the renderer opened by itself, so a fold the person made is kept.
+  const shownOpenedWork = new Set();
 
   function ownFailedWork(message, work) {
     return work.matches("div.discussion-work.is-failed[id^='work-']")
@@ -1387,7 +1563,7 @@
     installCopyControls(stage);
     if (!preservePosition) {
       openedWork.clear();
-      shownFailedWork.clear();
+      shownOpenedWork.clear();
       openedDisclosures.clear();
     }
     else carryRunningWork(stage);
@@ -1399,6 +1575,7 @@
     installAttachments(stage);
     installQuoteCards(stage);
     installSideChatLinks(stage);
+    installOptions(stage);
     refreshRevealedMessageTime(stage);
     const retainedMessageSelection = captureMessageSelection();
     const retainedView = retainsSelection ? captureReadingState() : null;
@@ -1905,6 +2082,13 @@
       pointerBox?.classList.remove("pointer-target-visible");
       return;
     }
+    const [padX, padY] = target.kind === "word" || target.kind === "selection" ? [2, 1] : [6, 4];
+    placePointerBox(pointerTargetRect(target), padX, padY,
+      target.kind === "word" || target.kind === "selection" ? "text" : "element");
+  }
+
+  // Draws the pointer box around `rect` (client pixels), `padX` and `padY` outside it.
+  function placePointerBox(rect, padX, padY, kind) {
     let appeared = false;
     if (!pointerBox || !documentRoot.contains(pointerBox)) {
       pointerBox = document.createElement("div");
@@ -1915,12 +2099,10 @@
     } else if (!pointerBox.classList.contains("pointer-target-visible")) {
       appeared = true;
     }
-    const rect = pointerTargetRect(target);
     const rootRect = documentRoot.getBoundingClientRect();
     // Client rectangles include the host's magnification (zoom on the root); the box's own pixels are scaled by it.
     const scale = documentRoot.currentCSSZoom || 1;
-    const [padX, padY] = target.kind === "word" || target.kind === "selection" ? [2, 1] : [6, 4];
-    pointerBox.dataset.kind = target.kind === "word" || target.kind === "selection" ? "text" : "element";
+    pointerBox.dataset.kind = kind;
     // A box that appears starts at its target and only fades in; it glides only between targets.
     if (appeared) pointerBox.style.transition = "none";
     pointerBox.style.width = `${rect.width / scale + padX * 2}px`;
@@ -1938,10 +2120,118 @@
     if (!selection) return false;
     window.peerSpecPostToHost("commentTarget", {
       generation: sourceGeneration, mode, kind: target.kind, selection,
-      geometry: normalizedGeometry(pointerTargetRect(target))
+      geometry: normalizedGeometry(pointerTargetRect(target)), diagramPlace: null
     });
     return true;
   }
+
+  // Your agent mode on a rendered diagram (SPEC-034 D8): a click names the point and a drag the box it was pointed
+  // at, in fractions of the diagram's drawn size at zoom 1, instead of the whole diagram. The keyboard and Chat
+  // still name the whole diagram; a diagram that failed to render has no drawing and is named whole.
+  const diagramPlaceDragThreshold = 4;
+  // The radius of the box drawn around a point, in CSS pixels.
+  const diagramPointRadius = 8;
+  let diagramPlaceDrag = null;
+
+  function diagramDrawingAt(element, x, y) {
+    const container = element?.closest(".diagram-source");
+    const drawing = container?.querySelector("svg");
+    if (!container || !drawing || !documentRoot.contains(container)) return null;
+    const rect = drawing.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0 || x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
+      return null;
+    }
+    return { container, drawing };
+  }
+
+  // The dragged rectangle in client pixels, kept inside the drawing.
+  function diagramDragRect(drag) {
+    const rect = drag.drawing.getBoundingClientRect();
+    const clampX = value => Math.min(rect.right, Math.max(rect.left, value));
+    const clampY = value => Math.min(rect.bottom, Math.max(rect.top, value));
+    const left = clampX(Math.min(drag.startX, drag.endX));
+    const top = clampY(Math.min(drag.startY, drag.endY));
+    return new DOMRect(left, top, clampX(Math.max(drag.startX, drag.endX)) - left,
+      clampY(Math.max(drag.startY, drag.endY)) - top);
+  }
+
+  function diagramDragMoved(drag) {
+    return Math.hypot(drag.endX - drag.startX, drag.endY - drag.startY) >= diagramPlaceDragThreshold;
+  }
+
+  // The protocol's diagramPlace of a finished drag (a box) or click (a point), or null when it has no size.
+  function diagramPlaceOf(drag, box) {
+    const rect = drag.drawing.getBoundingClientRect();
+    const view = drag.drawing.viewBox?.baseVal;
+    const zoom = documentRoot.currentCSSZoom || 1;
+    const diagramWidth = Math.round(view && view.width > 0 ? view.width : rect.width / zoom);
+    const diagramHeight = Math.round(view && view.height > 0 ? view.height : rect.height / zoom);
+    if (!(diagramWidth >= 1 && diagramHeight >= 1)) return null;
+    const fraction = value => Math.min(1, Math.max(0, value));
+    if (box === null) {
+      return { x: fraction((drag.startX - rect.left) / rect.width), y: fraction((drag.startY - rect.top) / rect.height),
+        width: null, height: null, diagramWidth, diagramHeight };
+    }
+    if (box.width <= 0 || box.height <= 0) return null;
+    const x = fraction((box.left - rect.left) / rect.width);
+    const y = fraction((box.top - rect.top) / rect.height);
+    return { x, y, width: Math.min(1 - x, box.width / rect.width), height: Math.min(1 - y, box.height / rect.height),
+      diagramWidth, diagramHeight };
+  }
+
+  function postDiagramPlace(drag) {
+    const target = pointerElementTarget(drag.container);
+    const selection = target && pointerSelection(target);
+    const box = diagramDragMoved(drag) ? diagramDragRect(drag) : null;
+    const place = diagramPlaceOf(drag, box);
+    if (!selection || !place) return false;
+    const radius = diagramPointRadius * (documentRoot.currentCSSZoom || 1);
+    const rect = box ?? new DOMRect(drag.startX - radius, drag.startY - radius, radius * 2, radius * 2);
+    window.peerSpecPostToHost("commentTarget", {
+      generation: sourceGeneration, mode: "own_agent", kind: "diagram", selection,
+      geometry: normalizedGeometry(rect), diagramPlace: place
+    });
+    return true;
+  }
+
+  // Capturing, so that a press on a zoomed diagram draws a box instead of panning it.
+  document.addEventListener("pointerdown", event => {
+    if (pointerMode !== "own_agent" || event.button !== 0) return;
+    const element = event.target instanceof Element ? event.target : event.target?.parentElement;
+    if (!element || element.closest(pointerExcludedSelector)) return;
+    const diagram = diagramDrawingAt(element, event.clientX, event.clientY);
+    if (!diagram) return;
+    event.preventDefault();
+    event.stopPropagation();
+    diagramPlaceDrag = { pointerID: event.pointerId, ...diagram, startX: event.clientX, startY: event.clientY,
+      endX: event.clientX, endY: event.clientY };
+  }, true);
+  document.addEventListener("pointermove", event => {
+    const drag = diagramPlaceDrag;
+    if (!drag || event.pointerId !== drag.pointerID) return;
+    drag.endX = event.clientX;
+    drag.endY = event.clientY;
+    if (diagramDragMoved(drag)) {
+      pointerTarget = null;
+      placePointerBox(diagramDragRect(drag), 0, 0, "element");
+    }
+  }, true);
+  document.addEventListener("pointerup", event => {
+    const drag = diagramPlaceDrag;
+    if (!drag || event.pointerId !== drag.pointerID) return;
+    diagramPlaceDrag = null;
+    event.stopPropagation();
+    drag.endX = event.clientX;
+    drag.endY = event.clientY;
+    // The click that follows names nothing more.
+    pointerDragTargeted = postDiagramPlace(drag);
+    showPointerTarget(null);
+  }, true);
+  document.addEventListener("pointercancel", event => {
+    if (diagramPlaceDrag?.pointerID !== event.pointerId) return;
+    diagramPlaceDrag = null;
+    showPointerTarget(null);
+  }, true);
 
   function requestPointerMode(mode) {
     window.peerSpecPostToHost("pointerModeRequest", { generation: sourceGeneration, mode });
@@ -3194,6 +3484,11 @@
     if (renderedMarkup !== null) {
       void refreshDiagramAppearance();
     }
+    // An option preview states its colour scheme; a frame whose scheme differs from this document's is painted
+    // opaque, so each preview is written again in the new one.
+    documentRoot.querySelectorAll("iframe.peer-option-preview").forEach(frame => {
+      if (typeof frame.peerSpecPreviewHtml === "string") frame.srcdoc = optionPreviewDocument(frame.peerSpecPreviewHtml);
+    });
   }
   appearance.addEventListener("change", refreshAppearance);
   new MutationObserver(refreshAppearance).observe(document.documentElement, {

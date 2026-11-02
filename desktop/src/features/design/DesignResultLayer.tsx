@@ -1,7 +1,6 @@
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 
 import type {
-  AppliedResult,
   CookingRequest,
   DesignResult,
   DesignResults,
@@ -10,7 +9,7 @@ import type {
 } from "../../generated/bindings";
 import { type DrawnBox, drawnBox, regionBox } from "./designSelection";
 import type { PlaceMark, PlaceReports } from "./PlaceOverlay";
-import { AppliedBar, CookingMarker, ResultBar } from "./ResultBar";
+import { CookingMarker, ResultBar } from "./ResultBar";
 import type { StagePlacement } from "./useStagePlacement";
 
 /** The gap between a place and the bar under it, and the bar's margin from the stage's edges. */
@@ -27,30 +26,15 @@ function placeOffset(place: ResultPlace): number | null {
 /**
  * What a screen shows of its agent results (SPEC-024 design §18): the newest pending result (none
  * while a kept version is viewed), the older ones for the bar's menu, the automatically applied
- * edits until the next selection, the elements to outline and the places the frame measures for the
- * bar and the cooking markers.
+ * edits that can be reverted (the design bar's Applied chip, SPEC-034 D6; outlined while
+ * `appliedOpen`, its popover, is open), the elements to outline and the places the frame measures
+ * for the bar and the cooking markers.
  */
-export function useShownResult(results: DesignResults, viewing: boolean, selectionKey: string | null) {
+export function useShownResult(results: DesignResults, viewing: boolean, appliedOpen: boolean) {
   const shown = viewing ? null : (results.results[0] ?? null);
   const older = viewing ? [] : results.results.slice(1);
-  // The applied bar and its outlines show until the next selection (REQ-229.6).
-  const appliedId = results.applied?.summary.proposal_id ?? null;
-  const [seen, setSeen] = useState<{ selection: string | null; dismissed: ReadonlySet<string> }>(() => ({
-    selection: selectionKey,
-    dismissed: new Set(),
-  }));
-  if (seen.selection !== selectionKey) {
-    setSeen({
-      selection: selectionKey,
-      dismissed: selectionKey !== null && appliedId !== null ? new Set([...seen.dismissed, appliedId]) : seen.dismissed,
-    });
-  }
-  const { dismissed } = seen;
-  const applied: AppliedResult | null =
-    viewing || shown !== null || results.applied === null || dismissed.has(results.applied.summary.proposal_id)
-      ? null
-      : results.applied;
-  const outlined = shown?.changed_elements ?? applied?.changed_elements ?? [];
+  const applied = viewing ? null : results.applied;
+  const outlined = shown?.changed_elements ?? (appliedOpen ? applied?.changed_elements : undefined) ?? [];
   // A cooking request's place is in the saved design, so its marker shows only while that is shown.
   const cooking = viewing || shown !== null ? [] : results.cooking;
   const measured = [
@@ -76,17 +60,16 @@ function boxOf(place: ResultPlace, reports: PlaceReports, viewport: Pick<DesignV
 }
 
 /**
- * The results' controls over the design: the result bar (or the applied bar) under the request's
- * first place, kept inside the stage and clear of the floating Discussions panel, at the top of the
- * design when the place is not drawn; and a "Cooking" marker at the first place of each request the
- * agent cooks (D66).
+ * The results' controls over the design: the result bar under the request's first place, kept
+ * inside the stage and clear of the floating Discussions panel, at the top of the design when the
+ * place is not drawn; and a "Cooking" marker at the first place of each request the agent cooks
+ * (D66). Applied edits have the design bar's chip instead (SPEC-034 D6).
  */
 export function DesignResultLayer({
   cooking,
   stillCooking,
   shown,
   older,
-  applied,
   reports,
   viewport,
   scale,
@@ -102,7 +85,6 @@ export function DesignResultLayer({
   stillCooking: boolean;
   shown: DesignResult | null;
   older: readonly DesignResult[];
-  applied: AppliedResult | null;
   reports: PlaceReports;
   viewport: Pick<DesignViewport, "width" | "height">;
   scale: number;
@@ -129,7 +111,7 @@ export function DesignResultLayer({
     return () => {
       observer.disconnect();
     };
-  }, [shown, applied]);
+  }, [shown]);
 
   const { origin, stage, covered } = placement;
   const inStage = (box: DrawnBox) => ({
@@ -192,7 +174,6 @@ export function DesignResultLayer({
           onDecided={onDecided}
         />
       )}
-      {applied !== null && <AppliedBar applied={applied} style={barStyle()} barRef={bar} onChanges={onChanges} />}
     </>
   );
 }

@@ -337,11 +337,102 @@ impl Workbench {
     ) -> Result<SuggestedReplyReceipt, WorkbenchError> {
         crate::conversations::valid_id(conversation_id)?;
         crate::conversations::valid_id(message_id)?;
-        let submission_id = suggested_reply_identity(message_id, index);
-        if let Some(receipt) = stored_reply_receipt(&*self.core.reads()?, &submission_id)? {
+        self.send_offered_reply(
+            conversation_id,
+            message_id,
+            &offer_identity("suggested-reply", message_id, Some(index)),
+            SUGGESTED_REPLY_DIGEST,
+            |connection| {
+                let text = crate::conversations::offered_reply(
+                    connection,
+                    conversation_id,
+                    message_id,
+                    index as usize,
+                )?
+                .ok_or_else(|| {
+                    WorkbenchError::Conflict(
+                        "This suggested reply is no longer offered: the discussion changed.".into(),
+                    )
+                })?;
+                Ok((text, None))
+            },
+        )
+    }
+
+    /// Sends the person's choice of the options `chosen` (0-based) of the options block in agent
+    /// answer `message_id` (SPEC-034 D10) as their message to their own agent, worded by
+    /// [`crate::options_block::OptionsBlock::choose`] ("Option 2 — Outline"), and acts on it as
+    /// [`Self::send_suggested_reply`] does. The answer must still be the discussion's latest
+    /// message, written by the local person's own agent, and its first options block must be a
+    /// valid cards block. The choice is recorded with the receipt, so the transcript shows it on
+    /// the cards. Idempotent by the answer: one choice per options block; choosing again returns
+    /// the stored receipt of the first choice.
+    ///
+    /// Errors: `Conflict` when the answer is no longer the latest message (someone wrote since);
+    /// `InvalidInput` when it offers no options or the choice does not fit them; those of
+    /// [`Self::submit_and_act`].
+    pub fn send_option_choice(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        chosen: &[u32],
+    ) -> Result<SuggestedReplyReceipt, WorkbenchError> {
+        crate::conversations::valid_id(conversation_id)?;
+        crate::conversations::valid_id(message_id)?;
+        self.send_offered_reply(
+            conversation_id,
+            message_id,
+            &offer_identity("option-choice", message_id, None),
+            OPTION_CHOICE_DIGEST,
+            |connection| {
+                let body = crate::conversations::latest_own_answer(
+                    connection,
+                    conversation_id,
+                    message_id,
+                )?
+                .ok_or_else(|| {
+                    WorkbenchError::Conflict(
+                        "These options can no longer be chosen: the discussion changed.".into(),
+                    )
+                })?;
+                let block = match crate::options_block::first_in(&body) {
+                    Some(Ok(block)) => block,
+                    Some(Err(error)) => {
+                        return Err(WorkbenchError::InvalidInput(format!(
+                            "This answer's options are not shown: {error}."
+                        )));
+                    }
+                    None => {
+                        return Err(WorkbenchError::InvalidInput(
+                            "This answer offers no options.".into(),
+                        ));
+                    }
+                };
+                let choice = block.choose(chosen)?;
+                Ok((choice.text, Some(choice.chosen)))
+            },
+        )
+    }
+
+    /// Posts what agent answer `message_id` offers as the person's message to their own agent and
+    /// acts on it (a suggested reply or a choice of options), idempotent by `submission_id`
+    /// under `digest`. In one transaction, `offered` reads the text the answer still offers (and,
+    /// for a choice, the options chosen) or refuses; the message is posted and acted on as
+    /// [`Self::submit_and_act`] would (the same queueing rules, an answer only where the
+    /// discussion offers no edits) with the choice the discussion's composer would send (its
+    /// saved model and reasoning level, else the Settings defaults), and the receipt is stored.
+    fn send_offered_reply(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        submission_id: &str,
+        digest: &str,
+        offered: impl FnOnce(&Connection) -> Result<(String, Option<Vec<u32>>), WorkbenchError>,
+    ) -> Result<SuggestedReplyReceipt, WorkbenchError> {
+        if let Some(receipt) = stored_reply_receipt(&*self.core.reads()?, submission_id, digest)? {
             return Ok(receipt);
         }
-        let _in_flight = self.agents.begin_submission(&submission_id);
+        let _in_flight = self.agents.begin_submission(submission_id);
         let (owner, choice) = {
             let reads = self.core.reads()?;
             (
@@ -360,20 +451,10 @@ impl Workbench {
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        if let Some(receipt) = stored_reply_receipt(&transaction, &submission_id)? {
+        if let Some(receipt) = stored_reply_receipt(&transaction, submission_id, digest)? {
             return Ok(receipt);
         }
-        let text = crate::conversations::offered_reply(
-            &transaction,
-            conversation_id,
-            message_id,
-            index as usize,
-        )?
-        .ok_or_else(|| {
-            WorkbenchError::Conflict(
-                "This suggested reply is no longer offered: the discussion changed.".into(),
-            )
-        })?;
+        let (text, chosen) = offered(&transaction)?;
         let posted = uuid::Uuid::new_v4().to_string();
         crate::conversations::post_question_answer(&transaction, conversation_id, &posted, &text)?;
         let conversation =
@@ -393,7 +474,7 @@ impl Workbench {
             self.act(
                 &state,
                 &transaction,
-                &submission_id,
+                submission_id,
                 (conversation_id, &posted, conversation.message_version),
                 intent,
                 None,
@@ -406,14 +487,17 @@ impl Workbench {
             message_id: posted.clone(),
             action,
         };
+        let stored = match chosen {
+            Some(chosen) => serde_json::to_string(&StoredOptionChoice {
+                receipt: receipt.clone(),
+                options_message_id: message_id.to_owned(),
+                chosen,
+            })?,
+            None => serde_json::to_string(&receipt)?,
+        };
         transaction.execute(
             "INSERT INTO submission_receipts(submission_id,content_digest,message_id,receipt) VALUES(?1,?2,?3,?4)",
-            params![
-                submission_id,
-                SUGGESTED_REPLY_DIGEST,
-                posted,
-                serde_json::to_string(&receipt)?
-            ],
+            params![submission_id, digest, posted, stored],
         )?;
         transaction.commit()?;
         crate::conversations::publish_changed(&state, conversation_id)?;
@@ -908,11 +992,30 @@ pub(super) fn started_or_queued(
 
 /// The content digest a suggested reply's receipt records; its identity names the reply.
 const SUGGESTED_REPLY_DIGEST: &str = "suggested-reply";
+/// The content digest an option choice's receipt records (SPEC-034 D10); its identity names the
+/// answer whose options were chosen.
+const OPTION_CHOICE_DIGEST: &str = "option-choice";
 
-/// The submission identity of suggested reply `index` of `message_id`: a UUID-shaped digest, so
-/// the same reply always names the same receipt and run.
-fn suggested_reply_identity(message_id: &str, index: u32) -> String {
-    let digest = crate::files::digest(format!("suggested-reply\n{message_id}\n{index}").as_bytes());
+/// The receipt row of an option choice: the receipt the interface gets back, with the answer
+/// whose options were chosen and which (0-based, ascending), so the transcript marks them. It
+/// reads as the plain receipt too ([`stored_reply_receipt`]).
+#[derive(Serialize, Deserialize)]
+struct StoredOptionChoice {
+    #[serde(flatten)]
+    receipt: SuggestedReplyReceipt,
+    options_message_id: String,
+    chosen: Vec<u32>,
+}
+
+/// The submission identity of what agent answer `message_id` offers (`kind`, and the reply's
+/// position among several): a UUID-shaped digest, so the same offer always names the same
+/// receipt and run.
+fn offer_identity(kind: &str, message_id: &str, index: Option<u32>) -> String {
+    let source = match index {
+        Some(index) => format!("{kind}\n{message_id}\n{index}"),
+        None => format!("{kind}\n{message_id}"),
+    };
+    let digest = crate::files::digest(source.as_bytes());
     let hex: String = digest
         .chars()
         .filter(char::is_ascii_hexdigit)
@@ -929,20 +1032,42 @@ fn suggested_reply_identity(message_id: &str, index: u32) -> String {
     )
 }
 
-/// The stored receipt of a suggested reply's identity.
+/// The stored receipt of an offer's identity under `digest`.
 fn stored_reply_receipt(
     connection: &Connection,
     submission_id: &str,
+    digest: &str,
 ) -> Result<Option<SuggestedReplyReceipt>, WorkbenchError> {
     connection
         .query_row(
             "SELECT receipt FROM submission_receipts WHERE submission_id=?1 AND content_digest=?2",
-            params![submission_id, SUGGESTED_REPLY_DIGEST],
+            params![submission_id, digest],
             |row| row.get::<_, String>(0),
         )
         .optional()?
         .map(|receipt| serde_json::from_str(&receipt).map_err(Into::into))
         .transpose()
+}
+
+/// The options the person chose from agent answers of `conversation_id` (SPEC-034 D10), by
+/// answer, 0-based and ascending. A stored choice that cannot be read fails the read.
+pub(crate) fn option_choices(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<std::collections::HashMap<String, Vec<u32>>, WorkbenchError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT r.receipt FROM submission_receipts r JOIN messages m ON m.id=r.message_id
+         WHERE r.content_digest=?1 AND m.conversation_id=?2",
+    )?;
+    let rows = statement.query_map(params![OPTION_CHOICE_DIGEST, conversation_id], |row| {
+        row.get::<_, String>(0)
+    })?;
+    let mut choices = std::collections::HashMap::new();
+    for row in rows {
+        let stored: StoredOptionChoice = serde_json::from_str(&row?)?;
+        choices.insert(stored.options_message_id, stored.chosen);
+    }
+    Ok(choices)
 }
 
 fn identity_in_use() -> WorkbenchError {

@@ -32,6 +32,7 @@ fn clip(width: f64, height: f64, frame_scale: f64) -> DesignPictureClip {
         width,
         height,
         frame_scale,
+        place: None,
     }
 }
 

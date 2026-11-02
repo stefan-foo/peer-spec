@@ -403,6 +403,7 @@ fn captured() -> Vec<CapturedPicture> {
     vec![CapturedPicture {
         screen_path: DESIGN.into(),
         variant: None,
+        place: None,
         result: CaptureResult::Captured(png(786, 1704)),
     }]
 }
@@ -888,6 +889,7 @@ fn skips_post_the_reason_and_release_the_follow_ups() {
             vec![CapturedPicture {
                 screen_path: DESIGN.into(),
                 variant: None,
+                place: None,
                 result: CaptureResult::Failed("The frame did not load".into()),
             }],
         )
@@ -907,6 +909,7 @@ fn skips_post_the_reason_and_release_the_follow_ups() {
         vec![CapturedPicture {
             screen_path: DESIGN.into(),
             variant: None,
+            place: None,
             result: CaptureResult::Failed(reason),
         }]
     };

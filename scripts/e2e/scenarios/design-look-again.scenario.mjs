@@ -19,7 +19,7 @@ import { StepFailure } from "../window.mjs";
 import { fixtureSpecification } from "./agent-edit.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { PANEL_THREAD, addFixtureProject, pinDiscussionsPanel, setRecipient, showDiscussionsPanel, showPanelList } from "./fixture-project.mjs";
-import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, SELECT, TRAY, dialogState, enterDesignMode, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
+import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, clickDialogField, SELECT, TRAY, chooseSelectionMenuEntry, dialogState, enterDesignMode, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
 
 export const name = "design-look-again";
 export const description =
@@ -63,7 +63,7 @@ async function waitForPeerSpec(window, specificationId, index, timeout) {
 }
 
 async function select(window, selector, quote) {
-  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false, { request: true });
+  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false);
   await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
 }
 
@@ -144,7 +144,7 @@ export async function run(app) {
   if (await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null`)) {
     await select(window, "#pay", "Button “Pay”");
   }
-  await window.click(DIALOG_FIELD);
+  await clickDialogField(window);
   await say(window, "Make it blue");
   const focused = await window.evaluate("document.hasFocus()");
   await window.press("Enter");
@@ -205,7 +205,7 @@ export async function run(app) {
   await select(window, "#total", "Paragraph");
   await setRecipient(window, DIALOG, "own_agent");
   await say(window, "Bigger");
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await window.waitForSelector(SWITCH);
   check((await window.evaluate(`document.querySelector(${JSON.stringify(SWITCH)}).getAttribute("aria-checked")`)) === "true", "The tray's look-again switch is not on by default.");
   await window.click(SWITCH);
@@ -229,7 +229,7 @@ export async function run(app) {
   await select(window, "#title", "Checkout");
   await setRecipient(window, DIALOG, "own_agent");
   await say(window, "Rounder");
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await window.waitForSelector(SWITCH);
   check((await window.evaluate(`document.querySelector(${JSON.stringify(SWITCH)}).getAttribute("aria-checked")`)) === "false", "The look-again switch is on again after a restart.");
   await window.click(SWITCH);

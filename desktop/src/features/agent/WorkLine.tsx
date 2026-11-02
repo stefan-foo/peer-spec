@@ -54,9 +54,15 @@ export function WorkLine({ run }: { run: AgentRun }) {
             <ol>
               {model.steps.map((step, index) => {
                 const thought = step.kind === "ReasoningSummary";
+                const commentary = step.kind === "Commentary";
                 return (
-                  <li key={index} data-thought={thought || undefined} data-live={step.live || undefined}>
-                    {thought ? (
+                  <li
+                    key={index}
+                    data-thought={thought || undefined}
+                    data-commentary={commentary || undefined}
+                    data-live={step.live || undefined}
+                  >
+                    {thought || commentary ? (
                       <p className="agent-work-text">{step.detail ?? step.label}</p>
                     ) : (
                       <>
@@ -65,7 +71,7 @@ export function WorkLine({ run }: { run: AgentRun }) {
                       </>
                     )}
                     {step.completion !== null && <small>{step.completion}</small>}
-                    {!thought && step.detail !== null && (
+                    {!thought && !commentary && step.detail !== null && (
                       <details className="agent-work-response">
                         <summary>{step.kind === "Command" ? "Command details" : "Details"}</summary>
                         <pre>{step.detail}</pre>

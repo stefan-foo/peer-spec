@@ -11,6 +11,10 @@ pub(super) const STEP_LIMIT: usize = 200;
 /// query and URL (SPEC-026 D6).
 pub(super) const WEB_STEP_LIMIT: usize = 500;
 pub(super) const DETAIL_LIMIT: usize = 4096;
+/// The longest commentary detail kept: the agent's own words are larger than a reasoning summary
+/// and are read in full, but stay bounded so a run's evidence does not grow with its text
+/// (SPEC-034 D5). The posted answer keeps its own, larger bound.
+const COMMENTARY_LIMIT: usize = 16 * 1024;
 const LABEL_LIMIT: usize = 256;
 /// Shortest interval between two persisted writes of a turn's evidence (work steps, context usage).
 pub(super) const PERSIST_INTERVAL: Duration = Duration::from_millis(250);
@@ -30,6 +34,9 @@ pub enum RunWorkStepKind {
     WebSearch,
     /// A fetched page; the label and detail are its URL (SPEC-026 D6).
     WebFetch,
+    /// A message the agent wrote before its last one in the turn; the detail is its text
+    /// (SPEC-034 D5). Only the turn's last message is posted as the answer.
+    Commentary,
     Truncated,
     /// What Peer Spec observed about the turn itself, such as a provider refusing a feature it
     /// asked for; the label is the notice.
@@ -54,6 +61,28 @@ pub struct RunWorkStep {
     pub started_at: Option<String>,
     /// UTC observation time of a reported completion; Stop never infers completion.
     pub ended_at: Option<String>,
+    /// A thought's or commentary's text (its detail, else its label) rendered as Markdown the way
+    /// a proposed file is ([`crate::reader::render_message`]: raw HTML stays text, citations are
+    /// inert and an options block stays a plain code block), filled when the steps are read.
+    /// Never stored: the record keeps `None` (records written before it have no field) and every
+    /// other kind reads `None`.
+    #[serde(default)]
+    pub html: Option<String>,
+}
+
+impl RunWorkStep {
+    /// The step as a reader gets it: a thought or commentary with its [`Self::html`].
+    fn presented(mut self) -> Self {
+        if matches!(
+            self.kind,
+            RunWorkStepKind::ReasoningSummary | RunWorkStepKind::Commentary
+        ) {
+            self.html = Some(crate::reader::render_work_text(
+                self.detail.as_deref().unwrap_or(&self.label),
+            ));
+        }
+        self
+    }
 }
 
 /// One local run's committed work evidence for a conversation transcript. Missing capture is
@@ -147,7 +176,12 @@ impl Workbench {
             let steps = steps
                 .map(|value| serde_json::from_str::<Vec<RecordedStep>>(&value))
                 .transpose()?
-                .map(|steps| steps.into_iter().map(|record| record.step).collect());
+                .map(|steps| {
+                    steps
+                        .into_iter()
+                        .map(|record| record.step.presented())
+                        .collect()
+                });
             Ok(ConversationRunWorkSteps {
                 question_answers: super::questions::posted_answers(&reads, &run_id)?,
                 steered_messages: super::steering::delivered_messages(&reads, &run_id)?,
@@ -167,7 +201,12 @@ impl Workbench {
         let reads = self.core.reads()?;
         Ok(
             load(&reads, run_id)?
-                .map(|steps| steps.into_iter().map(|record| record.step).collect()),
+                .map(|steps| {
+                    steps
+                        .into_iter()
+                        .map(|record| record.step.presented())
+                        .collect()
+                }),
         )
     }
 }
@@ -202,6 +241,45 @@ impl TurnWorkSteps {
         run_id: &str,
         updates: Vec<StepUpdate>,
     ) -> Result<(), WorkbenchError> {
+        self.record_placed(
+            core,
+            run_id,
+            updates.into_iter().map(|update| (None, update)).collect(),
+        )
+    }
+
+    /// The number of steps retained so far: a position for [`Self::insert`].
+    pub(super) fn len(&self) -> usize {
+        self.steps.len()
+    }
+
+    /// Records `placed` updates like [`Self::record`], except that a new step goes in at its
+    /// position (at most the end) instead of after the last step: an agent message settles as
+    /// commentary only after the work that followed it was recorded (SPEC-034 D5). A known step
+    /// is updated where it is.
+    pub(super) fn insert(
+        &mut self,
+        core: &CoreState,
+        run_id: &str,
+        placed: Vec<(usize, StepUpdate)>,
+    ) -> Result<(), WorkbenchError> {
+        self.record_placed(
+            core,
+            run_id,
+            placed
+                .into_iter()
+                .map(|(position, update)| (Some(position), update))
+                .collect(),
+        )
+    }
+
+    /// Applies `updates`, each new step after the last or at its position.
+    fn record_placed(
+        &mut self,
+        core: &CoreState,
+        run_id: &str,
+        updates: Vec<(Option<usize>, StepUpdate)>,
+    ) -> Result<(), WorkbenchError> {
         if updates.is_empty() {
             return Ok(());
         }
@@ -214,9 +292,9 @@ impl TurnWorkSteps {
             "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z",
             observed.subsec_millis()
         );
-        let completed = updates.iter().any(|update| update.ended);
+        let completed = updates.iter().any(|(_, update)| update.ended);
         let steps = &mut self.steps;
-        for update in updates {
+        for (position, update) in updates {
             if update.id.is_empty() || update.id.len() > 2048 {
                 continue;
             }
@@ -253,12 +331,16 @@ impl TurnWorkSteps {
                     detail: None,
                     started_at: None,
                     ended_at: None,
+                    html: None,
                 };
-                apply(&mut step, update.clone(), &now);
-                steps.push(RecordedStep {
-                    id: update.id,
-                    step,
-                });
+                // The update moves into the step: a commentary detail is the whole message.
+                let id = update.id.clone();
+                apply(&mut step, update, &now);
+                let record = RecordedStep { id, step };
+                match position {
+                    Some(position) => steps.insert(position.min(steps.len()), record),
+                    None => steps.push(record),
+                }
                 self.dirty = true;
             } else if !steps
                 .iter()
@@ -272,6 +354,7 @@ impl TurnWorkSteps {
                         detail: None,
                         started_at: None,
                         ended_at: None,
+                        html: None,
                     },
                 });
                 self.dirty = true;
@@ -305,6 +388,7 @@ impl TurnWorkSteps {
                     detail: None,
                     started_at: None,
                     ended_at: None,
+                    html: None,
                 },
             });
             self.dirty = true;
@@ -354,7 +438,12 @@ fn apply(step: &mut RunWorkStep, update: StepUpdate, now: &str) {
         } else {
             detail
         };
-        step.detail = Some(bounded(&detail, DETAIL_LIMIT));
+        let limit = if step.kind == RunWorkStepKind::Commentary {
+            COMMENTARY_LIMIT
+        } else {
+            DETAIL_LIMIT
+        };
+        step.detail = Some(bounded(&detail, limit));
     }
     if update.started && step.started_at.is_none() {
         step.started_at = Some(now.to_owned());
@@ -405,6 +494,96 @@ mod tests {
         assert_eq!(count(RunWorkStepKind::WebSearch), 300);
         assert_eq!(count(RunWorkStepKind::WebFetch), WEB_STEP_LIMIT - 300);
         assert_eq!(count(RunWorkStepKind::Truncated), 1);
+    }
+
+    /// SPEC-034 D5: an agent message settles as commentary after the work that followed it, so
+    /// it goes in at its position; its text keeps its own, larger bound.
+    #[test]
+    fn commentary_goes_in_at_its_position_with_its_own_bound() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut capture = begin(&app.core, &fixture.run_id).unwrap();
+        let text = "a".repeat(DETAIL_LIMIT * 2);
+        capture
+            .record(&app.core, &fixture.run_id, vec![update(1, &text)])
+            .unwrap();
+        let commentary = StepUpdate {
+            id: "text-1".into(),
+            kind: RunWorkStepKind::Commentary,
+            label: "Agent message".into(),
+            detail: Some(text.clone()),
+            started: true,
+            ended: true,
+            append_detail: false,
+        };
+        assert_eq!(capture.len(), 1);
+        capture
+            .insert(&app.core, &fixture.run_id, vec![(0, commentary)])
+            .unwrap();
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        assert_eq!(steps[0].kind, RunWorkStepKind::Commentary);
+        assert_eq!(steps[0].detail.as_deref(), Some(text.as_str()));
+        assert_eq!(steps[1].kind, RunWorkStepKind::Command);
+        assert!(steps[1].detail.as_ref().unwrap().len() <= DETAIL_LIMIT);
+    }
+
+    /// A thought or commentary reads as rendered Markdown, sanitized like a proposed file and
+    /// with an options block left plain; the record itself keeps only the text.
+    #[test]
+    fn thoughts_and_commentary_read_as_rendered_markdown() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut capture = begin(&app.core, &fixture.run_id).unwrap();
+        let text = "**Bold** and `code`\n\n- one\n- two\n- [ ] task\n\n<script>alert(1)</script>\n\n```peer-spec-options\n{}\n```\n";
+        let step = |id: &str, kind| StepUpdate {
+            id: id.into(),
+            kind,
+            label: "Agent message".into(),
+            detail: Some(text.into()),
+            started: true,
+            ended: true,
+            append_detail: false,
+        };
+        capture
+            .record(
+                &app.core,
+                &fixture.run_id,
+                vec![
+                    step("thought", RunWorkStepKind::ReasoningSummary),
+                    step("message", RunWorkStepKind::Commentary),
+                    update(2, "**not rendered**"),
+                ],
+            )
+            .unwrap();
+        capture.flush(&app.core, &fixture.run_id).unwrap();
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        for step in &steps[..2] {
+            let html = step.html.as_deref().unwrap();
+            assert!(html.contains("<strong>Bold</strong>"), "{html}");
+            assert!(html.contains("<code>code</code>"), "{html}");
+            assert!(html.contains("<ul>\n<li>one</li>"), "{html}");
+            assert!(!html.contains("<script"), "{html}");
+            assert!(html.contains("&lt;script&gt;"), "{html}");
+            assert!(html.contains("<pre><code class=\"language-peer-spec-options\">"), "{html}");
+            assert!(!html.contains("peer-option"), "{html}");
+            assert!(!html.contains("<input"), "{html}");
+        }
+        assert_eq!(steps[2].html, None);
+        let conversation = app
+            .conversation_work_steps(&app.agent_run(&fixture.run_id).unwrap().conversation_id)
+            .unwrap();
+        assert_eq!(conversation[0].steps.as_ref().unwrap()[1].html, steps[1].html);
+        let stored: String = app
+            .core
+            .reads()
+            .unwrap()
+            .query_row(
+                "SELECT json_extract(snapshot,'$.work_steps') FROM agent_runs WHERE id=?1",
+                [&fixture.run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!stored.contains("<strong>"), "{stored}");
     }
 
     #[test]

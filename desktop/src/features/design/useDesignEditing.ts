@@ -6,7 +6,7 @@ import type { BarEdits } from "./DesignBar";
 import type { PanelProperty } from "./designValues";
 import type { PlaceReports } from "./PlaceOverlay";
 import type { PanelTarget, PanelValueActions } from "./PropertiesPanel";
-import type { ElementEdits } from "./SelectionDialog";
+import type { ElementEdits } from "./SelectionMenu";
 import { useDesignEdits } from "./useDesignEdits";
 import type { DesignSelectionControls } from "./useDesignSelection";
 import { elementOf, elementOffset } from "./designSelection";
@@ -38,7 +38,7 @@ function writtenFile(token: CustomProperty, design: string): string {
  * The direct edits of one shown design (SPEC-024 REQ-180, design §14, §25), as the surface needs
  * them: the elements the properties panel edits (the open selection first, then the places kept on
  * this design at the revision on screen), the panel's and Tweaks' previews and writes, Style and
- * Text of the tool strip, the text field's state, the design bar's Tweaks, Undo and Redo, and the
+ * Text of the selection menu, the text field's state, the design bar's Tweaks, Undo and Redo, and the
  * design keys Undo, Redo (Ctrl+Y too outside macOS), Delete and Backspace. Every control is off with
  * its reason for a guest (D60), while the screen shows an agent's result (D51) and while the design's
  * scripts are off (REQ-180.8).
@@ -171,7 +171,7 @@ export function useDesignEditing({
     [selected, apply],
   );
 
-  /** Removes the selected element from the file (Delete, and More ▸ Remove in the strip). */
+  /** Removes the selected element from the file (Delete, and Remove in the selection menu). */
   const removeSelected = () => {
     if (selected === null || !editable) return;
     removeElement({ offset: selected.offset, stand_in: selected.reason === "Own" ? null : selected.reason });
@@ -179,7 +179,7 @@ export function useDesignEditing({
 
   // The core refuses to remove a stand-in, so the control is off up front with the reason Text gives.
   const removeUnavailable = unavailable ?? (selected !== null && selected.reason !== "Own" ? standInEditReason : null);
-  const stripActions: ElementEdits = {
+  const elementEdits: ElementEdits = {
     style: { disabled: !editable, unavailable, onClick: openProperties },
     text: { disabled: !editable || textUnavailable !== null || busy, unavailable: textUnavailable, onClick: startText },
     remove: { disabled: !editable || removeUnavailable !== null || busy, unavailable: removeUnavailable, onClick: removeSelected },
@@ -266,7 +266,7 @@ export function useDesignEditing({
     applyText,
     closeText,
     startText,
-    stripActions,
+    elementEdits,
     tweaks,
     bar,
     onKey,

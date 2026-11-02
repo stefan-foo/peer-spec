@@ -5116,6 +5116,7 @@ Later.
                     attachment_id: format!("{action:?}-{look_again}"),
                     screen: "screens/map.html".into(),
                     variant: None,
+                    place: None,
                     role: if look_again {
                         PictureRole::LookAgain
                     } else {

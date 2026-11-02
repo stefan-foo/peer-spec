@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 import { StepFailure } from "../window.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject, FIXTURE_SPECIFICATION, selectedFileTab, setRecipient } from "./fixture-project.mjs";
-import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, chooseMenuEntry, dialogState, enterDesignMode, openDesign, pickElement } from "./design-steps.mjs";
+import { DESIGN_FRAME, DIALOG, clickDialogField, dialogPlaceholder, SELECTION_MENU, chooseMenuEntry, dialogState, enterDesignMode, openDesign, pickElement } from "./design-steps.mjs";
 import { openCanvasDocument } from "./canvas-view.scenario.mjs";
 
 export const name = "design-system";
@@ -203,7 +203,7 @@ export async function run(app) {
     const dialog = await dialogState(window);
     return (await selectedFileTab(window))?.includes("gallery.html") && dialog !== null;
   }, { timeout: 20_000 });
-  const placeholder = await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)})?.placeholder ?? null`);
+  const placeholder = await dialogPlaceholder(window);
   check(placeholder === "What should change in ps-button?", `The gallery's dialog reads ${JSON.stringify(placeholder)}.`);
   await window.screenshot("04-edit-from-frame");
   await window.press("Escape");
@@ -211,20 +211,22 @@ export async function run(app) {
   // SCN-564: Component ▸ Edit on a screen's button opens the gallery's button, and Send is a request on the design system.
   await openDesign(window, HOME);
   await enterDesignMode(window);
-  await pickElement(window, "#go", "the dialog on the button", async () => (await dialogState(window)) !== null, { request: true });
-  await window.clickByName("Component", { role: "button" });
+  await pickElement(window, "#go", "the dialog on the button", async () => (await dialogState(window)) !== null);
+  await window.click(SELECTION_MENU);
   await window.waitForSelector(MENU);
-  labels = await menuLabels(window);
+  await chooseMenuEntry(window, "Component");
+  await window.waitUntil("the Component submenu", () => window.evaluate(`document.querySelectorAll('${MENU}').length === 2`));
+  labels = await window.evaluate(`[...[...document.querySelectorAll('${MENU}')].at(-1).querySelectorAll(".ps-menu-label")].map((item) => item.textContent.trim())`);
   check(JSON.stringify(labels) === JSON.stringify(["Edit ps-button", "Use ps-button here", "Use ps-card here"]), `Component offers ${JSON.stringify(labels)}.`);
   await window.screenshot("05-component-menu");
   await chooseMenuEntry(window, "Edit ps-button");
   await window.waitUntil("the gallery's dialog after Edit", async () => {
     const shown = (await selectedFileTab(window))?.includes("gallery.html") ?? false;
-    const field = await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)})?.placeholder ?? null`);
+    const field = await dialogPlaceholder(window);
     return shown && field === "What should change in ps-button?";
   }, { timeout: 20_000 });
   check(await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_FRAME)}) !== null`), "The gallery is not shown as a design.");
-  await window.click(DIALOG_FIELD);
+  await clickDialogField(window);
   await window.type("Rounder corners");
   await setRecipient(window, DIALOG, "own_agent");
   await window.press("Enter");
