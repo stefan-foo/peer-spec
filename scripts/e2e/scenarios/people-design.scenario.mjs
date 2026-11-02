@@ -15,7 +15,7 @@ import {
   DESIGN_BUTTON,
   DESIGN_FRAME,
   DIALOG,
-  DIALOG_FIELD,
+  clickDialogField,
   SELECT,
   SELECT_TOOL,
   blockedList,
@@ -153,7 +153,7 @@ export async function run(app) {
         if ((await guest.evaluate(`document.querySelector(${JSON.stringify(SELECT_TOOL)})?.getAttribute("aria-pressed")`)) !== "true") await enterDesignMode(guest);
         await pickElement(guest, "#pay", "the dialog on the pay button", async () => (await dialogState(guest))?.quote.includes("Button “Pay”") ?? false);
         await setRecipient(guest, DIALOG, "chat");
-        await guest.click(DIALOG_FIELD);
+        await clickDialogField(guest);
         await guest.type(REQUEST_WORDS);
         await guest.screenshot("guest-03-request");
         await guest.press("Enter");

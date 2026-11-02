@@ -17,8 +17,8 @@ import {
   elementOf,
   maximumPlaces,
   standInReason,
+  starters,
 } from "./designSelection";
-import { Starters } from "./Starters";
 import {
   type ComponentActions,
   type ComponentChoice,
@@ -65,7 +65,8 @@ export interface DialogDesignSystem {
  * the field has the keyboard. The quote line names the element and design and ends with the parent
  * and child controls, the "…" menu (Variations, Another place, Component, the more requests, and
  * the element's direct edits Style, Text and Remove) and the close control. The To chip, attachments
- * and Send belong to the composer, with starters while the field is empty. The composer is the
+ * and Send belong to the composer, whose empty field shows the starters as placeholder-style lines
+ * (D13) that a click puts in the field without sending. The composer is the
  * unposted inline discussion on the element; with `design` its Send posts the design request: the
  * kept places, the note and this selection as the last place. For your own agent, the model menu
  * holds the request's look-again switch (D14). Escape closes the selection and keeps unsent words
@@ -251,7 +252,6 @@ export function SelectionDialog({
     [lookingAgain, setLookAgain],
   );
 
-  const empty = snapshot.projection.text.trim() === "" && snapshot.draft.attachments.length === 0;
   const advice = sendAdvice({
     snapshot,
     discoveringModels: false,
@@ -259,8 +259,6 @@ export function SelectionDialog({
     latestRunFailed: false,
   });
   const places = controls.draft?.places.length ?? 0;
-  // The field takes the focus once the composer is loaded (a disabled field cannot), and again after a starter.
-  const [starterTicks, setStarterTicks] = useState(0);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (cancelsOnEscape(event)) {
@@ -398,19 +396,12 @@ export function SelectionDialog({
               ? `What should change in ${componentRequest.component}?`
               : `Comment, or ask the agent about this ${element !== null ? "element" : place.kind}…`
           }
-          focusRequest={snapshot.loaded && !selection.restored ? 1 + starterTicks : starterTicks}
+          // The field takes the focus once the composer is loaded (a disabled field cannot).
+          focusRequest={snapshot.loaded && !selection.restored ? 1 : 0}
+          suggestions={starters[place.kind]}
           lookAgain={lookAgain}
           onPosted={onPosted}
         />
-        {empty && (
-          <Starters
-            kind={place.kind}
-            onChoose={(text) => {
-              session.setProjection({ text: `${text} `, mentions: [] });
-              setStarterTicks((ticks) => ticks + 1);
-            }}
-          />
-        )}
       </div>
     </div>
   );

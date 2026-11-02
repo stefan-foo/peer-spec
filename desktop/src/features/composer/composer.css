@@ -136,6 +136,50 @@
   background: color-mix(in srgb, var(--color-accent) 30%, transparent);
 }
 
+/*
+ * Suggestions in the empty field (SkillInput `suggestions`): the placeholder, then one clickable
+ * line each, in the placeholder's colour, over the text area. The area around the lines stays the
+ * text area's, so a click on empty space still focuses the field.
+ */
+.composer-suggestions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  box-sizing: border-box;
+  padding: var(--composer-padding-block, var(--space-3)) var(--composer-padding-inline, var(--space-3));
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  color: var(--color-text-tertiary);
+  overflow-wrap: break-word;
+  pointer-events: none;
+  user-select: none;
+}
+
+.composer-suggestion {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  cursor: default;
+  border-radius: var(--radius-small);
+  pointer-events: auto;
+}
+
+.composer-suggestion:hover {
+  color: var(--color-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* The one the arrow keys moved to, which Enter chooses. */
+.composer-suggestion[aria-selected="true"] {
+  color: var(--color-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+
 .composer-field:has(.composer-input:disabled) .composer-highlight-text {
   color: var(--color-text-secondary);
 }
@@ -622,6 +666,12 @@
   .composer-highlight-text mark {
     background: transparent;
     outline: 1px solid CanvasText;
+  }
+
+  .composer-suggestion[aria-selected="true"] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
   }
 
   /* With forced colours the text area draws its words and the layer only marks tokens. */

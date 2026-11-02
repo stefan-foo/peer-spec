@@ -108,6 +108,7 @@ export function Composer({
   focusRequest = 0,
   placeholder,
   suggestedPrompt = null,
+  suggestions,
   leading,
   lookAgain,
 }: {
@@ -120,6 +121,11 @@ export function Composer({
   placeholder?: string;
   /** The latest own-agent answer's first suggested reply, accepted into an empty draft with Tab. */
   suggestedPrompt?: string | null;
+  /**
+   * Starts shown in the empty input as placeholder-style lines that a click puts in the input to
+   * finish (the design selection's starters, SPEC-034 D13); none by default.
+   */
+  suggestions?: ReadonlyArray<string>;
   /** A control at the start of the control row (Home: the project the discussion starts in). */
   leading?: ReactNode;
   /** The look-again switch of a design request to your own agent, in the model menu (D14). */
@@ -605,6 +611,7 @@ export function Composer({
             readOnly={busy}
             label="Message"
             suggestedPrompt={snapshot.to.kind === "own_agent" && !running ? suggestedPrompt : null}
+            suggestions={suggestions}
             placeholder={
               placeholder ??
               placeholderFor(snapshot, toName, advice.resume, {
