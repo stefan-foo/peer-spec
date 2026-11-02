@@ -9,9 +9,6 @@ export const promptActions: ReadonlyArray<{ value: PromptAction; label: string }
   { value: "steer", label: "Steer" },
 ];
 
-/** The comment the sample preview renders into a template (Swift's sample). */
-export const sampleComment = "Explain how this behavior works.";
-
 /** Whether two sets of templates say the same; a draft equal to the saved templates is not dirty. */
 export function templatesEqual(a: AgentPromptTemplates, b: AgentPromptTemplates): boolean {
   return a.ask === b.ask && a.request_edit === b.request_edit && a.steer === b.steer;

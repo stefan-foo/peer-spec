@@ -20,6 +20,7 @@ import {
   panelState,
   pinDiscussionsPanel,
   selectedFileTab,
+  setReadingMode,
   showDiscussionsPanel,
 } from "./fixture-project.mjs";
 import {
@@ -303,7 +304,7 @@ export async function run(app) {
     "Opening the design changed its bytes.",
   );
 
-  // The design menu lists only what the document "…" menu and the Read | Source control do not: Open in browser and Version history… (D62).
+  // The design menu lists only what the document "…" menu does not: Open in browser and Version history… (D62).
   await window.click(`${DESIGN_BUTTON} button[aria-label="More design actions"]`);
   await window.waitForSelector('[role="menu"]');
   const menu = await window.evaluate(
@@ -318,10 +319,10 @@ export async function run(app) {
   await window.screenshot("02-design-menu");
   await window.press("Escape");
   await window.waitUntil("the design menu to close", () => window.evaluate(`document.querySelector('[role="menu"]') === null`));
-  // The Read | Source control shows the source.
-  await window.clickByName("Source", { role: "radio" });
+  // Source in the View menu shows the source.
+  await setReadingMode(window, "Source");
   await window.waitUntil("the source view", () => window.evaluate(`document.querySelector(".source-view, .source-text, pre") !== null && document.querySelector(${JSON.stringify(DESIGN_FRAME)}) === null`));
-  await window.clickByName("Read", { role: "radio" });
+  await setReadingMode(window, "Read");
   await window.waitForSelector(DESIGN_FRAME);
   await waitForDesignScript(window);
 
@@ -548,7 +549,7 @@ export async function run(app) {
   await window.screenshot("12-untrusted-loaded");
   console.log(`    console errors raised by opening the untrusted design: ${String(app.consoleErrors.length - errorsBefore)}`);
   const note = await window.evaluate(`document.querySelector(".design-note").textContent`);
-  check(note.includes("Scripts are off until you trust this project") && note.includes("Trust…"), `The untrusted note reads ${JSON.stringify(note)}.`);
+  check(note.trim() === "Trust…", `The untrusted bar reads ${JSON.stringify(note)}; expected only the Trust… button.`);
   const sandbox = await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_FRAME)}).getAttribute("sandbox")`);
   check(sandbox === "", `An untrusted design's frame has sandbox ${JSON.stringify(sandbox)}; expected an empty one.`);
   check((await inDesign(window, `document.getElementById("status").textContent`)) === "Waiting for the script", "An untrusted design ran its script.");

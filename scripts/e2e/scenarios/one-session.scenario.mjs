@@ -54,10 +54,10 @@ export async function run(app) {
     row.click(); return true;
   })()`);
   if (!opened) throw new StepFailure("The asking discussion has no selectable row");
-  await window.waitUntil("the queued composer receipt and destination", () => window.evaluate(`(() => {
+  await window.waitUntil("the queued composer receipt", () => window.evaluate(`(() => {
     const thread = document.querySelector('.discussion-thread');
     return thread?.querySelector('.pending-request')?.textContent.includes('In session · 2nd in line')
-      && thread?.querySelector('.composer-session-destination')?.textContent === 'One session · 2nd in line';
+      && thread?.querySelector('.composer-session-destination') === null;
   })()`));
   await window.screenshot("01-ask-second-in-session");
   writeFileSync(releaseFile, "release");

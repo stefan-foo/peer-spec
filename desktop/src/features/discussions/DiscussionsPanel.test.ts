@@ -119,11 +119,8 @@ function Panel({ initiallyExpanded = true }: { initiallyExpanded?: boolean }) {
       shown: true,
       onOpenDocument: vi.fn(),
       placement: {
-        pinned: true,
         floating: false,
-        temporarilyFloating: false,
         expanded,
-        onPinnedChange: vi.fn(),
         onClose: state.close,
         onExpandedChange: setExpanded,
       },

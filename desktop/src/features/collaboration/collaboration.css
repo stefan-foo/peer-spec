@@ -168,8 +168,8 @@ button.avatar:focus-visible {
 }
 
 /*
- * The Share split button (SPEC-018 REQ-112.1): Share and its arrow as one bordered control. While
- * people ask to join both parts take the accent tint and Share a count badge; nothing animates.
+ * A split control (the Match version button, SPEC-018 D16): the action and its arrow as one
+ * bordered control. The Share button is a single button (SPEC-035 N9).
  */
 .share-split {
   display: inline-flex;
@@ -195,15 +195,14 @@ button.avatar:focus-visible {
 }
 
 .toolbar-group-sharing .ps-button[data-state="asking"],
-.toolbar-group-sharing .ps-button[data-state="reconnect"],
-.share-split[data-attention] .ps-menu-button > .ps-button {
+.toolbar-group-sharing .ps-button[data-state="reconnect"] {
   color: var(--color-accent);
   background: var(--color-accent-soft);
   border-color: var(--color-accent);
 }
 
 /* While people ask to join, Share is its icon and the count of people asking, in the button's own text. */
-.share-split[data-attention] .share-button-label {
+.toolbar-group-sharing .ps-button[data-state="asking"] .share-button-label {
   display: none;
 }
 
@@ -621,11 +620,6 @@ button.avatar:focus-visible {
   .share-person-actions > .ps-menu-button {
     opacity: 1;
   }
-}
-
-.share-empty {
-  margin: 0;
-  color: var(--color-text-secondary);
 }
 
 .share-request {

@@ -411,20 +411,13 @@ function Workbench({
             ?.focus();
         }}
       >
-        <SidebarTitleBar
-          chrome={chrome}
-          appMenuVisible={navigatorState === "column"}
-          onToggleSidebar={toggleNavigator}
-        />
+        <SidebarTitleBar chrome={chrome} onToggleSidebar={toggleNavigator} />
         <ProjectSidebar
           selection={selection}
           onSelectionChange={selectFromSidebar}
           onOpenSpecificationDocument={onSelectionChange}
           onSelectedEntryChange={onSelectedEntryChange}
           projectActionsRef={projectActionsRef}
-          navigatorPinned={layout.navigatorPinned && !effective.navigator.temporarilyUnpinned}
-          pinDisabled={effective.navigator.temporarilyUnpinned}
-          onNavigatorPinnedChange={layout.setNavigatorPinned}
           footerTrailing={
             <IconButton
               variant="toolbar"
@@ -592,7 +585,7 @@ function PanelContent({
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const opened = shown ? specificationId : openedFor === specificationId ? openedFor : null;
   if (opened !== openedFor) setOpenedFor(opened);
-  const { effective, panelPinned, expanded, setPanelPinned, closePanel, setExpanded } = layout;
+  const { effective, expanded, closePanel, setExpanded } = layout;
   if (opened === null || effective === null) return null;
   return (
     <DiscussionsPanel
@@ -600,11 +593,8 @@ function PanelContent({
       shownPath={shownPath}
       shown={shown}
       placement={{
-        pinned: panelPinned,
         floating: !effective.panel.pinned,
-        temporarilyFloating: effective.panel.temporarilyUnpinned,
         expanded,
-        onPinnedChange: setPanelPinned,
         onClose: closePanel,
         onExpandedChange: setExpanded,
       }}

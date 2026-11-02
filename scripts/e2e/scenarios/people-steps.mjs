@@ -478,7 +478,7 @@ export async function withPeopleSession(app, scenario, body, { admit = true } = 
     if (admit) {
       await admitRequest(host, guest, "Anna", "commenter");
       await guest.clickByName("Requirements", { role: "tab" });
-      await guest.waitForSelector(".document-bar [role=radiogroup]", { timeout: 20_000 });
+      await guest.waitForSelector('.document-bar button[aria-label="View"]', { timeout: 20_000 });
       await showDiscussions(host);
       await showDiscussions(guest);
     }

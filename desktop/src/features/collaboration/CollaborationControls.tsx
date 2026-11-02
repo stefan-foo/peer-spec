@@ -1,8 +1,7 @@
 import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 
-import { commandShortcutLabel, runAppCommand } from "../../app/appCommands";
-import { Button, Icon, type MenuAction, MenuButton } from "../../components";
-import type { CodeContextStatus, NearbyShare, PresenceStatus, ReplicaStatus } from "../../generated/bindings";
+import { Button, Icon } from "../../components";
+import type { CodeContextStatus, PresenceStatus, ReplicaStatus } from "../../generated/bindings";
 import { writeClipboardText } from "../../ipc/clipboard";
 import { leaveShare, reconnectShare, setHostOpenFile, setReplicaOpenFile } from "../../ipc/collaboration";
 import { describeFailure } from "../../ipc/host";
@@ -19,14 +18,12 @@ import {
   shareStage,
 } from "./collaborationModel";
 import { GuestSharePopover } from "./GuestSharePopover";
-import { JoinDialog } from "./JoinDialog";
 import { useJoinRequests } from "./JoinRequests";
 import { askingRequests, shareButtonTooltip } from "./joinRequestModel";
 import { matchVersion } from "./matchVersionStore";
 import { PeoplePopover } from "./PeoplePopover";
 import { hasPersonCode, type PersonCodeChoice, PersonCodeMenu } from "./PersonCodeMenu";
 import { ShareDialog } from "./ShareDialog";
-import { useNearbyShares } from "./useNearbyShares";
 import { usePresence } from "./usePresence";
 import {
   useCodeContext,
@@ -38,15 +35,13 @@ import {
 
 import "./collaboration.css";
 
-const joinShortcut = commandShortcutLabel("join_specification");
-
 /**
  * The specification's sharing immediately after search in the title bar (SPEC-009 revision
- * 2026-10-10, "Names"; SPEC-018 REQ-111, REQ-112). A local specification with Collaboration on has
- * the Share split button: its main part opens the Share dialog, or the people popover while people
- * ask to join (then it takes the accent tint, a count badge and a tooltip naming the first
- * requester); its arrow opens the joining side (the shares found nearby while it is open, Join with
- * link… and Share this specification…). The avatar row of the people in it follows while it is
+ * 2026-10-10, "Names"; SPEC-018 REQ-111, REQ-112; SPEC-035 N9). A local specification with
+ * Collaboration on has one Share button: it opens the Share dialog, or the people popover while
+ * people ask to join (then it takes the accent tint, a count badge and a tooltip naming the first
+ * requester). Joining is not here: Join with link… is an app command and the nearby shares are on
+ * Home and in the Join dialog. The avatar row of the people in it follows while it is
  * shared; who is connected and which file they view come from presence. A joined
  * specification shows one trigger with the host, the link state when it is not Connected (Connecting…,
  * Reconnecting…, Paused, Left, Sharing ended) and the other people, which opens a popover with the
@@ -79,8 +74,6 @@ export function CollaborationControls({
   const context = useCodeContext(specification?.id ?? null, presence);
   const joinRequests = useJoinRequests();
   const [open, setOpen] = useState<"dialog" | "people" | "review" | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [joining, setJoining] = useState<string | null>(null);
   const [openFileFailure, setOpenFileFailure] = useState<string | null>(null);
   const [actionFailure, setActionFailure] = useState<string | null>(null);
   const shareButton = useRef<HTMLButtonElement>(null);
@@ -196,40 +189,28 @@ export function CollaborationControls({
   const label = stage === "paused" ? "Share (paused)" : "Share";
   return (
     <div className="toolbar-group toolbar-group-sharing">
-      <span className="share-split" data-attention={asking || undefined}>
-        <Button
-          ref={shareButton}
-          size="small"
-          data-state={
-            asking ? "asking" : stage === "active" ? "shared" : stage === "paused" ? "paused" : undefined
-          }
-          aria-label={asking ? `${label}, ${String(pending.length)} asking to join` : label}
-          aria-haspopup={asking ? "dialog" : undefined}
-          aria-expanded={asking ? shown === "people" : undefined}
-          title={shareButtonTooltip(pending, stage === "paused")}
-          onClick={() => {
-            setOpen(shown === "people" ? null : asking ? "people" : "dialog");
-          }}
-        >
-          <Icon name="person" size={12} />
-          <span className="share-button-label">{label}</span>
-          {asking && (
-            <span className="share-badge" aria-hidden="true">
-              {pending.length}
-            </span>
-          )}
-        </Button>
-        <SharingMenu
-          open={menuOpen}
-          onOpenChange={setMenuOpen}
-          onJoinNearby={(listing) => {
-            setJoining(listing.session);
-          }}
-          onShare={() => {
-            setOpen("dialog");
-          }}
-        />
-      </span>
+      <Button
+        ref={shareButton}
+        size="small"
+        data-state={
+          asking ? "asking" : stage === "active" ? "shared" : stage === "paused" ? "paused" : undefined
+        }
+        aria-label={asking ? `${label}, ${String(pending.length)} asking to join` : label}
+        aria-haspopup={asking ? "dialog" : undefined}
+        aria-expanded={asking ? shown === "people" : undefined}
+        title={shareButtonTooltip(pending, stage === "paused")}
+        onClick={() => {
+          setOpen(shown === "people" ? null : asking ? "people" : "dialog");
+        }}
+      >
+        <Icon name="person" size={12} />
+        <span className="share-button-label">{label}</span>
+        {asking && (
+          <span className="share-badge" aria-hidden="true">
+            {pending.length}
+          </span>
+        )}
+      </Button>
       {share !== null && hosting && (
         <span
           title={openFileFailure === null ? undefined : `Your open file is not shown: ${openFileFailure}`}
@@ -265,82 +246,12 @@ export function CollaborationControls({
           }}
         />
       )}
-      {joining !== null && (
-        <JoinDialog
-          nearbySession={joining}
-          onClose={() => {
-            setJoining(null);
-          }}
-        />
-      )}
       {actionFailure !== null && (
         <span className="toolbar-note" role="alert" title={actionFailure}>
           Could not complete
         </span>
       )}
     </div>
-  );
-}
-
-/**
- * The Share button's arrow (REQ-112.1): the shares found nearby, searched only while the menu is
- * open, each joining in the Join dialog; Join with link… (the app command) and Share this
- * specification….
- */
-function SharingMenu({
-  open,
-  onOpenChange,
-  onJoinNearby,
-  onShare,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onJoinNearby: (listing: NearbyShare) => void;
-  onShare: () => void;
-}): ReactElement {
-  const nearby = useNearbyShares(open);
-  const actions: MenuAction[] = [
-    {
-      kind: "header",
-      id: "nearby",
-      label: nearby.shares.length === 0 ? "Nearby" : `Nearby · ${String(nearby.shares.length)}`,
-    },
-    ...(nearby.shares.length === 0
-      ? [
-          {
-            id: "nearby-none",
-            label: nearby.failure === null ? "Looking on this network…" : "Could not look nearby",
-            disabled: true,
-            onSelect: () => undefined,
-          },
-        ]
-      : nearby.shares.map((listing) => ({
-          id: `nearby:${listing.session}`,
-          label: listing.title,
-          description: `${listing.host_name} · ${listing.join_mode}`,
-          detail: "Join",
-          onSelect: () => {
-            onJoinNearby(listing);
-          },
-        }))),
-    {
-      label: "Join with link…",
-      separated: true,
-      shortcut: joinShortcut,
-      onSelect: () => {
-        runAppCommand("join_specification");
-      },
-    },
-    { label: "Share this specification…", onSelect: onShare },
-  ];
-  return (
-    <MenuButton
-      label="More sharing options"
-      icon={<Icon name="menu" size={12} />}
-      actions={actions}
-      open={open}
-      onOpenChange={onOpenChange}
-    />
   );
 }
 

@@ -20,39 +20,30 @@ import {
   VIEWER_FRAME,
 } from "./extension-steps.mjs";
 import { chooseDocument } from "./documents-steps.mjs";
-import { addFixtureProject, FIXTURE_SPECIFICATION, openFixtureDocument } from "./fixture-project.mjs";
+import { addFixtureProject, FIXTURE_SPECIFICATION, openFixtureDocument, readingMode, setReadingMode } from "./fixture-project.mjs";
 
 export const name = "extensions";
 export const description =
-  "Settings > Extensions: empty at first; Install from file… shows the not-verified confirmation and installs the packaged hello-viewer sample; its .hello.json document opens in the sandboxed viewer frame and the viewer draws it; the toolbar's Read | Source control checks Read, Source shows the file's text without the frame and Read brings the viewer back; turning the extension off shows the source text; Uninstall… confirms and returns to the empty state; light and dark screenshots";
+  "Settings > Extensions: empty at first; Install from file… shows the not-verified confirmation and installs the packaged hello-viewer sample; its .hello.json document opens in the sandboxed viewer frame and the viewer draws it; the View menu checks Read, Source shows the file's text without the frame and Read brings the viewer back; turning the extension off shows the source text; Uninstall… confirms and returns to the empty state; light and dark screenshots";
 
 const EMPTY = `${PAGE} p.extension-empty[role="status"]`;
 const ROW = `${PAGE} .extension-row[data-extension-id="hello-viewer"]`;
 // The row is `display: contents` (it has no box), so the harness waits for its switch.
 const SWITCH = switchSelector(ROW, "Hello viewer");
 const MENU_BUTTON = `${ROW} button[aria-label="Actions for Hello viewer"]`;
-const READ_RADIO = ".document-bar [role=radio]:nth-child(1)";
-const SOURCE_RADIO = ".document-bar [role=radio]:nth-child(2)";
 const FIND_BAR = ".document-reader .find-bar";
 const DOCUMENT_NAME = "sample.hello.json";
 const DOCUMENT_TEXT = '{\n  "greeting": "Hello from the sample",\n  "count": 3\n}\n';
-
-function radioChecked(window, selector) {
-  return window.evaluate(`document.querySelector(${JSON.stringify(selector)})?.getAttribute("aria-checked")`);
-}
 
 /** Expression: whether the source view's text contains `text`. */
 function sourceShows(text) {
   return `document.querySelector(".source-view")?.shadowRoot?.textContent.includes(${JSON.stringify(text)}) === true`;
 }
 
-/** Fails unless the Read | Source control checks exactly `mode` ("Read" or "Source"). */
+/** Fails unless the View menu checks exactly `mode` ("Read" or "Source"). */
 async function expectPresentation(window, mode) {
-  const read = await radioChecked(window, READ_RADIO);
-  const source = await radioChecked(window, SOURCE_RADIO);
-  if (read !== String(mode === "Read") || source !== String(mode === "Source")) {
-    throw new StepFailure(`The Read | Source control checks Read=${read}, Source=${source}; expected ${mode}.`);
-  }
+  const checked = await readingMode(window);
+  if (checked !== mode) throw new StepFailure(`The View menu checks ${String(checked)}; expected ${mode}.`);
 }
 
 /** Packages the sample extension into the run directory with the SDK's own tool. */
@@ -179,7 +170,7 @@ export async function run(app) {
   }
   await window.screenshot("05-viewer");
 
-  // The toolbar's Read | Source control works for the viewer document as it does for Markdown: Read is
+  // The View menu's Read and Source work for the viewer document as it does for Markdown: Read is
   // checked with the viewer shown (and find is off), Source shows the file's text and no frame, and
   // Read brings the viewer back.
   await expectPresentation(window, "Read");
@@ -187,8 +178,8 @@ export async function run(app) {
   if (await window.evaluate(`document.querySelector(${JSON.stringify(FIND_BAR)}) !== null`)) {
     throw new StepFailure("Find opened over the extension's viewer.");
   }
-  await window.click(SOURCE_RADIO);
-  await window.waitUntil("Source to be checked", async () => (await radioChecked(window, SOURCE_RADIO)) === "true");
+  await setReadingMode(window, "Source");
+  await window.waitUntil("Source to be checked", async () => (await readingMode(window)) === "Source");
   await window.waitUntil(
     "the file's text to replace the viewer",
     () => window.evaluate(`${sourceShows("Hello from the sample")} && document.querySelector(${JSON.stringify(VIEWER_FRAME)}) === null`),
@@ -199,7 +190,7 @@ export async function run(app) {
   await window.press("f", { ctrl: true });
   await window.waitForSelector(FIND_BAR);
   await window.press("Escape");
-  await window.click(READ_RADIO);
+  await setReadingMode(window, "Read");
   await window.waitForSelector(VIEWER_FRAME, { timeout: 20_000 });
   await expectPresentation(window, "Read");
   if (await window.evaluate(`document.querySelector(".source-view") !== null`)) {

@@ -15,35 +15,18 @@ import { agentConfiguration } from "../../ipc/composer";
 import { describeFailure, hasHost } from "../../ipc/host";
 import { updatePromptRefinementModel } from "../../ipc/prompts";
 import { useAgentModels } from "../composer/AgentModels";
-import { type ModelPair, updatedText } from "./agentChoice";
+import type { ModelPair } from "./agentChoice";
 import { ModelDefaultRow } from "./ModelDefaultRow";
 import { Searchable } from "./Searchable";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsSection } from "./SettingsSection";
 import { ModelVisibilitySettings } from "./ModelVisibilitySettings";
 
-const discussionInfo = {
-  title: "About the discussion default",
-  details:
-    "The default model and reasoning for new discussions. Each discussion keeps its own model, reasoning and mode. Changes in a discussion never change these defaults.",
-};
-
-const refinerInfo = {
-  title: "About the prompt refiner",
-  details:
-    "The prompt refiner improves a draft prompt using the instructions on the Prompts page. Same as Discussions follows the app’s Discussions model and reasoning for each new refinement.",
-};
-
-const diagramInfo = {
-  title: "About diagram repair",
-  details:
-    "The Fix diagram button creates a diagram discussion and asks the agent to propose a correction for review. It includes the rendering error and uses this model and reasoning choice. The source changes only after you accept a proposal.",
-};
-
 /** What the Settings search matches the default models table and the models table by. */
 const defaultModelsSearchTerms = [
   "Default models",
   "Refresh models",
+  "Manage models",
   "Discussions",
   "Prompt refiner",
   "Diagram repair",
@@ -70,9 +53,9 @@ export interface ModelsPageProps {
 }
 
 /**
- * The Models page (SPEC-021 D1, D4): the default models (discussions, prompt refiner, diagram
- * repair) on top, then the models table of which models and levels the pickers show, grouped by
- * provider. One Refresh models asks every provider for its models again. Opening the page reads
+ * The Models page (SPEC-021 D1, D4; SPEC-035 A9): the default models (discussions, prompt refiner,
+ * diagram repair), and Manage models…, which opens the sheet of which models and levels the pickers
+ * show, grouped by provider. One Refresh models asks every provider for its models again. Opening the page reads
  * saved files only; the models are the launch's discovery (SPEC-014 D12) until the person presses
  * Refresh models, and the page rendering never asks a provider for models. A model pair saves as
  * soon as either pop-up changes. Which providers run and how they sign in is the Providers page.
@@ -84,6 +67,8 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
   const [refiner, setRefiner] = useState<ModelDefault | undefined>(undefined);
   const [diagram, setDiagram] = useState<ModelDefault | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
+  // The sheet that chooses which models and reasoning levels the pickers offer.
+  const [managing, setManaging] = useState(false);
   // Another window saved one of the model choices.
   const settingsRevision = useSettingsRevision(
     "InlineChatDefaults",
@@ -143,8 +128,6 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
     setDiagram(preference);
   }, []);
 
-  const available = setup?.available;
-  const loaded = setup?.models ?? null;
   // The default pickers offer what the composers' pickers do.
   const shownModels = models.pickable?.models ?? null;
 
@@ -158,15 +141,18 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
       <Searchable terms={defaultModelsSearchTerms}>
         <SettingsSection
           title="Default models"
-          description="The model and reasoning that new discussions and helpers use."
           actions={
             <>
-              {models.discoveredAt !== null && (
-                <span className="settings-caption">{updatedText(models.discoveredAt)}</span>
-              )}
               {models.discovering ? <Button onClick={models.cancelDiscovery}>Cancel</Button> : null}
               <Button disabled={models.discovering} onClick={models.discover}>
                 {models.discovering ? "Checking…" : "Refresh models"}
+              </Button>
+              <Button
+                onClick={() => {
+                  setManaging(true);
+                }}
+              >
+                Manage models…
               </Button>
             </>
           }
@@ -174,19 +160,9 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
           {models.failure !== null && models.failure !== setup?.diagnostic && (
             <InlineNotice>{models.failure}</InlineNotice>
           )}
-          {loaded === null && <p className="settings-caption">Refresh models to choose a model.</p>}
-          {loaded !== null && loaded.length === 0 && available === true && (
-            <p className="settings-caption">No models loaded. Refresh models to try again.</p>
-          )}
           <div role="table" className="settings-table" aria-label="Default models">
-            <div role="row" className="settings-table-head">
-              <span role="columnheader">Used for</span>
-              <span role="columnheader">Model</span>
-              <span role="columnheader">Reasoning</span>
-            </div>
             <ModelDefaultRow
               label="Discussions"
-              info={discussionInfo}
               saved={discussion}
               models={shownModels}
               discovering={models.discovering}
@@ -197,7 +173,6 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
             />
             <ModelDefaultRow
               label="Prompt refiner"
-              info={refinerInfo}
               saved={pairOf(refiner)}
               models={shownModels}
               discovering={models.discovering}
@@ -206,7 +181,6 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
             />
             <ModelDefaultRow
               label="Diagram repair"
-              info={diagramInfo}
               saved={pairOf(diagram)}
               models={shownModels}
               discovering={models.discovering}
@@ -217,14 +191,20 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
           {loadFailure !== null && <InlineNotice>{loadFailure}</InlineNotice>}
         </SettingsSection>
       </Searchable>
-      <Searchable terms={modelsSearchTerms}>
+      {managing && (
         <ModelVisibilitySettings
           picker={models.pickable}
           providers={setup?.providers}
           onSaved={visibilitySaved}
-          onOpenProvider={onOpenProvider}
+          onOpenProvider={(provider) => {
+            setManaging(false);
+            onOpenProvider(provider);
+          }}
+          onClose={() => {
+            setManaging(false);
+          }}
         />
-      </Searchable>
+      )}
     </SettingsPage>
   );
 }

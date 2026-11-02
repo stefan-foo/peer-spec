@@ -29,7 +29,6 @@ import { useAgentRun } from "../agent/useRunData";
 import { WorkerRunArea } from "../agent/WorkerRunArea";
 import { isActiveStatus, isDismissibleFailure } from "../agent/runPresentation";
 import { useSpecificationEditing } from "../editing/useEditing";
-import { sessionDestination } from "../editing/oneSessionModel";
 import { useAgentModels } from "./AgentModels";
 import { selectedModel } from "./selectedModel";
 import { runAppCommand } from "../../app/appCommands";
@@ -59,7 +58,7 @@ import {
   toggleAnswerOnly,
   toggleChat,
 } from "./agentAddressing";
-import { ownAgent, ownerOf, recipientChoices, recipientName, recipientUnavailableText } from "./recipient";
+import { ownAgent, ownerOf, recipientChoices, recipientName } from "./recipient";
 import { ToChip } from "./ToChip";
 import { type CompletionItem, addressingSource, commandSource, extensionCommandItems } from "./completion";
 import { useAddressablePeople } from "./addressablePeople";
@@ -79,7 +78,7 @@ import { useTypingReport } from "./useTypingReport";
 
 import "./composer.css";
 
-/** The keys the composer names in its placeholder and tooltips, as this platform spells them. */
+/** The keys the composer names in its tooltips, as this platform spells them. */
 const enterKey = keyLabel("enter", currentPlatform);
 const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
 const lineBreakShortcut = shiftedKeyLabel("enter", currentPlatform);
@@ -145,10 +144,6 @@ export function Composer({
   const newestReceipt = receiptJobOf(editing.activity, conversationId);
   // A request that changed nothing has nothing to report or retry.
   const receiptJob = newestReceipt?.state === "NoChanges" && !newestReceipt.can_retry ? null : newestReceipt;
-  const destination =
-    snapshot.to.kind !== "own_agent"
-      ? null
-      : sessionDestination(editing.activity, conversationId, hasContent(snapshot));
   const worker = editing.activity?.jobs.find(
     (job) =>
       job.mode === "SingleWorker" && job.conversation_id === conversationId && isActiveStatus(job.run.status),
@@ -569,11 +564,6 @@ export function Composer({
         onStopAsk={followUps.stopAsk}
         onRemove={followUps.remove}
       />
-      {snapshot.toNotice !== null && (
-        <p className="composer-to-notice" role="status">
-          {`${recipientUnavailableText(snapshot.toNotice)} · switched to your agent`}
-        </p>
-      )}
       {/* The field and its controls share one frame. */}
       <div
         className="composer-box"
@@ -612,13 +602,7 @@ export function Composer({
             label="Message"
             suggestedPrompt={snapshot.to.kind === "own_agent" && !running ? suggestedPrompt : null}
             suggestions={suggestions}
-            placeholder={
-              placeholder ??
-              placeholderFor(snapshot, toName, advice.resume, {
-                enter: enterKey,
-                steer: steerUnavailable === null ? steerShortcut : null,
-              })
-            }
+            placeholder={placeholder ?? placeholderFor(snapshot)}
             catalog={(operationId) => discoverSkills(operationId, owner, chosen?.provider ?? null)}
             catalogKey={chosen?.provider ?? ""}
             focusRequest={focusRequest + returnedFocus}
@@ -726,11 +710,6 @@ export function Composer({
                   session.undoRefinement();
                 }}
               />
-            )}
-            {destination !== null && (
-              <span className="composer-session-destination" role="status" title={destination}>
-                {destination}
-              </span>
             )}
             {conversationId !== null && showsAgentControls && (
               <ContextMeter

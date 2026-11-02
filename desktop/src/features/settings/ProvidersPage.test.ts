@@ -260,8 +260,7 @@ describe("Providers page details", () => {
     const details = query(view.container, ".provider-details");
     expect(details.textContent).toContain("Built-in list");
     expect(details.textContent).not.toContain("From the program");
-    expect(query(details, 'button[aria-label="About the Claude Code model list"]')).toBeDefined();
-    expect(details.textContent).toContain("Reason: the program did not answer");
+    expect(query(details, "[title*='Reason: the program did not answer']").textContent).toBe("Built-in list");
     view.unmount();
   });
 
@@ -277,6 +276,20 @@ describe("Providers page details", () => {
     expect(query(view.container, ".provider-details [data-limits]").getAttribute("data-limits")).toBe(
       "claude",
     );
+    view.unmount();
+  });
+});
+
+describe("Providers page opening", () => {
+  it("checks the providers once when nothing was checked yet", async () => {
+    const discover = vi.fn();
+    models.state = { setup: null, discover, discovering: false, refusal: null };
+    const view = mount(h(ProvidersPage));
+    await settle();
+    expect(discover).toHaveBeenCalledOnce();
+    view.rerender(h(ProvidersPage));
+    expect(discover).toHaveBeenCalledOnce();
+    expect(view.container.textContent).not.toContain("have not been checked");
     view.unmount();
   });
 });

@@ -51,7 +51,6 @@ export function ShareDialog({
       className="share-dialog"
     >
       <div className="share-body">
-        {sharing === null && <p className="dialog-note">Reading the sharing of this specification…</p>}
         {sharing?.failure != null && <InlineNotice>{sharing.failure}</InlineNotice>}
         {sharing !== null && stage === "new" && (
           <NewShare
@@ -234,10 +233,6 @@ function PausedShare({
 }): ReactElement {
   return (
     <div className="dialog-form">
-      <p className="dialog-note">
-        Sharing is paused. People cannot reach this specification until you resume, and nothing starts by
-        itself.
-      </p>
       <div className="dialog-actions share-footer">
         <Button
           variant="destructive"
