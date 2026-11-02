@@ -16,6 +16,7 @@ export function ThreadComposer({
   presentation,
   onPosted,
   suggestedPrompt,
+  focusRequest,
 }: {
   conversationId: string;
   presentation: ComposerPresentation;
@@ -23,6 +24,8 @@ export function ThreadComposer({
   onPosted: (receipt: SubmitReceipt) => void;
   /** The newest agent answer's suggested next message; never replaces a saved draft. */
   suggestedPrompt: string | null;
+  /** Increases to ask for the focus ("Something else…" under an answer's options). */
+  focusRequest?: number;
 }) {
   const drafts = useOwnerDrafts();
   const { canComment } = useDiscussionScope();
@@ -76,6 +79,7 @@ export function ThreadComposer({
       presentation={presentation}
       onPosted={onPosted}
       suggestedPrompt={suggestedPrompt}
+      focusRequest={focusRequest ?? 0}
     />
   );
 }
