@@ -162,6 +162,26 @@ fn design_look_again_at(
     Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }
 
+/// Whether the desktop app checks its update feed by itself (SPEC-013 D8, REQ-262.1): a personal
+/// setting on this device, on until the person turns it off. The desktop host reads it before each
+/// scheduled check and saves it from Settings → About; Check now ignores it. It is not shared with
+/// peers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct UpdateChecksPreference {
+    pub automatic: bool,
+}
+
+impl Default for UpdateChecksPreference {
+    fn default() -> Self {
+        Self { automatic: true }
+    }
+}
+
+/// The file of [`UpdateChecksPreference`] in the data directory.
+const UPDATE_CHECKS_FILE: &str = "update-checks.json";
+
 /// The person's name in shared specifications: what hosts and guests see in the Share dialog,
 /// the people list and discussion authors. Absent until the person chooses one; interfaces
 /// suggest a name (the operating-system user) rather than the core inventing it.
@@ -693,6 +713,30 @@ impl Workbench {
         )
     }
 
+    /// Whether the desktop app checks for updates by itself (SPEC-013 D8); on until saved
+    /// otherwise. Errors: a saved file that is not a valid preference.
+    pub fn update_checks(&self) -> Result<UpdateChecksPreference, WorkbenchError> {
+        let path = self.writer()?.store.directory.join(UPDATE_CHECKS_FILE);
+        if !path.try_exists()? {
+            return Ok(UpdateChecksPreference::default());
+        }
+        Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+    }
+
+    /// Saves whether the desktop app checks for updates by itself. Publishes
+    /// `SettingsChanged { area: UpdateChecks }`.
+    pub fn save_update_checks(
+        &self,
+        preference: UpdateChecksPreference,
+    ) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        state.save_personal_settings(
+            UPDATE_CHECKS_FILE,
+            &serde_json::to_vec_pretty(&preference)?,
+            SettingsArea::UpdateChecks,
+        )
+    }
+
     /// Reads the repair preference; a missing file follows Discussions. Legacy explicit files
     /// upgrade atomically, retaining their selection.
     pub fn diagram_repair_defaults(&self) -> Result<ModelDefault, WorkbenchError> {
@@ -917,6 +961,26 @@ mod tests {
         )
         .unwrap();
         assert!(app.agent_edit_preferences().unwrap().automatically_apply);
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// SPEC-013 D8: automatic update checks are on by default, stay off across a restart once
+    /// turned off, and an invalid file is refused rather than read as on.
+    #[test]
+    fn update_checks_are_on_by_default_and_remembered() {
+        let root = std::env::temp_dir().join(format!("peer-update-checks-{}", uuid::Uuid::new_v4()));
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert!(app.update_checks().unwrap().automatic);
+        app.save_update_checks(UpdateChecksPreference { automatic: false })
+            .unwrap();
+        drop(app);
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert!(!app.update_checks().unwrap().automatic);
+        for invalid in [r#"{}"#, r#"{"automatic":"no"}"#, r#"{"automatic":true,"x":1}"#] {
+            std::fs::write(root.join(UPDATE_CHECKS_FILE), invalid).unwrap();
+            assert!(app.update_checks().is_err(), "{invalid}");
+        }
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }
