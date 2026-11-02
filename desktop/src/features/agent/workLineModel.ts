@@ -148,8 +148,10 @@ function instant(value: string | null): number | null {
  * A reasoning step's text is plain prose ({@link plainReasoning}).
  *
  * The agent's messages before its last one of a turn are commentary steps (SPEC-034 D5). While the
- * agent works its interim message already shows them, so the step list leaves them out until the
- * turn settles; then they are listed in order between the other steps.
+ * agent works its streamed interim message stands for its text as before (OpenCode shows every
+ * message, Codex its commentary until the answer begins, Claude Code its current text block), so the
+ * step list leaves them out until the turn settles; then they are listed in order between the other
+ * steps.
  */
 export function workLineModel(
   status: AgentRunStatus | null,

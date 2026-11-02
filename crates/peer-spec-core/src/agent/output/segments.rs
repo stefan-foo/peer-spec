@@ -2,19 +2,17 @@
 //! Only the last message is the turn's answer; every earlier one becomes a commentary work step
 //! once a later message has text, so the turn's last message is never recorded as commentary.
 //! Providers decide where one message ends and the next begins and name each by a key; this owns
-//! the order, the answer selection, the size bound and the commentary steps.
+//! the order, the answer selection, the size bound and the commentary steps with their place
+//! among the turn's other work steps.
 use super::{FINAL_LIMIT, preview::without_trailer};
 use crate::WorkbenchError;
-use crate::agent::unavailable;
-use crate::agent::work_steps::{COMMENTARY_LIMIT, RunWorkStepKind, StepUpdate, bounded};
+use crate::agent::work_steps::{RunWorkStepKind, StepUpdate};
+use crate::agent::{ProviderKind, unavailable};
 
 /// One turn's text messages. A message that is only whitespace is neither an answer nor
 /// commentary.
 pub(in crate::agent) struct TextSegments {
-    /// The provider's name in the size-bound error ("OpenCode's answer exceeded 6 MiB.").
-    name: &'static str,
-    /// Prefixes each message's key in its work step identity.
-    step_prefix: String,
+    provider: ProviderKind,
     parts: Vec<Part>,
     length: usize,
 }
@@ -22,32 +20,41 @@ pub(in crate::agent) struct TextSegments {
 struct Part {
     key: String,
     text: String,
+    /// Where the message's commentary step goes in the turn's work steps: the number of steps
+    /// recorded when the message began, plus the commentary steps of earlier messages inserted
+    /// since. It settles only after the work that followed it was recorded.
+    position: usize,
     /// The text changed since it was last recorded as commentary (or never was).
     unrecorded: bool,
+    /// Its commentary step is among the work steps, so a change updates it where it is.
+    inserted: bool,
 }
 
 impl TextSegments {
-    pub(in crate::agent) fn new(name: &'static str, step_prefix: String) -> Self {
+    pub(in crate::agent) fn new(provider: ProviderKind) -> Self {
         Self {
-            name,
-            step_prefix,
+            provider,
             parts: Vec::new(),
             length: 0,
         }
     }
 
-    /// Appends `delta` to the message `key`, a new last message when the key is new. Returns the
-    /// commentary steps this settles: earlier messages once a later one has text.
+    /// Appends `delta` to the message `key`, a new last message when the key is new; `steps` is
+    /// the number of work steps the turn has recorded, where a new message's commentary goes.
+    /// Returns the commentary steps this settles with their positions for
+    /// [`TurnWorkSteps::insert`](crate::agent::work_steps::TurnWorkSteps::insert): earlier
+    /// messages once a later one has text.
     pub(in crate::agent) fn append(
         &mut self,
         key: &str,
         delta: &str,
-    ) -> Result<Vec<StepUpdate>, WorkbenchError> {
+        steps: usize,
+    ) -> Result<Vec<(usize, StepUpdate)>, WorkbenchError> {
         if delta.is_empty() {
             return Ok(Vec::new());
         }
         self.bound(delta.len())?;
-        let part = self.part(key);
+        let part = self.part(key, steps);
         part.text.push_str(delta);
         part.unrecorded = true;
         self.length += delta.len();
@@ -55,13 +62,15 @@ impl TextSegments {
     }
 
     /// Replaces the message `key` with its full text, which a provider reports when the message
-    /// ends; an already recorded commentary step is updated to it.
+    /// ends; an already recorded commentary step is updated to it. `steps` is as for
+    /// [`Self::append`].
     pub(in crate::agent) fn replace(
         &mut self,
         key: &str,
         text: &str,
-    ) -> Result<Vec<StepUpdate>, WorkbenchError> {
-        let part = self.part(key);
+        steps: usize,
+    ) -> Result<Vec<(usize, StepUpdate)>, WorkbenchError> {
+        let part = self.part(key, steps);
         let previous = part.text.len();
         if part.text != text {
             text.clone_into(&mut part.text);
@@ -99,7 +108,7 @@ impl TextSegments {
         text
     }
 
-    fn part(&mut self, key: &str) -> &mut Part {
+    fn part(&mut self, key: &str, steps: usize) -> &mut Part {
         // Text nearly always continues the last message.
         let index = match self.parts.iter().rposition(|part| part.key == key) {
             Some(index) => index,
@@ -107,7 +116,9 @@ impl TextSegments {
                 self.parts.push(Part {
                     key: key.to_owned(),
                     text: String::new(),
+                    position: steps,
                     unrecorded: false,
+                    inserted: false,
                 });
                 self.parts.len() - 1
             }
@@ -119,7 +130,7 @@ impl TextSegments {
         if self.length.saturating_add(more) > FINAL_LIMIT {
             return Err(unavailable(&format!(
                 "{}'s answer exceeded 6 MiB.",
-                self.name
+                self.provider.display_name()
             )));
         }
         Ok(())
@@ -131,22 +142,30 @@ impl TextSegments {
             .rposition(|part| !part.text.trim().is_empty())
     }
 
-    /// Commentary steps for the changed messages before the last one with text. A trailer is
-    /// never part of commentary; it belongs to the answer.
-    fn commentary(&mut self) -> Vec<StepUpdate> {
+    /// Commentary steps for the changed messages before the last one with text, with their
+    /// positions. A trailer is never part of commentary; it belongs to the answer.
+    fn commentary(&mut self) -> Vec<(usize, StepUpdate)> {
         let Some(last) = self.last() else {
             return Vec::new();
         };
         let mut steps = Vec::new();
-        for part in &mut self.parts[..last] {
+        for index in 0..last {
+            let part = &mut self.parts[index];
             if !part.unrecorded {
                 continue;
             }
             part.unrecorded = false;
-            steps.extend(commentary_step(
-                format!("{}-{}", self.step_prefix, part.key),
-                &part.text,
-            ));
+            let id = format!("{}-text-{}", self.provider.id(), part.key);
+            let Some(step) = commentary_step(id, &part.text) else {
+                continue;
+            };
+            steps.push((part.position, step));
+            if !std::mem::replace(&mut part.inserted, true) {
+                // The new step moves every later message's place by one.
+                for later in &mut self.parts[index + 1..] {
+                    later.position += 1;
+                }
+            }
         }
         steps
     }
@@ -161,7 +180,7 @@ pub(in crate::agent) fn commentary_step(id: String, text: &str) -> Option<StepUp
         id,
         kind: RunWorkStepKind::Commentary,
         label: "Agent message".into(),
-        detail: Some(bounded(text, COMMENTARY_LIMIT)),
+        detail: Some(text.to_owned()),
         started: true,
         ended: true,
         append_detail: false,
@@ -172,57 +191,85 @@ pub(in crate::agent) fn commentary_step(id: String, text: &str) -> Option<StepUp
 mod tests {
     use super::*;
 
-    fn details(steps: &[StepUpdate]) -> Vec<&str> {
+    fn details(steps: &[(usize, StepUpdate)]) -> Vec<&str> {
         steps
             .iter()
-            .map(|step| step.detail.as_deref().unwrap())
+            .map(|(_, step)| step.detail.as_deref().unwrap())
             .collect()
+    }
+
+    fn text() -> TextSegments {
+        TextSegments::new(ProviderKind::OpenCode)
     }
 
     #[test]
     fn earlier_messages_become_commentary_once_a_later_one_has_text() {
-        let mut text = TextSegments::new("Agent", "agent-text".into());
-        assert!(text.append("1", "Now check").unwrap().is_empty());
-        assert!(text.append("1", " the variant.").unwrap().is_empty());
+        let mut text = text();
+        assert!(text.append("1", "Now check", 0).unwrap().is_empty());
+        assert!(text.append("1", " the variant.", 0).unwrap().is_empty());
         // A message that is only whitespace settles nothing and is never commentary.
-        assert!(text.append("2", "\n ").unwrap().is_empty());
-        let steps = text.append("3", "I refined").unwrap();
+        assert!(text.append("2", "\n ", 1).unwrap().is_empty());
+        let steps = text.append("3", "I refined", 2).unwrap();
         assert_eq!(details(&steps), ["Now check the variant."]);
-        assert_eq!(steps[0].id, "agent-text-1");
-        assert_eq!(steps[0].kind, RunWorkStepKind::Commentary);
-        assert!(steps[0].started && steps[0].ended);
-        assert!(text.append("3", " the room.").unwrap().is_empty());
+        assert_eq!(steps[0].1.id, "opencode-text-1");
+        assert_eq!(steps[0].1.kind, RunWorkStepKind::Commentary);
+        assert!(steps[0].1.started && steps[0].1.ended);
+        assert!(text.append("3", " the room.", 2).unwrap().is_empty());
         assert_eq!(text.answer(), "I refined the room.");
         assert_eq!(text.joined(), "Now check the variant.\n\nI refined the room.");
     }
 
+    /// Commentary settles after the work that followed it, so it goes in where its message
+    /// began, and each inserted step moves the later messages' places.
+    #[test]
+    fn commentary_goes_in_where_its_message_began() {
+        let mut text = text();
+        text.append("1", "Reading the plan.", 0).unwrap();
+        // One step (a read) was recorded before the second message began: [read].
+        let steps = text.append("2", "Then the room.", 1).unwrap();
+        assert_eq!(steps[0].0, 0);
+        // [first, read]; two more steps follow before the third message begins:
+        // [first, read, x, y]. The second message goes in after the read, before x.
+        let steps = text.append("3", "Done.", 4).unwrap();
+        assert_eq!(details(&steps), ["Then the room."]);
+        assert_eq!(steps[0].0, 2);
+        // An update of an inserted step keeps its place: [first, read, second, x, y].
+        let steps = text.replace("1", "Reading the plan first.", 5).unwrap();
+        assert_eq!(details(&steps), ["Reading the plan first."]);
+        assert_eq!(steps[0].0, 0);
+        assert_eq!(text.append("4", "More.", 5).unwrap()[0].0, 5);
+    }
+
     #[test]
     fn a_single_message_is_the_answer_and_never_commentary() {
-        let mut text = TextSegments::new("Agent", "agent-text".into());
-        assert!(text.append("1", "Done.").unwrap().is_empty());
-        assert!(text.replace("1", "Done!").unwrap().is_empty());
+        let mut text = text();
+        assert!(text.append("1", "Done.", 0).unwrap().is_empty());
+        assert!(text.replace("1", "Done!", 0).unwrap().is_empty());
         assert_eq!(text.answer(), "Done!");
-        assert_eq!(TextSegments::new("Agent", "x".into()).answer(), "");
+        assert_eq!(self::text().answer(), "");
     }
 
     #[test]
     fn a_replaced_earlier_message_updates_its_commentary_and_trailers_stay_out() {
-        let mut text = TextSegments::new("Agent", "agent-text".into());
-        text.append("a", "Reading\n<!-- peer-spec\nreply: Yes\n-->").unwrap();
-        let steps = text.append("b", "Answer\n<!-- peer-spec\nreply: Yes\n-->").unwrap();
+        let mut text = text();
+        text.append("a", "Reading\n<!-- peer-spec\nreply: Yes\n-->", 0)
+            .unwrap();
+        let steps = text
+            .append("b", "Answer\n<!-- peer-spec\nreply: Yes\n-->", 0)
+            .unwrap();
         assert_eq!(details(&steps), ["Reading"]);
-        let steps = text.replace("a", "Reading it first.").unwrap();
+        let steps = text.replace("a", "Reading it first.", 1).unwrap();
         assert_eq!(details(&steps), ["Reading it first."]);
-        assert_eq!(steps[0].id, "agent-text-a");
+        assert_eq!(steps[0].1.id, "opencode-text-a");
         assert!(text.answer().starts_with("Answer\n<!-- peer-spec"));
     }
 
     #[test]
     fn the_text_is_bounded() {
-        let mut text = TextSegments::new("Agent", "x".into());
-        text.append("1", &"a".repeat(FINAL_LIMIT)).unwrap();
-        let error = text.append("2", "b").unwrap_err();
-        assert!(error.to_string().contains("Agent's answer exceeded 6 MiB."));
+        let mut text = text();
+        text.append("1", &"a".repeat(FINAL_LIMIT), 0).unwrap();
+        let error = text.append("2", "b", 0).unwrap_err();
+        assert!(error.to_string().contains("OpenCode's answer exceeded 6 MiB."));
         assert_eq!(text.length(), FINAL_LIMIT);
     }
 }

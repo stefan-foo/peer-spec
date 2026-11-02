@@ -1721,24 +1721,28 @@ fn message_chunk(id: &str, text: &str) -> Value {
         "sessionUpdate":"agent_message_chunk","messageId":id,"content":{"type":"text","text":text}}}}})
 }
 
-/// Runs `steps` as one answered turn; returns the run, the commentary rows in order and the
-/// posted answers with their suggested replies.
+/// Runs `steps` as one answered turn; returns the run, its work steps in order (commentary rows
+/// by their text, other steps by their label) and the posted answers with their suggested
+/// replies.
 fn commentary_turn(
     mut steps: Vec<Value>,
 ) -> (crate::agent::AgentRun, Vec<String>, Vec<(String, Vec<String>)>) {
     steps.push(json!({"respond":{"stopReason":"end_turn"}}));
     let provider = FakeAgent::new(script(json!(steps)));
     let run = answered(&provider);
-    let commentary = provider
+    let work = provider
         .app
         .run_work_steps(&run.run_id)
         .unwrap()
         .unwrap()
         .into_iter()
-        .filter(|step| step.kind == crate::agent::work_steps::RunWorkStepKind::Commentary)
         .map(|step| {
-            assert!(step.started_at.is_some() && step.ended_at.is_some());
-            step.detail.unwrap_or_default()
+            if step.kind == crate::agent::work_steps::RunWorkStepKind::Commentary {
+                assert!(step.started_at.is_some() && step.ended_at.is_some());
+                step.detail.unwrap_or_default()
+            } else {
+                step.label
+            }
         })
         .collect();
     let answers = provider
@@ -1749,14 +1753,14 @@ fn commentary_turn(
         .filter(|message| matches!(message.author, crate::conversations::Actor::Provider { .. }))
         .map(|message| (message.body, message.suggested_replies))
         .collect();
-    (run, commentary, answers)
+    (run, work, answers)
 }
 
 /// SPEC-034 D5 (T2): text before a tool call is commentary, not glued to the answer; only the
 /// last message is posted, with its trailer parsed and none left in the commentary.
 #[test]
 fn text_split_by_a_tool_call_posts_only_the_last_message() {
-    let (run, commentary, answers) = commentary_turn(vec![
+    let (run, work, answers) = commentary_turn(vec![
         chunk("Now check "),
         chunk("the variant.\n<!-- peer-spec\nreply: Ignored\n-->"),
         json!({"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"tool_call","toolCallId":"read","kind":"read","status":"completed","title":"Read plan.md"}}}}),
@@ -1765,7 +1769,8 @@ fn text_split_by_a_tool_call_posts_only_the_last_message() {
         chunk("I refined the stock shelf.\n<!-- peer-spec\nreply: Yes, make this change\n-->"),
     ]);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
-    assert_eq!(commentary, ["Now check the variant."]);
+    // The commentary row stays before the read that followed it.
+    assert_eq!(work, ["Now check the variant.", "Read plan.md"]);
     assert_eq!(
         answers,
         [(
@@ -1777,24 +1782,24 @@ fn text_split_by_a_tool_call_posts_only_the_last_message() {
 
 #[test]
 fn a_different_message_id_starts_a_new_message() {
-    let (run, commentary, answers) = commentary_turn(vec![
+    let (run, work, answers) = commentary_turn(vec![
         message_chunk("m1", "Reading the plan."),
         message_chunk("m1", " Then the room."),
         message_chunk("m2", "Done."),
     ]);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
-    assert_eq!(commentary, ["Reading the plan. Then the room."]);
+    assert_eq!(work, ["Reading the plan. Then the room."]);
     assert_eq!(answers, [("Done.".to_owned(), Vec::new())]);
 }
 
 #[test]
 fn a_single_message_has_no_commentary() {
-    let (run, commentary, answers) = commentary_turn(vec![
+    let (run, work, answers) = commentary_turn(vec![
         chunk("All "),
         chunk("done."),
         json!({"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"tool_call","toolCallId":"read","kind":"read","status":"completed","title":"Read plan.md"}}}}),
     ]);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
-    assert!(commentary.is_empty());
+    assert_eq!(work, ["Read plan.md"]);
     assert_eq!(answers, [("All done.".to_owned(), Vec::new())]);
 }
