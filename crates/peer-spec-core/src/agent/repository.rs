@@ -193,6 +193,9 @@ impl RepositoryContext {
 
     /// Root-to-project instructions for direct project turns, including the selected folder.
     /// Capturing them does not grant the provider access to an enclosing writable directory.
+    /// They are the agent's only copy: each provider's own loading of these files is off in such
+    /// turns (Claude Code's `--restricted`, OpenCode's `OPENCODE_DISABLE_PROJECT_CONFIG`, Codex's
+    /// project docs in `policy::run_overrides`).
     pub(crate) fn project_instructions(
         &self,
         project: &Path,
