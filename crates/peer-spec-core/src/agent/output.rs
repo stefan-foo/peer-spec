@@ -6,6 +6,7 @@
 //! or proposal authority. Human messages never enter this parser.
 pub(crate) mod preview;
 mod reply;
+pub(super) mod segments;
 use super::workspace::{DerivedProposal, PlannedPublication, WorkspaceNote};
 use super::{AgentRun, AgentRunStatus, continuity, persistence, unavailable};
 use crate::{CoreState, WorkbenchError, files, wire::required_option};

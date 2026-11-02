@@ -5541,7 +5541,12 @@ export type RunWorkStepKind = "ReasoningSummary" | "FileRead" | "Search" | "Comm
 /**  A web search; the label and detail are the query (SPEC-026 D6). */
 "WebSearch" | 
 /**  A fetched page; the label and detail are its URL (SPEC-026 D6). */
-"WebFetch" | "Truncated" | 
+"WebFetch" | 
+/**
+ *  A message the agent wrote before its last one in the turn; the detail is its text
+ *  (SPEC-034 D5). Only the turn's last message is posted as the answer.
+ */
+"Commentary" | "Truncated" | 
 /**
  *  What Peer Spec observed about the turn itself, such as a provider refusing a feature it
  *  asked for; the label is the notice.

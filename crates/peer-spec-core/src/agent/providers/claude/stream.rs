@@ -4,7 +4,8 @@
 //!
 //! - `system/init` is verified against the invocation contract ([`verify_init`]).
 //! - `stream_event` text deltas of the main conversation (no `parent_tool_use_id`) build the
-//!   preview: the streamed Markdown without its trailer (SPEC-026 D1, D15).
+//!   preview: the streamed Markdown without its trailer (SPEC-026 D1, D15). Each text block is
+//!   one agent message; a block before the turn's last one is a commentary step (SPEC-034 D5).
 //! - Main-conversation tool-use and result reports retain bounded work metadata without tool output.
 //! - A main-conversation `message_delta` stream event that ends the model's turn (`stop_reason`
 //!   `end_turn`) means the final answer is written ([`Line::Answering`]): a plain Markdown answer
@@ -27,7 +28,10 @@ use crate::agent::extensions::McpServer;
 use crate::agent::limits::LimitBucket;
 use crate::agent::usage::{SessionCost, UsageReport};
 use crate::agent::work_steps::{DETAIL_LIMIT, RunWorkStepKind as Kind, StepUpdate, bounded};
-use crate::agent::{output::preview, unavailable};
+use crate::agent::{
+    output::{preview, segments::TextSegments},
+    unavailable,
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -38,8 +42,9 @@ const PREVIEW_LIMIT: usize = 256 * 1024;
 #[derive(Debug, PartialEq)]
 pub(super) enum Line {
     Init(Init),
-    /// The preview changed.
-    Preview,
+    /// The preview changed, or text settled earlier messages as these commentary steps, each
+    /// with its position among the turn's work steps (SPEC-034 D5).
+    Preview(Vec<(usize, StepUpdate)>),
     /// Reported tool invocation metadata, an explicit tool result or streamed thinking (never
     /// redacted thinking).
     WorkSteps(Vec<StepUpdate>),
@@ -134,10 +139,14 @@ pub(super) struct Expected<'a> {
 }
 
 /// Accumulates the main conversation's streamed content into a preview.
-#[derive(Default)]
 pub(super) struct Stream {
-    /// Text content block index → its text so far.
-    blocks: BTreeMap<u64, String>,
+    /// The turn's text blocks as messages; the last one is the preview and earlier ones become
+    /// commentary. The `result` line, not these, is the answer.
+    text: TextSegments,
+    /// Text content block index → its message key in [`Self::text`].
+    text_blocks: BTreeMap<u64, String>,
+    /// Text blocks seen this turn; names the next message.
+    text_count: u64,
     preview: String,
     /// Bounded partial tool arguments; completed assistant messages provide authoritative input.
     tools: BTreeMap<u64, ToolBlock>,
@@ -153,6 +162,23 @@ pub(super) struct Stream {
     session_cost: Option<SessionCost>,
 }
 
+impl Default for Stream {
+    fn default() -> Self {
+        Self {
+            text: TextSegments::new(crate::agent::ProviderKind::ClaudeCode),
+            text_blocks: BTreeMap::new(),
+            text_count: 0,
+            preview: String::new(),
+            tools: BTreeMap::new(),
+            thoughts: BTreeMap::new(),
+            thought_count: 0,
+            request_usage: None,
+            model_usage: Value::Null,
+            session_cost: None,
+        }
+    }
+}
+
 /// One main-conversation tool block while its input JSON is arriving, never its output.
 struct ToolBlock {
     id: String,
@@ -161,11 +187,14 @@ struct ToolBlock {
 }
 
 impl Stream {
-    /// Decodes one output line. `expected` verifies the session-start report.
+    /// Decodes one output line. `expected` verifies the session-start report; `recorded` is the
+    /// number of work steps the turn has recorded, where a message beginning now places its
+    /// commentary.
     pub(super) fn line(
         &mut self,
         value: &Value,
         expected: &Expected<'_>,
+        recorded: usize,
     ) -> Result<Line, WorkbenchError> {
         // Before the tool-line return below: most assistant messages carry tool blocks.
         self.capture_usage(value);
@@ -186,8 +215,9 @@ impl Stream {
                 Ok(Line::Answering)
             }
             Some("stream_event") if value["parent_tool_use_id"].is_null() => {
-                Ok(if self.event(&value["event"]) {
-                    Line::Preview
+                let (changed, commentary) = self.event(&value["event"], recorded)?;
+                Ok(if changed || !commentary.is_empty() {
+                    Line::Preview(commentary)
                 } else {
                     Line::Other
                 })
@@ -410,39 +440,48 @@ impl Stream {
         }
     }
 
-    /// Applies one stream event; whether the preview changed.
-    fn event(&mut self, event: &Value) -> bool {
+    /// Applies one stream event: whether the preview changed, and the commentary steps the text
+    /// settled with their positions.
+    fn event(
+        &mut self,
+        event: &Value,
+        steps: usize,
+    ) -> Result<(bool, Vec<(usize, StepUpdate)>), WorkbenchError> {
         let Some(index) = event["index"].as_u64() else {
-            return false;
+            return Ok((false, Vec::new()));
         };
         match event["type"].as_str() {
             Some("content_block_start") => {
                 if event["content_block"]["type"] == "text" {
-                    self.blocks.insert(index, String::new());
+                    self.text_count += 1;
+                    self.text_blocks
+                        .insert(index, self.text_count.to_string());
                 }
-                false
+                Ok((false, Vec::new()))
             }
             Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
-                let (Some(text), Some(chunk)) =
-                    (self.blocks.get_mut(&index), event["delta"]["text"].as_str())
+                let (Some(key), Some(chunk)) =
+                    (self.text_blocks.get(&index), event["delta"]["text"].as_str())
                 else {
-                    return false;
+                    return Ok((false, Vec::new()));
                 };
-                if text.len() + chunk.len() > crate::agent::output::FINAL_LIMIT {
-                    return false;
+                // Text past the bound is neither previewed nor commentary; the `result` line
+                // still carries the answer.
+                if self.text.length() + chunk.len() > crate::agent::output::FINAL_LIMIT {
+                    return Ok((false, Vec::new()));
                 }
-                text.push_str(chunk);
-                let next: String = preview::without_trailer(text)
+                let commentary = self.text.append(key, chunk, steps)?;
+                let next: String = preview::without_trailer(self.text.answer())
                     .chars()
                     .take(PREVIEW_LIMIT)
                     .collect();
                 if next.is_empty() || next == self.preview {
-                    return false;
+                    return Ok((false, commentary));
                 }
                 self.preview = next;
-                true
+                Ok((true, commentary))
             }
-            _ => false,
+            _ => Ok((false, Vec::new())),
         }
     }
 }
@@ -894,7 +933,7 @@ mod tests {
             "subtype": "hook_callback", "callback_id": "ask_hook",
             "input": {"tool_name": "AskUserQuestion"}}});
         assert_eq!(
-            stream.line(&callback, &expected()).unwrap(),
+            stream.line(&callback, &expected(), 0).unwrap(),
             Line::ControlRequest {
                 request_id: "r1".into(),
                 request: callback["request"].clone()
@@ -902,7 +941,7 @@ mod tests {
         );
         let withdrawn = json!({"type": "control_cancel_request", "request_id": "r1"});
         assert_eq!(
-            stream.line(&withdrawn, &expected()).unwrap(),
+            stream.line(&withdrawn, &expected(), 0).unwrap(),
             Line::ControlCancel {
                 request_id: "r1".into()
             }
@@ -910,7 +949,7 @@ mod tests {
         let refused = json!({"type": "control_response", "response": {"subtype": "error",
             "request_id": "peer-spec-hooks", "error": "no hooks"}});
         assert_eq!(
-            stream.line(&refused, &expected()).unwrap(),
+            stream.line(&refused, &expected(), 0).unwrap(),
             Line::ControlResponse {
                 request_id: "peer-spec-hooks".into(),
                 cancelled: None,
@@ -928,7 +967,7 @@ mod tests {
             {"type":"tool_use","id":"fetch","name":"WebFetch","input":{"url":"https://example.com/a","prompt":"Summarize"}},
             {"type":"tool_use","id":"ask","name":"AskUserQuestion","input":{"questions":[]}}
         ]}});
-        let Line::WorkSteps(steps) = stream.line(&assistant, &expected()).unwrap() else {
+        let Line::WorkSteps(steps) = stream.line(&assistant, &expected(), 0).unwrap() else {
             panic!("web tools not reported");
         };
         let reported: Vec<(Kind, &str, Option<&str>)> = steps
@@ -959,35 +998,38 @@ mod tests {
         let mut stream = Stream::default();
         let start = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_start","index":1,
             "content_block":{"type":"text","text":""}}});
-        assert_eq!(stream.line(&start, &expected()).unwrap(), Line::Other);
+        assert_eq!(stream.line(&start, &expected(), 0).unwrap(), Line::Other);
         for chunk in ["## Blue", " heron\n<!-- peer"] {
             let delta = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,
                 "delta":{"type":"text_delta","text":chunk}}});
-            assert_eq!(stream.line(&delta, &expected()).unwrap(), Line::Preview);
+            assert_eq!(
+                stream.line(&delta, &expected(), 0).unwrap(),
+                Line::Preview(Vec::new())
+            );
         }
         assert_eq!(stream.preview(), "## Blue heron");
         let trailer = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,
             "delta":{"type":"text_delta","text":"-spec\nreply: Yes\n-->"}}});
-        assert_eq!(stream.line(&trailer, &expected()).unwrap(), Line::Other);
+        assert_eq!(stream.line(&trailer, &expected(), 0).unwrap(), Line::Other);
         assert_eq!(stream.preview(), "## Blue heron");
         let nested = json!({"type":"stream_event","parent_tool_use_id":"toolu_1","event":{"type":"content_block_delta","index":1,
             "delta":{"type":"text_delta","text":"x"}}});
-        assert_eq!(stream.line(&nested, &expected()).unwrap(), Line::Other);
+        assert_eq!(stream.line(&nested, &expected(), 0).unwrap(), Line::Other);
         // Only the end of the model's turn closes steering; a tool call's stop does not.
         for (reason, line) in [("tool_use", Line::Other), ("end_turn", Line::Answering)] {
             let stop = json!({"type":"stream_event","parent_tool_use_id":null,
                 "event":{"type":"message_delta","delta":{"stop_reason":reason}}});
-            assert_eq!(stream.line(&stop, &expected()).unwrap(), line);
+            assert_eq!(stream.line(&stop, &expected(), 0).unwrap(), line);
         }
         assert_eq!(
             stream
-                .line(&json!({"type":"rate_limit_event"}), &expected())
+                .line(&json!({"type":"rate_limit_event"}), &expected(), 0)
                 .unwrap(),
             Line::Other
         );
         let result = json!({"type":"result","subtype":"success","is_error":false,"session_id":"s1",
             "result":"## Blue heron\n<!-- peer-spec\nreply: Yes\n-->"});
-        let Line::Finished(finished) = stream.line(&result, &expected()).unwrap() else {
+        let Line::Finished(finished) = stream.line(&result, &expected(), 0).unwrap() else {
             panic!("a result ends the turn");
         };
         assert_eq!(
@@ -996,13 +1038,46 @@ mod tests {
         );
     }
 
+    /// SPEC-034 D5: each text block is a message. One before the turn's last becomes a commentary
+    /// step once a later block has text, placed where it began, before the work that followed it;
+    /// the last block, which the result carries, never does.
+    #[test]
+    fn earlier_text_blocks_become_commentary_and_the_last_does_not() {
+        let mut stream = Stream::default();
+        let event = |event: Value| json!({"type":"stream_event","parent_tool_use_id":null,"event":event});
+        let block = |stream: &mut Stream, text: &str, steps: usize| {
+            let start = event(json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}));
+            assert_eq!(stream.line(&start, &expected(), steps).unwrap(), Line::Other);
+            let delta = event(json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}));
+            stream.line(&delta, &expected(), steps).unwrap()
+        };
+        assert_eq!(block(&mut stream, "Now check the variant.", 0), Line::Preview(Vec::new()));
+        // A thinking block between the messages is its own reasoning step, recorded before the
+        // next message begins.
+        let thinking = event(json!({"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":""}}));
+        assert!(matches!(stream.line(&thinking, &expected(), 0).unwrap(), Line::WorkSteps(_)));
+        assert_eq!(block(&mut stream, "  ", 1), Line::Other);
+        let Line::Preview(steps) = block(&mut stream, "I refined the stock shelf.", 1) else {
+            panic!("the last message changes the preview");
+        };
+        assert_eq!(steps.len(), 1);
+        let (position, step) = &steps[0];
+        assert_eq!(*position, 0, "the commentary precedes the reasoning step");
+        assert_eq!(step.kind, Kind::Commentary);
+        assert_eq!(step.detail.as_deref(), Some("Now check the variant."));
+        assert!(step.started && step.ended);
+        assert_eq!(stream.preview(), "I refined the stock shelf.");
+        let more = event(json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":" Done."}}));
+        assert_eq!(stream.line(&more, &expected(), 2).unwrap(), Line::Preview(Vec::new()));
+    }
+
     /// A failed turn keeps Claude Code's own explanation on one line, and never as output.
     #[test]
     fn an_error_result_keeps_its_explanation() {
         let mut stream = Stream::default();
         let result = json!({"type":"result","subtype":"success","is_error":true,"session_id":"s1",
             "terminal_reason":"api_error","result":"API Error:\n  token refresh failed"});
-        let Line::Finished(finished) = stream.line(&result, &expected()).unwrap() else {
+        let Line::Finished(finished) = stream.line(&result, &expected(), 0).unwrap() else {
             panic!("a result ends the turn");
         };
         assert_eq!(finished.output, None);
@@ -1023,16 +1098,16 @@ mod tests {
             "content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"README.md"}}],
             "usage":{"input_tokens":1200,"cache_read_input_tokens":30000,"cache_creation_input_tokens":800,"output_tokens":300}}});
         assert!(matches!(
-            stream.line(&assistant, &expected()).unwrap(),
+            stream.line(&assistant, &expected(), 0).unwrap(),
             Line::WorkSteps(_)
         ));
         let subagent = json!({"type":"assistant","parent_tool_use_id":"toolu_1","message":{
             "content":[{"type":"text","text":"x"}],
             "usage":{"input_tokens":900000,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}});
-        stream.line(&subagent, &expected()).unwrap();
+        stream.line(&subagent, &expected(), 0).unwrap();
         let malformed = json!({"type":"assistant","parent_tool_use_id":null,"message":{
             "content":[{"type":"text","text":"x"}],"usage":{"input_tokens":"many"}}});
-        stream.line(&malformed, &expected()).unwrap();
+        stream.line(&malformed, &expected(), 0).unwrap();
         let report = stream.usage_report("claude-haiku-5-5").unwrap();
         assert_eq!(report.footprint_tokens, 32_000);
         assert_eq!(
@@ -1044,7 +1119,7 @@ mod tests {
             "result":"done","usage":{"input_tokens":99999999},"total_cost_usd":0.0824451,
             "modelUsage":{"claude-haiku-5-5":{"contextWindow":200000},"claude-opus-5-5":{"contextWindow":1}}});
         assert!(matches!(
-            stream.line(&result, &expected()).unwrap(),
+            stream.line(&result, &expected(), 0).unwrap(),
             Line::Finished(_)
         ));
         let report = stream.usage_report("claude-haiku-5-5").unwrap();
@@ -1053,7 +1128,7 @@ mod tests {
         assert!(report.approximate);
         let event = json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed",
             "resetsAt":1760000000,"rateLimitType":"five_hour"},"session_id":"s1"});
-        let Line::RateLimit(bucket) = stream.line(&event, &expected()).unwrap() else {
+        let Line::RateLimit(bucket) = stream.line(&event, &expected(), 0).unwrap() else {
             panic!("a limit event is typed");
         };
         assert_eq!(bucket.id.as_deref(), Some("five_hour"));
@@ -1061,7 +1136,7 @@ mod tests {
             stream
                 .line(
                     &json!({"type":"rate_limit_event","rate_limit_info":{"other":1}}),
-                    &expected()
+                    &expected(), 0
                 )
                 .unwrap(),
             Line::Other
@@ -1084,12 +1159,12 @@ mod tests {
             {"type":"tool_use","id":"edit","name":"Edit","input":{"file_path":"requirements.md","old_string":"PRIVATE OLD TEXT","new_string":"PRIVATE NEW TEXT"}},
             {"type":"tool_use","id":"write","name":"Write","input":{"file_path":"scratch/draft.md","content":"PRIVATE FILE CONTENT"}}
         ]}});
-        let Line::WorkSteps(steps) = stream.line(&assistant, &expected()).unwrap() else {
+        let Line::WorkSteps(steps) = stream.line(&assistant, &expected(), 0).unwrap() else {
             panic!("tools not reported");
         };
         capture.record(&app.core, &fixture.run_id, steps).unwrap();
         let result = json!({"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"bash","content":"PRIVATE OUTPUT","is_error":true}]},"tool_use_result":{"exit_code":2}});
-        let Line::WorkSteps(steps) = stream.line(&result, &expected()).unwrap() else {
+        let Line::WorkSteps(steps) = stream.line(&result, &expected(), 0).unwrap() else {
             panic!("result not reported");
         };
         capture.record(&app.core, &fixture.run_id, steps).unwrap();
@@ -1113,27 +1188,27 @@ mod tests {
         assert!(steps[0].ended_at.is_none());
         assert!(!serde_json::to_string(&steps).unwrap().contains("PRIVATE"));
         let nested = json!({"type":"assistant","parent_tool_use_id":"other","message":{"content":[{"type":"tool_use","id":"nested","name":"Read","input":{"file_path":"other.md"}}]}});
-        assert_eq!(stream.line(&nested, &expected()).unwrap(), Line::Other);
+        assert_eq!(stream.line(&nested, &expected(), 0).unwrap(), Line::Other);
     }
 
     #[test]
     fn claude_work_steps_stream_arguments_without_inventing_execution_completion() {
         let mut stream = Stream::default();
         let start = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"r1","name":"Read","input":{}}}});
-        let Line::WorkSteps(steps) = stream.line(&start, &expected()).unwrap() else {
+        let Line::WorkSteps(steps) = stream.line(&start, &expected(), 0).unwrap() else {
             panic!("missing start");
         };
         assert!(steps[0].started);
         let delta = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\":\"requirements.md\"}"}}});
-        assert_eq!(stream.line(&delta, &expected()).unwrap(), Line::Other);
+        assert_eq!(stream.line(&delta, &expected(), 0).unwrap(), Line::Other);
         let stop = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_stop","index":1}});
-        let Line::WorkSteps(steps) = stream.line(&stop, &expected()).unwrap() else {
+        let Line::WorkSteps(steps) = stream.line(&stop, &expected(), 0).unwrap() else {
             panic!("missing arguments");
         };
         assert_eq!(steps[0].label, "requirements.md");
         assert!(!steps[0].ended);
         let unknown_exit = json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"r1","is_error":false,"content":"exit 0"}]}});
-        let Line::WorkSteps(steps) = stream.line(&unknown_exit, &expected()).unwrap() else {
+        let Line::WorkSteps(steps) = stream.line(&unknown_exit, &expected(), 0).unwrap() else {
             panic!("missing result");
         };
         assert_eq!(
@@ -1161,7 +1236,7 @@ mod tests {
         ];
         for event in events {
             let line = json!({"type":"stream_event","parent_tool_use_id":null,"event":event});
-            if let Line::WorkSteps(steps) = stream.line(&line, &expected()).unwrap() {
+            if let Line::WorkSteps(steps) = stream.line(&line, &expected(), 0).unwrap() {
                 capture.record(&app.core, &fixture.run_id, steps).unwrap();
             }
         }
@@ -1180,15 +1255,15 @@ mod tests {
     fn claude_work_steps_bound_partial_arguments_and_wait_for_authoritative_metadata() {
         let mut stream = Stream::default();
         let start = json!({"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"w1","name":"Write","input":{}}}});
-        stream.line(&start, &expected()).unwrap();
+        stream.line(&start, &expected(), 0).unwrap();
         let delta = json!({"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"x".repeat(20000)}}});
-        stream.line(&delta, &expected()).unwrap();
+        stream.line(&delta, &expected(), 0).unwrap();
         assert!(stream.tools[&1].input.is_none());
         let stop = json!({"type":"stream_event","event":{"type":"content_block_stop","index":1}});
-        assert_eq!(stream.line(&stop, &expected()).unwrap(), Line::Other);
+        assert_eq!(stream.line(&stop, &expected(), 0).unwrap(), Line::Other);
         assert!(stream.tools.is_empty());
         let assistant = json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"w1","name":"Write","input":{"file_path":"draft.md","content":"x".repeat(20000)}}]}});
-        let Line::WorkSteps(steps) = stream.line(&assistant, &expected()).unwrap() else {
+        let Line::WorkSteps(steps) = stream.line(&assistant, &expected(), 0).unwrap() else {
             panic!("missing completed metadata");
         };
         assert_eq!(steps[0].label, "draft.md");
