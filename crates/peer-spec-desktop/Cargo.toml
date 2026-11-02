@@ -30,6 +30,7 @@ specta.workspace = true
 tauri = { workspace = true, features = ["isolation"] }
 tauri-plugin-opener.workspace = true
 tauri-plugin-single-instance.workspace = true
+tauri-plugin-updater.workspace = true
 
 [dev-dependencies]
 # Exports src/generated for the interface; the drift test in `bindings` runs it (T2.2).

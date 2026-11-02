@@ -1,63 +1,66 @@
-# Implementation Tasks — SPEC-013 Desktop app updater
+# Implementation Tasks — SPEC-013 Desktop installer and updater
 
 ## Status, scope and inputs
 
-- Status: **Draft, not authorized; no task started (2026-10-16 review).** Delivered after SPEC-009 and SPEC-010 (D1, SPEC-008 D40). The tasks are carried from SPEC-008 T5.4 and T5.5 and are revised after the design is re-reviewed.
-- Inputs: [requirements](requirements.md), [design](design.md), [SPEC-008 tasks](../SPEC-008-tauri-desktop/tasks.md) (T3.5 quit flow, T5.2 packaging, T5.3 signing, T5.5 network discipline).
-- Boxes follow SPEC-008: **Implemented** means code written and type-checked; each **Verified on <target>** box means that target's listed tests passed.
-
-## Gates before implementation
-
-- **H1 Hosting decision (user).** The release origin for the manifest and artifacts is chosen and pinned (Q1).
-- **H2 Updater key.** The updater key pair exists and its custody is decided (Q2). Carried from SPEC-008 G5.
-- **H3 SPEC-008 delivered.** Packaging (T5.2), signing (T5.3) and the quit flow (T3.5) are done on all three targets.
-- **H4 Dependency approval.** The Tauri updater plugin passes the gate and is recorded (ADR-005, D27). Carried from SPEC-008 G4.
-- **H5 Design re-review.** The user reviews the requirements and design again, including Q3, and authorizes implementation.
+- Status: **Authorized 2026-11-02** by the user's request (requirements D2). Implemented on branch `feature/SPEC-013-installer-updater`; verified on Windows ([evidence](evidence/windows-update-2026-11-02.md)). Not verified: macOS, Linux, SCN-264 on the real window (unit-tested), and the SCN-232/233 network recordings.
+- Inputs: [requirements](requirements.md), [design](design.md).
+- **Implemented** means code written and type-checked; **Verified on <target>** means that target's listed checks passed. The former gates H1 to H5 are resolved by D2 to D6: hosting is no longer needed (D3), there is a key (D4), the plugin exists (T0), and the user authorized the work.
 
 ## T0 Updater plugin availability
 
-- [ ] Implemented
-- Objective: confirm that an updater plugin release exists for the pinned Tauri version and works with the CEF runtime on Windows and the WKWebView runtime on macOS; record the result in `evidence/`. If none exists, return the choice to the user.
-- Traceability: design §6.
-- Depends on: H4.
+- [x] Implemented
+- Result (2026-11-02): `tauri-plugin-updater` 3.0.0-alpha.3 requires `tauri ^3.0.0-alpha.4`, the pinned version. Its updater works independently of the web engine (CEF or WKWebView). Three findings shaped the design. The NSIS start through `ShellExecuteW` would place the installer in the application job (D5). The pinned CLI does not write the signed version (D6). The plugin cannot be registered without `plugins.updater` configuration, so the public key lives in `tauri.conf.json`.
 
-## T1 Updater
+## T1 Automatic-check preference (core)
 
-- [ ] Implemented
-- [ ] Verified on Windows
-- [ ] Verified on Linux
-- [ ] Verified on macOS
-- Objective (carried from SPEC-008 T5.4): the Tauri updater with a pinned public key and a pinned HTTPS origin; `requireSignedVersion` enabled and `allowDowngrades` off, so a manifest that pairs a higher version with an older signed artifact is refused (DR-37); postpone and disable; a download link for `.deb` installations. Installation proceeds only after the quit flow (SPEC-008 T3.5, DR-21). The data directory is preserved.
-- Traceability: REQ-058.3, REQ-075; SCN-179, SCN-232, SCN-263, SCN-264; REV-20; DR-21, DR-37.
-- Depends on: T0, H1–H3, H5.
+- [x] Implemented
+- Objective: `UpdateChecksPreference` in `update-checks.json`, on by default, with `SettingsArea::UpdateChecks`, read and saved by the host's updater.
+- Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core update_checks`.
+- Traceability: REQ-058.5, REQ-262.1; D8.
 
-## T2 Network discipline with update checks
+## T2 Host updater
 
-- [ ] Implemented
-- [ ] Verified on Windows
-- [ ] Verified on Linux
-- [ ] Verified on macOS
-- Objective: extend SPEC-008 T5.5's idle no-connection check to the updater: with update checks disabled the app makes no connection; with them enabled, the only application connections are to the release origin and explicit Git operations. Settings and the documentation name the release origin.
-- Traceability: REQ-058.5; SCN-232, SCN-233.
-- Depends on: T1.
+- [x] Implemented
+- [x] Verified on Windows
+- [ ] Verified on macOS (not available)
+- Objective: design §4. The plugin is registered, the feed override and its loopback rule apply, and support detection, state, schedule, commands and events work. Windows installs start outside the job with the NSIS arguments; macOS uses install and restart; Linux uses Download.
+- Validation: `pwsh scripts/test-core.ps1 -p peer-spec-desktop updates` (feed override rules, NSIS argument escaping, support detection, state transitions).
+- Traceability: REQ-058.3, REQ-075, REQ-262, REQ-263; SCN-179, SCN-263, SCN-591 to SCN-596.
 
-## T3 Documentation
+## T3 Release tooling
 
-- [ ] Implemented
-- Objective: `docs/features/settings-and-storage.md` describes update checks, postponing, disabling and the Linux notice, with the focused validation command; the release procedure documents signing with the updater key and publishing the manifest.
-- Depends on: T2.
+- [x] Implemented
+- [x] Verified on Windows
+- Objective: `scripts/update-feed.py` (sign, verify, feed), with tests in `scripts/test-update-feed.py`; `package-windows.ps1` writes the feed when a key exists and otherwise skips it with a warning.
+- Validation: `python scripts/test-update-feed.py`; `pwsh scripts/package-windows.ps1` with and without the key.
+- Traceability: REQ-261; SCN-589, SCN-590; D4, D6.
+
+## T4 Interface
+
+- [x] Implemented
+- [x] Verified on Windows
+- Objective: design §6. Settings → About → Updates, the title-bar Update button and dialog, the quit flow with purpose `update`, and the Privacy wording.
+- Validation: from `desktop/`, `npm run typecheck`, `npx vitest run src/app/quitFlow.test.ts`; `node scripts/e2e/run.mjs updates`.
+- Traceability: REQ-262.3 to REQ-262.5, REQ-263.1, REQ-075.1; SCN-232, SCN-264, SCN-591 to SCN-594.
+
+## T5 End-to-end update and uninstall
+
+- [x] Verified on Windows
+- Objective: install version A under a test identity into a disposable folder, publish version B to a local feed and update from inside the app (SCN-595). Then serve a tampered or mismatched feed (SCN-263, SCN-596) and uninstall (SCN-597). Record the results in `evidence/`.
+
+## T6 Documentation
+
+- [x] Implemented
+- Objective: `docs/features/installation-and-upgrade.md` covers installing, updates, the feed, the key, releasing and uninstalling; `docs/features/settings-and-storage.md` covers the Updates section.
 
 ## Traceability
 
 | Requirement | Tasks |
 |---|---|
-| REQ-058.3 | T1 |
-| REQ-058.5 | T2 |
-| REQ-075 | T1 |
-
-| Scenario | Tasks |
-|---|---|
-| SCN-179 | T1 |
-| SCN-232 | T1, T2 |
-| SCN-233 | T2 |
-| SCN-263, 264 | T1 |
+| REQ-058.3 | T2, T5 |
+| REQ-058.5 | T1, T2, T4 |
+| REQ-075 | T2, T4, T5 |
+| REQ-261 | T3 |
+| REQ-262 | T1, T2, T4 |
+| REQ-263 | T2, T4, T5 |
+| REQ-264 | T5, T6 |

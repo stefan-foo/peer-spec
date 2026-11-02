@@ -212,6 +212,8 @@ pub enum SettingsArea {
     DesignLookAgain,
     /// The installed extensions and whether each is on (`plugins.json`, SPEC-022).
     Plugins,
+    /// Whether the desktop app checks for updates by itself (`update-checks.json`, SPEC-013).
+    UpdateChecks,
 }
 
 /// How a registered operation settled.
