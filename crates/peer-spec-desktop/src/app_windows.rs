@@ -22,6 +22,12 @@
 //! shown but never focused, undecorated, without a taskbar entry and beyond every monitor, because
 //! Chromium keeps painting an off-screen window but not a hidden or minimised one.
 //!
+//! Page windows ([`PAGE_PREFIX`], SPEC-034 D9) load one design or the renderer's page as their own
+//! page, so it can be saved as PDF or printed without the application around it: off-screen like
+//! the capture window for a PDF, as an ordinary window under the engine's print dialog for
+//! printing. Each is created for one export and closed after it; no capability names them, and
+//! they navigate nowhere but to their page.
+//!
 //! The main window is the application window: when it is destroyed the application exits, and
 //! with it every detached discussion window. Closing it quits on Windows and Linux and hides it on
 //! macOS ([`on_main_window_event`]).
@@ -52,6 +58,12 @@ const DESIGN_CAPTURE_SIZE: (f64, f64) = (640.0, 480.0);
 
 /// How far beyond the rightmost monitor edge the capture window is placed, in pixels.
 const DESIGN_CAPTURE_OFFSET: i32 = 10_000;
+
+/// Label prefix of page windows (`page-<n>`). No capability names them.
+const PAGE_PREFIX: &str = "page-";
+
+/// The size of a page window shown for printing, in points: room for the engine's print dialog.
+const PRINT_WINDOW_SIZE: (f64, f64) = (1000.0, 760.0);
 
 /// The query parameter of a detached discussion window's address that carries the discussion's id.
 /// The interface reads it at startup (`desktop/src/app/windowRoute.ts`); change both together.
@@ -154,10 +166,72 @@ fn bring_forward<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
 }
 
 /// Whether `label` names an application window (the main window, a detached discussion window,
-/// `discussion-<id>`, or the design capture window): the windows that show the content surface
-/// and may load its protocols.
+/// `discussion-<id>`, the design capture window or a page window): the windows that show the
+/// content surface and may load its protocols.
 pub(crate) fn is_application_window(label: &str) -> bool {
-    label == MAIN || label.starts_with(DISCUSSION_PREFIX) || label == DESIGN_CAPTURE
+    label == MAIN
+        || label.starts_with(DISCUSSION_PREFIX)
+        || label == DESIGN_CAPTURE
+        || label.starts_with(PAGE_PREFIX)
+}
+
+/// A label no page window has had yet in this process.
+pub(crate) fn new_page_window_label() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{PAGE_PREFIX}{number}")
+}
+
+/// How a page window is shown.
+pub(crate) enum PageWindowShown {
+    /// Beyond every monitor and never focused, like the capture window: for a PDF.
+    OffScreen,
+    /// As an ordinary window titled `title` over the main window, for the print dialog.
+    Print { title: String },
+}
+
+/// Opens the page window `label` (from [`new_page_window_label`]) on `page`, which is the only
+/// address it may show. Close it with `destroy` once its export is done.
+pub(crate) fn open_page_window(
+    app: &AppHandle,
+    label: &str,
+    page: Url,
+    shown: PageWindowShown,
+) -> tauri::Result<WebviewWindow> {
+    let mut allowed = page.clone();
+    allowed.set_fragment(None);
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(page))
+        .on_navigation(move |url| {
+            let mut url = url.clone();
+            url.set_fragment(None);
+            url == allowed
+        })
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .disable_drag_drop_handler();
+    match shown {
+        PageWindowShown::OffScreen => {
+            let (x, y) = beyond_monitors(app)?;
+            let window = builder
+                .title("Peer Spec")
+                .inner_size(DESIGN_CAPTURE_SIZE.0, DESIGN_CAPTURE_SIZE.1)
+                .position(f64::from(x), f64::from(y))
+                .visible(!cfg!(target_os = "windows"))
+                .focused(false)
+                .decorations(false)
+                .skip_taskbar(true)
+                .resizable(false)
+                .build()?;
+            window.set_position(PhysicalPosition::new(x, y))?;
+            #[cfg(target_os = "windows")]
+            crate::design_capture::no_activate::show_without_activating(&window)?;
+            Ok(window)
+        }
+        PageWindowShown::Print { title } => builder
+            .title(title)
+            .inner_size(PRINT_WINDOW_SIZE.0, PRINT_WINDOW_SIZE.1)
+            .center()
+            .build(),
+    }
 }
 
 /// Opens the design capture window, or returns it when it is open. It is shown (a hidden window
@@ -476,6 +550,31 @@ mod tests {
                 windows
                     .iter()
                     .all(|window| window != DESIGN_CAPTURE && window != "*"),
+                "{windows:?}"
+            );
+        }
+    }
+
+    /// Page windows load the content protocols like application windows, but no capability names
+    /// them, so their pages can call no command (SPEC-034 D9).
+    #[test]
+    fn page_windows_are_served_but_granted_nothing() {
+        let label = new_page_window_label();
+        assert!(is_application_window(&label));
+        assert_ne!(label, new_page_window_label());
+        for json in [
+            include_str!("../capabilities/main.json"),
+            include_str!("../capabilities/app-commands.json"),
+            include_str!("../capabilities/window-attention.json"),
+            include_str!("../capabilities/window-discussion.json"),
+            include_str!("../capabilities/window-chrome-windows.json"),
+            include_str!("../capabilities/window-chrome-macos.json"),
+        ] {
+            let (_, windows, _) = capability(json);
+            assert!(
+                windows
+                    .iter()
+                    .all(|window| !window.starts_with(PAGE_PREFIX) && window != "*"),
                 "{windows:?}"
             );
         }

@@ -84,7 +84,7 @@ const glyphs = {
  * Meanings Phosphor's vendored set has no glyph for, drawn here as one stroked centre line on a
  * 16-unit grid with round caps and joins. `attach` is the composer's paperclip; `select`, `area`, `shield` and `tweaks`
  * are the design bar's Select and Area tools, blocked-requests mark and Tweaks, and `variations` the selection
- * dialog's Variations (SPEC-024); `design` and `canvas` mark those files in document trees. The composer adds a plain question mark, a checked shield for
+ * dialog's Variations (SPEC-024), `export` the design bar's Export menu (SPEC-034); `design` and `canvas` mark those files in document trees. The composer adds a plain question mark, a checked shield for
  * automatic review and an open lock for full access.
  */
 const shieldOutline = "M8 1.8 13.2 3.6v4c0 3-2.1 5.3-5.2 6.6C4.9 12.9 2.8 10.6 2.8 7.6v-4Z";
@@ -103,6 +103,7 @@ const drawn = {
   variations: "M2.5 5.5h7.5v8H2.5ZM5.5 2.5h8v8.5", // square.on.square: one of several alternatives
   design: "M2.5 3.5h11v9h-11ZM2.5 6h11", // macwindow: an HTML design
   canvas: "M2 2.5h5v4H2ZM9 9.5h5v4H9ZM7 4.5h3.5v5", // rectangle.connected.to.line.below: a canvas of screens
+  export: "M5.5 6H3.5v7.5h9V6h-2M8 9.5V1.8M5.5 4.3 8 1.8l2.5 2.5", // square.and.arrow.up: the design bar's Export menu
 } as const;
 
 /** The weight of the vendored glyphs once stroked: 24 of their 256 units, i.e. 1.5 of these. */
