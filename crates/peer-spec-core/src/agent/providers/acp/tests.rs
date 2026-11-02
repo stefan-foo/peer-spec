@@ -784,7 +784,7 @@ fn command_turn(text: &str, tool: &Path) -> Value {
     script
 }
 
-/// Asserts the steered message `message_id` was posted and the combined answer is `text`.
+/// Asserts the steered message `message_id` was posted and the answer is `text`.
 fn posted(provider: &FakeAgent, message_id: &str, text: &str) {
     let messages = provider
         .app
@@ -825,7 +825,8 @@ fn steer_while_a_tool_call_runs_settles_with_the_turn() {
     );
     let delivered = provider.app.agent_steering(&request).unwrap().unwrap();
     assert_eq!(delivered.status, AgentSteeringStatus::Delivered);
-    posted(&provider, &receipt.message_id, "Running. Steered.");
+    // The text before the command is commentary; the answer is the last message (SPEC-034 D5).
+    posted(&provider, &receipt.message_id, "Steered.");
     drop(provider);
     std::fs::remove_file(tool).unwrap();
 }
@@ -1712,4 +1713,93 @@ fn outside_full_access_a_read_outside_the_turn_is_rejected() {
         BTreeMap::from([("read".into(), selected("reject"))])
     );
     std::fs::remove_dir_all(outside).unwrap();
+}
+
+/// A message chunk of message `id`, as OpenCode names it.
+fn message_chunk(id: &str, text: &str) -> Value {
+    json!({"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{
+        "sessionUpdate":"agent_message_chunk","messageId":id,"content":{"type":"text","text":text}}}}})
+}
+
+/// Runs `steps` as one answered turn; returns the run, its work steps in order (commentary rows
+/// by their text, other steps by their label) and the posted answers with their suggested
+/// replies.
+fn commentary_turn(
+    mut steps: Vec<Value>,
+) -> (crate::agent::AgentRun, Vec<String>, Vec<(String, Vec<String>)>) {
+    steps.push(json!({"respond":{"stopReason":"end_turn"}}));
+    let provider = FakeAgent::new(script(json!(steps)));
+    let run = answered(&provider);
+    let work = provider
+        .app
+        .run_work_steps(&run.run_id)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .map(|step| {
+            if step.kind == crate::agent::work_steps::RunWorkStepKind::Commentary {
+                assert!(step.started_at.is_some() && step.ended_at.is_some());
+                step.detail.unwrap_or_default()
+            } else {
+                step.label
+            }
+        })
+        .collect();
+    let answers = provider
+        .app
+        .list_messages(&provider.fixture.conversation_id, 0)
+        .unwrap()
+        .into_iter()
+        .filter(|message| matches!(message.author, crate::conversations::Actor::Provider { .. }))
+        .map(|message| (message.body, message.suggested_replies))
+        .collect();
+    (run, work, answers)
+}
+
+/// SPEC-034 D5 (T2): text before a tool call is commentary, not glued to the answer; only the
+/// last message is posted, with its trailer parsed and none left in the commentary.
+#[test]
+fn text_split_by_a_tool_call_posts_only_the_last_message() {
+    let (run, work, answers) = commentary_turn(vec![
+        chunk("Now check "),
+        chunk("the variant.\n<!-- peer-spec\nreply: Ignored\n-->"),
+        json!({"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"tool_call","toolCallId":"read","kind":"read","status":"completed","title":"Read plan.md"}}}}),
+        chunk("   "),
+        json!({"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"plan","entries":[]}}}}),
+        chunk("I refined the stock shelf.\n<!-- peer-spec\nreply: Yes, make this change\n-->"),
+    ]);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    // The commentary row stays before the read that followed it.
+    assert_eq!(work, ["Now check the variant.", "Read plan.md"]);
+    assert_eq!(
+        answers,
+        [(
+            "I refined the stock shelf.".to_owned(),
+            vec!["Yes, make this change".to_owned()]
+        )]
+    );
+}
+
+#[test]
+fn a_different_message_id_starts_a_new_message() {
+    let (run, work, answers) = commentary_turn(vec![
+        message_chunk("m1", "Reading the plan."),
+        message_chunk("m1", " Then the room."),
+        message_chunk("m2", "Done."),
+    ]);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    assert_eq!(work, ["Reading the plan. Then the room."]);
+    assert_eq!(answers, [("Done.".to_owned(), Vec::new())]);
+}
+
+#[test]
+fn a_single_message_has_no_commentary() {
+    let (run, work, answers) = commentary_turn(vec![
+        chunk("All "),
+        chunk("done."),
+        json!({"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"tool_call","toolCallId":"read","kind":"read","status":"completed","title":"Read plan.md"}}}}),
+    ]);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    assert_eq!(work, ["Read plan.md"]);
+    assert_eq!(answers, [("All done.".to_owned(), Vec::new())]);
 }

@@ -409,14 +409,33 @@ describe("transcriptMarkup in a shared specification", () => {
         new Map([["own", model]]),
       ),
     ) as [string, string];
-    expect(own).toContain('<span class="discussion-message-meta discussion-work-toggle">gpt · 1m 12s</span>');
+    expect(own).toContain('<span class="discussion-message-meta discussion-work-toggle">gpt · Worked for 1m 12s</span>');
     expect(own).toContain('<div class="discussion-work" id="work-own"><ol class="discussion-work-steps">');
     expect(own).toContain("Found the list in REQ-012");
-    expect(own).not.toContain("Worked for");
     expect(own).not.toContain("Cooking");
     // Another person's agent has no run here, so no steps: its name line is the plain model.
     expect(other).toContain('<span class="discussion-message-meta">gpt</span>');
     expect(other).not.toContain("discussion-work");
+  });
+
+  it("lists the agent's earlier messages as plain rows between the steps once the turn settled, SPEC-034 D5", () => {
+    const at = (second: number) => `2026-10-05T10:00:0${String(second)}.000Z`;
+    const steps = [
+      { kind: "Commentary" as const, label: "Agent message", detail: "Now check <the> variant.", started_at: at(0), ended_at: at(0) },
+      { kind: "FileRead" as const, label: "plan.md", detail: null, started_at: at(1), ended_at: at(2) },
+      { kind: "Commentary" as const, label: "Agent message", detail: "Then the room.", started_at: at(3), ended_at: at(3) },
+    ];
+    const answer = message({ id: "own", author: provider });
+    const settled = articles(render([answer], new Map([["own", workLineModel("Completed", steps, Date.now())]])))[0];
+    expect(settled).toContain(
+      '<ol class="discussion-work-steps"><li class="work-commentary"><p class="work-text">Now check &lt;the&gt; variant.</p></li>' +
+        '<li><span class="work-verb">Read</span><code>plan.md</code></li>' +
+        '<li class="work-commentary"><p class="work-text">Then the room.</p></li></ol>',
+    );
+    // While the agent works its interim message carries that text, so the rows wait for the turn to settle.
+    const running = workLineModel("Running", steps, Date.now(), "Now check the variant.\n\nThen the room.");
+    expect(running.steps.map((step) => step.kind)).toEqual(["FileRead"]);
+    expect(transcriptWorkUpdates(new Map([["own", running]]), null)[0]?.markup).not.toContain("work-commentary");
   });
 
   it("keeps a settled turn without a reported duration to the model", () => {
@@ -735,7 +754,7 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(active.match(/discussion-work-toggle/g)).toHaveLength(1);
     const completed = render("Completed");
     expect(completed).toContain(
-      '<strong>Agent</strong><span class="discussion-message-meta discussion-work-toggle">gpt · 3s</span></header>',
+      '<strong>Agent</strong><span class="discussion-message-meta discussion-work-toggle">gpt · Worked for 3s</span></header>',
     );
     expect(completed).not.toContain("discussion-work-summary");
     expect(completed).not.toContain("Cooking…");

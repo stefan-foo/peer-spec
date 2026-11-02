@@ -35,9 +35,17 @@ export async function ask(window, specificationId, body, choice = { model: { pro
 
 const STREAM_THREAD = { threadId: "${/params/threadId}", turnId: "fixture-turn" };
 
-/** A turn's streamed reasoning summary and answer chunks, sent before the turn is held (see `installFakeProvider`). */
-function streamSteps({ reasoning = [], answerChunks = [] }) {
+/** A turn's commentary messages, streamed reasoning summary and answer chunks, sent before the turn is held (see `installFakeProvider`). */
+function streamSteps({ commentary = [], reasoning = [], answerChunks = [] }) {
   return [
+    ...commentary.flatMap((text, index) => {
+      const item = { id: `fixture-commentary-${String(index)}`, type: "agentMessage", phase: "commentary" };
+      return [
+        { emit: { method: "item/started", params: { ...STREAM_THREAD, item: { ...item, text: "" } } } },
+        { emit: { method: "item/agentMessage/delta", params: { ...STREAM_THREAD, itemId: item.id, delta: text } } },
+        { emit: { method: "item/completed", params: { ...STREAM_THREAD, item: { ...item, text } } } },
+      ];
+    }),
     ...(reasoning.length === 0 ? [] : [
       { emit: { method: "item/started", params: { ...STREAM_THREAD, item: { id: "fixture-reasoning", type: "reasoning", summary: [], content: [] } } } },
       ...reasoning.map((delta) => ({ emit: { method: "item/reasoning/summaryTextDelta", params: { ...STREAM_THREAD, itemId: "fixture-reasoning", summaryIndex: 0, delta } } })),
@@ -196,8 +204,8 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * `workspaceSteps` are fake-codex steps (`{"write": {"path", "contents"}}`, `{"delete": path}`,
  * `{"rename": {"from", "to"}}`) each turn runs before its answer; the provider's working directory is
  * the turn's workspace, so relative paths change the agent's copy of the specification. `stream`
- * (`{ reasoning, answerChunks }`, lists of text) makes each turn send its reasoning summary deltas and
- * the first chunks of its answer before `releaseFile` holds it; `answerChunks` are chunks of the
+ * (`{ commentary, reasoning, answerChunks }`, lists of text) makes each turn send its completed commentary
+ * messages, its reasoning summary deltas and the first chunks of its answer before `releaseFile` holds it; `answerChunks` are chunks of the
  * provider's final text, which the turn then completes. `fileName`
  * (default `provider`) names the copied executable and its script, so a scenario can install a second,
  * differently scripted provider that no running process of the first one can be mistaken for.
