@@ -97,7 +97,7 @@ pub use design::requests::{
 };
 pub use design::views::{
     BlockedKind, BlockedReason, BlockedRequest, DesignBody, DesignRefusal, DesignRefusalStatus,
-    DesignServed, DesignView, DesignViewAccounting, DesignViewRequest, DesignViewSource,
+    DesignServed, DesignView, DesignViewAccounting, DesignViewCopy, DesignViewRequest, DesignViewSource,
     HistorySide, ReplacedView, design_content_security_policy,
 };
 pub use diagnostics::{DiagnosticsExport, HostDiagnosticFacts};

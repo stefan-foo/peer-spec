@@ -514,6 +514,7 @@ export function DesignSurface({
           void exportPicture();
         },
       }}
+      viewId={view?.view_id ?? null}
     />
   );
 

@@ -396,27 +396,7 @@ impl CaptureWindow {
         promise: bool,
         timeout: Duration,
     ) -> Result<serde_json::Value, super::CaptureFailure> {
-        let result = self.engine.call(
-            "Runtime.evaluate",
-            serde_json::json!({
-                "expression": expression,
-                "awaitPromise": promise,
-                "returnByValue": true,
-            }),
-            timeout,
-        )?;
-        if let Some(exception) = result.get("exceptionDetails") {
-            let text = exception
-                .get("text")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("the capture page failed");
-            return Err(super::CaptureFailure::Refused(text.to_owned()));
-        }
-        Ok(result
-            .get("result")
-            .and_then(|value| value.get("value"))
-            .cloned()
-            .unwrap_or(serde_json::Value::Null))
+        self.engine.evaluate(expression, promise, timeout)
     }
 
     /// The picture of one screen of the agent's copy at the check's size, or why there is none.
