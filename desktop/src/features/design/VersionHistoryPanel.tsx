@@ -177,8 +177,7 @@ export function VersionHistoryPanel({
         >
           <div className="dialog-form">
             <p className="dialog-note">
-              Remove every kept version of {documentName} on this device. The file, its discussions and change
-              cards stay.
+              Remove every kept version of {documentName} on this device.
             </p>
             <div className="dialog-actions">
               <Button

@@ -23,7 +23,6 @@ import type {
   Message,
   PersonAgent,
   ProviderKind,
-  RecipientUnavailable,
   ScreenOnCanvas,
   SubmitReceipt,
   SubmitRequest,
@@ -266,11 +265,6 @@ export interface ComposerSnapshot {
   /** The canvas and node of Add ▸ New screen… (REQ-237.2), whose proposal adds the screen's node too. */
   screenCanvas: ScreenOnCanvas | null;
   /**
-   * Why the core moved To from another person's agent to your agent (D10, `to_notice`), shown
-   * quietly by the composer until the next action.
-   */
-  toNotice: RecipientUnavailable | null;
-  /**
    * The other people's agents the core last offered (`agents`), with why one cannot take a
    * message. They do not depend on the choices, so they stay shown while a changed choice is read.
    */
@@ -427,7 +421,6 @@ export class ComposerSession {
       answerOnly:
         draft.composer_preferences.to.kind !== "chat" && answersOnly({ text: draft.body, mentions: [] }),
       screenCanvas: null,
-      toNotice: null,
       agents: [],
       model: draft.composer_preferences.model,
       state: null,
@@ -574,7 +567,6 @@ export class ComposerSession {
   /** Chooses who the next message goes to; the choice is saved with the discussion and stays until changed. */
   setTo(to: ComposerRecipient): void {
     if (this.current.posting || this.current.submissionPending) return;
-    if (this.current.toNotice !== null) this.patch({ toNotice: null });
     if (sameRecipient(to, this.current.to)) return;
     // Chat has no `/ask`.
     if (to.kind === "chat" && this.current.answerOnly)
@@ -1008,15 +1000,13 @@ export class ComposerSession {
 
   /**
    * The core answered an empty composer whose saved To is out of reach with your agent (D10): To
-   * moves there, saved like any choice, and the reason shows until the next action. Only an answer
+   * moves there, saved like any choice, without a notice (SPEC-035 A12). Only an answer
    * for the saved choices and text counts, so text typed meanwhile keeps To.
    */
   private adoptMovedRecipient(state: ComposerState): void {
-    const notice = state.to_notice;
-    if (notice === null || this.current.state !== state || this.hasUnsaved()) return;
+    if (state.to_notice === null || this.current.state !== state || this.hasUnsaved()) return;
     if (sameRecipient(state.to, this.current.to)) return;
     this.setTo(state.to);
-    this.patch({ toNotice: notice });
   }
 
   // --- sending ------------------------------------------------------------------------------
@@ -1038,7 +1028,6 @@ export class ComposerSession {
       posting: true,
       failure: null,
       steerRefusal: null,
-      toNotice: null,
       refinement: { kind: "idle" },
     });
     try {

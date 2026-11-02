@@ -981,6 +981,16 @@
   padding-block: var(--space-2) var(--space-3);
 }
 
+/* The Manage models sheet: the grouped tables scroll inside it. */
+.manage-models-dialog {
+  --modal-width: 640px;
+}
+
+.manage-models-dialog .settings-model-groups {
+  max-height: min(56vh, 520px);
+  overflow-y: auto;
+}
+
 .settings-model-table {
   --settings-table-columns: 28px minmax(0, 1fr) minmax(0, 1.4fr);
 }

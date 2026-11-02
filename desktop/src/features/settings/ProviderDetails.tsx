@@ -1,7 +1,6 @@
-import type { ReactElement } from "react";
+import { type ReactElement, useContext } from "react";
 
 import { InfoButton, InlineNotice } from "../../components";
-import { timeOfDay } from "../../components/localTime";
 import type { ProviderProgram as ProgramSettings, ProviderStatus } from "../../generated/bindings";
 import { DetailRow } from "./DetailRow";
 import { GuardedButton } from "./GuardedButton";
@@ -13,6 +12,7 @@ import { ProviderProtection } from "./ProviderProtection";
 import { ProviderSignIn } from "./ProviderSignIn";
 import { installStateView, modelSourceView, termsText } from "./providerState";
 import { Searchable } from "./Searchable";
+import { SettingsSearchContext } from "./settingsSearch";
 import type { CheckOutcome } from "./useProviderChecks";
 import type { ProviderSignInControl } from "./useProviderSignIn";
 
@@ -31,11 +31,6 @@ export interface ProviderDetailsProps {
   signIn: ProviderSignInControl;
 }
 
-/** "Checked 14:02": when the last check of this provider finished, in the person's locale. */
-function checkedText(at: Date): string {
-  return `Checked ${timeOfDay(at)}`;
-}
-
 /** A heading of the details with the fixed height of the neighbouring rows. */
 function DetailHeading({ title }: { title: string }): ReactElement {
   return (
@@ -46,11 +41,11 @@ function DetailHeading({ title }: { title: string }): ReactElement {
 }
 
 /**
- * One provider's details (SPEC-021 D2): the Program with its Version and Sign-in, Usage limits,
- * the provider's own options and its Protection, under a header with the terms info (D9) and Check
- * again, which reads this provider only. A provider that is off shows its program settings,
- * options and protection and nothing that needs the program to run: no version, sign-in or
- * limits. Nothing here starts a provider except Check again, Find and the limits of a provider that is on.
+ * One provider's details (SPEC-021 D2, SPEC-035 A8): under a header with the terms info (D9) and
+ * Check again, which reads this provider only, the Sign-in; the Program with its Version, the
+ * model source, Cost and Usage limits, the provider's own options and its Protection are behind
+ * the Details disclosure. A provider that is off shows its program settings, options and
+ * protection and nothing that needs the program to run: no version, sign-in or limits. Nothing here starts a provider except Check again, Find and the limits of a provider that is on.
  */
 export function ProviderDetails({
   status,
@@ -65,15 +60,14 @@ export function ProviderDetails({
   const name = status.display_name;
   const view = installStateView(status);
   const modelSource = modelSourceView(name, status.model_source);
+  // A search for a setting inside the disclosure opens it.
+  const { query } = useContext(SettingsSearchContext);
   return (
     <section className="provider-details" aria-label={`${name} details`}>
       <div className="provider-detail-header">
         <h3>{name}</h3>
         <InfoButton title={`About ${name} and terms`} details={termsText(status)} />
         <span className="settings-spacer" />
-        {outcome?.kind === "checked" && !checking && (
-          <span className="settings-caption">{checkedText(outcome.at)}</span>
-        )}
         <GuardedButton
           disabled={checking}
           refusal={enabled ? null : `Turn on ${name} to check it`}
@@ -97,36 +91,32 @@ export function ProviderDetails({
           {view.guidance}
         </InlineNotice>
       )}
-      <DetailHeading title="Status" />
-      <ProviderProgram
-        status={status}
-        settings={settings}
-        checking={checking}
-        onSave={onSave}
-        onFind={onCheck}
-      />
       {enabled && <ProviderSignIn status={status} signIn={signIn} />}
-      {enabled && (
-        <DetailRow
-          label="Models"
-          value={
-            <>
-              <span>{modelSource.label}</span>
-              {modelSource.explanation !== null && (
-                <InfoButton title={`About the ${name} model list`} details={modelSource.explanation} />
-              )}
-            </>
-          }
+      <details className="settings-details provider-more" open={query === "" ? undefined : true}>
+        <summary>Details</summary>
+        <DetailHeading title="Status" />
+        <ProviderProgram
+          status={status}
+          settings={settings}
+          checking={checking}
+          onSave={onSave}
+          onFind={onCheck}
         />
-      )}
-      {enabled && <ProviderCostRow provider={provider} />}
-      {enabled && <ProviderLimits provider={provider} />}
-      <DetailHeading title="Options" />
-      <ProviderOptions provider={provider} />
-      <Searchable terms={["Protection"]}>
-        <DetailHeading title="Protection" />
-        <ProviderProtection status={status} />
-      </Searchable>
+        {enabled && (
+          <DetailRow
+            label="Models"
+            value={<span title={modelSource.explanation ?? undefined}>{modelSource.label}</span>}
+          />
+        )}
+        {enabled && <ProviderCostRow provider={provider} />}
+        {enabled && <ProviderLimits provider={provider} />}
+        <DetailHeading title="Options" />
+        <ProviderOptions provider={provider} />
+        <Searchable terms={["Protection"]}>
+          <DetailHeading title="Protection" />
+          <ProviderProtection status={status} />
+        </Searchable>
+      </details>
     </section>
   );
 }

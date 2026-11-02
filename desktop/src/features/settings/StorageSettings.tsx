@@ -139,11 +139,7 @@ export function StorageSettings({ dataDirectory }: { dataDirectory: string | nul
 
   return (
     <SettingsPage title="Storage and diagnostics">
-      <SettingsSection
-        title="Local storage"
-        description="What Peer Spec keeps on this computer. Specifications, discussions and history are never cleared."
-        info={{ title: "About storage cleanup", details: helpText }}
-      >
+      <SettingsSection title="Local storage" info={{ title: "About storage cleanup", details: helpText }}>
         {dataDirectory !== null && (
           <dl className="settings-facts">
             <dt>Data directory</dt>
@@ -271,7 +267,7 @@ export function StorageSettings({ dataDirectory }: { dataDirectory: string | nul
       <SettingsSection title="Local history">
         <LocalHistoryRow />
       </SettingsSection>
-      <SettingsSection title="Diagnostics" description="Troubleshooting output and a bundle to share.">
+      <SettingsSection title="Diagnostics">
         <IntegrationSwitchRow label="Debug diagnostics" field="debug_diagnostics" info={diagnosticsInfo} />
         <DiagnosticsExportRow />
       </SettingsSection>

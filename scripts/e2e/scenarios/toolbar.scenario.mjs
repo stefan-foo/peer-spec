@@ -1,5 +1,5 @@
 // The title bar (breadcrumb with the specification switcher, search field, agent status, Discussions
-// toggle, app menu) and the document bar (tabs, Documents pop-up, Read | Source, zoom, View menu) at the
+// toggle) and the document bar (tabs, Documents pop-up, comment control, View menu with Read | Source and zoom) at the
 // default size (1200 x 800), maximized and narrow, and Home's title bar.
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -19,7 +19,7 @@ import {
 } from "./fixture-project.mjs";
 
 export const name = "toolbar";
-export const description = "read the title bar's breadcrumb, specification switcher, search field and app menu, the document bar's tabs, Documents pop-up and View menu, the shrink order down to 900 px without wrapping, then Home's title bar";
+export const description = "read the title bar's breadcrumb, specification switcher, search field, the document bar's tabs, Documents pop-up and View menu, the shrink order down to 900 px without wrapping, then Home's title bar";
 /** Runs alone: it maximizes and restores the OS window. */
 export const exclusive = true;
 
@@ -74,7 +74,7 @@ const viewMenuEntries = `[...document.querySelectorAll(".ps-menu-item")].map((it
   disabled: item.disabled,
 }))`;
 
-/** The View menu holds Read and Source (Read checked), the zoom value, zoom in and out, Open in editor and Reveal. */
+/** The View menu holds Read and Source (Read checked), zoom out and in and Actual size (with the zoom value), Open in editor and Reveal. */
 async function checkViewMenu(window) {
   await window.click('.document-bar button[aria-label="View"]');
   await window.waitForSelector(".ps-menu");
@@ -85,11 +85,14 @@ async function checkViewMenu(window) {
   });
   const entries = await window.evaluate(viewMenuEntries);
   const labels = entries.map((entry) => entry.label);
-  const expected = ["Read", "Source", "Zoom", "Zoom out", "Zoom in", "Actual size", "Find in document", "Open in editor"];
-  if (JSON.stringify(labels.slice(0, 8)) !== JSON.stringify(expected) || !labels[8]?.startsWith("Reveal in ") || labels.length !== 9) {
+  const expected = ["Read", "Source", "Zoom out", "Zoom in", "Actual size", "Find in document", "Open in editor"];
+  if (JSON.stringify(labels.slice(0, 7)) !== JSON.stringify(expected) || !labels[7]?.startsWith("Reveal in ") || labels.length !== 8) {
     throw new StepFailure(`The View menu lists ${labels.join(" · ")}; expected ${expected.join(" · ")} · Reveal in …`);
   }
-  if (entries[2].detail !== "100%") throw new StepFailure(`The View menu shows zoom ${entries[2].detail}; expected 100%.`);
+  if (entries[4].detail !== "100%") throw new StepFailure(`The View menu shows zoom ${entries[4].detail}; expected 100%.`);
+  if (await window.evaluate(`document.querySelector(".document-bar [role=radiogroup], .document-bar-zoom") !== null`)) {
+    throw new StepFailure("The document bar still draws the Read | Source control or the zoom value.");
+  }
   if (entries[0].checked !== "true" || entries[1].checked !== "false") {
     throw new StepFailure(`The View menu checks Read ${entries[0].checked} and Source ${entries[1].checked}; expected Read checked.`);
   }
@@ -336,26 +339,16 @@ async function checkSearchField(window) {
   await window.waitUntil("the palette to close", () => window.evaluate(`document.querySelector("dialog[open]") === null`));
 }
 
-/** Settings stays reachable from the app menu while the navigator is hidden (Windows and Linux); false where no app menu is drawn. */
-async function checkAppMenu(window) {
-  const present = await window.evaluate(`document.querySelector('.titlebar button[aria-label="App menu"]') !== null`);
-  if (!present) return false;
-  await window.press("b", { ctrl: true });
-  await window.waitUntil("the navigator to hide", () => window.evaluate(`document.querySelector('.titlebar-content button[aria-label="Toggle navigator"]') !== null`));
-  await window.click('.titlebar-content button[aria-label="App menu"]');
-  await window.waitForSelector(".ps-menu");
-  const labels = (await window.evaluate(menuRows)).map((row) => row.label);
-  const expected = ["Settings", "Git branches and worktrees…", "Add project…", "Quit Peer Spec"];
-  if (JSON.stringify(labels) !== JSON.stringify(expected)) throw new StepFailure(`The app menu lists ${labels.join(" · ")}; expected ${expected.join(" · ")}.`);
-  await window.screenshot("11-app-menu");
-  await window.click(".ps-menu li:nth-child(1) .ps-menu-item");
+/** The title bar has no app menu (SPEC-035 N4): Settings, Add project, Git branches and Quit stay on their shortcuts and in the palette. */
+async function checkNoAppMenu(window) {
+  if (await window.evaluate(`document.querySelector('.titlebar button[aria-label="App menu"]') !== null`)) {
+    throw new StepFailure("The title bar still draws the app menu.");
+  }
+  await window.press(",", { ctrl: true });
   await window.waitForSelector(".settings-view");
-  await window.screenshot("12-settings-from-app-menu");
+  await window.screenshot("11-settings-from-shortcut");
   await window.press("Escape");
   await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));
-  await window.press("b", { ctrl: true });
-  await window.waitUntil("the navigator to show", () => window.evaluate(`document.querySelector('.titlebar-content button[aria-label="Toggle navigator"]') === null`));
-  return true;
 }
 
 /** Quit is bounded well under the harness's own 20 s limit: the app has no work in flight. */
@@ -422,8 +415,7 @@ export async function run(app) {
   await checkSwitcher(window);
   await checkSpecificationSwitcher(window);
   await checkSearchField(window);
-  const hasAppMenu = await checkAppMenu(window);
-  console.log(`    app menu: ${hasAppMenu ? "checked" : "not drawn on this platform"}`);
+  await checkNoAppMenu(window);
 
   const width = await window.evaluate("innerWidth");
   await window.clickByName("Maximize", { role: "button" });

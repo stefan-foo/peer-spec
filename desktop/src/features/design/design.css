@@ -111,7 +111,7 @@
   color: var(--color-text-tertiary);
 }
 
-/* The quiet note of a design that runs no scripts. */
+/* The quiet bar of a design that runs no scripts, with its Trust… button. */
 .design-note {
   display: flex;
   flex: 0 0 auto;

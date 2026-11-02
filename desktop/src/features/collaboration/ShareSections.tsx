@@ -86,7 +86,6 @@ export function PeopleWithAccess({
           );
         })}
       </ul>
-      {people.length === 0 && <p className="share-empty">No one else has access yet.</p>}
     </section>
   );
 }

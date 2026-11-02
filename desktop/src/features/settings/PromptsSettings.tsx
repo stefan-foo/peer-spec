@@ -8,7 +8,6 @@ import { describeFailure, hasHost } from "../../ipc/host";
 import {
   agentPromptSettings,
   discoverRefinementSkills,
-  previewAgentPrompt,
   promptRefinementSettings,
   saveAgentPromptTemplates,
   savePromptRefinementSettings,
@@ -17,14 +16,7 @@ import { type Projection, emptyProjection, projectBody, sourceOf } from "../comp
 import { SkillInput } from "../composer/SkillInput";
 import { DraftFooter } from "./DraftFooter";
 import { useDraft, useDraftState } from "./drafts";
-import {
-  type PromptAction,
-  promptActions,
-  refinementToSave,
-  sampleComment,
-  templatesEqual,
-  withTemplate,
-} from "./prompts";
+import { type PromptAction, promptActions, refinementToSave, templatesEqual, withTemplate } from "./prompts";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsSection } from "./SettingsSection";
 
@@ -57,9 +49,6 @@ export function PromptsSettings(): ReactElement {
   const [retries, setRetries] = useState(0);
   // Another window saved the templates or the refiner: only the stored values change; a draft stays.
   const settingsRevision = useSettingsRevision("Prompts", "PromptRefinement");
-  const [preview, setPreview] = useState<{ text: string } | null>(null);
-  const [previewFailure, setPreviewFailure] = useState<string | null>(null);
-  const [previewing, setPreviewing] = useState(false);
   const [skillFailure, setSkillFailure] = useState<string | null>(null);
 
   const comment = useDraftState<AgentPromptSettings["templates"]>(async (templates) => {
@@ -132,8 +121,6 @@ export function PromptsSettings(): ReactElement {
   const revert = useCallback((): void => {
     revertComment();
     revertRefiner();
-    setPreview(null);
-    setPreviewFailure(null);
   }, [revertComment, revertRefiner]);
 
   /** Saves what changed; the comment prompts first, and nothing is reported saved that was not. */
@@ -149,25 +136,7 @@ export function PromptsSettings(): ReactElement {
 
   const editTemplate = (next: string): void => {
     if (templates === null) return;
-    setPreview(null);
-    setPreviewFailure(null);
     editComment(withTemplate(templates, action, next));
-  };
-
-  const showPreview = (): void => {
-    setPreviewing(true);
-    setPreviewFailure(null);
-    previewAgentPrompt(text, sampleComment).then(
-      (rendered) => {
-        setPreviewing(false);
-        setPreview({ text: rendered });
-      },
-      (error: unknown) => {
-        setPreviewing(false);
-        setPreview(null);
-        setPreviewFailure(describeFailure(error));
-      },
-    );
   };
 
   return (
@@ -187,7 +156,6 @@ export function PromptsSettings(): ReactElement {
     >
       <SettingsSection
         title="Comment prompts"
-        description="The wording behind /ask messages, messages to your agent and Steer."
         info={{
           title: "About comment prompts",
           details:
@@ -217,8 +185,6 @@ export function PromptsSettings(): ReactElement {
               disabled={comment.saving}
               onChange={(next) => {
                 setAction(next);
-                setPreview(null);
-                setPreviewFailure(null);
               }}
             />
             <textarea
@@ -235,36 +201,18 @@ export function PromptsSettings(): ReactElement {
               <Button
                 disabled={comment.saving}
                 onClick={() => {
-                  setPreview(null);
-                  setPreviewFailure(null);
                   editComment(defaults.defaults);
                 }}
               >
                 Restore all defaults
               </Button>
-              <span className="settings-spacer" />
-              <Button disabled={comment.saving || previewing} onClick={showPreview}>
-                {previewing ? "Rendering…" : "Preview sample"}
-              </Button>
             </div>
-            {preview !== null && (
-              <pre
-                className="settings-preview"
-                role="region"
-                aria-label="Rendered sample prompt"
-                tabIndex={0}
-              >
-                {preview.text}
-              </pre>
-            )}
-            {previewFailure !== null && <InlineNotice>{previewFailure}</InlineNotice>}
           </>
         )}
       </SettingsSection>
 
       <SettingsSection
         title="Prompt refiner"
-        description="The instructions the refiner follows when it rewrites a draft."
         info={{ title: "About refiner instructions", details: refinerInfo }}
       >
         {refiner.value !== null && (

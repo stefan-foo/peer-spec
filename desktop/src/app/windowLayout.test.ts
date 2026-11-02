@@ -10,15 +10,15 @@ import {
   panelWidth,
 } from "./windowLayout";
 
-const navigator: SideRegionChoice = { pinned: true, open: true, width: 248 };
-const panel: SideRegionChoice = { pinned: true, open: true, width: 360 };
+const navigator: SideRegionChoice = { open: true, width: 248 };
+const panel: SideRegionChoice = { open: true, width: 360 };
 
 describe("width priority", () => {
   it("keeps both regions pinned at their widths where the document has room", () => {
     for (const width of [1440, 1280, 1200]) {
       const layout = effectiveLayout(width, navigator, panel);
-      expect(layout.navigator).toEqual({ pinned: true, width: 248, temporarilyUnpinned: false });
-      expect(layout.panel).toEqual({ pinned: true, width: 360, temporarilyUnpinned: false });
+      expect(layout.navigator).toEqual({ pinned: true, width: 248 });
+      expect(layout.panel).toEqual({ pinned: true, width: 360 });
       expect(width - 248 - 360).toBeGreaterThanOrEqual(documentMinimum);
     }
   });
@@ -36,12 +36,12 @@ describe("width priority", () => {
 
   it("then unpins the navigator, keeping its width for the overlay, then floats the panel", () => {
     const unpinned = effectiveLayout(1000, navigator, panel);
-    expect(unpinned.navigator).toEqual({ pinned: false, width: 248, temporarilyUnpinned: true });
-    expect(unpinned.panel).toEqual({ pinned: true, width: 360, temporarilyUnpinned: false });
+    expect(unpinned.navigator).toEqual({ pinned: false, width: 248 });
+    expect(unpinned.panel).toEqual({ pinned: true, width: 360 });
 
     const floating = effectiveLayout(800, navigator, panel);
-    expect(floating.navigator.temporarilyUnpinned).toBe(true);
-    expect(floating.panel).toEqual({ pinned: false, width: 360, temporarilyUnpinned: true });
+    expect(floating.navigator.pinned).toBe(false);
+    expect(floating.panel).toEqual({ pinned: false, width: 360 });
   });
 
   it("gives the room back in reverse order as the window widens", () => {
@@ -58,17 +58,12 @@ describe("width priority", () => {
     expect(steps.at(-1)).toEqual(effectiveLayout(1300, navigator, panel));
   });
 
-  it("lets closed and unpinned regions take no room", () => {
+  it("lets a closed region take no room", () => {
     const closedPanel = effectiveLayout(900, navigator, { ...panel, open: false });
-    expect(closedPanel.navigator).toEqual({ pinned: true, width: 248, temporarilyUnpinned: false });
+    expect(closedPanel.navigator).toEqual({ pinned: true, width: 248 });
 
-    const savedUnpinned = effectiveLayout(900, { ...navigator, pinned: false }, panel);
-    expect(savedUnpinned.navigator.temporarilyUnpinned).toBe(false);
-    expect(savedUnpinned.panel).toEqual({
-      pinned: true,
-      width: 900 - documentMinimum,
-      temporarilyUnpinned: false,
-    });
+    const closedNavigator = effectiveLayout(900, { ...navigator, open: false }, panel);
+    expect(closedNavigator.panel).toEqual({ pinned: true, width: 900 - documentMinimum });
   });
 
   it("limits a divider drag so that the document keeps its minimum", () => {

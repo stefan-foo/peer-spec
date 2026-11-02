@@ -19,9 +19,9 @@ const findShortcut = commandShortcutLabel("find_in_document");
 
 /**
  * The title bar's View menu (the `…` button, desktop/DESIGN.md improvements 65 and 81): the shown
- * document's presentation (Read and Source, the current one checked: the Read | Source control
- * leaves the bar in a narrow window, and this is where it stays reachable), its magnification (its
- * value, Zoom out, Zoom in, Actual size, which keep the menu open so a step can be repeated), Find in
+ * document's presentation (Read and Source, the current one checked: the document bar has no
+ * Read | Source control, so this menu and the shortcuts are where they are reachable), its magnification (Zoom out, Zoom in and
+ * Actual size, which shows the current value; they keep the menu open so a step can be repeated), Find in
  * document (the Ctrl+F command, offered while it can act) and the external actions Open in editor
  * and Reveal in the platform's file manager, and for a Markdown document Export as PDF and Print
  * (SPEC-034 D9), which the host renders without the application around it. It acts through
@@ -69,16 +69,9 @@ export function ViewMenu({ selected }: { selected: SelectedEntry | null }) {
               reader.setMode("source");
             },
           },
-          // The current value, as a title row; it cannot be chosen.
-          {
-            label: "Zoom",
-            detail: zoomLabel(reader.zoom),
-            separated: true,
-            disabled: true,
-            onSelect: () => undefined,
-          },
           {
             label: "Zoom out",
+            separated: true,
             shortcut: zoomOutShortcut,
             disabled: !reader.canZoom,
             keepOpen: true,
@@ -93,6 +86,7 @@ export function ViewMenu({ selected }: { selected: SelectedEntry | null }) {
           },
           {
             label: "Actual size",
+            detail: zoomLabel(reader.zoom),
             shortcut: zoomActualShortcut,
             disabled: !reader.canZoom,
             keepOpen: true,
