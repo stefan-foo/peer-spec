@@ -592,9 +592,16 @@ Each is a deliberate departure, with its reason:
     Cancel and Escape stop the command; Done is disabled while it runs. A stopped Git command is
     shown as the core's `git_interrupted` message as it is (it names leftover `index.lock` and ref
     locks), not as a quiet cancellation.
-52. **The Git dialog is 520 px wide** (native 600) so Switch branch, New worktree… and the selection's
-    name share one row; the worktree sheet is 560 px. Fetch branches has no arrow glyph: `arrow.down`
-    has no vendored Phosphor equivalent.
+52. **One Git popover, no Git dialog** (2026-11-03, SPEC-035 T9; replaces the 520 px Git dialog and the
+    small footer popover that opened it). The footer's popover (360 px, above the footer button) is the only
+    surface for branches: the current branch with its remote, ahead/behind and fetch time, Fetch, one
+    search field over every local and remote branch and worktree, and **New branch…** / **New worktree…**.
+    The list (fixed 320 px, shrinking with a short window, one scroll) has sections Recent (blank search
+    only), Local branches, Worktrees and Remote branches; a branch another worktree holds is listed once,
+    as its worktree. A click or Return runs a row's first action; the hovered row's "…", the context-menu
+    key and the right button open its menu. Long names lose their middle. Only the worktree sheet (560 px)
+    and the confirmations are sheets. Fetch has no arrow glyph: `arrow.down` has no vendored Phosphor
+    equivalent.
 53. **Source branch is a native pop-up** (type-ahead, local branches first, remote after), not the
     native searchable popover. The Branches tab's search and selection still lead into the sheet, so a
     long remote list is filtered there; a searchable popover can replace the pop-up when a shared
@@ -602,7 +609,7 @@ Each is a deliberate departure, with its reason:
 54. **Delete worktree asks the core before it asks you.** The confirmation opens only after
     `preview_repository_worktree_deletion` accepted the target (local data, unreachable commits and
     running agents refuse there), shows the folder and what is kept, starts on Cancel, and the delete
-    then runs in the Git dialog with progress and Cancel (native: an alert over the sheet).
+    then runs from the Git popover with progress and Cancel (native: an alert over the sheet).
 55. **Not yet carried over from the native sheets (T4.3):** the freezing of reading and drafts across a
     branch switch or deletion (`repositoryMembership`, `prepareToRemove`, `beginRepositoryCheckout`).
     The core still refuses a switch or deletion while an agent turn or a creation runs, and a
