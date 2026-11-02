@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { click, mount, pressKey, query } from "../../components/mountForTest";
 import type { Draft } from "../../generated/bindings";
+import { starters } from "./designSelection";
 import { SelectionDialog } from "./SelectionDialog";
 import type { DesignDraftControls } from "./useDesignDraft";
 import type { DesignSelection } from "./useDesignSelection";
@@ -16,8 +17,12 @@ vi.mock("../composer/ComposerSessions", () => ({
 vi.mock("../composer/composerAdvice", () => ({
   sendAdvice: () => ({ canSend: false, help: "No agent configured" }),
 }));
+const composerProps = vi.hoisted(() => ({ latest: null as { suggestions?: readonly string[] } | null }));
 vi.mock("../composer/Composer", () => ({
-  Composer: () => h("textarea", { "aria-label": "Design request" }),
+  Composer: (props: { suggestions?: readonly string[] }) => {
+    composerProps.latest = props;
+    return h("textarea", { "aria-label": "Design request" });
+  },
 }));
 
 afterEach(() => {
@@ -93,6 +98,13 @@ describe("design selection controls", () => {
     expect(query(view.container, '[role="dialog"]').getAttribute("aria-label")).toBe("New discussion");
     const labels = [...view.container.querySelectorAll("button")].map((button) => button.textContent);
     expect(labels).not.toContain("Discuss…");
+    view.unmount();
+  });
+
+  it("gives the composer the starters of the selected kind and shows no starter row of its own", () => {
+    const { view } = renderSelection();
+    expect(composerProps.latest?.suggestions).toEqual(starters.container);
+    expect(view.container.querySelector(".design-starters")).toBeNull();
     view.unmount();
   });
 
