@@ -29,10 +29,18 @@ import { AreaLayer } from "./AreaLayer";
 import { type BarTool, DesignBar } from "./DesignBar";
 import { DesignPopover } from "./DesignPopover";
 import { useDesignMode } from "./DesignMode";
-import { type PictureSending, pictureClip, withControlsHidden } from "./designPictures";
+import { type PictureSending, closeUpClip, maximumPictures, pictureClip, withControlsHidden } from "./designPictures";
 import { DesignResultLayer, useShownResult } from "./DesignResultLayer";
-import { steppedVariant } from "./ResultBar";
-import { areaRegion, drawnBox, elementOffset, maximumPlaces, regionBox } from "./designSelection";
+import { AppliedChip, steppedVariant } from "./ResultBar";
+import {
+  areaRegion,
+  drawnBox,
+  elementOffset,
+  maximumPlaces,
+  placePoint,
+  pointAt,
+  regionBox,
+} from "./designSelection";
 import { type DesignLayout, layoutIn } from "./designSizes";
 import { placeMarks } from "./placeMarks";
 import { type MarkPosition, PlaceOverlay } from "./PlaceOverlay";
@@ -57,6 +65,9 @@ import { useVersionHistory } from "./useVersionHistory";
 import { useComponentEdit } from "./useComponentEdit";
 
 import "./design.css";
+
+/** The radius of a point's pin, which the selection dialog keeps clear of, in the frame's CSS pixels. */
+const pinRadius = 8;
 
 /** The room the tray takes at the bottom of the stage, which the dialog keeps clear of, in CSS pixels. */
 const trayReserve = 96;
@@ -287,12 +298,25 @@ export function DesignSurface({
   const keptCount = draftControls.draft?.places.length ?? 0;
   const selected = selection.selection;
   const selectedElement =
-    selected === null || selected.place.kind === "area" || selected.place.kind === "screen" ? null : selected.place;
+    selected === null ||
+    selected.place.kind === "point" ||
+    selected.place.kind === "area" ||
+    selected.place.kind === "screen"
+      ? null
+      : selected.place;
   const selectedRegion = selected?.place.kind === "area" ? selected.place.box : null;
+  const selectedPoint = selected?.place.kind === "point" ? selected.place.point : null;
   const selectedOffset = selectedElement?.offset ?? null;
   const selectedAt = useMemo<MarkPosition | null>(
-    () => (selectedRegion !== null ? { area: selectedRegion } : selectedOffset !== null ? { offset: selectedOffset } : null),
-    [selectedRegion, selectedOffset],
+    () =>
+      selectedRegion !== null
+        ? { area: selectedRegion }
+        : selectedPoint !== null
+          ? { point: selectedPoint }
+          : selectedOffset !== null
+            ? { offset: selectedOffset }
+            : null,
+    [selectedRegion, selectedPoint, selectedOffset],
   );
   const openShown = openIsDesignRequest && openRequest?.id === openId ? openRequest : null;
   const { marks, offsets } = useMemo(
@@ -312,7 +336,10 @@ export function DesignSurface({
     [specificationId, path, shownRevision, viewport, selectedAt, keptCount, keptHere, openShown, discussionAnchors, openDiscussion],
   );
   // The shown result's outlines and the places of its bar and of the cooking markers are measured too.
-  const results = useShownResult(designResults.results, viewing, selected?.draft.id ?? null);
+  // The applied proposal whose chip's popover is open; its edits are outlined meanwhile (SPEC-034 D6).
+  const [appliedOpenFor, setAppliedOpenFor] = useState<string | null>(null);
+  const appliedOpen = appliedOpenFor !== null && designResults.results.applied?.summary.proposal_id === appliedOpenFor;
+  const results = useShownResult(designResults.results, viewing, appliedOpen);
   const offsetsKey = [...new Set([...offsets, ...results.offsets])].slice(0, maximumPlaces).join(",");
   const titleOf = useCallback(
     (conversationId: string) => discussionAnchors.summaries.get(conversationId)?.title ?? "Earlier result",
@@ -404,6 +431,8 @@ export function DesignSurface({
   const notShown = keptHere.filter((place) => {
     const region = areaRegion(place);
     if (region !== null) return regionBox(region, viewport) === null;
+    const point = placePoint(place);
+    if (point !== null) return pointAt(point, viewport) === null;
     const offset = elementOffset(place);
     return offset !== null && reports.get(offset)?.visible === false;
   }).length;
@@ -421,7 +450,7 @@ export function DesignSurface({
   }, [keptCount]);
 
   // Keys pressed with the focus in the application and not in a field (design §14): Undo, Redo and
-  // Delete act on the design, V chooses Select, R chooses Area, Escape ends a selection. A held review decision's
+  // Delete act on the design, V chooses Select, A or R chooses pointing, Escape ends a selection. A held review decision's
   // Ctrl+Z was taken by the reader before it reaches here.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target;
@@ -474,7 +503,12 @@ export function DesignSurface({
     } else if (event.key.toLowerCase() === "v" && !event.shiftKey && designMode && canComment) {
       event.preventDefault();
       toggleSelect();
-    } else if (event.key.toLowerCase() === "r" && !event.shiftKey && designMode && canComment) {
+    } else if (
+      (event.key.toLowerCase() === "r" || event.key.toLowerCase() === "a") &&
+      !event.shiftKey &&
+      designMode &&
+      canComment
+    ) {
       event.preventDefault();
       toggleArea();
     }
@@ -522,29 +556,45 @@ export function DesignSurface({
           void exportPicture();
         },
       }}
+      applied={
+        results.applied !== null && (
+          <AppliedChip
+            applied={results.applied}
+            open={appliedOpen}
+            onOpenChange={(open) => {
+              setAppliedOpenFor(open ? (results.applied?.summary.proposal_id ?? null) : null);
+            }}
+            onChanges={openDiscussion}
+          />
+        )
+      }
     />
   );
 
   // Where the dialog and the text field go: the selected element's box in the stage's own pixels.
   const frameBox = useRef<HTMLDivElement>(null);
-  // A request's picture is of this screen as the window shows it when the request is sent (REQ-183).
-  const shown = useRef({ scale, occupied: 0 });
+  // A request's picture is of this screen as the window shows it when the request is sent (REQ-183),
+  // with a close-up of each of its points and areas on this screen (SPEC-034 D8).
+  const shown = useRef({ scale, occupied: 0, viewport });
+  const readDraft = draftControls.read;
   const pictures = useCallback<PictureSending>(
-    (send) => {
+    (current, send) => {
       const stageNode = stage.current;
       const box = frameBox.current;
       if (stageNode === null) return send([]);
       // No frame box (the design is not shown): an empty clip, so the message says the screen was not visible.
-      const clip = pictureClip(
-        path,
-        box?.getBoundingClientRect() ?? new DOMRect(),
-        stageNode.getBoundingClientRect(),
-        shown.current.occupied,
-        shown.current.scale,
-      );
-      return withControlsHidden(stageNode, () => send([clip]));
+      const frame = box?.getBoundingClientRect() ?? new DOMRect();
+      const clip = pictureClip(path, frame, stageNode.getBoundingClientRect(), shown.current.occupied, shown.current.scale);
+      // The request numbers its kept places as kept and the open selection after them.
+      const kept = readDraft()?.places ?? [];
+      const places = [...kept, ...(current === null ? [] : [{ ...current, number: kept.length + 1 }])];
+      const closeUps = places
+        .filter((place) => place.specification_id === specificationId && place.screen_path === path)
+        .map((place) => closeUpClip(clip, frame, shown.current.viewport, place, place.number))
+        .filter((closeUp) => closeUp !== null);
+      return withControlsHidden(stageNode, () => send([clip, ...closeUps].slice(0, maximumPictures)));
     },
-    [path],
+    [path, specificationId, readDraft],
   );
   const exportPicture = async () => {
     if (view === null || exporting) return;
@@ -554,7 +604,7 @@ export function DesignSurface({
     try {
       if (stageNode === null) throw new Error("The design is not visible.");
       stageNode.setAttribute("data-exporting", "");
-      await pictures(async (clips) => {
+      await pictures(null, async (clips) => {
         const clip = clips[0];
         if (clip === undefined) throw new Error("The design is not visible.");
         await exportDesignPicture(view.view_id, clip);
@@ -578,6 +628,9 @@ export function DesignSurface({
   ]);
   const selectedBox =
     selectedRegion ??
+    (selectedPoint !== null
+      ? { x: selectedPoint.x - pinRadius, y: selectedPoint.y - pinRadius, width: pinRadius * 2, height: pinRadius * 2 }
+      : null) ??
     (selectedElement === null
       ? null
       : (drawnBox(reports.get(selectedElement.offset)?.bounds ?? null) ?? drawnBox(selectedElement.input.details.bounds)));
@@ -597,7 +650,7 @@ export function DesignSurface({
   // A panel that overlays the design (too narrow to dock) leaves the design and its dialog their width.
   const occupied = side?.docked === true ? side.occupied : (placement?.covered ?? 0);
   useLayoutEffect(() => {
-    shown.current = { scale, occupied };
+    shown.current = { scale, occupied, viewport };
   });
 
   return (
@@ -741,7 +794,13 @@ export function DesignSurface({
                 scale={layout.scale}
                 width={layout.width}
                 height={layout.height}
-                onDrawn={selection.selectArea}
+                // A box or a pin always adds to the request (SPEC-034 D8).
+                onDrawn={(box) => {
+                  selection.selectArea(box, true);
+                }}
+                onPoint={(point) => {
+                  messages.pointAt(point);
+                }}
                 onClear={selection.clear}
               />
             )}
@@ -759,7 +818,6 @@ export function DesignSurface({
             stillCooking={results.stillCooking}
             shown={results.shown}
             older={results.older}
-            applied={results.applied}
             reports={reports}
             viewport={viewport}
             scale={layout.scale}

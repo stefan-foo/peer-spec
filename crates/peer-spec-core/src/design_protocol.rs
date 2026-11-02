@@ -31,7 +31,7 @@
 //! other click posts `missed`; both are accepted only while the interface holds a tool, and the
 //! interface follows only a step that leaves the screen it shows.
 //!
-//! The host's own messages to the frame (`setTool`, `setPlaces`, `selectRelative`, `select`,
+//! The host's own messages to the frame (`setTool`, `setPlaces`, `selectRelative`, `select`, `pickAt`,
 //! `measure`, `preview`, `applyTweaks`, `revertPreviews`, `scrollTo`, `setSteps`) are listed in the generated document
 //! too, so the probe and the interface share one list; the host builds them from its own state,
 //! the probe validates them against the document, and the core never parses them. Previews only
@@ -153,8 +153,9 @@ pub(crate) const BLOCKED_KINDS: &[&str] = &[
 /// design origin, or anything else.
 pub(crate) const LINK_KINDS: &[&str] = &["fragment", "design", "other"];
 /// Keys forwarded only while a tool is active and no text is being edited in the design
-/// (design §6; `d` and `h` went with Sketch and Hand, D58).
-pub(crate) const TOOL_KEYS: &[&str] = &["v", "r", "p", "[", "]", "Enter"];
+/// (design §6; `d` and `h` went with Sketch and Hand, D58; `a` chooses pointing as `r` does,
+/// SPEC-034 D8).
+pub(crate) const TOOL_KEYS: &[&str] = &["v", "r", "a", "p", "[", "]", "Enter"];
 /// The Ctrl or Cmd shortcuts the frame keeps for its own text (select all, copy, paste, cut,
 /// undo, redo); the probe does not forward them without Shift or Alt.
 const FRAME_EDITING_KEYS: &[&str] = &["a", "c", "v", "x", "y", "z"];
@@ -175,7 +176,7 @@ const PLACE_REASONS: &[&str] = &["own", "scriptMade", "browserAdded"];
 /// The elements a browser adds when the markup leaves them out (`browserAdded`).
 const IMPLIED_TAGS: &[&str] = &["html", "head", "body", "tbody"];
 /// The tools the host sets in the frame (design §6; Sketch and Hand are cut, D58). `inert`: the
-/// host's overlay takes the pointer above the frame (Area, or the app's text field over an
+/// host's overlay takes the pointer above the frame (pointing, or the app's text field over an
 /// element).
 const TOOLS: &[&str] = &["none", "select", "play", "inert"];
 /// Where `selectRelative` moves from the selected element: to its nearest ancestor with a place
@@ -533,6 +534,14 @@ const HOST_MESSAGES: &[Message] = &[
         name: "select",
         purpose: "After an own change reloaded the design, the selection is restored on the element at offset: the probe answers with a pick of the one element that carries it (shift and double false), which the host checks like any pick, or with nothing.",
         fields: &[Field::offset("offset")],
+    },
+    Message {
+        name: "pickAt",
+        purpose: "With the inert tool, the person pointed at x, y (CSS pixels of the viewport) on the host's pointing layer (SPEC-034 D8): the probe answers with a pick of the element under that point (shift and double false), which the host checks like any pick, or with clear when nothing with a place is there.",
+        fields: &[
+            Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
+        ],
     },
     Message {
         name: "measure",

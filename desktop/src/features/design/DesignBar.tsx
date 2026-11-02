@@ -1,4 +1,4 @@
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 import { commandShortcutLabel } from "../../app/appCommands";
 import { Button, Icon, IconButton, MenuButton } from "../../components";
@@ -14,7 +14,7 @@ export type BarTool = "select" | "area";
 /** The design bar folds its controls into a menu below this width, in CSS pixels. */
 const compactBarBelow = 560;
 
-/** Why Select and Area are off while a kept version is shown (REQ-240.2). */
+/** Why Select and pointing are off while a kept version is shown (REQ-240.2). */
 const versionViewedReason = "Back to current to select";
 
 /** A control of the bar that may be unavailable, and why. */
@@ -34,8 +34,10 @@ export interface BarEdits {
 }
 
 /**
- * The design bar (SPEC-024 REQ-178.1, D66): Select and Area at its start (only who may start
- * discussions has them, REQ-178.5), then Tweaks, Undo and Redo, and, at its end, the size control, full screen and the blocked-requests
+ * The design bar (SPEC-024 REQ-178.1, D66): Select and pointing (a point or an area, SPEC-034 D8)
+ * at its start (only who may start discussions has them, REQ-178.5), then Tweaks, Undo and Redo,
+ * the Applied chip while the agent's applied edits can be reverted (`applied`, SPEC-034 D6), and,
+ * at its end, the size control, full screen and the blocked-requests
  * shield. A bar too narrow for every control folds the blocked requests and full screen into a
  * menu and drops a device's name, so nothing is clipped. In full screen the same controls float
  * over the design (`floating`) and never fold.
@@ -55,6 +57,7 @@ export function DesignBar({
   edits,
   tweaksAnchor,
   exportPicture,
+  applied,
 }: {
   floating: boolean;
   canComment: boolean;
@@ -74,6 +77,8 @@ export function DesignBar({
   /** Where the Tweaks popover is anchored: around the Tweaks button. */
   tweaksAnchor: RefObject<HTMLSpanElement | null>;
   exportPicture: BarAction;
+  /** The Applied chip, or `null` when nothing applied can be reverted. */
+  applied: ReactNode;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const moreAnchor = useRef<HTMLSpanElement>(null);
@@ -129,8 +134,8 @@ export function DesignBar({
       {canComment && (
         <IconButton
           size="small"
-          label="Area"
-          shortcut="R"
+          label="Point or area"
+          shortcut="A"
           icon={<Icon name="area" size={14} />}
           aria-pressed={activeTool === "area" && !toolsDisabled}
           disabled={toolsDisabled}
@@ -174,6 +179,7 @@ export function DesignBar({
           onClick={redo.onClick}
         />
       )}
+      {applied}
     </>
   );
   const controls = compact ? (

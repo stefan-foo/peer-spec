@@ -1150,6 +1150,7 @@ fn edited_diagram_keeps_thread_and_replies_across_atomic_saves_and_restart() {
             &source.revision,
             Utf16Range::new(range.start as u64, range.end as u64),
             AnchorKind::WholeDiagram,
+            None,
         )
         .unwrap();
     let draft = app
@@ -1356,6 +1357,7 @@ fn whole_diagram_requires_exact_closed_mermaid_fence() {
             &source.revision,
             Utf16Range::new(start, (text.len() - 1) as u64),
             AnchorKind::WholeDiagram,
+            None,
         )
         .unwrap();
     assert_eq!(
@@ -1373,7 +1375,8 @@ fn whole_diagram_requires_exact_closed_mermaid_fence() {
             "README.md",
             &source.revision,
             Utf16Range::new(start + 3, text.len() as u64),
-            AnchorKind::WholeDiagram
+            AnchorKind::WholeDiagram,
+            None
         )
         .is_err()
     );
@@ -1392,7 +1395,8 @@ fn whole_diagram_requires_exact_closed_mermaid_fence() {
                 "README.md",
                 &source.revision,
                 Utf16Range::new(0, incomplete.len() as u64),
-                AnchorKind::WholeDiagram
+                AnchorKind::WholeDiagram,
+                None
             )
             .is_err()
         );

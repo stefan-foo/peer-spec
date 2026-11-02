@@ -6,7 +6,7 @@ import type {
   ShownDesignRequest,
 } from "../../generated/bindings";
 import type { SpecificationAnchors } from "../discussions/useSpecificationAnchors";
-import { areaRegion, elementOffset, maximumPlaces, regionBox } from "./designSelection";
+import { areaRegion, elementOffset, maximumPlaces, placePoint, pointAt, regionBox } from "./designSelection";
 import type { MarkPosition, PlaceMark } from "./PlaceOverlay";
 
 /** Where a discussion's anchor is in the current saved design, or `null` when it is not attached. */
@@ -36,8 +36,9 @@ export interface PlaceMarkSources {
 }
 
 /**
- * Where a place with `target` is drawn: an area at its region when the design is shown at the size
- * it was drawn at, any other place on the element at `offset`; `null` when it is not drawn.
+ * Where a place with `target` is drawn: an area at its region and a point at its pin when the
+ * design is shown at the size they were made at, any other place on the element at `offset`;
+ * `null` when it is not drawn.
  */
 function positionOf(
   target: Pick<DesignPlace, "target">,
@@ -48,6 +49,11 @@ function positionOf(
   if (region !== null) {
     const area = regionBox(region, viewport);
     return area === null ? null : { area };
+  }
+  const pinned = placePoint(target);
+  if (pinned !== null) {
+    const point = pointAt(pinned, viewport);
+    return point === null ? null : { point };
   }
   return offset === null ? null : { offset };
 }
@@ -67,8 +73,9 @@ export function placeMarks(sources: PlaceMarkSources): { marks: PlaceMark[]; off
       key: "selection",
       at: selected,
       kind: "selection",
-      ...(keptCount > 0 ? { number: keptCount + 1 } : {}),
-      label: "area" in selected ? "Selected area" : "Selected element",
+      // A pin always shows its number.
+      ...(keptCount > 0 || "point" in selected ? { number: keptCount + 1 } : {}),
+      label: "area" in selected ? "Selected area" : "point" in selected ? "Selected point" : "Selected element",
     });
   }
   for (const place of keptHere) {

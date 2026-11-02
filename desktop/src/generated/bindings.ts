@@ -395,9 +395,9 @@ export type AgentRun = {
 	trailer_issue?: string | null,
 	/**
 	 *  Whether the run failed because the discussion's agent context cannot continue
-	 *  ([`crate::WorkbenchError::ContextRefused`]). A retry would be refused again; starting a new
-	 *  agent context ([`crate::Workbench::reset_agent_context`]) is the way on. Set when the
-	 *  failure is recorded.
+	 *  ([`crate::WorkbenchError::ContextRefused`]). The next admission in the discussion (the
+	 *  automatic retry, a follow-up, or [`crate::Workbench::reset_agent_context`]) replaces the
+	 *  context with a new one. Set when the failure is recorded.
 	 */
 	context_refused?: boolean,
 	/**
@@ -2183,6 +2183,11 @@ export type DesignPictureClip = {
 	height: number | null,
 	/**  The frame's drawn size divided by the design's CSS size; 1 when it is not scaled. */
 	frame_scale: number | null,
+	/**
+	 *  The number of the request's point or area this clip is a close-up of (SPEC-034 D8);
+	 *  `null` for the whole screen.
+	 */
+	place: number | null,
 };
 
 /**  Whether a design picture was taken. */
@@ -2265,13 +2270,33 @@ export type DesignPlaceTarget =
 	offset: number,
 	/**  The clicked element when it has no place of its own (REQ-179.4). */
 	stand_in: StandIn | null,
-} }) & { Area?: never } | 
+} }) & { Area?: never; Point?: never } | 
 /**  The screen as a whole (D28). */
 "Screen" | 
 /**  An area drawn on the screen. */
 ({ Area: {
 	region: Region,
-} }) & { Element?: never };
+} }) & { Element?: never; Point?: never } | 
+/**
+ *  A point a person pointed at (SPEC-034 D8), anchored on the element under it like
+ *  [`Self::Element`].
+ */
+({ Point: {
+	offset: number,
+	stand_in: StandIn | null,
+	point: DesignPoint,
+} }) & { Area?: never; Element?: never };
+
+/**
+ *  A point a person pointed at on one screen (SPEC-034 D8), in CSS pixels of the viewport it was
+ *  pointed at, which it lies inside.
+ */
+export type DesignPoint = {
+	x: number | null,
+	y: number | null,
+	viewport_width: number,
+	viewport_height: number,
+};
 
 /**
  *  What a discussion list row says of a design request's discussion (REQ-181.6): it is listed at
@@ -2528,6 +2553,25 @@ export type DiagnosticsExport = {
 	/**  UTC time of the export, `2026-10-06T10:08:03Z`. */
 	generated_at: string,
 };
+
+/**
+ *  Where on a rendered Mermaid diagram a person pointed in Your agent mode (SPEC-034 D8): a point
+ *  or a box in fractions (0 to 1) of the diagram's drawn size at zoom 1, which `diagram_width` and
+ *  `diagram_height` give in CSS pixels. Kept with a whole-diagram anchor as evidence.
+ */
+export type DiagramPlace = ({ Point: {
+	x: number | null,
+	y: number | null,
+	diagram_width: number,
+	diagram_height: number,
+} }) & { Box?: never } | ({ Box: {
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
+	diagram_width: number,
+	diagram_height: number,
+} }) & { Point?: never };
 
 /**  Original immutable evidence with an independently verified current attachment. */
 export type DiscussionAnchor = {
@@ -2920,7 +2964,7 @@ export type EditingActivity = {
 	pause_reason: QueuePauseReason | null,
 	/**
 	 *  The toolbar's warning: a request needs attention, or the queue is paused for a reason
-	 *  other than the person's own Pause (a failure, a rejection, a restart or recovery).
+	 *  other than the person's own Pause (a failure, a question, a restart or recovery).
 	 */
 	needs_attention: boolean,
 	mode_change_pending: boolean,
@@ -3066,6 +3110,11 @@ export type ElementLandmarks = {
 	stand_in: StandIn | null,
 	/**  The region of an area on this screen; whole-design anchors only. */
 	region: Region | null,
+	/**
+	 *  The point a person pointed at on this element (SPEC-034 D8); element anchors only. An
+	 *  encoding stored before points existed has none.
+	 */
+	point?: DesignPoint | null,
 };
 
 /**  What an element anchor stands for. */
@@ -3979,6 +4028,8 @@ export type MessageDesignPicture = {
 	screen_path: string,
 	/**  The variant shown (1–3) for a Variations request; `None` otherwise. */
 	variant: number | null,
+	/**  The point or area of the request a close-up shows (SPEC-034 D8); `None` for a screen. */
+	place: number | null,
 	role: PictureRole,
 	content: DesignPictureContent,
 };
@@ -6047,6 +6098,11 @@ export type SourceAnchor = {
 	 *  `Option`; an encoding stored without the field reads as `None`.
 	 */
 	element?: ElementLandmarks | null,
+	/**
+	 *  The point or box a person pointed at on a whole diagram (SPEC-034 D8); `None` for the
+	 *  whole diagram and every other kind. An encoding stored without the field reads as `None`.
+	 */
+	diagram_place?: DiagramPlace | null,
 };
 
 /**  Bounded source immediately before and after the original selection. */

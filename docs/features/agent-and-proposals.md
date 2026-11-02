@@ -427,7 +427,7 @@ Two kinds of change are held for review even then, so a person decides them: a c
 
 Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review::held storage conversations::preferences`; see also the change card scenarios in [Change cards](discussions.md#change-cards).
 
-A design request's change is also decided on the design itself (Keep, Discard, Try again; an auto-accepted one shows "Applied by your agent" with Revert); these use the same accept, reject and revert as the change card. See [Results in place](design.md#results-in-place).
+A design request's change is also decided on the design itself (Keep, Discard, Try again; an auto-accepted one shows the design bar's **Applied** chip, whose popover has Revert and Changes); these use the same accept, reject and revert as the change card. See [Results in place](design.md#results-in-place).
 
 On macOS, validate the auto-accept policy with `./scripts/test-core.sh -p peer-spec-core --lib review::held` and `./scripts/test-core.sh -p peer-spec-core --lib agent::output::tests` (design edits, deletion holds, conflicts and retained held reasons).
 

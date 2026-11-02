@@ -1905,6 +1905,13 @@
       pointerBox?.classList.remove("pointer-target-visible");
       return;
     }
+    const [padX, padY] = target.kind === "word" || target.kind === "selection" ? [2, 1] : [6, 4];
+    placePointerBox(pointerTargetRect(target), padX, padY,
+      target.kind === "word" || target.kind === "selection" ? "text" : "element");
+  }
+
+  // Draws the pointer box around `rect` (client pixels), `padX` and `padY` outside it.
+  function placePointerBox(rect, padX, padY, kind) {
     let appeared = false;
     if (!pointerBox || !documentRoot.contains(pointerBox)) {
       pointerBox = document.createElement("div");
@@ -1915,12 +1922,10 @@
     } else if (!pointerBox.classList.contains("pointer-target-visible")) {
       appeared = true;
     }
-    const rect = pointerTargetRect(target);
     const rootRect = documentRoot.getBoundingClientRect();
     // Client rectangles include the host's magnification (zoom on the root); the box's own pixels are scaled by it.
     const scale = documentRoot.currentCSSZoom || 1;
-    const [padX, padY] = target.kind === "word" || target.kind === "selection" ? [2, 1] : [6, 4];
-    pointerBox.dataset.kind = target.kind === "word" || target.kind === "selection" ? "text" : "element";
+    pointerBox.dataset.kind = kind;
     // A box that appears starts at its target and only fades in; it glides only between targets.
     if (appeared) pointerBox.style.transition = "none";
     pointerBox.style.width = `${rect.width / scale + padX * 2}px`;
@@ -1938,10 +1943,118 @@
     if (!selection) return false;
     window.peerSpecPostToHost("commentTarget", {
       generation: sourceGeneration, mode, kind: target.kind, selection,
-      geometry: normalizedGeometry(pointerTargetRect(target))
+      geometry: normalizedGeometry(pointerTargetRect(target)), diagramPlace: null
     });
     return true;
   }
+
+  // Your agent mode on a rendered diagram (SPEC-034 D8): a click names the point and a drag the box it was pointed
+  // at, in fractions of the diagram's drawn size at zoom 1, instead of the whole diagram. The keyboard and Chat
+  // still name the whole diagram; a diagram that failed to render has no drawing and is named whole.
+  const diagramPlaceDragThreshold = 4;
+  // The radius of the box drawn around a point, in CSS pixels.
+  const diagramPointRadius = 8;
+  let diagramPlaceDrag = null;
+
+  function diagramDrawingAt(element, x, y) {
+    const container = element?.closest(".diagram-source");
+    const drawing = container?.querySelector("svg");
+    if (!container || !drawing || !documentRoot.contains(container)) return null;
+    const rect = drawing.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0 || x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
+      return null;
+    }
+    return { container, drawing };
+  }
+
+  // The dragged rectangle in client pixels, kept inside the drawing.
+  function diagramDragRect(drag) {
+    const rect = drag.drawing.getBoundingClientRect();
+    const clampX = value => Math.min(rect.right, Math.max(rect.left, value));
+    const clampY = value => Math.min(rect.bottom, Math.max(rect.top, value));
+    const left = clampX(Math.min(drag.startX, drag.endX));
+    const top = clampY(Math.min(drag.startY, drag.endY));
+    return new DOMRect(left, top, clampX(Math.max(drag.startX, drag.endX)) - left,
+      clampY(Math.max(drag.startY, drag.endY)) - top);
+  }
+
+  function diagramDragMoved(drag) {
+    return Math.hypot(drag.endX - drag.startX, drag.endY - drag.startY) >= diagramPlaceDragThreshold;
+  }
+
+  // The protocol's diagramPlace of a finished drag (a box) or click (a point), or null when it has no size.
+  function diagramPlaceOf(drag, box) {
+    const rect = drag.drawing.getBoundingClientRect();
+    const view = drag.drawing.viewBox?.baseVal;
+    const zoom = documentRoot.currentCSSZoom || 1;
+    const diagramWidth = Math.round(view && view.width > 0 ? view.width : rect.width / zoom);
+    const diagramHeight = Math.round(view && view.height > 0 ? view.height : rect.height / zoom);
+    if (!(diagramWidth >= 1 && diagramHeight >= 1)) return null;
+    const fraction = value => Math.min(1, Math.max(0, value));
+    if (box === null) {
+      return { x: fraction((drag.startX - rect.left) / rect.width), y: fraction((drag.startY - rect.top) / rect.height),
+        width: null, height: null, diagramWidth, diagramHeight };
+    }
+    if (box.width <= 0 || box.height <= 0) return null;
+    const x = fraction((box.left - rect.left) / rect.width);
+    const y = fraction((box.top - rect.top) / rect.height);
+    return { x, y, width: Math.min(1 - x, box.width / rect.width), height: Math.min(1 - y, box.height / rect.height),
+      diagramWidth, diagramHeight };
+  }
+
+  function postDiagramPlace(drag) {
+    const target = pointerElementTarget(drag.container);
+    const selection = target && pointerSelection(target);
+    const box = diagramDragMoved(drag) ? diagramDragRect(drag) : null;
+    const place = diagramPlaceOf(drag, box);
+    if (!selection || !place) return false;
+    const radius = diagramPointRadius * (documentRoot.currentCSSZoom || 1);
+    const rect = box ?? new DOMRect(drag.startX - radius, drag.startY - radius, radius * 2, radius * 2);
+    window.peerSpecPostToHost("commentTarget", {
+      generation: sourceGeneration, mode: "own_agent", kind: "diagram", selection,
+      geometry: normalizedGeometry(rect), diagramPlace: place
+    });
+    return true;
+  }
+
+  // Capturing, so that a press on a zoomed diagram draws a box instead of panning it.
+  document.addEventListener("pointerdown", event => {
+    if (pointerMode !== "own_agent" || event.button !== 0) return;
+    const element = event.target instanceof Element ? event.target : event.target?.parentElement;
+    if (!element || element.closest(pointerExcludedSelector)) return;
+    const diagram = diagramDrawingAt(element, event.clientX, event.clientY);
+    if (!diagram) return;
+    event.preventDefault();
+    event.stopPropagation();
+    diagramPlaceDrag = { pointerID: event.pointerId, ...diagram, startX: event.clientX, startY: event.clientY,
+      endX: event.clientX, endY: event.clientY };
+  }, true);
+  document.addEventListener("pointermove", event => {
+    const drag = diagramPlaceDrag;
+    if (!drag || event.pointerId !== drag.pointerID) return;
+    drag.endX = event.clientX;
+    drag.endY = event.clientY;
+    if (diagramDragMoved(drag)) {
+      pointerTarget = null;
+      placePointerBox(diagramDragRect(drag), 0, 0, "element");
+    }
+  }, true);
+  document.addEventListener("pointerup", event => {
+    const drag = diagramPlaceDrag;
+    if (!drag || event.pointerId !== drag.pointerID) return;
+    diagramPlaceDrag = null;
+    event.stopPropagation();
+    drag.endX = event.clientX;
+    drag.endY = event.clientY;
+    // The click that follows names nothing more.
+    pointerDragTargeted = postDiagramPlace(drag);
+    showPointerTarget(null);
+  }, true);
+  document.addEventListener("pointercancel", event => {
+    if (diagramPlaceDrag?.pointerID !== event.pointerId) return;
+    diagramPlaceDrag = null;
+    showPointerTarget(null);
+  }, true);
 
   function requestPointerMode(mode) {
     window.peerSpecPostToHost("pointerModeRequest", { generation: sourceGeneration, mode });

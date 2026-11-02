@@ -330,6 +330,17 @@ const RECORDS: &[Record] = &[
         ],
     },
     Record {
+        name: "diagramPlace",
+        fields: &[
+            Field::new("x", Kind::Fraction),
+            Field::new("y", Kind::Fraction),
+            Field::new("width", Kind::Fraction).nullable(),
+            Field::new("height", Kind::Fraction).nullable(),
+            Field::new("diagramWidth", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("diagramHeight", Kind::Number).limited("maximumGeometryMagnitude"),
+        ],
+    },
+    Record {
         name: "documentPlacement",
         fields: &[
             Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
@@ -424,13 +435,14 @@ const RECORDS: &[Record] = &[
 const MESSAGES: &[Message] = &[
     Message {
         name: "commentTarget",
-        purpose: "In pointer mode (setPointerMode) the person chose a target, or pressed C or A with text selected: a word, a selection, the smallest source-mapped element, or a whole diagram (one span, zero offsets), with the mode to open the composer in (`chat` for Chat, `own_agent` for your agent: the composer's To).",
+        purpose: "In pointer mode (setPointerMode) the person chose a target, or pressed C or A with text selected: a word, a selection, the smallest source-mapped element, or a whole diagram (one span, zero offsets), with the mode to open the composer in (`chat` for Chat, `own_agent` for your agent: the composer's To). In your agent mode a click on a diagram names the point and a drag the box it was pointed at (`diagramPlace`: fractions of the diagram's drawn size at zoom 1, which diagramWidth and diagramHeight give in CSS pixels; width and height null for a point); null for the whole diagram and every other kind (SPEC-034 D8).",
         fields: &[
             GENERATION,
             Field::new("mode", Kind::String).limited("maximumIdentifierBytes"),
             Field::new("kind", Kind::String).limited("maximumIdentifierBytes"),
             Field::new("selection", Kind::Record("selection")),
             Field::new("geometry", Kind::Record("viewportRectangle")).nullable(),
+            Field::new("diagramPlace", Kind::Record("diagramPlace")).nullable(),
         ],
     },
     Message {
@@ -1250,7 +1262,18 @@ fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String>
         }
         "commentTarget" => {
             one_of("mode", &payload["mode"], POINTER_MODES)?;
-            one_of("kind", &payload["kind"], COMMENT_TARGET_KINDS)
+            one_of("kind", &payload["kind"], COMMENT_TARGET_KINDS)?;
+            let place = &payload["diagramPlace"];
+            if place.is_null() {
+                return Ok(());
+            }
+            if payload["kind"] != "diagram" {
+                return Err("diagramPlace names a place on a diagram only".into());
+            }
+            if place["width"].is_null() != place["height"].is_null() {
+                return Err("diagramPlace has a width and a height, or neither".into());
+            }
+            Ok(())
         }
         "showInstructions" if payload["messageID"].as_str().unwrap_or_default().is_empty() => {
             Err("messageID is empty".into())
@@ -1885,7 +1908,7 @@ mod tests {
                 &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "commentTarget",
                     "payload": { "generation": "3", "mode": mode, "kind": kind,
                         "selection": { "startSpan": 2, "startOffset": 4, "endSpan": 2, "endOffset": 9 },
-                        "geometry": null } }),
+                        "geometry": null, "diagramPlace": null } }),
                 "3",
             )
         };
