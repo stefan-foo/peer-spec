@@ -3363,3 +3363,66 @@ fn schema_45_upgrade_keeps_rows_and_adds_excerpt_replies_and_side_chats() {
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 44).unwrap(), StoreGeneration::Newer);
 }
+
+/// Schema 46 (SPEC-034 D8): `design_places` is rebuilt with every row kept so a place may be a
+/// point, `design_pictures` gains an empty `place` column, and a schema 45 build refuses the store.
+#[test]
+fn schema_46_upgrade_keeps_design_places_and_admits_points_and_close_ups() {
+    let scratch = Scratch::new("design-points-upgrade");
+    populated_schema_31(&scratch);
+    let place_row = "SELECT json_group_array(json_array(owner_kind,owner_id,number,kind,
+        specification_id,screen_path,screen_node,source_revision,evidence,evidence_digest,words,
+        details)) FROM design_places";
+    let before = {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..45 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        db.execute_batch(
+            "INSERT INTO design_places VALUES('Draft','d',1,'Area','s1','a.html',NULL,'r','{}',
+                 'digest','roomier','{}');
+             INSERT INTO design_pictures(message_id,ordinal,role,screen_path,attachment_ordinal)
+                 VALUES('m1',1,'Request','a.html',1);
+             PRAGMA user_version=45; COMMIT; PRAGMA foreign_keys=ON;",
+        )
+        .unwrap();
+        db.query_row(place_row, [], |row| row.get::<_, String>(0))
+            .unwrap()
+    };
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(
+        db.query_row(place_row, [], |row| row.get::<_, String>(0))
+            .unwrap(),
+        before
+    );
+    assert_eq!(
+        db.query_row("SELECT place FROM design_pictures", [], |row| row
+            .get::<_, Option<i64>>(0))
+            .unwrap(),
+        None
+    );
+    db.execute(
+        "INSERT INTO design_places VALUES('Draft','d',2,'Point','s1','a.html',NULL,'r','{}',
+             'digest','','{}')",
+        [],
+    )
+    .unwrap();
+    assert!(
+        db.execute(
+            "INSERT INTO design_places VALUES('Draft','d',3,'Pin','s1','a.html',NULL,'r','{}',
+                 'digest','','{}')",
+            [],
+        )
+        .is_err(),
+        "an unknown kind is refused"
+    );
+    assert!(
+        db.execute("UPDATE design_pictures SET place=25", []).is_err(),
+        "a close-up names place 1 to 24"
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 45).unwrap(), StoreGeneration::Newer);
+}

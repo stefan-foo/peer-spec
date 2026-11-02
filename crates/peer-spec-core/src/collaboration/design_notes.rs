@@ -77,6 +77,7 @@ wire_names! {
         Element,
         Screen,
         Area,
+        Point,
     }
 }
 
@@ -127,6 +128,13 @@ pub struct WireDesignPicture {
         deserialize_with = "strict_json::present"
     )]
     pub variant: Option<u8>,
+    /// The point or area a close-up shows (SPEC-034 D8); absent for a whole screen.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "strict_json::present"
+    )]
+    pub place: Option<u8>,
     /// The message attachment that holds the picture (its record identity).
     #[serde(
         default,
@@ -414,7 +422,8 @@ pub(crate) fn request_of(
         )
         .collect::<Result<Vec<_>, WorkbenchError>>()?;
     let mut pictures_query = connection.prepare_cached(
-        "SELECT g.ordinal,g.role,g.screen_path,g.variant,l.attachment_id,g.no_picture_reason
+        "SELECT g.ordinal,g.role,g.screen_path,g.variant,l.attachment_id,g.no_picture_reason,
+                g.place
          FROM design_pictures g
          LEFT JOIN message_attachments l ON l.message_id=g.message_id AND l.ordinal=g.attachment_ordinal
          WHERE g.message_id=?1 ORDER BY g.ordinal",
@@ -428,12 +437,13 @@ pub(crate) fn request_of(
                 row.get::<_, Option<u8>>(3)?,
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<u8>>(6)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .map(
-            |(ordinal, role, screen_path, variant, attachment, no_picture_reason)| {
+            |(ordinal, role, screen_path, variant, attachment, no_picture_reason, place)| {
                 let attachment = match (attachment, &no_picture_reason) {
                     (Some(id), None) => {
                         Some(WireUuid::parse(&id).map_err(|_| damaged("picture has no UUID"))?)
@@ -447,6 +457,7 @@ pub(crate) fn request_of(
                         .ok_or_else(|| damaged("picture role is unknown"))?,
                     screen_path,
                     variant,
+                    place,
                     attachment,
                     no_picture_reason,
                 })
@@ -613,6 +624,18 @@ pub(crate) fn record(
         if picture.role == WirePictureRole::Request && !on_a_place {
             return Err(invalid("picture is of a screen none of its places is on"));
         }
+        if let Some(number) = picture.place {
+            let shown = picture.role == WirePictureRole::Request
+                && picture.variant.is_none()
+                && request.places.iter().any(|place| {
+                    place.number == number
+                        && place.screen_path == picture.screen_path
+                        && matches!(place.kind, WirePlaceKind::Point | WirePlaceKind::Area)
+                });
+            if !shown {
+                return Err(invalid("close-up is not of a point or area on its screen"));
+            }
+        }
         let ordinal = match picture.attachment {
             None => None,
             Some(id) => {
@@ -683,8 +706,8 @@ pub(crate) fn record(
     for (picture, ordinal) in request.pictures.iter().zip(ordinals) {
         connection.execute(
             "INSERT INTO design_pictures(message_id,ordinal,role,screen_path,variant,
-                 attachment_ordinal,no_picture_reason)
-             VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                 attachment_ordinal,no_picture_reason,place)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
             params![
                 message_id,
                 picture.ordinal,
@@ -693,6 +716,7 @@ pub(crate) fn record(
                 picture.variant,
                 ordinal,
                 picture.no_picture_reason,
+                picture.place,
             ],
         )?;
     }

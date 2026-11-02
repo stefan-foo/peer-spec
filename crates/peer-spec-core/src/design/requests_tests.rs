@@ -1459,6 +1459,7 @@ fn captured(bytes: Vec<u8>) -> CapturedPicture {
     CapturedPicture {
         screen_path: DESIGN.into(),
         variant: None,
+        place: None,
         result: CaptureResult::Captured(bytes),
     }
 }
@@ -1506,6 +1507,7 @@ fn a_picture_is_attached_after_the_dialogs_attachments_with_its_screen() {
         [MessageDesignPicture {
             screen_path: DESIGN.to_owned(),
             variant: None,
+            place: None,
             role: crate::design::request_context::PictureRole::Request,
             content: DesignPictureContent::Attached {
                 attachment_id: shot.id.clone()
@@ -1551,6 +1553,14 @@ fn a_picture_with_a_wrong_signature_or_screen_is_refused_with_nothing_written() 
                 ..captured(png(10, 10, 0))
             }],
             "variants",
+        ),
+        // A close-up is of a point or an area (SPEC-034 D8); place 1 is an element.
+        (
+            vec![CapturedPicture {
+                place: Some(1),
+                ..captured(png(10, 10, 0))
+            }],
+            "close-up",
         ),
     ] {
         let error = fixture.send_with(request.clone(), pictures).unwrap_err();
@@ -1648,6 +1658,7 @@ fn a_failed_capture_is_recorded_with_its_reason() {
             vec![CapturedPicture {
                 screen_path: DESIGN.into(),
                 variant: None,
+                place: None,
                 result: CaptureResult::Failed("  The window was minimised.  ".into()),
             }],
         )
@@ -1667,6 +1678,7 @@ fn a_failed_capture_is_recorded_with_its_reason() {
         [MessageDesignPicture {
             screen_path: DESIGN.to_owned(),
             variant: None,
+            place: None,
             role: crate::design::request_context::PictureRole::Request,
             content: DesignPictureContent::Missing {
                 reason: "The window was minimised.".to_owned()
@@ -1680,6 +1692,7 @@ fn a_failed_capture_is_recorded_with_its_reason() {
             vec![CapturedPicture {
                 screen_path: DESIGN.into(),
                 variant: None,
+                place: None,
                 result: CaptureResult::Failed(" ".into()),
             }],
         )
@@ -1904,4 +1917,129 @@ fn a_screen_request_from_a_canvas_names_the_canvas_and_the_node_beside() {
         serde_json::from_str(&context.entry(|_| None, false, true).unwrap()).unwrap();
     assert_eq!(entry["beside"], "riding");
     assert_eq!(entry["canvas"], "app.canvas");
+}
+
+/// A point at (`x`, `y`) of the design shown at [`viewport`], on the element whose start tag is `tag`.
+fn point_at(fixture: &Fixture, tag: &str, x: f64, y: f64) -> DesignPlaceInput {
+    DesignPlaceInput {
+        target: DesignPlaceTarget::Point {
+            offset: offset_of(tag),
+            stand_in: None,
+            point: DesignPoint {
+                x,
+                y,
+                viewport_width: 393,
+                viewport_height: 852,
+            },
+        },
+        ..fixture.element(tag, "")
+    }
+}
+
+/// SPEC-034 D8: a point is anchored on the element under it and stored as a point; the agent
+/// receives the point, the viewport, the element under it and a close-up picture of it.
+#[test]
+fn a_point_reaches_the_agent_with_its_element_and_its_close_up() {
+    let fixture = Fixture::new();
+    let current = point_at(&fixture, "<button", 48.5, 432.0);
+    let dialog = fixture.dialog(&current, "Round this corner");
+    let saved = fixture.save(Vec::new(), "");
+    let receipt = fixture
+        .send_with(
+            fixture.request(&saved, Some(&dialog), Some(current.clone()), DesignAction::Describe),
+            vec![
+                captured(png(786, 1704, 0)),
+                CapturedPicture {
+                    place: Some(1),
+                    ..captured(png(64, 64, 0))
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        fixture.count(
+            "SELECT COUNT(*) FROM design_places WHERE owner_id=?1 AND kind='Point'",
+            &receipt.message_id
+        ),
+        1
+    );
+    let shown = fixture
+        .app
+        .design_request_places(&receipt.conversation_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(shown.places[0].target, current.target);
+    assert_eq!(
+        fixture
+            .message_pictures(&receipt)
+            .iter()
+            .map(|picture| picture.place)
+            .collect::<Vec<_>>(),
+        [None, Some(1)]
+    );
+    let context = {
+        let state = fixture.app.writer().unwrap();
+        crate::design::request_context::request_context(
+            &state.store.connection,
+            &state.store.directory,
+            &receipt.message_id,
+            crate::agent::AgentActionIntent::RequestEdit,
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let start = offset_of("<button");
+    let end = (SOURCE.find("</button>").unwrap() + "</button>".len()) as u64;
+    assert_eq!(
+        serde_json::to_value(&context.places).unwrap(),
+        json!([{
+            "number": 1,
+            "kind": "Point",
+            "words": "Round this corner",
+            "screen": {"file": DESIGN, "node": null, "state": null,
+                       "revision": fixture.revision()},
+            "element": {"tag": "button", "path": ["html", "body", "main.page", "button.pay"],
+                        "text": "Pay now", "stand_in": null},
+            "source": {"bytes": [start, end], "lines": [7, 7]},
+            "point": {"x": 48.5, "y": 432.0},
+            "box": {"x": 22.0, "y": 410.0, "width": 108.0, "height": 64.0},
+            "styles": {"color": "rgb(17, 24, 39)"},
+            "accessibility": {"role": "button", "name": "Pay now", "computed_by": "Peer Spec"}
+        }])
+    );
+    assert_eq!(
+        serde_json::to_value(&context.viewport).unwrap(),
+        json!({"width": 393, "height": 852, "name": "iPhone 16"})
+    );
+    let entry: serde_json::Value =
+        serde_json::from_str(&context.entry(|_| None, false, true).unwrap()).unwrap();
+    assert_eq!(entry["images"][0]["place"], serde_json::Value::Null);
+    assert_eq!(entry["images"][1]["place"], 1);
+    assert_eq!(
+        entry["images"][1]["shows"],
+        "a close-up of the numbered point or area on the screen"
+    );
+}
+
+/// SPEC-034 D8: a point outside the screen it was pointed at is refused.
+#[test]
+fn a_point_outside_its_screen_is_refused() {
+    let fixture = Fixture::new();
+    for (x, y) in [(393.5, 10.0), (-1.0, 10.0), (10.0, 900.0)] {
+        let outside = point_at(&fixture, "<button", x, y);
+        let error = fixture
+            .app
+            .start_design_discussion_draft(
+                fixture.specification(),
+                &uuid::Uuid::new_v4().to_string(),
+                DESIGN,
+                &fixture.revision(),
+                &outside.target,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(&error, WorkbenchError::InvalidInput(message) if message.contains("outside")),
+            "{error}"
+        );
+    }
 }

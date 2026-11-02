@@ -22,7 +22,30 @@ describe("comment targets", () => {
       kind: "word",
       selection: { start_span: 4, start_offset: 2, end_span: 4, end_offset: 7 },
       rect: { left: 200, top: 2000, width: 40, height: 20, frameWidth: 800 },
+      diagramPlace: null,
     });
+  });
+
+  it("reads the point or box pointed at on a diagram (SPEC-034 D8)", () => {
+    const diagram = {
+      mode: "own_agent",
+      kind: "diagram",
+      selection: { startSpan: 7, startOffset: 0, endSpan: 7, endOffset: 0 },
+      geometry: null,
+    };
+    const point = { x: 0.25, y: 0.5, width: null, height: null, diagramWidth: 640, diagramHeight: 380 };
+    expect(parseCommentTarget({ ...diagram, diagramPlace: point }, frame)?.diagramPlace).toEqual({
+      Point: { x: 0.25, y: 0.5, diagram_width: 640, diagram_height: 380 },
+    });
+    const box = { ...point, width: 0.5, height: 0.25 };
+    expect(parseCommentTarget({ ...diagram, diagramPlace: box }, frame)?.diagramPlace).toEqual({
+      Box: { x: 0.25, y: 0.5, width: 0.5, height: 0.25, diagram_width: 640, diagram_height: 380 },
+    });
+    expect(parseCommentTarget({ ...diagram, diagramPlace: null }, frame)?.diagramPlace).toBeNull();
+    // Only a diagram has places.
+    expect(
+      parseCommentTarget({ ...diagram, kind: "element", diagramPlace: point }, frame)?.diagramPlace,
+    ).toBeNull();
   });
 
   it("refuses a target of an unknown mode or kind, and keeps an unmeasured one without a rectangle", () => {

@@ -1,4 +1,5 @@
-import type { DesignPictureClip } from "../../generated/bindings";
+import type { DesignPictureClip, DesignPlaceInput, DesignViewport } from "../../generated/bindings";
+import { type DrawnBox, areaRegion, placePoint, pointAt, regionBox } from "./designSelection";
 
 /**
  * Taking the pictures of a design request (SPEC-024 REQ-183, design §11): the host captures each
@@ -8,8 +9,23 @@ import type { DesignPictureClip } from "../../generated/bindings";
  * field), so the picture shows the design and its places.
  */
 
-/** Sends a design request with the clips of its screens while the floating controls are hidden. */
-export type PictureSending = <T>(send: (clips: DesignPictureClip[]) => Promise<T>) => Promise<T>;
+/**
+ * Sends a design request with the clips of its screens while the floating controls are hidden.
+ * `current` is the open selection the request sends after its kept places, or `null` when it sends
+ * only the kept ones; a point or area among them also gets its close-up (SPEC-034 D8).
+ */
+export type PictureSending = <T>(
+  current: DesignPlaceInput | null,
+  send: (clips: DesignPictureClip[]) => Promise<T>,
+) => Promise<T>;
+
+/** Most pictures one request carries, its screens and close-ups together (REQ-183.1). */
+export const maximumPictures = 8;
+
+/** How far a point's close-up reaches around it, in the design's CSS pixels. */
+const pointCloseUpRadius = 48;
+/** The design shown around an area in its close-up, in the design's CSS pixels. */
+const areaCloseUpMargin = 16;
 
 /** The attribute on `.design-stage` that hides its floating controls (`design.css`). */
 const capturingAttribute = "data-capturing";
@@ -38,7 +54,47 @@ export function pictureClip(
     width: Math.max(0, right - left),
     height: Math.max(0, bottom - top),
     frame_scale: frameScale,
+    place: null,
   };
+}
+
+/**
+ * The close-up of the point or area `input`, place `number` of the request (SPEC-034 D8): the part
+ * of the screen's clip `screen` around it, where the frame box `box` draws the design at
+ * `viewport` and `screen.frame_scale`. `null` for any other place. A place that is not drawn at
+ * this size or not visible has an empty clip, which the host reports as the close-up's missing
+ * picture's reason.
+ */
+export function closeUpClip(
+  screen: DesignPictureClip,
+  box: DOMRect,
+  viewport: Pick<DesignViewport, "width" | "height">,
+  input: Pick<DesignPlaceInput, "target">,
+  number: number,
+): DesignPictureClip | null {
+  let around: DrawnBox | null;
+  const point = placePoint(input);
+  const region = areaRegion(input);
+  if (point !== null) {
+    const at = pointAt(point, viewport);
+    const r = pointCloseUpRadius;
+    around = at === null ? null : { x: at.x - r, y: at.y - r, width: 2 * r, height: 2 * r };
+  } else if (region !== null) {
+    const drawn = regionBox(region, viewport);
+    const m = areaCloseUpMargin;
+    around = drawn === null ? null : { x: drawn.x - m, y: drawn.y - m, width: drawn.width + 2 * m, height: drawn.height + 2 * m };
+  } else {
+    return null;
+  }
+  const empty = { ...screen, width: 0, height: 0, place: number };
+  const { x, y, width, height, frame_scale: scale } = screen;
+  if (around === null || x === null || y === null || width === null || height === null || scale === null) return empty;
+  const left = Math.max(box.left + around.x * scale, x);
+  const top = Math.max(box.top + around.y * scale, y);
+  const right = Math.min(box.left + (around.x + around.width) * scale, x + width);
+  const bottom = Math.min(box.top + (around.y + around.height) * scale, y + height);
+  if (right <= left || bottom <= top) return empty;
+  return { ...screen, x: left, y: top, width: right - left, height: bottom - top, place: number };
 }
 
 /**

@@ -516,6 +516,11 @@
   "messages": {
     "commentTarget": {
       "fields": {
+        "diagramPlace": {
+          "nullable": true,
+          "record": "diagramPlace",
+          "type": "record"
+        },
         "generation": {
           "type": "string"
         },
@@ -537,7 +542,7 @@
           "type": "record"
         }
       },
-      "purpose": "In pointer mode (setPointerMode) the person chose a target, or pressed C or A with text selected: a word, a selection, the smallest source-mapped element, or a whole diagram (one span, zero offsets), with the mode to open the composer in (`chat` for Chat, `own_agent` for your agent: the composer's To)."
+      "purpose": "In pointer mode (setPointerMode) the person chose a target, or pressed C or A with text selected: a word, a selection, the smallest source-mapped element, or a whole diagram (one span, zero offsets), with the mode to open the composer in (`chat` for Chat, `own_agent` for your agent: the composer's To). In your agent mode a click on a diagram names the point and a drag the box it was pointed at (`diagramPlace`: fractions of the diagram's drawn size at zoom 1, which diagramWidth and diagramHeight give in CSS pixels; width and height null for a point); null for the whole diagram and every other kind (SPEC-034 D8)."
     },
     "contentHeight": {
       "fields": {
@@ -1009,6 +1014,30 @@
   },
   "protocolVersion": 1,
   "records": {
+    "diagramPlace": {
+      "diagramHeight": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "diagramWidth": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "height": {
+        "nullable": true,
+        "type": "fraction"
+      },
+      "width": {
+        "nullable": true,
+        "type": "fraction"
+      },
+      "x": {
+        "type": "fraction"
+      },
+      "y": {
+        "type": "fraction"
+      }
+    },
     "diagramViewport": {
       "height": {
         "limit": "maximumGeometryMagnitude",

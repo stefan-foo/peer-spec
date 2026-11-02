@@ -20,6 +20,7 @@ fn capture(source: &str, tag_start: &str, occurrence: usize) -> SourceAnchor {
         ElementPlace::Element {
             offset: offset as u64,
             stand_in: None,
+            point: None,
         },
     )
     .unwrap()
@@ -74,6 +75,7 @@ fn refuses_places_that_are_not_start_tags_and_invalid_interface_values() {
     let place = |offset: usize| ElementPlace::Element {
         offset: offset as u64,
         stand_in: None,
+        point: None,
     };
     for offset in [
         1,
@@ -128,7 +130,8 @@ fn refuses_places_that_are_not_start_tags_and_invalid_interface_values() {
             &snapshot(source),
             ElementPlace::Element {
                 offset: 0,
-                stand_in: Some(stand_in)
+                stand_in: Some(stand_in),
+                point: None,
             }
         ),
         Err(AnchorError::StandInTooLarge)
@@ -143,7 +146,8 @@ fn refuses_places_that_are_not_start_tags_and_invalid_interface_values() {
             &snapshot(source),
             ElementPlace::Element {
                 offset: 0,
-                stand_in: Some(long_step)
+                stand_in: Some(long_step),
+                point: None,
             }
         ),
         Err(AnchorError::StandInTooLarge)
@@ -371,6 +375,7 @@ fn element_anchors_have_a_pinned_wire_shape_and_passages_keep_theirs() {
                 path: vec!["p.a".into(), "span".into()],
                 text_excerpt: "Made".into(),
             }),
+            point: None,
         },
     )
     .unwrap();
@@ -386,7 +391,8 @@ fn element_anchors_have_a_pinned_wire_shape_and_passages_keep_theirs() {
             "path": [],
             "text_excerpt": "Hi",
             "stand_in": {"reason": "ScriptMade", "path": ["p.a", "span"], "text_excerpt": "Made"},
-            "region": null
+            "region": null,
+            "point": null
         })
     );
     assert_eq!(

@@ -827,11 +827,12 @@ fn element_anchor_landmarks_have_a_pinned_shape() {
                 viewport_width: 393,
                 viewport_height: 852,
             }),
+            point: None,
         },
         json!({"scope": "WholeDesign", "tag": "html", "id": null, "classes": ["dark"],
             "path": [], "text_excerpt": "Pay", "stand_in": null,
             "region": {"x": 1.5, "y": 0.0, "width": 20.0, "height": 10.0,
-                "viewport_width": 393, "viewport_height": 852}}),
+                "viewport_width": 393, "viewport_height": 852}, "point": null}),
     );
     pinned(
         StandIn {

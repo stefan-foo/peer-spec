@@ -20,7 +20,7 @@ mod relocation_tests;
 
 pub use element::{
     ELEMENT_CLASS_LIMIT, ELEMENT_PATH_LIMIT, ELEMENT_TEXT_EXCERPT_CHARS, ElementLandmarks,
-    ElementPlace, ElementScope, Region, StandIn, StandInReason,
+    DesignPoint, ElementPlace, ElementScope, Region, StandIn, StandInReason,
 };
 
 pub(crate) use element::text_excerpt_of;
@@ -218,6 +218,109 @@ impl From<crate::domain::SourceSpanKind> for AnchorKind {
     }
 }
 
+/// Largest side of a rendered diagram a place names, in CSS pixels.
+const MAXIMUM_DIAGRAM_SIDE: u32 = 65_536;
+
+/// Where on a rendered Mermaid diagram a person pointed in Your agent mode (SPEC-034 D8): a point
+/// or a box in fractions (0 to 1) of the diagram's drawn size at zoom 1, which `diagram_width` and
+/// `diagram_height` give in CSS pixels. Kept with a whole-diagram anchor as evidence.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
+pub enum DiagramPlace {
+    Point {
+        x: f64,
+        y: f64,
+        diagram_width: u32,
+        diagram_height: u32,
+    },
+    Box {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        diagram_width: u32,
+        diagram_height: u32,
+    },
+}
+
+// Capture refuses non-finite fractions (and JSON has none), so equality is reflexive.
+impl Eq for DiagramPlace {}
+
+impl DiagramPlace {
+    /// Checks that the place lies inside a diagram of a real size.
+    fn validate(&self) -> Result<(), AnchorError> {
+        let fraction = |value: f64| (0.0..=1.0).contains(&value);
+        let side = |value: u32| (1..=MAXIMUM_DIAGRAM_SIDE).contains(&value);
+        let valid = match *self {
+            Self::Point {
+                x,
+                y,
+                diagram_width,
+                diagram_height,
+            } => fraction(x) && fraction(y) && side(diagram_width) && side(diagram_height),
+            Self::Box {
+                x,
+                y,
+                width,
+                height,
+                diagram_width,
+                diagram_height,
+            } => {
+                fraction(x)
+                    && fraction(y)
+                    && width > 0.0
+                    && height > 0.0
+                    && fraction(x + width)
+                    && fraction(y + height)
+                    && side(diagram_width)
+                    && side(diagram_height)
+            }
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(AnchorError::InvalidDiagramPlace)
+        }
+    }
+
+    /// Appends the place to an anchor's `digest-v2` encoding.
+    fn digest(&self, encoder: &mut crate::digest::DigestEncoder) {
+        match *self {
+            Self::Point {
+                x,
+                y,
+                diagram_width,
+                diagram_height,
+            } => {
+                encoder
+                    .text("Point")
+                    .number(x.to_bits())
+                    .number(y.to_bits())
+                    .number(u64::from(diagram_width))
+                    .number(u64::from(diagram_height));
+            }
+            Self::Box {
+                x,
+                y,
+                width,
+                height,
+                diagram_width,
+                diagram_height,
+            } => {
+                encoder
+                    .text("Box")
+                    .number(x.to_bits())
+                    .number(y.to_bits())
+                    .number(width.to_bits())
+                    .number(height.to_bits())
+                    .number(u64::from(diagram_width))
+                    .number(u64::from(diagram_height));
+            }
+        }
+    }
+}
+
 /// Bounded source immediately before and after the original selection.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -256,6 +359,10 @@ pub struct SourceAnchor {
     // Boxed so that passages and diagrams stay small.
     #[serde(default)]
     element: Option<Box<ElementLandmarks>>,
+    /// The point or box a person pointed at on a whole diagram (SPEC-034 D8); `None` for the
+    /// whole diagram and every other kind. An encoding stored without the field reads as `None`.
+    #[serde(default)]
+    diagram_place: Option<DiagramPlace>,
 }
 impl SourceAnchor {
     pub(crate) fn encode(&self) -> Result<String, crate::WorkbenchError> {
@@ -265,8 +372,8 @@ impl SourceAnchor {
     /// `digest-v2` of the anchor's evidence, stored beside its encoding (`evidence_digest`,
     /// `digest_version` = 2): path, original revision, range, kind, selected source, context and
     /// original file identity, then for an element anchor its landmarks (scope, tag, id,
-    /// classes, path, text excerpt, stand-in, region). Independent of the serde encoding
-    /// (REQ-049.5).
+    /// classes, path, text excerpt, stand-in, region, point) and for a place on a diagram that
+    /// place. Independent of the serde encoding (REQ-049.5).
     pub(crate) fn evidence_digest(&self) -> String {
         let mut encoder = crate::digest::DigestEncoder::new("source-anchor");
         encoder
@@ -285,6 +392,10 @@ impl SourceAnchor {
             .text(&self.original_file_identity);
         if let Some(landmarks) = &self.element {
             landmarks.digest(&mut encoder);
+        }
+        // Appended only when present, so anchors captured before diagram places keep their digest.
+        if let Some(place) = &self.diagram_place {
+            place.digest(&mut encoder);
         }
         encoder.finish()
     }
@@ -310,7 +421,8 @@ impl SourceAnchor {
         )
         .map_err(crate::anchor_error)?;
         let checked = match &anchor.element {
-            None => Self::capture(&snapshot, anchor.range, anchor.kind),
+            None => Self::capture(&snapshot, anchor.range, anchor.kind)
+                .and_then(|checked| checked.on_diagram_place(anchor.diagram_place)),
             Some(landmarks) => Self::capture_element(&snapshot, landmarks.place(anchor.range)),
         }
         .map_err(crate::anchor_error)?;
@@ -367,6 +479,23 @@ impl SourceAnchor {
             context,
             original_file_identity: file_identity.clone(),
             element: None,
+            diagram_place: None,
+        })
+    }
+
+    /// This whole-diagram anchor narrowed to `place` on the diagram (SPEC-034 D8); `None` keeps
+    /// the whole diagram. Errors: a place on another kind of anchor, or one outside the diagram.
+    pub(crate) fn on_diagram_place(self, place: Option<DiagramPlace>) -> Result<Self, AnchorError> {
+        let Some(place) = place else {
+            return Ok(self);
+        };
+        if self.kind != AnchorKind::WholeDiagram {
+            return Err(AnchorError::InvalidDiagramPlace);
+        }
+        place.validate()?;
+        Ok(Self {
+            diagram_place: Some(place),
+            ..self
         })
     }
 
@@ -402,6 +531,10 @@ impl SourceAnchor {
     /// Returns an element anchor's landmarks; `None` for passages and diagrams.
     pub fn element(&self) -> Option<&ElementLandmarks> {
         self.element.as_deref()
+    }
+    /// Returns the point or box on a whole diagram, when the anchor names one.
+    pub fn diagram_place(&self) -> Option<DiagramPlace> {
+        self.diagram_place
     }
     /// Returns the exact selected source retained as original evidence.
     pub fn selected_source(&self) -> &str {
@@ -594,6 +727,10 @@ pub enum AnchorError {
     DesignTooLarge,
     /// An area's region is not finite and positive.
     InvalidRegion,
+    /// A point is not inside its viewport.
+    InvalidPoint,
+    /// A place on a diagram is outside it, or not on a whole diagram.
+    InvalidDiagramPlace,
     /// A stand-in's path or text excerpt is over its limit.
     StandInTooLarge,
 }
@@ -634,6 +771,10 @@ impl fmt::Display for AnchorError {
             Self::NoElement => formatter.write_str("the design has no element"),
             Self::DesignTooLarge => formatter.write_str("the design is too large to anchor"),
             Self::InvalidRegion => formatter.write_str("the area's region is invalid"),
+            Self::InvalidPoint => formatter.write_str("the point is outside its screen"),
+            Self::InvalidDiagramPlace => {
+                formatter.write_str("the point or box is not inside the diagram")
+            }
             Self::StandInTooLarge => {
                 formatter.write_str("the selected element's description is too long")
             }
@@ -752,6 +893,82 @@ mod tests {
             identity.to_owned(),
         )
         .unwrap()
+    }
+
+    /// SPEC-034 D8: a point or box on a whole diagram is evidence of the anchor, checked again
+    /// when the stored anchor is decoded; a whole diagram's digest does not change.
+    #[test]
+    fn a_place_on_a_diagram_is_kept_as_checked_evidence() {
+        let source = "Intro
+
+```mermaid
+graph TD
+  A --> B
+```
+";
+        let snapshot = verified("flow.md", source, "7:11");
+        let block = pulldown_cmark::Parser::new(source)
+            .into_offset_iter()
+            .find_map(|(event, range)| {
+                matches!(
+                    event,
+                    pulldown_cmark::Event::Start(pulldown_cmark::Tag::CodeBlock(_))
+                )
+                .then_some(range)
+            })
+            .unwrap();
+        let range = Utf8Range::new(block.start as u64, block.end as u64);
+        let whole = SourceAnchor::capture(&snapshot, range, AnchorKind::WholeDiagram).unwrap();
+        let whole_digest = whole.evidence_digest();
+        let point = DiagramPlace::Point {
+            x: 0.25,
+            y: 0.5,
+            diagram_width: 640,
+            diagram_height: 380,
+        };
+        let pointed = whole.clone().on_diagram_place(Some(point)).unwrap();
+        assert_eq!(pointed.diagram_place(), Some(point));
+        assert_ne!(pointed.evidence_digest(), whole_digest);
+        assert_eq!(
+            whole.clone().on_diagram_place(None).unwrap().evidence_digest(),
+            whole_digest
+        );
+        let decoded = SourceAnchor::decode(
+            &pointed.encode().unwrap(),
+            &pointed.evidence_digest(),
+            source.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(decoded, pointed);
+        // An encoding stored before diagram places reads as the whole diagram.
+        let mut stored: serde_json::Value = serde_json::from_str(&whole.encode().unwrap()).unwrap();
+        stored.as_object_mut().unwrap().remove("diagram_place");
+        let decoded =
+            SourceAnchor::decode(&stored.to_string(), &whole_digest, source.as_bytes()).unwrap();
+        assert_eq!(decoded.diagram_place(), None);
+
+        let outside = DiagramPlace::Box {
+            x: 0.75,
+            y: 0.0,
+            width: 0.5,
+            height: 0.5,
+            diagram_width: 640,
+            diagram_height: 380,
+        };
+        assert_eq!(
+            whole.clone().on_diagram_place(Some(outside)),
+            Err(AnchorError::InvalidDiagramPlace)
+        );
+        let passage = SourceAnchor::capture(
+            &snapshot,
+            Utf8Range::new(0, 5),
+            AnchorKind::Passage,
+        )
+        .unwrap();
+        assert_eq!(
+            passage.on_diagram_place(Some(point)),
+            Err(AnchorError::InvalidDiagramPlace)
+        );
     }
 
     #[test]

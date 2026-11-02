@@ -11,7 +11,7 @@ use peer_spec_core::agent::{
     FollowUpDelivery, FollowUpList, FollowUpReceipt, FollowUpRequest, ProviderKind,
     SteerWithMessage, SubmitReceipt, SubmitRequest, SuggestedReplyReceipt,
 };
-use peer_spec_core::anchors::{AnchorKind, Utf16Range};
+use peer_spec_core::anchors::{AnchorKind, DiagramPlace, Utf16Range};
 use peer_spec_core::conversations::{
     ComposerPreferences, DiscussionOwner, DiscussionVisibility, Draft,
 };
@@ -75,8 +75,9 @@ pub async fn start_side_chat_draft(
 }
 
 /// Opens a composer for a new inline discussion on the resolved `selection` of `relative_path` at
-/// the displayed `expected_revision`; the core captures the source evidence. Repeating a
-/// `draft_id` with the same input returns the same composer.
+/// the displayed `expected_revision`; the core captures the source evidence. On a diagram,
+/// `diagram_place` is the point or box the person pointed at (SPEC-034 D8), `null` for the whole
+/// diagram. Repeating a `draft_id` with the same input returns the same composer.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn start_inline_discussion_draft(
     launched: State<'_, LaunchedWorkbench>,
@@ -85,6 +86,7 @@ pub async fn start_inline_discussion_draft(
     relative_path: String,
     expected_revision: String,
     selection: DocumentSelection,
+    diagram_place: Option<DiagramPlace>,
 ) -> Result<Draft, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
@@ -95,6 +97,7 @@ pub async fn start_inline_discussion_draft(
             &expected_revision,
             Utf16Range::new(selection.start_utf16, selection.end_utf16),
             AnchorKind::from(selection.kind),
+            diagram_place,
         )
     })
     .await

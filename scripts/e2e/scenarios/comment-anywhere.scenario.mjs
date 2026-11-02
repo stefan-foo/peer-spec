@@ -2,7 +2,8 @@
 // frame (C for Chat, A for Your agent; E is gone), the target box over a word, the floating composer with
 // To chosen by the key, anchored to exactly that word, Escape cancelling the composer and then leaving
 // the mode, the selection bar, and a posted comment's pin at the end of its word that opens the thread in
-// the Discussions panel (REQ-090.6).
+// the Discussions panel (REQ-090.6). SPEC-034 D8: in A mode on the Mermaid diagram of design.md a click anchors the
+// composer to the whole diagram with the point pointed at, and a drag with the box, in fractions of the diagram.
 
 import { StepFailure } from "../window.mjs";
 import { invoke } from "./fake-provider.mjs";
@@ -20,7 +21,7 @@ import {
 
 export const name = "comment-anywhere";
 export const description =
-  "press A, hover a word and click it: the composer opens To Your agent anchored to that word; Alt+1 switches it to a note; Escape cancels, then leaves the mode; the selection bar offers Chat and Your agent only; a posted comment pins its word and the pin opens the thread";
+  "press A, hover a word and click it: the composer opens To Your agent anchored to that word; Alt+1 switches it to a note; Escape cancels, then leaves the mode; the selection bar offers Chat and Your agent only; a posted comment pins its word and the pin opens the thread; on a Mermaid diagram a click names a point and a drag a box";
 
 const POINTER_CONTROL = ".document-bar .pointer-mode-control";
 
@@ -274,4 +275,75 @@ export async function run(app) {
   if (!open)
     throw new StepFailure("The pin of the open thread is not marked open.");
   await window.screenshot("04-pin-opens-thread");
+
+  await pointOnDiagram(window);
+}
+
+/** The diagram place of the pointed composer's draft anchor. */
+async function pointedDiagramPlace(window) {
+  await window.waitForSelector(`${POINTED_COMPOSER} .composer textarea`);
+  const draftId = await window.evaluate(`document.querySelector(${JSON.stringify(POINTED_COMPOSER)})?.dataset.draftId ?? null`);
+  const anchor = await invoke(window, "read_draft_anchor", { draft_id: draftId });
+  if (anchor?.original?.kind !== "WholeDiagram") {
+    throw new StepFailure(`The diagram's draft is anchored to ${JSON.stringify(anchor?.original ?? null)}; expected the whole diagram.`);
+  }
+  return anchor.original.diagram_place ?? null;
+}
+
+/** Closes the pointed composer and waits until it is gone. */
+async function closePointedComposer(window) {
+  await window.press("Escape");
+  await window.waitUntil("the composer to close", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(POINTED_COMPOSER)}) === null`),
+  );
+}
+
+/**
+ * SPEC-034 D8: in Your agent mode a click on a rendered Mermaid diagram names the point and a drag the box,
+ * in fractions of the diagram, with its drawn size; the anchor stays the whole diagram.
+ */
+async function pointOnDiagram(window) {
+  await openFixtureDocument(window, "design.md", "E2E-001 Design");
+  await window.waitUntil("the Mermaid diagram to render", () =>
+    window.evaluateInFrame(READER_FRAME, `document.querySelector(".diagram-source svg") !== null`), { timeout: 20_000 });
+  const frame = await window.evaluate(`(() => {
+    const rect = document.querySelector(${JSON.stringify(READER_FRAME)}).getBoundingClientRect();
+    return { x: rect.left, y: rect.top };
+  })()`);
+  await window.clickAt(frame.x + 80, frame.y + 40);
+  await window.press("a");
+  await window.waitUntil("the reader to enter own_agent pointer mode", async () => (await framePointerMode(window)) === "own_agent");
+  const drawing = await window.evaluateInFrame(READER_FRAME, `(() => {
+    const svg = document.querySelector(".diagram-source svg");
+    svg.scrollIntoView({ block: "center" });
+    const rect = svg.getBoundingClientRect();
+    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  })()`);
+  const at = (fx, fy) => ({ x: frame.x + drawing.left + drawing.width * fx, y: frame.y + drawing.top + drawing.height * fy });
+  const near = (value, expected) => Math.abs(value - expected) < 0.03;
+
+  const point = at(0.3, 0.4);
+  await window.clickAt(point.x, point.y);
+  const pointed = await pointedDiagramPlace(window);
+  if (pointed === null || !("Point" in pointed) || !near(pointed.Point.x, 0.3) || !near(pointed.Point.y, 0.4) || !(pointed.Point.diagram_width >= 1)) {
+    throw new StepFailure(`A click on the diagram names ${JSON.stringify(pointed)}; expected the point (0.3, 0.4).`);
+  }
+  await window.screenshot("05-diagram-point");
+  await closePointedComposer(window);
+
+  const from = at(0.2, 0.2);
+  const to = at(0.6, 0.7);
+  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...from });
+  await window.send("Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "left", buttons: 1, clickCount: 1 });
+  for (const step of [0.25, 0.5, 0.75, 1]) {
+    await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x + (to.x - from.x) * step, y: from.y + (to.y - from.y) * step, button: "left", buttons: 1 });
+  }
+  await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "left", buttons: 0, clickCount: 1 });
+  const boxed = await pointedDiagramPlace(window);
+  if (boxed === null || !("Box" in boxed) || !near(boxed.Box.x, 0.2) || !near(boxed.Box.y, 0.2) || !near(boxed.Box.width, 0.4) || !near(boxed.Box.height, 0.5)) {
+    throw new StepFailure(`A drag over the diagram names ${JSON.stringify(boxed)}; expected the box (0.2, 0.2, 0.4, 0.5).`);
+  }
+  await window.screenshot("06-diagram-box");
+  await closePointedComposer(window);
+  await window.press("Escape");
 }
