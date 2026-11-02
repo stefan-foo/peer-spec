@@ -6,7 +6,7 @@ import type { BarEdits } from "./DesignBar";
 import type { PanelProperty } from "./designValues";
 import type { PlaceReports } from "./PlaceOverlay";
 import type { PanelTarget, PanelValueActions } from "./PropertiesPanel";
-import type { ElementEdits } from "./SelectionDialog";
+import type { ElementEdits } from "./SelectionMenu";
 import { useDesignEdits } from "./useDesignEdits";
 import type { DesignSelectionControls } from "./useDesignSelection";
 import { elementOf, elementOffset } from "./designSelection";
