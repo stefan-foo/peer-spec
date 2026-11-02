@@ -79,12 +79,22 @@ pub(super) struct Delivered {
     pub review_note: bool,
     /// The web access the context was told; `None` before any.
     pub web: Option<bool>,
-    /// The last design request the context received (SPEC-024 design §9).
+    /// The last design request the context received (SPEC-024 design §9), without its message's
+    /// pictures (`DesignRequestContext::request_digest`).
     #[serde(default)]
     pub design_request_digest: Option<String>,
-    /// The design guide the context received (REQ-187.2).
+    /// The pictures of the last design message the context received, which a look-again turn
+    /// brings without a new request. Left out of the record when the context holds none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design_pictures_digest: Option<String>,
+    /// The design guide's rules the context received (REQ-187.2, `DesignGuide::rules`); each
+    /// turn of a design request states its own instruction.
     #[serde(default)]
     pub design_guide_digest: Option<String>,
+    /// The canvas format the context received (`DesignGuide::canvas_format`). Left out of the
+    /// record when the context holds none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas_format_digest: Option<String>,
     /// The extensions' agent notes (SPEC-031 §5). Left out of the record when the context holds
     /// none, so contexts without extension notes keep their record as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
