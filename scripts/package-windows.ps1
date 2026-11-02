@@ -19,12 +19,26 @@
     installed with the application; without it the installer has no license page and the script
     says so. The script changes no system settings.
 
+    When the updater key is available (TAURI_SIGNING_PRIVATE_KEY, or
+    %USERPROFILE%\.peerspec-release\updater.key), the script also writes the update feed for the
+    build's version to <output>\update-feed: the installer, its signature and latest.json
+    (REQ-261.3, scripts\update-feed.py). Without the key it warns and builds only the installer.
+
 .PARAMETER SkipFrontend
     Reuse desktop\dist instead of running npm ci and npm run build.
+
+.PARAMETER UpdateBaseUrl
+    URL of the folder that will serve the update feed. Default: the directory of the first
+    plugins.updater.endpoints entry in tauri.conf.json, else http://127.0.0.1:8787/ (local testing only).
+
+.PARAMETER UpdateNotes
+    Release notes that latest.json carries.
 #>
 [CmdletBinding()]
 param(
-    [switch] $SkipFrontend
+    [switch] $SkipFrontend,
+    [string] $UpdateBaseUrl,
+    [string] $UpdateNotes
 )
 
 $ToolName = 'package-windows'
@@ -90,3 +104,40 @@ if (-not $installer) { Fail "The build did not produce an installer in $bundleDi
 $labelled = $installer.Name -replace '-setup\.exe$', '-unsigned-internal-setup.exe'
 $installer = Move-Item -Force -Path $installer.FullName -Destination (Join-Path $bundleDir $labelled) -PassThru
 Write-Host ("Installer: {0} ({1:N1} MB, unsigned internal build)" -f $installer.FullName, ($installer.Length / 1MB))
+
+# --- Update feed (REQ-261.3) -------------------------------------------------------------------
+
+$updaterKey = Join-Path $HOME '.peerspec-release\updater.key'
+if (-not $env:TAURI_SIGNING_PRIVATE_KEY -and -not (Test-Path $updaterKey)) {
+    Write-Warning "No updater key (TAURI_SIGNING_PRIVATE_KEY or $updaterKey): the update feed was skipped. See docs/features/installation-and-upgrade.md."
+    return
+}
+
+$cargoManifest = Get-Content (Join-Path $HostDir 'Cargo.toml') -Raw
+if ($cargoManifest -notmatch '(?ms)^\[package\][^\[]*?^version\s*=\s*"([^"]+)"') {
+    Fail 'The [package] version was not found in crates\peer-spec-desktop\Cargo.toml.'
+}
+$appVersion = $Matches[1]
+
+if (-not $UpdateBaseUrl) {
+    $endpoints = (Get-Content (Join-Path $HostDir 'tauri.conf.json') -Raw | ConvertFrom-Json).plugins.updater.endpoints
+    if ($endpoints -and $endpoints.Count -gt 0) {
+        $UpdateBaseUrl = $endpoints[0] -replace '[^/]*$', ''
+    } else {
+        $UpdateBaseUrl = 'http://127.0.0.1:8787/'
+        Write-Warning "No update feed URL is pinned (plugins.updater.endpoints is empty): the feed uses $UpdateBaseUrl and is for local testing only."
+    }
+}
+
+$feedDir = Join-Path $OutputDir 'update-feed'
+Step "Writing the update feed for version $appVersion to $feedDir"
+$feedArguments = @('feed', '--installer', $installer.FullName, '--version', $appVersion, '--out', $feedDir, '--base-url', $UpdateBaseUrl)
+if ($UpdateNotes) { $feedArguments += @('--notes', $UpdateNotes) }
+Push-Location $Repo
+try {
+    Invoke-Checked 'update-feed' { python scripts/update-feed.py @feedArguments }
+} finally {
+    Pop-Location
+}
+Write-Host "Update feed: $feedDir"
+Write-Host ("Manifest:    {0}" -f (Join-Path $feedDir 'latest.json'))
