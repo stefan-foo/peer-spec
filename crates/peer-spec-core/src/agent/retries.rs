@@ -14,7 +14,8 @@
 //!   an interface to be admitted later.
 //! - **Automatic.** The worker of a failed run starts it while it settles its discussion, after
 //!   automatic fixes and before follow-ups (`follow_ups`), when the failure kind retries
-//!   ([`RunFailureKind::retries_automatically`]), the run was not stopped, produced no text, no
+//!   ([`RunFailureKind::retries_automatically`]; a refused context is retried at once, in a new
+//!   context, without the countdown), the run was not stopped, produced no text, no
 //!   work steps and no questions, is neither an ask beside the turn nor a queued editing job, its
 //!   action has not used its one automatic retry (a Codex capacity retry counts), no follow-up or
 //!   queued job of the person waits (it is delivered instead, its turn carrying the unanswered
@@ -284,7 +285,8 @@ fn retries_automatically(
 }
 
 /// The error of the failed run that `run_id` retries on its own, which its countdown shows;
-/// `None` for a run that is no automatic retry.
+/// `None` for a run that is no automatic retry, and for the retry of a refused context, which
+/// starts at once in its new context: nothing passes by waiting.
 pub(super) fn automatic_retry_reason(
     connection: &Connection,
     run_id: &str,
@@ -294,7 +296,7 @@ pub(super) fn automatic_retry_reason(
             &format!(
                 "SELECT COALESCE(json_extract(origin.snapshot,'$.error'),'The previous attempt failed.')
                  FROM agent_runs r JOIN agent_runs origin ON origin.id=json_extract(r.snapshot,'{AUTOMATIC_RETRY_KEY}')
-                 WHERE r.id=?1"
+                 WHERE r.id=?1 AND NOT COALESCE(json_extract(origin.snapshot,'$.context_refused'),0)"
             ),
             [run_id],
             |row| row.get(0),
