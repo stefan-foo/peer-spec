@@ -1391,8 +1391,13 @@ fn an_extension_gives_acp_sessions_its_server_and_note_once() {
         prompts[0]
     );
     assert!(
-        prompts[1].contains("Flow: Flow note.")
-            && !prompts[1].contains("Commands invoked in the current human message"),
+        prompts[0].contains("<peerspec_extension_commands kind=\"application\">\nCommands invoked in the current human message:\n/flow:design:"),
+        "{}",
+        prompts[0]
+    );
+    assert!(
+        !prompts[1].contains("peerspec_extensions")
+            && !prompts[1].contains("peerspec_extension_commands"),
         "{}",
         prompts[1]
     );
