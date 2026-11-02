@@ -485,7 +485,7 @@ fn a_canvas_request_freezes_the_canvas_map() {
             "Canvas app.canvas. Play starts at screens/map.html.\nScreens outside sections:\n- screens/map.html, 393 × 852 (node \"map\")"
         )
     );
-    assert!(on_canvas.guide().contains("JSON Canvas 1.0"));
+    assert!(on_canvas.guide().text().contains("JSON Canvas 1.0"));
     let mut gone = context(Some("gone.canvas"));
     gone.freeze_canvas_map(&root, &Cancellation::new()).unwrap();
     assert!(
@@ -498,7 +498,51 @@ fn a_canvas_request_freezes_the_canvas_map() {
         .freeze_canvas_map(&root, &Cancellation::new())
         .unwrap();
     assert_eq!(plain.canvas_map, None);
-    assert!(!plain.guide().contains("JSON Canvas"));
+    assert!(!plain.guide().text().contains("JSON Canvas"));
+}
+
+/// REQ-187.2: of the requests sent from a canvas, only those that may change it get the canvas
+/// format. The others change screens or the design system and still carry the canvas map, which
+/// says what it lists without the format.
+#[test]
+fn only_requests_that_may_change_their_canvas_get_the_canvas_format() {
+    let map = "Canvas app.canvas. Play starts at screens/map.html.";
+    for (action, format) in [
+        (DesignAction::Describe, true),
+        (DesignAction::Variations, true),
+        (DesignAction::AddStates, true),
+        (DesignAction::NewScreen, true),
+        (DesignAction::Polish, false),
+        (DesignAction::ComponentEdit, false),
+        (DesignAction::ComponentUse, false),
+        (DesignAction::FillContent, false),
+        (DesignAction::CheckSizes, false),
+    ] {
+        let context = DesignRequestContext {
+            action,
+            component: None,
+            canvas: Some("app.canvas".into()),
+            beside: None,
+            canvas_map: Some(map.into()),
+            viewport: DesignViewport {
+                width: 393,
+                height: 852,
+                name: None,
+            },
+            places: Vec::new(),
+            blocked_requests: Vec::new(),
+            pictures: Vec::new(),
+            missing_pictures: Vec::new(),
+            look_again: false,
+            project: false,
+        };
+        let guide = context.guide();
+        assert_eq!(guide.canvas_format.is_some(), format, "{action:?}");
+        assert_eq!(guide.text().contains("JSON Canvas"), format, "{action:?}");
+        let entry: serde_json::Value =
+            serde_json::from_str(&context.entry(|_| None, false, true).unwrap()).unwrap();
+        assert_eq!(entry["canvas_map"], map, "{action:?}");
+    }
 }
 
 /// A screen's dependencies revision follows the local files it links: a changed stylesheet or an
@@ -579,6 +623,6 @@ fn the_design_command_flow_example_opens_as_a_connected_canvas() {
     );
     assert!(layout.nodes.iter().any(|node| matches!(&node.kind,
         CanvasNodeKind::Screen { state: Some(state), .. } if state == "error")));
-    let guide = crate::design::guide::design_guide(DesignAction::NewScreen);
+    let guide = crate::design::guide::design_guide(DesignAction::NewScreen).text();
     assert!(guide.contains(include_str!("flow-example.canvas").trim_end()));
 }

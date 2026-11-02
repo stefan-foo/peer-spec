@@ -725,12 +725,21 @@ struct TurnDelivery {
     /// Whether the turn gives the review-comments note in full; otherwise only the turn's
     /// snapshot path.
     review_note: bool,
-    /// Whether the turn sends the triggering message's design request (SPEC-024 design §9).
+    /// Whether the turn sends the triggering message's design request (SPEC-024 design §9),
+    /// without the message's pictures.
     #[serde(default)]
     design_request: bool,
-    /// Whether the turn sends the design guide (REQ-187.2).
+    /// Whether the turn sends the design message's pictures: with its request, or alone on a
+    /// look-again turn whose context holds the request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    design_pictures: bool,
+    /// Whether the turn sends the design guide's rules (REQ-187.2). Every turn of a design
+    /// request sends the guide's instruction.
     #[serde(default)]
     design_guide: bool,
+    /// Whether the turn sends the design guide's canvas format.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    canvas_format: bool,
     /// Whether the turn gives the design request's pictures to the model as images: only when
     /// its model's image input is `Supported`. Otherwise the request's entry names them by path
     /// only (SPEC-024 REQ-184.2).
@@ -2640,16 +2649,15 @@ impl Capture {
             );
         }
         // The guide comes from the frozen capture: `turn-context.json` keeps the design request
-        // only when the turn sends its entry.
+        // only when the turn sends its entry. Every turn of a design request states its
+        // instruction; the rules and the canvas format go only where the context lacks them.
         let frozen: Manifest = serde_json::from_str(&self.manifest)?;
-        if let Some(request) = frozen
-            .design_request
-            .as_ref()
-            .filter(|_| delivery.design_guide)
-        {
+        if let Some(request) = &frozen.design_request {
             context.insert(
                 "peerspec_design_guide".into(),
-                serde_json::json!({"kind":"application", "value":request.guide()}),
+                serde_json::json!({"kind":"application", "value":request
+                    .guide()
+                    .turn_text(delivery.design_guide, delivery.canvas_format)}),
             );
         }
         if let Some(lookup) = &manifest.review_comments {
@@ -2713,9 +2721,10 @@ impl Capture {
     /// what the context does not hold (SPEC-026 D7, D8): every posted version the agent may read
     /// that it has not received, except its own answers; the stable instructions only when they
     /// changed; the constant paths, the web access, the selected passage, the review-comments
-    /// note, the design request and the design guide only when they changed or were never
-    /// given; the extensions' agent notes and a project discussion's context when their text
-    /// differs from what the context holds.
+    /// note, the design request, its message's pictures and the design guide's rules and canvas
+    /// format only when they changed or were never given (the guide's instruction goes with
+    /// every turn of a design request); the extensions' agent notes and a project discussion's
+    /// context when their text differs from what the context holds.
     /// The people line is worded from the whole capture. In a workspace the repository's
     /// instruction files (read outside `denied_reads`)
     /// are recorded for the turn: in full on a context's first turn and whenever they differ from
@@ -2826,16 +2835,28 @@ impl Capture {
         let review_note = manifest.review_comments.is_some() && !held.review_note;
         // Design a screen names no place, so its turn gets the guide only (unless it comes from a
         // canvas, whose map and node it then needs).
-        let design_request_digest = manifest
+        let entry_request = manifest
             .design_request
             .as_ref()
-            .filter(|request| request.has_entry())
-            .map(|request| serde_json::to_vec(request).map(|bytes| files::digest(&bytes)))
+            .filter(|request| request.has_entry());
+        let design_request_digest = entry_request
+            .map(|request| request.request_digest())
             .transpose()?;
-        let design_guide_digest = manifest
+        let design_pictures_digest = entry_request
+            .map(|request| request.pictures_digest())
+            .transpose()?
+            .flatten();
+        let design_guide = manifest
             .design_request
             .as_ref()
-            .map(|request| files::digest(request.guide().as_bytes()));
+            .map(|request| request.guide());
+        let design_guide_digest = design_guide
+            .as_ref()
+            .map(|guide| files::digest(guide.rules.as_bytes()));
+        let canvas_format_digest = design_guide
+            .as_ref()
+            .and_then(|guide| guide.canvas_format.as_ref())
+            .map(|format| files::digest(format.as_bytes()));
         let extensions_digest = self
             .extensions
             .note()
@@ -2857,20 +2878,25 @@ impl Capture {
             review_note,
             design_request: design_request_digest.is_some()
                 && held.design_request_digest != design_request_digest,
+            design_pictures: design_pictures_digest.is_some()
+                && held.design_pictures_digest != design_pictures_digest,
             design_guide: design_guide_digest.is_some()
                 && held.design_guide_digest != design_guide_digest,
+            canvas_format: canvas_format_digest.is_some()
+                && held.canvas_format_digest != canvas_format_digest,
             design_pictures_as_images: image_input == super::InputSupport::Supported,
             extensions: extensions_digest.is_some() && held.extensions_digest != extensions_digest,
             project: project_digest.is_some() && held.project_digest != project_digest,
             side_chat_start,
             omitted_messages,
         });
-        // A design request whose entry this turn does not send (one received before, or a new
-        // screen that names no place) is not left in the agent's turn context as a blank request.
+        // A design request whose entry this turn does not send (one received before with no new
+        // pictures, or a new screen that names no place) is not left in the agent's turn context
+        // as a blank request.
         if !manifest
             .delivery
             .as_ref()
-            .is_some_and(|delivery| delivery.design_request)
+            .is_some_and(|delivery| delivery.design_request || delivery.design_pictures)
         {
             manifest.design_request = None;
         }
@@ -2882,7 +2908,9 @@ impl Capture {
             review_note: review_note || held.review_note,
             web: Some(web),
             design_request_digest: design_request_digest.or(held.design_request_digest),
+            design_pictures_digest: design_pictures_digest.or(held.design_pictures_digest),
             design_guide_digest: design_guide_digest.or(held.design_guide_digest),
+            canvas_format_digest: canvas_format_digest.or(held.canvas_format_digest),
             extensions_digest,
             project_digest,
         };
@@ -3137,7 +3165,7 @@ fn untrusted_entries(
     if let Some(request) = manifest
         .design_request
         .as_ref()
-        .filter(|_| delivery.design_request)
+        .filter(|_| delivery.design_request || delivery.design_pictures)
     {
         let trigger = &manifest.action.trigger_message_id;
         let copy = |picture: &crate::design::request_context::PictureContext| {
@@ -3151,7 +3179,11 @@ fn untrusted_entries(
         };
         entries.push((
             "peerspec_design_request",
-            request.entry(copy, delivery.design_pictures_as_images)?,
+            request.entry(
+                copy,
+                delivery.design_pictures_as_images,
+                delivery.design_request,
+            )?,
         ));
     }
     Ok(entries)
@@ -4827,7 +4859,8 @@ Later.
     }
 
     /// SPEC-024 design §9: a design request's turn receives the request (untrusted) and the
-    /// design guide (application text) once; the next turn of the context repeats neither.
+    /// design guide (application text) once; the next turn of the context repeats neither and
+    /// states only the request's instruction.
     #[test]
     fn a_design_request_and_the_guide_are_sent_once_per_context() {
         use crate::design::request_context::DesignRequestContext;
@@ -4871,22 +4904,228 @@ Later.
         );
         let sent = guide(&first).unwrap();
         assert_eq!(sent["kind"], "application");
-        assert!(
-            sent["value"]
-                .as_str()
-                .unwrap()
-                .contains(&crate::design::guide::design_guide(DesignAction::Polish))
-        );
+        let polish = crate::design::guide::design_guide(DesignAction::Polish);
+        assert_eq!(sent["value"], polish.text());
         let held = first.delivered().unwrap().clone();
         assert!(held.design_request_digest.is_some() && held.design_guide_digest.is_some());
+        assert!(held.design_pictures_digest.is_none() && held.canvas_format_digest.is_none());
 
         let second = continued_turn(&fixture, &frozen, Some(held.clone()), true);
         assert!(matches!(
             untrusted_entry(&second.directory, "peerspec_design_request"),
             Ok(None)
         ));
-        assert_eq!(guide(&second), None);
+        assert_eq!(guide(&second).unwrap()["value"], polish.instruction);
         assert_eq!(second.delivered().unwrap(), &held);
+    }
+
+    /// Each design text reaches a context once until it changes, and again after a compaction:
+    /// the guide's rules stay through another action and a look-again turn, a look-again turn
+    /// sends its pictures without the request it looks at, and every turn states its own
+    /// instruction (with the look-again instruction on a look-again turn).
+    #[test]
+    fn design_texts_reach_a_context_once_until_they_change() {
+        use crate::design::guide::{design_guide, look_again_guide};
+        use crate::design::request_context::{DesignRequestContext, PictureContext, PictureRole};
+        use crate::design::requests::{DesignAction, DesignViewport};
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let request = |action: DesignAction, look_again: bool| {
+            let mut frozen = request_edit_input(&fixture, &app);
+            frozen.manifest.design_request = Some(DesignRequestContext {
+                action,
+                component: None,
+                canvas: None,
+                beside: None,
+                canvas_map: None,
+                viewport: DesignViewport {
+                    width: 1280,
+                    height: 800,
+                    name: None,
+                },
+                places: Vec::new(),
+                blocked_requests: Vec::new(),
+                pictures: vec![PictureContext {
+                    attachment_id: format!("{action:?}-{look_again}"),
+                    screen: "screens/map.html".into(),
+                    variant: None,
+                    role: if look_again {
+                        PictureRole::LookAgain
+                    } else {
+                        PictureRole::Request
+                    },
+                }],
+                missing_pictures: Vec::new(),
+                look_again,
+                project: false,
+            });
+            frozen
+        };
+        let sent = |capture: &Capture| {
+            let context = capture
+                .additional_context(EditingMeans::ConfinedCommands, None)
+                .unwrap();
+            let entry = untrusted_entry(&capture.directory, "peerspec_design_request")
+                .unwrap()
+                .map(|entry| serde_json::from_str::<serde_json::Value>(&entry).unwrap());
+            (
+                context["peerspec_design_guide"]["value"].clone(),
+                entry,
+                capture.delivered().unwrap().clone(),
+            )
+        };
+
+        let (guide, entry, held) = sent(&continued_turn(
+            &fixture,
+            &request(DesignAction::Polish, false),
+            None,
+            true,
+        ));
+        assert_eq!(guide, design_guide(DesignAction::Polish).text());
+        let entry = entry.unwrap();
+        assert_eq!(entry["action"], "Polish");
+        assert_eq!(entry["images"][0]["role"], "Request");
+
+        // Another action: its instruction and its request, not the rules again.
+        let variations = request(DesignAction::Variations, false);
+        let (guide, entry, held) = sent(&continued_turn(&fixture, &variations, Some(held), true));
+        assert_eq!(guide, design_guide(DesignAction::Variations).instruction);
+        let entry = entry.unwrap();
+        assert_eq!(entry["action"], "Variations");
+        assert_eq!(entry["images"][0]["role"], "Request");
+
+        // Its look-again turn: the look-again instruction and the new pictures only.
+        let again = request(DesignAction::Variations, true);
+        let (guide, entry, held) = sent(&continued_turn(&fixture, &again, Some(held), true));
+        assert_eq!(
+            guide,
+            look_again_guide(DesignAction::Variations).instruction
+        );
+        let entry = entry.unwrap();
+        assert!(
+            entry.get("action").is_none() && entry.get("places").is_none(),
+            "{entry}"
+        );
+        assert_eq!(entry["images"][0]["role"], "LookAgain");
+
+        // The same turn again repeats nothing but its instruction.
+        let (guide, entry, unchanged) =
+            sent(&continued_turn(&fixture, &again, Some(held.clone()), true));
+        assert_eq!(
+            guide,
+            look_again_guide(DesignAction::Variations).instruction
+        );
+        assert_eq!(entry, None);
+        assert_eq!(unchanged, held);
+
+        // A compaction clears what the context holds: the rules and the request are stated again.
+        let compacted = continued_turn(
+            &fixture,
+            &again,
+            Some(crate::agent::continuity::Delivered::default()),
+            true,
+        );
+        let (guide, entry, _) = sent(&compacted);
+        assert_eq!(guide, look_again_guide(DesignAction::Variations).text());
+        let entry = entry.unwrap();
+        assert_eq!(entry["action"], "Variations");
+        assert_eq!(entry["images"][0]["role"], "LookAgain");
+    }
+
+    /// REQ-187.2: a context receives the canvas format once, with the first request that may
+    /// change its canvas; a request from the canvas that only changes screens never needs it, and
+    /// a compaction states it again.
+    #[test]
+    fn the_canvas_format_reaches_a_context_once_for_requests_that_change_a_canvas() {
+        use crate::design::guide::design_guide;
+        use crate::design::request_context::DesignRequestContext;
+        use crate::design::requests::{DesignAction, DesignViewport};
+        let fixture = ProposalFixture::new();
+        std::fs::write(
+            fixture.root.join("spec/app.canvas"),
+            r#"{"nodes":[{"id":"map","type":"file","file":"screens/map.html","x":0,"y":0,"width":393,"height":852}],"edges":[]}"#,
+        )
+        .unwrap();
+        let app = fixture.app();
+        let request = |action: DesignAction| {
+            let mut frozen = request_edit_input(&fixture, &app);
+            frozen.manifest.design_request = Some(DesignRequestContext {
+                action,
+                component: None,
+                canvas: Some("app.canvas".into()),
+                beside: None,
+                canvas_map: None,
+                viewport: DesignViewport {
+                    width: 393,
+                    height: 852,
+                    name: None,
+                },
+                places: Vec::new(),
+                blocked_requests: Vec::new(),
+                pictures: Vec::new(),
+                missing_pictures: Vec::new(),
+                look_again: false,
+                project: false,
+            });
+            frozen
+        };
+        let guide = |capture: &Capture| {
+            capture
+                .additional_context(EditingMeans::ConfinedCommands, None)
+                .unwrap()["peerspec_design_guide"]["value"]
+                .clone()
+        };
+        let format = request(DesignAction::Describe)
+            .manifest
+            .design_request
+            .unwrap()
+            .guide()
+            .canvas_format
+            .unwrap();
+
+        let polish = continued_turn(&fixture, &request(DesignAction::Polish), None, true);
+        assert_eq!(guide(&polish), design_guide(DesignAction::Polish).text());
+        assert!(
+            untrusted_entry(&polish.directory, "peerspec_design_request")
+                .unwrap()
+                .unwrap()
+                .contains("Canvas app.canvas. Play starts at screens/map.html.")
+        );
+        let held = polish.delivered().unwrap().clone();
+        assert_eq!(held.canvas_format_digest, None);
+
+        let describe = continued_turn(&fixture, &request(DesignAction::Describe), Some(held), true);
+        assert_eq!(
+            guide(&describe),
+            format!(
+                "{format}\n\n{}",
+                design_guide(DesignAction::Describe).instruction
+            )
+        );
+        let held = describe.delivered().unwrap().clone();
+        assert!(held.canvas_format_digest.is_some());
+
+        let states = request(DesignAction::AddStates);
+        let add_states = continued_turn(&fixture, &states, Some(held.clone()), true);
+        assert_eq!(
+            guide(&add_states),
+            design_guide(DesignAction::AddStates).instruction
+        );
+        assert_eq!(
+            add_states.delivered().unwrap().canvas_format_digest,
+            held.canvas_format_digest
+        );
+
+        let compacted = continued_turn(
+            &fixture,
+            &states,
+            Some(crate::agent::continuity::Delivered::default()),
+            true,
+        );
+        assert_eq!(
+            guide(&compacted),
+            states.manifest.design_request.unwrap().guide().text()
+        );
     }
 
     /// SPEC-024 T2.7, REQ-187.2: a Design a screen turn receives the guide with the new-screen
@@ -4932,10 +5171,8 @@ Later.
             .additional_context(EditingMeans::ConfinedCommands, None)
             .unwrap();
         let guide = context["peerspec_design_guide"]["value"].as_str().unwrap();
-        assert_eq!(
-            guide,
-            crate::design::guide::design_guide(DesignAction::NewScreen)
-        );
+        let new_screen = crate::design::guide::design_guide(DesignAction::NewScreen);
+        assert_eq!(guide, new_screen.text());
         assert!(guide.contains("screens and flows") && guide.contains("self-contained .html file"));
         assert!(matches!(
             untrusted_entry(&first.directory, "peerspec_design_request"),
@@ -4944,12 +5181,11 @@ Later.
         let held = first.delivered().unwrap().clone();
         assert!(held.design_request_digest.is_none() && held.design_guide_digest.is_some());
         let second = continued_turn(&fixture, &screen, Some(held), true);
-        assert!(
+        assert_eq!(
             second
                 .additional_context(EditingMeans::ConfinedCommands, None)
-                .unwrap()
-                .get("peerspec_design_guide")
-                .is_none()
+                .unwrap()["peerspec_design_guide"]["value"],
+            new_screen.instruction
         );
     }
 
@@ -5000,12 +5236,12 @@ Later.
         );
         let held = first.delivered().unwrap().clone();
         let second = continued_turn(&fixture, &frozen, Some(held), true);
-        assert!(
+        assert_eq!(
             second
                 .additional_context(EditingMeans::ConfinedCommands, None)
-                .unwrap()
-                .get("peerspec_design_guide")
-                .is_none()
+                .unwrap()["peerspec_design_guide"]["value"],
+            crate::design::guide::design_guide(crate::design::requests::DesignAction::NewScreen)
+                .instruction
         );
     }
 
@@ -5096,7 +5332,13 @@ Later.
             .additional_context(EditingMeans::ConfinedCommands, None)
             .unwrap();
         let guide = context["peerspec_design_guide"]["value"].as_str().unwrap();
-        assert!(guide.starts_with(&crate::design::guide::design_guide(DesignAction::Describe)));
+        assert_eq!(
+            guide,
+            crate::design::guide::with_canvas_format(crate::design::guide::design_guide(
+                DesignAction::Describe
+            ))
+            .text()
+        );
         assert!(guide.contains("JSON Canvas 1.0") && guide.contains("\"peerspec\""));
     }
 
