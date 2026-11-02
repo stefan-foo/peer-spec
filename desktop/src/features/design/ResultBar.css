@@ -14,6 +14,7 @@
   max-width: calc(100% - 2 * var(--space-3));
   padding: var(--space-1);
   white-space: nowrap;
+  user-select: none;
   background: var(--color-popover);
   border: 0.5px solid var(--color-field-border);
   border-radius: var(--radius-large);
@@ -79,6 +80,7 @@
   font-weight: var(--font-weight-semibold);
   line-height: 1;
   color: #1d1d1f;
+  user-select: none;
   white-space: nowrap;
   pointer-events: none;
   background: rgb(255 255 255 / 92%);

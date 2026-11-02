@@ -1,6 +1,6 @@
 // SPEC-024 T2.5 (SCN-470, 471, 472, 475 with a restart, 548; REQ-178, REQ-179): in design mode a click on a
-// design element opens compact selection tools under it; Discuss… then opens the request ("Button “Pay” · select.html", the To
-// control readable, the field focused, three starters that only fill the field), Another place keeps the place in the tray,
+// design element opens its request ("Button “Pay” · select.html", the To control readable, the
+// field focused, three starters that only fill the field) with a "…" menu for the other actions, Another place keeps the place in the tray,
 // Shift-click keeps the open selection and selects the next, removing a place renumbers the rest, an
 // element made by the design's script selects its nearest source element and says so, a place hidden at
 // another size reads "1 not shown at this size", Ctrl+J hides and shows the tray, Esc closes the dialog
@@ -23,6 +23,7 @@ import {
   SELECT,
   TRAY,
   chooseMenuEntry,
+  chooseSelectionMenuEntry,
   dialogState,
   enterDesignMode,
   inDesign,
@@ -36,7 +37,7 @@ import {
 
 export const name = "design-select";
 export const description =
-  "compact selection tools and parent/child controls, Discuss opens the request and preserves its draft when closed, Another place and Shift-click keep places in the tray, script-made elements select their source element, places follow the size, Ctrl+J and Esc, and the draft survives Done, another document and a restart; a forged pick from a design script selects nothing while a real click still selects";
+  "the request opens with the selection, parent/child controls and the \"…\" menu, closing the selection keeps its draft, Another place and Shift-click keep places in the tray, script-made elements select their source element, places follow the size, Ctrl+J and Esc, and the draft survives Done, another document and a restart; a forged pick from a design script selects nothing while a real click still selects";
 
 const FORGED = "designs/forged.html";
 
@@ -77,20 +78,18 @@ export async function run(app) {
   await enterDesignMode(window);
   await window.screenshot("01-design-mode");
 
-  // A click selects the button without opening an agent request or taking text-entry focus.
+  // A click selects the button and opens its request at once, with the field focused and no Discuss action.
   await pickElement(window, "#pay", "the dialog to open", () => dialogOpen(window));
-  check(await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}) === null`), "Selection opened an agent composer.");
-  check(await window.evaluate(`document.querySelector('${DIALOG} .design-selection-actions button[aria-expanded="false"]')?.textContent === "Discuss…"`), "The compact selection offers no Discuss action.");
+  await openDesignRequest(window);
+  check(await window.evaluate(`![...document.querySelectorAll(${JSON.stringify(`${DIALOG} button`)})].some((button) => button.textContent.includes("Discuss"))`), "The selection still offers a Discuss action.");
   await window.click(`${DIALOG} button[aria-label="Select parent"]`);
   await window.waitUntil("the parent div to be selected", async () => (await dialogState(window))?.quote.startsWith("Div") ?? false);
-  check(await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}) === null`), "Selecting a parent opened an agent composer.");
   await window.click(`${DIALOG} button[aria-label="Select child"]`);
   await window.waitUntil("the parent's first child to be selected", async () => (await dialogState(window))?.quote.startsWith("Paragraph “Total") ?? false);
   await window.press("Escape");
-  await window.waitUntil("the compact selection to close", () => dialogClosed(window));
+  await window.waitUntil("the selection to close", () => dialogClosed(window));
   await pickElement(window, "#pay", "the dialog on Pay again", () => dialogOpen(window));
-  await window.screenshot("02-compact-selection");
-  await openDesignRequest(window);
+  await window.screenshot("02-selection");
   await window.screenshot("02-dialog");
   let dialog = await dialogState(window);
   check(dialog.quote === "Button “Pay”·select.html", `The quote line reads ${JSON.stringify(dialog.quote)}.`);
@@ -110,13 +109,14 @@ export async function run(app) {
   check(dialog.starters.length === 0, "The starters stay after the field holds text.");
   check(await dialogOpen(window), "Choosing a starter closed the dialog.");
   await window.screenshot("03-starter");
-  await window.click(`${DIALOG} button[aria-label="Close request"]`);
-  await window.waitUntil("the request to collapse without clearing the selection", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) !== null && document.querySelector(${JSON.stringify(DIALOG_FIELD)}) === null`));
+  await window.click(`${DIALOG} button[aria-label="Clear selection"]`);
+  await window.waitUntil("the selection to close", () => dialogClosed(window));
+  await pickElement(window, "#pay", "the dialog on Pay again", () => dialogOpen(window));
   await openDesignRequest(window);
-  check((await dialogState(window)).value === "Make it the main action ", "Closing the request lost its unsent words.");
+  check((await dialogState(window)).value === "Make it the main action ", "Closing the selection lost its unsent words.");
 
   // Another place keeps the place with its words in the tray.
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await window.waitUntil("the dialog to close and the tray to show place 1", async () => (await dialogClosed(window)) && (await trayCount(window)) === 1);
   let chips = await trayChips(window);
   check(chips[0].number === "1" && chips[0].label.includes("Pay") && chips[0].title === "Make it the main action", `Place 1 reads ${JSON.stringify(chips[0])}.`);
@@ -176,11 +176,20 @@ export async function run(app) {
   const quoteIs = (start) => async () => (await dialogState(window))?.quote.startsWith(start) ?? false;
   await pickElement(window, "#pay", "the dialog on Pay", quoteIs("Button “Pay”"));
   await window.evaluate(`(() => { document.activeElement?.blur(); document.querySelector(".design-surface").focus(); })()`);
+  // SPEC-034 T4: Select all with the focus on the design surface selects none of the application's text.
+  await window.press("a", { ctrl: true });
+  check(await window.evaluate(`getSelection().toString() === ""`), "Ctrl+A on the design surface selected the application's text.");
   await window.press("[");
   await window.waitUntil("[ to select the parent", quoteIs("Div"));
   await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_FRAME)}).focus()`);
   await window.press("]");
   await window.waitUntil("] to select the first child", quoteIs("Paragraph “Total"));
+  // SPEC-034 T4: Esc on the design surface closes the selection and drops a text selection left in the window.
+  await window.evaluate(`(() => { document.querySelector(".design-surface").focus(); getSelection().selectAllChildren(document.body); })()`);
+  check(await window.evaluate(`getSelection().toString() !== ""`), "The test could not select text in the window.");
+  await window.press("Escape");
+  await window.waitUntil("Esc to close the dialog", () => dialogClosed(window));
+  check(await window.evaluate(`getSelection().toString() === ""`), "Esc left text selected in the window.");
 
   // F6 with the focus inside the design moves it to the next region, out of the frame.
   await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_FRAME)}).focus()`);

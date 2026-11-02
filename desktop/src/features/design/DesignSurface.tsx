@@ -432,6 +432,12 @@ export function DesignSurface({
     ) {
       return;
     }
+    // Select all with the focus on the surface would select the application's own text around the
+    // design, which Select's clicks in the frame cannot clear.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      return;
+    }
     if (editing.onKey(event)) {
       event.preventDefault();
       return;
@@ -453,6 +459,8 @@ export function DesignSurface({
     }
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === "Escape") {
+      // Escape also drops any text selection left in the application document.
+      window.getSelection()?.removeAllRanges();
       if (selection.selection !== null) {
         event.preventDefault();
         selection.cancel();

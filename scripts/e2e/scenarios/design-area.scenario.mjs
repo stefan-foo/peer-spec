@@ -1,6 +1,6 @@
 // SPEC-024 T4.7 (SCN-565 on one design; REQ-236, REQ-182.1, REQ-183.1): the Area tool. Area (R) in the design
 // bar takes the pointer above the frame; dragging over the design selects the area and opens the dialog
-// "Area · select.html" with the area's starters and only Polish, Variations and Another place in its strip; the dialog
+// "Area · select.html" with the area's starters and no element edits (Style, Text, Remove) in its "…" menu; the dialog
 // stays inside the window at 900 px, light and dark. The request sent to your agent has one picture with the
 // area drawn (its tint inside the region, the design's white outside), the agent context names the place as
 // an Area, and after an edit above it the discussion stays attached to the new first start tag with the
@@ -28,6 +28,7 @@ import {
   layoutProblems,
   openDesign,
   openDesignRequest,
+  selectionMenuEntries,
 } from "./design-steps.mjs";
 
 export const name = "design-area";
@@ -100,14 +101,13 @@ export async function run(app) {
   const to = { x: heading.left + 340, y: heading.bottom - 4 };
   await dragOverDesign(window, from, to);
   await window.waitUntil("the dialog on the area", () => dialogOpen(window), { timeout: 5_000 });
-  check(await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}) === null`), "Selecting an area opened an agent request.");
   await openDesignRequest(window);
   const dialog = await dialogState(window);
   check(dialog.quote === "Area·select.html", `The quote line reads ${JSON.stringify(dialog.quote)}.`);
   check(JSON.stringify(dialog.starters) === JSON.stringify(AREA_STARTERS), `The starters are ${JSON.stringify(dialog.starters)}.`);
   await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
-  const strip = await window.evaluate(`[...document.querySelectorAll("${DIALOG} .design-tool-strip button")].map((button) => button.textContent)`);
-  check(JSON.stringify(strip) === JSON.stringify(["Polish", "Variations", "Another place", "More"]), `The strip offers ${JSON.stringify(strip)}.`);
+  const menu = (await selectionMenuEntries(window)).map((entry) => entry.label);
+  check(JSON.stringify(menu) === JSON.stringify(["Variations", "Another place", "Add states", "Fill with realistic content", "Check at other sizes"]), `The menu offers ${JSON.stringify(menu)}.`);
   check(await window.evaluate(`document.querySelector('${DIALOG} button[aria-label="Select parent"]') === null`), "An area offers Select parent.");
   const placeholder = await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}).placeholder`);
   check(placeholder === "Comment, or ask the agent about this area…", `The placeholder reads ${JSON.stringify(placeholder)}.`);

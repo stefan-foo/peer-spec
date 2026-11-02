@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 import { StepFailure } from "../window.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject, FIXTURE_SPECIFICATION, selectedFileTab, setRecipient } from "./fixture-project.mjs";
-import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, chooseMenuEntry, dialogState, enterDesignMode, openDesign, pickElement } from "./design-steps.mjs";
+import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, SELECTION_MENU, chooseMenuEntry, dialogState, enterDesignMode, openDesign, pickElement } from "./design-steps.mjs";
 import { openCanvasDocument } from "./canvas-view.scenario.mjs";
 
 export const name = "design-system";
@@ -212,9 +212,11 @@ export async function run(app) {
   await openDesign(window, HOME);
   await enterDesignMode(window);
   await pickElement(window, "#go", "the dialog on the button", async () => (await dialogState(window)) !== null, { request: true });
-  await window.clickByName("Component", { role: "button" });
+  await window.click(SELECTION_MENU);
   await window.waitForSelector(MENU);
-  labels = await menuLabels(window);
+  await chooseMenuEntry(window, "Component");
+  await window.waitUntil("the Component submenu", () => window.evaluate(`document.querySelectorAll('${MENU}').length === 2`));
+  labels = await window.evaluate(`[...[...document.querySelectorAll('${MENU}')].at(-1).querySelectorAll(".ps-menu-label")].map((item) => item.textContent.trim())`);
   check(JSON.stringify(labels) === JSON.stringify(["Edit ps-button", "Use ps-button here", "Use ps-card here"]), `Component offers ${JSON.stringify(labels)}.`);
   await window.screenshot("05-component-menu");
   await chooseMenuEntry(window, "Edit ps-button");
