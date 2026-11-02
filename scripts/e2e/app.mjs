@@ -256,9 +256,10 @@ export class LaunchedApp {
  * window's DevTools target and attaches to it. Screenshots go to `outputDirectory`.
  * `productionPainting` starts it (and every restart) with `PEER_SPEC_E2E_PRODUCTION_PAINTING=1`,
  * for checks of what a hidden or covered window paints; `PEER_SPEC_E2E_PRODUCTION_PAINTING=1` in
- * the harness's own environment does the same for every scenario.
+ * the harness's own environment does the same for every scenario. `environment` adds variables to
+ * the app's environment for every launch of the run (the update feed of the updates scenario).
  */
-export async function launchApp(scenario, outputDirectory, { productionPainting = false } = {}) {
+export async function launchApp(scenario, outputDirectory, { productionPainting = false, environment = {} } = {}) {
   const executable = appExecutable();
   if (!existsSync(executable)) {
     throw new StepFailure(`${executable} does not exist. Build it first: pwsh scripts/run-desktop.ps1 -BuildOnly (see scripts/e2e/README.md).`);
@@ -270,15 +271,15 @@ export async function launchApp(scenario, outputDirectory, { productionPainting 
   createFixtureProject(projectDirectory);
   mkdirSync(outputDirectory, { recursive: true });
   const logPath = join(outputDirectory, "app.log");
-  const run = { executable, runDirectory, dataDirectory, projectDirectory, outputDirectory, logPath, productionPainting };
+  const run = { executable, runDirectory, dataDirectory, projectDirectory, outputDirectory, logPath, productionPainting, environment };
   return new LaunchedApp(await startApp(run), run);
 }
 
 /** Starts the app process of `run`, appending to its log, and attaches to its main window. */
-async function startApp({ executable, dataDirectory, outputDirectory, logPath, productionPainting }) {
+async function startApp({ executable, dataDirectory, outputDirectory, logPath, productionPainting, environment }) {
   const log = createWriteStream(logPath, { flags: "a" });
   const port = await freePort();
-  const env = { ...process.env, [CDP_PORT_VARIABLE]: String(port) };
+  const env = { ...process.env, ...environment, [CDP_PORT_VARIABLE]: String(port) };
   if (productionPainting) env[PRODUCTION_PAINTING_VARIABLE] = "1";
   const child = spawn(executable, ["--data-directory", dataDirectory], {
     cwd: dirname(executable),

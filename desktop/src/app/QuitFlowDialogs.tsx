@@ -5,18 +5,32 @@ import { useQuestionRegistry } from "../features/agent/QuestionSessions";
 import { useComposerRegistry } from "../features/composer/ComposerSessions";
 import { prepareShutdown, releaseAndQuit, stopAllAgents } from "../ipc/shutdown";
 import { quitApplication } from "../ipc/startup";
+import { installUpdate } from "../ipc/updates";
 import { takeCloseRequests } from "../ipc/window";
 import { currentPlatform } from "../theme/platform";
 import { useAppCommand } from "./appCommands";
-import { QuitFlow } from "./quitFlow";
+import { QuitFlow, type QuitPurpose } from "./quitFlow";
 
 import "./quitFlow.css";
+
+/** The mounted flow, which {@link requestQuitFlow} starts; `null` while the main window has none. */
+let mountedFlow: QuitFlow | null = null;
+
+/**
+ * Starts the main window's quit flow from outside the dialogs: the update UI runs it with purpose
+ * `update` once an update is ready (SPEC-013 D10). The flow is the main window's only one, so a
+ * request while it runs or asks is the same request.
+ */
+export function requestQuitFlow(purpose: QuitPurpose): void {
+  mountedFlow?.request(purpose);
+}
 
 /**
  * The main window's quit flow and its dialogs (T3.5). Quit (the menu, Ctrl+Q or Cmd+Q) starts it
  * everywhere; on Windows and Linux closing the main window starts it too, while on macOS the host
  * hides the window instead and the application keeps running (`app_windows.rs`). Detached
- * discussion windows close without it. Mount once, in the main window, inside the composer and
+ * discussion windows close without it. Installing an update starts it too, worded for the update
+ * ({@link requestQuitFlow}). Mount once, in the main window, inside the composer and
  * question sessions, whose drafts it saves before the data directory is released.
  */
 export function QuitFlowDialogs() {
@@ -35,6 +49,7 @@ export function QuitFlowDialogs() {
           return composed && answered;
         },
         releaseAndQuit,
+        installUpdate,
         quitNow: quitApplication,
       }),
     [composers, questions],
@@ -42,6 +57,12 @@ export function QuitFlowDialogs() {
   const stage = useSyncExternalStore(flow.subscribe, flow.getSnapshot);
   const request = useCallback(() => {
     flow.request();
+  }, [flow]);
+  useEffect(() => {
+    mountedFlow = flow;
+    return () => {
+      if (mountedFlow === flow) mountedFlow = null;
+    };
   }, [flow]);
   useAppCommand("quit", request);
 
@@ -74,7 +95,12 @@ export function QuitFlowDialogs() {
     case "quitting":
       // Quitting with nothing in flight is immediate; after a warning, stopping can take a while.
       return stage.warned ? (
-        <ModalDialog title="Quitting Peer Spec" onCancel={() => undefined} busy className="quit-dialog">
+        <ModalDialog
+          title={stage.purpose === "update" ? "Installing the update" : "Quitting Peer Spec"}
+          onCancel={() => undefined}
+          busy
+          className="quit-dialog"
+        >
           <LoadingStatus>Stopping sessions and saving drafts…</LoadingStatus>
         </ModalDialog>
       ) : null;
@@ -114,7 +140,8 @@ export function QuitFlowDialogs() {
         >
           <div className="dialog-form">
             <p className="dialog-note">
-              Keep Peer Spec open to retry saving. Quitting now discards unsaved changes.
+              Keep Peer Spec open to retry saving.{" "}
+              {stage.purpose === "update" ? "Updating now" : "Quitting now"} discards unsaved changes.
             </p>
             <div className="dialog-actions">
               <Button
@@ -122,7 +149,7 @@ export function QuitFlowDialogs() {
                   flow.quitWithoutSaving();
                 }}
               >
-                Quit without saving
+                {stage.purpose === "update" ? "Update without saving" : "Quit without saving"}
               </Button>
               <Button variant="prominent" onClick={keepWorking} autoFocus>
                 Keep working
