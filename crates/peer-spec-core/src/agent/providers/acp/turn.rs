@@ -20,7 +20,7 @@ use crate::agent::{
     AgentRunStatus, AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
     capture::{Capture, attachments::ImageInput},
     choice, continuity, extensions, images_unreadable, instructions,
-    output::{FINAL_LIMIT, FinalOutput, preview::without_trailer},
+    output::{FinalOutput, preview::without_trailer, segments::TextSegments},
     persistence,
     policy::{
         ContainmentPolicy, Enforcement, Integration, IntegrationRecord, IntegrationState,
@@ -231,8 +231,12 @@ pub(in crate::agent) fn turn(
         prompt_id,
         answered: false,
         worked: false,
-        text: String::new(),
+        text: TextSegments::new(kind),
+        message: None,
+        messages: 0,
         open: None,
+        thought: None,
+        full_access_authority: authority.reading_anywhere(),
         authority,
         web,
         last_persisted: Instant::now(),
@@ -245,7 +249,11 @@ pub(in crate::agent) fn turn(
         },
     };
     let result = live.drive(state, run, capture, stop, commands);
-    run.provisional_text = without_trailer(&live.text).to_owned();
+    // A turn that ends without an answer keeps its last message as the partial answer; the
+    // earlier ones are its commentary steps (SPEC-034 D5).
+    run.provisional_text = without_trailer(live.text.answer()).to_owned();
+    // Whatever the outcome, the stream has ended, and so has its last reasoning part.
+    live.end_thought(state, run)?;
     live.steps.flush(state, &run.run_id)?;
     live.usage.flush(state, &run.run_id);
     result
@@ -326,6 +334,14 @@ struct Steering {
     sent: Option<(u64, String)>,
 }
 
+/// The agent message that text chunks continue until other output follows.
+struct OpenMessage {
+    /// The message's key in [`Live::text`].
+    key: String,
+    /// The identity the provider reported for it, when it reports one.
+    message_id: Option<String>,
+}
+
 /// Turn-local protocol and evidence state. No child or receiver escapes its owning worker.
 struct Live {
     client: Client,
@@ -337,9 +353,19 @@ struct Live {
     /// prompt answered without any (OpenCode ends a prompt it reads as one of its commands so)
     /// never reached the model, so the context is not counted as having received it.
     worked: bool,
-    text: String,
+    /// The agent's messages of the turn; the last one is the answer (SPEC-034 D5).
+    text: TextSegments,
+    /// The message text is going to, while no other output followed it.
+    message: Option<OpenMessage>,
+    /// Messages begun this turn; names the next one.
+    messages: u64,
     open: Option<OpenApproval>,
+    /// The reasoning step still open. ACP sends no completion for a reasoning part, so it ends
+    /// when the stream moves on to other output or the turn ends ([`Self::end_thought`]).
+    thought: Option<String>,
     authority: FileAuthority,
+    /// [`Self::authority`] reading anywhere but the denied paths, used under Full access.
+    full_access_authority: FileAuthority,
     web: bool,
     last_persisted: Instant,
     steps: work_steps::TurnWorkSteps,
@@ -423,17 +449,17 @@ impl Live {
                         self.name()
                     )));
                 }
-                if !self.worked && self.text.trim().is_empty() {
+                if !self.worked && self.text.answer().is_empty() {
                     return Err(crate::agent::no_output(self.name()));
                 }
                 let writer = state.writer()?;
                 continuity::acknowledged(&writer.store.connection, run, capture)?;
-                return FinalOutput::parse(&self.text, false);
+                return FinalOutput::parse(self.text.answer(), false);
             }
             self.steps.flush_due(state, &run.run_id)?;
             self.usage.flush_due(state, &run.run_id);
             if self.last_persisted.elapsed() >= Duration::from_millis(250) {
-                run.provisional_text = without_trailer(&self.text).to_owned();
+                run.provisional_text = without_trailer(&self.text.joined()).to_owned();
                 persist(state, run)?;
                 self.last_persisted = Instant::now();
             }
@@ -573,6 +599,34 @@ impl Live {
         ) {
             self.worked = true;
         }
+        // The agent moved on from its reasoning to other output. Usage and session metadata
+        // say nothing about where the reasoning stands, so they leave it open.
+        if matches!(
+            update["sessionUpdate"].as_str(),
+            Some(
+                "agent_message_chunk"
+                    | "user_message_chunk"
+                    | "tool_call"
+                    | "tool_call_update"
+                    | "plan"
+            )
+        ) {
+            self.end_thought(state, run)?;
+        }
+        // ACP reports no message boundaries either: a message ends when other output follows it,
+        // so the next text is a new message (SPEC-034 D5).
+        if matches!(
+            update["sessionUpdate"].as_str(),
+            Some(
+                "agent_thought_chunk"
+                    | "user_message_chunk"
+                    | "tool_call"
+                    | "tool_call_update"
+                    | "plan"
+            )
+        ) {
+            self.message = None;
+        }
         match update["sessionUpdate"].as_str() {
             Some("agent_thought_chunk") if update["content"]["type"] == "text" => {
                 let text = update["content"]["text"].as_str().ok_or_else(|| {
@@ -584,20 +638,24 @@ impl Live {
                     Some(_) => client::required_text(provider, update, "messageId")?,
                     None => "turn",
                 };
+                let id = format!("{}-thought-{part}", provider.id());
+                if self.thought.as_ref().is_some_and(|open| *open != id) {
+                    self.end_thought(state, run)?;
+                }
                 self.steps.record(
                     state,
                     &run.run_id,
                     vec![StepUpdate {
-                        id: format!("{}-thought-{part}", provider.id()),
+                        id: id.clone(),
                         kind: RunWorkStepKind::ReasoningSummary,
                         label: "Reasoning summary".into(),
                         detail: Some(work_steps::bounded(text, work_steps::DETAIL_LIMIT)),
                         started: true,
-                        // ACP sends no reasoning-part completion event. Do not invent an end time.
                         ended: false,
                         append_detail: true,
                     }],
                 )?;
+                self.thought = Some(id);
             }
             Some("agent_message_chunk") => {
                 if update["content"]["type"] != "text" {
@@ -608,10 +666,29 @@ impl Live {
                 let text = update["content"]["text"].as_str().ok_or_else(|| {
                     unavailable(&format!("{name} returned a text chunk without text."))
                 })?;
-                if self.text.len().saturating_add(text.len()) > FINAL_LIMIT {
-                    return Err(unavailable(&format!("{name}'s answer exceeded 6 MiB.")));
-                }
-                self.text.push_str(text);
+                // OpenCode names the message as an extension; a different one is a new message.
+                let message_id = match update.get("messageId") {
+                    Some(_) => Some(client::required_text(provider, update, "messageId")?),
+                    None => None,
+                };
+                let key = match &self.message {
+                    Some(open)
+                        if message_id.is_none() || open.message_id.as_deref() == message_id =>
+                    {
+                        open.key.clone()
+                    }
+                    _ => {
+                        self.messages += 1;
+                        let key = self.messages.to_string();
+                        self.message = Some(OpenMessage {
+                            key: key.clone(),
+                            message_id: message_id.map(str::to_owned),
+                        });
+                        key
+                    }
+                };
+                let commentary = self.text.append(&key, text, self.steps.len())?;
+                self.steps.insert(state, &run.run_id, commentary)?;
             }
             Some("tool_call" | "tool_call_update") => {
                 let id = client::required_text(provider, update, "toolCallId")?;
@@ -686,10 +763,39 @@ impl Live {
         Ok(())
     }
 
-    /// Routes one permission request: file tools are checked by the turn's [`FileAuthority`],
-    /// web tools by the Web access switch, and commands follow the provider's approval mode
-    /// ([`Self::command_approval`]). Anything else, a foreign session or, outside full access, a
-    /// second request while one waits for the person is cancelled.
+    /// Ends the open reasoning step, if any. ACP reports no reasoning-part completion, so the
+    /// order of the stream decides it: a part ends when other output follows or the turn ends.
+    fn end_thought(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+    ) -> Result<(), WorkbenchError> {
+        let Some(id) = self.thought.take() else {
+            return Ok(());
+        };
+        self.steps.record(
+            state,
+            &run.run_id,
+            vec![StepUpdate {
+                id,
+                kind: RunWorkStepKind::ReasoningSummary,
+                label: "Reasoning summary".into(),
+                detail: None,
+                started: true,
+                ended: true,
+                append_detail: true,
+            }],
+        )
+    }
+
+    /// Routes one permission request: file tools are checked by the turn's [`FileAuthority`]
+    /// (under Full access reading anywhere but the denied paths), web tools by the Web access
+    /// switch, and commands follow the provider's approval mode ([`Self::command_approval`]). A
+    /// refused request (a file or web request, or one of a kind it does not know) selects the
+    /// agent's reject option, so the agent sees a rejection rather than a cancelled request; ACP's
+    /// permission response carries no reason. A request of a foreign session, one without an
+    /// allow option or, outside full access, a second request while one waits for the person is
+    /// cancelled.
     fn permission(
         &mut self,
         state: &Arc<CoreState>,
@@ -708,11 +814,15 @@ impl Live {
         }
         // A request that arrives while one waits for the person is refused, unless the person
         // has since chosen full access, under which no request waits.
-        if self.open.is_some()
-            && approvals::automatic_decision(state.directory(), self.client.provider())?.is_none()
-        {
+        let automatic = approvals::automatic_decision(state.directory(), self.client.provider())?;
+        if self.open.is_some() && automatic.is_none() {
             return self.reply(id, None);
         }
+        let authority = if automatic == Some(approvals::ApprovalDecision::Allow) {
+            &self.full_access_authority
+        } else {
+            &self.authority
+        };
         let call = permission_call(self.client.provider(), &params["toolCall"], &self.tools)?;
         let Some(allow) = option_id(params, "allow_once") else {
             return self.reply(id, None);
@@ -723,18 +833,22 @@ impl Live {
                 let deny = option_id(params, "reject_once");
                 return self.command_approval(state, run, id, &call, allow, deny);
             }
-            Some("read" | "search") => self.authority.allows(&call, false),
+            Some("read" | "search") => authority.allows(&call, false),
             Some("other")
                 if input.get("parentDir").is_some() || input.get("directories").is_some() =>
             {
-                self.authority.allows(&call, false)
+                authority.allows(&call, false)
             }
-            Some("edit") => self.authority.allows(&call, true),
+            Some("edit") => authority.allows(&call, true),
             Some("fetch") => self.web,
             Some("other") if input.get("query").is_some() => self.web,
             _ => false,
         };
-        self.reply(id, permitted.then_some(allow))
+        if permitted {
+            self.reply(id, Some(allow))
+        } else {
+            self.reply(id, option_id(params, "reject_once"))
+        }
     }
 
     /// A shell command is allowed at once under full access (read when the request arrives);

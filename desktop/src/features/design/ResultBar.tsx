@@ -1,4 +1,4 @@
-import { type CSSProperties, type KeyboardEvent, type Ref, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type Ref, useRef, useState } from "react";
 
 import {
   Button,
@@ -13,6 +13,7 @@ import type { AppliedResult, DesignResult } from "../../generated/bindings";
 import { FullReviewDialog } from "../review/FullReviewDialog";
 import { RevertButton } from "../review/RevertButton";
 import { useDiscussionReview } from "../review/useDiscussionReview";
+import { DesignPopover } from "./DesignPopover";
 import { useResultDecisions } from "./useResultDecisions";
 
 import "./ResultBar.css";
@@ -230,35 +231,65 @@ export function ResultBar({
 }
 
 /**
- * The bar of a request whose edits were applied automatically (REQ-229.6): "Applied by your agent"
- * with Revert (the existing revert of that proposal) and Changes. It shows until the next selection.
+ * The design bar's "Applied" chip (SPEC-034 D6), shown while the agent's automatically applied
+ * edits (REQ-229.6) can be reverted. Its popover has Revert (the existing revert of that proposal)
+ * and Changes, which opens the discussion; its change card keeps both too. While the popover is
+ * open (`open`) the design outlines what the agent changed.
  */
-export function AppliedBar({
+export function AppliedChip({
   applied,
-  style,
-  barRef,
+  open,
+  onOpenChange,
   onChanges,
 }: {
   applied: AppliedResult;
-  style: CSSProperties;
-  barRef: Ref<HTMLDivElement>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   onChanges: (conversationId: string) => void;
 }) {
+  const button = useRef<HTMLButtonElement>(null);
   const { review, deciding } = useDiscussionReview(applied.summary.conversation_id);
   return (
-    <div ref={barRef} className="design-result-bar" role="toolbar" aria-label="Applied by your agent" style={style}>
-      <span className="design-result-bar-text">Applied by your agent</span>
-      {review !== null && <RevertButton summary={applied.summary} review={review} busy={deciding !== null} />}
-      <Button
-        size="small"
-        variant="borderless"
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="design-bar-text-button"
+        title="Applied by your agent"
+        aria-haspopup="dialog"
+        aria-expanded={open}
         onClick={() => {
-          onChanges(applied.summary.conversation_id);
+          onOpenChange(!open);
         }}
       >
-        Changes
-      </Button>
-    </div>
+        <Icon name="check" size={14} />
+        Applied
+      </button>
+      {open && (
+        <DesignPopover
+          label="Applied by your agent"
+          anchor={button}
+          align="start"
+          onClose={() => {
+            onOpenChange(false);
+          }}
+        >
+          <div className="design-applied">
+            {review !== null && <RevertButton summary={applied.summary} review={review} busy={deciding !== null} />}
+            <Button
+              size="small"
+              variant="borderless"
+              onClick={() => {
+                onOpenChange(false);
+                onChanges(applied.summary.conversation_id);
+              }}
+            >
+              Changes
+            </Button>
+          </div>
+        </DesignPopover>
+      )}
+    </>
   );
 }
 

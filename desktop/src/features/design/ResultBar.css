@@ -1,6 +1,6 @@
 /*
  * Results in place (SPEC-024 T5.6, REQ-229): the small bar of a shown agent result at the request's
- * first place, the "Applied by your agent" bar and the "Cooking" marker. The bar floats over the
+ * first place, the Applied chip's popover and the "Cooking" marker. The bar floats over the
  * stage like the tray, in the popover material; its position comes from the surface.
  */
 .design-result-bar {
@@ -14,6 +14,7 @@
   max-width: calc(100% - 2 * var(--space-3));
   padding: var(--space-1);
   white-space: nowrap;
+  user-select: none;
   background: var(--color-popover);
   border: 0.5px solid var(--color-field-border);
   border-radius: var(--radius-large);
@@ -40,12 +41,11 @@
   color: var(--color-text-secondary);
 }
 
-.design-result-bar-text {
-  padding: 0 var(--space-2);
-  overflow: hidden;
-  font-size: var(--font-size-callout);
-  font-weight: var(--font-weight-semibold);
-  text-overflow: ellipsis;
+/* The Applied chip's popover (AppliedChip): Revert and Changes on one row. */
+.design-applied {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 
 /* A request's pictures (designPictures.ts) show the design and its places, not these controls. */
@@ -79,6 +79,7 @@
   font-weight: var(--font-weight-semibold);
   line-height: 1;
   color: #1d1d1f;
+  user-select: none;
   white-space: nowrap;
   pointer-events: none;
   background: rgb(255 255 255 / 92%);

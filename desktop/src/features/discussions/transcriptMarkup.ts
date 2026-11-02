@@ -89,17 +89,27 @@ export function unsentMessages(messages: ReadonlyArray<Message>): Message[] {
   return messages.filter((message) => message.sync === "Rejected" && message.person.is_self);
 }
 
+/**
+ * One reported step: a thought or the agent's earlier message (`work-commentary`, SPEC-034 D5) as a
+ * text row of the Markdown the core rendered (its plain text when the step was read without it), any
+ * other step as its verb and label with its details folded.
+ */
 function workStepMarkup(step: WorkLineModel["steps"][number]): string {
   const thought = step.kind === "ReasoningSummary";
-  const text = thought
-    ? `<p class="work-text">${escapeText(step.detail ?? step.label)}</p>`
-    : `<span class="work-verb">${escapeText(step.verb)}</span><code>${escapeText(step.label)}</code>`;
+  const commentary = step.kind === "Commentary";
+  const text =
+    thought || commentary
+      ? step.html !== null
+        ? `<div class="work-text">${step.html}</div>`
+        : `<p class="work-text">${escapeText(step.detail ?? step.label)}</p>`
+      : `<span class="work-verb">${escapeText(step.verb)}</span><code>${escapeText(step.label)}</code>`;
   const response =
-    thought || step.detail === null
+    thought || commentary || step.detail === null
       ? ""
       : `<details class="work-response"><summary>${step.kind === "Command" ? "Command details" : "Details"}</summary><pre>${escapeText(step.detail)}</pre></details>`;
+  const kind = thought ? ' class="work-thought"' : commentary ? ' class="work-commentary"' : "";
   return (
-    `<li${thought ? ' class="work-thought"' : ""}>${text}` +
+    `<li${kind}>${text}` +
     (step.completion === null ? "" : `<small>${escapeText(step.completion)}</small>`) +
     `${response}</li>`
   );
@@ -251,13 +261,13 @@ export function transcriptWorkUpdates(
 
 /**
  * The name-line metadata of an agent answer: the model, its reasoning level and, once the turn settled
- * with reported steps, how long it worked ("Sonnet 5.5 · Low · 1m 12s"), which the renderer turns into
- * the toggle of the steps.
+ * with reported steps, how long it worked ("Sonnet 5.5 · Low · Worked for 1m 12s", SPEC-034 D5), which
+ * the renderer turns into the toggle of the steps and the agent's earlier messages.
  */
 function workMeta(meta: string, model: WorkLineModel): string {
   if (model.active || !model.visible || model.stopped !== null)
     return `<span class="discussion-message-meta">${escapeText(meta)}</span>`;
-  const text = model.elapsed === null ? meta : `${meta} · ${model.elapsed}`;
+  const text = model.elapsed === null ? meta : `${meta} · Worked for ${model.elapsed}`;
   return `<span class="discussion-message-meta discussion-work-toggle">${escapeText(text)}</span>`;
 }
 

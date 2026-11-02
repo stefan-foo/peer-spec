@@ -215,6 +215,7 @@ fn answer_check(
         pictures.push(CapturedPicture {
             screen_path: screen.screen_path.clone(),
             variant: screen.variant,
+            place: None,
             result,
         });
     }
@@ -370,7 +371,7 @@ impl CaptureWindow {
     fn wait_for_page(&self) -> Result<(), super::CaptureFailure> {
         let deadline = Instant::now() + super::CAPTURE_TIMEOUT;
         loop {
-            let refusal = match self.evaluate(
+            let refusal = match self.engine.evaluate(
                 "document.readyState === 'complete' && typeof window.peerSpecDesignCapture === 'object'",
                 false,
                 super::CAPTURE_TIMEOUT,
@@ -385,38 +386,6 @@ impl CaptureWindow {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-    }
-
-    /// Evaluates `expression` in the capture page (awaiting a promise when `promise`) and returns
-    /// its value.
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    fn evaluate(
-        &self,
-        expression: &str,
-        promise: bool,
-        timeout: Duration,
-    ) -> Result<serde_json::Value, super::CaptureFailure> {
-        let result = self.engine.call(
-            "Runtime.evaluate",
-            serde_json::json!({
-                "expression": expression,
-                "awaitPromise": promise,
-                "returnByValue": true,
-            }),
-            timeout,
-        )?;
-        if let Some(exception) = result.get("exceptionDetails") {
-            let text = exception
-                .get("text")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("the capture page failed");
-            return Err(super::CaptureFailure::Refused(text.to_owned()));
-        }
-        Ok(result
-            .get("result")
-            .and_then(|value| value.get("value"))
-            .cloned()
-            .unwrap_or(serde_json::Value::Null))
     }
 
     /// The picture of one screen of the agent's copy at the check's size, or why there is none.
@@ -487,7 +456,7 @@ impl CaptureWindow {
         if wait.is_zero() {
             return Err(LookFailure::OutOfTime);
         }
-        let shown = self.evaluate(
+        let shown = self.engine.evaluate(
             &format!(
                 "window.peerSpecDesignCapture.show({}, {}, {})",
                 serde_json::Value::String(view.url.clone()),
@@ -527,6 +496,7 @@ impl CaptureWindow {
             width: f64::from(width),
             height: f64::from(height),
             frame_scale: 1.0,
+            place: None,
         };
         // The device scale is emulated as 1, so the clip's scale gives the CSS size.
         let plan = super::CapturePlan::new(&clip, 1.0)?;

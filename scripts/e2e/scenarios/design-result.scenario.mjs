@@ -8,8 +8,9 @@
 // older one shows again; after a restart it still shows (SCN-582). With the file changed since, Keep opens the
 // refreshed change ("Keep the refreshed change") and keeps both edits (SCN-577, the change made outside the app
 // because direct edits are off while a result shows); a result that also changes `requirements.md` opens "Keep
-// the design and 1 more file" first (SCN-553). With auto-accept on the screen shows "Applied by your agent" with
-// Revert and Changes, and Revert restores the file (SCN-584). Look-again is off throughout. Needs fake-codex.
+// the design and 1 more file" first (SCN-553). With auto-accept on the design bar shows an "Applied" chip and no
+// result bar; its popover "Applied by your agent" has Revert and Changes, the change is outlined while it is open,
+// and Revert restores the file (SCN-584, SPEC-034 D6). Look-again is off throughout. Needs fake-codex.
 
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -33,6 +34,7 @@ import {
   DESIGN_FRAME,
   DIALOG,
   DIALOG_FIELD,
+  clickDialogField,
   SELECT,
   dialogState,
   enterDesignMode,
@@ -44,7 +46,7 @@ import {
 
 export const name = "design-result";
 export const description =
-  "an agent's result in place: cooking marker, Keep, Discard, Try again, a result rejected in its card, restart, Keep of a changed file and of other files, Applied by your agent with Revert";
+  "an agent's result in place: cooking marker, Keep, Discard, Try again, a result rejected in its card, restart, Keep of a changed file and of other files, the Applied chip with Revert";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "design-select", "designs", "select.html");
 const ORIGINAL = readFileSync(FIXTURE, "utf8");
@@ -81,11 +83,36 @@ const shownBar = (window) =>
     const rect = bar.getBoundingClientRect();
     return {
       label: bar.getAttribute("aria-label"),
-      text: bar.querySelector(".design-result-bar-text")?.textContent ?? null,
       buttons: [...bar.querySelectorAll("button")].map((button) => ({ label: button.textContent.trim() || button.getAttribute("aria-label"), disabled: button.disabled, title: button.title })),
       inside: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight,
     };
   })()`);
+
+/** The design bar's Applied chip (SPEC-034 D6) and its popover's buttons, or null when no chip is drawn. */
+const appliedChip = (window) =>
+  window.evaluate(`(() => {
+    const chip = [...document.querySelectorAll(".design-bar button, .design-floating-bar button")].find((button) => button.textContent.trim() === "Applied");
+    if (chip === undefined) return null;
+    const rect = chip.getBoundingClientRect();
+    const popover = document.querySelector('.design-popover[aria-label="Applied by your agent"]');
+    return {
+      expanded: chip.getAttribute("aria-expanded") === "true",
+      inside: rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth,
+      buttons: popover === null ? null : [...popover.querySelectorAll("button")].map((button) => button.textContent.trim()),
+    };
+  })()`);
+
+/** Opens the Applied chip's popover unless it is open. */
+async function openApplied(window) {
+  await window.waitUntil("the Applied popover", async () => {
+    const chip = await appliedChip(window);
+    if (chip !== null && chip.buttons !== null) return true;
+    if (chip !== null && !chip.expanded) {
+      await window.evaluate(`[...document.querySelectorAll(".design-bar button, .design-floating-bar button")].find((button) => button.textContent.trim() === "Applied")?.click()`);
+    }
+    return false;
+  }, { timeout: 20_000 });
+}
 
 /** Waits for a cooking marker on the design (it takes no clicks, so it is found by its selector). */
 const waitForMarker = (window) =>
@@ -151,10 +178,10 @@ async function request(window, selector, quote, words) {
   await showPanelList(window);
   // The design may be reloading after its file changed.
   await window.waitUntil(`${selector} in the design`, () => inDesign(window, `document.querySelector(${JSON.stringify(selector)}) !== null`).catch(() => false), { timeout: 20_000 });
-  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false, { request: true });
+  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false);
   await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
   await setRecipient(window, DIALOG, "own_agent");
-  await window.click(DIALOG_FIELD);
+  await clickDialogField(window);
   await window.type(words);
   await window.waitUntil("the field to hold the words", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}).value.includes(${JSON.stringify(words)})`));
   await window.press("Enter");
@@ -350,18 +377,24 @@ export async function run(app) {
   writeFileSync(requirementsFile, requirements);
   await reset();
 
-  // SCN-584: with auto-accept on, the screen shows "Applied by your agent"; Revert restores the file.
+  // SCN-584, SPEC-034 D6: with auto-accept on, the design bar shows the Applied chip and no bar floats over the
+  // design; its popover offers Revert and Changes and outlines the change; Revert restores the file.
   const activity = await invoke(window, "editing_activity", { specification_id: specification.id });
   await invoke(window, "save_specification_automatic_edit_approval", { specification_id: specification.id, value: true, revision: activity.revision });
   await request(window, "#back", "Button “Back”", "Make pay blue for me");
-  await window.waitUntil("the applied bar", async () => (await shownBar(window))?.text === "Applied by your agent", { timeout: 60_000 });
+  await window.waitUntil("the Applied chip", async () => (await appliedChip(window)) !== null, { timeout: 60_000 });
   check(read() === CHANGED, "Auto-accept did not apply the design.");
-  check((await outlines(window)) > 0, "The applied change is not outlined.");
-  const applied = await shownBar(window);
-  check(applied.buttons.some((button) => button.label === "Revert") && applied.buttons.some((button) => button.label === "Changes"), `The applied bar offers ${JSON.stringify(applied.buttons)}.`);
-  await shotsAtSizes(window, "08-applied", () => window.waitUntil("the applied bar after the resize", async () => (await shownBar(window))?.text === "Applied by your agent"));
-  await clickBar(window, "Revert");
+  check((await shownBar(window)) === null, "A result bar floats over the applied design.");
+  check((await outlines(window)) === 0, "The applied change is outlined before the chip is opened.");
+  await openApplied(window);
+  check((await outlines(window)) > 0, "The applied change is not outlined while the popover is open.");
+  const applied = await appliedChip(window);
+  check(applied.inside && applied.buttons.includes("Revert") && applied.buttons.includes("Changes"), `The Applied popover reads ${JSON.stringify(applied)}.`);
+  await shotsAtSizes(window, "08-applied", () => openApplied(window));
+  await openApplied(window);
+  await window.evaluate(`[...document.querySelectorAll('.design-popover[aria-label="Applied by your agent"] button')].find((button) => button.textContent.trim() === "Revert")?.click()`);
   await window.waitUntil("the design to be reverted", () => read() === ORIGINAL, { timeout: 30_000 });
+  await window.waitUntil("the Applied chip to go", async () => (await appliedChip(window)) === null, { timeout: 30_000 });
   writeFileSync(requirementsFile, requirements);
   await window.screenshot("09-reverted");
 }

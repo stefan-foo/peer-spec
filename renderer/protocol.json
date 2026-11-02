@@ -502,6 +502,8 @@
     "maximumInlineSlotHeight": 10000,
     "maximumInlineSlotMarkupCharacters": 1000000,
     "maximumInlineSlots": 128,
+    "maximumOptionPreviewBytes": 16384,
+    "maximumOptions": 4,
     "maximumPersonColor": 7,
     "maximumPlacementSequence": 9007199254740991,
     "maximumReaderSize": 22,
@@ -514,8 +516,42 @@
     "minimumReaderSize": 12
   },
   "messages": {
+    "chooseOptions": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "indices": {
+          "items": "integer",
+          "limit": "maximumOptions",
+          "type": "array"
+        },
+        "messageID": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "The person chose options of the options block in their own agent's latest answer (`div[data-ps-options]` in `message-<message id>`; `indices` are the chosen cards' `data-ps-option` positions, one for a single-choice block). The host sends the choice to the agent as the person's message, or refuses when the answer is no longer the discussion's latest message."
+    },
+    "chooseOtherOption": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "messageID": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "The person chose \"Something else…\" under the options block of their own agent's latest answer (`message-<message id>`). The host moves the focus to the discussion's composer."
+    },
     "commentTarget": {
       "fields": {
+        "diagramPlace": {
+          "nullable": true,
+          "record": "diagramPlace",
+          "type": "record"
+        },
         "generation": {
           "type": "string"
         },
@@ -537,7 +573,7 @@
           "type": "record"
         }
       },
-      "purpose": "In pointer mode (setPointerMode) the person chose a target, or pressed C or A with text selected: a word, a selection, the smallest source-mapped element, or a whole diagram (one span, zero offsets), with the mode to open the composer in (`chat` for Chat, `own_agent` for your agent: the composer's To)."
+      "purpose": "In pointer mode (setPointerMode) the person chose a target, or pressed C or A with text selected: a word, a selection, the smallest source-mapped element, or a whole diagram (one span, zero offsets), with the mode to open the composer in (`chat` for Chat, `own_agent` for your agent: the composer's To). In your agent mode a click on a diagram names the point and a drag the box it was pointed at (`diagramPlace`: fractions of the diagram's drawn size at zoom 1, which diagramWidth and diagramHeight give in CSS pixels; width and height null for a point); null for the whole diagram and every other kind (SPEC-034 D8)."
     },
     "contentHeight": {
       "fields": {
@@ -1009,6 +1045,30 @@
   },
   "protocolVersion": 1,
   "records": {
+    "diagramPlace": {
+      "diagramHeight": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "diagramWidth": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "height": {
+        "nullable": true,
+        "type": "fraction"
+      },
+      "width": {
+        "nullable": true,
+        "type": "fraction"
+      },
+      "x": {
+        "type": "fraction"
+      },
+      "y": {
+        "type": "fraction"
+      }
+    },
     "diagramViewport": {
       "height": {
         "limit": "maximumGeometryMagnitude",
@@ -1252,6 +1312,11 @@
     },
     "external": {
       "attribute": "data-ps-external"
+    },
+    "options": {
+      "attribute": "data-ps-options",
+      "optionAttribute": "data-ps-option",
+      "previewAttribute": "data-ps-option-preview"
     },
     "peerToken": {
       "attribute": "data-ps-peer",

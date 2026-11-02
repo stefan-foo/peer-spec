@@ -114,7 +114,7 @@ describe("failed state", () => {
       summary: "Stopped after 1m 12s · 1 edit",
       stopped: "Stopped after 1m 12s",
       failure: null,
-      open: false,
+      open: true,
       visible: true,
     });
     expect(workLineModel("Completed", [step("FileEdit")], Date.parse(end)).stopped).toBeNull();
@@ -151,7 +151,8 @@ describe("failed state", () => {
   it("is not entered while the run works or for a run that ended without an error", () => {
     expect(workLineModel("Running", null, Date.parse(end), "", reason).failure).toBeNull();
     const stopped = workLineModel("Stopped", [step("FileEdit")], Date.parse(end));
-    expect(stopped).toMatchObject({ failure: null, open: false });
+    // A stopped run opens its work, so the person sees how far it got (SPEC-034 D5).
+    expect(stopped).toMatchObject({ failure: null, open: true });
     expect(workLineModel("Failed", null, Date.parse(end)).visible).toBe(false);
   });
 });

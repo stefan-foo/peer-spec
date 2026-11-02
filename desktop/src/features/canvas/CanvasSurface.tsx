@@ -17,7 +17,7 @@ import { useDesignMode } from "../design/DesignMode";
 import { elementOf } from "../design/designSelection";
 import { CookingMarker, ResultBar } from "../design/ResultBar";
 import { SelectionDialog } from "../design/SelectionDialog";
-import type { StripAction } from "../design/ToolStrip";
+import type { SelectionAction } from "../design/SelectionMenu";
 import { Tray } from "../design/Tray";
 import { TweaksPopover } from "../design/TweaksPopover";
 import { resultShownReason } from "../design/useDesignEditing";
@@ -558,7 +558,7 @@ function CanvasView({
       : linkNode === null || model?.screenNodes.has(linkNode) !== true
         ? "Only from a screen of this canvas"
         : null);
-  const linkToScreen: StripAction = {
+  const linkToScreen: SelectionAction = {
     disabled: !arrange.available || arrange.busy || linkUnavailable !== null,
     unavailable: linkUnavailable,
     onClick: () => {

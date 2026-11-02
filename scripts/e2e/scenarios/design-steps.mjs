@@ -151,9 +151,29 @@ export function installSelectFixture(projectDirectory) {
 export const DIALOG = ".design-selection-dialog";
 export const DIALOG_FIELD = `${DIALOG} .composer textarea`;
 export const TRAY = ".design-tray";
+
+/**
+ * Clicks the dialog's field in its empty bottom-right corner. The starters are clickable text in the
+ * empty field (SPEC-034 D13), so a click at its centre could choose one instead of focusing the field.
+ */
+export async function clickDialogField(window) {
+  const corner = await window.evaluate(`(() => {
+    const rect = document.querySelector(${JSON.stringify(DIALOG_FIELD)}).getBoundingClientRect();
+    return { x: rect.right - 10, y: rect.bottom - 6 };
+  })()`);
+  await window.clickAt(corner.x, corner.y);
+}
+
+/** What the dialog's field says while it is empty: its own placeholder, or the first line of the starters it shows with it. */
+export const dialogPlaceholder = (window) =>
+  window.evaluate(`(() => {
+    const field = document.querySelector(${JSON.stringify(DIALOG_FIELD)});
+    if (field === null) return null;
+    return field.placeholder !== "" ? field.placeholder : (field.parentElement.querySelector(".composer-suggestions-placeholder")?.textContent ?? "");
+  })()`);
 export const SELECT_TOOL = `${DESIGN_BAR} button[aria-label="Select"]`;
 
-/** Enters design mode with the Design mode button and waits for the Select tool to be on. */
+/** Enters design mode with the Design button and waits for the Select tool to be on. */
 export async function enterDesignMode(window) {
   await window.click(`${DESIGN_BUTTON} .ps-button`);
   await window.waitUntil("design mode with Select on", () =>
@@ -163,24 +183,47 @@ export async function enterDesignMode(window) {
   await window.waitUntil("the frame to hold the Select tool", () => inDesign(window, `document.readyState === "complete"`));
 }
 
-/** Opens the selected place's request explicitly, leaving its direct-edit tools independent. */
+/** The selection dialog's "…" menu button (Variations, Another place, Component, more requests, Style, Text, Remove). */
+export const SELECTION_MENU = `${DIALOG} button[aria-label="More selection actions"]`;
+
+/** Waits for the selected place's request, which opens with the selection and holds the field. */
 export async function openDesignRequest(window) {
   await window.waitForSelector(DIALOG);
-  if (await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}) === null`)) {
-    await window.click(`${DIALOG} .design-selection-actions button[aria-expanded="false"]`);
-  }
   await window.waitForSelector(DIALOG_FIELD);
 }
 
-/** Clicks a design element and waits for `done`; `request` also opens its discussion composer. */
-export async function pickElement(window, selector, description, done, { shift = false, request = false } = {}) {
+/** Opens the dialog's "…" menu and chooses the entry `label`. */
+export async function chooseSelectionMenuEntry(window, label) {
+  await window.click(SELECTION_MENU);
+  await window.waitForSelector('[role="menu"]');
+  await chooseMenuEntry(window, label);
+}
+
+/**
+ * The entries of the dialog's "…" menu (label, disabled, tooltip), opening it and closing it again.
+ * The button is clicked in the page: a properties panel that lies over a narrow stage covers part of the dialog.
+ */
+export async function selectionMenuEntries(window) {
+  await window.evaluate(`document.querySelector(${JSON.stringify(SELECTION_MENU)}).click()`);
+  await window.waitForSelector('[role="menu"]');
+  const entries = await window.evaluate(`[...document.querySelectorAll('[role="menu"] .ps-menu-item')].map((item) => ({
+    label: item.querySelector(".ps-menu-label")?.textContent ?? "",
+    disabled: item.disabled,
+    title: item.title,
+  }))`);
+  await window.press("Escape");
+  await window.waitUntil("the selection menu to close", () => window.evaluate(`document.querySelector('[role="menu"]') === null`));
+  return entries;
+}
+
+/** Clicks a design element and waits for `done`. */
+export async function pickElement(window, selector, description, done, { shift = false } = {}) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const point = await designElementPoint(window, selector);
     await window.hoverAt(point.x, point.y);
     await window.clickAt(point.x, point.y, { shift });
     try {
       await window.waitUntil(description, done, { timeout: 4_000 });
-      if (request) await openDesignRequest(window);
       return;
     } catch (error) {
       if (attempt === 3) throw error;
@@ -189,7 +232,7 @@ export async function pickElement(window, selector, description, done, { shift =
 }
 
 /** The Area tool in the design bar (SPEC-024 T4.7). */
-export const AREA_TOOL = `${DESIGN_BAR} button[aria-label="Area"]`;
+export const AREA_TOOL = `${DESIGN_BAR} button[aria-label="Point or area"]`;
 
 /**
  * Drags with the real mouse over the design from `from` to `to`, points in the design's CSS pixels
@@ -241,7 +284,7 @@ export const dialogState = (window) =>
         return shown === undefined ? null : shown.textContent;
       })(),
       reason: dialog.querySelector(".design-selection-reason")?.textContent ?? null,
-      starters: [...dialog.querySelectorAll(".design-starters button")].map((button) => button.textContent),
+      starters: [...dialog.querySelectorAll(".composer-suggestions [role=option]")].map((option) => option.textContent),
       value: field?.value ?? null,
       focused: field !== null && document.activeElement === field,
     };

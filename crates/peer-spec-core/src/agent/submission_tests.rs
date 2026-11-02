@@ -467,6 +467,119 @@ fn a_suggested_reply_is_sent_once_and_refused_once_stale() {
     );
 }
 
+/// SPEC-034 D10: choosing options of the own agent's latest answer posts one message that names
+/// them and acts on it; the transcript then marks the chosen cards; the choice is made once (the
+/// same receipt again, even for other options); a choice that does not fit the block, an answer
+/// without options or one that is no longer the latest is refused.
+#[test]
+fn an_option_choice_is_sent_once_and_marked_on_the_cards() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    let conversation = fixture.conversation_id.clone();
+    let trigger = app.latest_human_message(&conversation).unwrap().unwrap();
+    let answer = uuid::Uuid::new_v4().to_string();
+    let body = "Three styles:\n\n```peer-spec-options\n{\"question\": \"Which button?\", \"multiple\": true, \"options\": [\
+        {\"title\": \"Solid\", \"description\": \"Filled.\", \"preview\": \"<button>Send</button>\"},\
+        {\"title\": \"Outline\", \"description\": \"Border only.\"},\
+        {\"title\": \"Text\", \"description\": \"No border.\"}]}\n```\n";
+    crate::conversations::append_agent_message(
+        &app.writer().unwrap().store.connection,
+        &conversation,
+        &answer,
+        body,
+        "codex:fixture",
+        &trigger.id,
+        &[],
+    )
+    .unwrap();
+    let cards = |app: &Workbench| {
+        app.list_messages(&conversation, 0)
+            .unwrap()
+            .into_iter()
+            .find(|message| message.id == answer)
+            .unwrap()
+            .html
+    };
+    let before = cards(&app);
+    assert!(before.contains("data-ps-options=\"multiple\""), "{before}");
+    assert!(!before.contains("is-answered") && !before.contains("is-chosen"));
+
+    for refused in [&[][..], &[1, 1], &[3]] {
+        assert!(
+            matches!(
+                app.send_option_choice(&conversation, &answer, refused),
+                Err(WorkbenchError::InvalidInput(_))
+            ),
+            "{refused:?}"
+        );
+    }
+    let receipt = app
+        .send_option_choice(&conversation, &answer, &[2, 0])
+        .unwrap();
+    let posted = app.latest_human_message(&conversation).unwrap().unwrap();
+    assert_eq!(posted.id, receipt.message_id);
+    assert_eq!(posted.body, "- Option 1 — Solid\n- Option 3 — Text");
+    let after = cards(&app);
+    assert!(after.contains("peer-options is-answered"), "{after}");
+    assert_eq!(after.matches("is-chosen").count(), 2, "{after}");
+    assert!(
+        after.contains("class=\"peer-option is-chosen\" data-ps-option=\"0\""),
+        "{after}"
+    );
+    assert!(
+        after.contains("class=\"peer-option\" data-ps-option=\"1\""),
+        "{after}"
+    );
+
+    let count = app.list_messages(&conversation, 0).unwrap().len();
+    assert_eq!(
+        app.send_option_choice(&conversation, &answer, &[1])
+            .unwrap(),
+        receipt,
+        "the answer's options are chosen once"
+    );
+    assert_eq!(app.list_messages(&conversation, 0).unwrap().len(), count);
+    if let SubmitAction::TurnStarted { run_id } = &receipt.action {
+        await_terminal(&app, run_id);
+    }
+
+    // An answer without options offers nothing to choose; once someone wrote after it, it is stale.
+    let newer = uuid::Uuid::new_v4().to_string();
+    let latest = app.latest_human_message(&conversation).unwrap().unwrap();
+    crate::conversations::append_agent_message(
+        &app.writer().unwrap().store.connection,
+        &conversation,
+        &newer,
+        "No options here.",
+        "codex:fixture",
+        &latest.id,
+        &[],
+    )
+    .unwrap();
+    assert!(matches!(
+        app.send_option_choice(&conversation, &newer, &[0]),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    crate::conversations::post_question_answer(
+        &app.writer().unwrap().store.connection,
+        &conversation,
+        &uuid::Uuid::new_v4().to_string(),
+        "Something else",
+    )
+    .unwrap();
+    assert!(matches!(
+        app.send_option_choice(&conversation, &newer, &[0]),
+        Err(WorkbenchError::Conflict(_))
+    ));
+
+    app.scheduling.stop_and_join().unwrap();
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+}
+
 /// A message needs words or a file: blank text with at least one attachment is posted (a new
 /// discussion takes the first file's name as its provisional title), blank text with none is
 /// still refused and posts nothing.

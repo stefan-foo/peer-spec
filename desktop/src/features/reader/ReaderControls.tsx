@@ -120,7 +120,7 @@ function presentationOf(
   drawnByViewer: boolean,
 ): { fixed: ReaderMode | null; canZoom: boolean } {
   switch (kind) {
-    // A design is rendered in its frame (Read) or shown as its source; Show source in the design button switches.
+    // A design is rendered in its frame (Read) or shown as its source; the Read | Source control switches.
     case "Markdown":
     case "Design":
       return { fixed: null, canZoom: true };

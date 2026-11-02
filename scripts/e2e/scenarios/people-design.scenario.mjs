@@ -15,7 +15,7 @@ import {
   DESIGN_BUTTON,
   DESIGN_FRAME,
   DIALOG,
-  DIALOG_FIELD,
+  clickDialogField,
   SELECT,
   SELECT_TOOL,
   blockedList,
@@ -54,7 +54,7 @@ async function openShownDesign(window, path) {
 async function leaveDesignMode(window) {
   if ((await designButton(window))?.text !== "Done") return;
   await window.click(MAIN_BUTTON);
-  await window.waitUntil("design mode to end", async () => (await designButton(window))?.text === "Design mode");
+  await window.waitUntil("design mode to end", async () => (await designButton(window))?.text === "Design");
 }
 
 /** The own-change controls of the design bar as a guest sees them (Tweaks' tooltip read while hovered). */
@@ -109,7 +109,7 @@ export async function run(app) {
       await part("SCN-580 a Viewer sees Design mode disabled with the reason", async () => {
         await openShownDesign(guest, CHECKOUT);
         const button = await guest.waitUntil("the Design mode button", () => designButton(guest), { timeout: 20_000 });
-        must(button.text === "Design mode" && button.disabled && button.title === "Viewers read discussions",
+        must(button.text === "Design" && button.disabled && button.title === "Viewers read discussions",
           `The Viewer's Design mode button reads ${JSON.stringify(button)}; expected it disabled with "Viewers read discussions".`);
         await shots(guest, "guest-01-viewer-design-disabled");
       });
@@ -118,7 +118,11 @@ export async function run(app) {
         await openShareDialog(host, FIXTURE_SPECIFICATION);
         const dialog = `dialog[aria-label=${JSON.stringify(shareDialogName(FIXTURE_SPECIFICATION))}], dialog`;
         await choose(host, dialog, "Role of Anna", "commenter");
+        // Done is disabled while the role change is applied: a click before that is lost and the open dialog keeps the panel inert.
+        await host.waitUntil("Done to be enabled", () =>
+          host.evaluate(`[...document.querySelectorAll("dialog button")].some((button) => button.textContent === "Done" && !button.disabled)`));
         await host.clickByName("Done", { role: "button" });
+        await host.waitUntil("the Share dialog to close", () => host.evaluate(`document.querySelector("dialog[open]") === null`));
         await guest.waitUntil("Design mode to be enabled for the Commenter", async () => (await designButton(guest))?.disabled === false, { timeout: 60_000 });
       });
 
@@ -147,9 +151,9 @@ export async function run(app) {
         await leaveDesignMode(guest);
         await openShownDesign(guest, SELECT);
         if ((await guest.evaluate(`document.querySelector(${JSON.stringify(SELECT_TOOL)})?.getAttribute("aria-pressed")`)) !== "true") await enterDesignMode(guest);
-        await pickElement(guest, "#pay", "the dialog on the pay button", async () => (await dialogState(guest))?.quote.includes("Button “Pay”") ?? false, { request: true });
+        await pickElement(guest, "#pay", "the dialog on the pay button", async () => (await dialogState(guest))?.quote.includes("Button “Pay”") ?? false);
         await setRecipient(guest, DIALOG, "chat");
-        await guest.click(DIALOG_FIELD);
+        await clickDialogField(guest);
         await guest.type(REQUEST_WORDS);
         await guest.screenshot("guest-03-request");
         await guest.press("Enter");

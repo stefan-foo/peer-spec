@@ -474,9 +474,64 @@ fn a_steer_is_confirmed_when_opencode_records_it_and_lands_in_the_turn() {
     assert!(
         messages
             .iter()
-            .any(|message| message.body == "First.\n\nSteered."),
+            .any(|message| message.body == "Steered."),
         "{messages:?}"
     );
+    assert_eq!(commentary(&server, &run.run_id), ["First."]);
+}
+
+/// The commentary rows of a run, in order (SPEC-034 D5).
+fn commentary(server: &FakeServer, run_id: &str) -> Vec<String> {
+    server
+        .app
+        .run_work_steps(run_id)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .filter(|step| step.kind == crate::agent::RunWorkStepKind::Commentary)
+        .map(|step| step.detail.unwrap_or_default())
+        .collect()
+}
+
+/// SPEC-034 D5: the turn's last text part is the answer; earlier parts are commentary rows in
+/// order, never joined into the answer.
+#[test]
+fn earlier_text_parts_are_commentary_and_the_last_is_the_answer() {
+    let server = FakeServer::with_turns(json!([[
+        {"text":"Reading the plan."},
+        {"reasoning":"The room is next."},
+        {"text":"Then the room."},
+        {"text":"I refined the stock shelf."}
+    ]]));
+    let run = server.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    assert_eq!(
+        commentary(&server, &run.run_id),
+        ["Reading the plan.", "Then the room."]
+    );
+    // Each commentary row stays where its text was written, around the reasoning.
+    let kinds: Vec<_> = server
+        .app
+        .run_work_steps(&run.run_id)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .map(|step| step.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            crate::agent::RunWorkStepKind::Commentary,
+            crate::agent::RunWorkStepKind::ReasoningSummary,
+            crate::agent::RunWorkStepKind::Commentary
+        ]
+    );
+    let messages = server.messages();
+    assert!(
+        messages.iter().any(|body| body == "I refined the stock shelf."),
+        "{messages:?}"
+    );
+    assert!(!messages.iter().any(|body| body.contains("Reading the plan.")));
 }
 
 /// A message steered while an approval card waits is sent at once (it is Sent, not held back as

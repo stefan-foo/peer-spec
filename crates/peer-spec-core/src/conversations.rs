@@ -1677,8 +1677,8 @@ const MESSAGE_OWN_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.
                WHERE l.message_id=m.id ORDER BY l.ordinal) f
          HAVING count(*)>0),
      (SELECT json_group_array(json_object('screen_path',d.screen_path,'variant',d.variant,'role',d.role,
-             'attachment_id',d.attachment_id,'no_picture_reason',d.no_picture_reason))
-         FROM (SELECT g.screen_path,g.variant,g.role,g.no_picture_reason,l.attachment_id
+             'place',d.place,'attachment_id',d.attachment_id,'no_picture_reason',d.no_picture_reason))
+         FROM (SELECT g.screen_path,g.variant,g.role,g.place,g.no_picture_reason,l.attachment_id
                FROM design_pictures g LEFT JOIN message_attachments l
                  ON l.message_id=g.message_id AND l.ordinal=g.attachment_ordinal
                WHERE g.message_id=m.id ORDER BY g.ordinal) d
@@ -1694,12 +1694,14 @@ const MESSAGE_OWN_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.
 pub(super) const PERSON_JOIN: &str = "JOIN people p ON p.id=v.person_id LEFT JOIN people a ON a.id=m.addressed_agent_owner
      LEFT JOIN message_agent_outcomes o ON o.message_id=m.id LEFT JOIN people op ON op.id=o.agent_owner";
 
-/// What renders the messages of one read: the reader of agent and person tokens on this device and
-/// the specification references resolve against (`spec_references`). Built once per read, never
-/// kept across reads.
+/// What renders the messages of one read: the reader of agent and person tokens on this device,
+/// the specification references resolve against (`spec_references`) and the options the person
+/// chose from agent answers of the discussion, by answer (SPEC-034 D10). Built once per read,
+/// never kept across reads.
 pub(super) struct MessageReaders {
     tokens: crate::peer_tokens::PeerTokenReader,
     references: crate::spec_references::MessageReferences,
+    option_choices: std::collections::HashMap<String, Vec<u32>>,
 }
 
 /// Maps [`MESSAGE_COLUMNS`], rendering the body's tokens and references for `readers`.
@@ -1719,16 +1721,19 @@ fn message_row(
             author.is_local_human(),
             r.get(23)?,
         )?;
+        let id: String = r.get(0)?;
+        let html = crate::reader::render_discussion_message(
+            &body,
+            &readers.tokens,
+            &readers.references,
+            readers.option_choices.get(&id).map(Vec::as_slice),
+        );
         Ok(Message {
-            id: r.get(0)?,
+            id,
             conversation_id: r.get(1)?,
             ordinal: r.get(2)?,
             version: r.get(3)?,
-            html: crate::reader::render_discussion_message(
-                &body,
-                &readers.tokens,
-                &readers.references,
-            ),
+            html,
             body,
             actor: r.get(5)?,
             author,
@@ -1803,13 +1808,17 @@ fn message_row(
 }
 
 impl Workbench {
-    /// The readers of the messages of `conversation` read now on `connection`.
+    /// The readers of the messages of `conversation` read now on `connection`, with the options
+    /// the person chose from its answers.
     pub(super) fn message_readers(
         &self,
         connection: &Connection,
         conversation: &Conversation,
     ) -> Result<MessageReaders, WorkbenchError> {
-        self.readers_for(connection, conversation.specification_id.as_deref())
+        Ok(MessageReaders {
+            option_choices: crate::agent::submission::option_choices(connection, &conversation.id)?,
+            ..self.readers_for(connection, conversation.specification_id.as_deref())?
+        })
     }
 
     fn readers_for(
@@ -1824,6 +1833,7 @@ impl Workbench {
                 connection,
                 specification_id,
             ),
+            option_choices: std::collections::HashMap::new(),
         })
     }
 
@@ -1836,10 +1846,12 @@ impl Workbench {
     ) -> Result<String, WorkbenchError> {
         let reads = self.core.reads()?;
         let readers = self.readers_for(&reads, specification_id)?;
+        // A running turn's answer has no choice yet.
         Ok(crate::reader::render_discussion_message(
             markdown,
             &readers.tokens,
             &readers.references,
+            None,
         ))
     }
 }
@@ -1980,6 +1992,26 @@ pub(crate) fn offered_reply(
         None => return Ok(None),
     };
     Ok(replies.into_iter().nth(index))
+}
+
+/// The body of agent answer `message_id` while the person can still answer it from the
+/// transcript (its options block, SPEC-034 D10): the discussion's latest message, written by the
+/// local person's own agent, as for [`offered_reply`]. `None` otherwise.
+pub(crate) fn latest_own_answer(
+    connection: &Connection,
+    conversation_id: &str,
+    message_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    Ok(connection
+        .query_row(
+            "SELECT v.body FROM messages m
+             JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
+             WHERE m.id=?1 AND m.conversation_id=?2 AND v.person_id=?3 AND v.actor<>'local-human'
+               AND m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=?2)",
+            params![message_id, conversation_id, crate::people::SELF_PERSON_ID],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 /// Refuses `replies_to` unless it names a message of `conversation_id`.

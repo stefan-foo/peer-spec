@@ -171,7 +171,8 @@ fn wait(
                 ));
             }
         };
-        match stream.line(&line, expected)? {
+        // A compaction records no work steps.
+        match stream.line(&line, expected, 0)? {
             Line::Compacted => boundary = true,
             Line::Finished(finished) => {
                 if finished.session_id != expected.session_id {

@@ -14,7 +14,7 @@ import { StepFailure } from "../window.mjs";
 import { TRANSCRIPT, transcriptShows } from "./conversation-steps.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { PANEL, addFixtureProject, pinDiscussionsPanel, setRecipient, showDiscussionsPanel, showPanelList } from "./fixture-project.mjs";
-import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, SELECT, TRAY, dialogState, enterDesignMode, inDesign, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
+import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, SELECT, TRAY, chooseSelectionMenuEntry, dialogState, enterDesignMode, inDesign, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
 
 export const name = "design-screenshot";
 export const description =
@@ -40,7 +40,7 @@ const turnStarts = (requests) =>
     : [];
 
 async function select(window, selector, quote) {
-  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false, { request: true });
+  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false);
   await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
 }
 
@@ -88,10 +88,10 @@ export async function run(app) {
   await select(window, "#pay", "Button “Pay”");
   await setRecipient(window, DIALOG, "own_agent");
   await say(window, "one");
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await select(window, "#total", "Paragraph");
   await say(window, "two");
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await select(window, "#back", "Button “Back”");
   await say(window, "three");
   // Where the frame is drawn and the design's CSS size of its part the floating Discussions panel leaves
