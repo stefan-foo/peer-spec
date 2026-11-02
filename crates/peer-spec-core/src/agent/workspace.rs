@@ -1475,13 +1475,7 @@ pub(crate) fn replace_copy_file(
         ));
     }
     let parent = files::create_folders(&root, path.parent().as_ref())?;
-    let stage = format!("{SYNC_STAGE_PREFIX}{}", uuid::Uuid::new_v4());
-    let mut staged =
-        platform::create_new_child_file(&parent, stage.as_ref(), AccessMode::SHARED_FILE)?;
-    staged.write_all(bytes)?;
-    staged.sync_all()?;
-    drop(staged);
-    platform::rename_replace(&parent, stage.as_ref(), &parent, path.file_name().as_ref())?;
+    files::replace_file(&parent, path.file_name(), bytes)?;
     let written = files::open_child(&parent, path.file_name(), false)?;
     Ok(CopyFile {
         relative_path: path.as_str().to_owned(),

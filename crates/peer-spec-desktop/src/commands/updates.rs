@@ -8,6 +8,7 @@ use peer_spec_core::{Lane, WorkbenchError, WorkbenchFailure};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime, State};
 
+use super::shutdown::release_workbench;
 use super::{failure, submit, workbench};
 use crate::state::LaunchedWorkbench;
 use crate::updates::{UpdateStatus, Updates};
@@ -94,36 +95,28 @@ pub async fn install_update<R: Runtime>(
     let (update, bytes) = updates
         .begin_install(&app)
         .map_err(|message| failure(WorkbenchError::InvalidInput(message)))?;
-    let prepared = match crate::updates::prepare_install(&update, &bytes) {
+    let prepared = match crate::updates::prepare_install(&update, bytes) {
         Ok(prepared) => prepared,
-        Err(message) => {
-            updates.end_install(&app, update, bytes, None);
+        Err(prepare_failure) => {
+            updates.end_install(&app, prepare_failure.bytes, None);
             return Err(failure(WorkbenchError::Unavailable(format!(
-                "The update could not be prepared: {message}"
+                "The update could not be prepared: {}",
+                prepare_failure.message
             ))));
         }
     };
-    let releasing = app.clone();
-    // The core's close joins workers within its own bound; it blocks, so it runs off the
-    // runtime's threads.
-    let released = tauri::async_runtime::spawn_blocking(move || {
-        releasing.state::<LaunchedWorkbench>().release()
-    })
-    .await
-    .map_err(|error| failure(WorkbenchError::Unavailable(error.to_string())))
-    .and_then(|released| released);
-    if let Err(error) = released {
-        updates.end_install(&app, update, bytes, None);
+    if let Err(error) = release_workbench(&app).await {
+        updates.end_install(&app, prepared.into_bytes(), None);
         return Err(error);
     }
-    match crate::updates::start_install(&app, prepared) {
+    match crate::updates::start_install(&app, &prepared) {
         Ok(()) => Ok(InstallOutcome::Started),
         Err(message) => {
             crate::log::warning(
                 "desktop.updates",
                 format_args!("the update installer did not start: {message}"),
             );
-            updates.end_install(&app, update, bytes, Some(message.clone()));
+            updates.end_install(&app, prepared.into_bytes(), Some(message.clone()));
             Ok(InstallOutcome::NotStarted { message })
         }
     }

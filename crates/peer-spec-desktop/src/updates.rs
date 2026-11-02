@@ -15,7 +15,6 @@
 //! preference and application job, `state` for the release and `external_launch` on Linux.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use peer_spec_core::{Cancellation, Lane, execution};
@@ -157,8 +156,8 @@ struct Inner {
     state: UpdateState,
     /// The plugin's description of the update in `state`, for downloading it.
     pending: Option<Update>,
-    /// The update that was downloaded and its verified artifact while `state` is ready.
-    verified: Option<(Update, Vec<u8>)>,
+    /// The verified artifact of the update in `pending` while `state` is ready.
+    verified: Option<Vec<u8>>,
     automatic_checks: Option<bool>,
     last_checked_at: Option<u64>,
     /// When the last check finished, for the schedule.
@@ -168,11 +167,10 @@ struct Inner {
     revision: u64,
 }
 
-/// The schedule thread and its stop signal.
+/// The schedule's stop signal.
 #[derive(Default)]
 struct Schedule {
     stopped: Arc<(Mutex<bool>, Condvar)>,
-    thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Updates {
@@ -226,12 +224,11 @@ impl Updates {
                     });
                 }
             });
-        match thread {
-            Ok(thread) => *lock(&self.schedule.thread) = Some(thread),
-            Err(error) => crate::log::warning(
+        if let Err(error) = thread {
+            crate::log::warning(
                 "desktop.updates",
                 format_args!("could not start automatic update checks: {error}"),
-            ),
+            );
         }
     }
 
@@ -240,7 +237,6 @@ impl Updates {
         let (flag, signal) = &*self.schedule.stopped;
         *flag.lock().unwrap_or_else(PoisonError::into_inner) = true;
         signal.notify_all();
-        lock(&self.schedule.thread).take();
     }
 
     /// The current status, after reading the saved switch again on the interactive lane.
@@ -381,7 +377,7 @@ impl Updates {
                     inner.state = UpdateState::Ready {
                         update: available(&update),
                     };
-                    inner.verified = Some((update, bytes));
+                    inner.verified = Some(bytes);
                 }
                 Err(error) => {
                     let message = error.to_string();
@@ -418,38 +414,48 @@ impl Updates {
         app: &AppHandle<R>,
     ) -> Result<(Update, Vec<u8>), String> {
         let taken = {
-            let mut inner = self.lock();
-            let UpdateState::Ready { update } = &inner.state else {
+            let mut guard = self.lock();
+            let inner = &mut *guard;
+            // The bytes are taken only once the state is ready, so a refused install keeps them.
+            let (UpdateState::Ready { update: announced }, Some(update)) =
+                (&inner.state, inner.pending.clone())
+            else {
                 return Err("No downloaded update is ready to install.".to_owned());
             };
-            let update = update.clone();
-            let Some(verified) = inner.verified.take() else {
+            let announced = announced.clone();
+            let Some(bytes) = inner.verified.take() else {
                 return Err("No downloaded update is ready to install.".to_owned());
             };
-            inner.state = UpdateState::Installing { update };
-            verified
+            inner.state = UpdateState::Installing { update: announced };
+            (update, bytes)
         };
         self.announce(app);
         Ok(taken)
     }
 
-    /// Returns an update whose install did not start to `ready` (its installer could not be
-    /// prepared or the data directory could not be released) or to failed (the installer could
-    /// not start after the release).
+    /// Returns the update being installed to `ready` with its verified `bytes` (its installer
+    /// could not be prepared or the data directory could not be released) or, with a `failure`,
+    /// to failed (the installer could not start after the release; `bytes` are dropped).
     pub(crate) fn end_install<R: Runtime>(
         &self,
         app: &AppHandle<R>,
-        update: Update,
         bytes: Vec<u8>,
         failure: Option<String>,
     ) {
         {
             let mut inner = self.lock();
-            let announced = available(&update);
+            let UpdateState::Installing { update } = &inner.state else {
+                crate::log::warning(
+                    "desktop.updates",
+                    format_args!("an install ended while none was running"),
+                );
+                return;
+            };
+            let announced = update.clone();
             match failure {
                 None => {
                     inner.state = UpdateState::Ready { update: announced };
-                    inner.verified = Some((update.clone(), bytes));
+                    inner.verified = Some(bytes);
                 }
                 Some(message) => {
                     inner.state = UpdateState::Failed {
@@ -459,7 +465,6 @@ impl Updates {
                     };
                 }
             }
-            inner.pending = Some(update);
         }
         self.announce(app);
     }
@@ -473,13 +478,27 @@ impl Updates {
         if launched_at.elapsed() < FIRST_CHECK_DELAY {
             return false;
         }
-        let automatic = read_automatic_checks(app).await;
-        let mut inner = self.lock();
-        inner.automatic_checks = automatic;
-        automatic == Some(true)
-            && inner
+        let (recent, known) = {
+            let inner = self.lock();
+            let recent = inner
                 .last_checked
-                .is_none_or(|last| last.elapsed() >= CHECK_INTERVAL)
+                .is_some_and(|last| last.elapsed() < CHECK_INTERVAL);
+            (recent, inner.automatic_checks)
+        };
+        if recent {
+            return false;
+        }
+        // The switch is kept current by every read and save; while it is still unknown, the
+        // saved one is read once a check is due.
+        let automatic = match known {
+            Some(automatic) => Some(automatic),
+            None => {
+                let automatic = read_automatic_checks(app).await;
+                self.lock().automatic_checks = automatic;
+                automatic
+            }
+        };
+        automatic == Some(true)
     }
 
     fn snapshot(&self, inner: &Inner) -> UpdateStatus {
@@ -514,10 +533,6 @@ impl Updates {
         // Every write leaves `Inner` consistent before a call that could panic.
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The update a state carries, if any.
@@ -691,44 +706,75 @@ fn support(feed: Option<&Url>, overridden: bool, installed: bool) -> UpdateSuppo
     }
 }
 
-/// An update whose install can start once the data directory is released. On Windows the
-/// verified installer is already written, so a full disk refuses the install while storage is
-/// still open.
+/// An update whose install can start once the data directory is released, holding the verified
+/// bytes so that a release that fails can return them ([`PreparedInstall::into_bytes`]). On
+/// Windows the verified installer is already written, so a full disk refuses the install while
+/// storage is still open.
 pub(crate) struct PreparedInstall {
     #[cfg(target_os = "windows")]
     installer: std::path::PathBuf,
     #[cfg(target_os = "macos")]
     update: Update,
-    #[cfg(target_os = "macos")]
     bytes: Vec<u8>,
+}
+
+impl PreparedInstall {
+    /// The verified bytes, to return the update to ready.
+    pub(crate) fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+}
+
+/// An installer that could not be prepared, with the verified bytes handed back.
+pub(crate) struct PrepareFailure {
+    pub(crate) message: String,
+    pub(crate) bytes: Vec<u8>,
 }
 
 /// Writes the verified installer to a new folder under the temporary directory (Windows).
 #[cfg(target_os = "windows")]
-pub(crate) fn prepare_install(update: &Update, bytes: &[u8]) -> Result<PreparedInstall, String> {
+pub(crate) fn prepare_install(
+    update: &Update,
+    bytes: Vec<u8>,
+) -> Result<PreparedInstall, PrepareFailure> {
     let folder = std::env::temp_dir()
         .join("peer-spec-updates")
         .join(format!("{}-{}", std::process::id(), unix_millis()));
     let installer = folder.join(format!("Peer Spec_{}_x64-setup.exe", update.version));
-    std::fs::create_dir_all(&folder)
-        .and_then(|()| std::fs::write(&installer, bytes))
-        .map_err(|error| format!("the installer could not be written: {error}"))?;
-    Ok(PreparedInstall { installer })
+    if let Err(error) = std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::write(&installer, &bytes))
+    {
+        return Err(PrepareFailure {
+            message: format!("the installer could not be written: {error}"),
+            bytes,
+        });
+    }
+    Ok(PreparedInstall { installer, bytes })
 }
 
 /// Keeps the verified bundle for the plugin's install (macOS, not validated, D12).
 #[cfg(target_os = "macos")]
-pub(crate) fn prepare_install(update: &Update, bytes: &[u8]) -> Result<PreparedInstall, String> {
+pub(crate) fn prepare_install(
+    update: &Update,
+    bytes: Vec<u8>,
+) -> Result<PreparedInstall, PrepareFailure> {
     Ok(PreparedInstall {
         update: update.clone(),
-        bytes: bytes.to_vec(),
+        bytes,
     })
 }
 
 /// Linux packages are not installed by Peer Spec (D12): the download link applies instead.
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-pub(crate) fn prepare_install(_update: &Update, _bytes: &[u8]) -> Result<PreparedInstall, String> {
-    Err("Peer Spec cannot install packages on this system; download the update instead.".into())
+pub(crate) fn prepare_install(
+    _update: &Update,
+    bytes: Vec<u8>,
+) -> Result<PreparedInstall, PrepareFailure> {
+    Err(PrepareFailure {
+        message: "Peer Spec cannot install packages on this system; download the update instead."
+            .into(),
+        bytes,
+    })
 }
 
 /// Starts the prepared installer after the release and exits the application (Windows): outside
@@ -738,7 +784,7 @@ pub(crate) fn prepare_install(_update: &Update, _bytes: &[u8]) -> Result<Prepare
 #[cfg(target_os = "windows")]
 pub(crate) fn start_install<R: Runtime>(
     app: &AppHandle<R>,
-    prepared: PreparedInstall,
+    prepared: &PreparedInstall,
 ) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     use std::process::Stdio;
@@ -761,7 +807,7 @@ pub(crate) fn start_install<R: Runtime>(
 #[cfg(target_os = "macos")]
 pub(crate) fn start_install<R: Runtime>(
     app: &AppHandle<R>,
-    prepared: PreparedInstall,
+    prepared: &PreparedInstall,
 ) -> Result<(), String> {
     prepared
         .update
@@ -773,7 +819,7 @@ pub(crate) fn start_install<R: Runtime>(
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub(crate) fn start_install<R: Runtime>(
     _app: &AppHandle<R>,
-    _prepared: PreparedInstall,
+    _prepared: &PreparedInstall,
 ) -> Result<(), String> {
     Err("Peer Spec cannot install packages on this system; download the update instead.".into())
 }

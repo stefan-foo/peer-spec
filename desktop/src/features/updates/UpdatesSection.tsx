@@ -1,17 +1,18 @@
 import { type ReactElement, useEffect } from "react";
 
-import { Button, InlineNotice, Switch, Tooltip } from "../../components";
+import { InlineNotice, Switch, Tooltip } from "../../components";
 import { shortDate, timeOfDay } from "../../components/localTime";
 import type { UpdateStatus } from "../../generated/bindings";
 import { GuardedButton } from "../settings/GuardedButton";
 import { useSavedChoice } from "../settings/savedChoice";
 import { SettingsRow } from "../settings/SettingsRow";
 import { SettingsSection } from "../settings/SettingsSection";
+import { UpdateInstallButton } from "./UpdateInstallButton";
 import { UpdateNotes } from "./UpdateNotes";
-import { UpdateProgress } from "./UpdateProgress";
-import { checkNow, installAndRestart, openDownloadLink, setAutomaticChecks } from "./updateActions";
+import { UpdateStateNotices } from "./UpdateStateNotices";
+import { checkNow, setAutomaticChecks } from "./updateActions";
 import { carriedUpdate, useUpdateStatus } from "./updateStatusStore";
-import { updateFailureTitle, updateNotes, updateStateText, updatesUnavailableReason } from "./updateModel";
+import { updateNotes, updateStateText, updatesUnavailableReason } from "./updateModel";
 import { useUpdateAction } from "./useUpdateAction";
 
 import "./updates.css";
@@ -72,7 +73,6 @@ export function UpdatesSection(): ReactElement | null {
   const unavailable = updatesUnavailableReason(status);
   const update = carriedUpdate(status);
   const state = status.state;
-  const downloads = status.support.kind === "supported" && status.support.method === "download";
   const notes = update === null ? null : updateNotes(update);
   const working = state.kind === "checking" || state.kind === "downloading" || state.kind === "installing";
   return (
@@ -91,28 +91,9 @@ export function UpdatesSection(): ReactElement | null {
         >
           Check now
         </GuardedButton>
-        {update !== null && (
-          <Button
-            variant="prominent"
-            disabled={state.kind === "downloading" || state.kind === "installing" || action.busy}
-            onClick={() => {
-              action.run(
-                downloads
-                  ? openDownloadLink
-                  : async () => {
-                      await installAndRestart(state);
-                    },
-              );
-            }}
-          >
-            {downloads ? "Download" : "Install and restart"}
-          </Button>
-        )}
+        {update !== null && <UpdateInstallButton status={status} action={action} />}
       </SettingsRow>
-      <UpdateProgress state={state} />
-      {state.kind === "failed" && (
-        <InlineNotice title={updateFailureTitle(state.stage)}>{state.message}</InlineNotice>
-      )}
+      <UpdateStateNotices state={state} />
       {action.failure !== null && <InlineNotice>{action.failure}</InlineNotice>}
       {notes !== null && (
         <details className="settings-details">

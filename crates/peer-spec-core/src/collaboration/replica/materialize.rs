@@ -10,11 +10,10 @@ use super::sink::{Sink, failure};
 use crate::collaboration::protocol::scalar::{Sha256Digest, WireUuid};
 use crate::collaboration::share::ReplicaFailure;
 use crate::execution::recover_lock;
-use crate::platform::{self, AccessMode};
 use crate::spec_path::SpecPath;
 use crate::{ChangeKind, WorkbenchError, files};
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Folder of all replicas inside the data directory.
@@ -185,18 +184,7 @@ fn write_folder(
             ));
         }
         let parent = files::create_folders(&held, path.parent().as_ref())?;
-        let stage = format!(".peerspec-replica-{}.tmp", uuid::Uuid::new_v4());
-        let mut staged =
-            platform::create_new_child_file(&parent, stage.as_ref(), AccessMode::SHARED_FILE)?;
-        staged.write_all(&bytes)?;
-        drop(staged);
-        if let Err(error) =
-            platform::rename_replace(&parent, stage.as_ref(), &parent, path.file_name().as_ref())
-        {
-            // The stage is ours; the rename's error is the one to report.
-            let _removed = files::remove_entry(&parent, &stage, false);
-            return Err(error.into());
-        }
+        files::replace_file(&parent, path.file_name(), &bytes)?;
         changed.push((relative_path.clone(), Some(digest.clone())));
     }
     remove_unlisted(&root, &root, manifest, &mut changed)?;

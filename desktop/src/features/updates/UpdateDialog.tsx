@@ -2,10 +2,11 @@ import type { ReactElement } from "react";
 
 import { Button, InlineNotice, ModalDialog } from "../../components";
 import type { AvailableUpdate, UpdateStatus } from "../../generated/bindings";
+import { UpdateInstallButton } from "./UpdateInstallButton";
 import { UpdateNotes } from "./UpdateNotes";
-import { UpdateProgress } from "./UpdateProgress";
-import { installAndRestart, openDownloadLink, postpone } from "./updateActions";
-import { updateFailureTitle, updateNotes } from "./updateModel";
+import { UpdateStateNotices } from "./UpdateStateNotices";
+import { postpone } from "./updateActions";
+import { updateNotes } from "./updateModel";
 import { useUpdateAction } from "./useUpdateAction";
 
 /**
@@ -24,8 +25,6 @@ export function UpdateDialog({
   onClose: () => void;
 }): ReactElement {
   const action = useUpdateAction();
-  const state = status.state;
-  const downloads = status.support.kind === "supported" && status.support.method === "download";
   const notes = updateNotes(update);
   return (
     <ModalDialog
@@ -35,10 +34,7 @@ export function UpdateDialog({
     >
       <div className="dialog-form">
         {notes !== null && <UpdateNotes notes={notes} />}
-        <UpdateProgress state={state} />
-        {state.kind === "failed" && (
-          <InlineNotice title={updateFailureTitle(state.stage)}>{state.message}</InlineNotice>
-        )}
+        <UpdateStateNotices state={status.state} />
         {action.failure !== null && <InlineNotice>{action.failure}</InlineNotice>}
         <div className="dialog-actions">
           <Button
@@ -52,22 +48,7 @@ export function UpdateDialog({
           >
             Later
           </Button>
-          <Button
-            variant="prominent"
-            autoFocus
-            disabled={state.kind === "downloading" || state.kind === "installing" || action.busy}
-            onClick={() => {
-              if (downloads) {
-                action.run(openDownloadLink);
-                return;
-              }
-              action.run(async () => {
-                if (await installAndRestart(state)) onClose();
-              });
-            }}
-          >
-            {downloads ? "Download" : "Install and restart"}
-          </Button>
+          <UpdateInstallButton status={status} action={action} autoFocus onQuitFlowRequested={onClose} />
         </div>
       </div>
     </ModalDialog>
