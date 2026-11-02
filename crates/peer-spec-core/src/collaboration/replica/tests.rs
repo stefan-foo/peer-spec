@@ -426,6 +426,39 @@ fn complete_objects_become_exact_files_and_a_removed_file_is_deleted() {
     assert!(!replica.folder().join("docs").exists());
 }
 
+/// A host's manifest path with a drive component (`C:/x.md`) once replaced the joined replica
+/// path and wrote into that drive's current folder; it is refused and nothing is written.
+#[cfg(windows)]
+#[test]
+fn a_host_path_with_a_drive_component_never_leaves_the_replica_folder() {
+    let mut replica = Replica::new("viewer");
+    replica.joined();
+    let current = std::env::current_dir().unwrap();
+    let Some(std::path::Component::Prefix(drive)) = current.components().next() else {
+        panic!("the current folder has no drive");
+    };
+    let drive = drive.as_os_str().to_str().unwrap().to_owned();
+    let name = format!("peerspec-escape-{}.md", uuid::Uuid::new_v4());
+    let bytes = b"escaped\n".to_vec();
+    let record = replica.record(
+        KnownEventKind::SourceRevisionPublished,
+        Actor::Host,
+        SourceRevisionBody {
+            files: vec![ManifestFile {
+                relative_path: format!("{drive}/{name}"),
+                digest: files::digest(&bytes),
+                size: bytes.len() as u64,
+            }],
+            proposal: None,
+            agent: None,
+        },
+    );
+    replica.sink.apply(&[record]).unwrap();
+    assert!(replica.sink.store_object(&sha256(&bytes), bytes).is_err());
+    assert!(!current.join(&name).exists());
+    assert!(!replica.folder().join(&name).exists());
+}
+
 #[test]
 fn an_own_post_is_sent_pending_and_committed_by_its_receipt() {
     let mut replica = Replica::new("editor");

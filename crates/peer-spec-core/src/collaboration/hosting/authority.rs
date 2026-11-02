@@ -771,7 +771,11 @@ impl ShareAuthority {
             }
             core.objects()
                 .install(&attachment.digest.to_string(), &bytes)?;
-            records.push(attachment.clone().into_record());
+            // The name is the host's own (`screen-N.png`/`.jpg`), never the guest's: Open hands
+            // the file to the operating system, which chooses a program by its extension.
+            let mut record = attachment.clone().into_record();
+            record.name = candidate.name;
+            records.push(record);
         }
         crate::attachments::replace_message(connection, message_id, &records)?;
         design_notes::record(

@@ -101,7 +101,10 @@ is accepted, with every file it changed, added or deleted (a rename is a deletio
 addition). The host checks each file against its own: a changed or deleted file must still be the
 version the agent read, and an added file must not exist yet. If any file fails, the whole
 suggestion is refused as out of date and the agent runs again on the latest version; nothing is
-applied in part. With **Apply agent edits automatically** off it waits in the host's review. Only
+applied in part. A suggestion that adds or changes an agent instruction file (`AGENTS.md`,
+`CLAUDE.md` and their local overrides, in any folder) or anything in `.agents`, `.claude`, `.codex`
+or `.opencode` is refused whole: the host's own agents would load it as trusted instructions.
+With **Apply agent edits automatically** off it waits in the host's review. Only
 the host reverts an applied suggestion; a joined specification offers no Revert. Both sides need
 this version of Peer Spec.
 
@@ -273,7 +276,8 @@ line.
 notes beside the shared history, which the `agent-requests` handshake still negotiates. The host
 refuses a message for an agent its owner has not brought into that discussion, accepts an outcome
 only from the agent's owner and sends outcomes to the others when they change and when they
-reconnect. Which message an agent's answer replies to (`replies_to`) is part of the answer's own
+reconnect. Approve starts the agent only on the version of the message its owner read: if the author
+corrected it meanwhile, the approval is refused and the owner reads the new text first. Which message an agent's answer replies to (`replies_to`) is part of the answer's own
 record, carried by every host and guest with no handshake, so each reader sees "Replying to ‹name›"
 under the right question; the host refuses a reply target on a person's message. Older builds are
 not served (SPEC-020 D11): the answer's reply target and the unfinished outcome are kept in the

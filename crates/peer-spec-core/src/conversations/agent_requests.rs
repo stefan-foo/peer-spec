@@ -507,6 +507,9 @@ pub(crate) struct PendingRequest {
     pub conversation_id: String,
     pub action: AddressedAction,
     pub author: PersonRef,
+    /// The current version of the message and its text; its author may correct it until an
+    /// agent answers.
+    pub version: i64,
     pub body: String,
 }
 
@@ -520,7 +523,7 @@ pub(crate) fn pending_request(
         .query_row(
             "SELECT m.conversation_id,m.addressed_action,m.addressed_agent_owner,m.person_id,m.actor,
                     EXISTS(SELECT 1 FROM message_agent_outcomes o WHERE o.message_id=m.id),
-                    v.body,p.id,p.label,p.is_self,p.pin
+                    v.body,p.id,p.label,p.is_self,p.pin,m.version
              FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
              JOIN people p ON p.id=m.person_id WHERE m.id=?1",
             [message_id],
@@ -534,12 +537,13 @@ pub(crate) fn pending_request(
                     row.get::<_, bool>(5)?,
                     row.get::<_, String>(6)?,
                     crate::people::person_ref(row, 7)?,
+                    row.get::<_, i64>(11)?,
                 ))
             },
         )
         .optional()?
         .ok_or_else(|| WorkbenchError::NotFound("The message does not exist.".into()))?;
-    let (conversation_id, action, owner, person, actor, decided, body, author) = row;
+    let (conversation_id, action, owner, person, actor, decided, body, author, version) = row;
     let action = match (action, owner.as_deref()) {
         (Some(action), Some(crate::people::SELF_PERSON_ID))
             if person != crate::people::SELF_PERSON_ID
@@ -563,6 +567,7 @@ pub(crate) fn pending_request(
         conversation_id,
         action,
         author,
+        version,
         body,
     })
 }

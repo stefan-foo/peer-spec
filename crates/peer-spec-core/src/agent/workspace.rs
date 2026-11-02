@@ -1474,7 +1474,7 @@ pub(crate) fn replace_copy_file(
             "The agent’s copy no longer holds this result.".into(),
         ));
     }
-    let parent = folders(&root, path.parent().as_ref())?;
+    let parent = files::create_folders(&root, path.parent().as_ref())?;
     let stage = format!("{SYNC_STAGE_PREFIX}{}", uuid::Uuid::new_v4());
     let mut staged =
         platform::create_new_child_file(&parent, stage.as_ref(), AccessMode::SHARED_FILE)?;
@@ -2034,7 +2034,7 @@ fn write_file(
         }
         TargetSource::Object => crate::review::creation::object(objects.directory(), &file.digest)?,
     };
-    let parent = folders(root, path.parent().as_ref())?;
+    let parent = files::create_folders(root, path.parent().as_ref())?;
     let stage = format!("{SYNC_STAGE_PREFIX}{}", uuid::Uuid::new_v4());
     let mut staged =
         platform::create_new_child_file(&parent, stage.as_ref(), AccessMode::SHARED_FILE)?;
@@ -2044,26 +2044,6 @@ fn write_file(
     platform::rename_no_replace(&parent, stage.as_ref(), &parent, path.file_name().as_ref())?;
     let written = files::open_child(&parent, path.file_name(), false)?;
     Ok(stamp(&written.metadata()?, platform::file_index(&written)?))
-}
-
-/// Opens `relative` below `root`, creating each missing folder one name at a time.
-fn folders(root: &File, relative: Option<&SpecPath>) -> Result<File, WorkbenchError> {
-    let mut current = root.try_clone()?;
-    for name in relative.into_iter().flat_map(SpecPath::names) {
-        current = match files::open_child(&current, name, true) {
-            Ok(folder) => folder,
-            Err(error) if platform::open_refusal(&error) == Some(OpenRefusal::NotFound) => {
-                platform::create_child_directory(
-                    &current,
-                    name.as_ref(),
-                    AccessMode::SHARED_DIRECTORY,
-                )?;
-                files::open_child(&current, name, true)?
-            }
-            Err(error) => return Err(error.into()),
-        };
-    }
-    Ok(current)
 }
 
 /// The trash folder of one synchronization, created when the first entry is moved into it.

@@ -10,9 +10,11 @@ use super::sink::{Sink, failure};
 use crate::collaboration::protocol::scalar::{Sha256Digest, WireUuid};
 use crate::collaboration::share::ReplicaFailure;
 use crate::execution::recover_lock;
+use crate::platform::{self, AccessMode};
 use crate::spec_path::SpecPath;
 use crate::{ChangeKind, WorkbenchError, files};
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Folder of all replicas inside the data directory.
@@ -156,17 +158,22 @@ fn write_folder(
 ) -> Result<Vec<(String, Option<String>)>, WorkbenchError> {
     let row = crate::specification(&sink.core.catalog(), specification_id)?;
     let expected = crate::storage::spec_identity(&*sink.core.reads()?, specification_id)?;
-    // Refuses a folder that is no longer the registered one.
-    files::open_root(Path::new(&row.path), Some(&expected))?;
+    // Refuses a folder that is no longer the registered one. Every write is relative to this
+    // handle, one name at a time, so a host's path cannot leave the folder (a Windows drive
+    // component such as `C:` would replace a joined path) or follow a link.
+    let held = files::open_root(Path::new(&row.path), Some(&expected))?;
     let root = PathBuf::from(&row.path);
     let mut changed = Vec::new();
     for (relative_path, (digest, _)) in manifest {
         let path = SpecPath::parse(relative_path)?;
-        let target = files::os_path(&root, &path);
-        let current = match std::fs::read(&target) {
-            Ok(bytes) => Some(files::digest(&bytes)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.into()),
+        let current = match files::open_relative(&held, &path, false) {
+            Ok(mut file) => {
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes)?;
+                Some(files::digest(&bytes))
+            }
+            Err(WorkbenchError::NotFound(_)) => None,
+            Err(error) => return Err(error),
         };
         if current.as_deref() == Some(digest.as_str()) {
             continue;
@@ -177,15 +184,17 @@ fn write_folder(
                 "A stored replica object failed verification.".into(),
             ));
         }
-        let parent = target
-            .parent()
-            .ok_or_else(|| WorkbenchError::InvalidInput("A replica file has no folder.".into()))?;
-        std::fs::create_dir_all(parent)?;
-        let temporary = parent.join(format!(".peerspec-replica-{}.tmp", uuid::Uuid::new_v4()));
-        std::fs::write(&temporary, &bytes)?;
-        if let Err(error) = std::fs::rename(&temporary, &target) {
-            // The temporary file is ours; the rename's error is the one to report.
-            let _removed = std::fs::remove_file(&temporary);
+        let parent = files::create_folders(&held, path.parent().as_ref())?;
+        let stage = format!(".peerspec-replica-{}.tmp", uuid::Uuid::new_v4());
+        let mut staged =
+            platform::create_new_child_file(&parent, stage.as_ref(), AccessMode::SHARED_FILE)?;
+        staged.write_all(&bytes)?;
+        drop(staged);
+        if let Err(error) =
+            platform::rename_replace(&parent, stage.as_ref(), &parent, path.file_name().as_ref())
+        {
+            // The stage is ours; the rename's error is the one to report.
+            let _removed = files::remove_entry(&parent, &stage, false);
             return Err(error.into());
         }
         changed.push((relative_path.clone(), Some(digest.clone())));

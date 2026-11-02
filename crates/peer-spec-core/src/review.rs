@@ -558,12 +558,19 @@ fn require_peer_edit_bounds(rationale: &str, edits: &[RemoteEdit]) -> Result<(),
 
 /// The path of one file of a peer's agent edit ([`prepare_peer_publication`]): a specification
 /// path of a replaceable text kind, edited once per proposal. Spellings of one path (`./a.md`,
-/// `a.md`) are one file: `edited` holds the canonical paths, which the proposal records.
+/// `a.md`) are one file: `edited` holds the canonical paths, which the proposal records. A peer
+/// never changes agent instruction files: the host's own agents would load them as trusted
+/// instructions in their next turn.
 fn peer_edit_path(
     relative_path: &str,
     edited: &mut HashSet<SpecPath>,
 ) -> Result<SpecPath, WorkbenchError> {
     let path = SpecPath::parse(relative_path)?;
+    if crate::agent::repository::is_agent_instruction_path(&path) {
+        return Err(WorkbenchError::InvalidInput(
+            "Agent instruction files cannot be changed by other people.".into(),
+        ));
+    }
     if !edited.insert(path.clone()) {
         return Err(WorkbenchError::InvalidInput(
             "Overlapping replacements must be one coherent edit per file.".into(),
