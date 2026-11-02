@@ -164,7 +164,7 @@ export function useDesignFrameMessages(
         else now.selection.pick(message.Pick.pick, now.restoredPick(message.Pick.pick.offset));
       } else if ("Clear" in message) {
         // Nothing with a place under a point: no pin, and the selection stays.
-        if (now.tool === "inert" ? answeredPoint() === null : true) now.selection.clear(message.Clear.shift);
+        if (now.tool !== "inert" || answeredPoint() === null) now.selection.clear(message.Clear.shift);
       } else if ("Boxes" in message) {
         setReports(reportsOf(message.Boxes.places));
       } else if ("Key" in message && acting) {
