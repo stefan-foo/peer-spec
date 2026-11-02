@@ -174,3 +174,33 @@ fn a_failure_before_any_output_is_retried_automatically_once() {
         "one automatic retry per action"
     );
 }
+
+/// A turn whose agent context cannot continue is retried on its own at once, without the
+/// countdown, in a new context that reads the whole discussion: the person is not asked to start
+/// a new session.
+#[test]
+fn a_refused_context_is_retried_at_once_in_a_new_context() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    let (mut failed, body) = failed_turn(&app, &fixture);
+    failed.failure_kind = Some(RunFailureKind::ContextRefused);
+    failed.context_refused = true;
+    persistence::save(&app.writer().unwrap().store.connection, &failed).unwrap();
+    assert!(app.start_automatic_retry(&failed.run_id, false).unwrap());
+    let retry = app.list_agent_runs(&fixture.conversation_id).unwrap()[0].clone();
+    assert_ne!(retry.run_id, failed.run_id);
+    assert_ne!(retry.context_id, failed.context_id, "a new context");
+    assert_eq!(frozen_request(&app, &retry.run_id), (body, true));
+    assert_eq!(
+        automatic_retry_reason(&*app.core.reads().unwrap(), &retry.run_id).unwrap(),
+        None,
+        "no countdown"
+    );
+    app.stop_agent(&retry.run_id).unwrap();
+    await_terminal(&app, &retry.run_id);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+}
