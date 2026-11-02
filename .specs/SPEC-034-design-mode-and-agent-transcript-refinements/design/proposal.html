@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPEC-034 proposals</title>
+<style>
+/* Tokens mirror desktop/src/theme/tokens.css. */
+:root{
+  --paper:#ffffff; --chrome:#f5f6f8; --raised:#ffffff; --hover:rgba(20,30,50,.05);
+  --line:#e2e4e9; --text:#1c1e22; --text-2:#565b64; --text-3:#656a74;
+  --accent:#0b62d6; --accent-on:#ffffff; --accent-soft:#e6effc;
+  --attention:#a55a00; --attention-soft:#fbf0dc; --good:#17663a; --good-soft:#e4f3ea;
+  --code:#eef0f3; --shadow:0 0 0 .5px rgba(0,0,0,.12),0 8px 24px rgba(0,0,0,.16);
+  --font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
+  --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --paper:#1b1c1f; --chrome:#222327; --raised:#2b2d32; --hover:rgba(255,255,255,.06);
+  --line:#33353b; --text:#e7e8eb; --text-2:#a9adb5; --text-3:#979ca5;
+  --accent:#4a9bff; --accent-on:#08162b; --accent-soft:#1f3350;
+  --attention:#f0a845; --attention-soft:#3a2f1a; --good:#86dca8; --good-soft:#1b3326;
+  --code:#2a2c31; --shadow:0 0 0 .5px rgba(0,0,0,.6),0 8px 24px rgba(0,0,0,.45); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --paper:#1b1c1f; --chrome:#222327; --raised:#2b2d32; --hover:rgba(255,255,255,.06);
+  --line:#33353b; --text:#e7e8eb; --text-2:#a9adb5; --text-3:#979ca5;
+  --accent:#4a9bff; --accent-on:#08162b; --accent-soft:#1f3350;
+  --attention:#f0a845; --attention-soft:#3a2f1a; --good:#86dca8; --good-soft:#1b3326;
+  --code:#2a2c31; --shadow:0 0 0 .5px rgba(0,0,0,.6),0 8px 24px rgba(0,0,0,.45); color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--chrome);color:var(--text);font-family:var(--font);font-size:15px;line-height:1.55;padding:0 16px 80px}
+.wrap{max-width:1120px;margin:0 auto}
+header{padding-block:32px 4px}
+h1{font-size:26px;line-height:1.2;margin:0 0 8px}
+h2{font-size:19px;margin:0 0 4px}
+h3{font-size:14px;margin:0 0 6px}
+p{margin:0 0 10px;max-width:72ch}
+.lede{color:var(--text-2)}
+nav{position:sticky;top:0;z-index:5;background:var(--chrome);border-bottom:1px solid var(--line);margin-inline:-16px;padding:8px 16px;display:flex;gap:2px;flex-wrap:wrap}
+nav a{color:var(--text-2);text-decoration:none;padding:3px 9px;border-radius:6px;font-size:13px}
+nav a:hover{background:var(--hover);color:var(--text)}
+section{padding-block:26px 4px;border-top:1px solid var(--line);margin-top:22px}
+.eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3);font-weight:600}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;margin-top:12px}
+.opt{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0}
+.opt.rec{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent)}
+.opt .tag{display:inline-block;font-size:11px;font-weight:700;color:var(--accent);margin-left:6px}
+.opt ul{margin:6px 0 0;padding-left:18px;font-size:13.5px;color:var(--text-2)}
+.opt li{margin-bottom:3px}
+.q{background:var(--attention-soft);border:1px solid color-mix(in srgb,var(--attention) 35%,var(--line));border-radius:8px;padding:9px 13px;margin-top:12px;font-size:14px}
+.q b{color:var(--attention)}
+code{font-family:var(--mono);font-size:.86em;background:var(--code);padding:1px 5px;border-radius:4px}
+table{border-collapse:collapse;width:100%;font-size:13.5px;margin-top:10px;background:var(--paper);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--text-2);background:var(--chrome)}
+.scroll{overflow-x:auto}
+/* Mock at the app's compact density */
+.mock{font-size:12.5px;line-height:1.45;background:var(--paper);border:1px solid var(--line);border-radius:8px;margin-top:10px;overflow:hidden}
+.mock .row{display:flex;align-items:center;gap:8px;padding:5px 10px;color:var(--text-2)}
+.mock .row + .row{border-top:1px solid var(--line)}
+.mock .who{font-weight:600;color:var(--text);padding:8px 10px 0}
+.mock .ans{padding:2px 10px 8px;color:var(--text)}
+.mock .fold{color:var(--text-2);padding:2px 10px}
+.mock .fold::before{content:"› ";color:var(--text-3)}
+.mock .thumb{width:44px;height:28px;border-radius:4px;background:linear-gradient(135deg,#2c3e3a,#4c6b63);border:1px solid var(--line);flex:none}
+.mock .verb{color:var(--text-3)}
+.mock .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:6px;padding:2px 8px;background:var(--raised);color:var(--text)}
+.mock .btn{border:1px solid var(--line);border-radius:6px;padding:1px 8px;background:var(--raised);color:var(--text)}
+.mock .btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-on)}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:8px 10px}
+.card{border:1px solid var(--line);border-radius:6px;padding:6px;background:var(--raised)}
+.card .pv{height:38px;border-radius:4px;display:grid;place-items:center;margin-bottom:5px;background:var(--chrome)}
+.pill{display:inline-block;padding:3px 10px;font-size:11px}
+.page{position:relative;height:110px;background:linear-gradient(#2c3a37,#3d524d);margin:8px 10px;border-radius:5px}
+.pin{position:absolute;width:18px;height:18px;border-radius:50%;background:var(--accent);color:var(--accent-on);font-size:11px;display:grid;place-items:center;font-weight:700;box-shadow:0 0 0 2px #fff}
+.area{position:absolute;border:1.5px dashed #fff;border-radius:3px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="eyebrow">SPEC-034 · proposals · 2026-11-02</div>
+  <h1>Design mode and agent transcript: decisions</h1>
+  <p class="lede">These are the items your report left open. Each has a recommended option, outlined in blue. Reply with your picks, for example <code>P1 A, P2 A, P3 C…</code>, or edit any option. Only the options you approve get built.</p>
+  <p class="lede">Already being fixed without a proposal, because the report was clear:</p>
+  <ul class="lede">
+    <li>The design button reads just "Design". "Reveal design file" and "Show source" leave its menu, so no option appears twice.</li>
+    <li>Selecting an element opens Discuss at once, the Discuss button with the agent icon is gone, and the other options sit behind "…".</li>
+    <li>A stuck whole-page selection clears with Escape, and Ctrl+A no longer selects the app's own text.</li>
+    <li>OpenCode's "In progress" thought rows now finish.</li>
+    <li>With Full access, OpenCode can read folders outside the project, as Claude Code and Codex can.</li>
+  </ul>
+</header>
+<nav>
+  <a href="#p1">P1 Agent text</a><a href="#p2">P2 Applied bar</a><a href="#p3">P3 Screenshots</a>
+  <a href="#p4">P4 Pointing</a><a href="#p5">P5 Export</a><a href="#p6">P6 Options in chat</a>
+  
+</nav>
+
+<section id="p1">
+  <div class="eyebrow">T1, T2</div>
+  <h2>P1 · What happens to the agent's in-between text</h2>
+  <p>Today OpenCode posts every sentence it wrote during the turn as the answer, glued together ("variant.I refined…"). Codex and Claude Code post only their last message. The thinking rows already sit in the collapsed working section, which is also where T3 Code keeps them, so they stay there.</p>
+  <div class="opts">
+    <div class="opt rec"><h3>A · Fold it, like T3 Code <span class="tag">Recommended</span></h3>
+      <ul><li>While the agent works, its in-between sentences show as now, under "Cooking…".</li>
+      <li>When it finishes, only its last message becomes the answer. The earlier sentences become plain (not italic) rows in "Worked for 1m 20s", in order between the commands.</li>
+      <li>This works the same for OpenCode, Claude Code and Codex. Stopped or failed turns stay expanded.</li></ul>
+      <div class="mock"><div class="who">Agent</div><div class="fold">Worked for 5m 26s</div><div class="ans">I revised the specification.</div></div>
+    </div>
+    <div class="opt"><h3>B · Keep it all in the answer</h3>
+      <ul><li>Only the glue is fixed: each sentence starts a new paragraph.</li><li>Answers stay long and mix progress notes with results.</li></ul></div>
+    <div class="opt"><h3>C · Drop it after the turn</h3>
+      <ul><li>The same as A, but the in-between text is not kept once the turn ends, as Codex does today.</li><li>Less to read, but you lose the agent's reasoning trail.</li></ul></div>
+  </div>
+</section>
+
+<section id="p2">
+  <div class="eyebrow">T3</div>
+  <h2>P2 · The "Applied by your agent · Revert · Changes" bar</h2>
+  <p>It floats over the page with no way to close it. Selecting something hides it, but it comes back when you reopen the page.</p>
+  <div class="opts">
+    <div class="opt rec"><h3>A · Remove the floating bar <span class="tag">Recommended</span></h3>
+      <ul><li>Revert and Changes already sit on the change card in the discussion, so they stay there.</li>
+      <li>The design toolbar shows a small "Applied" chip for as long as the change can still be reverted. Clicking it opens a popover with Revert and Changes.</li>
+      <li>Nothing covers the page.</li></ul>
+      <div class="mock"><div class="row">Interact · Select · Area · … <span style="margin-left:auto" class="chip">✓ Applied</span></div></div></div>
+    <div class="opt"><h3>B · Keep it, make it closable</h3>
+      <ul><li>Add × to the bar. Closing is remembered for that change, so it doesn't come back.</li><li>The bar still covers the top of the page until closed.</li></ul></div>
+    <div class="opt"><h3>C · Show it briefly</h3>
+      <ul><li>The bar fades out after 6 seconds, or on any click. After that, Revert stays on the change card only.</li></ul></div>
+  </div>
+</section>
+
+<section id="p3">
+  <div class="eyebrow">T5</div>
+  <h2>P3 · How the agent checks its design work</h2>
+  <p>Today, after every design change, Peer Spec takes a picture, posts it as its own message ("How it looks at 1257 × 704") and starts a second agent turn to look at it. That happens even for one-word text changes. In Claude Code, Codex and Lovable, the agent asks for a screenshot itself when it needs one.</p>
+  <div class="opts">
+    <div class="opt rec"><h3>A · The agent asks for a picture <span class="tag">Recommended</span></h3>
+      <ul><li>Peer Spec gives the agent a <code>look at design</code> tool (screen, width).</li>
+      <li>The agent's note tells it to check layout and visual changes, and not text-only or trivial edits.</li>
+      <li>In the transcript, the call shows inside the turn as one compact row: "Viewed an image · Home at 1257 × 704", with a thumbnail that opens full size.</li>
+      <li>No Peer Spec message and no second turn. The automatic check is removed.</li></ul>
+      <div class="mock"><div class="row"><span class="verb">Viewed an image</span> Home at 1257 × 704 <span class="thumb" style="margin-left:auto"></span></div></div></div>
+    <div class="opt"><h3>B · Automatic, but compact</h3>
+      <ul><li>Keep the picture after every design change, but show it as the same "Viewed an image" row inside the turn instead of a separate message.</li><li>Every change still costs a picture and a check.</li></ul></div>
+    <div class="opt"><h3>C · A, plus a switch</h3>
+      <ul><li>The same as A, plus a per-project "Check designs after changes" switch, off by default, like Claude Code's auto-verify.</li></ul></div>
+  </div>
+  <p class="q"><b>Limit:</b> every provider needs a way to call the tool. Claude Code and OpenCode 1.x already take Peer Spec's extension tools. Codex and OpenCode 2.x need checking during the build, and where that fails, A falls back to B for those providers.</p>
+</section>
+
+<section id="p4">
+  <div class="eyebrow">T7</div>
+  <h2>P4 · Pointing at a spot so the agent knows where</h2>
+  <p>On Mermaid diagrams, A currently targets the whole diagram. It does not record where you clicked. In the design view, Area (R) lets you drag a box, and a plain click only clears the selection.</p>
+  <div class="opts">
+    <div class="opt rec"><h3>A · Click for a pin, drag for a box <span class="tag">Recommended</span></h3>
+      <ul><li>In design mode, press A (as in documents) or R. A click drops a numbered pin; a drag draws a box.</li>
+      <li>You can add several. Each one becomes a chip in the Discuss box.</li>
+      <li>The agent receives the point or box in page pixels, the window size, the element under it, and a cropped picture.</li></ul>
+      <div class="mock"><div class="page"><span class="pin" style="left:40%;top:30%">1</span><span class="area" style="left:62%;top:40%;width:26%;height:38%"></span></div></div></div>
+    <div class="opt"><h3>B · A separate Point tool</h3>
+      <ul><li>A third tool, Point (P), next to Select and Area. Area stays drag-only.</li></ul></div>
+  </div>
+  <p class="q"><b>Also on diagrams in documents?</b> Recommended: yes, as a follow-up in this spec. A click or drag on a Mermaid diagram sends the point or box, instead of only the whole diagram.</p>
+</section>
+
+<section id="p5">
+  <div class="eyebrow">T9</div>
+  <h2>P5 · Export as PDF and print</h2>
+  <p>Today there is only Export PNG…, and it covers one screen height. The PDF route renders the page off-screen and prints it, so it covers the full page. It works on Windows and Linux; macOS has no route yet.</p>
+  <div class="opts">
+    <div class="opt rec"><h3>A · One Export menu <span class="tag">Recommended</span></h3>
+      <ul><li>The design toolbar's Export PNG… becomes Export ▾ with PNG…, PDF… and Print….</li>
+      <li>PDF uses A4 pages with the page's own print styles and backgrounds kept, then opens a Save dialog.</li>
+      <li>Print… opens the system print dialog for the page only, not the app.</li></ul>
+      <div class="mock"><div class="row">… <span class="chip" style="margin-left:auto">Export ▾</span></div><div class="row" style="padding-left:40%">PNG… · PDF… · Print…</div></div></div>
+    <div class="opt"><h3>B · One continuous page</h3>
+      <ul><li>The same menu, but the PDF is one tall page, the way the page looks on screen, with no page breaks.</li></ul></div>
+  </div>
+  <p class="q"><b>Also for documents (Markdown)?</b> Recommended: yes, the same PDF… and Print… in the document "…" menu.</p>
+</section>
+
+<section id="p6">
+  <div class="eyebrow">T10</div>
+  <h2>P6 · Agents show you options in the chat</h2>
+  <p>Asked for "3 proposals for a button design", the agent today edits files and you review before-and-after diffs.</p>
+  <div class="opts">
+    <div class="opt rec"><h3>A · Option cards in the answer <span class="tag">Recommended</span></h3>
+      <ul><li>The agent writes an options block in its reply. Peer Spec draws it as 2–4 cards, each with a title, one line of text and a live preview (a small HTML snippet, shown in a sandbox).</li>
+      <li>Pick one, several, or "Something else…", and your choice goes back as your next message.</li>
+      <li>This works with every provider and needs no tools.</li>
+      <li>For larger sets, the agent writes an HTML proposal page instead, and the chat shows a card that opens it in the design view.</li></ul>
+      <div class="mock"><div class="cards">
+        <div class="card"><div class="pv"><span class="btn pri pill">Send</span></div><b>Solid</b></div>
+        <div class="card"><div class="pv"><span class="btn pill">Send</span></div><b>Outline</b></div>
+        <div class="card"><div class="pv"><span class="pill" style="color:var(--accent)">Send →</span></div><b>Text</b></div>
+      </div></div></div>
+    <div class="opt"><h3>B · A question form with previews</h3>
+      <ul><li>Like Claude Code's question with previews: the agent stops and waits for your choice.</li><li>Only for providers that can ask questions, so OpenCode 1.x is left out.</li></ul></div>
+  </div>
+</section>
+
+<section>
+  <h2>Summary of recommendations</h2>
+  <div class="scroll"><table>
+    <tr><th>Item</th><th>Recommended</th><th>Open questions</th></tr>
+    <tr><td>P1 Agent text</td><td>A · fold like T3 Code</td><td>—</td></tr>
+    <tr><td>P2 Applied bar</td><td>A · remove; "Applied" chip in the toolbar</td><td>—</td></tr>
+    <tr><td>P3 Screenshots</td><td>A · the agent asks; "Viewed an image" row</td><td>—</td></tr>
+    <tr><td>P4 Pointing</td><td>A · click for a pin, drag for a box (A or R)</td><td>Also on Mermaid diagrams?</td></tr>
+    <tr><td>P5 Export</td><td>A · Export ▾ PNG / PDF (A4) / Print</td><td>Also for documents?</td></tr>
+    <tr><td>P6 Options in chat</td><td>A · option cards with previews</td><td>—</td></tr>
+  </table></div>
+</section>
+</div>
+</body>
+</html>
