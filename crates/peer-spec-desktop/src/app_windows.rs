@@ -175,6 +175,15 @@ pub(crate) fn is_application_window(label: &str) -> bool {
         || label.starts_with(PAGE_PREFIX)
 }
 
+/// Whether `label` names a window that shows the interface (the main window or a detached
+/// discussion window): the windows that listen for application commands. The capture and page
+/// windows show content only.
+// Only the application menu asks, and Windows has none.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+pub(crate) fn shows_interface(label: &str) -> bool {
+    label == MAIN || label.starts_with(DISCUSSION_PREFIX)
+}
+
 /// A label no page window has had yet in this process.
 pub(crate) fn new_page_window_label() -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -561,6 +570,7 @@ mod tests {
     fn page_windows_are_served_but_granted_nothing() {
         let label = new_page_window_label();
         assert!(is_application_window(&label));
+        assert!(!shows_interface(&label));
         assert_ne!(label, new_page_window_label());
         for json in [
             include_str!("../capabilities/main.json"),
