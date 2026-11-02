@@ -219,28 +219,40 @@ impl TurnContextUsage {
         });
     }
 
-    pub(super) fn flush_due(
-        &mut self,
-        core: &CoreState,
-        run_id: &str,
-    ) -> Result<(), WorkbenchError> {
+    pub(super) fn flush_due(&mut self, core: &CoreState, run_id: &str) {
         if self.last_persisted.elapsed() >= PERSIST_INTERVAL {
-            self.flush(core, run_id)?;
+            self.flush(core, run_id);
         }
-        Ok(())
     }
 
     /// Writes the pending observation into the run's snapshot and its reported session cost into
-    /// the cost ledger, in one transaction, and publishes the run.
-    pub(super) fn flush(&mut self, core: &CoreState, run_id: &str) -> Result<(), WorkbenchError> {
+    /// the cost ledger, and publishes the run. The reading is evidence beside the turn, never its
+    /// outcome: a failed write is logged by its kind and the turn goes on (an unreadable ledger
+    /// row loses only the cost, the meter is still written).
+    pub(super) fn flush(&mut self, core: &CoreState, run_id: &str) {
         let Some(observation) = self.pending.take() else {
-            return Ok(());
+            return;
         };
+        if let Err(error) = self.write(core, run_id, &observation) {
+            crate::diagnostics_log::warning(
+                "agent.usage",
+                format_args!("a turn's context usage was not recorded ({})", error.code()),
+            );
+        }
+        self.last_persisted = Instant::now();
+    }
+
+    fn write(
+        &self,
+        core: &CoreState,
+        run_id: &str,
+        observation: &ContextObservation,
+    ) -> Result<(), WorkbenchError> {
         let state = core.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
         let changed = transaction.execute(
             "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.context_usage',json(?2)) WHERE id=?1",
-            params![run_id, serde_json::to_string(&observation)?],
+            params![run_id, serde_json::to_string(observation)?],
         )?;
         if changed != 1 {
             return Err(unavailable("Agent run is unavailable."));
@@ -253,11 +265,18 @@ impl TurnContextUsage {
                 provider: observation.model.provider,
                 currency: &cost.currency,
             };
-            cost::record(&transaction, &entry, &cost.amount, &observation.observed_at)?;
+            // A failed statement leaves the transaction open, so the meter is still written.
+            if let Err(error) =
+                cost::record(&transaction, &entry, &cost.amount, &observation.observed_at)
+            {
+                crate::diagnostics_log::warning(
+                    "agent.usage",
+                    format_args!("a turn's session cost was not recorded ({})", error.code()),
+                );
+            }
         }
         transaction.commit()?;
         persistence::publish_run(&state, run_id)?;
-        self.last_persisted = Instant::now();
         Ok(())
     }
 }
@@ -440,7 +459,7 @@ mod tests {
     fn record(app: &Workbench, run: &AgentRun, report: UsageReport) {
         let mut capture = TurnContextUsage::new();
         capture.record(run, report);
-        capture.flush(&app.core, &run.run_id).unwrap();
+        capture.flush(&app.core, &run.run_id);
     }
 
     #[test]
@@ -681,6 +700,39 @@ mod tests {
         );
     }
 
+    /// A ledger row this build cannot read loses only the new cost: the meter is still written and
+    /// the turn that reported it goes on.
+    #[test]
+    fn an_unreadable_cost_row_still_records_the_meter() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = app.agent_run(&fixture.run_id).unwrap();
+        bind_context(&fixture, &run.context_id);
+        fixture
+            .database()
+            .execute(
+                "INSERT INTO reported_costs(run_id,currency,provider,context_id,conversation_id,sequence,baseline,amount,recorded_at)
+                 VALUES('earlier','USD','claude_code',?1,?2,1,'0','not a figure','2026-01-01T00:00:00Z')",
+                params![run.context_id, fixture.conversation_id],
+            )
+            .unwrap();
+        let mut costed = report(155_000, Some(250_000));
+        costed.session_cost = Some(SessionCost {
+            amount: "0.5".into(),
+            currency: "USD".into(),
+        });
+        record(&app, &run, costed);
+        let footprint: Option<i64> = fixture
+            .database()
+            .query_row(
+                "SELECT json_extract(snapshot,'$.context_usage.footprint_tokens') FROM agent_runs WHERE id=?1",
+                [&run.run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(footprint, Some(155_000));
+    }
+
     /// A reported session cost reaches the ledger with the observation, and the read carries the
     /// session's, the discussion's and the provider's totals; Codex reports no cost.
     #[test]
@@ -767,13 +819,13 @@ mod tests {
         let started = std::time::Instant::now();
         for footprint in 100..200 {
             capture.record(&run, report(footprint, Some(1_000)));
-            capture.flush_due(&app.core, &run.run_id).unwrap();
+            capture.flush_due(&app.core, &run.run_id);
         }
         // At most one write per persistence interval, plus the first and the final flush.
         let allowed = 2 + started.elapsed().as_millis()
             / super::super::work_steps::PERSIST_INTERVAL.as_millis();
-        capture.flush(&app.core, &run.run_id).unwrap();
-        capture.flush(&app.core, &run.run_id).unwrap();
+        capture.flush(&app.core, &run.run_id);
+        capture.flush(&app.core, &run.run_id);
         let writes = app
             .core
             .changes()

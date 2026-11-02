@@ -285,7 +285,7 @@ pub(in crate::agent) fn turn(
     let result = live.drive(state, run, capture, stop, commands);
     run.provisional_text = without_trailer(&live.text.joined()).to_owned();
     live.steps.flush(state, &run.run_id)?;
-    live.usage.flush(state, &run.run_id)?;
+    live.usage.flush(state, &run.run_id);
     result
 }
 
@@ -662,7 +662,7 @@ impl Live {
                 return FinalOutput::parse(&self.text.joined(), false);
             }
             self.steps.flush_due(state, &run.run_id)?;
-            self.usage.flush_due(state, &run.run_id)?;
+            self.usage.flush_due(state, &run.run_id);
             if self.last_persisted.elapsed() >= Duration::from_millis(250) {
                 run.provisional_text = without_trailer(&self.text.joined()).to_owned();
                 persist(state, run)?;
