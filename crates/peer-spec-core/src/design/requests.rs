@@ -200,6 +200,21 @@ impl DesignAction {
         }
     }
 
+    /// Whether a request of this action sent from a canvas may change that canvas, so its turn
+    /// needs the canvas format (REQ-187.2): a new screen, alternatives and new states go on it as
+    /// screens, and a person's words may add, arrange or connect screens. The other actions
+    /// change screens or the design system; the canvas map they receive reads without the format.
+    pub(crate) fn changes_canvas(self) -> bool {
+        match self {
+            Self::Describe | Self::Variations | Self::AddStates | Self::NewScreen => true,
+            Self::Polish
+            | Self::ComponentEdit
+            | Self::ComponentUse
+            | Self::FillContent
+            | Self::CheckSizes => false,
+        }
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             Self::Describe => "Describe",
