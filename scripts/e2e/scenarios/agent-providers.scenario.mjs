@@ -9,7 +9,10 @@ import {
   openFixtureDocument,
   PANEL,
   PANEL_THREAD,
+  readingMode,
+  setReadingMode,
   showDiscussionsPanel,
+  VIEW_BUTTON,
 } from "./fixture-project.mjs";
 
 export const name = "agent-providers";
@@ -83,18 +86,16 @@ export async function run(app) {
   await expectChecked(window, "Use Codex", false);
   await closeSettings(window);
 
-  // The document bar's Read | Source control. The Home row leads with a house icon (prototype `ic("home")`).
+  // The View menu's Read and Source. The Home row leads with a house icon (prototype `ic("home")`).
   const homeIcon = await window.evaluate(`document.querySelector("button.sidebar-home-row svg.ps-icon") !== null`);
   if (!homeIcon) throw new StepFailure("The Home row draws no icon.");
   await window.screenshot("03b-before-document");
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
-  const SOURCE = '.document-bar [role=radio]:nth-child(2)';
-  const source = () => window.evaluate(`document.querySelector(${JSON.stringify(SOURCE)}).getAttribute("aria-checked")`);
-  await window.waitForSelector(SOURCE);
-  if ((await source()) !== "false") throw new StepFailure("The rendered view's Read | Source control checks Source.");
+  await window.waitForSelector(VIEW_BUTTON);
+  if ((await readingMode(window)) !== "Read") throw new StepFailure("The rendered view's View menu checks Source.");
   await window.screenshot("04-toolbar-rendered");
-  await window.click(SOURCE);
-  await window.waitUntil("Source to be checked", async () => (await source()) === "true");
+  await setReadingMode(window, "Source");
+  await window.waitUntil("Source to be checked", async () => (await readingMode(window)) === "Source");
   await window.screenshot("05-toolbar-source");
 
   // The composer's buttons with a draft.

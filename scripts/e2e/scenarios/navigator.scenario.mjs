@@ -118,8 +118,9 @@ export async function run(app) {
   await window.screenshot("03-project-menu");
   await window.press("Escape");
 
-  // Collapse all: every project collapses to its header with its specification count.
-  await window.clickByName("Collapse all projects", { role: "button" });
+  // Collapse all (in the Projects menu): every project collapses to its header with its specification count.
+  await window.clickByName("Projects", { role: "button" });
+  await window.clickByName("Collapse all projects", { role: "menuitem" });
   await window.waitUntil("every project to collapse", async () =>
     (await window.evaluate(treeState)).projects.every((project) => !project.expanded),
   );
@@ -136,7 +137,6 @@ export async function run(app) {
   const restarted = app.window;
   // A collapsed project's name also carries its specification count, so wait for the rows themselves.
   await restarted.waitUntil("three project rows", async () => (await restarted.evaluate(treeState)).projects.length === 3, { timeout: 30_000 });
-  await restarted.waitForName("Expand all projects", { role: "button" });
   tree = await restarted.evaluate(treeState);
   if (tree.projects.length !== 3 || !tree.projects.every((project) => !project.expanded && project.count === "1")) {
     throw new StepFailure(`After the restart the projects should still be collapsed with counts: ${JSON.stringify(tree.projects)}.`);
@@ -144,7 +144,8 @@ export async function run(app) {
   await restarted.screenshot("05-collapsed-after-restart");
 
   // Expand all brings the rows back.
-  await restarted.clickByName("Expand all projects", { role: "button" });
+  await restarted.clickByName("Projects", { role: "button" });
+  await restarted.clickByName("Expand all projects", { role: "menuitem" });
   await restarted.waitUntil("every project to expand", async () => {
     const state = await restarted.evaluate(treeState);
     return state.projects.every((project) => project.expanded) && state.specifications.length === 3;

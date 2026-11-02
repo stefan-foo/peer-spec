@@ -62,7 +62,7 @@ export function ExternalEditorSettings(): ReactElement {
   };
 
   return (
-    <SettingsSection title="Editor" description="The program that opens files from Peer Spec.">
+    <SettingsSection title="Editor">
       <SettingsRow label="Open files with" info={info} status={choice.status} onRetry={choice.retry}>
         {choice.value === null || choice.value === "" ? (
           <span className="settings-secondary">Default application</span>

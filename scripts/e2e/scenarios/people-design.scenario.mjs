@@ -102,7 +102,7 @@ export async function run(app) {
     async ({ host, guest, specification, part, note }) => {
       await admitRequest(host, guest, "Anna", "viewer");
       await guest.clickByName("Requirements", { role: "tab" });
-      await guest.waitForSelector(".document-bar [role=radiogroup]", { timeout: 20_000 });
+      await guest.waitForSelector('.document-bar button[aria-label="View"]', { timeout: 20_000 });
       await showDiscussions(host);
       await showDiscussions(guest);
 

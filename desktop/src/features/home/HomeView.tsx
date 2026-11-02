@@ -1,6 +1,14 @@
 import { type KeyboardEvent, useRef, useState } from "react";
 
-import { Button, Icon, IconButton, InlineNotice, type MenuAction, MenuButton, useMinuteClock } from "../../components";
+import {
+  Button,
+  Icon,
+  IconButton,
+  InlineNotice,
+  type MenuAction,
+  MenuButton,
+  useMinuteClock,
+} from "../../components";
 import type { DiscussionInboxRow, ProjectRow, SubmitReceipt } from "../../generated/bindings";
 import {
   useDiscussionActions,
@@ -12,13 +20,11 @@ import { type RenderThread, SideChatLayout } from "../discussions/SideChatLayout
 import { useCatalog } from "../projects/useCatalog";
 import { useSpecificationMarks } from "../projects/useSpecificationMarks";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
-import { PathText } from "../settings/PathText";
 import { useJoinRequests } from "../collaboration/JoinRequests";
 import { ContinueSection } from "./ContinueSection";
 import { HomeSection } from "./HomeSection";
 import { useHome } from "./HomeState";
 import {
-  countLabel,
   discussionLine,
   joinRequestLines,
   needsYouRows,
@@ -65,17 +71,7 @@ export function HomeView({ onOpen, onStarted, onOpenDocument }: HomeActions) {
   return (
     <main className="reader home" aria-label="Home">
       <div className="home-column">
-        <div>
-          <h1 className="home-title">Home</h1>
-          {inbox !== null && (joins.length + needsYou.length + working.length > 0 || more) && (
-            // The loaded inbox rows; "+" when more pages wait behind Show more. Nothing to count says nothing.
-            <p className="home-subtitle">
-              {countLabel(joins.length + needsYou.length)}
-              {more ? "+" : ""} need you · {countLabel(working.length)}
-              {more ? "+" : ""} working
-            </p>
-          )}
-        </div>
+        <h1 className="home-title">Home</h1>
         {catalog.catalogFailure !== null && (
           <InlineNotice title="Couldn’t load specifications">{catalog.catalogFailure}</InlineNotice>
         )}
@@ -118,8 +114,8 @@ export function HomeView({ onOpen, onStarted, onOpenDocument }: HomeActions) {
 export type ProjectActionsOf = (project: ProjectRow) => MenuAction[];
 
 /**
- * A project's page (SPEC-015 REQ-096.2, D7): the project's name and folder with its ⋯ menu (the
- * navigator's), what blocks recovery in the project, the project's composer with no mode control,
+ * A project's page (SPEC-015 REQ-096.2, D7): the project's name, with its folder as the tooltip, and
+ * its ⋯ menu (the navigator's), what blocks recovery in the project, the project's composer with no mode control,
  * its specifications as a table, and its own discussions with the creation proposals marked.
  * A project discussion opened here (from the list, the inbox or by posting) takes the page's whole
  * width with the standard thread, and Back to project returns to the overview.
@@ -161,10 +157,9 @@ export function ProjectPage({
       <div className="home-column">
         <div className="home-heading">
           <div className="home-heading-text">
-            <h1 className="home-title">{project.label}</h1>
-            <p className="home-path">
-              <PathText path={project.path} />
-            </p>
+            <h1 className="home-title" title={project.path}>
+              {project.label}
+            </h1>
           </div>
           <MenuButton
             label={`Actions for ${project.label}`}

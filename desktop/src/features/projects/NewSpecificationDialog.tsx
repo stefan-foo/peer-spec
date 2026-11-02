@@ -172,9 +172,6 @@ export function NewSpecificationDialog({
           />
         </div>
         <section className="destination-preview" aria-label="Destination preview" aria-live="polite">
-          {preview.kind === "idle" && (
-            <p className="destination-hint">Enter a folder name to see the exact destination.</p>
-          )}
           {preview.kind === "checking" && <p className="destination-hint">Checking destination…</p>}
           {preview.kind === "failed" && <InlineNotice>{preview.message}</InlineNotice>}
           {preview.kind === "planned" && (
