@@ -2,7 +2,7 @@
 import { act, createElement as h, useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { fire, mount, pressKey, queryOf } from "../../components/mountForTest";
+import { click, fire, mount, pressKey, queryOf } from "../../components/mountForTest";
 import type { Draft } from "../../generated/bindings";
 import { sourceOf } from "./mentionProjection";
 import { ComposerSession } from "./composerSession";
@@ -230,6 +230,100 @@ describe("SkillInput", () => {
     expect(pressKey(field, "Tab").defaultPrevented).toBe(false);
     expect(session.getProjection().text).toBe("");
     fire(field, "compositionend");
+    view.unmount();
+  });
+
+  const starts = ["Tighter spacing", "Clearer hierarchy", "Use the design’s own tokens"];
+
+  function suggestingInput(text = "") {
+    const session = offlineSession();
+    session.setProjection({ text, mentions: [] });
+    const send = vi.fn();
+    function Input() {
+      const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+      return h(SkillInput, {
+        editor: session,
+        projection: snapshot.projection,
+        disabled: false,
+        label: "Message",
+        placeholder: "Comment on this element…",
+        suggestions: starts,
+        catalog: () => Promise.reject(new Error("no host in this test")),
+        focusRequest: 0,
+        onSend: send,
+        onFailure: () => undefined,
+      });
+    }
+    const view = mount(h(Input));
+    const options = () =>
+      [...view.container.querySelectorAll('[role="option"]')].map((option) => option.textContent);
+    return { view, session, send, options, field: queryOf(view.container, "textarea", HTMLTextAreaElement) };
+  }
+
+  it("shows suggestions in the empty field below its placeholder, and none once it holds text", () => {
+    const { view, session, options, field } = suggestingInput();
+    expect(options()).toEqual(starts);
+    expect(view.container.querySelector(".composer-suggestions-placeholder")?.textContent).toBe(
+      "Comment on this element…",
+    );
+    expect(field.placeholder).toBe("");
+    expect(field.getAttribute("aria-controls")).toBe(view.container.querySelector('[role="listbox"]')?.id);
+    act(() => {
+      session.setProjection({ text: "Wider", mentions: [] });
+    });
+    expect(options()).toEqual([]);
+    expect(field.getAttribute("aria-controls")).toBeNull();
+    act(() => {
+      session.setProjection({ text: "", mentions: [] });
+    });
+    expect(options()).toEqual(starts);
+    view.unmount();
+  });
+
+  it("puts a clicked suggestion in the field with the caret at its end, without sending", () => {
+    const { view, session, send, options, field } = suggestingInput();
+    const second = view.container.querySelectorAll<HTMLElement>('[role="option"]')[1];
+    if (second === undefined) throw new Error("no second suggestion");
+    click(second);
+    expect(field.value).toBe("Clearer hierarchy ");
+    expect(session.getProjection().text).toBe("Clearer hierarchy ");
+    expect(field.selectionStart).toBe(field.value.length);
+    expect(document.activeElement).toBe(field);
+    expect(options()).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("chooses a suggestion with Down and Enter, and still sends with Enter when none is active", () => {
+    const { view, session, send, field } = suggestingInput();
+    const selected = () =>
+      [...view.container.querySelectorAll('[role="option"]')].map((option) =>
+        option.getAttribute("aria-selected"),
+      );
+    expect(pressKey(field, "ArrowDown").defaultPrevented).toBe(true);
+    pressKey(field, "ArrowDown");
+    expect(selected()).toEqual(["false", "true", "false"]);
+    expect(field.getAttribute("aria-activedescendant")).toBe(
+      view.container.querySelectorAll('[role="option"]')[1]?.id,
+    );
+    pressKey(field, "ArrowUp");
+    pressKey(field, "ArrowUp");
+    expect(selected()).toEqual(["false", "false", "false"]);
+    expect(field.getAttribute("aria-activedescendant")).toBeNull();
+    pressKey(field, "Enter");
+    expect(send).toHaveBeenCalledOnce();
+    expect(session.getProjection().text).toBe("");
+    pressKey(field, "ArrowDown");
+    pressKey(field, "Enter");
+    expect(send).toHaveBeenCalledOnce();
+    expect(session.getProjection().text).toBe("Tighter spacing ");
+    view.unmount();
+  });
+
+  it("offers no suggestions while the field holds text", () => {
+    const { view, options, field } = suggestingInput("My own words");
+    expect(options()).toEqual([]);
+    expect(pressKey(field, "ArrowDown").defaultPrevented).toBe(false);
     view.unmount();
   });
 

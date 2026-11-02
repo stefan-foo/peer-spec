@@ -1,6 +1,6 @@
 // SPEC-024 T2.5 (SCN-470, 471, 472, 475 with a restart, 548; REQ-178, REQ-179): in design mode a click on a
 // design element opens its request ("Button “Pay” · select.html", the To control readable, the
-// field focused, three starters that only fill the field) with a "…" menu for the other actions, Another place keeps the place in the tray,
+// field focused, three starters shown inside the empty field that only fill it) with a "…" menu for the other actions, Another place keeps the place in the tray,
 // Shift-click keeps the open selection and selects the next, removing a place renumbers the rest, an
 // element made by the design's script selects its nearest source element and says so, a place hidden at
 // another size reads "1 not shown at this size", Ctrl+J hides and shows the tray, Esc closes the dialog
@@ -20,6 +20,7 @@ import {
   DESIGN_FRAME,
   DIALOG,
   DIALOG_FIELD,
+  clickDialogField,
   SELECT,
   TRAY,
   chooseMenuEntry,
@@ -63,7 +64,7 @@ async function chooseSize(window, label) {
 /** Types `text` into the dialog's field. */
 async function typeInDialog(window, text) {
   await openDesignRequest(window);
-  await window.click(DIALOG_FIELD);
+  await clickDialogField(window);
   await window.type(text);
   await window.waitUntil("the field to hold the text", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}).value.includes(${JSON.stringify(text)})`));
 }
@@ -101,13 +102,44 @@ export async function run(app) {
   const fieldRect = await window.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(DIALOG)}).getBoundingClientRect(); return { left: r.left, right: r.right }; })()`);
   check(fieldRect.right <= (await window.evaluate("innerWidth")), "The dialog leaves the window.");
 
-  // SCN-548: a starter fills the field and sends nothing.
-  await window.clickByName("Make it the main action", { role: "button" });
+  // SPEC-034 D13: the starters are placeholder-style lines inside the empty field, not a row below it.
+  const inField = await window.evaluate(`(() => {
+    const field = document.querySelector(${JSON.stringify(DIALOG)} + " textarea").getBoundingClientRect();
+    const options = [...document.querySelectorAll(${JSON.stringify(DIALOG)} + " [role=option]")].map((option) => option.getBoundingClientRect());
+    const colour = getComputedStyle(document.querySelector(${JSON.stringify(DIALOG)} + " [role=option]")).color;
+    return {
+      inside: options.every((rect) => rect.top >= field.top - 0.5 && rect.bottom <= field.bottom + 0.5 && rect.left >= field.left - 0.5 && rect.right <= field.right + 0.5),
+      below: document.querySelector(".design-starters") !== null,
+      colour,
+    };
+  })()`);
+  check(inField.inside, "The starters are not inside the field.");
+  check(!inField.below, "A starter row is still drawn below the field.");
+  check(inField.colour !== "rgba(0, 0, 0, 0)", `The starters have no colour: ${inField.colour}.`);
+  await window.screenshot("02-starters-in-field");
+
+  // SCN-548: a starter fills the field with the caret at its end and sends nothing.
+  await window.clickByName("Make it the main action", { role: "option" });
   await window.waitUntil("the starter in the field", async () => (await dialogState(window)).value === "Make it the main action ");
   dialog = await dialogState(window);
   check(dialog.starters.length === 0, "The starters stay after the field holds text.");
+  check(dialog.focused, "The field lost the focus when a starter was chosen.");
+  check(await window.evaluate(`(() => { const field = document.querySelector(${JSON.stringify(DIALOG)} + " textarea"); return field.selectionStart === field.value.length && field.selectionEnd === field.value.length; })()`), "The caret is not at the end of the chosen starter.");
   check(await dialogOpen(window), "Choosing a starter closed the dialog.");
   await window.screenshot("03-starter");
+
+  // Clearing the field shows the starters again; Down and Enter choose one from the keyboard.
+  for (let index = 0; index < "Make it the main action ".length; index += 1) await window.press("Backspace");
+  await window.waitUntil("the starters to return", async () => (await dialogState(window)).starters.length === 3);
+  await window.press("ArrowDown");
+  await window.press("ArrowDown");
+  await window.press("Enter");
+  await window.waitUntil("the second starter in the field", async () => (await dialogState(window)).value === "Make it less prominent ");
+  check(await dialogOpen(window), "Choosing a starter with the keyboard sent the request.");
+  for (let index = 0; index < "Make it less prominent ".length; index += 1) await window.press("Backspace");
+  await window.waitUntil("the starters to return", async () => (await dialogState(window)).starters.length === 3);
+  await window.clickByName("Make it the main action", { role: "option" });
+  await window.waitUntil("the starter in the field", async () => (await dialogState(window)).value === "Make it the main action ");
   await window.click(`${DIALOG} button[aria-label="Clear selection"]`);
   await window.waitUntil("the selection to close", () => dialogClosed(window));
   await pickElement(window, "#pay", "the dialog on Pay again", () => dialogOpen(window));
