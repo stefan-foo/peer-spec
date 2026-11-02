@@ -5,6 +5,7 @@ import type {
   AgentSkill,
   ComposerPreferences,
   ComposerState,
+  DiagramPlace,
   DiscussionAnchor,
   DiscussionOwner,
   DiscussionVisibility,
@@ -73,6 +74,7 @@ export function startInlineDiscussionDraft(
   relativePath: string,
   expectedRevision: string,
   selection: DocumentSelection,
+  diagramPlace: DiagramPlace | null = null,
 ): Promise<Draft> {
   return call("start_inline_discussion_draft", {
     specification_id: specificationId,
@@ -80,6 +82,7 @@ export function startInlineDiscussionDraft(
     relative_path: relativePath,
     expected_revision: expectedRevision,
     selection,
+    diagram_place: diagramPlace,
   });
 }
 

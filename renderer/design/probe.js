@@ -15,8 +15,10 @@
   // `stepClicked` (and the design never sees it) and any other click `missed` (the design handles
   // it). The design's own scripts can post the same messages, so the host validates every
   // one in the core (`check_design_message`) and never acts on anything but view state. It takes
-  // `setTool`, `setPlaces`, `selectRelative`, `select`, `measure`, `preview`, `applyTweaks`,
-  // `revertPreviews`, `scrollTo` and `setSteps` from its parent window only, checked against the protocol's limits. Previews
+  // `setTool`, `setPlaces`, `selectRelative`, `select`, `pickAt`, `measure`, `preview`, `applyTweaks`,
+  // `revertPreviews`, `scrollTo` and `setSteps` from its parent window only, checked against the protocol's limits. With the
+  // inert tool, `pickAt` names a point the person pointed at on the host's layer, answered with a pick of the element
+  // under it or a clear (SPEC-034 D8). Previews
   // are inline styles shown while a value is being changed; the core writes the file, and the
   // reload that follows replaces them.
   "use strict";
@@ -37,6 +39,7 @@
   const matchesSelector = Element.prototype.matches;
   const selectAll = Document.prototype.querySelectorAll;
   const selectOne = Document.prototype.querySelector;
+  const elementAt = Document.prototype.elementFromPoint;
   const selectWithin = Element.prototype.querySelectorAll;
   const selectionOf = Document.prototype.getSelection;
   const collapseRanges = Selection.prototype.removeAllRanges;
@@ -642,6 +645,16 @@
         const matches = selectAll.call(document, `[${offsetAttribute}="${payload.offset}"]`);
         const place = matches.length === 1 ? placeOf(matches[0]) : null;
         if (place !== null && place.element === matches[0]) reportPick(place.element, place, false, false);
+        break;
+      }
+      case "pickAt": {
+        const finite = value => typeof value === "number" && Number.isFinite(value)
+          && Math.abs(value) <= limits.maximumGeometryMagnitude;
+        if (tool !== "inert" || !finite(payload.x) || !finite(payload.y)) return;
+        const target = elementAt.call(document, payload.x, payload.y);
+        const place = target === null ? null : placeOf(target);
+        if (place === null) send("clear", { shift: false });
+        else reportPick(target, place, false, false);
         break;
       }
       case "measure":

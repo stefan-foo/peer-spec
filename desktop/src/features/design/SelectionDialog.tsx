@@ -196,7 +196,7 @@ export function SelectionDialog({
         }
         const saved = await draftControls.ensure(choices);
         const views = latest.current.viewIds();
-        return take((clips) =>
+        return take(sent.input, (clips) =>
           sendDesignRequest(
             {
           draft_id: saved.id,
@@ -396,7 +396,7 @@ export function SelectionDialog({
           placeholder={
             componentRequest?.action === "ComponentEdit"
               ? `What should change in ${componentRequest.component}?`
-              : `Comment, or ask the agent about this ${element !== null ? "element" : place.kind === "screen" ? "screen" : "area"}…`
+              : `Comment, or ask the agent about this ${element !== null ? "element" : place.kind}…`
           }
           focusRequest={snapshot.loaded && !selection.restored ? 1 + starterTicks : starterTicks}
           lookAgain={lookAgain}

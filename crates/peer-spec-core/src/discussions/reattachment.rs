@@ -152,6 +152,7 @@ impl ReattachmentTarget {
                 ElementPlace::Element {
                     offset: *offset,
                     stand_in: stand_in.clone(),
+                    point: None,
                 },
             ),
         }

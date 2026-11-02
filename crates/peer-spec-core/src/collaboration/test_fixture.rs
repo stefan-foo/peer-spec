@@ -320,6 +320,7 @@ pub(super) fn design_note(message: WireUuid, attachment: WireUuid) -> DesignNote
         ElementPlace::Element {
             offset: source.find("<button").unwrap() as u64,
             stand_in: None,
+            point: None,
         },
     )
     .unwrap();
@@ -370,6 +371,7 @@ pub(super) fn design_note(message: WireUuid, attachment: WireUuid) -> DesignNote
                 role: WirePictureRole::Request,
                 screen_path: "designs/checkout.html".into(),
                 variant: None,
+                place: None,
                 attachment: Some(attachment),
                 no_picture_reason: None,
             }],

@@ -34,6 +34,8 @@ use std::path::{Path, PathBuf};
 
 /// Who computed a place's accessible role and name: the probe, from the element's markup.
 const ACCESSIBILITY_SOURCE: &str = "Peer Spec";
+/// What a close-up of a point or area shows, as the agent reads it (SPEC-034 D8).
+const CLOSE_UP_SHOWS: &str = "a close-up of the numbered point or area on the screen";
 
 /// The `peerspec_design_request` entry of a turn, frozen in its capture.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,6 +85,10 @@ pub(crate) struct PictureContext {
     pub screen: String,
     /// The variation shown, for a Variations request.
     pub variant: Option<u8>,
+    /// The point or area a close-up shows (SPEC-034 D8). Captures frozen before close-ups
+    /// existed have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<u8>,
     pub role: PictureRole,
 }
 
@@ -122,6 +128,9 @@ impl PictureRole {
 pub(crate) struct MissingPicture {
     pub screen: String,
     pub variant: Option<u8>,
+    /// The point or area whose close-up is missing; `None` for a whole screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<u8>,
     pub reason: String,
 }
 
@@ -161,6 +170,9 @@ struct ImageEntry<'a> {
     screen: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     variant: Option<u8>,
+    /// The place a close-up shows; absent for a picture of the whole screen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    place: Option<u8>,
     role: PictureRole,
     shows: &'static str,
     /// Whether the turn gave the copy to the model as an image; otherwise only this path names
@@ -275,8 +287,12 @@ impl DesignRequestContext {
                     path,
                     screen: &picture.screen,
                     variant: picture.variant,
+                    place: picture.place,
                     role: picture.role,
-                    shows: picture.role.shows(),
+                    shows: match picture.place {
+                        Some(_) => CLOSE_UP_SHOWS,
+                        None => picture.role.shows(),
+                    },
                 }
             })
             .collect();
@@ -286,7 +302,13 @@ impl DesignRequestContext {
             missing_pictures: self
                 .missing_pictures
                 .iter()
-                .map(|missing| format!("No picture of {}: {}", missing.screen, missing.reason))
+                .map(|missing| match missing.place {
+                    Some(place) => format!(
+                        "No close-up of place {place} on {}: {}",
+                        missing.screen, missing.reason
+                    ),
+                    None => format!("No picture of {}: {}", missing.screen, missing.reason),
+                })
                 .collect(),
         })
     }
@@ -309,19 +331,31 @@ impl DesignRequestContext {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PlaceContext {
     pub number: u8,
-    /// `Element`, `Screen` or `Area`.
+    /// `Element`, `Screen`, `Area` or `Point`.
     pub kind: String,
     pub words: String,
     pub screen: ScreenContext,
-    /// `None` for a screen or an area.
+    /// The element, or the element under a point; `None` for a screen or an area.
     pub element: Option<ElementContext>,
     /// The element's full range in the screen's revision; `None` for a screen or an area.
     pub source: Option<SourceRangeContext>,
-    /// The element's box as reported, or an area's region; `None` for a screen.
+    /// Where a point is, in CSS pixels of the request's viewport (SPEC-034 D8); absent for every
+    /// other place. Captures frozen before points existed have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<PointContext>,
+    /// The element's box as reported (for a point, the box of the element under it), or an
+    /// area's region; `None` for a screen.
     #[serde(rename = "box")]
     pub bounds: Option<DesignPlaceBox>,
     pub styles: BTreeMap<String, String>,
     pub accessibility: AccessibilityContext,
+}
+
+/// A point a person pointed at, in CSS pixels of the viewport it was pointed at.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PointContext {
+    pub x: f64,
+    pub y: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -454,7 +488,7 @@ fn message_pictures(
 ) -> Result<(Vec<PictureContext>, Vec<MissingPicture>), WorkbenchError> {
     let mut query = connection.prepare_cached(
         "SELECT p.role,p.screen_path,p.variant,p.attachment_ordinal,l.attachment_id,
-                p.no_picture_reason
+                p.no_picture_reason,p.place
          FROM design_pictures p
          LEFT JOIN message_attachments l
            ON l.message_id=p.message_id AND l.ordinal=p.attachment_ordinal
@@ -469,22 +503,25 @@ fn message_pictures(
                 row.get::<_, Option<i64>>(3)?,
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<u8>>(6)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut pictures = Vec::new();
     let mut missing = Vec::new();
-    for (role, screen, variant, ordinal, attachment_id, reason) in rows {
+    for (role, screen, variant, ordinal, attachment_id, reason, place) in rows {
         match (ordinal, attachment_id, reason) {
             (Some(_), Some(attachment_id), None) => pictures.push(PictureContext {
                 attachment_id,
                 screen,
                 variant,
+                place,
                 role: PictureRole::from_stored(&role)?,
             }),
             (None, None, Some(reason)) => missing.push(MissingPicture {
                 screen,
                 variant,
+                place,
                 reason,
             }),
             _ => {
@@ -504,8 +541,15 @@ fn place_context(
     let landmarks = place.anchor.element().ok_or_else(|| {
         WorkbenchError::RecoveryRequired("A design place has no element anchor.".into())
     })?;
+    let point = match &place.target {
+        DesignPlaceTarget::Point { point, .. } => Some(PointContext {
+            x: point.x,
+            y: point.y,
+        }),
+        _ => None,
+    };
     let (kind, element, source, bounds) = match &place.target {
-        DesignPlaceTarget::Element { stand_in, .. } => {
+        DesignPlaceTarget::Element { stand_in, .. } | DesignPlaceTarget::Point { stand_in, .. } => {
             let mut own = landmarks.tag.clone();
             if let Some(id) = &landmarks.id {
                 own.push('#');
@@ -518,7 +562,7 @@ fn place_context(
             let mut path = landmarks.path.clone();
             path.push(own);
             (
-                "Element",
+                if point.is_some() { "Point" } else { "Element" },
                 Some(ElementContext {
                     tag: landmarks.tag.clone(),
                     path,
@@ -554,6 +598,7 @@ fn place_context(
         },
         element,
         source,
+        point,
         bounds,
         styles: place.details.styles.clone(),
         accessibility: AccessibilityContext {

@@ -41,12 +41,18 @@
   color: var(--color-text-secondary);
 }
 
-.design-result-bar-text {
+/* The Applied chip's popover (AppliedChip): what happened, then Revert and Changes on one row. */
+.design-applied {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.design-applied-text {
   padding: 0 var(--space-2);
-  overflow: hidden;
   font-size: var(--font-size-callout);
   font-weight: var(--font-weight-semibold);
-  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* A request's pictures (designPictures.ts) show the design and its places, not these controls. */
