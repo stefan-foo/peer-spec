@@ -35,7 +35,7 @@ Peer Spec_0.2.0_x64-unsigned-internal-setup.exe.sig
 ```
 
 - The feed URL is pinned in `crates/peer-spec-desktop/tauri.conf.json` → `plugins.updater.endpoints` (empty until Q1). The plugin rejects a non-HTTPS endpoint in release builds.
-- `PEER_SPEC_UPDATE_FEED` (testing): the host reads it once at launch. It replaces the endpoints. When it is an `http://` URL on `127.0.0.1`, `[::1]` or `localhost`, the host sets the plugin's `dangerousInsecureTransportProtocol` for this process only. Any other `http://` URL is refused and reported as the feed's failure. Integrity rests on the signature, which is never optional.
+- `PEER_SPEC_UPDATE_FEED` (testing): the host reads it once at launch. It replaces the endpoints. When it is an `http://` URL on `127.0.0.1`, `[::1]` or `localhost`, the host sets the plugin's `dangerousInsecureTransportProtocol` for this process only. Any other value is logged and ignored, so the pinned configuration applies. Integrity rests on the signature, which is never optional.
 - `requireSignedVersion: true` and no `allowDowngrades` (REQ-075.2): the plugin's default comparator accepts only a higher version, and download refuses an artifact whose signed version differs from the manifest's version.
 
 ## 3. Key and signing (D4, D6)
