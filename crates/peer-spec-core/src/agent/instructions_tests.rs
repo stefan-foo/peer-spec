@@ -23,6 +23,7 @@ fn facts(intent: AgentActionIntent, means: EditingMeans) -> TurnFacts<'static> {
         copy_changed: false,
         queued_session: false,
         provisional_title: false,
+        omitted_messages: 0,
     }
 }
 

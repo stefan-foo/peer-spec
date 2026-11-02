@@ -68,6 +68,9 @@ pub(super) struct TurnFacts<'a> {
     /// Whether the discussion's title is still the provisional one taken from its first message
     /// (SPEC-026 D16), so the agent is asked for one.
     pub provisional_title: bool,
+    /// How many earlier messages the context does not get because the discussion is longer than
+    /// one turn holds.
+    pub omitted_messages: usize,
 }
 
 /// The per-turn context of a turn (`peerspec_action`): one line on people and auto-accept, the
@@ -163,6 +166,13 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
         lines.push(
             "Title: this discussion has only a provisional title; give one in the trailer.".into(),
         );
+    }
+    match facts.omitted_messages {
+        0 => {}
+        1 => lines.push("Discussion: 1 earlier message was left out to fit the turn.".into()),
+        count => lines.push(format!(
+            "Discussion: {count} earlier messages were left out to fit the turn."
+        )),
     }
     lines.join("\n")
 }

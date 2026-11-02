@@ -58,7 +58,7 @@ pub(in crate::agent) fn drive_turn(
         if let Some(message) = session.capacity_message.clone() {
             session.decode_preview(run);
             session.work_steps.flush(state, &run.run_id)?;
-            session.context_usage.flush(state, &run.run_id)?;
+            session.context_usage.flush(state, &run.run_id);
             let retry = crate::agent::runner::wait_for_retry(
                 state,
                 run,
@@ -90,7 +90,7 @@ pub(in crate::agent) fn drive_turn(
         session.decode_preview(run);
     }
     session.work_steps.flush(state, &run.run_id)?;
-    session.context_usage.flush(state, &run.run_id)?;
+    session.context_usage.flush(state, &run.run_id);
     result
 }
 
@@ -265,7 +265,7 @@ impl TurnSession {
         loop {
             self.stop_if_cancelled(stop)?;
             self.work_steps.flush_due(state, &run.run_id)?;
-            self.context_usage.flush_due(state, &run.run_id)?;
+            self.context_usage.flush_due(state, &run.run_id);
             self.flush_preview(state, run)?;
             self.deliver_commands(state, run, commands)?;
             self.recheck_steering(state, run)?;
@@ -676,7 +676,7 @@ impl TurnSession {
         }
         self.decode_preview(run);
         self.work_steps.flush(state, &run.run_id)?;
-        self.context_usage.flush(state, &run.run_id)?;
+        self.context_usage.flush(state, &run.run_id);
         let guard = state.writer()?;
         questions::finish(&guard.store.connection, &run.run_id)?;
         run.question_request = None;
@@ -773,7 +773,7 @@ impl TurnSession {
         // A confirmed answer remains valid if only a later steering receipt was lost.
         self.decode_preview(run);
         self.work_steps.flush(state, &run.run_id)?;
-        self.context_usage.flush(state, &run.run_id)?;
+        self.context_usage.flush(state, &run.run_id);
         let guard = state.writer()?;
         steering::finish(&guard.store.connection, &run.run_id)?;
         questions::finish(&guard.store.connection, &run.run_id)?;

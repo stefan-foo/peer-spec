@@ -271,7 +271,9 @@ fn ready_publication_uses_frozen_discussion_and_rolls_back_all_capture_evidence_
             );
             assert!(!captured.contains("LATER POST") && !captured.contains("LATER TRIGGER"));
             let manifest: Value = serde_json::from_str(&captured).unwrap();
-            assert_eq!(manifest["messages"][0]["body"], trigger.body);
+            // The capture names the trigger's version; its text stays in the admission input.
+            assert_eq!(manifest["messages"][0]["id"], trigger.id);
+            assert!(manifest["messages"][0].get("body").is_none());
             assert_eq!(manifest["messages"].as_array().unwrap().len(), 1);
         }
         assert_eq!(

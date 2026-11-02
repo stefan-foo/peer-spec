@@ -872,16 +872,7 @@ impl Live<'_> {
                         if self.initialized && (self.own_started || names_message) {
                             self.own_started = true;
                             self.acknowledge(state, run, capture)?;
-                            // The stop stays the turn's outcome; the meter keeps its last reading.
-                            if let Err(error) = self.record_usage(state, run, configuration) {
-                                crate::diagnostics_log::warning(
-                                    "agent.claude",
-                                    format_args!(
-                                        "a stopped turn's context usage was not recorded ({})",
-                                        error.code()
-                                    ),
-                                );
-                            }
+                            self.record_usage(state, run, configuration);
                         }
                         self.ended_on_result = true;
                         return Err(self.stopped());
@@ -898,7 +889,7 @@ impl Live<'_> {
                     self.acknowledge(state, run, capture)?;
                     self.ended_on_result = true;
                     // Also an error result reports what the session holds now.
-                    self.record_usage(state, run, configuration)?;
+                    self.record_usage(state, run, configuration);
                     self.settle_steering(state, run, &finished.user_message_uuids)?;
                     let Some(output) = finished.output.filter(|_| !finished.is_error) else {
                         let ended = format!(
@@ -1338,7 +1329,7 @@ impl Live<'_> {
         state: &Arc<CoreState>,
         run: &AgentRun,
         configuration: &AgentConfiguration,
-    ) -> Result<(), WorkbenchError> {
+    ) {
         let model = run
             .effective_model
             .as_ref()
@@ -1346,11 +1337,11 @@ impl Live<'_> {
                 model.model_id.as_str()
             });
         let Some(report) = self.stream.usage_report(model) else {
-            return Ok(());
+            return;
         };
         let mut usage = crate::agent::usage::TurnContextUsage::new();
         usage.record(run, report);
-        usage.flush(state, &run.run_id)
+        usage.flush(state, &run.run_id);
     }
 
     /// Persists the preview when it changed and the interval passed.
