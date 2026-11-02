@@ -439,10 +439,18 @@ fn project_turns_name_the_direct_boundary_and_ask_remains_answer_only() {
     assert!(action.contains("Repository (read-only outside the project): /repository"));
     assert!(action.contains("/ask: answer only."));
     let context = project_context("Selected", Some(project), &[".specs".into()], None);
-    assert!(
-        context
-            .contains("including creating, renaming or deleting files, folders and specifications")
-    );
+    assert!(context.contains("/repository/apps/selected, where you may also rename files"));
     assert!(context.contains("there is no creation proposal or special staging folder"));
-    assert!(context.contains("This discussion stays with the project"));
+    assert!(context.contains("do not request escalation to write outside the project"));
+    // The stable instructions already say how a project discussion changes files.
+    for stated in [
+        "Make requested changes directly within that project",
+        "Peer Spec discovers specification folders by their folder names",
+        "The discussion stays with the project",
+    ] {
+        assert!(
+            continuity::DEVELOPER_INSTRUCTIONS.contains(stated),
+            "{stated}"
+        );
+    }
 }
