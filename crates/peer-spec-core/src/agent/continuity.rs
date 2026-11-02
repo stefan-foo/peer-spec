@@ -89,6 +89,10 @@ pub(super) struct Delivered {
     /// none, so contexts without extension notes keep their record as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extensions_digest: Option<String>,
+    /// A project discussion's context (`instructions::project_context`). Left out of the record
+    /// in a specification discussion, which has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_digest: Option<String>,
 }
 
 /// The stable instructions of every context under containment policy version 3 (SPEC-016
@@ -587,5 +591,16 @@ mod tests {
         ] {
             assert!(text.contains(present), "{present}");
         }
+    }
+
+    /// Every new context and every compacted one receives the stable instructions, so their
+    /// growth is a deliberate decision: raise this budget only together with the text.
+    #[test]
+    fn the_instructions_stay_within_their_budget() {
+        assert!(
+            DEVELOPER_INSTRUCTIONS.len() <= 4096,
+            "{} bytes",
+            DEVELOPER_INSTRUCTIONS.len()
+        );
     }
 }
