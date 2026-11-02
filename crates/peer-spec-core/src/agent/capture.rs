@@ -2968,7 +2968,10 @@ impl Capture {
     /// captures include the selected folder so providers need no broader directory grant to
     /// read ancestor rules. They are referenced when held unchanged and some
     /// file is named; otherwise their text is written to [`REPOSITORY_INSTRUCTIONS_FILE`].
-    /// Returns them with their digest.
+    /// Returns them with their digest. In a direct project turn they are the agent's only copy:
+    /// each provider's own loading of these files is off there (Claude Code's `--restricted`,
+    /// OpenCode's `OPENCODE_DISABLE_PROJECT_CONFIG`, Codex's project docs in
+    /// `providers::codex::policy::run_overrides`).
     fn repository_instructions(
         &self,
         held: Option<&str>,
