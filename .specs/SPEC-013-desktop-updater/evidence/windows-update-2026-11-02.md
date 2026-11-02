@@ -12,6 +12,8 @@ Windows 11 Pro 10.0.26200, branch `feature/SPEC-013-installer-updater`. Both ins
 | Quit (close request), then `uninstall.exe /S` | SCN-597 | Exit 0. The program files and the Uninstall entry are removed; the data directory is kept. The developer's own entry and shortcut remain. |
 
 Also on this branch:
+- `scripts/package-windows.ps1` (the real identity, version 0.1.0) found the key in `%USERPROFILE%\.peerspec-release` and wrote `.build\release\x86_64-pc-windows-msvc\update-feed\` (`latest.json`, the installer and its `.sig`); `update-feed.py verify --version 0.1.0` accepted it (SCN-590).
+- After an independent review, these were fixed: the installer is written before the data directory is released (a write failure keeps storage open and the update ready), and a start failure after the release offers only Quit; statuses carry a revision so an older command answer cannot replace a newer event; a download starts only from an available update, never during a check, and keeps the verified bytes with their update; the switch is read and saved on the core lanes; Later during a download keeps the quit flow from starting. The installed end-to-end run above predates these fixes; the focused tests and the `updates` scenario ran again after them.
 - `node scripts/e2e/run.mjs updates` passed against the debug build: Check now, the available state in Settings, the title-bar button and dialog, Later, and the switch kept off across reopening Settings.
 - A development build without the override shows the version, a disabled Check now and a disabled switch, and no title-bar button (SCN-591).
 

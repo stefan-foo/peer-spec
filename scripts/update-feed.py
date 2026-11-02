@@ -412,6 +412,7 @@ def write_feed(installer: Path, version: str, out_dir: Path, base_url: str, note
     platforms = manifest.setdefault("platforms", {})
     for name in FEED_PLATFORMS[platform]:
         platforms[name] = dict(entry)
+    manifest.setdefault("notes", "")
     ordered = {key_: manifest[key_] for key_ in ("version", "notes", "pub_date", "platforms")}
     manifest_path.write_text(json.dumps(ordered, indent=2) + "\n", encoding="utf-8")
     return target, signature_path, manifest_path

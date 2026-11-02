@@ -1,4 +1,4 @@
-import type { ShutdownReport } from "../generated/bindings";
+import type { InstallOutcome, ShutdownReport } from "../generated/bindings";
 import { describeFailure } from "../ipc/host";
 
 /**
@@ -101,6 +101,8 @@ export interface QuitFailure {
   message: string;
   /** The data directory could not be released: quitting anyway is offered, since exiting releases it. */
   mayQuitAnyway: boolean;
+  /** False once the data directory is released: the application can only quit. */
+  mayKeepWorking: boolean;
 }
 
 /** Where the flow is. */
@@ -123,10 +125,11 @@ export interface QuitDeps {
   /** Releases the data directory and exits; settles only when the release failed. */
   releaseAndQuit: () => Promise<unknown>;
   /**
-   * Releases the data directory, starts the installer of the ready update and exits; settles only
-   * when that failed, after which the data directory may be closed.
+   * Prepares the installer of the ready update, releases the data directory, starts the installer
+   * and exits. Rejects when the installer could not be prepared or the release failed (storage
+   * stays open); resolves `not_started` when the installer did not start after the release.
    */
-  installUpdate: () => Promise<unknown>;
+  installUpdate: () => Promise<InstallOutcome>;
   /** Exits at once; the process exit releases the data directory. */
   quitNow: () => Promise<unknown>;
 }
@@ -135,6 +138,7 @@ const notStopped = (error: unknown): QuitFailure => ({
   title: "The agent has not confirmed it stopped.",
   message: describeFailure(error),
   mayQuitAnyway: false,
+  mayKeepWorking: true,
 });
 
 /** The quit flow of the main window. A view reads {@link getSnapshot} through `subscribe`. */
@@ -178,6 +182,7 @@ export class QuitFlow {
           title: "Unable to check active sessions",
           message: describeFailure(error),
           mayQuitAnyway: false,
+          mayKeepWorking: true,
         },
       });
       return;
@@ -201,7 +206,7 @@ export class QuitFlow {
     if (
       this.stage.kind === "confirming" ||
       this.stage.kind === "unsavedDrafts" ||
-      this.stage.kind === "failed"
+      (this.stage.kind === "failed" && this.stage.failure.mayKeepWorking)
     ) {
       this.set({ kind: "idle" });
     }
@@ -247,7 +252,22 @@ export class QuitFlow {
     this.set({ kind: "quitting", warned, purpose: this.purpose });
     const installing = this.purpose === "update";
     try {
-      await (installing ? this.deps.installUpdate() : this.deps.releaseAndQuit());
+      if (!installing) {
+        await this.deps.releaseAndQuit();
+        return;
+      }
+      const outcome = await this.deps.installUpdate();
+      if (outcome.kind === "not_started") {
+        this.set({
+          kind: "failed",
+          failure: {
+            title: "The update could not be installed.",
+            message: `${outcome.message} Peer Spec closed its data folder and needs to quit.`,
+            mayQuitAnyway: true,
+            mayKeepWorking: false,
+          },
+        });
+      }
     } catch (error: unknown) {
       this.set({
         kind: "failed",
@@ -257,6 +277,7 @@ export class QuitFlow {
             : "Peer Spec could not finish closing its data folder.",
           message: `${describeFailure(error)} Quitting releases the folder.`,
           mayQuitAnyway: true,
+          mayKeepWorking: true,
         },
       });
     }

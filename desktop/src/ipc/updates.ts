@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 
-import type { UpdateStatus } from "../generated/bindings";
+import type { InstallOutcome, UpdateStatus } from "../generated/bindings";
 import { call, hasHost } from "./host";
 
 /**
@@ -37,10 +37,11 @@ export function setAutomaticUpdateChecks(automatic: boolean): Promise<UpdateStat
 }
 
 /**
- * `install_update`: releases the data directory, starts the installer and exits. Settles only on
- * failure, after which the data directory may be closed (like `release_and_quit`).
+ * `install_update`: prepares the installer, releases the data directory, starts the installer and
+ * exits. Rejects when the installer could not be prepared or the release failed (the data directory
+ * stays open); resolves `not_started` when the installer did not start after the release.
  */
-export function installUpdate(): Promise<null> {
+export function installUpdate(): Promise<InstallOutcome> {
   return call("install_update");
 }
 

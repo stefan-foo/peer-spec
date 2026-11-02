@@ -3484,6 +3484,16 @@ export type InlineUnplacedReason =
  */
 export type InputSupport = "Supported" | "Unsupported" | "Unknown";
 
+/**  Whether the installer of a released application started. */
+export type InstallOutcome = 
+/**  The installer runs and the application exits. */
+{ kind: "started" } | 
+/**
+ *  The data directory is released but the installer did not start: the application can
+ *  only quit.
+ */
+{ kind: "not_started"; message: string };
+
 /**  The availability of one provider for turns. */
 export type InstallState = 
 /**  Turned off in Settings; nothing was started. */
@@ -6488,6 +6498,11 @@ export type UpdateStatus = {
 	last_checked_at: number | null,
 	/**  The version the person chose Later for in this session (D11). */
 	postponed_version: string | null,
+	/**
+	 *  Grows with every announced change, so the interface keeps the newest of a command's
+	 *  result and the events that crossed it.
+	 */
+	revision: number,
 };
 
 /**  Whether this build can update, decided once at launch. */
