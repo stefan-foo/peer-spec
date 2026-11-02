@@ -123,6 +123,19 @@ function documentNodes(specificationId: string, nodes: readonly DocumentTreeNode
   );
 }
 
+// The document tree of a listing, built once per listing: the rows are rebuilt on every selection
+// change, but a listing's entries array is replaced only when it is listed again.
+const documentTrees = new WeakMap<readonly DocumentEntry[], DocumentTreeNode[]>();
+
+function documentTreeOf(entries: readonly DocumentEntry[]): DocumentTreeNode[] {
+  let tree = documentTrees.get(entries);
+  if (tree === undefined) {
+    tree = documentTree(entries);
+    documentTrees.set(entries, tree);
+  }
+  return tree;
+}
+
 /** The rows under a specification in the Files view: its files, or one notice while there are none. */
 function fileNodes(specificationId: string, files: DocumentListing["documents"] | undefined): TreeNode[] {
   const notice = (message: string): TreeNode[] => [
@@ -132,7 +145,7 @@ function fileNodes(specificationId: string, files: DocumentListing["documents"] 
   if (files.kind === "failed") return notice(`Files could not be listed: ${files.message}`);
   if (files.entries.length === 0) return notice("No files");
   return [
-    ...documentNodes(specificationId, documentTree(files.entries)),
+    ...documentNodes(specificationId, documentTreeOf(files.entries)),
     ...files.warnings.map((message, index) => ({
       id: `notice:${specificationId}:warning:${String(index)}`,
       row: { kind: "notice" as const, message },

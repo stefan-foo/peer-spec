@@ -2894,19 +2894,15 @@ impl Capture {
             },
             paths: held.paths_digest.as_ref() != Some(&paths_digest),
             web: (held.web != Some(web)).then_some(web),
-            inline_passage: inline_digest.is_some() && held.inline_digest != inline_digest,
+            inline_passage: is_new(&inline_digest, &held.inline_digest),
             review_note,
-            design_request: design_request_digest.is_some()
-                && held.design_request_digest != design_request_digest,
-            design_pictures: design_pictures_digest.is_some()
-                && held.design_pictures_digest != design_pictures_digest,
-            design_guide: design_guide_digest.is_some()
-                && held.design_guide_digest != design_guide_digest,
-            canvas_format: canvas_format_digest.is_some()
-                && held.canvas_format_digest != canvas_format_digest,
+            design_request: is_new(&design_request_digest, &held.design_request_digest),
+            design_pictures: is_new(&design_pictures_digest, &held.design_pictures_digest),
+            design_guide: is_new(&design_guide_digest, &held.design_guide_digest),
+            canvas_format: is_new(&canvas_format_digest, &held.canvas_format_digest),
             design_pictures_as_images: image_input == super::InputSupport::Supported,
-            extensions: extensions_digest.is_some() && held.extensions_digest != extensions_digest,
-            project: project_digest.is_some() && held.project_digest != project_digest,
+            extensions: is_new(&extensions_digest, &held.extensions_digest),
+            project: is_new(&project_digest, &held.project_digest),
             side_chat_start,
             omitted_messages,
         });
@@ -3053,6 +3049,12 @@ impl Capture {
             digest,
         )))
     }
+}
+
+/// Whether a turn sends content again: it has content (`digest`) and the context does not hold
+/// that same content (`held`).
+fn is_new(digest: &Option<String>, held: &Option<String>) -> bool {
+    digest.is_some() && held != digest
 }
 
 /// What a side chat's forked session holds on its first turn: what the parent's context had

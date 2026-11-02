@@ -69,14 +69,22 @@ pub async fn stop_all_agents(
 /// (`quit_application`, whose exit releases the directory regardless).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn release_and_quit<R: Runtime>(app: AppHandle<R>) -> Result<(), WorkbenchFailure> {
+    release_workbench(&app).await?;
+    app.exit(0);
+    Ok(())
+}
+
+/// Releases the data directory ([`LaunchedWorkbench::release`]) without exiting; shared with the
+/// update install, which starts its installer instead.
+pub(crate) async fn release_workbench<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<(), WorkbenchFailure> {
     let releasing = app.clone();
     // The core's close joins workers within its own bound; it blocks, so it runs off the
     // runtime's threads.
     tauri::async_runtime::spawn_blocking(move || releasing.state::<LaunchedWorkbench>().release())
         .await
-        .map_err(|error| failure(WorkbenchError::Unavailable(error.to_string())))??;
-    app.exit(0);
-    Ok(())
+        .map_err(|error| failure(WorkbenchError::Unavailable(error.to_string())))?
 }
 
 #[cfg(test)]

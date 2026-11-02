@@ -716,7 +716,7 @@ impl Workbench {
     /// Whether the desktop app checks for updates by itself (SPEC-013 D8); on until saved
     /// otherwise. Errors: a saved file that is not a valid preference.
     pub fn update_checks(&self) -> Result<UpdateChecksPreference, WorkbenchError> {
-        let path = self.writer()?.store.directory.join(UPDATE_CHECKS_FILE);
+        let path = self.data_directory().join(UPDATE_CHECKS_FILE);
         if !path.try_exists()? {
             return Ok(UpdateChecksPreference::default());
         }

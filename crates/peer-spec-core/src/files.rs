@@ -12,7 +12,7 @@ use crate::{cancellation::Cancellation, domain::*};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{File, Metadata};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 pub(crate) const TEXT_LIMIT: u64 = 2 * 1024 * 1024;
@@ -146,6 +146,7 @@ pub(crate) fn open_relative(
     }
     Ok(current)
 }
+
 /// Opens the folder `relative` below the held `root`, creating each missing folder one name at
 /// a time (shared access) without following links. `None` is the root itself.
 pub(crate) fn create_folders(
@@ -168,6 +169,33 @@ pub(crate) fn create_folders(
         };
     }
     Ok(current)
+}
+
+/// Name prefix of the stage file [`replace_file`] writes before it renames it over the target.
+const REPLACE_STAGE_PREFIX: &str = ".peer-spec-stage-";
+/// Writes `bytes` as the file `name` of the held directory `parent`, replacing a file of that name:
+/// the bytes go to a fresh stage file in the same directory, are flushed to disk, and the stage is
+/// renamed over the target, so a reader sees the old or the new file, never a partial one. A failed
+/// rename removes the stage again.
+///
+/// Errors: file-system failures (`Io`); `parent` keeps its old file unchanged when one occurs.
+pub(crate) fn replace_file(parent: &File, name: &str, bytes: &[u8]) -> Result<(), WorkbenchError> {
+    let stage = format!("{REPLACE_STAGE_PREFIX}{}.tmp", uuid::Uuid::new_v4());
+    let mut staged = platform::create_new_child_file(
+        parent,
+        stage.as_ref(),
+        platform::AccessMode::SHARED_FILE,
+    )?;
+    let written = staged.write_all(bytes).and_then(|()| staged.sync_all());
+    drop(staged);
+    if let Err(error) = written.and_then(|()| {
+        platform::rename_replace(parent, stage.as_ref(), parent, name.as_ref())
+    }) {
+        // The stage is ours; the write's or rename's error is the one to report.
+        let _removed = remove_entry(parent, &stage, false);
+        return Err(error.into());
+    }
+    Ok(())
 }
 /// The entries of one directory, with unaddressable names retained as typed warnings.
 pub(crate) struct DirectoryListing {

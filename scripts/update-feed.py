@@ -301,13 +301,6 @@ def decode_public_key(public_key_base64: str) -> PublicKey:
     return PublicKey(key_number=data[2:10], public=data[10:42])
 
 
-def public_key_text(key: SecretKey) -> str:
-    """The base64 public key as `plugins.updater.pubkey` pins it."""
-    key_id = "".join(f"{byte:02X}" for byte in reversed(key.key_number))
-    text = f"untrusted comment: minisign public key: {key_id}\n" + base64.b64encode(b"Ed" + key.key_number + key.public).decode() + "\n"
-    return base64.b64encode(text.encode()).decode()
-
-
 # --- Signatures ------------------------------------------------------------------------------
 
 

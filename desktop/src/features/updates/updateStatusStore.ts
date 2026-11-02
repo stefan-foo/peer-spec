@@ -91,7 +91,6 @@ export function carriedUpdate(status: UpdateStatus | null): AvailableUpdate | nu
     case "downloading":
     case "ready":
     case "installing":
-      return status.state.update;
     case "failed":
       return status.state.update;
     case "idle":

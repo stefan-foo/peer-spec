@@ -1,7 +1,7 @@
 import type { AvailableUpdate, UpdateStage, UpdateState, UpdateStatus } from "../../generated/bindings";
 
 /** The download's progress as a whole percent, or `null` while its total size is unknown. */
-export function downloadPercent(downloaded: number, total: number | null): number | null {
+function downloadPercent(downloaded: number, total: number | null): number | null {
   if (total === null || total <= 0) return null;
   return Math.min(100, Math.floor((downloaded / total) * 100));
 }
@@ -58,6 +58,11 @@ export function updatesUnavailableReason(status: UpdateStatus): string | null {
     case "no_feed":
       return "This build has no update source.";
   }
+}
+
+/** Whether this build hands the update over as a download link instead of installing it itself. */
+export function usesDownloadLink(status: UpdateStatus): boolean {
+  return status.support.kind === "supported" && status.support.method === "download";
 }
 
 /** The update's release notes, or `null` when it has none to show. */
