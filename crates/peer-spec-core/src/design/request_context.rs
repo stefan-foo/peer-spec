@@ -14,6 +14,10 @@
 //! the files into its capture like any attachment; [`DesignRequestContext::entry`] then names each
 //! copy by path with its screen and role, and says whether the turn also gave it to the model as
 //! an image (`given_as_image`), which depends on the model the turn runs with.
+//!
+//! An agent context keeps the request between its turns, so a turn whose context holds it (a
+//! look-again turn) sends only its message's pictures ([`DesignRequestContext::request_digest`],
+//! [`DesignRequestContext::pictures_digest`]).
 use super::requests::{
     DesignAction, DesignPlaceBox, DesignPlaceTarget, DesignViewport, StoredBlocked,
     StoredRequestPlace, stored_request,
@@ -121,10 +125,21 @@ pub(crate) struct MissingPicture {
     pub reason: String,
 }
 
-/// The `peerspec_design_request` entry as the agent reads it: the frozen request with its
-/// pictures named for this turn.
+/// The `peerspec_design_request` entry as the agent reads it: the frozen request, unless the
+/// context already holds it, with the message's pictures named for this turn.
 #[derive(Serialize)]
 struct Entry<'a> {
+    #[serde(flatten)]
+    request: Option<RequestEntry<'a>>,
+    images: Vec<ImageEntry<'a>>,
+    /// "No picture of ‹screen›: ‹reason›", as the message says (SCN-487).
+    missing_pictures: Vec<String>,
+}
+
+/// The request without the message's pictures: what an agent context keeps between the turns of
+/// a request, its look-again turn included ([`DesignRequestContext::request_digest`]).
+#[derive(Serialize)]
+struct RequestEntry<'a> {
     action: DesignAction,
     #[serde(skip_serializing_if = "Option::is_none")]
     component: &'a Option<String>,
@@ -136,9 +151,6 @@ struct Entry<'a> {
     viewport: &'a DesignViewport,
     places: &'a [PlaceContext],
     blocked_requests: &'a [StoredBlocked],
-    images: Vec<ImageEntry<'a>>,
-    /// "No picture of ‹screen›: ‹reason›", as the message says (SCN-487).
-    missing_pictures: Vec<String>,
 }
 
 /// One picture as the agent reads it.
@@ -159,10 +171,11 @@ struct ImageEntry<'a> {
 impl DesignRequestContext {
     /// The design guide this turn receives (`peerspec_design_guide`, REQ-187.2): a project
     /// chat's `/design` guide, else the action's guide, with the look-again instruction on a
-    /// look-again turn, the canvas format for a request from a canvas and, for a new screen sent
-    /// from one, where its node goes. Variations sent from a canvas vary a whole screen as new
-    /// screens beside it (the request refuses other places there).
-    pub(crate) fn guide(&self) -> String {
+    /// look-again turn, the canvas format for a request from a canvas that may change it
+    /// ([`DesignAction::changes_canvas`]) and, for a new screen sent from one, where its node
+    /// goes. Variations sent from a canvas vary a whole screen as new screens beside it (the
+    /// request refuses other places there).
+    pub(crate) fn guide(&self) -> super::guide::DesignGuide {
         if self.project {
             return super::guide::project_design_guide();
         }
@@ -176,8 +189,8 @@ impl DesignRequestContext {
         };
         match (&self.canvas, self.action) {
             (Some(_), DesignAction::NewScreen) => super::guide::new_screen_on_canvas(guide),
-            (Some(_), _) => super::guide::with_canvas_format(guide),
-            (None, _) => guide,
+            (Some(_), action) if action.changes_canvas() => super::guide::with_canvas_format(guide),
+            _ => guide,
         }
     }
 
@@ -221,13 +234,36 @@ impl DesignRequestContext {
             .any(|picture| picture.attachment_id == attachment_id)
     }
 
-    /// The text of the `peerspec_design_request` entry. `copy` is the path of a picture's copy
-    /// in the turn's capture (`None` when the turn copied none); `as_images` is whether the turn
-    /// gives the copied pictures to the model as images.
+    /// The digest of the request without the message's pictures, which an agent context keeps
+    /// between the request's turns: a look-again turn, whose message only brings new pictures,
+    /// does not send it again.
+    pub(crate) fn request_digest(&self) -> Result<String, serde_json::Error> {
+        Ok(crate::files::digest(&serde_json::to_vec(
+            &self.request_entry(),
+        )?))
+    }
+
+    /// The digest of the message's pictures (which attachment shows which screen) and of the
+    /// screens it holds no picture of; `None` when it has neither.
+    pub(crate) fn pictures_digest(&self) -> Result<Option<String>, serde_json::Error> {
+        if self.pictures.is_empty() && self.missing_pictures.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(crate::files::digest(&serde_json::to_vec(&(
+            &self.pictures,
+            &self.missing_pictures,
+        ))?)))
+    }
+
+    /// The text of the `peerspec_design_request` entry: the request when `with_request`
+    /// (otherwise the context holds it), then the message's pictures. `copy` is the path of a
+    /// picture's copy in the turn's capture (`None` when the turn copied none); `as_images` is
+    /// whether the turn gives the copied pictures to the model as images.
     pub(crate) fn entry(
         &self,
         copy: impl Fn(&PictureContext) -> Option<PathBuf>,
         as_images: bool,
+        with_request: bool,
     ) -> Result<String, serde_json::Error> {
         let images = self
             .pictures
@@ -245,6 +281,18 @@ impl DesignRequestContext {
             })
             .collect();
         serde_json::to_string(&Entry {
+            request: with_request.then(|| self.request_entry()),
+            images,
+            missing_pictures: self
+                .missing_pictures
+                .iter()
+                .map(|missing| format!("No picture of {}: {}", missing.screen, missing.reason))
+                .collect(),
+        })
+    }
+
+    fn request_entry(&self) -> RequestEntry<'_> {
+        RequestEntry {
             action: self.action,
             component: &self.component,
             canvas: &self.canvas,
@@ -253,13 +301,7 @@ impl DesignRequestContext {
             viewport: &self.viewport,
             places: &self.places,
             blocked_requests: &self.blocked_requests,
-            images,
-            missing_pictures: self
-                .missing_pictures
-                .iter()
-                .map(|missing| format!("No picture of {}: {}", missing.screen, missing.reason))
-                .collect(),
-        })
+        }
     }
 }
 

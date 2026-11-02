@@ -1124,12 +1124,11 @@ fn the_actions_are_exactly_those_of_design_section_8() {
             serde_json::Value::String(action.as_str().into())
         );
         assert_eq!(DesignAction::from_stored(action.as_str()).unwrap(), action);
-        let guide = crate::design::guide::design_guide(action);
-        let instruction = guide
-            .rsplit_once("\n\nThis request: ")
-            .unwrap_or_else(|| panic!("{action:?} has no instruction"))
-            .1
-            .to_owned();
+        let instruction = crate::design::guide::design_guide(action).instruction;
+        assert!(
+            instruction.starts_with("This request: "),
+            "{action:?} has no instruction"
+        );
         assert!(instructions.insert(instruction), "{action:?} repeats an instruction");
     }
     for cut in ["Match", "ComponentCreate", "StateOfScreen", "VariationsOfScreen"] {
@@ -1165,7 +1164,7 @@ fn more_actions_say_what_they_ask_with_the_words() {
             .unwrap()
         };
         assert_eq!(context.action, action);
-        assert!(context.guide().contains(guided), "{action:?}");
+        assert!(context.guide().instruction.contains(guided), "{action:?}");
 
         let saved = fixture.save(vec![fixture.element("<p", "for the trip list")], "");
         let receipt = fixture
@@ -1285,7 +1284,7 @@ fn variations_take_one_place_and_a_canvas_varies_a_whole_screen() {
     .unwrap()
     .unwrap();
     assert_eq!(context.canvas.as_deref(), Some("flow.canvas"));
-    let guide = context.guide();
+    let guide = context.guide().text();
     for expected in ["-v1", "Variations of <screen name>", "80 pixels", "JSON Canvas 1.0"] {
         assert!(guide.contains(expected), "{expected}");
     }
@@ -1899,10 +1898,10 @@ fn a_screen_request_from_a_canvas_names_the_canvas_and_the_node_beside() {
     assert_eq!(context.beside.as_deref(), Some("riding"));
     assert!(context.component.is_none());
     assert!(context.has_entry());
-    let guide = context.guide();
+    let guide = context.guide().text();
     assert!(guide.contains("JSON Canvas") && guide.contains("\"beside\""));
     let entry: serde_json::Value =
-        serde_json::from_str(&context.entry(|_| None, false).unwrap()).unwrap();
+        serde_json::from_str(&context.entry(|_| None, false, true).unwrap()).unwrap();
     assert_eq!(entry["beside"], "riding");
     assert_eq!(entry["canvas"], "app.canvas");
 }
