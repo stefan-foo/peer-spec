@@ -177,6 +177,7 @@ export function useCanvasPictures({
           width: box.width,
           height: box.height,
           frame_scale: settled.scale,
+          place: null,
         });
       })
         .then(

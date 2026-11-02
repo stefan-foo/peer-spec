@@ -215,6 +215,7 @@ fn answer_check(
         pictures.push(CapturedPicture {
             screen_path: screen.screen_path.clone(),
             variant: screen.variant,
+            place: None,
             result,
         });
     }
@@ -495,6 +496,7 @@ impl CaptureWindow {
             width: f64::from(width),
             height: f64::from(height),
             frame_scale: 1.0,
+            place: None,
         };
         // The device scale is emulated as 1, so the clip's scale gives the CSS size.
         let plan = super::CapturePlan::new(&clip, 1.0)?;

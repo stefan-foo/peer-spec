@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useLayoutEffect, useRef } from "react";
 
-import type { Draft, SubmitReceipt } from "../../generated/bindings";
+import type { DiagramPlace, Draft, SubmitReceipt } from "../../generated/bindings";
 import { Composer } from "../composer/Composer";
 import { cancelsOnEscape } from "../composer/escapeCancel";
 import type { CommentTargetKind, TargetRect } from "./commentTarget";
@@ -16,6 +16,12 @@ const targetLabels: Readonly<Record<CommentTargetKind, string>> = {
   element: "block",
   diagram: "diagram",
 };
+
+/** What the quote line calls a point or box pointed at on a diagram (SPEC-034 D8). */
+function targetLabel(kind: CommentTargetKind, diagramPlace: DiagramPlace | null): string {
+  if (diagramPlace === null) return targetLabels[kind];
+  return "Point" in diagramPlace ? "point on diagram" : "area on diagram";
+}
 
 /** Where the composer goes: under its target, at the target's left edge, inside the frame's width. */
 export function composerPlacement(rect: TargetRect): { left: number; top: number; width: number } {
@@ -36,6 +42,7 @@ export function CommentComposer({
   draft,
   rect,
   kind,
+  diagramPlace = null,
   quote,
   onCancel,
   onPosted,
@@ -43,6 +50,8 @@ export function CommentComposer({
   draft: Draft;
   rect: TargetRect;
   kind: CommentTargetKind;
+  /** The point or box pointed at on a diagram, or `null` for the whole target. */
+  diagramPlace?: DiagramPlace | null;
   /** The source the anchor captured, or `null` for a whole diagram. */
   quote: string | null;
   onCancel: () => void;
@@ -75,7 +84,7 @@ export function CommentComposer({
       onKeyDown={handleKeyDown}
     >
       <p className="comment-composer-quote">
-        <span className="comment-composer-target">{targetLabels[kind]}</span>
+        <span className="comment-composer-target">{targetLabel(kind, diagramPlace)}</span>
         {quote !== null && (
           <>
             <span aria-hidden="true">·</span>

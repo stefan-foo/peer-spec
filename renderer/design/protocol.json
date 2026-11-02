@@ -31,6 +31,19 @@
       "fields": {},
       "purpose": "Report ready and boxes now."
     },
+    "pickAt": {
+      "fields": {
+        "x": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        },
+        "y": {
+          "limit": "maximumGeometryMagnitude",
+          "type": "number"
+        }
+      },
+      "purpose": "With the inert tool, the person pointed at x, y (CSS pixels of the viewport) on the host's pointing layer (SPEC-034 D8): the probe answers with a pick of the element under that point (shift and double false), which the host checks like any pick, or with clear when nothing with a place is there."
+    },
     "preview": {
       "fields": {
         "previews": {
@@ -132,6 +145,7 @@
     "tool": [
       "v",
       "r",
+      "a",
       "p",
       "[",
       "]",

@@ -31,7 +31,7 @@ export class KeptPlacesSend {
       {
         submissionReceipt,
         submitAndAct: (request) =>
-          pictures((clips) =>
+          pictures(null, (clips) =>
             sendDesignRequest(
               {
             draft_id: request.draft_id,

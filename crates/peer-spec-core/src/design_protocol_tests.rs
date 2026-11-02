@@ -324,7 +324,7 @@ fn escape_f6_f11_and_shortcuts_are_forwarded_and_tool_keys_only_with_a_tool() {
         ));
     }
     for (pressed, shift, alt) in [
-        ("a", false, false),
+        ("q", false, false),
         ("Escape", true, false),
         ("F11", false, true),
         ("ArrowLeft", false, true),
@@ -865,7 +865,7 @@ fn host_messages_are_documented_and_never_accepted_from_the_frame() {
     // Sketch and Hand are cut (D58), so their keys are no tool keys.
     assert_eq!(
         document["keys"]["tool"],
-        json!(["v", "r", "p", "[", "]", "Enter"])
+        json!(["v", "r", "a", "p", "[", "]", "Enter"])
     );
     for cut in ["d", "h"] {
         assert!(matches!(

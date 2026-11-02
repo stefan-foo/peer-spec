@@ -942,12 +942,14 @@ describe("attachment markup", () => {
           {
             screen_path: "designs/checkout.html",
             variant: null,
+            place: null,
             role: "Request",
             content: { Attached: { attachment_id: "a1" } },
           },
           {
             screen_path: "designs/ride <2>.html",
             variant: null,
+            place: null,
             role: "Request",
             content: { Missing: { reason: "the capture failed (simulated)" } },
           },

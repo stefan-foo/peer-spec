@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+
+import type { DesignPictureClip, DesignPlaceTarget } from "../../generated/bindings";
+import { closeUpClip } from "./designPictures";
+
+describe("closeUpClip", () => {
+  // The design (393 × 852) drawn at half size with its frame box at (100, 50) in the window; the screen's
+  // clip is the part of it the stage shows.
+  const screen: DesignPictureClip = { screen_path: "select.html", x: 100, y: 50, width: 196.5, height: 300, frame_scale: 0.5, place: null };
+  const box = { left: 100, top: 50 } as DOMRect;
+  const viewport = { width: 393, height: 852 };
+  const point = (x: number, y: number): DesignPlaceTarget => ({
+    Point: { offset: 120, stand_in: null, point: { x, y, viewport_width: 393, viewport_height: 852 } },
+  });
+
+  it("crops the screen's clip around a point and names its place", () => {
+    expect(closeUpClip(screen, box, viewport, { target: point(200, 300) }, 2)).toEqual({
+      ...screen,
+      x: 100 + (200 - 48) * 0.5,
+      y: 50 + (300 - 48) * 0.5,
+      width: 48,
+      height: 48,
+      place: 2,
+    });
+  });
+
+  it("keeps a close-up inside the part of the screen that is shown", () => {
+    const corner = closeUpClip(screen, box, viewport, { target: point(10, 10) }, 1);
+    expect(corner).toMatchObject({ x: 100, y: 50, width: (10 + 48) * 0.5, height: (10 + 48) * 0.5, place: 1 });
+  });
+
+  it("crops around an area with a margin", () => {
+    const area: DesignPlaceTarget = { Area: { region: { x: 40, y: 100, width: 120, height: 60, viewport_width: 393, viewport_height: 852 } } };
+    expect(closeUpClip(screen, box, viewport, { target: area }, 3)).toMatchObject({
+      x: 100 + 24 * 0.5,
+      y: 50 + 84 * 0.5,
+      width: 152 * 0.5,
+      height: 92 * 0.5,
+      place: 3,
+    });
+  });
+
+  it("has an empty clip for a place that is not shown, and none for an element or the screen", () => {
+    expect(closeUpClip(screen, box, viewport, { target: point(200, 800) }, 1)).toMatchObject({ width: 0, height: 0, place: 1 });
+    expect(closeUpClip(screen, box, { width: 1280, height: 800 }, { target: point(200, 300) }, 1)).toMatchObject({ width: 0, height: 0, place: 1 });
+    expect(closeUpClip(screen, box, viewport, { target: { Element: { offset: 120, stand_in: null } } }, 1)).toBeNull();
+    expect(closeUpClip(screen, box, viewport, { target: "Screen" }, 1)).toBeNull();
+  });
+});

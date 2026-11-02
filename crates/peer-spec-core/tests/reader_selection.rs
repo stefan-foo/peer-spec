@@ -63,6 +63,7 @@ fn configuration_files_keep_exact_source_and_inert_content() {
             &first.revision,
             peer_spec_core::anchors::Utf16Range::new(0, json.encode_utf16().count() as u64),
             peer_spec_core::anchors::AnchorKind::Passage,
+            None,
         )
         .unwrap();
     assert_eq!(
@@ -229,6 +230,7 @@ fn rendered_unicode_and_diagram_selections_bind_exact_revision_ranges() {
                 diagram_selection.end_utf16,
             ),
             peer_spec_core::anchors::AnchorKind::WholeDiagram,
+            None,
         )
         .unwrap();
     assert!(
