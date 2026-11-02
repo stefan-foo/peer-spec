@@ -739,6 +739,10 @@ struct TurnDelivery {
     /// Whether the turn sends the extensions' agent notes (`peerspec_extensions`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     extensions: bool,
+    /// Whether the turn sends the project discussion's context (`peerspec_project`): when its
+    /// text differs from what the context holds.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    project: bool,
     /// How the side chat's context started in this turn (SPEC-033 REQ-255.7), on a turn that
     /// started one: it sends the preamble, and the parent's messages on a transcript start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2606,28 +2610,16 @@ impl Capture {
             "peerspec_action".into(),
             serde_json::json!({"kind":"application","value":action}),
         );
-        // A project discussion has no specification and no captured source (SPEC-014 §4.5).
-        if let Some(project) = &manifest.project {
-            let creation = (intent == AgentActionIntent::RequestEdit
-                && project.write_directory.is_none())
-            .then(|| {
-                let folder = self.new_specification.as_deref().ok_or_else(|| {
-                    WorkbenchError::RecoveryRequired(
-                        "This project turn has no new-specification folder. Ask the agent again."
-                            .into(),
-                    )
-                })?;
-                Ok::<_, WorkbenchError>(super::instructions::CreationFacts {
-                    folder,
-                    roots: &project.roots,
-                    pending: project.pending_creation.is_some(),
-                })
-            })
-            .transpose()?;
+        if delivery.project {
+            let project = self.project_context(&manifest)?.ok_or_else(|| {
+                WorkbenchError::RecoveryRequired(
+                    "The turn context sends a project context that its capture does not hold."
+                        .into(),
+                )
+            })?;
             context.insert(
                 "peerspec_project".into(),
-                serde_json::json!({"kind":"application","value":
-                    super::instructions::project_context(&project.label, project.write_directory.as_deref(), &project.roots, creation.as_ref())}),
+                serde_json::json!({"kind":"application","value":project}),
             );
         }
         if let Some(sent) = &manifest.repository_instructions {
@@ -2722,7 +2714,8 @@ impl Capture {
     /// that it has not received, except its own answers; the stable instructions only when they
     /// changed; the constant paths, the web access, the selected passage, the review-comments
     /// note, the design request and the design guide only when they changed or were never
-    /// given; the extensions' agent notes when their text differs from what the context holds.
+    /// given; the extensions' agent notes and a project discussion's context when their text
+    /// differs from what the context holds.
     /// The people line is worded from the whole capture. In a workspace the repository's
     /// instruction files (read outside `denied_reads`)
     /// are recorded for the turn: in full on a context's first turn and whenever they differ from
@@ -2847,6 +2840,9 @@ impl Capture {
             .extensions
             .note()
             .map(|note| files::digest(note.as_bytes()));
+        let project_digest = self
+            .project_context(&manifest)?
+            .map(|text| files::digest(text.as_bytes()));
         manifest.delivery = Some(TurnDelivery {
             instructions: if !continuing {
                 super::instructions::AgentInstructionsDelivery::Initial
@@ -2865,6 +2861,7 @@ impl Capture {
                 && held.design_guide_digest != design_guide_digest,
             design_pictures_as_images: image_input == super::InputSupport::Supported,
             extensions: extensions_digest.is_some() && held.extensions_digest != extensions_digest,
+            project: project_digest.is_some() && held.project_digest != project_digest,
             side_chat_start,
             omitted_messages,
         });
@@ -2887,6 +2884,7 @@ impl Capture {
             design_request_digest: design_request_digest.or(held.design_request_digest),
             design_guide_digest: design_guide_digest.or(held.design_guide_digest),
             extensions_digest,
+            project_digest,
         };
         write_captured(
             &self.directory.join("turn-context.json"),
@@ -2921,6 +2919,37 @@ impl Capture {
         &self,
     ) -> Result<super::instructions::AgentInstructionsDelivery, WorkbenchError> {
         Ok(turn_delivery(&turn_context(&self.directory)?)?.instructions)
+    }
+
+    /// The project discussion's context (`peerspec_project`) of `manifest`'s turn; `None` in a
+    /// specification discussion. A project discussion has no specification and no captured source
+    /// (SPEC-014 §4.5).
+    fn project_context(&self, manifest: &Manifest) -> Result<Option<String>, WorkbenchError> {
+        let Some(project) = &manifest.project else {
+            return Ok(None);
+        };
+        let creation = (manifest.action.intent == AgentActionIntent::RequestEdit
+            && project.write_directory.is_none())
+        .then(|| {
+            let folder = self.new_specification.as_deref().ok_or_else(|| {
+                WorkbenchError::RecoveryRequired(
+                    "This project turn has no new-specification folder. Ask the agent again."
+                        .into(),
+                )
+            })?;
+            Ok::<_, WorkbenchError>(super::instructions::CreationFacts {
+                folder,
+                roots: &project.roots,
+                pending: project.pending_creation.is_some(),
+            })
+        })
+        .transpose()?;
+        Ok(Some(super::instructions::project_context(
+            &project.label,
+            project.write_directory.as_deref(),
+            &project.roots,
+            creation.as_ref(),
+        )))
     }
 
     /// The real specification (in a specification discussion) and the repository, which with the
