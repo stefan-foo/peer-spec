@@ -43,7 +43,7 @@ pub(crate) use fs::{
 };
 pub(crate) use identity::object_identity;
 pub(crate) use metadata::{file_index, link_count, modified_time, name_case, path_stat};
-pub(crate) use paths::{canonicalize, reported_path, user_folders};
+pub(crate) use paths::{canonicalize, filesystem_roots, reported_path, user_folders};
 pub(crate) use process::{
     ProcessTree, contain_application_processes, exit_signal, git_install_locations,
     launch_outside_application_job, operating_system_release, unblock_child_exit_signal,

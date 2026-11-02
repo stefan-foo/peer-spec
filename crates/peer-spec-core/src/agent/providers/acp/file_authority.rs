@@ -7,10 +7,20 @@ use std::path::{Component, Path, PathBuf};
 /// File tools read the granted roots; writes stay inside the private copy, selected project,
 /// historical creation folder and scratch as explicitly granted. Canonical paths reject symlink escapes. An
 /// approved shell command is outside this authority and carries an explicit unsandboxed warning.
+#[derive(Clone)]
 pub(in crate::agent) struct FileAuthority {
-    reads: Vec<PathBuf>,
+    reads: Reads,
     writes: Vec<PathBuf>,
     denied: Vec<PathBuf>,
+}
+
+/// Where file tools may read.
+#[derive(Clone)]
+enum Reads {
+    /// Inside these roots only.
+    Roots(Vec<PathBuf>),
+    /// Anywhere (Full access).
+    Anywhere,
 }
 
 impl FileAuthority {
@@ -20,9 +30,19 @@ impl FileAuthority {
         policy: &ContainmentPolicy,
     ) -> Self {
         Self {
-            reads,
+            reads: Reads::Roots(reads),
             writes,
             denied: policy.denied_reads.clone(),
+        }
+    }
+
+    /// This authority under Full access: reads are allowed anywhere, while the denied paths stay
+    /// refused and writes keep their roots, so agent edits still reach the source only through
+    /// proposal review.
+    pub(in crate::agent) fn reading_anywhere(&self) -> Self {
+        Self {
+            reads: Reads::Anywhere,
+            ..self.clone()
         }
     }
 
@@ -68,7 +88,11 @@ impl FileAuthority {
         }) {
             return false;
         }
-        let roots = if write { &self.writes } else { &self.reads };
+        let roots = match (&self.reads, write) {
+            (_, true) => &self.writes,
+            (Reads::Roots(reads), false) => reads,
+            (Reads::Anywhere, false) => return true,
+        };
         roots
             .iter()
             .any(|root| resolve_path(root).is_ok_and(|root| path.starts_with(&root)))
@@ -163,6 +187,15 @@ mod tests {
         assert!(!authority.allows_folder(&secret));
         assert!(!authority.allows_folder(&root.parent().unwrap().join("elsewhere")));
         assert!(!authority.allows(&call(&secret), false));
+        // Full access reads anywhere but the denied paths; writes keep their roots.
+        let elsewhere = root.parent().unwrap().join("elsewhere");
+        let anywhere = authority.reading_anywhere();
+        assert!(anywhere.allows(&call(&elsewhere.join("f.md")), false));
+        assert!(anywhere.allows_folder(&elsewhere));
+        assert!(!anywhere.allows(&call(&secret.join("key")), false));
+        assert!(!anywhere.allows_folder(&secret));
+        assert!(!anywhere.allows(&call(&elsewhere.join("f.md")), true));
+        assert!(!anywhere.allows(&call(&repository.join("f.md")), true));
         std::fs::remove_dir_all(root).unwrap();
     }
 

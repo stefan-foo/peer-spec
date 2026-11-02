@@ -13,7 +13,7 @@
 //!   --model <id> --effort <level> --tools <the turn's tools>
 //!   --permission-prompt-tool stdio
 //!   --add-dir <repository root> --add-dir <turn context folder> --add-dir <scratch>
-//!   [--add-dir <new-specification>]
+//!   [--add-dir <new-specification>] [--add-dir <each file system root> (full access)]
 //!   --append-system-prompt <instructions> --settings <the turn's settings>
 //!   (--session-id <new uuid> | --resume <session id>)
 //! ```
@@ -40,6 +40,9 @@
 //! `--restricted` stays in every grant: it removes the command-running tools that `--tools` does
 //! not name, ignores user, project and local settings files (their hooks, MCP servers and `env`
 //! blocks), confines the file tools to the working directories and refuses bypass permissions;
+//! under full access every file system root is a working directory, so the file tools read
+//! anywhere but the denied locations, while an edit outside the writable folders is refused by the
+//! turn (`turn`), so the canonical files still change only through reviewed acceptance;
 //! `--strict-mcp-config` starts no MCP server besides those of `--mcp-config`, which is passed only
 //! when an active extension gives agents tools (SPEC-031 §5): `{"mcpServers": {...}}` with one stdio
 //! server `peerspec-<id>` per such extension, whose tools the settings allow
@@ -74,10 +77,13 @@ pub(in crate::agent) enum PermissionMode {
     /// `dontAsk`: anything no rule allows is refused without asking. Model discovery, which runs
     /// no turn.
     DontAsk,
-    /// `default`: anything no rule allows is asked through the permission prompt tool; the person
-    /// decides it in the discussion, or Peer Spec allows it under full access. A turn in the ask
-    /// or full access approval mode.
+    /// `default`: anything no rule allows is asked through the permission prompt tool, and the
+    /// person decides it in the discussion. A turn in the ask approval mode.
     Default,
+    /// `default` with every file system root added as a working directory, so the file tools
+    /// read anywhere but the denied locations; Peer Spec allows what no rule allows. A turn in
+    /// the full access approval mode. Switching to or from it starts the process again.
+    FullAccess,
     /// `auto`: Claude Code's classifier decides what no rule allows. A turn in the auto review
     /// approval mode; it needs a plan and model that offer auto mode.
     Auto,
@@ -88,9 +94,8 @@ impl PermissionMode {
     pub(in crate::agent) fn for_turn(mode: crate::agent::ApprovalMode) -> Self {
         match mode {
             crate::agent::ApprovalMode::AutoReview => Self::Auto,
-            crate::agent::ApprovalMode::Ask | crate::agent::ApprovalMode::FullAccess => {
-                Self::Default
-            }
+            crate::agent::ApprovalMode::Ask => Self::Default,
+            crate::agent::ApprovalMode::FullAccess => Self::FullAccess,
         }
     }
 
@@ -98,7 +103,7 @@ impl PermissionMode {
     pub(in crate::agent) fn as_str(self) -> &'static str {
         match self {
             Self::DontAsk => "dontAsk",
-            Self::Default => "default",
+            Self::Default | Self::FullAccess => "default",
             Self::Auto => "auto",
         }
     }
@@ -237,7 +242,7 @@ impl<'a> Grant<'a> {
     }
 
     /// The folders the edit tools may write: the workspace, if any, and scratch.
-    fn writable(self) -> Vec<&'a Path> {
+    pub(in crate::agent) fn writable(self) -> Vec<&'a Path> {
         match self {
             Self::ScratchOnly { scratch } => vec![scratch],
             Self::EditTools { workspace, scratch }
@@ -313,6 +318,11 @@ impl Invocation<'_> {
             .chain(self.new_specification)
         {
             command.arg("--add-dir").arg(directory);
+        }
+        if self.permission_mode == PermissionMode::FullAccess {
+            for root in platform::filesystem_roots() {
+                command.arg("--add-dir").arg(root);
+            }
         }
         command
             .arg("--append-system-prompt")
@@ -1035,13 +1045,40 @@ mod tests {
             PermissionMode::for_turn(ApprovalMode::AutoReview),
             PermissionMode::Auto
         );
-        for mode in [ApprovalMode::Ask, ApprovalMode::FullAccess] {
-            assert_eq!(PermissionMode::for_turn(mode), PermissionMode::Default);
-        }
+        assert_eq!(
+            PermissionMode::for_turn(ApprovalMode::Ask),
+            PermissionMode::Default
+        );
+        assert_eq!(
+            PermissionMode::for_turn(ApprovalMode::FullAccess),
+            PermissionMode::FullAccess
+        );
         let edit = Grant::EditTools { workspace, scratch };
         let auto = argv(invocation(edit, false, PermissionMode::Auto));
         assert_eq!(after(&auto, "--permission-mode"), "auto");
         assert_eq!(settings(&auto)["permissions"]["deny"], json!(DENY));
+        // Full access starts in `default` mode with every file system root added for reading,
+        // and the same deny rules.
+        let added = |arguments: &[String]| -> Vec<String> {
+            arguments
+                .windows(2)
+                .filter(|pair| pair[0] == "--add-dir")
+                .map(|pair| pair[1].clone())
+                .collect()
+        };
+        let ask = argv(invocation(edit, false, PermissionMode::Default));
+        let full = argv(invocation(edit, false, PermissionMode::FullAccess));
+        assert_eq!(after(&full, "--permission-mode"), "default");
+        assert_eq!(
+            settings(&full)["permissions"],
+            settings(&ask)["permissions"]
+        );
+        let roots: Vec<String> = platform::filesystem_roots()
+            .iter()
+            .map(|root| root.to_string_lossy().into_owned())
+            .collect();
+        assert!(!roots.is_empty());
+        assert_eq!(added(&full), [added(&ask), roots].concat());
         let discovery: Vec<String> = discovery_command(Path::new("claude"))
             .get_args()
             .map(|argument| argument.to_string_lossy().into_owned())
