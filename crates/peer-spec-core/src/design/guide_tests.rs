@@ -2,13 +2,25 @@
 //! and the `/design` flow.
 use super::*;
 
-/// A canvas turn's guide is the action's guide followed by the canvas format, which names the
-/// node kinds, steps and both `peerspec` keys an agent may write.
+/// A canvas turn's guide adds the canvas format between the action guide's rules and its
+/// instruction; the format names the node kinds, steps and both `peerspec` keys an agent may
+/// write.
 #[test]
-fn the_canvas_format_follows_the_action_guide() {
-    let guide = with_canvas_format(design_guide(DesignAction::Describe));
-    let (action, format) = guide.split_once("\n\nCanvas files use").unwrap();
-    assert_eq!(action, design_guide(DesignAction::Describe));
+fn the_canvas_format_follows_the_rules() {
+    let plain = design_guide(DesignAction::Describe);
+    let guide = with_canvas_format(plain.clone());
+    assert_eq!(guide.rules, plain.rules);
+    assert_eq!(guide.instruction, plain.instruction);
+    let format = guide.canvas_format.as_deref().unwrap();
+    assert!(format.starts_with("Canvas files use"));
+    assert_eq!(
+        guide.text(),
+        format!("{}\n\n{format}\n\n{}", plain.rules, plain.instruction)
+    );
+    assert_eq!(
+        plain.text(),
+        format!("{}\n\n{}", plain.rules, plain.instruction)
+    );
     for expected in [
         "JSON Canvas 1.0",
         "\"group\" node is a section",
@@ -27,7 +39,7 @@ fn the_canvas_format_follows_the_action_guide() {
 /// that the core checks, and that the kept one stands on its own.
 #[test]
 fn the_variations_guide_names_the_markup_the_core_checks() {
-    let guide = design_guide(DesignAction::Variations);
+    let guide = design_guide(DesignAction::Variations).instruction;
     for expected in [
         "data-ps-variants",
         "data-ps-variant=\"1\", \"2\" or \"3\"",
@@ -56,12 +68,12 @@ fn only_the_variations_instruction_writes_variation_markup() {
         DesignAction::CheckSizes,
         DesignAction::NewScreen,
     ] {
-        let guide = design_guide(action);
+        let guide = design_guide(action).text();
         assert!(!guide.contains("data-ps-variants"), "{action:?}");
         assert!(guide.contains("Write no data-ps- attribute"), "{action:?}");
     }
-    assert!(!project_design_guide().contains("data-ps-variants"));
-    let canvas = canvas_variations_guide(false);
+    assert!(!project_design_guide().text().contains("data-ps-variants"));
+    let canvas = canvas_variations_guide(false).text();
     assert!(!canvas.contains("data-ps-variants"));
     for expected in [
         "-v1, -v2 and -v3",
@@ -81,17 +93,64 @@ fn only_the_variations_instruction_writes_variation_markup() {
 #[test]
 fn a_variations_look_again_keeps_its_one_wrapper() {
     let again = look_again_guide(DesignAction::Variations);
-    assert!(again.starts_with(&design_guide(DesignAction::Variations)));
-    assert!(again.contains("never wrap them again"));
-    assert!(!look_again_guide(DesignAction::Describe).contains("never wrap them again"));
-    assert!(!canvas_variations_guide(true).contains("never wrap them again"));
+    let request = design_guide(DesignAction::Variations);
+    assert_eq!(again.rules, request.rules);
+    assert!(again.instruction.starts_with(&request.instruction));
+    assert!(again.instruction.contains("never wrap them again"));
+    assert!(
+        !look_again_guide(DesignAction::Describe)
+            .instruction
+            .contains("never wrap them again")
+    );
+    assert!(
+        !canvas_variations_guide(true)
+            .instruction
+            .contains("never wrap them again")
+    );
+}
+
+/// A context keeps a guide's rules between design turns: every request on places has the same
+/// rules, look-again turns included, and every `/design` turn (in a specification or a project
+/// chat) has its own with the flow it follows. What differs between requests (the action, the
+/// look-again pass) is the instruction, which each turn states.
+#[test]
+fn requests_share_their_rules_and_differ_in_their_instruction() {
+    for action in [
+        DesignAction::Describe,
+        DesignAction::Polish,
+        DesignAction::Variations,
+        DesignAction::ComponentEdit,
+        DesignAction::ComponentUse,
+        DesignAction::AddStates,
+        DesignAction::FillContent,
+        DesignAction::CheckSizes,
+    ] {
+        let request = design_guide(action);
+        let again = look_again_guide(action);
+        for guide in [&request, &again] {
+            assert_eq!(guide.rules, GUIDE, "{action:?}");
+            assert!(guide.instruction.starts_with("This request: "), "{action:?}");
+        }
+        assert!(!request.text().contains(LOOK_AGAIN), "{action:?}");
+        assert!(again.instruction.contains(LOOK_AGAIN), "{action:?}");
+    }
+    for look_again in [false, true] {
+        let guide = canvas_variations_guide(look_again);
+        assert_eq!(guide.rules, GUIDE);
+        assert_eq!(guide.instruction.contains(LOOK_AGAIN), look_again);
+    }
+    let screen = design_guide(DesignAction::NewScreen);
+    assert_eq!(screen.rules, project_design_guide().rules);
+    assert!(screen.rules.contains(DESIGN_COMMAND_FLOW));
+    assert!(!screen.instruction.contains(DESIGN_COMMAND_FLOW));
+    assert_eq!(screen.canvas_format, project_design_guide().canvas_format);
 }
 
 /// `/design` brainstorms directions as screens of their own on the canvas and keeps the design
 /// document listing what a later turn needs to build the app.
 #[test]
 fn design_command_directions_are_separate_screens_and_the_design_document_lists_them() {
-    let guide = design_guide(DesignAction::NewScreen);
+    let guide = design_guide(DesignAction::NewScreen).text();
     for expected in [
         "write each direction as its own screen file",
         "never write variation markup",
@@ -107,7 +166,7 @@ fn design_command_directions_are_separate_screens_and_the_design_document_lists_
 #[test]
 fn the_guide_edits_places_in_place_without_repeating_content() {
     for action in [DesignAction::Describe, DesignAction::Polish, DesignAction::Variations] {
-        let guide = design_guide(action);
+        let guide = design_guide(action).text();
         for expected in [
             "Read the whole screen file before you change it",
             "Change each place where it is",
@@ -139,7 +198,7 @@ fn design_command_boundaries() {
 /// specification root first, then keeps the ordinary flow rules and the canvas format.
 #[test]
 fn the_project_design_guide_creates_the_specification_its_designs_belong_to() {
-    let guide = project_design_guide();
+    let guide = project_design_guide().text();
     for expected in [
         "create a new specification",
         "specification roots",
@@ -149,5 +208,5 @@ fn the_project_design_guide_creates_the_specification_its_designs_belong_to() {
     ] {
         assert!(guide.contains(expected), "{expected}");
     }
-    assert_ne!(guide, design_guide(DesignAction::NewScreen));
+    assert_ne!(guide, design_guide(DesignAction::NewScreen).text());
 }
