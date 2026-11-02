@@ -346,6 +346,85 @@ fn a_project_ask_retains_the_repository_context_with_no_captured_source() {
     );
 }
 
+/// A project discussion's context (`peerspec_project`) reaches each provider context on its
+/// first turn, is not repeated while its text is unchanged, and is stated again after a
+/// compaction (which clears what the context holds).
+#[test]
+fn the_project_context_reaches_a_context_once_until_it_compacts() {
+    let fixture = ProjectRepository::new(crate::ProjectTrust::Trusted);
+    fixture.configure_fake();
+    let app = fixture.app();
+    let receipt = app
+        .submit_and_act(submit(
+            &fixture.draft("What should we specify first?"),
+            ComposerRecipient::OwnAgent,
+            true,
+        ))
+        .unwrap();
+    let first = started_run(&receipt.action);
+    let waiting = await_run(app, &first, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let configuration = AgentConfiguration {
+        executable_path: "/unused".into(),
+        model: ModelRef::codex("fixture"),
+        reasoning_effort: "high".into(),
+        mcp_servers_enabled: true,
+        plugins_enabled: true,
+        skills_enabled: true,
+        debug_diagnostics: false,
+    };
+    let turn = |delivered: continuity::Delivered| {
+        let capture = capture::prepare(
+            &app.writer().unwrap(),
+            &receipt.conversation_id,
+            waiting.captured_message_version,
+            &uuid::Uuid::new_v4().to_string(),
+            &configuration,
+        )
+        .unwrap();
+        capture
+            .write_turn_context(
+                &continuity::Continuation {
+                    delivered,
+                    ..continuity::Continuation::new_context()
+                },
+                true,
+                true,
+                &[],
+                crate::agent::InputSupport::Supported,
+            )
+            .unwrap();
+        let context = capture
+            .additional_context(providers::EditingMeans::ConfinedCommands, None)
+            .unwrap();
+        (
+            capture.delivered().unwrap().clone(),
+            context["peerspec_project"]["value"].clone(),
+        )
+    };
+
+    let (held, sent) = turn(continuity::Delivered::default());
+    assert!(
+        sent.as_str()
+            .is_some_and(|text| text.contains("Specification roots, relative to this project")),
+        "{sent}"
+    );
+    assert!(held.project_digest.is_some());
+    let (unchanged, sent) = turn(held.clone());
+    assert_eq!(sent, serde_json::Value::Null);
+    assert_eq!(unchanged, held);
+    let (_, sent) = turn(continuity::Delivered::default());
+    assert!(sent.is_string(), "a compacted context is told again");
+
+    answer(app, &waiting);
+    await_run(app, &first, |run| !run.status.is_active());
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+}
+
 /// Waits until a group notice naming `project_id` as the owner (no specification) is published
 /// after `after`, as an interface's long-poll does.
 fn await_project_group_notice(app: &Workbench, after: u64, project_id: &str) {

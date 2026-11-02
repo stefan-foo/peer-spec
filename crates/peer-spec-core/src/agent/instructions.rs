@@ -188,8 +188,10 @@ pub(super) struct CreationFacts<'a> {
     pub pending: bool,
 }
 
-/// The context of a project discussion's turn (`peerspec_project`); with `creation`, the creation
-/// contract of a turn that may propose a new specification.
+/// The context of a project discussion (`peerspec_project`), sent when its text differs from what
+/// the context holds; with `creation`, the creation contract of a turn that may propose a new
+/// specification. It adds only what the stable instructions do not already say about a project
+/// discussion (direct changes, folder discovery, `/ask`, the write boundary).
 pub(super) fn project_context(
     label: &str,
     directory: Option<&Path>,
@@ -198,7 +200,7 @@ pub(super) fn project_context(
 ) -> String {
     if let Some(directory) = directory {
         return format!(
-            "Project discussion \"{label}\": your working directory is the selected project, {}. Make requested changes directly within this directory, including creating, renaming or deleting files, folders and specifications. Existing specifications may already be present. A skill creates ordinary project files; there is no creation proposal or special staging folder. Specification roots, relative to this project: {}. Peer Spec discovers new specification folders by their folder names. This discussion stays with the project. A message marked /ask gets an answer only, with no file changes. Only the selected project and scratch are writable. Paths outside the selected project are read-only; do not request escalation to write outside the project.",
+            "Project discussion \"{label}\" in the selected project {}, where you may also rename files and folders. Existing specifications may already be present. A skill creates ordinary project files; there is no creation proposal or special staging folder. Specification roots, relative to this project: {}. Paths outside the selected project are read-only; do not request escalation to write outside the project.",
             directory.display(),
             roots.join(", ")
         );
