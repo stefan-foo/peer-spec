@@ -108,8 +108,11 @@ as updates arrive. Short progress messages appear directly in the chat, outside 
 Active work updates keep the existing transcript, clock, reading position and change-card controls
 in place; a closed disclosure retains the latest steps without rebuilding its hidden list.
 When the turn ends its duration joins the
-name line's metadata on the right, **Sonnet 5.5 · Low · 1m 12s ›**; clicking that opens the same steps above the answer.
-A turn you stop is a regular ending, not a failure: its line becomes a muted **Stopped after 41s** (just **Stopped** when no duration was reported) under the agent's name, opening the steps when it reported any, with no red, icon or error. It stays until the next turn replaces it (`node scripts/e2e/run.mjs stop-turn`).
+name line's metadata on the right, **Sonnet 5.5 · Low · Worked for 1m 12s ›**; clicking that opens the same steps above the answer.
+Only the agent's last message of the turn is posted as the answer; the messages it wrote earlier in
+the turn (between its tool calls) are kept in the steps, in order, as plain rows in the text colour
+(not italic, no verb), so the answer never starts with "Now check the variant." (SPEC-034 D5).
+A turn you stop is a regular ending, not a failure: its line becomes a muted **Stopped after 41s** (just **Stopped** when no duration was reported) under the agent's name, its steps open by themselves when it reported any (your fold is kept), with no red, icon or error; its last message stays muted below. It stays until the next turn replaces it (`node scripts/e2e/run.mjs stop-turn`).
 If the turn ends with an error, the same line turns into **Failed** (or **Interrupted**) in red,
 without an icon, and opens by itself: its last row is the error in red with **Retry** and
 **Dismiss** under it, and **Open settings** only when the provider is not set up (Retry is left to a queued request's own receipt; Dismiss only where the core allows it).
