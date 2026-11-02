@@ -15,13 +15,14 @@ merged into it again once its validation finishes.
 
 | ID | Task | Decisions | Lane | State |
 |---|---|---|---|---|
-| T1 | Interface simplifications that need no core change | D9 (except A3 and A8's Access parts) | ui-simplify | in progress |
-| T2 | Change card and review page redesign, with preview for designs and extension files; failure row (A11) | D8, D9 A11 | ui-changes | in progress |
+| T1 | Interface simplifications that need no core change | D9 (except A3 and A8's Access parts) | ui-simplify | done (typecheck only) |
+| T2 | Change card and review page redesign, with preview for designs and extension files; failure row (A11) | D8, D9 A11 | ui-changes | done (typecheck only) |
 | T3 | Core Access: type, settings, discussion preferences, migration and schema, provider mapping, commands allowance, approval cards, removals; bindings | D1–D4, D6 | core-access | pending (after SPEC-034 validation) |
 | T4 | Core in-place turns: snapshot, turn change, Undo for a turn and a file, validators after the turn, one in-place edit turn per specification | D5, D10 | core-inplace | pending (after T3) |
 | T5 | Access interface: composer chip, Settings › Agent, removal of the approval interface and conflict handling, Undo wiring into T2's card and page | D1–D3, D5, D6, D9 A3 and A8 | ui-access | pending (after T3, T4) |
 | T6 | MCP server, probes, `look_at_design`, "Viewed an image" row, removal of the look-again machinery | D7 | core-tools | pending (after T4) |
 | T7 | Add-on notes and scenarios | D10 | with T4 and T5 | pending |
+| T9 | Git branches in one popover (no separate dialog) | user request 2026-11-03 | ui-git | done (typecheck only) |
 | T8 | Validation, docs, review, merge | all | main session | pending |
 
 ## Hand-offs between lanes
@@ -35,3 +36,12 @@ merged into it again once its validation finishes.
 - **For T5:** wire `onUndoFile` to the per-file Undo command.
 - **For T8:** check that the transcript still covers the "Applying changes" and "Waiting for approval" states, now that the
   run-area status line is gone. Also check `CreationReviewDialog` and `JobChanges` visually.
+
+**From T9** (`spec035/ui-git` 06c1c195, typecheck only):
+
+- **For T8:**
+  - Run `repository`, `visible-specifications` and `navigator`.
+  - Run vitest on `src/features/repositories` and `src/features/palette`.
+  - Check the popover in screenshots `00`, `04`, `05`, `09` and `10`.
+  - Check that the ContextMenu key doesn't open a native menu.
+  - Check where the popover lands when the navigator is hidden.
