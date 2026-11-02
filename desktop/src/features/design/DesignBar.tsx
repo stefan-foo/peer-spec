@@ -1,8 +1,10 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 import { commandShortcutLabel } from "../../app/appCommands";
-import { Button, Icon, IconButton, MenuButton } from "../../components";
+import { usePageExport } from "../../app/usePageExport";
+import { Button, Icon, IconButton, type MenuItemAction, MenuButton } from "../../components";
 import type { DesignViewAccounting } from "../../generated/bindings";
+import { exportDesignPdf, printDesign } from "../../ipc/pages";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import { BlockedPopover, BlockedRequests, blockedLabel } from "./BlockedRequests";
 import type { DesignSize } from "./designSizes";
@@ -35,8 +37,8 @@ export interface BarEdits {
 
 /**
  * The design bar (SPEC-024 REQ-178.1, D66): Select and Area at its start (only who may start
- * discussions has them, REQ-178.5), then Tweaks, Undo and Redo, and, at its end, the size control, full screen and the blocked-requests
- * shield. A bar too narrow for every control folds the blocked requests and full screen into a
+ * discussions has them, REQ-178.5), then Tweaks, Undo and Redo, and, at its end, the size control, the Export menu
+ * (PNG…, PDF… and Print…, SPEC-034 D9), full screen and the blocked-requests shield. A bar too narrow for every control folds the blocked requests and full screen into a
  * menu and drops a device's name, so nothing is clipped. In full screen the same controls float
  * over the design (`floating`) and never fold.
  */
@@ -55,6 +57,7 @@ export function DesignBar({
   edits,
   tweaksAnchor,
   exportPicture,
+  viewId,
 }: {
   floating: boolean;
   canComment: boolean;
@@ -74,11 +77,39 @@ export function DesignBar({
   /** Where the Tweaks popover is anchored: around the Tweaks button. */
   tweaksAnchor: RefObject<HTMLSpanElement | null>;
   exportPicture: BarAction;
+  /** The shown design's view, which PDF… and Print… render; `null` while none is shown. */
+  viewId: string | null;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const moreAnchor = useRef<HTMLSpanElement>(null);
   const [width, setWidth] = useState<number | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const page = usePageExport(
+    viewId === null ? null : () => exportDesignPdf(viewId),
+    viewId === null ? null : () => printDesign(viewId),
+    "Couldn’t export the design",
+  );
+  const exportActions: MenuItemAction[] = [
+    {
+      label: "PNG…",
+      disabled: exportPicture.disabled,
+      title: exportPicture.unavailable ?? undefined,
+      onSelect: exportPicture.onClick,
+    },
+    {
+      label: "PDF…",
+      disabled: page.pdf.disabled,
+      title: page.pdf.unavailable ?? undefined,
+      onSelect: page.pdf.onSelect,
+    },
+    {
+      label: "Print…",
+      disabled: page.print.disabled,
+      title: page.print.unavailable ?? undefined,
+      onSelect: page.print.onSelect,
+    },
+  ];
   const [blockedOpen, setBlockedOpen] = useState(false);
   useLayoutEffect(() => {
     const element = bar.current;
@@ -188,12 +219,7 @@ export function DesignBar({
           open={moreOpen}
           onOpenChange={setMoreOpen}
           actions={[
-            {
-              label: "Export PNG…",
-              disabled: exportPicture.disabled,
-              title: exportPicture.unavailable ?? undefined,
-              onSelect: exportPicture.onClick,
-            },
+            { label: "Export", submenu: exportActions },
             ...(accounting !== null && hasBlocked
               ? [
                   {
@@ -225,13 +251,13 @@ export function DesignBar({
   ) : (
     <>
       <SizeControl size={size} scale={scale} onChange={onSizeChange} />
-      <IconButton
+      <MenuButton
+        label="Export"
+        icon={<Icon name="export" size={14} />}
         size="small"
-        label="Export PNG…"
-        icon={<Icon name="image" size={14} />}
-        disabled={exportPicture.disabled}
-        unavailable={exportPicture.unavailable}
-        onClick={exportPicture.onClick}
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+        actions={exportActions}
       />
       <IconButton
         size="small"
@@ -249,6 +275,7 @@ export function DesignBar({
       <div className="design-floating-bar">
         {tools}
         {controls}
+        {page.failureDialog}
       </div>
     );
   }
@@ -256,6 +283,7 @@ export function DesignBar({
     <div ref={bar} className="design-bar">
       {tools}
       <div className="design-bar-end">{controls}</div>
+      {page.failureDialog}
     </div>
   );
 }

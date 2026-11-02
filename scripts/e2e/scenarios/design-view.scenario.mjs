@@ -116,12 +116,12 @@ async function foldProbe(window) {
 
 /**
  * The design bar: Interact, Select, Area, Tweaks, Undo and Redo at its start; at its end the
- * size control, Export PNG, full screen and the blocked-requests shield last.
+ * size control, the Export menu, full screen and the blocked-requests shield last.
  */
 async function assertBarOrder(window, where) {
   const order = await window.evaluate(`(() => {
     const bar = document.querySelector(${JSON.stringify(DESIGN_BAR)});
-    const controls = [...bar.querySelectorAll(":scope > *:not(.design-bar-end), :scope > .design-bar-end > *")].map((element) => (element.matches(".design-bar-anchor") ? element.firstElementChild : element));
+    const controls = [...bar.querySelectorAll(":scope > *:not(.design-bar-end), :scope > .design-bar-end > *")].map((element) => (element.matches(".design-bar-anchor, .ps-menu-button") ? element.firstElementChild : element));
     return controls.filter((element) => element.checkVisibility()).map((element) => ({
       label: element.getAttribute("aria-label") ?? element.textContent.trim(),
       text: element.textContent.trim(),
@@ -136,10 +136,10 @@ async function assertBarOrder(window, where) {
     order.length === 10 &&
       JSON.stringify(labels.slice(0, 6)) === JSON.stringify(["Interact", "Select", "Area", "Tweaks", "Undo", "Redo"]) &&
       /×|Fit width/.test(order[6].text) &&
-      labels[7] === "Export PNG…" &&
+      labels[7] === "Export" &&
       labels[8] === "Full screen" &&
       /requests? blocked$/.test(labels[9]),
-    `${where}: the design bar holds ${JSON.stringify(labels)}; expected Interact, Select, Area, Tweaks, Undo, Redo, size, Export PNG, Full screen, blocked requests.`,
+    `${where}: the design bar holds ${JSON.stringify(labels)}; expected Interact, Select, Area, Tweaks, Undo, Redo, size, Export, Full screen, blocked requests.`,
   );
   check(order.every((entry, index) => index === 0 || order[index - 1].left < entry.left), `${where}: the bar's controls are out of order.`);
   check(barRight - order[9].right <= 20 && order[9].icon, `${where}: the shield is not at the end of the bar with its icon.`);
