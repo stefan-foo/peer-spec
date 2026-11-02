@@ -757,9 +757,9 @@ pub struct AgentRun {
     #[serde(default)]
     pub trailer_issue: Option<String>,
     /// Whether the run failed because the discussion's agent context cannot continue
-    /// ([`crate::WorkbenchError::ContextRefused`]). A retry would be refused again; starting a new
-    /// agent context ([`crate::Workbench::reset_agent_context`]) is the way on. Set when the
-    /// failure is recorded.
+    /// ([`crate::WorkbenchError::ContextRefused`]). The next admission in the discussion (the
+    /// automatic retry, a follow-up, or [`crate::Workbench::reset_agent_context`]) replaces the
+    /// context with a new one. Set when the failure is recorded.
     #[serde(default)]
     pub context_refused: bool,
     /// The automatic fix this run makes because validators found problems in the change of the
@@ -811,16 +811,25 @@ impl RunFailureKind {
     }
 
     /// Whether the core retries the run's action once on its own when it failed before any
-    /// output: a passing failure or a turn that did nothing, never one that would fail again.
+    /// output: a passing failure, a turn that did nothing, or a context that cannot continue (the
+    /// retry's admission replaces that context with a new one that reads the whole discussion,
+    /// as Start new session would), never one that would fail again.
     pub(crate) fn retries_automatically(self) -> bool {
-        matches!(self, Self::Transient | Self::NoOutput)
+        matches!(
+            self,
+            Self::Transient | Self::NoOutput | Self::ContextRefused
+        )
     }
 
     /// Whether the first waiting follow-up is delivered on its own after a run that failed this
-    /// way: a passing failure or a turn that did not answer. A failure the next turn would repeat
-    /// (setup, context) or whose reason is unknown keeps the follow-ups held for the person.
+    /// way: a passing failure, a turn that did not answer, or a refused context (the follow-up's
+    /// turn opens a new one). A failure the next turn would repeat (setup) or whose reason is
+    /// unknown keeps the follow-ups held for the person.
     pub(crate) fn delivers_follow_up(self) -> bool {
-        matches!(self, Self::Transient | Self::NoOutput)
+        matches!(
+            self,
+            Self::Transient | Self::NoOutput | Self::ContextRefused
+        )
     }
 }
 

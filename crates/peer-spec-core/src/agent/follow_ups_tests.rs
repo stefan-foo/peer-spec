@@ -232,7 +232,8 @@ fn a_stopped_or_failed_turn_and_a_restart_hold_waiting_follow_ups() {
 }
 
 /// A turn that failed for a reason the next turn would not repeat is followed by the first
-/// follow-up, whose turn carries the unanswered message; a provider that is not set up holds the
+/// follow-up, whose turn carries the unanswered message (a refused context included: that turn
+/// opens a new one); a provider that is not set up holds the
 /// follow-ups, since their turn would fail the same way, and so does a failure of unknown kind.
 #[test]
 fn a_failed_turn_delivers_the_first_follow_up_unless_the_failure_would_repeat() {
@@ -240,7 +241,8 @@ fn a_failed_turn_delivers_the_first_follow_up_unless_the_failure_would_repeat() 
         (crate::agent::RunFailureKind::NoOutput, true),
         (crate::agent::RunFailureKind::Transient, true),
         (crate::agent::RunFailureKind::ProviderSetup, false),
-        (crate::agent::RunFailureKind::ContextRefused, false),
+        // The follow-up's turn opens a new context in place of the refused one.
+        (crate::agent::RunFailureKind::ContextRefused, true),
         (crate::agent::RunFailureKind::Other, false),
     ] {
         let fixture = ProposalFixture::new();
