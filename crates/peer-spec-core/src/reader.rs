@@ -32,7 +32,18 @@ pub(crate) const DOCUMENT_MARKDOWN: Options = MESSAGE_MARKDOWN.union(Options::EN
 /// A citation is emitted as `<a data-ps-citation="<path>" data-ps-citation-line="<line>">`; the
 /// host maps it to a URL (see [`crate::renderer_protocol`]).
 pub(crate) fn render_message(source: &str) -> String {
-    render(source, None)
+    render(source, MESSAGE_MARKDOWN, None)
+}
+
+/// [`render_message`] for an agent's thought or earlier message in its reported work (SPEC-034
+/// D5): the same inert rendering without task-list checkboxes, since a work row holds display-only
+/// text and no controls.
+pub(crate) fn render_work_text(source: &str) -> String {
+    render(
+        source,
+        Options::ENABLE_TABLES.union(Options::ENABLE_STRIKETHROUGH),
+        None,
+    )
 }
 
 /// [`render_message`] for a discussion message read on this device: each agent or person token
@@ -55,11 +66,12 @@ pub(crate) fn render_discussion_message(
     references: &MessageReferences,
     chosen: Option<&[u32]>,
 ) -> String {
-    render(source, Some((tokens, references, chosen)))
+    render(source, MESSAGE_MARKDOWN, Some((tokens, references, chosen)))
 }
 
 fn render(
     source: &str,
+    extensions: Options,
     readers: Option<(&PeerTokenReader, &MessageReferences, Option<&[u32]>)>,
 ) -> String {
     let mut literal_depth = 0;
@@ -70,7 +82,7 @@ fn render(
     // Inside an options block: its source so far; and whether the message already had one.
     let mut options_source: Option<String> = None;
     let mut options_seen = false;
-    let parser = Parser::new_ext(source, MESSAGE_MARKDOWN).into_offset_iter();
+    let parser = Parser::new_ext(source, extensions).into_offset_iter();
     let events = parser.map(|(event, range)| {
         if let Some((_, references, chosen)) = readers
             && options_source.is_some()

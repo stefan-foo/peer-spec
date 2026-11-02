@@ -884,6 +884,7 @@
     frame.setAttribute("aria-hidden", "true");
     frame.tabIndex = -1;
     frame.srcdoc = optionPreviewDocument(html);
+    frame.peerSpecPreviewHtml = html;
     return frame;
   }
 
@@ -1127,7 +1128,13 @@
   // At most the latest bounded update is retained for each live work element. Closed disclosures
   // keep their live step DOM untouched until opened; the element's lifetime owns its deferred list.
   const pendingWorkSteps = new WeakMap();
-  const workStepTags = new Set(["LI", "SPAN", "P", "CODE", "SMALL", "DETAILS", "SUMMARY", "PRE"]);
+  // A thought's or commentary's text arrives as the Markdown the core rendered (`div.work-text`, SPEC-034 D5): its
+  // blocks and inline formatting are display-only too.
+  const workStepTags = new Set([
+    "LI", "SPAN", "P", "CODE", "SMALL", "DETAILS", "SUMMARY", "PRE",
+    "DIV", "STRONG", "EM", "DEL", "UL", "OL", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "BR",
+    "TABLE", "THEAD", "TBODY", "TR", "TH", "TD"
+  ]);
   let workClockTimer = null;
 
   function workClockText(milliseconds) {
@@ -1311,7 +1318,9 @@
     const clock = next.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle > time.discussion-work-clock");
     if (clock && !Number.isFinite(Date.parse(clock.getAttribute("datetime") ?? ""))) return false;
     // Work is display-only text, notices and command disclosures, without links, references,
-    // application-owned identities or executable attributes. Unexpected element kinds fail closed.
+    // application-owned identities or executable attributes. A file citation in a rendered thought keeps its words
+    // (the settled transcript links it). Unexpected element kinds fail closed.
+    steps.querySelectorAll("a").forEach(link => link.replaceWith(...link.childNodes));
     const elements = Array.from(steps.querySelectorAll("*"));
     if (elements.some(element => !workStepTags.has(element.tagName))) return false;
     elements.forEach(element => {
@@ -3475,6 +3484,11 @@
     if (renderedMarkup !== null) {
       void refreshDiagramAppearance();
     }
+    // An option preview states its colour scheme; a frame whose scheme differs from this document's is painted
+    // opaque, so each preview is written again in the new one.
+    documentRoot.querySelectorAll("iframe.peer-option-preview").forEach(frame => {
+      if (typeof frame.peerSpecPreviewHtml === "string") frame.srcdoc = optionPreviewDocument(frame.peerSpecPreviewHtml);
+    });
   }
   appearance.addEventListener("change", refreshAppearance);
   new MutationObserver(refreshAppearance).observe(document.documentElement, {
