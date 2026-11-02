@@ -63,7 +63,7 @@ export function modeDescription(mode: EditingMode): string {
 export const agentModeInfo = {
   title: "About agent modes",
   details:
-    "Applies to this specification. With edits at the same time, each discussion’s agent edits independently. With edits in order, Agent requests queue and run one after another, each after the previous result is reviewed; a failed or rejected request pauses the queue until you retry it or resume. In both, Ask runs at once. One session sends every question and edit, in order, to one session that keeps its context, with replies in their origin discussions. Existing work keeps its submitted choices.",
+    "Applies to this specification. With edits at the same time, each discussion’s agent edits independently. With edits in order, Agent requests queue and run one after another, each after the previous result is reviewed; a failed request pauses the queue until you retry it, resume or send a new message; a rejected result does not. In both, Ask runs at once. One session sends every question and edit, in order, to one session that keeps its context, with replies in their origin discussions. Existing work keeps its submitted choices.",
 };
 
 /** The state of a request as a person reads it. */
@@ -105,6 +105,7 @@ export function diagnosticSeverity(state: EditingJobState): "information" | "war
   switch (state) {
     case "Skipped":
     case "Cancelled":
+    case "Rejected":
     case "Superseded":
       return "information";
     case "NeedsClarification":
@@ -125,8 +126,6 @@ export function blockerDescription(blocker: QueueBlocker, jobs: readonly Editing
       switch (only.state) {
         case "Failed":
           return "A request failed";
-        case "Rejected":
-          return "A request’s result was rejected";
         case "NeedsClarification":
           return "A request needs your answer";
         default:
@@ -194,8 +193,6 @@ function pausedTitle(activity: EditingActivity): string {
       return "The queue could not be restored after restart";
     case "RequestFailed":
       return "Queue paused: a request failed";
-    case "ResultRejected":
-      return "Queue paused: a request’s result was rejected";
     case "NeedsClarification":
       return "Queue paused: a request needs your answer";
     case "RecoveryRequired":

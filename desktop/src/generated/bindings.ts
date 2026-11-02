@@ -4991,7 +4991,7 @@ export type QueueBlocker = {
 /**  Why a paused ordered queue does not continue, in the order the dispatcher checks it. */
 export type QueueBlockerKind = 
 /**
- *  Jobs ended Failed, Rejected or NeedsClarification. Retrying or skipping them
+ *  Jobs ended Failed or NeedsClarification. Retrying or skipping them
  *  (`resume_editing_queue` with `continue_after_failure`) resumes the queue; requests that
  *  require a skipped result stay held.
  */
@@ -5021,8 +5021,6 @@ export type QueuePauseReason =
 "RestoreFailed" | 
 /**  A request failed; Retry runs it again, Resume continues without it. */
 "RequestFailed" | 
-/**  A request's result was rejected; Retry runs it again, Resume continues without it. */
-"ResultRejected" | 
 /**  A request needs the person's answer before the queue continues. */
 "NeedsClarification" | 
 /**  A source operation needs the person's recovery before the queue continues. */
