@@ -275,7 +275,6 @@ export function AppliedChip({
           }}
         >
           <div className="design-applied">
-            <span className="design-applied-text">Applied by your agent</span>
             {review !== null && <RevertButton summary={applied.summary} review={review} busy={deciding !== null} />}
             <Button
               size="small"

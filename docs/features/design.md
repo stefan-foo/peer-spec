@@ -109,7 +109,7 @@ While your agent works on a design request, a small **Cooking** marker shows at 
 - When the change also touches other files, Keep reads **Keep…** and opens the full review first ("Keep the design and ‹n› more files"); when the file changed since, it opens the refreshed change ("Keep the refreshed change"). Accept there keeps it.
 - One result shows per screen, the newest; the bar's menu lists the others and opens their change cards. A result decided anywhere (its card, another window) leaves the screen at once; a pending result shows again after a restart.
 - While a result shows, direct edits, Tweaks, Undo, Redo and Restore are off with "Keep or discard the result first". Places you select then are on the agent's version.
-- With auto-accept on, no bar floats over the design: the design bar shows a compact **Applied** chip while the change can be reverted. Its popover, "Applied by your agent", has **Revert** and **Changes** and outlines the changed elements while it is open. The change card keeps Revert and Changes too.
+- With auto-accept on, no bar floats over the design: the design bar shows a compact **Applied** chip while the change can be reverted. Its popover has **Revert** and **Changes** and outlines the changed elements while it is open. The change card keeps Revert and Changes too.
 
 Focused checks: `node scripts/e2e/run.mjs design-result`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::results`.
 

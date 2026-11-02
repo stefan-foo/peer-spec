@@ -802,10 +802,10 @@ fn prepare_pictures(
                 "{screen_path} has more than one picture."
             )));
         }
-        let mut checked =
-            PreparedPicture::check(index + 1, screen_path, picture.variant, picture.result)?;
-        checked.place = picture.place;
-        prepared.push(checked);
+        prepared.push(PreparedPicture {
+            place: picture.place,
+            ..PreparedPicture::check(index + 1, screen_path, picture.variant, picture.result)?
+        });
     }
     Ok(prepared)
 }
