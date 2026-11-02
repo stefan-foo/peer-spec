@@ -775,8 +775,8 @@ fn closing_ends_the_server_a_lease_still_holds() {
 }
 
 /// A completed context whose session the server no longer knows (here: a restarted fake server,
-/// which keeps sessions in memory) is refused once, marking the run, and the next turn starts a
-/// new session, without a notice, instead of being refused again.
+/// which keeps sessions in memory) is refused once, marking the run, and its automatic retry
+/// starts a new session at once, without a notice, instead of being refused again.
 #[test]
 fn a_session_the_server_no_longer_knows_is_replaced_by_the_next_turn() {
     let server = FakeServer::with_turns(json!([[{"text":"First."}]]));
@@ -794,8 +794,7 @@ fn a_session_the_server_no_longer_knows_is_replaced_by_the_next_turn() {
     assert_eq!(unknown.context_id, first.context_id);
     assert!(server.requests("POST", "/prompt").len() == 1);
 
-    server.reply_to_continue();
-    let next = server.finished(AgentActionIntent::Answer);
+    let next = crate::agent::retries::await_automatic_retry(&server.app, &unknown.run_id);
     assert_eq!(next.status, AgentRunStatus::Completed, "{:?}", next.error);
     assert_ne!(next.context_id, first.context_id);
     assert_eq!(server.requests("POST", "/api/session").len(), 2);
