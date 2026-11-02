@@ -15,6 +15,11 @@ pub(crate) fn reported_path(text: &str) -> PathBuf {
     PathBuf::from(text)
 }
 
+/// The roots of every file system: `/`. Full access adds them to an agent's readable folders.
+pub(crate) fn filesystem_roots() -> Vec<PathBuf> {
+    vec![PathBuf::from("/")]
+}
+
 /// The user's folders the containment policy names (SPEC-008 T1.23): the home directory from
 /// `HOME`. Unix keeps credentials under the home directory, so it names no application-data
 /// folders. A relative `HOME` is unknown.

@@ -1,7 +1,8 @@
 //! Peer Spec's decision on one OpenCode 2.x permission request (`permission.asked`), the 2.x
 //! counterpart of the ACP turn's permission routing: file tools are checked against the turn's
 //! [`FileAuthority`], web tools follow the Web access switch, shell commands go to the approval
-//! mode, and every other action is refused.
+//! mode, and every other action is refused. Under Full access the turn passes an authority that
+//! reads anywhere but the denied paths ([`FileAuthority::reading_anywhere`]).
 //!
 //! What OpenCode 2.1.4 asks (`packages/core/src/tool/plugin/*.ts`, `file-access.ts`):
 //! `read` and `edit` name each file, relative to the session's directory when inside it (its
@@ -210,6 +211,11 @@ mod tests {
         fn decide(&self, request: Value) -> Decision {
             decide(&request, None, &self.workspace, &self.authority, false)
         }
+
+        fn decide_with_full_access(&self, request: Value) -> Decision {
+            let authority = self.authority.reading_anywhere();
+            decide(&request, None, &self.workspace, &authority, false)
+        }
     }
 
     impl Drop for Folders {
@@ -405,6 +411,45 @@ mod tests {
                 folders.decide(json!({"action":action,"resources":["*"]})),
                 Decision::Deny(UNSUPPORTED),
                 "{action}"
+            );
+        }
+    }
+
+    /// Full access is full access for reading: files, searches and folders outside the turn's
+    /// roots are allowed. The denied paths stay refused, and edits stay in the private copy so
+    /// source changes still go through proposal review.
+    #[test]
+    fn full_access_reads_anywhere_but_edits_stay_in_the_workspace() {
+        let folders = Folders::new();
+        let outside = folders.root.parent().unwrap().join("elsewhere");
+        let outside = outside.to_string_lossy().replace('\\', "/");
+        let repository = folders.repository.to_string_lossy().replace('\\', "/");
+        for request in [
+            json!({"action":"read","resources":[format!("{outside}/plan.json")]}),
+            json!({"action":"external_directory","resources":[format!("{outside}/*")]}),
+            json!({"action":"glob","resources":["**/*.json"],"metadata":{"path":outside}}),
+        ] {
+            assert_eq!(
+                folders.decide(request.clone()),
+                Decision::Deny(OUTSIDE),
+                "{request}"
+            );
+            assert_eq!(
+                folders.decide_with_full_access(request.clone()),
+                Decision::Allow,
+                "{request}"
+            );
+        }
+        for request in [
+            json!({"action":"read","resources":[format!("{repository}/secret/key")]}),
+            json!({"action":"external_directory","resources":[format!("{repository}/secret/*")]}),
+            json!({"action":"edit","resources":[format!("{outside}/plan.json")]}),
+            json!({"action":"edit","resources":[format!("{repository}/docs/a.md")]}),
+        ] {
+            assert_eq!(
+                folders.decide_with_full_access(request.clone()),
+                Decision::Deny(OUTSIDE),
+                "{request}"
             );
         }
     }

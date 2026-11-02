@@ -58,6 +58,27 @@ fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
     PathBuf::from(ordinary)
 }
 
+/// The roots of the local fixed drives (`C:\`, `D:\`, ...). Full access adds them to an agent's
+/// readable folders. Read from the drive bitmask and drive types only, so a disconnected network
+/// drive or an empty removable drive neither blocks nor is added.
+pub(crate) fn filesystem_roots() -> Vec<PathBuf> {
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+    /// `DRIVE_FIXED` of `GetDriveTypeW` (a feature of `windows-sys` this crate does not enable).
+    const DRIVE_FIXED: u32 = 3;
+    // SAFETY: takes no arguments and only reads the process's view of the drive letters.
+    let drives = unsafe { GetLogicalDrives() };
+    (0..26u8)
+        .filter(|bit| drives & (1 << bit) != 0)
+        .map(|bit| format!("{}:\\", (b'A' + bit) as char))
+        .filter(|root| {
+            let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
+            // SAFETY: `wide` is a NUL-terminated root path that outlives the call.
+            unsafe { GetDriveTypeW(wide.as_ptr()) == DRIVE_FIXED }
+        })
+        .map(PathBuf::from)
+        .collect()
+}
+
 /// The user's folders the containment policy names (SPEC-008 T1.23): the profile folder
 /// (`USERPROFILE`) and the roaming and local application-data folders (`APPDATA`,
 /// `LOCALAPPDATA`), as Windows sets them for the signed-in user. A relative value is unknown.
