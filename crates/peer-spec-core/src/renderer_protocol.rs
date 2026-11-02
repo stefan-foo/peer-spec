@@ -60,6 +60,13 @@ pub(crate) const SOURCE_MESSAGE_ATTRIBUTE: &str = "data-ps-source-message";
 /// Link to a side chat below its parent message (SPEC-033): the side chat's conversation id, on
 /// the link's `span`. The renderer makes a button of it that posts `openSideChat`.
 pub(crate) const SIDE_CHAT_ATTRIBUTE: &str = "data-ps-side-chat";
+/// Options block of an agent answer (SPEC-034 D10, `options_block`): `single` or `multiple` on
+/// the block's `div`; each card's `div` carries its 0-based position and, for a preview, the
+/// preview's HTML as standard padded base64. The renderer makes the cards and shows a preview
+/// only in a nested frame with `sandbox=""` (no scripts, an opaque origin).
+pub(crate) const OPTIONS_ATTRIBUTE: &str = "data-ps-options";
+pub(crate) const OPTION_ATTRIBUTE: &str = "data-ps-option";
+pub(crate) const OPTION_PREVIEW_ATTRIBUTE: &str = "data-ps-option-preview";
 
 /// Longest reference path (asset, document or citation) in bytes.
 pub(crate) const MAXIMUM_REFERENCE_PATH_BYTES: u64 = 4_096;
@@ -131,6 +138,10 @@ pub(crate) const MAXIMUM_DISCUSSION_PINS: u64 = 1_024;
 pub(crate) const MAXIMUM_DISCUSSION_TITLE_BYTES: u64 = 512;
 /// Highest person colour index a pin names: the host's `--person-0` to `--person-7` palette.
 pub(crate) const MAXIMUM_PERSON_COLOR: u64 = 7;
+/// Most options of an options block, and of one `chooseOptions` choice.
+pub(crate) const MAXIMUM_OPTIONS: u64 = 4;
+/// Longest preview of one option, in UTF-8 bytes before base64.
+pub(crate) const MAXIMUM_OPTION_PREVIEW_BYTES: u64 = 16_384;
 
 /// The native diagnostic function the host calls on the renderer when it rejects a message.
 const REJECTION_REPORT_FUNCTION: &str = "peerSpecReportRejectedMessage";
@@ -170,6 +181,8 @@ const LIMITS: &[(&str, u64)] = &[
         MAXIMUM_INLINE_SLOT_MARKUP_CHARACTERS,
     ),
     ("maximumInlineSlots", MAXIMUM_INLINE_SLOTS),
+    ("maximumOptionPreviewBytes", MAXIMUM_OPTION_PREVIEW_BYTES),
+    ("maximumOptions", MAXIMUM_OPTIONS),
     ("maximumPersonColor", MAXIMUM_PERSON_COLOR),
     ("maximumPlacementSequence", MAXIMUM_PLACEMENT_SEQUENCE),
     ("maximumReaderSize", MAXIMUM_READER_SIZE),
@@ -199,6 +212,8 @@ enum Kind {
     Boolean,
     /// An array of strings.
     Strings,
+    /// An array of non-negative whole numbers; the limit bounds the count.
+    Integers,
     /// An object described by the named record.
     Record(&'static str),
     /// An array of objects described by the named record.
@@ -220,6 +235,7 @@ impl Kind {
             Kind::Fraction => json!({ "type": "fraction" }),
             Kind::Boolean => json!({ "type": "boolean" }),
             Kind::Strings => json!({ "type": "array", "items": "string" }),
+            Kind::Integers => json!({ "type": "array", "items": "integer" }),
             Kind::Record(name) => json!({ "type": "record", "record": name }),
             Kind::Records(name) => json!({ "type": "array", "items": name }),
             Kind::RecordsByIdentifier(name) => json!({ "type": "map", "values": name }),
@@ -643,6 +659,23 @@ const MESSAGES: &[Message] = &[
             GENERATION,
             Field::new("messageID", Kind::String).limited("maximumIdentifierBytes"),
             Field::new("index", Kind::Integer).limited("maximumSpanIndex"),
+        ],
+    },
+    Message {
+        name: "chooseOptions",
+        purpose: "The person chose options of the options block in their own agent's latest answer (`div[data-ps-options]` in `message-<message id>`; `indices` are the chosen cards' `data-ps-option` positions, one for a single-choice block). The host sends the choice to the agent as the person's message, or refuses when the answer is no longer the discussion's latest message.",
+        fields: &[
+            GENERATION,
+            Field::new("messageID", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("indices", Kind::Integers).limited("maximumOptions"),
+        ],
+    },
+    Message {
+        name: "chooseOtherOption",
+        purpose: "The person chose \"Something else…\" under the options block of their own agent's latest answer (`message-<message id>`). The host moves the focus to the discussion's composer.",
+        fields: &[
+            GENERATION,
+            Field::new("messageID", Kind::String).limited("maximumIdentifierBytes"),
         ],
     },
     Message {
@@ -1098,6 +1131,11 @@ pub fn document() -> String {
             "sideChat": {
                 "attribute": SIDE_CHAT_ATTRIBUTE,
             },
+            "options": {
+                "attribute": OPTIONS_ATTRIBUTE,
+                "optionAttribute": OPTION_ATTRIBUTE,
+                "previewAttribute": OPTION_PREVIEW_ATTRIBUTE,
+            },
             "sourceMessage": {
                 "attribute": SOURCE_MESSAGE_ATTRIBUTE,
             },
@@ -1247,7 +1285,12 @@ fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String>
         }
         "linkMenu" => check_link_menu(payload),
         "messageSelection" => check_message_selection(payload),
-        "openSideChat" if payload["conversationID"].as_str().unwrap_or_default().is_empty() => {
+        "openSideChat"
+            if payload["conversationID"]
+                .as_str()
+                .unwrap_or_default()
+                .is_empty() =>
+        {
             Err("conversationID is empty".into())
         }
         "openFileCitation" => {
@@ -1291,6 +1334,32 @@ fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String>
                 return Err("digest must be 64 lowercase hexadecimal digits".into());
             }
             Ok(())
+        }
+        "chooseOptions" => {
+            if payload["messageID"].as_str().unwrap_or_default().is_empty() {
+                return Err("messageID is empty".into());
+            }
+            let mut indices: Vec<u64> = payload["indices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_u64)
+                .collect();
+            if indices.is_empty() || indices.iter().any(|index| *index >= MAXIMUM_OPTIONS) {
+                return Err(format!(
+                    "indices must name 1 to {MAXIMUM_OPTIONS} options below {MAXIMUM_OPTIONS}"
+                ));
+            }
+            let count = indices.len();
+            indices.sort_unstable();
+            indices.dedup();
+            if indices.len() != count {
+                return Err("indices name an option twice".into());
+            }
+            Ok(())
+        }
+        "chooseOtherOption" if payload["messageID"].as_str().unwrap_or_default().is_empty() => {
+            Err("messageID is empty".into())
         }
         "sendSuggestedReply" => {
             if payload["messageID"].as_str().unwrap_or_default().is_empty() {
@@ -1530,6 +1599,17 @@ fn check_value(field: &Field, value: &Value) -> Result<(), String> {
                 within(text.len() as u64, "has an item with a length of")?;
             }
             Ok(())
+        }
+        Kind::Integers => {
+            let items = value
+                .as_array()
+                .ok_or_else(|| format!("{name} is not an array"))?;
+            within(items.len() as u64, "has a count of")?;
+            if items.iter().all(|item| whole_number(item).is_some()) {
+                Ok(())
+            } else {
+                Err(format!("{name} has an item that is not a whole number"))
+            }
         }
         Kind::Record(record) => check_record(name, record, value),
         Kind::Records(record) => {
@@ -2048,6 +2128,8 @@ mod tests {
                 "repairDiagram",
                 "showInstructions",
                 "sendSuggestedReply",
+                "chooseOptions",
+                "chooseOtherOption",
                 "openAttachment",
                 "runFailureAction",
                 "scrollOverview",
@@ -2137,6 +2219,70 @@ mod tests {
         ));
     }
 
+    /// SPEC-034 D10: a choice names its answer and one to four distinct options in range.
+    #[test]
+    fn an_option_choice_names_its_message_and_distinct_options_in_range() {
+        let check = |name: &str, payload: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": name, "payload": payload }),
+                "3",
+            )
+        };
+        for (name, payload) in [
+            (
+                "chooseOptions",
+                json!({ "generation": "3", "messageID": "m-1", "indices": [0, 3] }),
+            ),
+            (
+                "chooseOtherOption",
+                json!({ "generation": "3", "messageID": "m-1" }),
+            ),
+        ] {
+            assert!(
+                matches!(
+                    check(name, payload.clone()),
+                    FrameMessage::RendererMessage { .. }
+                ),
+                "{payload}"
+            );
+        }
+        for (name, payload) in [
+            (
+                "chooseOptions",
+                json!({ "generation": "3", "messageID": "m-1", "indices": [] }),
+            ),
+            (
+                "chooseOptions",
+                json!({ "generation": "3", "messageID": "m-1", "indices": [1, 1] }),
+            ),
+            (
+                "chooseOptions",
+                json!({ "generation": "3", "messageID": "m-1", "indices": [4] }),
+            ),
+            (
+                "chooseOptions",
+                json!({ "generation": "3", "messageID": "m-1", "indices": [0, 1, 2, 3, 0] }),
+            ),
+            (
+                "chooseOptions",
+                json!({ "generation": "3", "messageID": "m-1", "indices": [-1] }),
+            ),
+            (
+                "chooseOptions",
+                json!({ "generation": "3", "messageID": "", "indices": [0] }),
+            ),
+            (
+                "chooseOtherOption",
+                json!({ "generation": "3", "messageID": "" }),
+            ),
+        ] {
+            assert!(
+                matches!(check(name, payload.clone()), FrameMessage::Rejected { .. }),
+                "{payload}"
+            );
+        }
+    }
+
     #[test]
     fn a_suggested_reply_names_its_message_and_a_bounded_position() {
         let check = |payload: Value| {
@@ -2213,7 +2359,12 @@ mod tests {
         let longest = "\u{1D538}".repeat(MAXIMUM_EXCERPT_CHARACTERS as usize);
         for payload in [
             selected(json!("m-1"), json!("a quoted sentence"), false, &geometry),
-            selected(json!("m-1"), json!("a quoted sentence"), false, &json!(null)),
+            selected(
+                json!("m-1"),
+                json!("a quoted sentence"),
+                false,
+                &json!(null),
+            ),
             selected(json!("m-1"), json!(longest), false, &geometry),
             selected(json!("m-1"), json!(null), true, &geometry),
             selected(json!(null), json!(null), false, &json!(null)),
