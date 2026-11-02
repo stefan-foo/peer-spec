@@ -21,6 +21,7 @@ import {
   addFixtureProject,
   clickSend,
   pinDiscussionsPanel,
+  sendButton,
   setRecipient,
   showDiscussionsPanel,
   showPanelList,
@@ -95,6 +96,8 @@ export async function run(app) {
   await showPanelList(window);
   await select(window, "#back", "Button “Back”");
   await setRecipient(window, DIALOG, "own_agent");
+  // Enter on an empty field sends nothing until the core has answered for the new recipient and Send is enabled.
+  await window.waitUntil("Send to be enabled for your agent", async () => (await sendButton(window, DIALOG))?.disabled === false);
   await window.press("Enter");
   await window.waitUntil("the Polish wording", async () => {
     await window.waitForSelector(PANEL_THREAD).catch(() => undefined);
