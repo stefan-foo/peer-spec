@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentModel } from "../../generated/bindings";
-import { advertisedModel, describeChoice, reasoningLabel, updatedText } from "./agentChoice";
+import { advertisedModel, describeChoice, reasoningLabel } from "./agentChoice";
 
 function model(id: string, efforts: string[], fallback: string): AgentModel {
   return {
@@ -66,12 +66,6 @@ describe("the pop-ups of a model choice", () => {
     expect(view.modelValue).toBe("");
     expect(view.modelOptions[0]).toMatchObject({ label: "Choose a model", disabled: true });
     expect(view.effortOptions).toHaveLength(1);
-  });
-});
-
-describe("the update time", () => {
-  it("says when the models were loaded", () => {
-    expect(updatedText(new Date(2026, 9, 6, 14, 2), "en-GB")).toBe("Updated 14:02");
   });
 });
 

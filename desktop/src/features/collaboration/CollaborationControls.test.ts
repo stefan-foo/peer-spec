@@ -58,8 +58,6 @@ vi.mock("./CodeContext", async (original) => ({
   runCheckoutFix: vi.fn(),
 }));
 vi.mock("./matchVersionStore", () => ({ matchVersion: { start: vi.fn() } }));
-vi.mock("./JoinDialog", () => ({ JoinDialog: () => null }));
-vi.mock("./useNearbyShares", () => ({ useNearbyShares: () => ({ shares: [], failure: null }) }));
 vi.mock("./usePresence", () => ({ usePresence: hooks.presence }));
 vi.mock("./JoinRequests", () => ({ useJoinRequests: hooks.joinRequests }));
 vi.mock("./useSharing", () => ({
@@ -161,7 +159,7 @@ describe("the host title-bar sharing controls", () => {
     await settle();
 
     const share = query(view.container, "button[aria-label='Share']");
-    expect(share.closest(".share-split")?.nextElementSibling?.querySelector(".avatar-row")).not.toBeNull();
+    expect(share.nextElementSibling?.querySelector(".avatar-row")).not.toBeNull();
     expect(setHostOpenFile).toHaveBeenCalledExactlyOnceWith("s1", "design.md");
     view.unmount();
   });
@@ -399,12 +397,12 @@ function joinedAs(
 ): void {
   const replica: ReplicaStatus = {
     specification_id: "s1",
-    host_label: "example-user",
+    host_label: "alex.example",
     role: "Commenter",
     link,
     people: [
       {
-        person: { id: "h", label: "example-user", is_self: false, pin: "h".repeat(64) },
+        person: { id: "h", label: "alex.example", is_self: false, pin: "h".repeat(64) },
         pin: "h".repeat(64),
         role: "Owner",
         present: true,
@@ -433,9 +431,9 @@ describe("the guest title-bar trigger", () => {
     await settle();
 
     const trigger = query(view.container, "button[data-guest-trigger]");
-    expect(query(trigger, ".guest-trigger-name").textContent).toBe("example-user");
+    expect(query(trigger, ".guest-trigger-name").textContent).toBe("alex.example");
     expect(trigger.getAttribute("aria-label")).toBe(
-      "Shared by example-user · Connected · You are a commenter",
+      "Shared by alex.example · Connected · You are a commenter",
     );
     expect(trigger.querySelector(".guest-trigger-state")).toBeNull();
     expect([...view.container.querySelectorAll("button")].map((button) => button.textContent)).not.toContain(
@@ -445,7 +443,7 @@ describe("the guest title-bar trigger", () => {
     click(trigger);
     const popover = query(document.body, ".guest-popover");
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(popover.textContent).toContain("Shared by example-user");
+    expect(popover.textContent).toContain("Shared by alex.example");
     expect(popover.textContent).toContain("Commenter");
     expect(popover.textContent).toContain("Owner");
     expect(buttonNamed(popover, "Leave")).toBeDefined();
@@ -500,7 +498,7 @@ describe("the guest title-bar trigger", () => {
 describe("another person's code menu (guest)", () => {
   const head = "c0ffee".padEnd(40, "0");
   const host: PersonContext = {
-    person: "example-user",
+    person: "alex.example",
     pin: "h".repeat(64),
     is_self: false,
     is_host: true,
@@ -524,7 +522,7 @@ describe("another person's code menu (guest)", () => {
   };
   function rowMenu(container: HTMLElement): HTMLElement {
     click(query(container, "button[data-guest-trigger]"));
-    click(query(document.body, ".guest-popover button[aria-label='Actions for example-user']"));
+    click(query(document.body, ".guest-popover button[aria-label='Actions for alex.example']"));
     return query(document.body, "[role='menu']");
   }
   function labels(menu: HTMLElement): [string | null, boolean, string][] {
@@ -575,7 +573,7 @@ describe("another person's code menu (guest)", () => {
     expect(document.body.querySelector("[role='menu']"), "the menu").toBeNull();
     const button = query(
       document.body,
-      ".guest-popover button[aria-label='Actions for example-user']",
+      ".guest-popover button[aria-label='Actions for alex.example']",
     );
     expect(document.activeElement).toBe(button);
     // The focus back on the button shows its tooltip, which the next Escape dismisses first.
@@ -606,7 +604,7 @@ describe("another person's code menu (guest)", () => {
     await settle();
 
     expect(labels(rowMenu(view.container))[0]).toEqual([
-      "Match example-user's version",
+      "Match alex.example's version",
       true,
       "The host shares no repository",
     ]);
@@ -620,7 +618,7 @@ describe("join requests on the Share button (REQ-111)", () => {
     const view = controls();
     await settle();
 
-    const share = query(view.container, ".share-split button[data-state='asking']");
+    const share = query(view.container, "button[data-state='asking']");
     expect(share.getAttribute("title")).toBe("Mina Vuković is asking to join");
     expect(query(share, ".share-badge").textContent).toBe("1");
     expect(share.getAttribute("aria-label")).toBe("Share, 1 asking to join");
@@ -638,7 +636,7 @@ describe("join requests on the Share button (REQ-111)", () => {
     const view = controls();
     await settle();
 
-    click(query(view.container, ".share-split button[data-state='asking']"));
+    click(query(view.container, "button[data-state='asking']"));
     await settle();
     const popover = query(document.body, ".people-popover");
     expect(showShareCode).toHaveBeenCalledExactlyOnceWith("s1", 4);

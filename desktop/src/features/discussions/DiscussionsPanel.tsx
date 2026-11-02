@@ -44,15 +44,10 @@ import "./discussions.css";
 
 /** How the panel sits in the window, which its header controls change. */
 export interface PanelPlacement {
-  /** The saved choice: the panel is pinned beside the document. */
-  pinned: boolean;
-  /** The panel floats over the document now (unpinned, or only because the window is narrow). */
+  /** The panel floats over the document because the window is too narrow to put it beside it. */
   floating: boolean;
-  /** The panel floats only because the window is too narrow: pinning is not possible now. */
-  temporarilyFloating: boolean;
   /** The discussion browser takes the document area, including its list. */
   expanded: boolean;
-  onPinnedChange: (pinned: boolean) => void;
   onClose: () => void;
   onExpandedChange: (expanded: boolean) => void;
 }
@@ -64,7 +59,7 @@ export interface PanelPlacement {
  * focused. A thread whose passage is in a document is opened at its passage: the document it is in
  * is shown and scrolled there. The list's header holds the title with the count of open
  * discussions, the specification's menu (agent mode, Resolve all, Edit history)
- * and, after a divider, the panel's own controls (`PanelControls`: Pin, Expand and, while the panel
+ * and, after a divider, the panel's own controls (`PanelControls`: Expand and, while the panel
  * floats, Close). An open thread covers it with its own one-line bar (`ThreadBar`): Back, the
  * title, Resolve, its menu and the same panel controls. Expanding gives the browser the document
  * area: its list is wide and centred, and with a thread open the list sits beside the thread as a
@@ -143,10 +138,7 @@ export function DiscussionsPanel({
   const chrome: PanelChrome = {
     expanded,
     floating,
-    pinned: placement.pinned,
-    pinDisabled: placement.temporarilyFloating,
     onExpandedChange,
-    onPinnedChange: placement.onPinnedChange,
     onClose,
   };
   const threadControls: ThreadPanelControls = { ...chrome, onBack: backToList };

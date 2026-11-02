@@ -19,10 +19,6 @@ const pluginsInfo = {
   title: "About plugins",
   details: `Use installed plugins and their capabilities. ${appliesToNewContexts}`,
 };
-const skillsInfo = {
-  title: "About skills",
-  details: `Include the Codex skills catalog for this session. ${appliesToNewContexts}`,
-};
 
 /**
  * Codex's own options (SPEC-021 D2): the integrations it may use beyond reading and proposing, each
@@ -39,7 +35,7 @@ function CodexOptions(): ReactElement {
         runsOutsideSandbox
       />
       <IntegrationSwitchRow label="Plugins" field="plugins_enabled" info={pluginsInfo} runsOutsideSandbox />
-      <IntegrationSwitchRow label="Skills" field="skills_enabled" info={skillsInfo} />
+      <IntegrationSwitchRow label="Skills" field="skills_enabled" />
       <WebAccessRow provider="codex" />
       <ApprovalsRow provider="codex" />
     </>

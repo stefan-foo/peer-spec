@@ -1,11 +1,9 @@
 /*
- * The Prompts page: the monospace template editor (170 high, as in the native sheet) and the
- * rendered sample (110 high). Both are scrolling text areas: line boxes are not clipped, so no
- * descender bleed is needed, and the focus ring is drawn inside so the page's scroll area does not
- * cut it.
+ * The Prompts page: the monospace template editor (170 high, as in the native sheet). It is a
+ * scrolling text area: line boxes are not clipped, so no descender bleed is needed, and the focus
+ * ring is drawn inside so the page's scroll area does not cut it.
  */
-.settings-code-editor,
-.settings-preview {
+.settings-code-editor {
   box-sizing: border-box;
   width: 100%;
   margin: 0;
@@ -29,24 +27,13 @@
   color: var(--color-text-secondary);
 }
 
-.settings-preview {
-  height: 110px;
-  overflow: auto;
-  font-size: var(--font-size-callout);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  user-select: text;
-}
-
-.settings-code-editor:focus-visible,
-.settings-preview:focus-visible {
+.settings-code-editor:focus-visible {
   outline: var(--size-focus-ring) solid var(--color-focus-ring);
   outline-offset: -2px;
 }
 
 @media (forced-colors: active) {
-  .settings-code-editor,
-  .settings-preview {
+  .settings-code-editor {
     border-color: CanvasText;
   }
 }

@@ -109,7 +109,7 @@ export async function run(app) {
       throw new StepFailure(`The expanded thread has a ${String(columns.list)} px list and a ${String(columns.thread)} px thread (adjacent: ${String(columns.adjacent)}, list visible: ${String(columns.listVisible)}); expected the list beside it.`);
     }
     if (columns.back) throw new StepFailure("The expanded thread offers Back although the list is beside it.");
-    if (!columns.controls.includes("Collapse discussion") || !columns.controls.includes("Pin panel") && !columns.controls.includes("Unpin panel")) {
+    if (!columns.controls.includes("Collapse discussion") || columns.controls.some((control) => /pin/i.test(control))) {
       throw new StepFailure(`The expanded thread's panel controls are ${JSON.stringify(columns.controls)}.`);
     }
     await window.screenshot("02-thread-expanded");
@@ -140,7 +140,7 @@ export async function run(app) {
     // REQ-099.4–5: in One session mode the list shows the session strip: its request and line, the
     // shared session's context pie (unavailable here, as no run reported: never a zero or an
     // estimate) that opens the usage popover (SPEC-012), and the options menu, which holds the
-    // context of the next request and the mode. Back to separate sessions removes it.
+    // context of the next request (the mode is in the panel's menu only). Back to separate sessions removes it.
     await window.clickByName("This specification", { role: "button" });
     await window.clickByName("One session", { role: "menuitemradio" });
     const STRIP = `${PANEL_LIST} [role="group"][aria-label="One session"]`;
@@ -154,14 +154,14 @@ export async function run(app) {
         line: strip.querySelector(".one-session-line")?.textContent ?? "",
         meter: strip.querySelector("button.usage-meter-button")?.getAttribute("aria-label") ?? null,
         options: strip.querySelector('button[aria-label="Session options"]') !== null,
-        separate: strip.querySelector('button[aria-label="Agent mode"], button[aria-label="Requests in line"]') !== null,
+        separate: strip.querySelector('button[aria-label="Requests in line"]') !== null,
       };
     })()`);
     if (!strip.line.startsWith("One session · ")) throw new StepFailure(`The strip reads ${JSON.stringify(strip.line)}.`);
     if (/\d+\s*%/.test(strip.line)) throw new StepFailure(`The strip shows a context reading: ${JSON.stringify(strip.line)}.`);
     if (strip.meter === null || !strip.options) throw new StepFailure("The strip lacks the context meter or its options menu.");
     if (strip.meter !== "Shared session usage unavailable") throw new StepFailure(`The strip's meter reads ${JSON.stringify(strip.meter)}.`);
-    if (strip.separate) throw new StepFailure("The strip still has separate queue and mode buttons.");
+    if (strip.separate) throw new StepFailure("The strip still has a separate queue button.");
     await window.click(`${STRIP} button[aria-label="Session options"]`);
     await window.clickByName("Context for next request", { role: "menuitem" });
     await window.waitForName("Compact before next request", { role: "menuitemradio" });
@@ -179,8 +179,7 @@ export async function run(app) {
     await window.screenshot("03b-one-session-strip");
     await window.press("Escape");
     await window.waitUntil("the popover to close", () => window.evaluate(`document.querySelector(".usage-popover") === null`));
-    await window.click(`${STRIP} button[aria-label="Session options"]`);
-    await window.clickByName("Agent mode", { role: "menuitem" });
+    await window.clickByName("This specification", { role: "button" });
     await window.clickByName("Separate sessions", { role: "menuitemradio" });
     await window.waitUntil("the strip to leave with One session", () =>
       window.evaluate(`document.querySelector(${JSON.stringify(STRIP)}) === null`),
@@ -204,7 +203,7 @@ export async function run(app) {
     await window.screenshot("04-navigator-unpinned-1000");
     await viewport(window, 1200, 800);
     await window.waitUntil("the navigator to return", async () => (await regions(window)).navigator === "column");
-    await window.waitForName("Unpin navigator", { role: "button" });
+    await window.waitUntil("the navigator to have no pin button", () => window.evaluate(`document.querySelector('.projects-sidebar button[aria-label*="in navigator"]') === null`));
     await window.screenshot("05-navigator-restored");
 
     // A narrow window floats the panel over the document, with Close.

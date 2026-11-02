@@ -30,15 +30,7 @@
   flex: 1 1 auto;
 }
 
-.document-bar-zoom {
-  flex: 0 0 auto;
-  padding: 0 var(--space-2-5);
-  font-size: var(--font-size-callout);
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-tertiary);
-}
-
-/* A read-only copy of a joined specification: a quiet tag after the tabs, its reason in the tooltip. */
+/* A read-only copy of a joined specification: a quiet tag after the tabs. */
 .document-bar-marker {
   flex: 0 0 auto;
   padding: 1px var(--space-2);
@@ -55,11 +47,4 @@
   font-size: var(--font-size-callout);
   color: var(--color-text-secondary);
   white-space: nowrap;
-}
-
-/* A narrow column: the View menu shows the zoom too, so the value leaves before the tabs shorten. */
-@container content (width < 760px) {
-  .document-bar-zoom {
-    display: none;
-  }
 }

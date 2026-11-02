@@ -5,7 +5,6 @@ import type { DiscussionSummary, EditingActivity } from "../../generated/binding
 import type { EditingState } from "../editing/useEditing";
 import { useAgentModels } from "../composer/AgentModels";
 import { ContextMeter } from "../usage/ContextMeter";
-import { agentModeActions } from "./agentModeMenu";
 import {
   oneSessionLine,
   oneSessionStatus,
@@ -44,8 +43,8 @@ function SessionMeter({
  * session (SPEC-015 REQ-099.4–6): a quiet accent bar with the session's current request and how
  * many wait (a spinner while it works), the shared session's context meter (the same pie and
  * popover as a composer's, SPEC-012 U6) and one ⋯ menu holding the requests in line (each
- * removable until the session reads it), the context of the next request (compacted or fresh) and
- * the agent mode. `summaries` are the discussions the list holds, which name the requests.
+ * removable until the session reads it) and the context of the next request (compacted or fresh);
+ * the agent mode is in the panel's menu only. `summaries` are the discussions the list holds, which name the requests.
  */
 export function OneSessionStrip({
   editing,
@@ -95,7 +94,6 @@ export function OneSessionStrip({
   const optionActions: MenuAction[] = [
     { label: "Requests in line", disabled: status.waiting.length === 0, submenu: queueActions },
     { label: "Context for next request", submenu: contextActions },
-    { label: "Agent mode", submenu: agentModeActions(editing) },
   ];
 
   return (

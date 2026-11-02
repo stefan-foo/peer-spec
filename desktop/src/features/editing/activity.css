@@ -71,13 +71,6 @@
   align-items: flex-end;
 }
 
-.activity-mode {
-  display: inline-flex;
-  gap: var(--space-3);
-  align-items: center;
-  font-size: var(--font-size-caption);
-}
-
 .activity-header-buttons {
   display: flex;
   flex-wrap: wrap;
@@ -367,13 +360,6 @@
 
 .activity-options-source {
   justify-content: space-between;
-}
-
-/* The agent mode's note, in Settings and Activity. */
-.agent-mode-note {
-  margin: 0;
-  font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
 }
 
 /* The receipt above a composer. */

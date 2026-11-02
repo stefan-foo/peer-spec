@@ -235,7 +235,6 @@ export function CreationReviewDialog({
             </div>
           </div>
           <div className="destination-preview" aria-label="Destination preview" aria-live="polite">
-            {preview.kind === "idle" && <p className="destination-hint">Enter a folder name.</p>}
             {preview.kind === "checking" && <p className="destination-hint">Checking destination…</p>}
             {preview.kind === "failed" && (
               <InlineNotice severity="warning" title="Choose another folder">

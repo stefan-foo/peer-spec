@@ -18,11 +18,6 @@ export function saveAgentPromptTemplates(templates: AgentPromptTemplates): Promi
   return call("save_agent_prompt_templates", { templates });
 }
 
-/** `preview_agent_prompt`: the template rendered with a sample comment and example paths, by the core. */
-export function previewAgentPrompt(template: string, comment: string): Promise<string> {
-  return call("preview_agent_prompt", { template, comment });
-}
-
 /** `prompt_refinement_settings`: instructions and an inherit/explicit model preference. */
 export function promptRefinementSettings(): Promise<PromptRefinementSettings> {
   return call("prompt_refinement_settings");

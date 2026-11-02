@@ -1,6 +1,7 @@
 // Open Settings with Ctrl+, and visit every section.
 
 import { StepFailure } from "../window.mjs";
+import { openProviderDetails } from "./fixture-project.mjs";
 
 export const name = "settings";
 export const description = "open Settings with Ctrl+, and capture each section";
@@ -34,6 +35,7 @@ async function checkNavigation(window) {
 async function checkCommandsSwitch(window) {
   await window.waitForSelector(".settings-view .provider-layout [role=option]:nth-child(2)");
   await window.click(".settings-view .provider-layout [role=option]:nth-child(2)");
+  await openProviderDetails(window);
   const switchSelector = '[role="switch"][aria-label="Allow Claude Code to run commands"]';
   const checked = () => window.evaluate(`document.querySelector(${JSON.stringify(switchSelector)})?.getAttribute("aria-checked")`);
   await window.waitUntil("the commands switch to be off by default", async () => (await checked()) === "false");
@@ -66,6 +68,7 @@ async function checkCommandsSwitch(window) {
 /** The "Approvals" row in the details of the provider at `position` in the list (1 Codex, 2 Claude Code, 3 OpenCode): Ask by default, the provider's offered modes (the others disabled), an info button, an icon before the mode, and it saves at once. */
 async function checkApprovalsPopUp(window, position, provider, offered) {
   await window.click(`.settings-view .provider-layout [role=option]:nth-child(${position})`);
+  await openProviderDetails(window);
   const trigger = 'button[aria-label="Approvals"]';
   const menu = '.ps-menu[aria-label="Approvals"]';
   const value = () => window.evaluate(`document.querySelector(${JSON.stringify(trigger)})?.textContent.trim()`);
