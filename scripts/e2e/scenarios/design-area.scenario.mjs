@@ -21,6 +21,8 @@ import {
   DIALOG,
   TRAY,
   DIALOG_FIELD,
+  clickDialogField,
+  dialogPlaceholder,
   SELECT,
   SELECT_TOOL,
   dialogState,
@@ -114,7 +116,7 @@ export async function run(app) {
   const menu = (await selectionMenuEntries(window)).map((entry) => entry.label);
   check(JSON.stringify(menu) === JSON.stringify(["Variations", "Another place", "Add states", "Fill with realistic content", "Check at other sizes"]), `The menu offers ${JSON.stringify(menu)}.`);
   check(await window.evaluate(`document.querySelector('${DIALOG} button[aria-label="Select parent"]') === null`), "An area offers Select parent.");
-  const placeholder = await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}).placeholder`);
+  const placeholder = await dialogPlaceholder(window);
   check(placeholder === "Comment, or ask the agent about this area…", `The placeholder reads ${JSON.stringify(placeholder)}.`);
   check(await window.evaluate(`document.querySelector('.design-mark[data-kind="selection"][data-area]') !== null`), "The area is not drawn.");
   await window.screenshot("01-area-dialog");
@@ -138,7 +140,7 @@ export async function run(app) {
 
   // The request to your agent: one picture with the area drawn.
   await setRecipient(window, DIALOG, "own_agent");
-  await window.click(DIALOG_FIELD);
+  await clickDialogField(window);
   await window.type("Give this part more room");
   await window.waitUntil("the field to hold the words", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}).value.includes("more room")`));
   await window.press("Enter");
@@ -213,7 +215,7 @@ export async function run(app) {
 
   // The request: the screen's picture and a close-up of the point and of the box; the context names the Point.
   await setRecipient(window, DIALOG, "own_agent");
-  await window.click(DIALOG_FIELD);
+  await clickDialogField(window);
   await window.type("Tighten these");
   await window.waitUntil("the field to hold the words", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}).value.includes("Tighten")`));
   await window.press("Enter");

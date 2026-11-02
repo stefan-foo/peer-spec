@@ -151,6 +151,26 @@ export function installSelectFixture(projectDirectory) {
 export const DIALOG = ".design-selection-dialog";
 export const DIALOG_FIELD = `${DIALOG} .composer textarea`;
 export const TRAY = ".design-tray";
+
+/**
+ * Clicks the dialog's field in its empty bottom-right corner. The starters are clickable text in the
+ * empty field (SPEC-034 D13), so a click at its centre could choose one instead of focusing the field.
+ */
+export async function clickDialogField(window) {
+  const corner = await window.evaluate(`(() => {
+    const rect = document.querySelector(${JSON.stringify(DIALOG_FIELD)}).getBoundingClientRect();
+    return { x: rect.right - 10, y: rect.bottom - 6 };
+  })()`);
+  await window.clickAt(corner.x, corner.y);
+}
+
+/** What the dialog's field says while it is empty: its own placeholder, or the first line of the starters it shows with it. */
+export const dialogPlaceholder = (window) =>
+  window.evaluate(`(() => {
+    const field = document.querySelector(${JSON.stringify(DIALOG_FIELD)});
+    if (field === null) return null;
+    return field.placeholder !== "" ? field.placeholder : (field.parentElement.querySelector(".composer-suggestions-placeholder")?.textContent ?? "");
+  })()`);
 export const SELECT_TOOL = `${DESIGN_BAR} button[aria-label="Select"]`;
 
 /** Enters design mode with the Design button and waits for the Select tool to be on. */
@@ -264,7 +284,7 @@ export const dialogState = (window) =>
         return shown === undefined ? null : shown.textContent;
       })(),
       reason: dialog.querySelector(".design-selection-reason")?.textContent ?? null,
-      starters: [...dialog.querySelectorAll(".design-starters button")].map((button) => button.textContent),
+      starters: [...dialog.querySelectorAll(".composer-suggestions [role=option]")].map((option) => option.textContent),
       value: field?.value ?? null,
       focused: field !== null && document.activeElement === field,
     };
