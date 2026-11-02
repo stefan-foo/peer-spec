@@ -1,0 +1,1 @@
+Throwaway test fixtures for scripts/test-update-feed.py: `test.key` is a Tauri updater key made with the Tauri CLI (password `fixture-password`), never used for a release, and `payload.bin.sig` is the CLI's own signature of `payload.bin`.
