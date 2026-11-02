@@ -12,13 +12,6 @@ export const talkPolicyChoices: ReadonlyArray<{ value: AgentTalkPolicy; label: s
   { value: "without_asking", label: "Without asking" },
 ];
 
-/** The explanation behind the setting's info icon. */
-export const talkPolicyInfo = {
-  title: "About letting others talk to your agent",
-  details:
-    "Another person can tag your agent only in a discussion where you have already tagged it yourself. With Ask me each time, their message waits for you to approve or decline it and nothing runs until you approve. With Without asking, your agent answers as soon as the message arrives, on your computer and with your model choice. You can choose differently for one person.",
-};
-
 /** What applies to the person with device key `pin`: their own choice, else the global one. */
 export function talkPolicyFor(settings: AgentTalkSettings, pin: string): AgentTalkPolicy {
   return settings.overrides.find((entry) => entry.pin === pin)?.policy ?? settings.policy;

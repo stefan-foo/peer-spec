@@ -42,16 +42,16 @@ app; the sizes of the Swift reference below it are kept as background.
 
 - **Title bar** (`src/app/TitleBar.tsx`, SPEC-015 REQ-088), 40 tall, one row that never wraps. The
   content part holds, from the start, the navigator toggle (only while the navigator is hidden), the
-  app menu on Windows and Linux (`AppMenu.tsx`: Settings, Git branches and worktrees, Add project,
-  Quit), the breadcrumb `project › specification` whose specification opens the switcher
+  breadcrumb `project › specification` whose specification opens the switcher
   (`SpecificationSwitcher.tsx`, Ctrl+P), the search field that opens the command palette, sharing, the
   agent status ("N need you · N running") and the Discussions toggle (Ctrl+Shift+D). Narrow bars
   shorten the search field to 120 px, then the agent status to its count, then the specification
-  name, by flex shrink weights in CSS. The navigator's pin button is in its header.
+  name, by flex shrink weights in CSS. There is no app menu (SPEC-035 N4): Settings, Add project,
+  Git branches and Quit are on their shortcuts and in the palette.
 - **Document bar** (`src/app/DocumentBar.tsx`), 36 tall, under the title bar while a specification
   is open: the document tabs and the Documents pop-up (`FileStrip.tsx`, improvement 66), then the
-  comment control (pointer mode C, A, E), Read | Source, zoom and the View menu (`…`: zoom, Open in
-  editor, Reveal). Narrow columns drop the zoom buttons first, then shorten the tab labels.
+  comment control (pointer mode C, A, E) and the View menu (`…`: Read and Source, zoom with its
+  value on Actual size, Find, Open in editor, Reveal). Narrow columns shorten the tab labels.
 - A tool appears only when it works: the earlier rule that unbuilt tools stay as disabled
   placeholders "so the layout is final" is dropped (improvement 66).
 - **Window chrome per OS** (`src/app/windowChrome.ts` mirrors `app_windows.rs`): Windows has no
@@ -61,32 +61,32 @@ app; the sizes of the Swift reference below it are kept as background.
   traffic lights, and the toolbar leaves 76 px for them (not verified yet). Linux keeps the desktop
   environment's title bar above the toolbar.
 - **Regions and width priority** (`src/app/windowLayout.ts`, `useWorkspaceLayout.ts`, `RegionDivider.tsx`):
-  each side region is pinned (it takes layout width) or unpinned (it floats over the content on
-  demand), and open or closed. The navigator is 200 to 360 px (248 by default); the panel 300 to 520 px
+  each side region sits beside the document (it takes layout width) or over it (it floats on demand),
+  decided only by the window width (SPEC-035 N7: no pin buttons), and is open or closed. The navigator is 200 to 360 px (248 by default); the panel 300 to 520 px
   (360). The document keeps at least 560 px: while pinned regions would leave it less, the panel
-  narrows to its minimum, then the navigator to its minimum, then the navigator unpins, then the
+  narrows to its minimum, then the navigator to its minimum, then the navigator floats, then the
   panel floats; widening reverses the order. This is derived from the window width and the saved
-  choices every time, never saved. Pin, open state and widths are the core's presentation
-  preferences. The core clamps wider saved widths to the current maxima on load, while rejecting
+  choices every time, never saved. Open state and widths are the core's presentation preferences
+  (the core still stores the earlier pin fields; the interface ignores them). The core clamps wider saved widths to the current maxima on load, while rejecting
   widths below the minima. Dividers write a CSS custom property while dragging and commit on release (no React
   state per pointer move); a double-click restores the default width. Panel and navigator moves
   animate the content with a transform (FLIP, 200 ms, `panelMotion.ts`) and are instant under
   reduced motion.
 - **Window minimum** 900 x 600, as in the native app (`PeerSpecApp.swift`).
 - **Navigator** (`ProjectSidebar.tsx`, Ctrl+B): a header whose Projects heading opens the projects
-  menu, with collapse or expand all projects, search, Add project and the pin, then the Home row and
+  menu, with collapse or expand all projects, then search and Add project, then the Home row and
   the projects. A project row is its name with
   a hover caret and a `…` menu; a specification row is one line with at most one state mark
-  (amber dot, blue dot or spinner) and shows no document rows. Unpinned, it opens over the content
+  (amber dot, blue dot or spinner) and shows no document rows. Floating, it opens over the content
   from the shortcut, the toggle or a 300 ms hover at the window's left edge, and closes on Escape,
   outside click or focus leaving. Footer: the repository control, the Theme menu and (Windows and
   Linux) the Settings gear at the end.
 - **Document**: takes the remaining space (at least 560 px); the overview track (14 px) at its right
   edge replaces its scroll bar. Anchored discussions are avatar pins in the text; review changes are
   inline with a review bar.
-- **Discussions panel** (`features/discussions/DiscussionsPanel.tsx`): a list (New discussion…, status
-  and place filters, Needs you / Open / Resolved) with a drill-in thread, back navigation with Escape,
-  Expand, the pin and, while it floats, Close; its `…` menu holds the agent mode, Resolve all and Edit
+- **Discussions panel** (`features/discussions/DiscussionsPanel.tsx`): a list (New discussion… with the
+  one Filter menu for status, place and order, Needs you / Open / Resolved) with a drill-in thread,
+  back navigation with Escape, Expand and, while it floats, Close; its `…` menu holds the agent mode, Resolve all and Edit
   history. Settings is a full page that replaces the whole window (title bar included), not a region.
 - **Swift reference.** The native app's window, for comparison: a sidebar of min 250, ideal 310, max
   440 _(Swift: `navigationSplitViewColumnWidth`)_, the reader (min 360) with its per-file discussion

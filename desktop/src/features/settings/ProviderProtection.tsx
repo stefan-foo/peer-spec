@@ -47,10 +47,6 @@ export function ProviderProtection({ status }: { status: ProviderStatus }): Reac
   return (
     <div className="settings-protection-line">
       <span>{`Commands run in ${name}'s sandbox`}</span>
-      <InfoButton
-        title={`About ${name}'s sandbox`}
-        details={`Peer Spec checks the sandbox when a turn starts and refuses a turn that may run commands when ${name}'s sandbox is unavailable, naming the reason.`}
-      />
     </div>
   );
 }

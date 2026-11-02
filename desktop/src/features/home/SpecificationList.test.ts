@@ -51,11 +51,10 @@ describe("project specification row activation", () => {
     }
   });
 
-  it("says in one line that a project has no specifications", () => {
+  it("shows nothing for a project without specifications", () => {
     const view = mount(h(SpecificationList, { specifications: [], marks: new Map(), onOpen: vi.fn() }));
     try {
-      expect(view.container.textContent).toContain("No specifications");
-      expect(view.container.querySelector("table")).toBeNull();
+      expect(view.container.textContent).toBe("");
     } finally {
       view.unmount();
     }

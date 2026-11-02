@@ -24,47 +24,16 @@ const modeNames: Readonly<Record<EditingMode, string>> = {
  * sessions whose edits run at the same time, separate sessions whose edits run in order, or one
  * session for every question and edit (the core's Single worker).
  */
-export const modeChoices: ReadonlyArray<{ value: EditingMode; label: string; description: string }> = [
-  {
-    value: "ParallelSessions",
-    label: modeNames.ParallelSessions,
-    description: "Edits at the same time; questions right away",
-  },
-  {
-    value: "SequentialSessions",
-    label: modeNames.SequentialSessions,
-    description: "Questions still right away",
-  },
-  {
-    value: "SingleWorker",
-    label: modeNames.SingleWorker,
-    description: "Questions and edits in order, shared context",
-  },
+export const modeChoices: ReadonlyArray<{ value: EditingMode; label: string }> = [
+  { value: "ParallelSessions", label: modeNames.ParallelSessions },
+  { value: "SequentialSessions", label: modeNames.SequentialSessions },
+  { value: "SingleWorker", label: modeNames.SingleWorker },
 ];
 
 /** The name of a mode, the same label the mode menus show. */
 export function modeName(mode: EditingMode): string {
   return modeNames[mode];
 }
-
-/** What a mode does, as the Activity header words it. */
-export function modeDescription(mode: EditingMode): string {
-  switch (mode) {
-    case "ParallelSessions":
-      return "Agent edits run at the same time";
-    case "SequentialSessions":
-      return "Agent edits run one at a time, in order";
-    case "SingleWorker":
-      return "One session runs every question and edit in order";
-  }
-}
-
-/** The explanation behind the Agent mode info icon. */
-export const agentModeInfo = {
-  title: "About agent modes",
-  details:
-    "Applies to this specification. With edits at the same time, each discussion’s agent edits independently. With edits in order, Agent requests queue and run one after another, each after the previous result is reviewed; a failed request pauses the queue until you retry it, resume or send a new message; a rejected result does not. In both, Ask runs at once. One session sends every question and edit, in order, to one session that keeps its context, with replies in their origin discussions. Existing work keeps its submitted choices.",
-};
 
 /** The state of a request as a person reads it. */
 export function jobStateLabel(state: EditingJobState): string {

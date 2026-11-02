@@ -709,7 +709,7 @@ describe("the To chip", () => {
     expect(preferences.at(-1)).toEqual({ to: chat, model: null, automatically_apply_edits: null });
   });
 
-  it("takes your agent when the core moved To from an unreachable person's agent, with a notice until the next action (D10)", async () => {
+  it("takes your agent silently when the core moved To from an unreachable person's agent (D10, SPEC-035 A12)", async () => {
     const { session, host, preferences } = await postingSession({
       ...draft,
       composer_preferences: { to: personAgent(jana), model: null },
@@ -718,11 +718,9 @@ describe("the To chip", () => {
     host.api.composerStateForDraft = () => Promise.resolve({ ...state, to: ownAgent, to_notice: notice });
     session.requestState();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(session.getSnapshot()).toMatchObject({ to: ownAgent, toNotice: notice });
+    expect(session.getSnapshot().to).toEqual(ownAgent);
     await session.save();
     expect(preferences.at(-1)).toMatchObject({ to: ownAgent });
-    session.setTo(chat);
-    expect(session.getSnapshot().toNotice).toBeNull();
   });
 });
 

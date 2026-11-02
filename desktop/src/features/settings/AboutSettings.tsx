@@ -20,10 +20,7 @@ function engineVersion(info: { version: string | null; cef_version: string | nul
 export function AboutSettings({ host }: { host: HostState }) {
   return (
     <SettingsPage title="About">
-      <SettingsSection
-        title="Version"
-        description="The Peer Spec build and the web engine that shows documents."
-      >
+      <SettingsSection title="Version">
         {host.kind === "ready" ? (
           <dl className="settings-facts">
             <dt>Peer Spec</dt>
@@ -41,10 +38,7 @@ export function AboutSettings({ host }: { host: HostState }) {
         )}
       </SettingsSection>
       <UpdatesSection />
-      <SettingsSection
-        title="Privacy"
-        description="Peer Spec sends no telemetry. It checks its update feed and runs the Git operations you start."
-      >
+      <SettingsSection title="Privacy">
         <details className="settings-network">
           <summary>What Peer Spec connects to</summary>
           <p className="settings-text">
@@ -69,10 +63,12 @@ export function AboutSettings({ host }: { host: HostState }) {
           </ul>
         </details>
       </SettingsSection>
-      <SettingsSection
-        title="Licenses"
-        description="The third-party notices and the software bill of materials are in the THIRD_PARTY_NOTICES folder of the installation folder."
-      />
+      <SettingsSection title="Licenses">
+        <p className="settings-text">
+          The third-party notices and the software bill of materials are in the THIRD_PARTY_NOTICES folder of
+          the installation folder.
+        </p>
+      </SettingsSection>
     </SettingsPage>
   );
 }

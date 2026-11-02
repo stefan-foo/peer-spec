@@ -15,51 +15,12 @@ import { type ComposerRecipient, chatName, recipientUnavailableText } from "./re
  * flight, an empty draft) hold Send back.
  */
 
-/** The keys the placeholder names, as this platform spells them. */
-export interface PlaceholderKeys {
-  /** Enter on its own (Return on a Mac). */
-  enter: string;
-  /** Steer now while the turn runs; null when the turn cannot take steering now. */
-  steer: string | null;
-}
-
-/** The empty field names its recipient and the most useful action in the current discussion. */
-export function placeholderFor(
-  snapshot: ComposerSnapshot,
-  toName: string,
-  resume: boolean,
-  keys: PlaceholderKeys,
-): string {
-  const { to, state, latestHuman } = snapshot;
-  switch (to.kind) {
-    case "chat":
-      return state?.audience === "Shared"
-        ? "Reply to the people here · /agent to ask your agent"
-        : "Write a note · /agent to ask your agent";
-    case "own_agent": {
-      if (asksBesideTurn(snapshot))
-        return snapshot.state?.ask != null
-          ? `Ask your agent · ${keys.enter} to ask once it has answered`
-          : `Ask your agent · ${keys.enter} to ask now while it keeps cooking`;
-      if (steersTurn(snapshot))
-        return keys.steer === null
-          ? `Write a follow-up · ${keys.enter} to queue it for the next turn`
-          : `${keys.enter} to queue a follow-up · ${keys.steer} to steer the agent now`;
-      if (state?.audience === "Shared" && latestHuman !== null && !latestHuman.person.is_self)
-        return "Use /chat to reply directly without the agent";
-      if (resume)
-        return answersOnly(snapshot)
-          ? `${keys.enter} to continue with an answer only · or write a message`
-          : `${keys.enter} to continue with your agent · /ask for an answer only`;
-      if (state?.agent_mode_unavailable != null)
-        return "Ask your agent · this discussion supports answers only";
-      return snapshot.answerOnly
-        ? "Ask your agent · /agent to allow changes"
-        : "Message your agent · /ask for an answer only";
-    }
-    case "person_agent":
-      return `Message ${toName} · /agent for your own agent`;
-  }
+/**
+ * The empty field's prompt (SPEC-035 A1): "Note" when only people read the message (To is the
+ * chat), otherwise "Message". What Enter and the steering key do is in Send's tooltip.
+ */
+export function placeholderFor(snapshot: Pick<ComposerSnapshot, "to">): string {
+  return snapshot.to.kind === "chat" ? "Note" : "Message";
 }
 
 /** The editing mode's name, as the native app calls it. */
