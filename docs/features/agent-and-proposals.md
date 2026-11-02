@@ -113,7 +113,9 @@ again. An interrupted or uncertain prompt requires a fresh context rather than a
 Answers stream, Stop cancels the session and reaps its process tree, and Request edit changes the
 private copy before the core derives a proposal. In specification discussions, file-tool edits reach canonical files through acceptance; project discussions edit the selected project directly.
 OpenCode's reported thinking appears in the transcript's work steps, separate from the final answer;
-tool output and file contents are not retained there. ACP does not report thinking-part end times.
+tool output and file contents are not retained there. ACP does not report thinking-part end times,
+so a thinking step ends when the answer, a tool call, a plan or another thinking part follows it, or
+when the turn ends (focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core acp`).
 
 Every shell command requires **Allow** or **Deny**, once per request. Commands run **without an OS
 sandbox**, with the user's filesystem and network permissions; provider details and command
@@ -121,7 +123,10 @@ approvals explain this. The composer shows no persistent sandbox badge. An appro
 change canonical files directly, outside proposal review.
 File tools are checked against the repository, captured context and private workspace,
 with credential paths denied and edits outside the private copy or selected project and scratch
-refused. File tools cannot bypass these rules through the approval card. Unknown client operations
+refused; under Full access they also read and search anywhere but the credential paths (see
+[Approval modes](#approval-modes)). A refused file or web request is answered with OpenCode's own
+reject option, so the agent sees a rejected tool call (ACP carries no reason with it). File tools
+cannot bypass these rules through the approval card. Unknown client operations
 and unapproved tools are refused. A second simultaneous approval is denied; the agent may retry it.
 
 Peer Spec supplies its own agent configuration: project/user configuration, external plugins,
@@ -312,7 +317,7 @@ Settings → Providers → each provider has an **Approvals** pop-up that decide
 
 - **Ask:** the run waits and you decide in the discussion ([Approvals](#approvals)).
 - **Auto review:** the provider's own reviewer decides instead. Codex sends actions outside its sandbox (for example a command that needs the network while Web access is off, or a write outside the private copy) to its reviewer subagent, and none reach you. Claude Code's auto mode reviews each action outside the allowed rules and allows the safe ones; a request it still sends asks you. If the account's model does not offer auto mode, the turn stops with a message to choose another mode.
-- **Full access:** the provider starts as under Ask, and Peer Spec allows every approval request it raises at once: no card, and the run keeps running. The command or file change still shows in the run's work line. Nothing else changes: Codex's sandbox and Claude Code's deny rules stay, so for Codex and Claude Code the agent still writes only its private copy and every specification change still goes through proposal review. Questions the agent asks still come to you, and prompt refinement still never asks. OpenCode's commands run without an OS sandbox, so under Full access they run with your account's rights without asking. Under Full access the file tools of OpenCode and Claude Code also read and search anywhere on the disk, not only the project and the agent's folders (under Ask they are refused outside them; Codex reads anywhere in every mode). The credential locations stay refused, and their edits still stay in the private copy. Claude Code is started again when you switch to or from Full access, so for it the change applies from the next turn.
+- **Full access:** the provider starts as under Ask, and Peer Spec allows every approval request it raises at once: no card, and the run keeps running. The command or file change still shows in the run's work line. Nothing else changes: Codex's sandbox and Claude Code's deny rules stay, so for Codex and Claude Code the agent still writes only its private copy and every specification change still goes through proposal review. Questions the agent asks still come to you, and prompt refinement still never asks. OpenCode's commands run without an OS sandbox, so under Full access they run with your account's rights without asking. Under Full access the file tools of OpenCode (1.x over ACP and 2.x over its server alike) and Claude Code also read and search anywhere on the disk, not only the project and the agent's folders (under Ask they are refused outside them, and the agent is told the request was refused; Codex reads anywhere in every mode). The credential locations stay refused, and their edits still stay in the private copy. Claude Code is started again when you switch to or from Full access, so for it the change applies from the next turn.
 
 In the composer, the same setting is a chip left of the model chip that names the mode (Ask, Auto review, or Full access tinted as a warning). It opens a menu of Ask, Auto review and Full access for the chosen model's provider, the current one checked. A mode the provider does not offer is disabled with the reason as its tooltip (OpenCode: "OpenCode has no automatic reviewer"). Choosing one saves it for the provider, not only for the discussion, and Settings shows it at once; changing it in Settings shows on the chip the same way. Allow all on an approval card also appears there as Full access.
 
