@@ -1,6 +1,6 @@
-import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { Button, Icon, IconButton } from "../../components";
+import { Icon, IconButton } from "../../components";
 import type { DesignComponent, DesignSystem, SubmitReceipt } from "../../generated/bindings";
 import { designComposerState, sendDesignRequest } from "../../ipc/design";
 import { Composer } from "../composer/Composer";
@@ -22,21 +22,16 @@ import { Starters } from "./Starters";
 import {
   type ComponentActions,
   type ComponentChoice,
+  type ElementEdits,
   type MoreRequest,
-  type StripAction,
-  ToolStrip,
-} from "./ToolStrip";
+  type SelectionAction,
+  SelectionMenu,
+} from "./SelectionMenu";
 import type { DesignDraftControls } from "./useDesignDraft";
 import type { DesignSelection, DraftChoices } from "./useDesignSelection";
 
-/**
- * The dialog's width beside its tool strip, and without it (the strip under the composer). Wide
- * enough that the composer's control row shows "To" by name, which it does from 28rem.
- */
-const dialogWidth = 700;
-const composerWidth = 500;
-/** Below this stage width the strip goes under the composer. */
-const narrowBelow = 700;
+/** The dialog's width: wide enough that the composer's control row shows "To" by name, which it does from 28rem. */
+const dialogWidth = 560;
 
 /** A component action the request is sent as (REQ-235.3), naming its component. */
 export interface ComponentRequest {
@@ -45,20 +40,10 @@ export interface ComponentRequest {
 }
 
 /**
- * What a strip action sends the field's words as (D37): a component action, Variations (REQ-230.1)
- * or a request of the More menu.
+ * What a menu action sends the field's words as (D37): a component action, Variations (REQ-230.1)
+ * or another request of the selection menu.
  */
-type StripRequest = ComponentRequest | { action: "Variations" | MoreRequest; component: null };
-
-/** Style, Text and Remove of the compact controls (REQ-180.1, REQ-180.2, REQ-180.4); an element's direct edits. */
-export interface ElementEdits {
-  /** Opens the properties panel. */
-  style?: StripAction;
-  /** Edits the element's text in place. */
-  text?: StripAction;
-  /** Removes the element from the file. */
-  remove?: StripAction;
-}
+type MenuRequest = ComponentRequest | { action: "Variations" | MoreRequest; component: null };
 
 /** Why Variations is off for a request of several places: the core refuses it too (REQ-230). */
 const variationsOnePlace = "Variations work on one place at a time";
@@ -66,7 +51,7 @@ const variationsOnePlace = "Variations work on one place at a time";
 const variationsWholeScreen = "Open the design file for Variations";
 
 /**
- * The project's design system as the dialog offers it (REQ-235.3, D67): Component in the strip
+ * The project's design system as the dialog offers it (REQ-235.3, D67): Component in the menu
  * lists its components; Edit of a component in another specification goes to its gallery.
  */
 export interface DialogDesignSystem {
@@ -76,11 +61,11 @@ export interface DialogDesignSystem {
 }
 
 /**
- * The selected element's controls, with direct edits independent of the discussion composer.
- * Discuss opens the request field explicitly; selection and parent/child navigation keep the
- * keyboard in the design. The quote line names the element and design. In a request, the To chip,
- * attachments and Send belong to the composer, with agent actions beside it and starters while
- * the field is empty. The composer is the unposted inline discussion on the element; with
+ * The selection's request: the comment box is open as soon as an element or area is selected, and
+ * the field has the keyboard. The quote line names the element and design and ends with the parent
+ * and child controls, the "…" menu (Variations, Another place, Component, the more requests, and
+ * the element's direct edits Style, Text and Remove) and the close control. The To chip, attachments
+ * and Send belong to the composer, with starters while the field is empty. The composer is the unposted inline discussion on the element; with
  * `design` its Send posts the design request: the kept places, the note and this selection as
  * the last place. For your own agent, the model menu holds the request's look-again switch (D14).
  * Escape closes the selection and keeps unsent words with the element. On an area
@@ -135,17 +120,17 @@ export function SelectionDialog({
   onPosted: (receipt: SubmitReceipt) => void;
   /** Keeps the other screens' parts of an area drawn across screens before the send (REQ-236.1). */
   keepCompanions?: (choices: DraftChoices) => Promise<boolean>;
-  /** Style and Text of the tool strip (REQ-180.1, REQ-180.2); none on a canvas's overview. */
+  /** Style, Text and Remove of the menu (REQ-180.1, REQ-180.2, REQ-180.4); none on a canvas's overview. */
   edits?: ElementEdits;
   /**
    * More ▸ Link to screen: on a canvas, starts a step from the selection as the round handle does
    * (REQ-234). Its presence also says the dialog is on a canvas: off a canvas the entry is not
    * offered, and Variations needs a whole screen.
    */
-  linkToScreen?: StripAction;
+  linkToScreen?: SelectionAction;
   /** Takes the request's pictures as it is sent (REQ-183). */
   pictures: PictureSending;
-  /** The project's design system with components, or `null` (no Component in the strip). */
+  /** The project's design system with components, or `null` (no Component in the menu). */
   designSystem: DialogDesignSystem | null;
   /** What Send sends this selection as when Edit component opened it, else `null` (Describe). */
   componentRequest: ComponentRequest | null;
@@ -154,20 +139,9 @@ export function SelectionDialog({
   const registry = useComposerRegistry();
   const session = registry.session(draft);
   const snapshot = useComposerSnapshot(session);
-  // Direct editing keeps the keyboard in the design. The composer opens on request, and by itself
-  // for an element that still holds unsent words, until the person closes it.
-  const [requestChoice, setRequestChoice] = useState<boolean | null>(componentRequest !== null ? true : null);
-  const requestOpen = requestChoice ?? snapshot.projection.text.trim() !== "";
   const root = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
-  const narrow = placement.stage.width < narrowBelow;
-  const width = Math.max(
-    0,
-    Math.min(
-      requestOpen ? (narrow ? composerWidth : dialogWidth) : 420,
-      placement.stage.width - 2 * dialogMargin,
-    ),
-  );
+  const width = Math.max(0, Math.min(dialogWidth, placement.stage.width - 2 * dialogMargin));
   const { anchor, stage, reservedBottom } = placement;
   // The side the dialog took for this anchor, kept while only its own size changes.
   const side = useRef<{ anchor: string; side: DialogSide } | null>(null);
@@ -193,17 +167,15 @@ export function SelectionDialog({
       observer.disconnect();
     };
     // The anchor and the stage are compared by value below.
-  }, [anchor.left, anchor.top, anchor.right, anchor.bottom, stage.width, stage.height, reservedBottom, narrow]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [anchor.left, anchor.top, anchor.right, anchor.bottom, stage.width, stage.height, reservedBottom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // What the design sending reads is the latest at the time of the send, not at the render that made it.
   const latest = useRef({ controls, place, viewIds, session, pictures, componentRequest, keepCompanions });
   useLayoutEffect(() => {
     latest.current = { controls, place, viewIds, session, pictures, componentRequest, keepCompanions };
   });
-  // A strip action sends the field's words as that action (D37); Send uses the dialog's own.
-  const sendingAs = useRef<StripRequest | null>(null);
-  // Variations chosen in the compact controls waits for the request to open: the composer carries the send.
-  const variationsQueued = useRef(false);
+  // A menu action sends the field's words as that action (D37); Send uses the dialog's own.
+  const sendingAs = useRef<MenuRequest | null>(null);
   const design = useMemo<DesignSending>(
     () => ({
       composerState: (draftId) =>
@@ -253,8 +225,8 @@ export function SelectionDialog({
     [specificationId, path],
   );
 
-  // The dialog's session answers for the design while the dialog is open, whether or not its
-  // composer is: the strip's actions and an empty field's Polish depend on that answer.
+  // The dialog's session answers for the design while the dialog is open: the menu's actions and
+  // an empty field's Polish depend on that answer.
   useLayoutEffect(() => {
     session.attachDesign(design);
     return () => {
@@ -306,9 +278,9 @@ export function SelectionDialog({
       : componentActions(designSystem.system, element.tag, specificationId, advice.canSend ? null : advice.help);
   // Style, Text and Component act on an element; an area or a whole screen has none (REQ-179.8).
   const elementActions = component === undefined ? {} : { component };
-  /** Sends the field's words (or nothing) as a strip action (D37). */
+  /** Sends the field's words (or nothing) as a menu action (D37). */
   const sendAs = useCallback(
-    (request: StripRequest) => {
+    (request: MenuRequest) => {
       sendingAs.current = request;
       void session.submit().finally(() => {
         sendingAs.current = null;
@@ -316,11 +288,6 @@ export function SelectionDialog({
     },
     [session],
   );
-  useEffect(() => {
-    if (!variationsQueued.current || !requestOpen || !snapshot.loaded) return;
-    variationsQueued.current = false;
-    sendAs({ action: "Variations", component: null });
-  }, [requestOpen, snapshot.loaded, sendAs]);
   /**
    * Edit sends at once in the design system's own specification, else opens its gallery with the
    * component selected; Use here sends at once on this screen (D37, D52).
@@ -341,20 +308,12 @@ export function SelectionDialog({
       : linkToScreen !== undefined && place.kind !== "screen"
         ? variationsWholeScreen
         : null;
-  // In the strip the composer also says whether it can send; the compact controls open it first.
+  // The composer also says whether it can send.
   const variationsUnavailable = variationsRefused ?? (advice.canSend ? null : advice.help);
   const anotherPlaceUnavailable =
     places >= maximumPlaces ? `A request holds at most ${String(maximumPlaces)} places` : null;
-  const stripped = (
-    <ToolStrip
-      emptyField={empty}
-      request={{
-        disabled: !advice.canSend,
-        unavailable: advice.canSend ? null : advice.help,
-        onClick: () => {
-          void session.submit();
-        },
-      }}
+  const menu = (
+    <SelectionMenu
       variations={{
         disabled: variationsUnavailable !== null,
         unavailable: variationsUnavailable,
@@ -376,6 +335,7 @@ export function SelectionDialog({
         },
         linkToScreen: linkToScreen ?? null,
       }}
+      edits={element === null ? {} : edits}
     />
   );
 
@@ -384,8 +344,7 @@ export function SelectionDialog({
       ref={root}
       className="comment-composer design-selection-dialog"
       role="dialog"
-      aria-label={requestOpen ? "New discussion" : "Design selection"}
-      data-narrow={!requestOpen || narrow || undefined}
+      aria-label="New discussion"
       data-draft-id={draft.id}
       style={{
         width,
@@ -427,74 +386,11 @@ export function SelectionDialog({
                 />
               </>
             )}
-            <IconButton
-              size="mini"
-              label={requestOpen ? "Close request" : "Clear selection"}
-              icon={<Icon name="close" size={10} />}
-              onClick={() => {
-                if (requestOpen) setRequestChoice(false);
-                else onCancel();
-              }}
-            />
+            {menu}
+            <IconButton size="mini" label="Clear selection" icon={<Icon name="close" size={10} />} onClick={onCancel} />
           </span>
         </p>
-        <div className="design-selection-actions" role="toolbar" aria-label="Selection actions">
-          <Button
-            size="small"
-            variant="borderless"
-            aria-expanded={requestOpen}
-            onClick={() => {
-              setRequestChoice(!requestOpen);
-            }}
-          >
-            <Icon name="agent" size={14} />
-            Discuss…
-          </Button>
-          {!requestOpen && (
-            <Button
-              size="small"
-              variant="borderless"
-              disabled={variationsRefused !== null}
-              title={variationsRefused ?? undefined}
-              onClick={() => {
-                variationsQueued.current = true;
-                setRequestChoice(true);
-              }}
-            >
-              Variations
-            </Button>
-          )}
-          {element !== null &&
-            (["style", "text", "remove"] as const).map((name) => {
-              const action = edits[name];
-              if (action === undefined) return null;
-              return (
-                <Button
-                  key={name}
-                  size="small"
-                  variant="borderless"
-                  disabled={action.disabled}
-                  title={action.unavailable ?? undefined}
-                  onClick={action.onClick}
-                >
-                  {name === "style" ? "Style" : name === "text" ? "Text" : "Remove"}
-                </Button>
-              );
-            })}
-          {!requestOpen && (
-            <Button
-              size="small"
-              variant="borderless"
-              disabled={anotherPlaceUnavailable !== null}
-              title={anotherPlaceUnavailable ?? undefined}
-              onClick={onAnotherPlace}
-            >
-              Another place
-            </Button>
-          )}
-        </div>
-        {requestOpen && (
-          <Composer
+        <Composer
             draft={draft}
             presentation="inline"
             placeholder={
@@ -506,8 +402,7 @@ export function SelectionDialog({
             lookAgain={lookAgain}
             onPosted={onPosted}
           />
-        )}
-        {requestOpen && empty && (
+        {empty && (
           <Starters
             kind={place.kind}
             onChoose={(text) => {
@@ -517,7 +412,6 @@ export function SelectionDialog({
           />
         )}
       </div>
-      {requestOpen && stripped}
     </div>
   );
 }

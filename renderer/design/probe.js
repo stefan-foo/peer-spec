@@ -38,6 +38,8 @@
   const selectAll = Document.prototype.querySelectorAll;
   const selectOne = Document.prototype.querySelector;
   const selectWithin = Element.prototype.querySelectorAll;
+  const selectionOf = Document.prototype.getSelection;
+  const collapseRanges = Selection.prototype.removeAllRanges;
   const Observer = window.MutationObserver;
   const setStyle = CSSStyleDeclaration.prototype.setProperty;
   const readStyle = CSSStyleDeclaration.prototype.getPropertyValue;
@@ -373,6 +375,11 @@
   function takesClicks(event) {
     return tool === "select" || (tool === "play" && clickedStep(event) !== null);
   }
+  /** Drops any text selection of this document, which the clicks the probe takes cannot clear themselves. */
+  function collapseTextSelection() {
+    const selection = selectionOf.call(document);
+    if (selection !== null) collapseRanges.call(selection);
+  }
   function editingText() {
     const active = document.activeElement;
     if (active === null) return false;
@@ -469,6 +476,8 @@
     if (!takesClicks(event)) return;
     event.stopImmediatePropagation();
     event.preventDefault();
+    // A pick or a clear ends a text selection the person made (or Select all made) in the design.
+    if (tool === "select") collapseTextSelection();
     const target = targetOf(event);
     const place = target === null ? null : placeOf(target);
     if (place === null) {

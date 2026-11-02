@@ -19,7 +19,7 @@ import { StepFailure } from "../window.mjs";
 import { fixtureSpecification } from "./agent-edit.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { PANEL_THREAD, addFixtureProject, pinDiscussionsPanel, setRecipient, showDiscussionsPanel, showPanelList } from "./fixture-project.mjs";
-import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, SELECT, TRAY, dialogState, enterDesignMode, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
+import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, SELECT, TRAY, chooseSelectionMenuEntry, dialogState, enterDesignMode, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
 
 export const name = "design-look-again";
 export const description =
@@ -205,7 +205,7 @@ export async function run(app) {
   await select(window, "#total", "Paragraph");
   await setRecipient(window, DIALOG, "own_agent");
   await say(window, "Bigger");
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await window.waitForSelector(SWITCH);
   check((await window.evaluate(`document.querySelector(${JSON.stringify(SWITCH)}).getAttribute("aria-checked")`)) === "true", "The tray's look-again switch is not on by default.");
   await window.click(SWITCH);
@@ -229,7 +229,7 @@ export async function run(app) {
   await select(window, "#title", "Checkout");
   await setRecipient(window, DIALOG, "own_agent");
   await say(window, "Rounder");
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await window.waitForSelector(SWITCH);
   check((await window.evaluate(`document.querySelector(${JSON.stringify(SWITCH)}).getAttribute("aria-checked")`)) === "false", "The look-again switch is on again after a restart.");
   await window.click(SWITCH);

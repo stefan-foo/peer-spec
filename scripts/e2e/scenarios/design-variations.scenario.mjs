@@ -1,4 +1,4 @@
-// SPEC-024 T5.7 (REQ-230, SCN-554, SCN-555): variations. Variations in the selection dialog's strip sends a
+// SPEC-024 T5.7 (REQ-230, SCN-554, SCN-555): variations. Variations in the selection dialog's "…" menu sends a
 // request for three alternatives of the selected button; the agent (fake-codex) writes them in its place inside
 // the variation markup. The look-again pass posts one Peer Spec message with a picture of each alternative. The
 // result then shows alternative 1 in place with ‹ 1 / 3 ›, Keep this, Discard, Try again and Changes; › shows
@@ -16,11 +16,11 @@ import { StepFailure } from "../window.mjs";
 import { fixtureSpecification } from "./agent-edit.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { FIXTURE_SPECIFICATION, addFixtureProject, pinDiscussionsPanel, setRecipient, showDiscussionsPanel, showPanelList } from "./fixture-project.mjs";
-import { DESIGN_FRAME, DIALOG, SELECT, dialogState, enterDesignMode, inDesign, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
+import { DESIGN_FRAME, DIALOG, SELECT, chooseSelectionMenuEntry, dialogState, enterDesignMode, inDesign, installSelectFixture, openDesign, pickElement, selectionMenuEntries } from "./design-steps.mjs";
 
 export const name = "design-variations";
 export const description =
-  "variations: the strip's Variations and the compact controls' one click, look-again pictures of all three, ‹ n / 3 › in place, Keep this keeps only the chosen alternative with no turn, and \"No variations found\"";
+  "variations: the \"…\" menu's Variations, look-again pictures of all three, ‹ n / 3 › in place, Keep this keeps only the chosen alternative with no turn, and \"No variations found\"";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "design-select", "designs", "select.html");
 const ORIGINAL = readFileSync(FIXTURE, "utf8");
@@ -82,35 +82,16 @@ async function waitForAlternative(window, index) {
   }, { timeout: 20_000 });
 }
 
-/**
- * Selects the pay button and sends Variations to your agent with the field empty: the strip's, or
- * with `compact` the compact controls' one click (the request keeps the recipient chosen before).
- */
-async function requestVariations(window, { compact = false } = {}) {
+/** Selects the pay button and sends Variations to your agent from the "…" menu with the field empty. */
+async function requestVariations(window) {
   await showPanelList(window);
   await window.waitUntil("#pay in the design", () => inDesign(window, `document.getElementById("pay") !== null`).catch(() => false), { timeout: 20_000 });
-  await pickElement(window, "#pay", "the dialog on #pay", async () => (await dialogState(window))?.quote.includes("Button “") ?? false, { request: !compact });
-  if (compact) {
-    await window.waitUntil("Variations in the compact controls", () =>
-      window.evaluate(`(() => {
-        const button = [...document.querySelectorAll("${DIALOG} .design-selection-actions button")].find((candidate) => candidate.textContent === "Variations" && !candidate.disabled);
-        if (button === undefined) return false;
-        button.click();
-        return true;
-      })()`), { timeout: 20_000 });
-    await window.waitUntil("the request to post", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null`), { timeout: 20_000 });
-    return;
-  }
+  await pickElement(window, "#pay", "the dialog on #pay", async () => (await dialogState(window))?.quote.includes("Button “") ?? false, { request: true });
   await setRecipient(window, DIALOG, "own_agent");
-  const strip = await window.evaluate(`[...document.querySelectorAll("${DIALOG} .design-tool-strip button")].map((button) => button.textContent)`);
-  check(strip.includes("Variations"), `The strip offers ${JSON.stringify(strip)}.`);
-  await window.waitUntil("Variations in the strip", () =>
-    window.evaluate(`(() => {
-      const button = [...document.querySelectorAll("${DIALOG} .design-tool-strip button")].find((candidate) => candidate.textContent === "Variations" && !candidate.disabled);
-      if (button === undefined) return false;
-      button.click();
-      return true;
-    })()`), { timeout: 20_000 });
+  const entries = await selectionMenuEntries(window);
+  check(entries.some((entry) => entry.label === "Variations"), `The menu offers ${JSON.stringify(entries)}.`);
+  await window.waitUntil("Variations to be enabled", async () => (await selectionMenuEntries(window)).some((entry) => entry.label === "Variations" && !entry.disabled), { timeout: 20_000 });
+  await chooseSelectionMenuEntry(window, "Variations");
   await window.waitUntil("the request to post", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null`), { timeout: 20_000 });
 }
 
@@ -217,8 +198,8 @@ export async function run(app) {
   await showDiscussionsPanel(restarted);
   await pinDiscussionsPanel(restarted);
   await enterDesignMode(restarted);
-  // The kept design's pay button is the request's place now; this time with one click.
-  await requestVariations(restarted, { compact: true });
+  // The kept design's pay button is the request's place now.
+  await requestVariations(restarted);
   const plain = await restarted.waitUntil("the ordinary result", async () => {
     const bar = await shownBar(restarted);
     return bar?.note === "No variations found" ? bar : null;

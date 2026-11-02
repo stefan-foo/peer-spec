@@ -385,8 +385,7 @@ button.design-badge {
 }
 
 /*
- * The selection dialog: the comment box of comment anywhere (its look is reader.css's), the tool
- * strip at its side, below it in a narrow design.
+ * The selection dialog: the comment box of comment anywhere (its look is reader.css's).
  */
 .comment-composer.design-selection-dialog {
   z-index: var(--z-lifted);
@@ -404,8 +403,9 @@ button.design-badge {
   min-width: 0;
 }
 
-.comment-composer.design-selection-dialog[data-narrow] {
-  flex-direction: column;
+/* The dialog's chrome is not text to select; its field is. */
+.design-selection-dialog :is(.comment-composer-quote, .design-starters) {
+  user-select: none;
 }
 
 /* The element's name gives way before the design's. */
@@ -432,13 +432,6 @@ button.design-badge {
   margin-inline-start: auto;
 }
 
-.design-selection-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  align-items: center;
-}
-
 /* A PNG export contains the design alone; agent request pictures retain their place marks. */
 .design-stage[data-exporting]
   :is(
@@ -451,35 +444,6 @@ button.design-badge {
     .design-area-layer
   ) {
   opacity: 0;
-}
-
-.design-tool-strip {
-  display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 128px;
-  padding-inline-start: var(--space-3);
-  border-inline-start: 1px solid var(--color-separator);
-}
-
-.design-tool-strip > .ps-button {
-  justify-content: flex-start;
-  width: 100%;
-}
-
-.design-selection-dialog[data-narrow] .design-tool-strip {
-  flex-direction: row;
-  flex-wrap: wrap;
-  min-width: 0;
-  padding-inline-start: 0;
-  padding-top: var(--space-2);
-  border-inline-start: 0;
-  border-top: 1px solid var(--color-separator);
-}
-
-.design-selection-dialog[data-narrow] .design-tool-strip > .ps-button {
-  width: auto;
 }
 
 .design-starters {

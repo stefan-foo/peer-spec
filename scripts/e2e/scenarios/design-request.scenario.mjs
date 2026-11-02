@@ -25,7 +25,7 @@ import {
   showDiscussionsPanel,
   showPanelList,
 } from "./fixture-project.mjs";
-import { DIALOG, DIALOG_FIELD, SELECT, TRAY, dialogState, enterDesignMode, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
+import { DIALOG, DIALOG_FIELD, SELECT, TRAY, chooseSelectionMenuEntry, dialogState, enterDesignMode, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
 
 export const name = "design-request";
 export const description =
@@ -109,10 +109,10 @@ export async function run(app) {
   await showPanelList(window);
   await select(window, "#pay", "Button “Pay”");
   await say(window, "one");
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await select(window, "#total", "Paragraph");
   await say(window, "two");
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await select(window, "#back", "Button “Back”");
   await say(window, "three");
   await window.screenshot("03-three");
@@ -126,10 +126,10 @@ export async function run(app) {
   await showPanelList(window);
   await select(window, "#pay", "Button “Pay”");
   await say(window, "a");
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await select(window, "#back", "Button “Back”");
   await say(window, "b");
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await window.waitUntil("the tray", () => window.evaluate(`document.querySelector(${JSON.stringify(TRAY)}) !== null`));
   await window.clickByName("Send to agent", { role: "button" });
   await window.waitUntil("a row listing 2 places", async () => {
