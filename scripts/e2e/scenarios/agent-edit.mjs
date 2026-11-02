@@ -2,7 +2,6 @@
 // proposal, shared by the review scenarios (the fake provider changes files in the turn's workspace).
 import { createHash, randomUUID } from "node:crypto";
 
-import { choose } from "./collaboration-steps.mjs";
 import { invoke } from "./fake-provider.mjs";
 import { PANEL, PANEL_THREAD, showPanelList } from "./fixture-project.mjs";
 
@@ -124,11 +123,15 @@ export async function openRequestThread(window, title) {
   await window.waitForSelector(`${PANEL_THREAD} .change-card`, { timeout: 30_000 });
 }
 
-/** Starts reviewing in the document from the thread's change card: Open in review, a file, In document. */
+/** Starts reviewing in the document from the thread's change card: the file's row opens the review on it, then In document. */
 export async function reviewInDocument(window, file) {
-  await window.clickByName("Open in review", { role: "button" });
-  await window.waitForSelector('dialog[open] select[aria-label="File"]');
-  await choose(window, "dialog[open]", "File", file);
+  await window.click(`${PANEL_THREAD} .change-card-file-row:has([data-path="${file}"])`);
+  await window.waitForSelector('dialog[open] [role="listbox"][aria-label="Changed files"]');
   await window.clickByName("In document", { role: "button" });
   await window.waitForName("Review suggestions", { role: "toolbar" });
+}
+
+/** Chooses a file in the review page's file list. */
+export async function selectReviewFile(window, path) {
+  await window.click(`dialog[open] [role="option"]:has([data-path="${path}"])`);
 }

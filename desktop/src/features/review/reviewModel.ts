@@ -12,7 +12,6 @@ import type {
 } from "../../generated/bindings";
 import { pluralize } from "../../components/pluralize";
 import type { DisplayedProposal } from "../../ipc/review";
-import { entryChangeCounts } from "./reviewEntries";
 
 /**
  * Wording for the core's typed proposal presentation (`ProposalPresentationText.swift`). The core
@@ -28,28 +27,27 @@ export const statusLabels: Readonly<Record<ProposalStatus, string>> = {
   Conflicted: "Conflict",
 };
 
-/** The state of a suggestion as a person reads it: "Reverted" once an accepted Revert undoes it. */
+/** The state of a suggestion as a person reads it: "Undone" once an Undo has reverted it. */
 export function proposalStateLabel(summary: Pick<ProposalSummary, "status" | "reverted_by">): string {
   return summary.reverted_by === null || summary.reverted_by === undefined
     ? statusLabels[summary.status]
-    : "Reverted";
+    : "Undone";
 }
 
-/** Whether Revert applies: the suggestion was accepted and no accepted Revert undoes it now. */
+/** Whether Undo applies: the suggestion was accepted and no accepted undo reverts it now. */
 export function canOfferRevert(summary: Pick<ProposalSummary, "status" | "reverted_by">): boolean {
   return summary.status === "Accepted" && (summary.reverted_by ?? null) === null;
 }
 
-/** The core's reason Revert is disabled (A12), or `null` while the suggestion can be reverted. */
+/** The core's reason Undo is disabled (A12), or `null` while the suggestion can be undone. */
 export function revertibilityReason(revertibility: Revertibility): string | null {
   if (revertibility === "Revertible") return null;
-  if (revertibility === "MissingEvidence")
-    return "Can’t revert: the saved copy of the earlier text is missing";
-  if (revertibility === "NotApplied") return "Nothing to revert: no file was changed";
-  if (revertibility === "NotAvailableHere") return "Only the host can revert";
+  if (revertibility === "MissingEvidence") return "Can’t undo: the saved copy of the earlier text is missing";
+  if (revertibility === "NotApplied") return "Nothing to undo: no file was changed";
+  if (revertibility === "NotAvailableHere") return "Only the host can undo";
   if (revertibility === "Unsettled")
-    return "Can’t revert yet: this change is still being applied or needs recovery";
-  return `Can’t revert: ${revertibility.Changed.files.join(", ")} changed after this was applied`;
+    return "Can’t undo yet: this change is still being applied or needs recovery";
+  return `Can’t undo: ${revertibility.Changed.files.join(", ")} changed after this was applied`;
 }
 
 const blockerTexts: Readonly<Record<DecisionBlocker, string>> = {
@@ -91,19 +89,6 @@ export function suggestionTitle(status: ProposalStatus): string {
 /** "1 file", "3 files". */
 export function fileCount(count: number): string {
   return `${String(count)} ${count === 1 ? "file" : "files"}`;
-}
-
-/**
- * The label of Accept all, which says what it accepts when that is more than one change: "Accept
- * all", "Accept all 12 changes" or, across files, "Accept all 12 changes in 3 files". The counts
- * are the displayed evidence's blocks, the changes Accept all takes (and the acceptance digest binds).
- */
-export function acceptAllLabel(detail: ProposalDetail): string {
-  const counts = entryChangeCounts(detail);
-  const changes = counts.reduce((total, file) => total + file.count, 0);
-  if (changes < 2) return "Accept all";
-  const files = counts.length > 1 ? ` in ${fileCount(counts.length)}` : "";
-  return `Accept all ${String(changes)} changes${files}`;
 }
 
 /** A decision on the displayed suggestion. */
