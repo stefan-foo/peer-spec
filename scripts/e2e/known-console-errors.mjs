@@ -16,9 +16,10 @@ export const KNOWN_CONSOLE_ERRORS = [
     // A frame's first document is the initial `about:blank`; in the design frame of an untrusted
     // project (an empty sandbox, D24) the engine refuses to run that script there and logs it. The
     // log points at the app bundle because the bundle created the iframe. Nothing of the design
-    // runs, and the runtime's script would do nothing in a sandboxed subframe either.
-    pattern: /Blocked script execution in 'about:blank' because the document's frame is sandboxed/,
-    reason: "the runtime's document-start script refused in an untrusted design's empty sandbox (SPEC-024 T1.4)",
+    // runs, and the runtime's script would do nothing in a sandboxed subframe either. The same script
+    // is refused in an option card's preview (`about:srcdoc` in an empty sandbox, SPEC-034 D10).
+    pattern: /Blocked script execution in 'about:(blank|srcdoc)' because the document's frame is sandboxed/,
+    reason: "the runtime's document-start script refused in an empty sandbox: an untrusted design (SPEC-024 T1.4) or an option preview (SPEC-034 D10)",
   },
 ];
 
