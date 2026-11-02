@@ -228,11 +228,23 @@ fn explicit_action_freezes_corrected_human_trigger_and_isolates_later_comments()
     let captured = std::fs::read(directory.join("context.json")).unwrap();
     assert_eq!(files::digest(&captured), run.capture.digest().unwrap());
     let manifest: Value = serde_json::from_slice(&captured).unwrap();
+    // The capture names the corrected version; its text stays in the run's admission input.
+    assert_eq!(manifest["messages"][0]["version"], 2);
+    assert!(manifest["messages"][0].get("body").is_none());
+    assert_eq!(manifest["messages"][1]["id"], other.message_id);
+    let input: String = fixture
+        .database()
+        .query_row(
+            "SELECT input FROM agent_admissions WHERE run_id=?1",
+            [&run.run_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let input: Value = serde_json::from_str(&input).unwrap();
     assert_eq!(
-        manifest["messages"][0]["body"],
+        input["manifest"]["messages"][0]["body"],
         "Answer this corrected posted question"
     );
-    assert_eq!(manifest["messages"][1]["id"], other.message_id);
     reply(
         &app,
         &fixture.conversation_id,

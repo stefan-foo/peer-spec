@@ -12,6 +12,7 @@ use crate::platform::{self, AccessMode, FileCreation};
 use crate::{Cancellation, WorkbenchError, WriterSection, files};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -23,12 +24,9 @@ pub(super) fn extensions_for_conversation(
     state: &crate::CoreState,
     conversation_id: &str,
 ) -> Result<AgentExtensions, WorkbenchError> {
-    let manifest: Option<String> = state.reads()?.query_row(
-        "SELECT c.manifest FROM agent_runs r JOIN agent_captures c ON c.run_id=r.id WHERE r.conversation_id=?1 ORDER BY r.ordinal DESC LIMIT 1",
-        [conversation_id], |row| row.get(0),
-    ).optional()?;
+    let manifest = latest_capture(&*state.reads()?, conversation_id)?;
     match manifest {
-        Some(text) => serde_json::from_str::<Manifest>(&text)?.read_extensions(state, false),
+        Some(manifest) => manifest.read_extensions(state, false),
         None => Ok(AgentExtensions::default()),
     }
 }
@@ -47,8 +45,14 @@ pub(super) struct Capture {
     /// They never refuse a turn: a model without image input gets them by path.
     pub design_pictures_pending: bool,
     pub scratch: PathBuf,
+    /// The digest of `manifest`, the capture record published with the run.
     pub digest: String,
+    /// The capture record (`agent_captures.manifest`, `context.json`): the frozen capture whose
+    /// messages name their versions only ([`Manifest::record`]).
     pub manifest: String,
+    /// The captured messages' text, taken from the run's admission input when the capture was
+    /// built; [`Self::frozen`] gives it back to the record.
+    message_text: MessageText,
     pub prompt: String,
     pub skill_inputs: Vec<serde_json::Value>,
     pub skill_selection_source: String,
@@ -107,6 +111,8 @@ struct CapturedMessage {
     id: String,
     version: i64,
     actor: String,
+    /// Left out of a capture record ([`Manifest::record`]), whose run's admission input keeps it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     body: String,
     /// The version's person: its author, or for an agent message the person whose agent wrote it.
     /// Captures before SPEC-020 did not record this identity; absence never implies the owner.
@@ -117,6 +123,7 @@ struct CapturedMessage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<crate::attachments::Attachment>,
     /// The excerpts the message replies to (SPEC-033 REQ-252.5), in order, with whom each quotes.
+    /// Left out of a capture record, like `body`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     excerpt_replies: Vec<CapturedExcerptReply>,
     /// The owner's agent wrote it in an ask beside the discussion's turn (`agent::asks`), in a
@@ -166,8 +173,124 @@ struct SideChatContextStart {
     excerpt: String,
     /// The parent message's author as the agent reads it.
     parent_message_author: String,
-    /// The parent's messages the owner may read, sent only on a transcript start.
+    /// The parent's messages the owner may read, sent only on a transcript start: the newest that
+    /// fit the room the side chat's own messages leave within the turn's limits.
     parent_messages: Vec<CapturedMessage>,
+    /// The parent's readable messages older than `parent_messages`, left out by those limits.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    parent_messages_omitted: usize,
+    /// On a planned fork, what the parent's context had received at admission
+    /// (`agent_continuity.delivered`); `None` when nothing is on record (a compacted parent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent_delivered: Option<super::continuity::Delivered>,
+}
+
+/// The most discussion messages one turn captures (and so sends): the newest, always with the
+/// triggering message.
+const MAX_CAPTURED_MESSAGES: usize = 2000;
+/// The most bytes of message bodies one turn captures.
+const MAX_CAPTURED_BYTES: usize = 8 * 1024 * 1024;
+
+/// The readable messages of a discussion older than the newest that fit one turn's limits
+/// ([`MAX_CAPTURED_MESSAGES`], [`MAX_CAPTURED_BYTES`]), left out of its capture. They are never
+/// recorded as received, and later turns apply the same window, so they are not sent then either;
+/// the turn context says how many the agent does not have.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct OmittedMessages {
+    /// All of them: what a turn that starts its context is told.
+    total: usize,
+    /// Those the discussion's open context had not received at admission: what a continuing
+    /// turn is told.
+    unreceived: usize,
+}
+
+impl OmittedMessages {
+    fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+
+    /// Counts the posted version `receipt` as left out.
+    fn add(&mut self, receipt: &(String, i64), received: &HashSet<(String, i64)>) {
+        self.total += 1;
+        if !received.contains(receipt) {
+            self.unreceived += 1;
+        }
+    }
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
+/// What one turn may still capture of a discussion's messages.
+#[derive(Clone, Copy)]
+struct CaptureRoom {
+    messages: usize,
+    bytes: usize,
+}
+
+impl CaptureRoom {
+    /// The whole room of one turn.
+    const TURN: Self = Self {
+        messages: MAX_CAPTURED_MESSAGES,
+        bytes: MAX_CAPTURED_BYTES,
+    };
+
+    /// The room left once `messages` are captured.
+    fn after(self, messages: &[CapturedMessage]) -> Self {
+        Self {
+            messages: self.messages.saturating_sub(messages.len()),
+            bytes: self
+                .bytes
+                .saturating_sub(messages.iter().map(|message| message.body.len()).sum()),
+        }
+    }
+
+    /// Takes room for one message of `bytes`; false, taking nothing, when it does not fit.
+    fn take(&mut self, bytes: usize) -> bool {
+        if self.messages == 0 || bytes > self.bytes {
+            return false;
+        }
+        self.messages -= 1;
+        self.bytes -= bytes;
+        true
+    }
+
+    /// Gives back the room of `message`.
+    fn release(&mut self, message: &CapturedMessage) {
+        self.messages += 1;
+        self.bytes += message.body.len();
+    }
+}
+
+/// The messages one turn captures of a discussion ([`capture_messages`]), in order, and those
+/// left out before them.
+struct CapturedWindow {
+    messages: Vec<CapturedMessage>,
+    omitted: OmittedMessages,
+}
+
+/// The text of captured messages by posted version: their bodies and excerpt replies, which a
+/// capture record leaves out ([`Manifest::record`]) because its run's admission input
+/// (`agent_admissions.input`) keeps them once.
+#[derive(Default)]
+struct MessageText(HashMap<(String, i64), (String, Vec<CapturedExcerptReply>)>);
+
+impl MessageText {
+    /// The text of every message `manifest` captures, the side chat parent's included.
+    fn of(manifest: &Manifest) -> Self {
+        Self(
+            manifest
+                .captured_messages()
+                .map(|message| {
+                    (
+                        (message.id.clone(), message.version),
+                        (message.body.clone(), message.excerpt_replies.clone()),
+                    )
+                })
+                .collect(),
+        )
+    }
 }
 
 /// The latest explicitly revised human request for one immutable message version. Frozen from
@@ -318,6 +441,88 @@ impl Manifest {
                 && message.version == self.action.trigger_message_version
         })
     }
+
+    /// Every captured message: the discussion's, then a side chat parent's.
+    fn captured_messages(&self) -> impl Iterator<Item = &CapturedMessage> {
+        let parent = self
+            .side_chat
+            .iter()
+            .filter_map(|side_chat| side_chat.start.as_ref())
+            .flat_map(|start| &start.parent_messages);
+        self.messages.iter().chain(parent)
+    }
+
+    fn captured_messages_mut(&mut self) -> impl Iterator<Item = &mut CapturedMessage> {
+        let parent = self
+            .side_chat
+            .iter_mut()
+            .filter_map(|side_chat| side_chat.start.as_mut())
+            .flat_map(|start| &mut start.parent_messages);
+        self.messages.iter_mut().chain(parent)
+    }
+
+    /// The capture record of this frozen capture (`agent_captures.manifest` and `context.json`):
+    /// the same, with each captured message naming its version only. The text stays once, in the
+    /// run's admission input; [`Self::restore_text`] gives it back.
+    fn record(&self) -> Self {
+        let mut record = self.clone();
+        for message in record.captured_messages_mut() {
+            message.body = String::new();
+            message.excerpt_replies = Vec::new();
+        }
+        record.message_text_in_admission = true;
+        record
+    }
+
+    /// Gives a capture record's messages their text from `text`; a record written before the
+    /// text moved to the admission input holds it already and stays as it is.
+    ///
+    /// Errors: `RecoveryRequired` when `text` lacks a captured version.
+    fn restore_text(&mut self, text: &MessageText) -> Result<(), WorkbenchError> {
+        if !self.message_text_in_admission {
+            return Ok(());
+        }
+        for message in self.captured_messages_mut() {
+            let (body, replies) = text
+                .0
+                .get(&(message.id.clone(), message.version))
+                .ok_or_else(|| {
+                    WorkbenchError::RecoveryRequired(
+                        "The run's admission lost the text of a captured message.".into(),
+                    )
+                })?;
+            message.body.clone_from(body);
+            message.excerpt_replies.clone_from(replies);
+        }
+        self.message_text_in_admission = false;
+        Ok(())
+    }
+}
+
+/// The frozen capture of the latest run of `conversation_id` with a published capture, its
+/// messages' text read back from the run's verified admission input when its record holds none;
+/// `None` before any.
+fn latest_capture(
+    connection: &rusqlite::Connection,
+    conversation_id: &str,
+) -> Result<Option<Manifest>, WorkbenchError> {
+    let latest: Option<(String, String)> = connection
+        .query_row(
+            "SELECT r.id,c.manifest FROM agent_runs r JOIN agent_captures c ON c.run_id=r.id
+             WHERE r.conversation_id=?1 ORDER BY r.ordinal DESC LIMIT 1",
+            [conversation_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((run_id, record)) = latest else {
+        return Ok(None);
+    };
+    let mut manifest: Manifest = serde_json::from_str(&record)?;
+    if manifest.message_text_in_admission {
+        let admission = super::persistence::admission(connection, &run_id)?;
+        manifest.restore_text(&MessageText::of(&admission.manifest))?;
+    }
+    Ok(Some(manifest))
 }
 
 impl CapturedMessage {
@@ -538,6 +743,11 @@ struct TurnDelivery {
     /// started one: it sends the preamble, and the parent's messages on a transcript start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     side_chat_start: Option<SideChatStart>,
+    /// How many earlier readable messages the context does not get because they do not fit the
+    /// turn's limits ([`OmittedMessages`]), the parent's on a side chat's transcript start
+    /// included.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    omitted_messages: usize,
 }
 
 /// A project discussion's run (SPEC-014 §4.3) has no specification: `specification_id` is `None`,
@@ -551,7 +761,17 @@ pub(super) struct Manifest {
     conversation_id: String,
     message_version: i64,
     sources: Vec<Source>,
+    /// The newest readable messages that fit the turn's limits, the triggering message always
+    /// among them.
     messages: Vec<CapturedMessage>,
+    /// The readable messages older than `messages`, left out by the turn's limits.
+    #[serde(default, skip_serializing_if = "OmittedMessages::is_empty")]
+    omitted_messages: OmittedMessages,
+    /// Set only in a capture record (`agent_captures.manifest`, the capture's `context.json`):
+    /// its messages name their versions without their text, which the run's admission input
+    /// keeps ([`MessageText`]). Older records hold the text themselves.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    message_text_in_admission: bool,
     inline_evidence: Option<String>,
     /// The triggering message's design request (SPEC-024 design §9), frozen at admission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -909,27 +1129,39 @@ impl FrozenInput {
                 "Queued session lost its admitted triggering message version.".into(),
             )
         })?;
-        let mut messages = capture_messages(
+        let received = open_context_receipts(&state.store.connection, &conversation.id)?;
+        let mut window = capture_messages(
             &state.store.connection,
             &conversation.id,
             &self.manifest.action.trigger_message_id,
+            &received,
+            CaptureRoom::TURN,
         )?;
-        if !messages
+        if !window
+            .messages
             .iter()
             .any(|m| m.id == trigger.id && m.version == trigger.version)
         {
-            let bytes: usize = messages.iter().map(|m| m.body.len()).sum();
-            if messages.len() >= 2000 || bytes + trigger.body.len() > 8 * 1024 * 1024 {
-                return Err(WorkbenchError::InvalidInput(
-                    "Queued session context exceeds 2,000 messages or 8 MiB.".into(),
-                ));
+            // The admitted version is no longer the current one: it takes the room of the oldest
+            // captured messages it needs.
+            let mut room = CaptureRoom::TURN.after(&window.messages);
+            while !room.take(trigger.body.len()) {
+                if window.messages.is_empty() {
+                    return Err(WorkbenchError::InvalidInput(
+                        "The queued message exceeds what one turn can capture.".into(),
+                    ));
+                }
+                let oldest = window.messages.remove(0);
+                room.release(&oldest);
+                window.omitted.add(&(oldest.id, oldest.version), &received);
             }
-            messages.push(trigger);
+            window.messages.push(trigger);
         }
         self.manifest.message_version = conversation.message_version;
         self.manifest.instruction_revisions =
-            instruction_revisions(&state.store.connection, &conversation.id, &messages)?;
-        self.manifest.messages = messages;
+            instruction_revisions(&state.store.connection, &conversation.id, &window.messages)?;
+        self.manifest.messages = window.messages;
+        self.manifest.omitted_messages = window.omitted;
         Ok(())
     }
     pub(super) fn dispatch_generation(&mut self, generation: i64) {
@@ -1088,9 +1320,9 @@ impl FrozenInput {
     /// queued input carried: the parent's `parent_workspace`, and on a turn that starts the side
     /// chat's context its decided `start` with the parent's title, the excerpt, the parent
     /// message's author and the parent's messages the owner may read (with their excerpt
-    /// replies), read now on `connection`.
-    ///
-    /// Errors: the discussion capture limits of the parent's messages (`InvalidInput`).
+    /// replies), read now on `connection`: the newest that fit the room the side chat's own
+    /// messages leave within the turn's limits. A planned fork also keeps what the parent's
+    /// context has received, which the forked session holds already.
     pub(super) fn attach_side_chat(
         &mut self,
         connection: &rusqlite::Connection,
@@ -1100,8 +1332,31 @@ impl FrozenInput {
     ) -> Result<(), WorkbenchError> {
         let start = start
             .map(|start| -> Result<SideChatContextStart, WorkbenchError> {
-                // No trigger of the parent's: only the owner's rules decide what it may read.
-                let parent_messages = capture_messages(connection, &link.conversation_id, "")?;
+                // No trigger of the parent's: only the owner's rules decide what it may read. The
+                // side chat's new context has received none of them.
+                let parent = capture_messages(
+                    connection,
+                    &link.conversation_id,
+                    "",
+                    &HashSet::new(),
+                    CaptureRoom::TURN.after(&self.manifest.messages),
+                )?;
+                let parent_delivered = match &start {
+                    SideChatStart::Fork { parent_thread_id } => connection
+                        .query_row(
+                            "SELECT c.delivered FROM agent_contexts a
+                             JOIN agent_continuity c ON c.context_id=a.context_id
+                             WHERE a.conversation_id=?1 AND a.closed_reason IS NULL
+                               AND c.provider_thread_id=?2",
+                            params![link.conversation_id, parent_thread_id],
+                            |row| row.get::<_, Option<String>>(0),
+                        )
+                        .optional()?
+                        .flatten()
+                        .map(|delivered| serde_json::from_str(&delivered))
+                        .transpose()?,
+                    SideChatStart::Transcript { .. } => None,
+                };
                 let author = connection
                     .query_row(
                         "SELECT v.actor,p.is_self,p.label FROM messages m
@@ -1130,7 +1385,9 @@ impl FrozenInput {
                         || "someone (the message was removed)".into(),
                         |message| author_name(self.manifest.owner_name.as_deref(), &message),
                     ),
-                    parent_messages,
+                    parent_messages: parent.messages,
+                    parent_messages_omitted: parent.omitted.total,
+                    parent_delivered,
                 })
             })
             .transpose()?;
@@ -1171,7 +1428,32 @@ pub(super) fn identity(
     Ok(serde_json::from_str(&manifest)?)
 }
 
-/// Reads exact posted versions with their person under existing bounded capture limits.
+/// The posted versions the discussion's open agent context has received; none without one.
+fn open_context_receipts(
+    connection: &rusqlite::Connection,
+    conversation_id: &str,
+) -> Result<HashSet<(String, i64)>, WorkbenchError> {
+    let sent: Option<String> = connection
+        .query_row(
+            "SELECT c.sent_messages FROM agent_continuity c
+             JOIN agent_contexts a ON a.context_id=c.context_id
+             WHERE a.conversation_id=?1 AND a.closed_reason IS NULL",
+            [conversation_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match sent {
+        Some(sent) => serde_json::from_str::<Vec<(String, i64)>>(&sent)?
+            .into_iter()
+            .collect(),
+        None => HashSet::new(),
+    })
+}
+
+/// Reads exact posted versions with their person: the newest readable messages that fit `room`,
+/// always with the current version of `trigger_message_id`, and how many older ones are left out
+/// (counted against `received`, the posted versions the turn's context holds). A long discussion
+/// never refuses a turn; only a triggering message larger than `room` does (`InvalidInput`).
 ///
 /// The agent reads only what its owner allows (SPEC-020 D6, Q3, REQ-130.3): every agent answer,
 /// the owner's own messages, the messages of people allowed to ask it (their "Talk to my agent
@@ -1181,39 +1463,65 @@ fn capture_messages(
     connection: &rusqlite::Connection,
     conversation_id: &str,
     trigger_message_id: &str,
-) -> Result<Vec<CapturedMessage>, WorkbenchError> {
+    received: &HashSet<(String, i64)>,
+    mut room: CaptureRoom,
+) -> Result<CapturedWindow, WorkbenchError> {
+    let trigger_bytes: Option<i64> = connection
+        .query_row(
+            "SELECT length(CAST(v.body AS BLOB)) FROM messages m
+             JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
+             WHERE m.id=?1 AND m.conversation_id=?2",
+            [trigger_message_id, conversation_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(bytes) = trigger_bytes
+        && !room.take(bytes as usize)
+    {
+        return Err(WorkbenchError::InvalidInput(
+            "The message exceeds what one turn can capture (8 MiB).".into(),
+        ));
+    }
+    // Newest first: the window closes at the first message that no longer fits.
     let mut query = connection.prepare(
         "SELECT m.id,m.version,v.actor,v.body,p.is_self,p.label,
-                EXISTS(SELECT 1 FROM agent_asks k WHERE k.run_id=m.id) FROM messages m
+                EXISTS(SELECT 1 FROM agent_asks k WHERE k.run_id=m.id),
+                length(CAST(v.body AS BLOB)) FROM messages m
          JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
          JOIN people p ON p.id=v.person_id
          WHERE m.conversation_id=?1
            AND (v.actor<>'local-human' OR p.is_self
                 OR v.person_id=(SELECT person_id FROM messages WHERE id=?2)
                 OR COALESCE(p.agent_talk,(SELECT policy FROM agent_talk_settings WHERE id=1))='without_asking')
-         ORDER BY m.ordinal",
+         ORDER BY m.ordinal DESC",
     )?;
+    let mut rows = query.query([conversation_id, trigger_message_id])?;
     let mut messages = Vec::new();
-    let mut total = 0usize;
-    for item in query.query_map([conversation_id, trigger_message_id], |row| {
-        Ok(CapturedMessage {
-            id: row.get(0)?,
-            version: row.get(1)?,
+    let mut omitted = OmittedMessages::default();
+    let mut open = true;
+    while let Some(row) = rows.next()? {
+        let receipt: (String, i64) = (row.get(0)?, row.get(1)?);
+        let fits =
+            receipt.0 == trigger_message_id || (open && room.take(row.get::<_, i64>(7)? as usize));
+        if !fits {
+            open = false;
+            omitted.add(&receipt, received);
+            continue;
+        }
+        let (id, version) = receipt;
+        messages.push(CapturedMessage {
+            id,
+            version,
             actor: row.get(2)?,
             body: row.get(3)?,
             author: Some(CapturedPerson::from_row(row, 4)?),
             attachments: Vec::new(),
             excerpt_replies: Vec::new(),
             ask_answer: row.get(6)?,
-        })
-    })? {
-        let item = item?;
-        total += item.body.len();
-        if total > 8 * 1024 * 1024 || messages.len() >= 2000 {
-            return Err(WorkbenchError::InvalidInput("Discussion capture exceeds 2,000 messages or 8 MiB. Start a new context with a smaller discussion.".into()));
-        }
-        messages.push(item);
+        });
     }
+    drop(rows);
+    messages.reverse();
     let ids: Vec<String> = messages.iter().map(|message| message.id.clone()).collect();
     let mut attachments =
         crate::attachments::list_many(connection, crate::attachments::HolderKind::Message, &ids)?;
@@ -1222,7 +1530,7 @@ fn capture_messages(
         message.attachments = attachments.remove(&message.id).unwrap_or_default();
         message.excerpt_replies = replies.remove(&message.id).unwrap_or_default();
     }
-    Ok(messages)
+    Ok(CapturedWindow { messages, omitted })
 }
 
 /// The excerpt replies of the messages of `conversation_id`, in order, keyed by message, each with
@@ -1516,7 +1824,22 @@ pub(super) fn freeze_prepared(
             .transpose()?
     };
     let (intent, trigger_id) = action_request;
-    let messages = capture_messages(&state.store.connection, conversation_id, trigger_id)?;
+    // An ask beside the discussion's turn starts a context of its own, which holds nothing yet.
+    let received = if in_discussion_context {
+        open_context_receipts(&state.store.connection, conversation_id)?
+    } else {
+        HashSet::new()
+    };
+    let CapturedWindow {
+        messages,
+        omitted: omitted_messages,
+    } = capture_messages(
+        &state.store.connection,
+        conversation_id,
+        trigger_id,
+        &received,
+        CaptureRoom::TURN,
+    )?;
     let instruction_revisions =
         instruction_revisions(&state.store.connection, conversation_id, &messages)?;
     let trigger = messages
@@ -1567,22 +1890,7 @@ pub(super) fn freeze_prepared(
         [conversation_id],
         |row| row.get(0),
     )?;
-    let sent_messages: Option<String> = state
-        .store
-        .connection
-        .query_row(
-            "SELECT c.sent_messages FROM agent_continuity c \
-         JOIN agent_contexts a ON a.context_id=c.context_id \
-         WHERE a.conversation_id=?1 AND a.closed_reason IS NULL",
-            [conversation_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let already_sent = in_discussion_context
-        && sent_messages
-            .map(|saved| serde_json::from_str::<Vec<(String, i64)>>(&saved))
-            .transpose()?
-            .is_some_and(|receipts| receipts.contains(&(trigger.id.clone(), trigger.version)));
+    let already_sent = received.contains(&(trigger.id.clone(), trigger.version));
     let request = if already_sent
         && !repeats_request
         && !(owner_input.single_worker && intent == AgentActionIntent::RequestEdit)
@@ -1645,6 +1953,8 @@ pub(super) fn freeze_prepared(
             message_version,
             sources: Vec::new(),
             messages,
+            omitted_messages,
+            message_text_in_admission: false,
             inline_evidence,
             design_request,
             repository: Some(repository),
@@ -2002,7 +2312,9 @@ pub(super) fn build(
         .as_ref()
         .and_then(|side_chat| side_chat.start.as_ref())
         .map(|start| start.start.clone());
-    let bytes = serde_json::to_vec_pretty(&manifest)?;
+    // The messages' text stays once, in the run's admission input; the record names versions.
+    let message_text = MessageText::of(&manifest);
+    let bytes = serde_json::to_vec_pretty(&manifest.record())?;
     write_captured(&directory.join("context.json"), &bytes)?;
     sync_directories(&run_root, checkpoint)?;
     platform::sync_directory_path(
@@ -2020,6 +2332,7 @@ pub(super) fn build(
         digest: files::digest(&bytes),
         manifest: String::from_utf8(bytes)
             .map_err(|_| WorkbenchError::InvalidInput("Capture is not UTF-8.".into()))?,
+        message_text,
         prompt,
         skill_inputs: skills.inputs,
         skill_selection_source,
@@ -2119,13 +2432,19 @@ impl<'a> SessionPlace<'a> {
 }
 
 impl Capture {
+    /// The frozen capture with its messages' text.
+    fn frozen(&self) -> Result<Manifest, WorkbenchError> {
+        let mut manifest: Manifest = serde_json::from_str(&self.manifest)?;
+        manifest.restore_text(&self.message_text)?;
+        Ok(manifest)
+    }
+
     /// Chooses extension context only from human requests and this discussion's source association.
     pub(super) fn read_extensions(
         &self,
         state: &crate::CoreState,
     ) -> Result<AgentExtensions, WorkbenchError> {
-        let manifest: Manifest = serde_json::from_str(&self.manifest)?;
-        manifest.read_extensions(state, true)
+        self.frozen()?.read_extensions(state, true)
     }
 
     /// Refuses a replaced direct-project directory before any provider receives its write grant.
@@ -2281,6 +2600,7 @@ impl Capture {
                     options.default_mode != super::scheduling::EditingMode::SingleWorker
                 }),
             provisional_title: manifest.provisional_title,
+            omitted_messages: delivery.omitted_messages,
         });
         context.insert(
             "peerspec_action".into(),
@@ -2411,6 +2731,11 @@ impl Capture {
     /// reads images: a design request's pictures go to it as images only when `Supported`, and
     /// are otherwise named by path only (SPEC-024 REQ-184.2). What the context holds afterwards is
     /// kept for [`super::continuity::acknowledged`].
+    ///
+    /// A side chat's settled fork starts from what the parent's context had received, which the
+    /// forked session holds ([`forked_delivered`]). The turn states how many earlier messages did
+    /// not fit its limits: all of them on a context's first turn, otherwise those the context had
+    /// not received at admission.
     pub fn write_turn_context(
         &self,
         continuation: &super::continuity::Continuation,
@@ -2419,7 +2744,7 @@ impl Capture {
         denied_reads: &[PathBuf],
         image_input: super::InputSupport,
     ) -> Result<(), WorkbenchError> {
-        let mut manifest: Manifest = serde_json::from_str(&self.manifest)?;
+        let mut manifest = self.frozen()?;
         let trigger = manifest.trigger_message().ok_or_else(|| {
             WorkbenchError::RecoveryRequired(
                 "The capture lost its triggering message version.".into(),
@@ -2450,17 +2775,49 @@ impl Capture {
             &manifest.action.trigger_message_id,
             &manifest.messages,
         )?;
-        let held = if continuing {
-            continuation.delivered.clone()
-        } else {
-            super::continuity::Delivered::default()
+        // A planned fork is sent only once the provider settled it; a planned transcript start is
+        // what the turn sends.
+        let side_chat_start = match (&self.planned_side_chat_start, self.side_chat_start.get()) {
+            (None, _) => None,
+            (Some(_), Some(settled)) => Some(settled.clone()),
+            (Some(SideChatStart::Fork { .. }), None) => {
+                return Err(WorkbenchError::RecoveryRequired(
+                    "The side chat's fork has no outcome yet.".into(),
+                ));
+            }
+            (Some(planned), None) => {
+                self.settle_side_chat_start(planned.clone())?;
+                Some(planned.clone())
+            }
         };
+        let instructions_digest =
+            files::digest(super::continuity::DEVELOPER_INSTRUCTIONS.as_bytes());
+        let held = match &side_chat_start {
+            _ if continuing => continuation.delivered.clone(),
+            Some(SideChatStart::Fork { .. }) => forked_delivered(
+                side_chat_context_start(&manifest)?
+                    .parent_delivered
+                    .as_ref(),
+                &instructions_digest,
+            ),
+            _ => super::continuity::Delivered::default(),
+        };
+        let parent_omitted = match &side_chat_start {
+            Some(SideChatStart::Transcript { .. }) => {
+                side_chat_context_start(&manifest)?.parent_messages_omitted
+            }
+            _ => 0,
+        };
+        let omitted_messages = parent_omitted
+            + if continuing {
+                manifest.omitted_messages.unreceived
+            } else {
+                manifest.omitted_messages.total
+            };
         let (sent, repository_instructions_digest) = self
             .repository_instructions(held.repository_instructions_digest.as_deref(), denied_reads)?
             .unzip();
         manifest.repository_instructions = sent;
-        let instructions_digest =
-            files::digest(super::continuity::DEVELOPER_INSTRUCTIONS.as_bytes());
         let paths_digest = {
             let (specification, repository) = self.constant_paths(&manifest);
             files::digest(&serde_json::to_vec(&(
@@ -2490,21 +2847,6 @@ impl Capture {
             .extensions
             .note()
             .map(|note| files::digest(note.as_bytes()));
-        // A planned fork is sent only once the provider settled it; a planned transcript start is
-        // what the turn sends.
-        let side_chat_start = match (&self.planned_side_chat_start, self.side_chat_start.get()) {
-            (None, _) => None,
-            (Some(_), Some(settled)) => Some(settled.clone()),
-            (Some(SideChatStart::Fork { .. }), None) => {
-                return Err(WorkbenchError::RecoveryRequired(
-                    "The side chat's fork has no outcome yet.".into(),
-                ));
-            }
-            (Some(planned), None) => {
-                self.settle_side_chat_start(planned.clone())?;
-                Some(planned.clone())
-            }
-        };
         manifest.delivery = Some(TurnDelivery {
             instructions: if !continuing {
                 super::instructions::AgentInstructionsDelivery::Initial
@@ -2524,10 +2866,15 @@ impl Capture {
             design_pictures_as_images: image_input == super::InputSupport::Supported,
             extensions: extensions_digest.is_some() && held.extensions_digest != extensions_digest,
             side_chat_start,
+            omitted_messages,
         });
         // A design request whose entry this turn does not send (one received before, or a new
         // screen that names no place) is not left in the agent's turn context as a blank request.
-        if !manifest.delivery.as_ref().is_some_and(|delivery| delivery.design_request) {
+        if !manifest
+            .delivery
+            .as_ref()
+            .is_some_and(|delivery| delivery.design_request)
+        {
             manifest.design_request = None;
         }
         let delivered = super::continuity::Delivered {
@@ -2625,6 +2972,29 @@ impl Capture {
             },
             digest,
         )))
+    }
+}
+
+/// What a side chat's forked session holds on its first turn: what the parent's context had
+/// received (`parent`; nothing when none is on record), less what the fork's own context changes:
+/// its paths, web access and selected passage are stated again, and the stable instructions
+/// count as held only when they are still `instructions_digest`.
+fn forked_delivered(
+    parent: Option<&super::continuity::Delivered>,
+    instructions_digest: &str,
+) -> super::continuity::Delivered {
+    let Some(parent) = parent else {
+        return super::continuity::Delivered::default();
+    };
+    super::continuity::Delivered {
+        instructions_digest: parent
+            .instructions_digest
+            .clone()
+            .filter(|digest| digest == instructions_digest),
+        paths_digest: None,
+        web: None,
+        inline_digest: None,
+        ..parent.clone()
     }
 }
 
@@ -3866,11 +4236,18 @@ Later.
         let earlier_cy = post("Cy's context", Actor::LocalHuman, &cy);
         let request = post("Cy asks your agent", Actor::LocalHuman, &cy);
         let read = |trigger: &str| -> Vec<String> {
-            capture_messages(connection, &fixture.conversation_id, trigger)
-                .unwrap()
-                .into_iter()
-                .map(|message| message.id)
-                .collect()
+            capture_messages(
+                connection,
+                &fixture.conversation_id,
+                trigger,
+                &HashSet::new(),
+                CaptureRoom::TURN,
+            )
+            .unwrap()
+            .messages
+            .into_iter()
+            .map(|message| message.id)
+            .collect()
         };
         let ids = |ids: &[&String]| -> Vec<String> { ids.iter().map(|id| (*id).clone()).collect() };
         assert_eq!(
@@ -4567,14 +4944,21 @@ Later.
         assert!(guide.contains("file paths are relative to the specification folder"));
         assert!(context.get("peerspec_design_request").is_none());
         // The provider never reads the message as one of its own commands, and gets its words.
-        assert!(!first.prompt.trim_start().starts_with('/'), "{}", first.prompt);
+        assert!(
+            !first.prompt.trim_start().starts_with('/'),
+            "{}",
+            first.prompt
+        );
         assert!(first.prompt.contains(body));
         // A request whose entry is not sent is not left in the turn context as a blank request.
         let turn_context: serde_json::Value = serde_json::from_slice(
             &std::fs::read(first.directory.join("turn-context.json")).unwrap(),
         )
         .unwrap();
-        assert!(turn_context.get("design_request").is_none(), "{turn_context}");
+        assert!(
+            turn_context.get("design_request").is_none(),
+            "{turn_context}"
+        );
         assert_eq!(
             app.latest_human_message(&fixture.conversation_id)
                 .unwrap()
@@ -4874,6 +5258,367 @@ Later.
         assert_eq!(
             source_author_name(None, &withdrawn),
             "a message that was withdrawn"
+        );
+    }
+
+    /// Posts `count` messages of `actor` with `body` straight into the discussion's transcript,
+    /// with the ids `{prefix}1`, `{prefix}2`, …, in that order.
+    fn post_directly(
+        app: &crate::Workbench,
+        conversation_id: &str,
+        prefix: &str,
+        count: usize,
+        actor: &str,
+        body: &str,
+    ) {
+        let state = app.writer().unwrap();
+        let numbers = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?1)";
+        state
+            .store
+            .connection
+            .execute(
+                &format!(
+                    "{numbers} INSERT INTO messages(id,conversation_id,version,actor)
+                     SELECT ?2||i,?3,1,?4 FROM n"
+                ),
+                params![count as i64, prefix, conversation_id, actor],
+            )
+            .unwrap();
+        state
+            .store
+            .connection
+            .execute(
+                &format!(
+                    "{numbers} INSERT INTO message_versions(message_id,version,body,actor)
+                     SELECT ?2||i,1,?3,?4 FROM n"
+                ),
+                params![count as i64, prefix, body, actor],
+            )
+            .unwrap();
+    }
+
+    /// The context of `capture`'s turn and its `peerspec_action` text.
+    fn sent_context(capture: &Capture) -> (serde_json::Value, String) {
+        let context = capture
+            .additional_context(EditingMeans::ConfinedCommands, None)
+            .unwrap();
+        let action = context["peerspec_action"]["value"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (context, action)
+    }
+
+    /// A long discussion never refuses a turn: the capture keeps the newest messages that fit the
+    /// turn's limits with the request, a new context (Start new session) is told how many earlier
+    /// ones it does not get and receives none of them as sent, and a continuing context that
+    /// holds them gets only what it has not received.
+    #[test]
+    fn a_long_discussion_sends_the_newest_messages_that_fit() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let conversation = fixture.conversation_id.as_str();
+        post_directly(
+            &app,
+            conversation,
+            "old-",
+            MAX_CAPTURED_MESSAGES + 50,
+            "local-human",
+            "Older message",
+        );
+        post_directly(
+            &app,
+            conversation,
+            "newest-",
+            1,
+            "local-human",
+            "Newest request",
+        );
+        let request = "newest-1";
+        let total: i64 = app
+            .writer()
+            .unwrap()
+            .store
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE conversation_id=?1",
+                [conversation],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let omitted = total as usize - MAX_CAPTURED_MESSAGES;
+
+        let fresh = request_edit_input(&fixture, &app);
+        assert_eq!(fresh.manifest.messages.len(), MAX_CAPTURED_MESSAGES);
+        assert_eq!(fresh.manifest.messages.last().unwrap().id, request);
+        assert!(!fresh.manifest.messages.iter().any(|m| m.id == "old-1"));
+        assert!(
+            fresh.manifest.omitted_messages
+                == OmittedMessages {
+                    total: omitted,
+                    unreceived: omitted
+                }
+        );
+        let first = continued_turn(&fixture, &fresh, None, true);
+        let (context, action) = sent_context(&first);
+        assert!(
+            action.contains(&format!(
+                "Discussion: {omitted} earlier messages were left out to fit the turn."
+            )),
+            "{action}"
+        );
+        let discussion: Vec<serde_json::Value> =
+            serde_json::from_str(context["peerspec_discussion"]["value"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(discussion.len(), MAX_CAPTURED_MESSAGES - 1);
+        let receipts: Vec<(String, i64)> =
+            serde_json::from_value(first.message_receipts().unwrap()).unwrap();
+        assert_eq!(receipts.len(), MAX_CAPTURED_MESSAGES);
+        assert!(!receipts.contains(&("old-1".into(), 1)));
+
+        // The discussion's open context received everything before the request.
+        let received: serde_json::Value = {
+            let state = app.writer().unwrap();
+            let connection = &state.store.connection;
+            connection
+                .execute(
+                    "INSERT INTO agent_contexts(conversation_id,context_id) VALUES(?1,'open')",
+                    [conversation],
+                )
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO agent_continuity(context_id,sent_messages)
+                     SELECT 'open',json_group_array(json_array(id,version)) FROM messages
+                     WHERE conversation_id=?1 AND id<>?2",
+                    [conversation, request],
+                )
+                .unwrap();
+            let sent: String = connection
+                .query_row(
+                    "SELECT sent_messages FROM agent_continuity WHERE context_id='open'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            serde_json::from_str(&sent).unwrap()
+        };
+        let continuing = request_edit_input(&fixture, &app);
+        assert!(
+            continuing.manifest.omitted_messages
+                == OmittedMessages {
+                    total: omitted,
+                    unreceived: 0
+                }
+        );
+        let next = build(
+            &fixture.root.join("state"),
+            &uuid::Uuid::new_v4().to_string(),
+            continuing,
+            Some(WorkspaceContext {
+                path: fixture.root.join("workspace"),
+                notes: Vec::new(),
+                base: Vec::new(),
+            }),
+            &Cancellation::new(),
+            &|| Ok(()),
+        )
+        .unwrap();
+        next.write_turn_context(
+            &Continuation {
+                sent_messages: received,
+                delivered: first.delivered().unwrap().clone(),
+                ..Continuation::new_context()
+            },
+            true,
+            true,
+            &[],
+            crate::agent::InputSupport::Supported,
+        )
+        .unwrap();
+        let (context, action) = sent_context(&next);
+        assert!(!action.contains("earlier message"), "{action}");
+        assert!(context.get("peerspec_discussion").is_none());
+        assert!(next.turn_prompt().unwrap().contains("Newest request"));
+    }
+
+    /// The discussion's text is kept once per run, in its admission input: the capture record
+    /// and `context.json` name the captured versions only, the turn still sends the text, Compact
+    /// now reads it back from the admission, and a record written before keeps its own text.
+    #[test]
+    fn a_capture_record_names_messages_and_the_turn_still_sends_their_text() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let conversation = fixture.conversation_id.as_str();
+        post_directly(
+            &app,
+            conversation,
+            "answer-",
+            1,
+            "codex:fixture",
+            "Background note",
+        );
+        let frozen = request_edit_input(&fixture, &app);
+        let capture = continued_turn(&fixture, &frozen, None, true);
+        let record = std::fs::read_to_string(capture.directory.join("context.json")).unwrap();
+        assert_eq!(record, capture.manifest);
+        assert_eq!(capture.digest, files::digest(record.as_bytes()));
+        assert!(!record.contains("Background note"), "{record}");
+        let recorded: serde_json::Value = serde_json::from_str(&record).unwrap();
+        let messages = recorded["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), frozen.manifest.messages.len());
+        assert!(messages.iter().all(|message| message.get("body").is_none()));
+        let (context, _) = sent_context(&capture);
+        assert!(
+            context["peerspec_discussion"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("Background note")
+        );
+        assert!(
+            capture
+                .turn_prompt()
+                .unwrap()
+                .contains("Suggest exact changes")
+        );
+
+        let run = fixture.turn(&app, "context", "Answer");
+        let state = app.writer().unwrap();
+        let connection = &state.store.connection;
+        let bodies = |manifest: Manifest| {
+            manifest
+                .messages
+                .into_iter()
+                .map(|message| message.body)
+                .collect::<Vec<_>>()
+        };
+        connection
+            .execute(
+                "UPDATE agent_captures SET manifest=?2 WHERE run_id=?1",
+                params![run.run_id, capture.manifest],
+            )
+            .unwrap();
+        assert!(latest_capture(connection, conversation).is_err());
+        let input = serde_json::to_string(&frozen).unwrap();
+        connection
+            .execute(
+                "INSERT INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
+                params![run.run_id, input, files::digest(input.as_bytes())],
+            )
+            .unwrap();
+        let expected = bodies(frozen.manifest.clone());
+        assert!(expected.contains(&"Background note".to_owned()));
+        assert_eq!(
+            bodies(latest_capture(connection, conversation).unwrap().unwrap()),
+            expected
+        );
+        // A record from before the text moved holds it itself and needs no admission.
+        connection
+            .execute(
+                "DELETE FROM agent_admissions WHERE run_id=?1",
+                [&run.run_id],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE agent_captures SET manifest=?2 WHERE run_id=?1",
+                params![run.run_id, serde_json::to_string(&frozen.manifest).unwrap()],
+            )
+            .unwrap();
+        assert_eq!(
+            bodies(latest_capture(connection, conversation).unwrap().unwrap()),
+            expected
+        );
+    }
+
+    /// SPEC-033 REQ-255.1: a side chat that forks the parent's session starts from what the
+    /// parent's context received, so its first turn names the repository instructions instead of
+    /// sending them again, while it states its own paths and web access.
+    #[test]
+    fn a_forked_side_chat_does_not_resend_what_the_parent_session_holds() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut frozen = request_edit_input(&fixture, &app);
+        let root = frozen.manifest.repository.as_ref().unwrap().root.clone();
+        std::fs::write(root.join("AGENTS.md"), "Root rules.").unwrap();
+        // The parent's context received the instructions in full on its own first turn.
+        let parent = continued_turn(&fixture, &frozen, None, true);
+        let (context, _) = sent_context(&parent);
+        assert!(
+            context["peerspec_repository_instructions"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("Root rules.")
+        );
+        let fork = SideChatStart::Fork {
+            parent_thread_id: "parent-thread".into(),
+        };
+        {
+            let state = app.writer().unwrap();
+            let connection = &state.store.connection;
+            connection
+                .execute(
+                    "INSERT INTO agent_contexts(conversation_id,context_id,provider_thread_id)
+                     VALUES(?1,'parent','parent-thread')",
+                    [&fixture.conversation_id],
+                )
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO agent_continuity(context_id,provider_thread_id,delivered)
+                     VALUES('parent','parent-thread',?1)",
+                    [serde_json::to_string(parent.delivered().unwrap()).unwrap()],
+                )
+                .unwrap();
+            let link = crate::conversations::side_chats::SideChatParent {
+                conversation_id: fixture.conversation_id.clone(),
+                message_id: frozen.trigger_message_id().to_owned(),
+                excerpt: "Suggest".into(),
+                parent_title: Some("Review".into()),
+                parent_author: None,
+            };
+            frozen
+                .attach_side_chat(connection, &link, None, Some(fork.clone()))
+                .unwrap();
+        }
+        let side_chat = build(
+            &fixture.root.join("state"),
+            &uuid::Uuid::new_v4().to_string(),
+            frozen,
+            Some(WorkspaceContext {
+                path: fixture.root.join("side-chat-workspace"),
+                notes: Vec::new(),
+                base: Vec::new(),
+            }),
+            &Cancellation::new(),
+            &|| Ok(()),
+        )
+        .unwrap();
+        side_chat.settle_side_chat_start(fork).unwrap();
+        side_chat
+            .write_turn_context(
+                &Continuation::new_context(),
+                false,
+                true,
+                &[],
+                crate::agent::InputSupport::Supported,
+            )
+            .unwrap();
+        let (context, action) = sent_context(&side_chat);
+        let instructions = context["peerspec_repository_instructions"]["value"]
+            .as_str()
+            .unwrap();
+        assert!(
+            !instructions.contains("Root rules.")
+                && instructions.contains("sent earlier in this context"),
+            "{instructions}"
+        );
+        for line in ["Copy:", "Repository (read-only):", "Web: on"] {
+            assert!(action.contains(line), "{line}: {action}");
+        }
+        assert_eq!(
+            side_chat.instructions_delivery().unwrap(),
+            crate::agent::instructions::AgentInstructionsDelivery::Initial
         );
     }
 }

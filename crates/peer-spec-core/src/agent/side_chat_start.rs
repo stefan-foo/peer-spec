@@ -89,7 +89,7 @@ pub(super) enum SideChatTurn {
 /// ([`decide`]) and the parent's captured messages; every turn names the parent's workspace.
 /// Returns whether `frozen` changed.
 ///
-/// Errors: database errors, and the capture limits of the parent's messages (`InvalidInput`).
+/// Errors: database errors.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn admit(
     state: &WriterSection<'_>,
