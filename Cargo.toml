@@ -56,6 +56,7 @@ tauri = "=3.0.0-alpha.4"
 tauri-build = "=3.0.0-alpha.3"
 tauri-plugin-opener = "=3.0.0-alpha.2"
 tauri-plugin-single-instance = "=3.0.0-alpha.2"
+tauri-plugin-updater = { version = "=3.0.0-alpha.3", default-features = false, features = ["rustls-tls"] }
 tauri-runtime-cef = "=3.0.0-alpha.5"
 tauri-runtime-wry = { version = "=3.0.0-alpha.4", default-features = false }
 # Extension manifests (`plugin.toml`, SPEC-022 D9): parsing into serde types only; no display or
