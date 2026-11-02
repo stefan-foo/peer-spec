@@ -13,25 +13,24 @@ use super::*;
 use std::collections::HashSet;
 
 /// The SQL form of [`EditingJobState::holds_queue_until_skipped`]; the two lists change together.
-pub(super) const HOLDS_QUEUE_UNTIL_SKIPPED: &str =
-    "state IN('Failed','Rejected','NeedsClarification')";
+pub(super) const HOLDS_QUEUE_UNTIL_SKIPPED: &str = "state IN('Failed','NeedsClarification')";
 
 /// The SQL condition, for an `editing_jobs` row aliased `j` joined with its `editing_specs` row
 /// aliased `e`, that the job holds its paused ordered queue: the queue is paused in an ordered
 /// mode and the job is an ordered request in a state [`blocker`] reports (a state that holds the
 /// queue until skipped, needs recovery or needs resubmission). The state list and [`blocker`]
 /// change together.
-pub(crate) const HOLDS_PAUSED_QUEUE: &str = "e.paused=1 AND e.effective_mode!='ParallelSessions' AND j.mode!='ParallelSessions' AND j.state IN('Failed','Rejected','NeedsClarification','RecoveryRequired','NeedsResubmission')";
+pub(crate) const HOLDS_PAUSED_QUEUE: &str = "e.paused=1 AND e.effective_mode!='ParallelSessions' AND j.mode!='ParallelSessions' AND j.state IN('Failed','NeedsClarification','RecoveryRequired','NeedsResubmission')";
 
 /// SQL condition for an editing job `j` that is waiting for dispatch or executing a request.
 /// Review and held/terminal jobs are not working; active reconciliation is represented by its run.
 pub(crate) const WORKING_JOB: &str = "j.state IN('Queued','Running')";
 
 /// The SQL form of [`EditingJobState::revisable`]; the two lists change together.
-pub(super) const REVISABLE: &str = "state IN('Queued','NeedsResubmission','Failed','Rejected','Cancelled','RecoveryRequired','NeedsClarification')";
+pub(super) const REVISABLE: &str = "state IN('Queued','NeedsResubmission','Failed','Cancelled','RecoveryRequired','NeedsClarification')";
 
 /// The SQL form of [`EditingJobState::retryable`]; the two lists change together.
-pub(super) const RETRYABLE: &str = "state IN('Failed','Rejected','Cancelled','NeedsClarification')";
+pub(super) const RETRYABLE: &str = "state IN('Failed','Cancelled','NeedsClarification')";
 
 /// The jobs a person may start now, outside the queue (Run now).
 ///
@@ -41,13 +40,13 @@ pub(super) const RETRYABLE: &str = "state IN('Failed','Rejected','Cancelled','Ne
 pub(super) const RUN_NOW_ELIGIBLE: &str = "FROM editing_jobs j JOIN agent_runs r ON r.id=j.id JOIN editing_specs e ON e.specification_id=j.specification_id WHERE j.mode='SequentialSessions' AND j.state='Queued' AND j.requires_job_id IS NULL AND json_extract(r.snapshot,'$.status')='Queued' AND e.effective_mode='SequentialSessions' AND e.selected_mode=e.effective_mode AND j.generation=e.generation";
 
 impl EditingJobState {
-    /// The job ended in a state the person has to look at: it failed, was rejected, needs
-    /// recovery, needs resubmission or needs clarification.
+    /// The job ended in a state the person has to look at: it failed, needs recovery, needs
+    /// resubmission or needs clarification. A rejected result is the person's own decision, a
+    /// regular end like an applied one: it needs nothing more and holds nothing.
     pub fn needs_attention(self) -> bool {
         matches!(
             self,
             Self::Failed
-                | Self::Rejected
                 | Self::RecoveryRequired
                 | Self::NeedsResubmission
                 | Self::NeedsClarification
@@ -59,10 +58,7 @@ impl EditingJobState {
     /// `continue_after_failure`) or revises it. A stopped (Cancelled) job does not hold the queue:
     /// Stop and Quit interrupt one request without wedging the ones after it.
     pub fn holds_queue_until_skipped(self) -> bool {
-        matches!(
-            self,
-            Self::Failed | Self::Rejected | Self::NeedsClarification
-        )
+        matches!(self, Self::Failed | Self::NeedsClarification)
     }
 
     /// The states `revise_queued_edit` supersedes: waiting, or ended or held without a result.
@@ -72,7 +68,6 @@ impl EditingJobState {
             Self::Queued
                 | Self::NeedsResubmission
                 | Self::Failed
-                | Self::Rejected
                 | Self::Cancelled
                 | Self::RecoveryRequired
                 | Self::NeedsClarification
@@ -80,20 +75,20 @@ impl EditingJobState {
     }
 
     /// The job ended without a result and can run again with the same input
-    /// (`retry_editing_job`): it failed, was rejected, was stopped or needs clarification.
+    /// (`retry_editing_job`): it failed, was stopped or needs clarification.
     pub fn retryable(self) -> bool {
         matches!(
             self,
-            Self::Failed | Self::Rejected | Self::Cancelled | Self::NeedsClarification
+            Self::Failed | Self::Cancelled | Self::NeedsClarification
         )
     }
 
-    /// The pause a settled or held job puts on its ordered queue: a failure, a rejection, a
-    /// question for the person or a source recovery. Every other state lets the queue continue.
+    /// The pause a settled or held job puts on its ordered queue: a failure, a question for the
+    /// person or a source recovery. Every other state, a rejected result included, lets the queue
+    /// continue.
     pub(super) fn pause_reason(self) -> Option<QueuePauseReason> {
         match self {
             Self::Failed => Some(QueuePauseReason::RequestFailed),
-            Self::Rejected => Some(QueuePauseReason::ResultRejected),
             Self::NeedsClarification => Some(QueuePauseReason::NeedsClarification),
             Self::RecoveryRequired => Some(QueuePauseReason::RecoveryRequired),
             _ => None,
@@ -116,8 +111,6 @@ pub enum QueuePauseReason {
     RestoreFailed,
     /// A request failed; Retry runs it again, Resume continues without it.
     RequestFailed,
-    /// A request's result was rejected; Retry runs it again, Resume continues without it.
-    ResultRejected,
     /// A request needs the person's answer before the queue continues.
     NeedsClarification,
     /// A source operation needs the person's recovery before the queue continues.
@@ -142,7 +135,6 @@ impl QueuePauseReason {
             Self::Restart => "Queue paused after restart",
             Self::RestoreFailed => "Queue activation failed after restart",
             Self::RequestFailed => "A request failed",
-            Self::ResultRejected => "A request's result was rejected",
             Self::NeedsClarification => "A request needs clarification",
             Self::RecoveryRequired => "A request needs source recovery",
             Self::NeedsResubmission => {
@@ -156,12 +148,11 @@ impl QueuePauseReason {
     /// the reason their writer meant; only the dispatcher's failure diagnostic is free text, so
     /// any other text is [`Self::DispatchFailed`].
     pub(super) fn from_stored(text: &str) -> Self {
-        const TYPED: [QueuePauseReason; 8] = [
+        const TYPED: [QueuePauseReason; 7] = [
             QueuePauseReason::User,
             QueuePauseReason::Restart,
             QueuePauseReason::RestoreFailed,
             QueuePauseReason::RequestFailed,
-            QueuePauseReason::ResultRejected,
             QueuePauseReason::NeedsClarification,
             QueuePauseReason::RecoveryRequired,
             QueuePauseReason::NeedsResubmission,
@@ -178,9 +169,14 @@ impl QueuePauseReason {
         if text == "A required predecessor result is not fulfilled" {
             return Self::RequestFailed;
         }
+        // A rejected result paused the queue before it became a regular end; nothing holds such
+        // a queue any more, so it reads as paused by the person and Resume continues it.
+        if text == "A request's result was rejected" {
+            return Self::User;
+        }
         if let Some(rest) = text.strip_prefix(LEGACY_ATTENTION) {
             return match rest.trim_start_matches(':').trim() {
-                "Rejected" => Self::ResultRejected,
+                "Rejected" => Self::User,
                 "NeedsClarification" => Self::NeedsClarification,
                 "RecoveryRequired" => Self::RecoveryRequired,
                 _ => Self::RequestFailed,
@@ -194,7 +190,7 @@ impl QueuePauseReason {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum QueueBlockerKind {
-    /// Jobs ended Failed, Rejected or NeedsClarification. Retrying or skipping them
+    /// Jobs ended Failed or NeedsClarification. Retrying or skipping them
     /// (`resume_editing_queue` with `continue_after_failure`) resumes the queue; requests that
     /// require a skipped result stay held.
     NeedsAttention,
