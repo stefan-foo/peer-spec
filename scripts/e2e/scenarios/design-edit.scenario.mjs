@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { StepFailure } from "../window.mjs";
 import { invoke } from "./fake-provider.mjs";
 import { addFixtureProject, FIXTURE_SPECIFICATION, pinDiscussionsPanel, showDiscussionsPanel } from "./fixture-project.mjs";
-import { DESIGN_BAR, DIALOG, dialogState, designElementPoint, enterDesignMode, inDesign, openDesign, pickElement } from "./design-steps.mjs";
+import { DESIGN_BAR, DIALOG, dialogState, designElementPoint, enterDesignMode, inDesign, openDesign, pickElement, selectionMenuEntries } from "./design-steps.mjs";
 
 export const name = "design-edit";
 export const description =
@@ -339,7 +339,7 @@ export async function run(app) {
 
   // SCN-567: an element made by the design's script is refused with the reason; Text is disabled with it.
   await pick(window, "#made", "the dialog on the script's paragraph", async () => (await dialogState(window))?.reason !== null && (await dialogOpen(window)));
-  const textAction = await window.evaluate(`(() => { const button = [...document.querySelectorAll(".design-selection-actions button")].find((candidate) => candidate.textContent === "Text"); return { disabled: button.disabled, title: button.title }; })()`);
+  const textAction = (await selectionMenuEntries(window)).find((entry) => entry.label === "Text");
   check(textAction.disabled && textAction.title === "Made by the design’s script; ask the agent", `Text on a stand-in is ${JSON.stringify(textAction)}.`);
   await openPanel(window);
   const beforeStandIn = read(app);
