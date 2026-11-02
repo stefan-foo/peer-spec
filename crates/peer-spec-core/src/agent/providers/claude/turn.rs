@@ -47,14 +47,17 @@
 //! 8. Approvals: in the ask and full access approval modes the turn runs in `default` mode, so a
 //!    tool call no rule allows reaches the turn as a `can_use_tool` control request. Under full
 //!    access (read when the request arrives) it returns at once as `allow` with the tool input
-//!    unchanged; otherwise it becomes the run's approval request (`agent::approvals`) and returns
-//!    as `allow` or `deny`. The deny rules are unchanged, so a denied tool never asks. Under auto
+//!    unchanged, except an edit outside the grant's writable folders, which full access's added
+//!    file system roots would otherwise let through: it is denied, so agent edits still reach the
+//!    source only through reviewed acceptance. Otherwise it becomes the run's approval request
+//!    (`agent::approvals`) and returns as `allow` or `deny`. The deny rules are unchanged, so a denied tool never asks. Under auto
 //!    review the turn runs in `auto` mode and Claude Code's classifier decides; a request that
 //!    still arrives is handled the same way. Stop denies an open approval. Every other control
 //!    request Claude Code sends is denied.
 //!
 //! The terminal output, the `result` line's Markdown (SPEC-026 D1), goes through the neutral
 //! [`FinalOutput`] path.
+use super::super::acp::file_authority::FileAuthority;
 use super::executable;
 use super::invocation::{
     ASK_USER_QUESTION, CONTRACT_VERSION, Grant, PermissionMode, Session, turn_tools,
@@ -82,6 +85,7 @@ use crate::agent::{
 };
 use crate::{Cancellation, CoreState, WorkbenchError};
 use serde_json::{Value, json};
+use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -101,6 +105,8 @@ const ASK_HOOK: &str = "ask_hook";
 const PROJECT_WRITE_HOOK: &str = "project_write_hook";
 /// The run-details notice, and the denial reason, when Claude Code refuses the question hook.
 const HOOK_REFUSED_NOTICE: &str = "Claude Code did not accept Peer Spec's question hook, so the agent could not ask questions in this turn.";
+/// Why full access refuses an edit outside the writable folders.
+const OUTSIDE_WRITABLE: &str = "Peer Spec refused this: agent edits stay in the agent's own copy, where they become a proposal to review.";
 /// How long Claude Code waits for an answer before its hook times out (probe 3: one hour).
 const ASK_HOOK_TIMEOUT_SECONDS: u64 = 3600;
 
@@ -266,12 +272,21 @@ pub(in crate::agent) fn turn(
         policy: &policy,
         grant,
         project_authority: capture.project_directory.as_ref().map(|project| {
-            super::super::acp::file_authority::FileAuthority::new(
+            FileAuthority::new(
                 vec![project.clone()],
                 vec![project.clone(), folder.scratch.clone()],
                 &policy,
             )
         }),
+        writable: FileAuthority::new(
+            Vec::new(),
+            grant
+                .writable()
+                .into_iter()
+                .map(Path::to_path_buf)
+                .collect(),
+            &policy,
+        ),
         tools: turn_tools(grant, web),
         mcp_servers: &mcp_servers,
         web,
@@ -471,14 +486,20 @@ pub(super) fn hook_registration(project: bool) -> Value {
 }
 
 /// A direct project file edit must name a canonical path within the selected project or scratch.
-fn project_write_allowed(
-    authority: &super::super::acp::file_authority::FileAuthority,
-    input: &Value,
-) -> bool {
-    matches!(input["tool_name"].as_str(), Some("Edit" | "Write"))
-        && input["tool_input"]["file_path"]
-            .as_str()
-            .is_some_and(|path| authority.allows(&json!({"locations":[{"path":path}]}), true))
+fn project_write_allowed(authority: &FileAuthority, input: &Value) -> bool {
+    is_edit(&input["tool_name"]) && edit_within(authority, &input["tool_input"]["file_path"])
+}
+
+/// Whether `tool` names one of the edit tools a grant can name.
+fn is_edit(tool: &Value) -> bool {
+    matches!(tool.as_str(), Some("Edit" | "Write"))
+}
+
+/// Whether an edit's `file_path` is a canonical path `authority` lets the edit tools write.
+fn edit_within(authority: &FileAuthority, file_path: &Value) -> bool {
+    file_path
+        .as_str()
+        .is_some_and(|path| authority.allows(&json!({"locations":[{"path":path}]}), true))
 }
 
 fn project_write_response(request_id: &str, allowed: bool) -> Value {
@@ -707,7 +728,10 @@ struct Live<'a> {
     policy: &'a ContainmentPolicy,
     grant: Grant<'a>,
     /// Direct project turns validate each file edit against canonical selected-project paths.
-    project_authority: Option<super::super::acp::file_authority::FileAuthority>,
+    project_authority: Option<FileAuthority>,
+    /// The grant's writable folders, which bound edits under full access (whose file system
+    /// roots Claude Code would otherwise let them reach).
+    writable: FileAuthority,
     /// The tools the turn named, which `system/init` must report (`invocation::turn_tools`).
     tools: Vec<&'static str>,
     /// The extensions' MCP servers the turn passed; `system/init` may report only these.
@@ -1014,6 +1038,12 @@ impl Live<'_> {
             && let Some(decision) =
                 approvals::automatic_decision(state.directory(), ProviderKind::ClaudeCode)?
         {
+            if decision == approvals::ApprovalDecision::Allow
+                && is_edit(&request["tool_name"])
+                && !edit_within(&self.writable, &request["input"]["file_path"])
+            {
+                return self.deny(request_id, Some(CAN_USE_TOOL), OUTSIDE_WRITABLE);
+            }
             let response = approval_response(request_id, request["input"].take(), decision);
             return self.live.process.send(&response, &Cancellation::new());
         }

@@ -264,6 +264,7 @@ pub(in crate::agent) fn turn(
         execution_ended: false,
         stopping: false,
         text: Text::default(),
+        full_access_authority: authority.reading_anywhere(),
         authority,
         web,
         last_persisted: Instant::now(),
@@ -559,6 +560,8 @@ struct Live {
     stopping: bool,
     text: Text,
     authority: FileAuthority,
+    /// [`Self::authority`] under Full access, chosen per request as the mode is read.
+    full_access_authority: FileAuthority,
     web: bool,
     last_persisted: Instant,
     steps: work_steps::TurnWorkSteps,
@@ -678,9 +681,8 @@ impl Live {
         while self.lease.server.running() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
-        let transient = |message: &str| {
-            crate::agent::turn_failure(crate::TurnFailureKind::Transient, message)
-        };
+        let transient =
+            |message: &str| crate::agent::turn_failure(crate::TurnFailureKind::Transient, message);
         if self.lease.server.running() {
             transient(
                 "OpenCode closed its event stream before completing the prompt. Its context will not be resumed automatically.",
@@ -975,15 +977,20 @@ impl Live {
             .as_str()
             .and_then(|tool| self.tools.get(tool))
             .map(|(_, input)| input);
-        match permissions::decide(request, input, &self.directory, &self.authority, self.web) {
+        let full_access = approvals::automatic_decision(state.directory(), PROVIDER)?
+            == Some(approvals::ApprovalDecision::Allow);
+        let authority = if full_access {
+            &self.full_access_authority
+        } else {
+            &self.authority
+        };
+        match permissions::decide(request, input, &self.directory, authority, self.web) {
             Decision::Allow => self.reply_permission(&session, &id, true, None),
             Decision::Deny(reason) => self.reply_permission(&session, &id, false, Some(reason)),
+            Decision::Command { .. } if full_access => {
+                self.reply_permission(&session, &id, true, None)
+            }
             Decision::Command { command, cwd } => {
-                if approvals::automatic_decision(state.directory(), PROVIDER)?
-                    == Some(approvals::ApprovalDecision::Allow)
-                {
-                    return self.reply_permission(&session, &id, true, None);
-                }
                 let approval = AgentApprovalRequest {
                     kind: AgentApprovalKind::Command,
                     command: Some(command),

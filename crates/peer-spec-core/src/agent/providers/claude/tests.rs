@@ -1625,14 +1625,19 @@ fn claude_permission_requests_wait_for_the_person_and_other_requests_are_denied(
 }
 
 /// Under full access a permission request returns at once as `allow` with the input unchanged:
-/// no approval is held, the turn launches in `default` mode as under ask, and other control
-/// requests are still denied.
+/// no approval is held, the turn launches in `default` mode as under ask with every file system
+/// root added for reading, an edit outside the writable folders is still refused, and other
+/// control requests are still denied.
 #[test]
 fn claude_full_access_allows_permission_requests_without_holding_them() {
-    let claude = Claude::new(json!({"requests_before_ask": [
+    let claude = Claude::new(json!({}));
+    let outside = claude.fixture.root.join("outside.md");
+    claude.rescript(json!({"requests_before_ask": [
         {"subtype": "can_use_tool", "tool_name": "Bash",
             "input": {"command": "glab mr view 7"}, "tool_use_id": "toolu_bash"},
-        {"subtype": "mcp_message", "server_name": "x", "message": {}}
+        {"subtype": "mcp_message", "server_name": "x", "message": {}},
+        {"subtype": "can_use_tool", "tool_name": "Write",
+            "input": {"file_path": outside, "content": "x"}, "tool_use_id": "toolu_write"}
     ]}));
     claude
         .app
@@ -1652,8 +1657,9 @@ fn claude_full_access_allows_permission_requests_without_holding_them() {
             .is_empty()
     );
     let reason = "Peer Spec does not allow this request in a discussion turn.";
+    let responses = control_responses(&claude);
     assert_eq!(
-        control_responses(&claude),
+        responses[..2],
         [
             json!({"type": "control_response", "response": {"subtype": "success",
                 "request_id": "other-0", "response": {"behavior": "allow",
@@ -1662,11 +1668,22 @@ fn claude_full_access_allows_permission_requests_without_holding_them() {
                 "request_id": "other-1", "error": reason}}),
         ]
     );
+    assert_eq!(responses[2]["response"]["request_id"], "other-2");
+    assert_ne!(responses[2]["response"]["response"]["behavior"], "allow");
+    assert!(responses[2].to_string().contains("agent edits stay"));
+    assert!(!outside.exists());
     let invocations = claude.invocations();
-    assert_eq!(
-        after(&argv(&invocations[0]), "--permission-mode"),
-        Some("default")
-    );
+    let arguments = argv(&invocations[0]);
+    assert_eq!(after(&arguments, "--permission-mode"), Some("default"));
+    for root in crate::platform::filesystem_roots() {
+        let root = root.to_string_lossy();
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair[0] == "--add-dir" && pair[1] == root),
+            "{root} is not added"
+        );
+    }
 }
 
 /// Stop while an approval is open denies it, then interrupts; the run stops.
