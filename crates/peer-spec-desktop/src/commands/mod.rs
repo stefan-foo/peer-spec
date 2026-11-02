@@ -54,6 +54,7 @@ pub(crate) mod shutdown;
 pub(crate) mod specifications;
 pub(crate) mod startup;
 pub(crate) mod storage;
+pub(crate) mod updates;
 pub(crate) mod usage;
 pub(crate) mod window_selection;
 

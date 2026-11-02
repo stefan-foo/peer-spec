@@ -220,6 +220,17 @@ purpose = "Opening file references (SPEC-008 T1.26, T2.9): the host reveals a fi
 approval = "User approval for this task, 2026-10-05; D27 licence class"
 
 [[dependency]]
+name = "tauri-plugin-updater"
+ecosystem = "cargo"
+version = "3.0.0-alpha.3"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io, Cargo.lock; requires tauri ^3.0.0-alpha.4; default features off, `rustls-tls` only (reqwest with rustls on ring and rustls-platform-verifier; no aws-lc-rs, no system proxy lookup, no v1 zip artifacts). Brings minisign-verify 0.3.0 (MIT), hyper-rustls and tokio-rustls (Apache-2.0 OR ISC OR MIT), rustls-platform-verifier 0.7.1 and rustls-native-certs (Apache-2.0 OR MIT), schannel (MIT) on Windows, security-framework, osakit and objc2-osa-kit (Apache-2.0 OR MIT) on macOS, webpki-root-certs (CDLA-Permissive-2.0, Linux root fallback) and openssl-probe (Apache-2.0 OR MIT)"
+maintenance = "Tauri Programme; the official plugin, released 2026-10-14 beside 2.14.0 for Tauri 2"
+purpose = "SPEC-013 updater: checks the pinned update feed, downloads the installer and verifies its minisign signature and signed version against the key pinned in tauri.conf.json. Only its Rust API is used from crates/peer-spec-desktop/src/updates.rs; no updater:* permission is granted to any window, and the host starts the Windows installer itself outside the application job"
+approval = "User's request to implement the installer and updater, 2026-11-02 (SPEC-013 D2, D5)"
+
+[[dependency]]
 name = "tauri-runtime-cef"
 ecosystem = "cargo"
 version = "3.0.0-alpha.5"

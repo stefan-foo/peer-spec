@@ -1,4 +1,4 @@
-import type { ShutdownReport } from "../generated/bindings";
+import type { InstallOutcome, ShutdownReport } from "../generated/bindings";
 import { describeFailure } from "../ipc/host";
 
 /**
@@ -9,8 +9,13 @@ import { describeFailure } from "../ipc/host";
  * answer; nothing is inferred from timing, and the release waits on the core's own bound.
  *
  * Quit, Ctrl+Q (Cmd+Q) and closing the main window on Windows and Linux all start it
- * ({@link QuitFlow.request}); SPEC-013 starts the same flow before an update installs (D40).
+ * ({@link QuitFlow.request}); SPEC-013 starts the same flow before an update installs (D10), with
+ * the purpose `update`: the same warning, bounded stop and draft saving, worded for the update, and
+ * a last step that installs instead of only releasing and exiting.
  */
+
+/** Why the flow runs: the person quits, or an update that is ready installs and restarts the application. */
+export type QuitPurpose = "quit" | "update";
 
 /** What the quit warning tells the person, worded from the core's report only. */
 export interface QuitWarning {
@@ -28,7 +33,7 @@ function count(number: number, singular: string, plural: string): string {
 }
 
 /** The warning for `report`, or `null` when nothing is in flight and quitting needs no question. */
-export function quitWarning(report: ShutdownReport): QuitWarning | null {
+export function quitWarning(report: ShutdownReport, purpose: QuitPurpose = "quit"): QuitWarning | null {
   if (!report.requires_agent_stop && report.idle) return null;
   const lines: string[] = [];
   if (report.running_turns.length > 0) {
@@ -75,14 +80,18 @@ export function quitWarning(report: ShutdownReport): QuitWarning | null {
     );
   }
   const stopsAgents = report.requires_agent_stop;
+  const subject = purpose === "update" ? "Installing the update quits Peer Spec and" : "Quitting";
+  const action = purpose === "update" ? "update" : "quit";
   return {
     stopsAgents,
     title: stopsAgents ? "Agent sessions are still working." : "Peer Spec is still working.",
     message: stopsAgents
-      ? "Quitting stops the active sessions. Your discussions and saved work will remain available."
-      : "Quitting interrupts the work below. Your discussions and saved work will remain available.",
+      ? `${subject} stops the active sessions. Your discussions and saved work will remain available.`
+      : `${subject} interrupts the work below. Your discussions and saved work will remain available.`,
     lines,
-    confirmLabel: stopsAgents ? "Stop sessions and quit" : "Quit anyway",
+    confirmLabel: stopsAgents
+      ? `Stop sessions and ${action}`
+      : `${purpose === "update" ? "Update" : "Quit"} anyway`,
   };
 }
 
@@ -92,6 +101,8 @@ export interface QuitFailure {
   message: string;
   /** The data directory could not be released: quitting anyway is offered, since exiting releases it. */
   mayQuitAnyway: boolean;
+  /** False once the data directory is released: the application can only quit. */
+  mayKeepWorking: boolean;
 }
 
 /** Where the flow is. */
@@ -100,9 +111,9 @@ export type QuitStage =
   | { kind: "checking" }
   | { kind: "confirming"; warning: QuitWarning }
   /** Stopping agents, saving drafts and releasing; `warned` when the person confirmed a warning. */
-  | { kind: "quitting"; warned: boolean }
-  /** Some draft text could not be saved: keep working to retry, or quit without it. */
-  | { kind: "unsavedDrafts" }
+  | { kind: "quitting"; warned: boolean; purpose: QuitPurpose }
+  /** Some draft text could not be saved: keep working to retry, or quit (or update) without it. */
+  | { kind: "unsavedDrafts"; purpose: QuitPurpose }
   | { kind: "failed"; failure: QuitFailure };
 
 /** What the flow calls; the host commands and the window's sessions in the application. */
@@ -113,6 +124,12 @@ export interface QuitDeps {
   prepareDrafts: () => Promise<boolean>;
   /** Releases the data directory and exits; settles only when the release failed. */
   releaseAndQuit: () => Promise<unknown>;
+  /**
+   * Prepares the installer of the ready update, releases the data directory, starts the installer
+   * and exits. Rejects when the installer could not be prepared or the release failed (storage
+   * stays open); resolves `not_started` when the installer did not start after the release.
+   */
+  installUpdate: () => Promise<InstallOutcome>;
   /** Exits at once; the process exit releases the data directory. */
   quitNow: () => Promise<unknown>;
 }
@@ -121,11 +138,13 @@ const notStopped = (error: unknown): QuitFailure => ({
   title: "The agent has not confirmed it stopped.",
   message: describeFailure(error),
   mayQuitAnyway: false,
+  mayKeepWorking: true,
 });
 
 /** The quit flow of the main window. A view reads {@link getSnapshot} through `subscribe`. */
 export class QuitFlow {
   private stage: QuitStage = { kind: "idle" };
+  private purpose: QuitPurpose = "quit";
   private readonly listeners = new Set<() => void>();
 
   constructor(private readonly deps: QuitDeps) {}
@@ -144,9 +163,10 @@ export class QuitFlow {
     for (const listener of this.listeners) listener();
   }
 
-  /** Starts the flow; a request while it runs or asks is the same request. */
-  request(): void {
+  /** Starts the flow; a request while it runs or asks is the same request, whatever its purpose. */
+  request(purpose: QuitPurpose = "quit"): void {
     if (this.stage.kind !== "idle") return;
+    this.purpose = purpose;
     void this.check();
   }
 
@@ -162,11 +182,12 @@ export class QuitFlow {
           title: "Unable to check active sessions",
           message: describeFailure(error),
           mayQuitAnyway: false,
+          mayKeepWorking: true,
         },
       });
       return;
     }
-    const warning = quitWarning(report);
+    const warning = quitWarning(report, this.purpose);
     if (warning === null) {
       await this.stopAndSave(false);
     } else {
@@ -185,7 +206,7 @@ export class QuitFlow {
     if (
       this.stage.kind === "confirming" ||
       this.stage.kind === "unsavedDrafts" ||
-      this.stage.kind === "failed"
+      (this.stage.kind === "failed" && this.stage.failure.mayKeepWorking)
     ) {
       this.set({ kind: "idle" });
     }
@@ -200,12 +221,12 @@ export class QuitFlow {
   /** Quit although the data directory could not be released. */
   quitAnyway(): void {
     if (this.stage.kind !== "failed" || !this.stage.failure.mayQuitAnyway) return;
-    this.set({ kind: "quitting", warned: true });
+    this.set({ kind: "quitting", warned: true, purpose: this.purpose });
     void this.deps.quitNow();
   }
 
   private async stopAndSave(warned: boolean): Promise<void> {
-    this.set({ kind: "quitting", warned });
+    this.set({ kind: "quitting", warned, purpose: this.purpose });
     try {
       await this.deps.stopAllAgents();
     } catch (error: unknown) {
@@ -221,23 +242,42 @@ export class QuitFlow {
       return;
     }
     if (!saved) {
-      this.set({ kind: "unsavedDrafts" });
+      this.set({ kind: "unsavedDrafts", purpose: this.purpose });
       return;
     }
     await this.release(warned);
   }
 
   private async release(warned: boolean): Promise<void> {
-    this.set({ kind: "quitting", warned });
+    this.set({ kind: "quitting", warned, purpose: this.purpose });
+    const installing = this.purpose === "update";
     try {
-      await this.deps.releaseAndQuit();
+      if (!installing) {
+        await this.deps.releaseAndQuit();
+        return;
+      }
+      const outcome = await this.deps.installUpdate();
+      if (outcome.kind === "not_started") {
+        this.set({
+          kind: "failed",
+          failure: {
+            title: "The update could not be installed.",
+            message: `${outcome.message} Peer Spec closed its data folder and needs to quit.`,
+            mayQuitAnyway: true,
+            mayKeepWorking: false,
+          },
+        });
+      }
     } catch (error: unknown) {
       this.set({
         kind: "failed",
         failure: {
-          title: "Peer Spec could not finish closing its data folder.",
+          title: installing
+            ? "The update could not be installed."
+            : "Peer Spec could not finish closing its data folder.",
           message: `${describeFailure(error)} Quitting releases the folder.`,
           mayQuitAnyway: true,
+          mayKeepWorking: true,
         },
       });
     }
