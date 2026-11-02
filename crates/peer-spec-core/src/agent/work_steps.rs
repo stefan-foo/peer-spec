@@ -77,7 +77,7 @@ impl RunWorkStep {
             self.kind,
             RunWorkStepKind::ReasoningSummary | RunWorkStepKind::Commentary
         ) {
-            self.html = Some(crate::reader::render_message(
+            self.html = Some(crate::reader::render_work_text(
                 self.detail.as_deref().unwrap_or(&self.label),
             ));
         }
@@ -534,17 +534,7 @@ mod tests {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let mut capture = begin(&app.core, &fixture.run_id).unwrap();
-        let text = "**Bold** and `code`
-
-- one
-- two
-
-<script>alert(1)</script>
-
-```peer-spec-options
-{}
-```
-";
+        let text = "**Bold** and `code`\n\n- one\n- two\n- [ ] task\n\n<script>alert(1)</script>\n\n```peer-spec-options\n{}\n```\n";
         let step = |id: &str, kind| StepUpdate {
             id: id.into(),
             kind,
@@ -571,12 +561,12 @@ mod tests {
             let html = step.html.as_deref().unwrap();
             assert!(html.contains("<strong>Bold</strong>"), "{html}");
             assert!(html.contains("<code>code</code>"), "{html}");
-            assert!(html.contains("<ul>
-<li>one</li>"), "{html}");
+            assert!(html.contains("<ul>\n<li>one</li>"), "{html}");
             assert!(!html.contains("<script"), "{html}");
             assert!(html.contains("&lt;script&gt;"), "{html}");
             assert!(html.contains("<pre><code class=\"language-peer-spec-options\">"), "{html}");
             assert!(!html.contains("peer-option"), "{html}");
+            assert!(!html.contains("<input"), "{html}");
         }
         assert_eq!(steps[2].html, None);
         let conversation = app

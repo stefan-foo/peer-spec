@@ -38,3 +38,23 @@ Before each merge: `/csimplify` and `/code-review --fix` over the combined diff,
 
 Working rule (standing, 2026-11-02): for any redesign the report leaves unclear, show proposals first; implement only
 the ones approved.
+
+## Close-out (2026-11-03)
+
+| Task | State |
+|---|---|
+| T1–T4, T6–T13 | Done and merged into the feature branch. |
+| T5 | Moved to [SPEC-035](../SPEC-035-agent-access-and-tools/requirements.md) D7: one Peer Spec MCP server with `look_at_design`. The look-again machinery stays until then. |
+| T14 | Validation done: see [evidence/validation-2026-11-03.md](evidence/validation-2026-11-03.md). |
+
+**Notes:**
+
+- Thought and commentary rows now render Markdown, which supersedes SPEC-026 D12 ("plain prose"). The separate React
+  `WorkLine` view still shows plain text.
+- **Open:**
+  - Points and areas are kept in frame-viewport CSS pixels, not page pixels as D8 says. If the design scrolls between
+    pointing and sending, the pin and close-up refer to the old position, while the reported element stays correct.
+  - `design-screenshot` fails with a colour sample of [0,0,0] against [27,28,31]. It was already failing before this
+    work.
+  - The Export menu has been seen only in the dark theme at a wide window; light theme and compact width are not checked.
+  - macOS is not validated.
