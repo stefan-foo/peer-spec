@@ -77,22 +77,46 @@ async function framePoint(window, id, selector) {
   return { x: frame.left + inner.x * frame.scale, y: frame.top + inner.y * frame.scale };
 }
 
-/** Clicks `selector` in screen `id` until `done`, as the probe may need a moment after Select reaches it. */
+/**
+ * Clicks `selector` in screen `id` until `done`. The probe takes Select a moment after the frame is
+ * marked as picking, and a click before that, or one the frame drops while it takes focus, does
+ * nothing; so each try first hovers until the screen shows a hover mark (hovering changes nothing).
+ * A plain click is repeated while nothing changed, since picking the same element again is
+ * harmless; a Shift-click is not idempotent (a second one on a kept element unkeeps it), so it is
+ * sent once and given longer.
+ */
 async function pickOnScreen(window, id, selector, description, done, { shift = false } = {}) {
   await window.waitUntil(`${id} to hold Select`, () => window.evaluate(`document.querySelector('.canvas-screen[data-node-id="${id}"][data-picking] iframe') !== null`), { timeout: 15_000 });
-  // A click repeats only while nothing changed: a second Shift-click on a kept element would unkeep it.
   const state = () => window.evaluate(`document.querySelector(".design-selection-dialog .comment-composer-quote")?.textContent ?? null`);
-  await window.waitUntil(description, async () => {
-    const before = await state();
-    const point = await framePoint(window, id, selector);
-    await window.hoverAt(point.x, point.y);
-    await window.clickAt(point.x, point.y, { shift });
-    await window.waitUntil("the click to reach the canvas", async () => (await done()) || (await state()) !== before, { timeout: 2_000 }).catch(() => undefined);
-    return done();
-  }, { timeout: 15_000 }).catch(async (error) => {
+  const hovered = () => window.evaluate(`document.querySelector('.canvas-places-screen[data-node-id="${id}"] .design-mark[data-kind="hover"]') !== null`);
+  // A move to the same point fires no new mousemove, so each hover moves by a pixel.
+  let nudge = 0;
+  const click = async () => {
+    let point = null;
+    await window.waitUntil(`the hover mark on ${selector} of ${id}`, async () => {
+      point = await framePoint(window, id, selector);
+      nudge = 1 - nudge;
+      await window.hoverAt(point.x + nudge, point.y);
+      return hovered();
+    }, { timeout: 15_000 });
+    await window.clickAt(point.x + nudge, point.y, { shift });
+  };
+  try {
+    if (shift) {
+      await click();
+      await window.waitUntil(description, done, { timeout: 10_000 });
+    } else {
+      await window.waitUntil(description, async () => {
+        const before = await state();
+        await click();
+        await window.waitUntil("the click to reach the canvas", async () => (await done()) || (await state()) !== before, { timeout: 3_000 }).catch(() => undefined);
+        return done();
+      }, { timeout: 20_000 });
+    }
+  } catch (error) {
     await window.screenshot(`failed-${id}`);
     throw new StepFailure(`${error.message} The quote line reads ${JSON.stringify(await state())}.`);
-  });
+  }
 }
 
 /** Drags with the real mouse from window point `from` to `to`. */
