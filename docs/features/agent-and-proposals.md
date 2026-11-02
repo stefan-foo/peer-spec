@@ -427,7 +427,7 @@ Two kinds of change are held for review even then, so a person decides them: a c
 
 Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review::held storage conversations::preferences`; see also the change card scenarios in [Change cards](discussions.md#change-cards).
 
-A design request's change is also decided on the design itself (Keep, Discard, Try again; an auto-accepted one shows the design bar's **Applied** chip, whose popover has Revert and Changes); these use the same accept, reject and revert as the change card. See [Results in place](design.md#results-in-place).
+A design request's change is also decided on the design itself (Keep, Discard, Try again; an auto-accepted one shows the design bar's **Applied** chip, whose popover has Undo and Changes); these use the same accept, reject and undo as the change card. See [Results in place](design.md#results-in-place).
 
 On macOS, validate the auto-accept policy with `./scripts/test-core.sh -p peer-spec-core --lib review::held` and `./scripts/test-core.sh -p peer-spec-core --lib agent::output::tests` (design edits, deletion holds, conflicts and retained held reasons).
 
@@ -584,9 +584,9 @@ Not offered in the desktop app (the core keeps them): choosing a prerequisite, t
 
 ## Reviewing suggestions in the desktop app
 
-A discussion's suggestions appear under its transcript, above the composer, in every presentation (the Discussions panel, the floating composer and the detached window), oldest first, as change cards (see [Change cards](discussions.md#change-cards): a row for each changed file with "+n −m", its lines opening below the row, applied cards folding once the chat has moved on, held changes with their reason); **More suggestions** loads the rest of a long history. A rejected suggestion is a one-line record with **Review exact source**. Detached discussion windows retain exact-source review; they have no cross-window document navigation. A diagnostic or failed decision stays visible. Resolving a discussion remains separate from deciding its source changes.
+A discussion's suggestions appear under its transcript, above the composer, in every presentation (the Discussions panel, the floating composer and the detached window), oldest first, as change cards (see [Change cards](discussions.md#change-cards): a row for each changed file with "+n −m" that opens the review on that file, applied cards folding once the chat has moved on, held changes with their reason); **More suggestions** loads the rest of a long history. A rejected suggestion is a one-line record with **Review exact source**. Detached discussion windows retain exact-source review; they have no cross-window document navigation. A diagnostic or failed decision stays visible. Resolving a discussion remains separate from deciding its source changes.
 
-The document shows nothing of a pending change until a review starts (SPEC-020 D8). **Open in review** on a card opens the review page; its **In document** button opens the first changed file at the change and starts the review. While it lasts, outstanding suggestions from the specification's Review-attention discussions appear at the blocks the core placed them on. Placement must name the exact shown document revision; outdated or unplaceable passages offer **Review exact source** instead. Compact buttons accept one block when the core offers that decision, otherwise the whole suggestion. **Reject** beside a block rejects its whole suggestion across all files; already accepted blocks stay. The core has no block-rejection operation. Inserting and removing slots uses the reader's live-refresh anchor to retain the reading position. Source mode has no slots.
+The document shows nothing of a pending change until a review starts (SPEC-020 D8). **Review** on a card (or a click on a file's row) opens the review page; its **In document** button opens the first changed file at the change and starts the review. While it lasts, outstanding suggestions from the specification's Review-attention discussions appear at the blocks the core placed them on. Placement must name the exact shown document revision; outdated or unplaceable passages offer **Review exact source** instead. Compact buttons accept one block when the core offers that decision, otherwise the whole suggestion. **Reject** beside a block rejects its whole suggestion across all files; already accepted blocks stay. The core has no block-rejection operation. Inserting and removing slots uses the reader's live-refresh anchor to retain the reading position. Source mode has no slots.
 
 The desktop finds a specification's suggestions through the core's `outstanding_proposals` read
 (current pending or conflicted versions and the files they still change, including resolved
@@ -604,17 +604,14 @@ not one transaction: a refusal stops the remaining decisions and stays visible. 
 switches out of Source. Controls use semantic buttons and polite decision announcements, with no review animation;
 an inline change is a ring card with "Agent · suggested change", **In discussion**, **Reject** and **Accept**.
 
-**Open in review** (and **Review exact source** on a one-line record) opens today's Full review: the suggestion's state, “Revised suggestion”
-for a reconciliation successor, rationale, file pop-up, Changes, Before, After and (when retained)
-Current, an **In document** button, zoom, block acceptance, Reject, Refresh and Accept all. Activity's Full review remains
-available as well.
+**Review** (and **Review exact source** on a one-line record) opens the review page (SPEC-035 D8). Its toolbar names the state and what changed ("3 files changed", "+n −m", "n left", "Revised suggestion" for a reconciliation successor) and holds the whole-change actions: **Reject all**, **Refresh** and **Accept all**, or **Undo all** once applied, and **Close**. Below the rationale, the file list on the left shows each file with its icon, name and dimmed folder, "+n −m" and its A, D or R mark; the arrow keys move between files. The shown file has a header (its name, counts, **Accept** for an added, deleted or renamed file, **In document**) and a view: **Preview** for a design, **Changes**, **Before**, **After** and (when retained) **Current**, then **Unified** or **Side by side** and zoom. Changes show each changed passage with its context, a small **Accept** on the passage, the unchanged lines between passages folded behind **Show n lines** and the part of a line that differs marked. `[` and `]` (or `K` and `J`) step to the previous and next change across files. Activity's changes view remains available as well.
 
 Which decisions are possible, and why not, comes from the core (`proposal_presentation`); every
 decision carries the exact evidence shown, and the core checks it again. After a decision the
 suggestion is read again. A failed decision is reconciled by reading it again, but never advances
 review navigation or continues bulk decisions. When the core refuses an acceptance because the
 volume cannot be written safely, accepting is unavailable with its reason; Reject stays available
-and exact-source Refresh asks again. Not in the desktop app yet: the Preview view of Full review,
+and exact-source Refresh asks again. Not in the desktop app yet: a Preview of extension files, a per-file Undo,
 cross-window Show in document, frame-focused bracket shortcuts, and write availability before
 an acceptance is tried (SPEC-008 T1.8).
 
@@ -624,6 +621,8 @@ harness was run for this increment, and the SPEC-020 scenarios (`review`, `revie
 and reading-position behavior still need a mounted check. The `review` e2e scenario uses the
 repository's scripted fake Codex executable, with no real provider; see
 [the harness prerequisites](../../scripts/e2e/README.md).
+
+The card and review page of SPEC-035 D8 are checked, from `desktop/`, by `npx vitest run src/features/review` (`SuggestionCard.test.ts`, `changeCardModel.test.ts`, `diffLayout.test.ts`, `revert.test.ts`) and on screen by `node scripts/e2e/run.mjs review review-added-deleted design-review design-create change-card-refresh change-card-auto-accept people-change-card stop-keeps-edits` (after `pwsh scripts/run-desktop.ps1 -BuildOnly`); the scenarios were updated for the new markup and not yet run.
 
 ### Added, deleted and renamed files in review (desktop)
 
@@ -643,11 +642,10 @@ changes from the rejected suggestion”.
 
 ### Rendered review of design changes (desktop)
 
-A change to a design (an `.html` file of the specification, SPEC-024 REQ-186) is shown **Rendered**
-first. In the change card the design's lines offer **Rendered** and **Source**: Rendered shows the
-design before and after the change side by side at thumbnail size, at most as tall as a file's lines;
-Source shows the lines as for any file. In **Open in review** the view adds **Rendered** before
-Changes, Before and After, with the same panes filling the dialog. Both sides show the same size:
+A change to a design (an `.html` file of the specification, SPEC-024 REQ-186) is shown as a **Preview**
+first in the review page: its before and after side by side, filling the page. The change card lists the
+design as a file row and renders nothing itself. The view of a design file is **Preview**, **Changes**, **Before**
+and **After**. Both sides show the same size:
 the size the design opens at in the reader (the one chosen for it, else the width its viewport meta
 declares, else the size last used in its specification, else Fit width, which lays the design out
 at least 960 px wide) and the size menu beside it changes it for that review. Scrolling either side
@@ -656,7 +654,7 @@ and added elements), red in the before view (changed and removed ones), at most 
 design shows only its after side and a deleted one only its before side. Each side is a design frame
 under the design view's rules, rendering the proposal's recorded bytes for the files it contains and
 the project's current files for the rest; in a project that is not trusted no script runs, so there
-are no outlines and no scroll sync. Accept, Reject, Revert and the per-block **Accept** (in Changes)
+are no outlines and no scroll sync. Accept, Reject, Undo and the per-block **Accept** (in Changes)
 work as for any file.
 
 Focused validation: `node scripts/e2e/run.mjs design-review design-create` (after
@@ -668,25 +666,25 @@ folders, unusable names), files discarded before the turn (“Not kept: changed 
 without a suggestion”), and notices when the copy was recreated or an earlier suggestion's changes could not be
 carried over. A request replaced by a newer one reads **Replaced by a newer request**.
 
-### Revert (desktop)
+### Undo (desktop)
 
-Revert undoes an applied suggestion (SPEC-016). The core composes the suggestion's applied operations per
+Undo (formerly Revert) undoes an applied suggestion (SPEC-016). The core composes the suggestion's applied operations per
 file, checks that every file still holds the bytes the suggestion wrote (and, where recorded, the same file
 identity), and publishes and accepts the inverse in one step: modified files get their earlier text back,
 added files are removed and deleted files are restored from the stored source history. Only the host reverts.
 
-An accepted suggestion shows **Revert** in the thread's record, in Full review's footer and in
+An accepted suggestion shows **Undo** on its change card, as **Undo all** in the review page's toolbar and in
 Activity's changes. The core decides (`proposal_revertibility`): it is enabled while every file still
 holds what the suggestion wrote, and otherwise disabled with the core's reason as its tooltip
-(“Can’t revert: {files} changed after this was applied”, “Can’t revert: the saved copy of the earlier
-text is missing”, “Nothing to revert: no file was changed”, “Only the host can revert”, “Can’t revert yet: this change is
-still being applied or needs recovery”). The answer is shared by every Revert of the suggestion and asked
+(“Can’t undo: {files} changed after this was applied”, “Can’t undo: the saved copy of the earlier
+text is missing”, “Nothing to undo: no file was changed”, “Only the host can undo”, “Can’t undo yet: this change is
+still being applied or needs recovery”). The answer is shared by every Undo of the suggestion and asked
 again when its state changes or a file of its specification changes. A case-only rename reverts as a rename
 back to the earlier spelling. Reverting
 (`revert_proposal`) publishes the inverse as an accepted suggestion of the same discussion and the
-original reads **Reverted** (`reverted_by` on the proposal summary, set when the summary is loaded);
+original reads **Undone** (`reverted_by` on the proposal summary, set when the summary is loaded);
 reverting the revert makes the original current again. While an inverse waits for a decision (it could not
-be accepted at once), Revert shows that inverse instead of publishing another. No time or person is shown for the revert.
+be accepted at once), Undo shows that inverse instead of publishing another. No time or person is shown for the revert.
 
 Focused validation, from `desktop/`: `npx vitest run src/features/review src/features/agent
 src/features/editing src/features/settings`; core: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib

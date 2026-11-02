@@ -36,12 +36,12 @@ export async function run(app) {
   await requestEdit(window, specification.id, "Suggest a requirements change.", "OpenCode 2 edit");
   await openRequestThread(window, "OpenCode 2 edit");
   await transcriptShows(window, ANSWER);
-  // A one-file card names its file in the title.
+  // A one-file card counts its file in the title and lists it as a row.
   const title = () => window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .change-card .change-card-title`)})?.textContent ?? null`);
   try {
-    await window.waitUntil("the change card", async () => (await title()) === "Changed requirements.md", { timeout: 30_000 });
+    await window.waitUntil("the change card", async () => (await title()) === "1 file changed", { timeout: 30_000 });
   } catch {
-    throw new StepFailure(`The change card's title reads ${JSON.stringify(await title())}; expected "Changed requirements.md".`);
+    throw new StepFailure(`The change card's title reads ${JSON.stringify(await title())}; expected "1 file changed".`);
   }
   const after = await invoke(window, "read_document", { specification_id: specification.id, relative_path: "requirements.md" });
   if (after.source !== before.source) throw new StepFailure("The canonical requirements changed before review.");

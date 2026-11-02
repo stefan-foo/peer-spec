@@ -549,10 +549,12 @@ Each is a deliberate departure, with its reason:
     transcript and the composer (at most 45 % of the thread, 200 px in the inline card), in creation
     order, instead of between the messages they follow. The core's `starts_collapsed` still collapses
     a suggestion the discussion has moved on from.
-44. **Full review is a modal panel** (§11.4) of 880 x 680 at most with a Close button, not a second
-    window; it cannot close while a decision is in flight, as the native window. The Preview view
-    (rendered after-document) and the Cmd-/Cmd+ zoom shortcuts are not there yet (the zoom buttons
-    are). The Activity request detail opens the same panel (native **Full review**).
+44. **The review page is a modal panel** (§11.4, SPEC-035 D8) of 1080 x 720 at most, not a second
+    window; it cannot close while a decision is in flight, as the native window. Its toolbar holds the
+    whole-change actions and Close; the file list sits on the left and the diff (unified or side by side,
+    unchanged lines folded) on the right. The Cmd-/Cmd+ zoom shortcuts are not there yet (the zoom buttons
+    are). The Activity request detail opens the same panel (native **Full review**). The change card in the
+    transcript is a header with the actions on the right and one row per file; it shows no lines.
 45. **Accepting says why it is unavailable** (SCN-217, REQ-045.4). When the core refuses an acceptance
     as `unavailable` (a volume without persistent identity), the suggestion shows "Accepting is
     unavailable" with the core's reason, Accept all and every block Accept turn disabled with that
