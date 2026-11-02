@@ -275,7 +275,7 @@ export async function run(app) {
   if ((await selectedFileTab(window)) !== "Requirements") await window.clickByName("Requirements", { role: "tab" });
   await window.waitUntil("the Requirements tab", async () => (await selectedFileTab(window)) === "Requirements", { timeout: 20_000 });
   await window.screenshot("00-markdown-document");
-  check(await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_BUTTON)}) === null`), "A Markdown document shows the Design mode button.");
+  check(await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_BUTTON)}) === null`), "A Markdown document shows the Design button.");
   await showDiscussionsPanel(window);
   await pinDiscussionsPanel(window);
 
@@ -285,7 +285,7 @@ export async function run(app) {
   const tokens = await inDesign(window, `getComputedStyle(document.getElementById("title")).color`);
   check(tokens === "rgb(11, 98, 214)", `The project-level stylesheet did not apply (heading colour ${tokens}).`);
   const button = await window.evaluate(`document.querySelector(${JSON.stringify(`${DESIGN_BUTTON} > .ps-button`)})?.textContent ?? null`);
-  check(button === "Design mode", `The split button's main action reads ${JSON.stringify(button)}; expected Design mode.`);
+  check(button === "Design", `The split button's main action reads ${JSON.stringify(button)}; expected Design.`);
   check(
     await window.evaluate(`document.querySelector(".pointer-mode-control") === null`),
     "The Markdown pointer control shows for a design.",
@@ -303,7 +303,7 @@ export async function run(app) {
     "Opening the design changed its bytes.",
   );
 
-  // The design menu lists only what works now: Open in browser, Version history… (D62) and Show source (D59, D64).
+  // The design menu lists only what the document "…" menu and the Read | Source control do not: Open in browser and Version history… (D62).
   await window.click(`${DESIGN_BUTTON} button[aria-label="More design actions"]`);
   await window.waitForSelector('[role="menu"]');
   const menu = await window.evaluate(
@@ -311,12 +311,15 @@ export async function run(app) {
   );
   const labels = menu.map((entry) => entry.label);
   check(
-    JSON.stringify(labels) === JSON.stringify(["Open in browser", "Reveal design file", "Version history…", "Show source"]),
+    JSON.stringify(labels) === JSON.stringify(["Open in browser", "Version history…"]),
     `The design menu lists ${JSON.stringify(menu)}.`,
   );
   check(menu.every((entry) => !entry.disabled), `The design menu holds a disabled item: ${JSON.stringify(menu)}.`);
   await window.screenshot("02-design-menu");
-  await chooseMenuEntry(window, "Show source");
+  await window.press("Escape");
+  await window.waitUntil("the design menu to close", () => window.evaluate(`document.querySelector('[role="menu"]') === null`));
+  // The Read | Source control shows the source.
+  await window.clickByName("Source", { role: "radio" });
   await window.waitUntil("the source view", () => window.evaluate(`document.querySelector(".source-view, .source-text, pre") !== null && document.querySelector(${JSON.stringify(DESIGN_FRAME)}) === null`));
   await window.clickByName("Read", { role: "radio" });
   await window.waitForSelector(DESIGN_FRAME);
@@ -513,7 +516,7 @@ export async function run(app) {
   await window.press("Escape");
   await window.waitUntil("design mode to end", () => window.evaluate(`document.querySelector(".design-bar") === null`));
   const idle = await window.evaluate(`document.querySelector(${JSON.stringify(`${DESIGN_BUTTON} > .ps-button`)}).textContent`);
-  check(idle === "Design mode", `After the second Escape the button reads ${JSON.stringify(idle)}.`);
+  check(idle === "Design", `After the second Escape the button reads ${JSON.stringify(idle)}.`);
 
   // Light and dark at 1400 and 900 px, with no horizontal scroll.
   await window.click(`${DESIGN_BUTTON} > .ps-button`);

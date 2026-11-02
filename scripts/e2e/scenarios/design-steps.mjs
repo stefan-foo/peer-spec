@@ -153,7 +153,7 @@ export const DIALOG_FIELD = `${DIALOG} .composer textarea`;
 export const TRAY = ".design-tray";
 export const SELECT_TOOL = `${DESIGN_BAR} button[aria-label="Select"]`;
 
-/** Enters design mode with the Design mode button and waits for the Select tool to be on. */
+/** Enters design mode with the Design button and waits for the Select tool to be on. */
 export async function enterDesignMode(window) {
   await window.click(`${DESIGN_BUTTON} .ps-button`);
   await window.waitUntil("design mode with Select on", () =>
@@ -163,13 +163,37 @@ export async function enterDesignMode(window) {
   await window.waitUntil("the frame to hold the Select tool", () => inDesign(window, `document.readyState === "complete"`));
 }
 
-/** Opens the selected place's request explicitly, leaving its direct-edit tools independent. */
+/** The selection dialog's "…" menu button (Variations, Another place, Component, more requests, Style, Text, Remove). */
+export const SELECTION_MENU = `${DIALOG} button[aria-label="More selection actions"]`;
+
+/** Waits for the selected place's request, which opens with the selection and holds the field. */
 export async function openDesignRequest(window) {
   await window.waitForSelector(DIALOG);
-  if (await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}) === null`)) {
-    await window.click(`${DIALOG} .design-selection-actions button[aria-expanded="false"]`);
-  }
   await window.waitForSelector(DIALOG_FIELD);
+}
+
+/** Opens the dialog's "…" menu and chooses the entry `label`. */
+export async function chooseSelectionMenuEntry(window, label) {
+  await window.click(SELECTION_MENU);
+  await window.waitForSelector('[role="menu"]');
+  await chooseMenuEntry(window, label);
+}
+
+/**
+ * The entries of the dialog's "…" menu (label, disabled, tooltip), opening it and closing it again.
+ * The button is clicked in the page: a properties panel that lies over a narrow stage covers part of the dialog.
+ */
+export async function selectionMenuEntries(window) {
+  await window.evaluate(`document.querySelector(${JSON.stringify(SELECTION_MENU)}).click()`);
+  await window.waitForSelector('[role="menu"]');
+  const entries = await window.evaluate(`[...document.querySelectorAll('[role="menu"] .ps-menu-item')].map((item) => ({
+    label: item.querySelector(".ps-menu-label")?.textContent ?? "",
+    disabled: item.disabled,
+    title: item.title,
+  }))`);
+  await window.press("Escape");
+  await window.waitUntil("the selection menu to close", () => window.evaluate(`document.querySelector('[role="menu"]') === null`));
+  return entries;
 }
 
 /** Clicks a design element and waits for `done`; `request` also opens its discussion composer. */

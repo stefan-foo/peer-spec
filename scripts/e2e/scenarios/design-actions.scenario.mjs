@@ -1,5 +1,5 @@
-// SPEC-024 T5.8 (REQ-179.8, REQ-181.1, D37): the strip's More menu. On a selected button More lists Add states, Fill
-// with realistic content and Check at other sizes (Link to screen… is offered on a canvas only); the menu and the strip fit inside the
+// SPEC-024 T5.8 (REQ-179.8, REQ-181.1, D37): the selection dialog's "…" menu. On a selected button it lists Variations, Another place, Add states, Fill
+// with realistic content, Check at other sizes, Style, Text and Remove (Link to screen… is offered on a canvas only); the menu and the dialog fit inside the
 // window light and dark at 1400 and 900 px. Add states sent with the field empty posts "Add the empty, loading and
 // error states" and its turn (fake-codex) carries the design request and the action's guide; Fill with realistic
 // content sends the field's words after its wording; Check at other sizes names the sizes in its guide. On a single
@@ -14,15 +14,14 @@ import { StepFailure } from "../window.mjs";
 import { fixtureSpecification } from "./agent-edit.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { FIXTURE_SPECIFICATION, addFixtureProject, pinDiscussionsPanel, setRecipient, showDiscussionsPanel, showPanelList } from "./fixture-project.mjs";
-import { DIALOG, DIALOG_FIELD, SELECT, dialogState, enterDesignMode, inDesign, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
+import { DIALOG, DIALOG_FIELD, SELECT, SELECTION_MENU, chooseSelectionMenuEntry, dialogState, enterDesignMode, inDesign, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
 
 export const name = "design-actions";
 export const description =
-  "the strip's More menu: Add states, Fill with realistic content and Check at other sizes send with their wording and guide, Link to screen is not offered off a canvas, Remove; menu fit at 1400 and 900 px";
+  "the selection dialog's \"…\" menu: Add states, Fill with realistic content and Check at other sizes send with their wording and guide, Link to screen is not offered off a canvas, Remove; menu fit at 1400 and 900 px";
 
-const STRIP = `${DIALOG} .design-tool-strip`;
-const MENU = '[role="menu"][aria-label="More"]';
-const MORE_ENTRIES = ["Add states", "Fill with realistic content", "Check at other sizes"];
+const MENU = '[role="menu"][aria-label="More selection actions"]';
+const MENU_ENTRIES = ["Variations", "Another place", "Add states", "Fill with realistic content", "Check at other sizes", "Style", "Text", "Remove"];
 
 const check = (condition, message) => {
   if (!condition) throw new StepFailure(message);
@@ -41,26 +40,26 @@ async function select(window, selector, quote, { request = true } = {}) {
   if (request) await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
 }
 
-/** Opens the strip's More menu (clicked in the page: the dialog may still be settling after a resize). */
+/** Opens the dialog's "…" menu (clicked in the page: the dialog may still be settling after a resize). */
 async function openMore(window) {
-  await window.waitUntil("More in the strip", () =>
+  await window.waitUntil("the dialog's \"…\" menu", () =>
     window.evaluate(`(() => {
       if (document.querySelector(${JSON.stringify(MENU)}) !== null) return true;
-      const button = [...document.querySelectorAll(${JSON.stringify(`${STRIP} button`)})].find((candidate) => candidate.textContent === "More" && !candidate.disabled);
-      if (button === undefined) return false;
+      const button = document.querySelector(${JSON.stringify(SELECTION_MENU)});
+      if (button === null || button.disabled) return false;
       button.click();
       return document.querySelector(${JSON.stringify(MENU)}) !== null;
     })()`), { timeout: 10_000 });
 }
 
-/** The open More menu's entries, and whether the menu and the strip lie inside the window. */
+/** The open menu's entries, and whether the menu and the dialog lie inside the window. */
 const moreMenu = (window) =>
   window.evaluate(`(() => {
     const menu = document.querySelector(${JSON.stringify(MENU)});
-    const strip = document.querySelector(${JSON.stringify(STRIP)});
-    if (menu === null || strip === null) return null;
+    const dialog = document.querySelector(${JSON.stringify(DIALOG)});
+    if (menu === null || dialog === null) return null;
     const inside = (rect) => rect.left >= -0.5 && rect.top >= -0.5 && rect.right <= innerWidth + 0.5 && rect.bottom <= innerHeight + 0.5;
-    const clipped = [...strip.querySelectorAll("button")].filter((button) => button.scrollWidth > button.clientWidth + 1).map((button) => button.textContent);
+    const clipped = [...dialog.querySelectorAll("button")].filter((button) => button.scrollWidth > button.clientWidth + 1).map((button) => button.getAttribute("aria-label") ?? button.textContent);
     return {
       entries: [...menu.querySelectorAll(".ps-menu-item")].map((item) => ({
         label: item.querySelector(".ps-menu-label")?.textContent ?? "",
@@ -68,15 +67,15 @@ const moreMenu = (window) =>
         title: item.title,
       })),
       menuInside: inside(menu.getBoundingClientRect()),
-      stripInside: inside(strip.getBoundingClientRect()),
+      dialogInside: inside(dialog.getBoundingClientRect()),
       clipped,
     };
   })()`);
 
-/** Chooses the enabled More entry `label`. */
+/** Chooses the enabled menu entry `label`. */
 async function chooseMore(window, label) {
   await openMore(window);
-  await window.waitUntil(`${label} in More`, () =>
+  await window.waitUntil(`${label} in the menu`, () =>
     window.evaluate(`(() => {
       const entry = [...document.querySelectorAll(${JSON.stringify(`${MENU} .ps-menu-item`)})].find((item) => item.querySelector(".ps-menu-label")?.textContent === ${JSON.stringify(label)});
       if (entry === undefined || entry.disabled) return false;
@@ -94,7 +93,7 @@ async function newestDiscussion(window, specificationId) {
 const messagesOf = async (window, conversationId) => (await invoke(window, "message_page", { conversation_id: conversationId, after: 0 })).messages;
 
 /**
- * Sends More ▸ `label` on `selector` to your agent with `words` in the field, and returns the posted request's
+ * Sends the menu entry `label` on `selector` to your agent with `words` in the field, and returns the posted request's
  * body and the turn it started, after the agent answered.
  */
 async function sendMore(window, { selector, quote, words, label, specificationId, requests }) {
@@ -134,7 +133,7 @@ export async function run(app) {
   await pinDiscussionsPanel(window);
   await enterDesignMode(window);
 
-  // More lists its actions; Link to screen is for canvases and is not offered on a single design.
+  // The menu lists the actions; Link to screen is for canvases and is not offered on a single design.
   await select(window, "#pay", "Button “Pay”");
   await setRecipient(window, DIALOG, "own_agent");
   for (const appearance of ["Light", "Dark"]) {
@@ -144,20 +143,20 @@ export async function run(app) {
       await pause(500);
       await openMore(window);
       const menu = await window.waitUntil(`the More menu at ${String(width)} px`, () => moreMenu(window), { timeout: 10_000 });
-      check(JSON.stringify(menu.entries.map((entry) => entry.label)) === JSON.stringify(MORE_ENTRIES), `More lists ${JSON.stringify(menu.entries)}.`);
+      check(JSON.stringify(menu.entries.map((entry) => entry.label)) === JSON.stringify(MENU_ENTRIES), `The menu lists ${JSON.stringify(menu.entries)}.`);
       check(menu.menuInside, `The More menu leaves the window at ${String(width)} px (${appearance}).`);
-      check(menu.stripInside, `The strip leaves the window at ${String(width)} px (${appearance}).`);
-      check(menu.clipped.length === 0, `The strip clips ${JSON.stringify(menu.clipped)} at ${String(width)} px.`);
+      check(menu.dialogInside, `The dialog leaves the window at ${String(width)} px (${appearance}).`);
+      check(menu.clipped.length === 0, `The dialog clips ${JSON.stringify(menu.clipped)} at ${String(width)} px.`);
       check(menu.entries.every((entry) => !entry.disabled), `Entries are disabled: ${JSON.stringify(menu.entries)}.`);
       await window.screenshot(`01-more-${appearance.toLowerCase()}-${String(width)}`);
       // Closes the menu with its own button.
-      await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${STRIP} button`)})].find((candidate) => candidate.textContent === "More")?.click()`);
+      await window.evaluate(`document.querySelector(${JSON.stringify(SELECTION_MENU)}).click()`);
       await window.waitUntil("the menu to close", () => window.evaluate(`document.querySelector(${JSON.stringify(MENU)}) === null`));
     }
   }
   await window.emulateViewport(null);
   await window.setAppearance("Light");
-  // Esc in the dialog's field closes it (the menu's own button had the focus last).
+  // Esc in the dialog's field closes it (the menu button had the focus last).
   await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}).focus()`);
   await window.press("Escape");
   await window.waitUntil("the dialog to close", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null`));
@@ -182,9 +181,8 @@ export async function run(app) {
 
   // Remove takes the element out of the file at once, without the agent.
   const turns = turnStarts(requests).length;
-  await select(window, "#back", "Button “Back”", { request: false });
-  check(await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}) === null`), "Remove opened an agent request.");
-  await window.clickByName("Remove", { role: "button" });
+  await select(window, "#back", "Button “Back”");
+  await chooseSelectionMenuEntry(window, "Remove");
   await window.waitUntil("#back to leave the file", () => !read().includes('id="back"'), { timeout: 20_000 });
   await window.waitUntil("#back to leave the design", () => inDesign(window, `document.getElementById("back") === null`).catch(() => false), { timeout: 20_000 });
   check(read().includes('id="pay"'), "Remove took more than the element.");

@@ -54,7 +54,7 @@ async function openShownDesign(window, path) {
 async function leaveDesignMode(window) {
   if ((await designButton(window))?.text !== "Done") return;
   await window.click(MAIN_BUTTON);
-  await window.waitUntil("design mode to end", async () => (await designButton(window))?.text === "Design mode");
+  await window.waitUntil("design mode to end", async () => (await designButton(window))?.text === "Design");
 }
 
 /** The own-change controls of the design bar as a guest sees them (Tweaks' tooltip read while hovered). */
@@ -109,7 +109,7 @@ export async function run(app) {
       await part("SCN-580 a Viewer sees Design mode disabled with the reason", async () => {
         await openShownDesign(guest, CHECKOUT);
         const button = await guest.waitUntil("the Design mode button", () => designButton(guest), { timeout: 20_000 });
-        must(button.text === "Design mode" && button.disabled && button.title === "Viewers read discussions",
+        must(button.text === "Design" && button.disabled && button.title === "Viewers read discussions",
           `The Viewer's Design mode button reads ${JSON.stringify(button)}; expected it disabled with "Viewers read discussions".`);
         await shots(guest, "guest-01-viewer-design-disabled");
       });
