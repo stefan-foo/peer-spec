@@ -35,6 +35,7 @@ mod log;
 #[cfg(not(target_os = "windows"))]
 mod menu;
 mod state;
+mod updates;
 mod web_engine;
 mod window_selection;
 mod window_state;
@@ -87,6 +88,9 @@ pub fn run() {
     let runtime = web_engine::runtime(launched.opened_data_directory().as_deref());
     let mut context = tauri::generate_context!();
     content::permit_isolation_frame(&mut context);
+    // Before the plugins read their configuration: the feed override replaces the pinned feed.
+    let update_support = updates::configure(&mut context.config_mut().plugins.0);
+    let current_version = context.package_info().version.to_string();
     let mut builder = tauri::Builder::default().runtime(runtime);
     // One instance per data directory and build (D25): the identifier the plugin keys on carries
     // both. A launch whose arguments are invalid has no directory and shows that error; one whose
@@ -120,6 +124,8 @@ pub fn run() {
     }
     builder
         .manage(launched)
+        .manage(updates::Updates::new(update_support, current_version))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(exit_deadline::ExitDeadline::default())
         .manage(commands::changes::ChangeFeeds::default())
         .manage(design_capture::DesignCapture::default())
@@ -156,6 +162,8 @@ pub fn run() {
             app.state::<state::LaunchedWorkbench>().discover_provider();
             app.state::<design_capture::LookAgain>()
                 .start(app.handle());
+            // D8: the launch starts the update schedule, never a view.
+            app.state::<updates::Updates>().start(app.handle());
             Ok(app_windows::create_main(app)?)
         })
         .build(context)
@@ -164,6 +172,7 @@ pub fn run() {
             tauri::RunEvent::ExitRequested { .. } => {
                 window_state::on_exit_requested(app);
                 app.state::<design_capture::LookAgain>().stop();
+                app.state::<updates::Updates>().stop();
                 // Only once nothing is held: an exit that skipped the core's close (Quit anyway,
                 // a window closed before the quit flow mounted) leaves the workbench's own drop
                 // its full bound to stop workers.

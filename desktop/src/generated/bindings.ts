@@ -524,7 +524,10 @@ export type ApiKeySignIn =
 
 /**  What the interface shows about the running application. */
 export type AppInfo = {
-	/**  The application version from the package manifest. */
+	/**
+	 *  The application version: the package manifest's, or the one the release configuration
+	 *  set; the updater compares the same value.
+	 */
 	version: string,
 	/**  [`INTERFACE_NAME`], as recorded in the data-directory holder. */
 	interface: string,
@@ -679,6 +682,15 @@ export type AttachmentsUnavailableReason =
  *  only to this person takes attachments.
  */
 "JoinedSharedDiscussion";
+
+/**  An update the feed announced. */
+export type AvailableUpdate = {
+	version: string,
+	notes: string | null,
+	/**  RFC 3339, as the feed published it. */
+	published_at: string | null,
+	download_url: string,
+};
 
 /**
  *  Durable attention and unread agent replies across the open catalog. Items are bounded,
@@ -3472,6 +3484,16 @@ export type InlineUnplacedReason =
  */
 export type InputSupport = "Supported" | "Unsupported" | "Unknown";
 
+/**  Whether the installer of a released application started. */
+export type InstallOutcome = 
+/**  The installer runs and the application exits. */
+{ kind: "started" } | 
+/**
+ *  The data directory is released but the installer did not start: the application can
+ *  only quit.
+ */
+{ kind: "not_started"; message: string };
+
 /**  The availability of one provider for turns. */
 export type InstallState = 
 /**  Turned off in Settings; nothing was started. */
@@ -5701,7 +5723,9 @@ export type SettingsArea =
 /**  The look-again switch's default for new design requests (SPEC-024 D14). */
 "DesignLookAgain" | 
 /**  The installed extensions and whether each is on (`plugins.json`, SPEC-022). */
-"Plugins";
+"Plugins" | 
+/**  Whether the desktop app checks for updates by itself (`update-checks.json`, SPEC-013). */
+"UpdateChecks";
 
 /**  The choices of a new Share. */
 export type ShareOptions = {
@@ -6434,6 +6458,63 @@ export type TurnStartReason =
 export type UnattachedReason = "UnverifiedFileIdentity" | "DifferentFileIdentity" | "InvalidCurrentSource" | "OriginalRangeInvalid" | "RemovedContent" | { DuplicateMatch: {
 	occurrences: number,
 } } | "ContextMismatch" | "RelocationLimit";
+
+/**  How an available update reaches the installation. */
+export type UpdateMethod = 
+/**  Peer Spec installs it and restarts (Windows, macOS). */
+"install" | 
+/**  The person downloads and installs the package themselves (Linux `.deb`, D12). */
+"download";
+
+/**  The step of updating that failed. */
+export type UpdateStage = "check" | "download" | "install";
+
+/**  Where updating is in this session. */
+export type UpdateState = 
+/**  No check ran in this session. */
+{ kind: "idle" } | { kind: "checking" } | { kind: "up_to_date" } | { kind: "available"; update: AvailableUpdate } | { kind: "downloading"; update: AvailableUpdate; 
+/**  Bytes received so far. */
+downloaded: number; 
+/**  The download's size, when the server announced it. */
+total: number | null } | 
+/**  Downloaded and verified; installing needs the quit flow. */
+{ kind: "ready"; update: AvailableUpdate } | 
+/**  The data directory is being released or the installer is starting. */
+{ kind: "installing"; update: AvailableUpdate } | { kind: "failed"; stage: UpdateStage; message: string; 
+/**  The update found earlier, still available unless the stage was its own install. */
+update: AvailableUpdate | null };
+
+/**  What the interface shows about updates. */
+export type UpdateStatus = {
+	current_version: string,
+	support: UpdateSupport,
+	state: UpdateState,
+	/**
+	 *  The saved automatic-check switch, or none while the workbench is not open or its file is
+	 *  invalid.
+	 */
+	automatic_checks: boolean | null,
+	/**  When the last check finished, in Unix milliseconds. */
+	last_checked_at: number | null,
+	/**  The version the person chose Later for in this session (D11). */
+	postponed_version: string | null,
+	/**
+	 *  Grows with every announced change, so the interface keeps the newest of a command's
+	 *  result and the events that crossed it.
+	 */
+	revision: number,
+};
+
+/**  Whether this build can update, decided once at launch. */
+export type UpdateSupport = 
+/**  The build has a feed and was installed by its installer (or the feed override is set). */
+{ kind: "supported"; 
+/**  The scheme, host and port of the feed, for Settings. */
+feed_origin: string; method: UpdateMethod } | 
+/**  Not installed by an installer: a development build or an unpackaged release (D7). */
+{ kind: "development_build" } | 
+/**  No feed is pinned in this build (Q1). */
+{ kind: "no_feed" };
 
 /**  Whether the interface may offer one usage action (SPEC-012 D2). */
 export type UsageActionSupport = "Available" | 

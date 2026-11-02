@@ -1,0 +1,29 @@
+/* Updates (SPEC-013): the Settings section, the title-bar button's dialog and their shared parts. */
+
+.update-dialog {
+  --modal-width: 420px;
+}
+
+.update-progress {
+  box-sizing: border-box;
+  width: 100%;
+  height: 6px;
+}
+
+/* Release notes: plain text, scrollable when long, selectable. */
+.update-notes {
+  box-sizing: border-box;
+  max-height: 200px;
+  margin: 0;
+  overflow: auto;
+  font: inherit;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.settings-details > .update-notes {
+  margin-top: var(--space-2);
+}

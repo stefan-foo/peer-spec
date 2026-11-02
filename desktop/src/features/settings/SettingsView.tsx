@@ -145,7 +145,15 @@ const sections: ReadonlyArray<SectionDefinition> = [
   {
     id: "about",
     title: "About",
-    names: ["Version", "What Peer Spec connects to", "Network"],
+    names: [
+      "Version",
+      "Updates",
+      "Check now",
+      "Check for updates automatically",
+      "Install and restart",
+      "What Peer Spec connects to",
+      "Network",
+    ],
     content: ({ host }) => <AboutSettings host={host} />,
   },
 ];

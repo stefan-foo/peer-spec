@@ -29,8 +29,9 @@ async function loadScenarios() {
 /**
  * Runs one scenario in its own app launch; returns the failure messages (empty when it passed). A
  * scenario that exports `productionPainting = true` runs with the window painting as in production
- * (`launchApp`). A scenario's `expectedConsoleErrors` (`{ pattern, reason }` entries) explain the
- * console errors it causes on purpose, for that scenario only.
+ * (`launchApp`). A scenario that exports `launchEnvironment` (an async function) gets the variables
+ * it returns in the app's environment. A scenario's `expectedConsoleErrors` (`{ pattern, reason }`
+ * entries) explain the console errors it causes on purpose, for that scenario only.
  */
 async function runScenario(scenario) {
   const explain = (error) =>
@@ -40,7 +41,8 @@ async function runScenario(scenario) {
   const failures = [];
   let app = null;
   try {
-    app = await launchApp(scenario.name, output, { productionPainting: scenario.productionPainting === true });
+    const environment = (await scenario.launchEnvironment?.()) ?? {};
+    app = await launchApp(scenario.name, output, { productionPainting: scenario.productionPainting === true, environment });
     await scenario.run(app);
   } catch (error) {
     failures.push(error.stack ?? String(error));
