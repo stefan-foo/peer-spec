@@ -13,7 +13,7 @@ interface WorktreeDeletionDialogProps {
 /**
  * "Delete worktree?" (the native alert): the exact folder the core will remove and what is kept.
  * Deleting is destructive and cannot be undone, so Cancel is the default button and Escape
- * cancels; the delete itself runs in the Git dialog, where its progress and Cancel show.
+ * cancels; the delete itself runs from the Git popover, where its progress and Cancel show.
  */
 export function WorktreeDeletionDialog({
   target,
