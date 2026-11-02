@@ -24,7 +24,6 @@ import {
   wholeFile,
   wholeFilePresentation,
 } from "./reviewFixtures";
-import { acceptAllLabel } from "./reviewModel";
 import { ReviewStore } from "./reviewStore";
 import { EntityCache } from "../../app/entityCache";
 import type { OutstandingSuggestion } from "./specificationReview";
@@ -78,7 +77,6 @@ describe("review entries", () => {
       { path: "old.md", count: 1 },
       { path: "guide.md", count: 1 },
     ]);
-    expect(acceptAllLabel(detail)).toBe("Accept all 3 changes in 3 files");
     expect(suggestionRecord(detail)).toBe("Suggested 3 changes in 3 files");
   });
 });

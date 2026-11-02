@@ -1,9 +1,11 @@
-// SPEC-024 T5.2 (REQ-186, SCN-483): the change card of a design proposal shows Rendered first: before and
-// after side by side at the design's declared size (393 × 852) with the changed elements outlined (the
-// button after, the button before), and Source shows the diff. Reject leaves the file unchanged. A second
-// proposal is reviewed in the full review: Rendered scrolls both sides together; in Changes one block is
-// accepted on its own, then the rest, and Revert restores the file. Screenshots at 1400 and 900 px, light
-// and dark. The rendered card of a new design from Design a screen… (SCN-484) is checked in design-create.
+// SPEC-024 T5.2 (REQ-186, SCN-483) on the SPEC-035 D8 card and review page: the change card of a design
+// proposal lists the design as a file row (it renders nothing itself); the row opens the review on the design,
+// whose Preview shows before and after side by side at the design's declared size (393 × 852) with the changed
+// elements outlined (the button after, the button before), and Changes shows the diff. Reject on the card leaves
+// the file unchanged. A second proposal is reviewed in the review page: Preview scrolls both sides together; in
+// Changes one block is accepted on its own, then the rest with Accept all, and Undo restores the file.
+// Screenshots at 1400 and 900 px, light and dark. The preview of a new design from Design a screen… (SCN-484)
+// is checked in design-create.
 // Needs the fake-codex binary.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -24,7 +26,7 @@ import {
 
 export const name = "design-review";
 export const description =
-  "a design proposal's change card renders before and after side by side with outlines and a size; Source shows the diff; Reject, then a new proposal reviewed rendered (scroll sync) and accepted block by block, then Revert";
+  "a design proposal's change card lists the design and opens the review on it; Preview renders before and after side by side with outlines and a size; Changes shows the diff; Reject, then a new proposal previewed (scroll sync) and accepted block by block, then Undo";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "design-review");
 const ORIGINAL = readFileSync(join(FIXTURES, "review.html"), "utf8");
@@ -52,7 +54,7 @@ const rendered = (window, scope) =>
     if (root === null) return null;
     const box = (side) => root.querySelector('.rendered-review-frame-box[data-side="' + side + '"]')?.getBoundingClientRect() ?? null;
     const size = root.parentElement?.querySelector('.design-bar-text-button')
-      ?? document.querySelector(${JSON.stringify(`${scope} .proposal-review-selectors .design-bar-text-button`)});
+      ?? document.querySelector(${JSON.stringify(`${scope} .proposal-review-views .design-bar-text-button`)});
     const before = box("before");
     const after = box("after");
     return {
@@ -139,51 +141,54 @@ export async function run(app) {
   await pinDiscussionsPanel(window);
   const specification = await fixtureSpecification(window);
 
-  // SCN-483: the card renders before and after at the declared 393 × 852 with the changed button outlined.
+  // SCN-483: the card lists the design and renders nothing; its row opens the review on the design, which
+  // previews before and after at the declared 393 × 852 with the changed button outlined.
   await requestEdit(window, specification.id, "Make the pay button full width.", "Rendered review one");
   await openRequestThread(window, "Rendered review one");
-  const card = await waitForRendered(window, CARD, "the card's rendered before and after with outlines");
-  check(card.labels.join() === "Before,After", `The card's panes read ${JSON.stringify(card.labels)}.`);
-  check(card.size?.startsWith("Size: 393 × 852"), `The card's size reads ${JSON.stringify(card.size)}; expected 393 × 852.`);
-  check(Math.abs(card.before.width - card.after.width) < 1 && Math.abs(card.before.height - card.after.height) < 1, `The sides differ in size: ${JSON.stringify(card)}.`);
-  check(Math.abs(card.after.width / card.after.height - 393 / 852) < 0.02, `The after side is not 393 × 852: ${JSON.stringify(card.after)}.`);
-  check(card.after.height <= 241, `The card's rendered display is taller than its source lines would be: ${JSON.stringify(card.after)}.`);
-  await shotsAtSizes(window, "01-card-rendered", {
-    open: async () => {},
-    close: async () => {},
-    ready: () => waitForRendered(window, CARD, "the card's rendered display after the resize"),
+  await window.waitForSelector(`${CARD} .change-card-file-row [data-path="${DESIGN}"]`, { timeout: 30_000 });
+  check((await rendered(window, CARD)) === null, "The change card renders the design; it lists the file only.");
+  const openReview = async (viaRow) => {
+    if (viaRow) await window.click(`${CARD} .change-card-file-row`);
+    else await clickCardButton(window, "Review");
+    await window.waitForName("Suggested changes", { role: "dialog" });
+  };
+  const closeReview = async () => {
+    await window.focusApplicationPage();
+    await window.press("Escape");
+    await window.waitUntil("the review to close", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null`));
+  };
+  await openReview(true);
+  const full = await waitForRendered(window, DIALOG, "the review's preview of before and after with outlines");
+  check(full.labels.join() === "Before,After", `The preview's panes read ${JSON.stringify(full.labels)}.`);
+  check(full.size?.startsWith("Size: 393 × 852"), `The preview's size reads ${JSON.stringify(full.size)}; expected 393 × 852.`);
+  check(Math.abs(full.before.width - full.after.width) < 1 && Math.abs(full.before.height - full.after.height) < 1, `The sides differ in size: ${JSON.stringify(full)}.`);
+  check(Math.abs(full.after.width / full.after.height - 393 / 852) < 0.02, `The after side is not 393 × 852: ${JSON.stringify(full.after)}.`);
+  await shotsAtSizes(window, "01-review-preview", {
+    open: () => openReview(false),
+    close: closeReview,
+    ready: () => waitForRendered(window, DIALOG, "the preview after the resize"),
   });
 
-  // Source shows the diff; Rendered comes back.
-  await chooseSegment(window, CARD, "Display of", "Source");
-  await window.waitForSelector(`${CARD} .proposal-diff`);
-  check((await rendered(window, CARD)) === null, "Source still shows the rendered display.");
-  await shot(window, "02-card-source");
-  await chooseSegment(window, CARD, "Display of", "Rendered");
-  await waitForRendered(window, CARD, "the rendered display again");
+  // Changes shows the diff; Preview comes back.
+  await chooseSegment(window, DIALOG, "View", "Changes");
+  await window.waitForSelector(`${DIALOG} .change-diff`);
+  check((await rendered(window, DIALOG)) === null, "Changes still shows the preview.");
+  await shot(window, "02-review-changes");
+  await chooseSegment(window, DIALOG, "View", "Preview");
+  await waitForRendered(window, DIALOG, "the preview again");
+  await closeReview();
 
   // Reject leaves the file unchanged.
   await clickCardButton(window, "Reject");
   await window.waitUntil("the card to read Rejected", () => window.evaluate(`document.querySelector(${JSON.stringify(CARD)})?.innerText.includes("Rejected") ?? false`), { timeout: 20_000 });
   check(read() === ORIGINAL, "Reject changed the design.");
 
-  // A second proposal, reviewed in the full review.
+  // A second proposal, reviewed in the review page.
   await requestEdit(window, specification.id, "Make the pay button full width, please.", "Rendered review two");
   await openRequestThread(window, "Rendered review two");
-  await waitForRendered(window, CARD, "the second card's rendered display");
-  const openReview = async () => {
-    await clickCardButton(window, "Open in review");
-    await window.waitForName("Suggested changes", { role: "dialog" });
-  };
-  const closeReview = async () => {
-    await window.focusApplicationPage();
-    await window.press("Escape");
-    await window.waitUntil("the full review to close", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null`));
-  };
-  await openReview();
-  const full = await waitForRendered(window, DIALOG, "the full review's rendered before and after");
-  check(full.after.width > card.after.width, `The full review is not larger than the card: ${JSON.stringify({ full: full.after, card: card.after })}.`);
-  check(full.size?.startsWith("Size: 393 × 852"), `The full review's size reads ${JSON.stringify(full.size)}.`);
+  await window.waitForSelector(`${CARD} .change-card-file-row [data-path="${DESIGN}"]`, { timeout: 30_000 });
+  await openReview(false);
+  await waitForRendered(window, DIALOG, "the second review's preview");
 
   // Scrolled together: scrolling the after side scrolls the before side to the same place, and back.
   await window.waitUntil("the after side to follow the scroll", async () => {
@@ -192,42 +197,38 @@ export async function run(app) {
   }, { timeout: 20_000 });
   await window.evaluateInFrame(frameIn(DIALOG, "before"), "window.scrollTo(0, 120), true");
   await window.waitUntil("the after side to follow back", async () => (await window.evaluateInFrame(frameIn(DIALOG, "after"), "window.scrollY")) === 120);
-  await shotsAtSizes(window, "03-full-review-rendered", {
-    open: openReview,
-    close: closeReview,
-    ready: () => waitForRendered(window, DIALOG, "the rendered review after the resize"),
-  });
+  await shot(window, "03-review-preview-scrolled");
 
-  // Changes holds the source with per-block decisions: accept the first block alone.
+  // Changes holds the diff with per-block decisions: accept the first block alone.
   await chooseSegment(window, DIALOG, "View", "Changes");
   await window.waitUntil("two blocks with Accept", () => window.evaluate(`document.querySelectorAll(${JSON.stringify(`${DIALOG} .proposal-block-actions button`)}).length === 2`));
-  await shot(window, "04-full-review-changes");
+  await shot(window, "04-review-changes");
   await window.evaluate(`document.querySelector(${JSON.stringify(`${DIALOG} .proposal-block-actions button`)}).click()`);
   await window.waitUntil("the first block on disk", () => read().includes('class="wide"'), { timeout: 30_000 });
   check(read().includes("Write to us."), "Accepting one block also applied the other.");
 
-  // The rest: Accept in the footer applies the remaining block.
-  await window.waitUntil("Accept for the rest", () =>
+  // The rest: Accept all in the toolbar applies the remaining block.
+  await window.waitUntil("Accept all for the rest", () =>
     window.evaluate(`(() => {
-      const button = [...document.querySelectorAll(${JSON.stringify(`${DIALOG} .proposal-review-footer button`)})].find((candidate) => candidate.textContent.trim().startsWith("Accept") && !candidate.disabled);
+      const button = [...document.querySelectorAll(${JSON.stringify(`${DIALOG} .proposal-review-toolbar button`)})].find((candidate) => candidate.textContent.trim().startsWith("Accept") && !candidate.disabled);
       if (button === undefined) return false;
       button.click();
       return true;
     })()`), { timeout: 30_000 });
   await window.waitUntil("the whole proposal on disk", () => read() === AFTER, { timeout: 30_000 });
-  await shot(window, "05-full-review-accepted");
-  await window.waitUntil("the full review to close", () =>
+  await shot(window, "05-review-accepted");
+  await window.waitUntil("the review to close", () =>
     window.evaluate(`(() => {
       const dialog = document.querySelector(${JSON.stringify(DIALOG)});
       if (dialog === null) return true;
-      [...dialog.querySelectorAll(".proposal-review-footer button")].find((button) => button.textContent.trim() === "Close" && !button.disabled)?.click();
+      [...dialog.querySelectorAll(".proposal-review-toolbar button")].find((button) => button.textContent.trim() === "Close" && !button.disabled)?.click();
       return false;
     })()`), { timeout: 20_000 });
 
-  // Revert undoes the whole proposal, both blocks.
-  await clickCardButton(window, "Revert");
-  await window.waitUntil("the design to be reverted", () => read() !== AFTER, { timeout: 30_000 });
-  check(read() === ORIGINAL, "Revert did not restore the design as it was before the proposal.");
-  await shot(window, "06-reverted");
-  check((await cardButtons(window)).length > 0, "The thread shows no card after Revert.");
+  // Undo reverts the whole proposal, both blocks.
+  await clickCardButton(window, "Undo");
+  await window.waitUntil("the design to be undone", () => read() !== AFTER, { timeout: 30_000 });
+  check(read() === ORIGINAL, "Undo did not restore the design as it was before the proposal.");
+  await shot(window, "06-undone");
+  check((await cardButtons(window)).length > 0, "The thread shows no card after Undo.");
 }
