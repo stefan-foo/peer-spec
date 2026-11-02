@@ -1,9 +1,9 @@
 /**
  * The window's three regions (SPEC-015 DD-01): the navigator on the left, the document in the
- * middle and the Discussions panel on the right. Each side region is pinned (it takes layout width)
- * or unpinned (it opens over the content), and open or closed. The saved choices are the person's
- * (presentation preferences); this file decides what a window of a given width shows of them
- * (REQ-086.3) and never changes them.
+ * middle and the Discussions panel on the right. Each side region is beside the document
+ * (it takes layout width) or over it (it opens over the content), and open or closed. The person
+ * chooses whether a region is open and how wide it is; this file decides, from the window's width,
+ * whether it sits beside the document or over it (REQ-086.3, SPEC-035 N7) and never changes the choices.
  */
 
 /** The narrowest the document is laid out beside pinned regions (proposal §6.3). */
@@ -25,9 +25,7 @@ export const panelWidth: WidthLimits = { minimum: 300, maximum: 520, default: 36
 
 /** What the person chose for one side region. */
 export interface SideRegionChoice {
-  /** Saved: the region takes layout width instead of opening over the content. */
-  pinned: boolean;
-  /** The pinned region is shown; a closed region takes no room. */
+  /** The region is shown; a closed region takes no room. */
   open: boolean;
   /** Saved width in pixels, within the region's limits. */
   width: number;
@@ -35,10 +33,9 @@ export interface SideRegionChoice {
 
 /** What a side region is in this window: the person's choice as the window's width allows it. */
 export interface SideRegion {
+  /** The region takes layout width beside the document; otherwise it opens over the content. */
   pinned: boolean;
   width: number;
-  /** The region is unpinned only because the window is too narrow; the saved choice is pinned. */
-  temporarilyUnpinned: boolean;
 }
 
 /** The side regions a window shows. */
@@ -66,14 +63,12 @@ export function effectiveLayout(
   panelChoice: SideRegionChoice,
 ): EffectiveLayout {
   const navigator: SideRegion = {
-    pinned: navigatorChoice.pinned,
+    pinned: true,
     width: navigatorChoice.width,
-    temporarilyUnpinned: false,
   };
   const panel: SideRegion = {
-    pinned: panelChoice.pinned,
+    pinned: true,
     width: panelChoice.width,
-    temporarilyUnpinned: false,
   };
   const navigatorRoom = (): number => (navigator.pinned && navigatorChoice.open ? navigator.width : 0);
   const panelRoom = (): number => (panel.pinned && panelChoice.open ? panel.width : 0);
@@ -89,7 +84,6 @@ export function effectiveLayout(
     // Opened over the content, the navigator has the width the person gave it.
     navigator.pinned = false;
     navigator.width = navigatorChoice.width;
-    navigator.temporarilyUnpinned = true;
     // The room the navigator gave up goes back to the panel, up to the width the person gave it.
     if (panelRoom() > 0) {
       panel.width = Math.min(panelChoice.width, Math.max(panelWidth.minimum, windowWidth - documentMinimum));
@@ -98,7 +92,6 @@ export function effectiveLayout(
   if (excess() > 0 && panelRoom() > 0) {
     panel.pinned = false;
     panel.width = panelChoice.width;
-    panel.temporarilyUnpinned = true;
   }
   return { navigator, panel };
 }

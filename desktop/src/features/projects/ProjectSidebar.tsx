@@ -109,9 +109,6 @@ interface ProjectSidebarProps {
   footerTrailing?: ReactNode;
   /** Receives the project menu’s builder, so the project page offers the same menu. */
   projectActionsRef?: RefObject<ProjectActions | null>;
-  navigatorPinned: boolean;
-  pinDisabled: boolean;
-  onNavigatorPinnedChange: (pinned: boolean) => void;
 }
 
 type OpenDialog =
@@ -142,9 +139,9 @@ const navigatorViewLabels: Readonly<Record<NavigatorView, string>> = { projects:
 
 /**
  * The projects navigator (T2.8, SPEC-015 REQ-087), following the native sidebar
- * (`WorkbenchView.swift`, `desktop/design/swift-reference/projects.md`): a header with collapse
- * all / expand all, search, the Projects menu (orders, the specification archive and the selected
- * project's actions) and Add project; the search row; and the project tree: project headers (name,
+ * (`WorkbenchView.swift`, `desktop/design/swift-reference/projects.md`): a header with the Projects
+ * menu (collapse or expand all, orders, the specification archive and the selected project's
+ * actions), search and Add project; the search row; and the project tree: project headers (name,
  * caret, ⋯) over single-line specification rows with one state mark. Ordering, search, archive
  * membership, the state marks and every rule come from the core. The heading's menu also switches
  * the navigator to its Files view: the same tree, where each specification expands like a folder
@@ -161,9 +158,6 @@ export function ProjectSidebar({
   onSelectedEntryChange,
   footerTrailing,
   projectActionsRef,
-  navigatorPinned,
-  pinDisabled,
-  onNavigatorPinnedChange,
 }: ProjectSidebarProps) {
   const { cache, ready, feed } = useWorkbenchData();
   const [query, setQuery] = useState("");
@@ -702,6 +696,10 @@ export function ProjectSidebar({
         ]),
   ];
 
+  // Collapse all / expand all act on the projects of the tree; with every one collapsed the menu entry expands.
+  const projectIds = presentation?.projects.map((project) => project.id) ?? [];
+  const allCollapsed = projectIds.length > 0 && projectIds.every((id) => projects.collapsed.has(id));
+
   const viewActions: MenuAction[] = (["projects", "files"] as const).map((choice) => ({
     label: navigatorViewLabels[choice],
     checked: view === choice,
@@ -711,7 +709,16 @@ export function ProjectSidebar({
   }));
   const headingMenu: MenuAction[] = [
     ...viewActions,
-    ...projectsMenu.map((action, index) => (index === 0 ? { ...action, separated: true } : action)),
+    {
+      label: allCollapsed ? "Expand all projects" : "Collapse all projects",
+      separated: true,
+      disabled: projectIds.length === 0 || searching,
+      onSelect: () => {
+        setRevealed(new Set());
+        projects.setAllCollapsed(projectIds, !allCollapsed);
+      },
+    },
+    ...projectsMenu,
   ];
 
   const showSearch = useCallback(() => {
@@ -827,19 +834,8 @@ export function ProjectSidebar({
     catalog.reload();
   };
 
-  // Collapse all / expand all act on the projects of the tree; with every one collapsed the button expands.
-  const projectIds = presentation?.projects.map((project) => project.id) ?? [];
-  const allCollapsed = projectIds.length > 0 && projectIds.every((id) => projects.collapsed.has(id));
-
   const hasEntries =
     presentation !== null && (presentation.projects.length > 0 || presentation.standalone_specs.length > 0);
-
-  // Specifications the core matched while searching, so the field can say how many there are.
-  const matchCount =
-    presentation === null || !searching
-      ? null
-      : presentation.projects.reduce((count, project) => count + project.specifications.length, 0) +
-        presentation.standalone_specs.length;
 
   let content;
   if (feed.kind === "no_host") {
@@ -983,21 +979,6 @@ export function ProjectSidebar({
         <IconButton
           variant="toolbar"
           size="small"
-          label={allCollapsed ? "Expand all projects" : "Collapse all projects"}
-          icon={
-            <span className="sidebar-collapse-icon" data-collapsing={!allCollapsed}>
-              <Icon name="popUp" size={15} />
-            </span>
-          }
-          disabled={projectIds.length === 0 || searching}
-          onClick={() => {
-            setRevealed(new Set());
-            projects.setAllCollapsed(projectIds, !allCollapsed);
-          }}
-        />
-        <IconButton
-          variant="toolbar"
-          size="small"
           label="Search projects and specifications"
           shortcut={searchShortcut}
           icon={<Icon name="search" size={15} />}
@@ -1016,17 +997,6 @@ export function ProjectSidebar({
             setDialog({ kind: "add" });
           }}
         />
-        <IconButton
-          variant="toolbar"
-          size="small"
-          label={navigatorPinned ? "Unpin navigator" : "Pin navigator"}
-          icon={<Icon name="pin" filled={navigatorPinned} />}
-          aria-pressed={navigatorPinned}
-          disabled={pinDisabled}
-          onClick={() => {
-            onNavigatorPinnedChange(!navigatorPinned);
-          }}
-        />
       </div>
       {searchVisible && (
         <div className="sidebar-search-row">
@@ -1040,7 +1010,6 @@ export function ProjectSidebar({
               className="search-field-input"
               placeholder="Search projects and specifications"
               aria-label="Search projects and specifications"
-              aria-describedby="sidebar-search-count"
               autoComplete="off"
               spellCheck={false}
               value={query}
@@ -1064,14 +1033,6 @@ export function ProjectSidebar({
               <Icon name="clear" size={13} filled />
             </button>
           </div>
-          {/* Mounted with the field, so the count is announced as the query changes it. */}
-          <span id="sidebar-search-count" className="sidebar-search-count" role="status">
-            {matchCount === null
-              ? ""
-              : matchCount === 1
-                ? "1 specification"
-                : `${String(matchCount)} specifications`}
-          </span>
         </div>
       )}
       {failure !== null && (

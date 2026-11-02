@@ -177,7 +177,6 @@
   color: var(--color-text-secondary);
 }
 .agent-status-section-heading,
-.agent-status-mode,
 .agent-status-working-row {
   display: flex;
   align-items: center;

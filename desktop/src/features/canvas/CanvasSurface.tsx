@@ -682,11 +682,6 @@ function CanvasView({
             {tweaks.failure}
           </InlineNotice>
         )}
-        {known && trust === "Untrusted" && (
-          <div className="design-note" role="status">
-            <span>Scripts are off until you trust this project</span>
-          </div>
-        )}
         {problems.length > 0 && (
           <InlineNotice severity="warning" title="Parts of the canvas can’t be followed">
             {problems.join(" ")}

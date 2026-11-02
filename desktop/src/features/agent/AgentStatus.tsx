@@ -12,7 +12,7 @@ import { conversationSnapshot, markDiscussionsRead } from "../../ipc/discussions
 import { describeFailure } from "../../ipc/host";
 import { ActivityPanel } from "../editing/ActivityPopover";
 import { useActivityPresenter } from "../editing/ActivityPresenter";
-import { AgentModeNote, AgentModePicker, EditingFailures } from "../editing/AgentModePicker";
+import { EditingFailures } from "../editing/EditingFailures";
 import { EditingPausedNotice } from "../editing/QueuePausedNotice";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { useHome } from "../home/HomeState";
@@ -224,24 +224,19 @@ export function AgentStatus({
           )}
           {specificationId !== null && (
             <footer>
-              <div className="agent-status-mode">
-                <span>Agent mode:</span>
-                <AgentModePicker editing={editing} size="small" />
-                {editing.activity !== null &&
-                  editing.activity.effective_mode !== "ParallelSessions" &&
-                  !editing.activity.paused && (
-                    <Button
-                      size="small"
-                      disabled={editing.busy}
-                      onClick={() => {
-                        void editing.actions?.pause();
-                      }}
-                    >
-                      Pause
-                    </Button>
-                  )}
-              </div>
-              <AgentModeNote editing={editing} />
+              {editing.activity !== null &&
+                editing.activity.effective_mode !== "ParallelSessions" &&
+                !editing.activity.paused && (
+                  <Button
+                    size="small"
+                    disabled={editing.busy}
+                    onClick={() => {
+                      void editing.actions?.pause();
+                    }}
+                  >
+                    Pause
+                  </Button>
+                )}
               <EditingPausedNotice editing={editing} onShowRequest={showHistory} />
               <EditingFailures editing={editing} />
               <Button

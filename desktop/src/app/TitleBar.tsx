@@ -10,8 +10,6 @@ import type { DiscussionInboxRow } from "../generated/bindings";
 import { needsYouCountLabel } from "../features/discussions/discussionsViewModel";
 import type { DiscussionList } from "../features/discussions/useDiscussionList";
 import { UpdateTitleButton } from "../features/updates/UpdateTitleButton";
-import { currentPlatform } from "../theme/platform";
-import { AppMenu } from "./AppMenu";
 import { commandShortcutLabel, runAppCommand } from "./appCommands";
 import { useRecentSpecifications } from "./recentSpecifications";
 import { SpecificationSwitcher } from "./SpecificationSwitcher";
@@ -51,23 +49,19 @@ function SidebarToggle({ onToggle, sidebarVisible }: { onToggle: () => void; sid
 }
 
 /**
- * The navigator's part of the title bar: room for the macOS window buttons, the navigator toggle
- * and, on Windows and Linux, the app menu, on the navigator material, as in the native window. The
- * pin is in the navigator's header (`ProjectSidebar`).
+ * The navigator's part of the title bar: room for the macOS window buttons and the navigator
+ * toggle, on the navigator material, as in the native window.
  */
 export function SidebarTitleBar({
   chrome,
   onToggleSidebar,
-  appMenuVisible = false,
 }: {
   chrome: WindowChrome;
   onToggleSidebar: () => void;
-  appMenuVisible?: boolean;
 }) {
   return (
     <div className="titlebar titlebar-sidebar" {...dragRegion(chrome)}>
       <SidebarToggle onToggle={onToggleSidebar} sidebarVisible />
-      {currentPlatform !== "macos" && appMenuVisible && <AppMenu />}
     </div>
   );
 }
@@ -221,7 +215,6 @@ export function TitleBar({
               <SidebarToggle onToggle={onToggleSidebar} sidebarVisible={false} />
             </div>
           )}
-          {currentPlatform !== "macos" && showNavigatorToggle && <AppMenu />}
           <Breadcrumb
             home={home}
             selected={selected}

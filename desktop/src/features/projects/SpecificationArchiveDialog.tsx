@@ -21,10 +21,6 @@ export function SpecificationArchiveDialog({ archived, onOpen, onClose }: Specif
       dismissOnOutsidePress
       className="archive-dialog"
     >
-      <p className="dialog-note">
-        These specifications are no longer available at their recorded folders. Saved discussions and captured
-        history remain on this computer. Source files are not restored automatically.
-      </p>
       {archived.length === 0 ? (
         <p className="empty-state">No archived specifications</p>
       ) : (

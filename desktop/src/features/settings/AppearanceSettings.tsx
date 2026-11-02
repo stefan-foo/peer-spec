@@ -7,7 +7,7 @@ import { SettingsSection } from "./SettingsSection";
 /** General's appearance choice, using the same compact form grid and segmented control as the prototype. */
 export function AppearanceSettings({ appearance }: { appearance: AppearanceModel }) {
   return (
-    <SettingsSection title="Appearance" description="Match the system, or always use a light or dark theme.">
+    <SettingsSection title="Appearance">
       <SettingsRow
         label="Theme"
         searchTerms={["Appearance", ...appearanceOptions.map((option) => option.label)]}

@@ -318,13 +318,6 @@
   border-radius: var(--radius-small);
 }
 
-.composer-session-destination {
-  flex: none;
-  font-size: 11.5px;
-  color: var(--color-accent);
-  white-space: nowrap;
-}
-
 .composer-controls-spacer {
   flex: 1 1 0;
   min-width: 0;
@@ -645,15 +638,6 @@
 .composer-to-chip[data-tinted]:hover,
 .composer-to-chip[data-tinted][aria-expanded="true"] {
   background: color-mix(in srgb, var(--to-tint) 22%, transparent);
-}
-
-/* The few shortcuts that matter for the empty, focused field: one quiet line under it (D1). */
-/* Why the core moved To to your agent (D10); it goes with the next action. */
-.composer-to-notice {
-  margin: 0;
-  padding-inline: var(--space-1);
-  font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
 }
 
 @media (forced-colors: active) {

@@ -4,7 +4,6 @@ import { useAppCommand } from "../../app/appCommands";
 import {
   Button,
   Icon,
-  InfoButton,
   InlineNotice,
   LoadingStatus,
   useFocusAfterBusy,
@@ -15,9 +14,8 @@ import { describeFailure } from "../../ipc/host";
 import { conversationSnapshot } from "../../ipc/discussions";
 import { useDiscussionActions, useDiscussionScope } from "../discussions/DiscussionsContext";
 import { ActivityOptions } from "./ActivityOptions";
-import { AgentModeNote, AgentModePicker, EditingFailures } from "./AgentModePicker";
+import { EditingFailures } from "./EditingFailures";
 import { useActivityPresenter } from "./ActivityPresenter";
-import { agentModeInfo, modeDescription, modeName } from "./editingModel";
 import { JobDetail } from "./JobDetail";
 import { EditingPausedNotice } from "./QueuePausedNotice";
 import { RequestList } from "./RequestList";
@@ -229,17 +227,8 @@ function ActivityHeader({
         <h2 id={titleId} className="activity-title">
           Edit history
         </h2>
-        <p className="activity-caption">{modeDescription(activity.effective_mode)}</p>
-        {activity.mode_change_pending && (
-          <p className="activity-caption">{`Next mode: ${modeName(activity.selected_mode)} · Finishing existing work`}</p>
-        )}
       </div>
       <div className="activity-header-controls">
-        <div className="activity-mode">
-          <span>Agent mode</span>
-          <AgentModePicker editing={editing} size="small" />
-          <InfoButton title={agentModeInfo.title} details={agentModeInfo.details} />
-        </div>
         <div className="activity-header-buttons">
           {ordered && !activity.paused && (
             <Button
@@ -263,7 +252,6 @@ function ActivityHeader({
             Options
           </Button>
         </div>
-        <AgentModeNote editing={editing} />
       </div>
     </div>
   );

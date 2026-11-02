@@ -1,10 +1,10 @@
 import { type ReactElement, useEffect } from "react";
 
-import { Button, Icon, InfoButton, InlineNotice, PopUpButton } from "../../components";
+import { Button, Icon, InlineNotice, PopUpButton } from "../../components";
 import type { AgentModel } from "../../generated/bindings";
 import { type ModelPair, agentModelKey, describeChoice } from "./agentChoice";
 import { useSavedChoice } from "./savedChoice";
-import { RowStatusView, type SettingsRowProps } from "./SettingsRow";
+import { RowStatusView } from "./SettingsRow";
 
 /** The saved choice as the row keeps it; `pair` is `null` while none is saved. */
 interface Slot {
@@ -14,7 +14,6 @@ interface Slot {
 /** Props of {@link ModelDefaultRow}. */
 export interface ModelDefaultRowProps {
   label: string;
-  info?: SettingsRowProps["info"];
   /** The saved choice; `undefined` while it is read, `null` when none is saved. */
   saved: ModelPair | null | undefined;
   /** The models of the last discovery; `null` before any. */
@@ -36,7 +35,6 @@ export interface ModelDefaultRowProps {
  */
 export function ModelDefaultRow({
   label,
-  info,
   saved,
   models,
   discovering,
@@ -71,7 +69,6 @@ export function ModelDefaultRow({
     <div role="row" className="settings-table-row">
       <div role="rowheader" className="settings-table-name">
         <span className="settings-table-label">{label}</span>
-        {info !== undefined && <InfoButton title={info.title} details={info.details} />}
         <RowStatusView status={choice.status} />
       </div>
       <div role="cell" className="settings-table-cell">

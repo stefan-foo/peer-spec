@@ -102,8 +102,8 @@ export async function run(app) {
   await expectRecipient(window, "own_agent");
   await expectNoOldControls(window);
   await checkRecipientRoom(window);
-  // The placeholder says what the next message does and the key that matters; there is no hint row.
-  const agentPlaceholder = "Message your agent · /ask for an answer only";
+  // The placeholder is a plain "Message" (SPEC-035 A1); the keys are in Send's tooltip and there is no hint row.
+  const agentPlaceholder = "Message";
   if ((await placeholder(window)) !== agentPlaceholder) {
     throw new StepFailure(`The empty field reads ${JSON.stringify(await placeholder(window))}; expected ${JSON.stringify(agentPlaceholder)}.`);
   }
@@ -136,7 +136,7 @@ export async function run(app) {
   // Alt+1 switches to a note (Chat); the note is posted and runs no agent.
   await window.press("1", { alt: true });
   await expectRecipient(window, "chat");
-  if ((await placeholder(window)) !== "Write a note · /agent to ask your agent") {
+  if ((await placeholder(window)) !== "Note") {
     throw new StepFailure(`The empty field reads ${JSON.stringify(await placeholder(window))} for a note; expected the note placeholder.`);
   }
   await sendMessage(window, NOTE);

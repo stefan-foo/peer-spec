@@ -7,7 +7,7 @@
 
 import { StepFailure } from "../window.mjs";
 import { CLAUDE_CHOICE, ask, installFakeClaude, installFakeProvider, invoke } from "./fake-provider.mjs";
-import { addFixtureProject, openFixtureDocument, PANEL_THREAD, setRecipient } from "./fixture-project.mjs";
+import { addFixtureProject, openFixtureDocument, openProviderDetails, PANEL_THREAD, setRecipient } from "./fixture-project.mjs";
 import { fixtureSpecification, openDiscussionRow, transcriptShows } from "./conversation-steps.mjs";
 
 export const name = "claude-cost";
@@ -88,6 +88,7 @@ export async function run(app) {
     window.evaluate(`[...document.querySelectorAll(".settings-view [role=option]")].some((row) => row.textContent.includes("Claude Code"))`),
   { timeout: 30_000 });
   await window.evaluate(`[...document.querySelectorAll(".settings-view [role=option]")].find((row) => row.textContent.includes("Claude Code")).click()`);
+  await openProviderDetails(window);
   await window.waitUntil("the reported cost row", () =>
     window.evaluate(`[...document.querySelectorAll(".settings-view .provider-details .provider-detail-row")].some((row) => row.querySelector(".provider-detail-label")?.textContent === "Cost" && row.innerText.includes("$0.1648902"))`),
   { timeout: 30_000 });
