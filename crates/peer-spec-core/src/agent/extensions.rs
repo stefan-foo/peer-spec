@@ -1,6 +1,7 @@
 //! What explicitly selected extensions give agent sessions: their agent notes, as
-//! one digest-gated turn context entry (`capture`), and their agent tools, as MCP servers each
-//! provider adds to its session.
+//! one digest-gated turn context entry (`capture`), the instructions of the commands the current
+//! human message invokes, as an entry of that turn only, and their agent tools, as MCP servers
+//! each provider adds to its session.
 //!
 //! A turn reads the extensions once, when its capture is built (`prepare_run`); Compact now reads
 //! them for the context it compacts. Providers receive the servers as [`McpServer`] values through
@@ -121,21 +122,29 @@ impl AgentExtensions {
         }
     }
 
-    /// The active extensions' notes and the current human command instructions, for the
-    /// digest-gated `peerspec_extensions` entry. No text when neither is present.
+    /// The active extensions' notes, for the digest-gated `peerspec_extensions` entry. No text
+    /// without a note.
     pub(in crate::agent) fn note(&self) -> Option<String> {
-        if self.notes.is_empty() && self.commands.is_empty() {
+        if self.notes.is_empty() {
             return None;
         }
         let mut text = String::from("Extensions active for this work:");
         for (name, note) in &self.notes {
             text.push_str(&format!("\n{name}: {note}"));
         }
-        if !self.commands.is_empty() {
-            text.push_str("\n\nCommands invoked in the current human message:");
-            for (label, instructions) in &self.commands {
-                text.push_str(&format!("\n{label}: {instructions}"));
-            }
+        Some(text)
+    }
+
+    /// The instructions of the commands the current human message invokes, for the
+    /// `peerspec_extension_commands` entry of that turn. Never digest-gated: each invocation
+    /// states them, and a turn that invokes none has no text.
+    pub(in crate::agent) fn command_instructions(&self) -> Option<String> {
+        if self.commands.is_empty() {
+            return None;
+        }
+        let mut text = String::from("Commands invoked in the current human message:");
+        for (label, instructions) in &self.commands {
+            text.push_str(&format!("\n{label}: {instructions}"));
         }
         Some(text)
     }
@@ -217,21 +226,27 @@ mod tests {
         );
         let inactive = AgentExtensions::read(&app.core, &[], None, &[]).unwrap();
         assert!(inactive.note().is_none());
+        assert!(inactive.command_instructions().is_none());
         assert!(inactive.servers(Path::new("/copy")).unwrap().is_empty());
         let body = "[/flow:design](peer-command:flow/design)";
         let active = AgentExtensions::read(&app.core, &[body], Some(body), &[]).unwrap();
-        let note = active.note().unwrap();
-        assert!(
-            note.contains("Flow: Flow note.") && note.contains("/flow:design: Use the flow tools"),
-            "{note}"
+        assert_eq!(
+            active.note().as_deref(),
+            Some("Extensions active for this work:\nFlow: Flow note.")
         );
-        assert!(!note.contains("Other"));
+        assert_eq!(
+            active.command_instructions().as_deref(),
+            Some(
+                "Commands invoked in the current human message:\n/flow:design: Use the flow tools to design the model."
+            )
+        );
         assert!(active.requires_command_tools());
         assert_eq!(active.servers(Path::new("/copy")).unwrap().len(), 1);
         let follow_up =
             AgentExtensions::read(&app.core, &[body, "Continue"], Some("Continue"), &[]).unwrap();
         assert!(follow_up.requires_command_tools());
-        assert!(!follow_up.note().unwrap().contains("Commands invoked"));
+        assert_eq!(follow_up.note(), active.note());
+        assert!(follow_up.command_instructions().is_none());
         let document =
             AgentExtensions::read(&app.core, &[], None, &["models/orders.demo.yaml".into()])
                 .unwrap();
