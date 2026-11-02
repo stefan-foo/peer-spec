@@ -155,6 +155,9 @@ impl<F: DeserializeOwned + Send + 'static> ProviderProcess<F> {
                         };
                         let failed = frame.is_err();
                         if sender.send(frame).is_err() || failed {
+                            // No further frame is read: the rest is discarded, so the provider
+                            // never blocks on a full pipe (teardown kills it before the join).
+                            let _ = std::io::copy(&mut output, &mut std::io::sink());
                             break;
                         }
                     }
@@ -166,6 +169,13 @@ impl<F: DeserializeOwned + Send + 'static> ProviderProcess<F> {
 }
 
 impl<F> ProviderProcess<F> {
+    /// Stops queueing the provider's stdout frames: from now on its reader discards them, for a
+    /// provider whose later output nobody reads (the OpenCode server after its address).
+    pub(in crate::agent) fn discard_output(&mut self) {
+        let (_, closed) = mpsc::sync_channel(0);
+        self.receiver = closed;
+    }
+
     /// Writes one JSONL frame and waits until the provider accepted it, at most
     /// [`INPUT_DEADLINE`]. Fails with [`WorkbenchError::Cancelled`] when `cancellation` is
     /// cancelled during the wait (a send that starts after cancellation, such as a best-effort
@@ -211,7 +221,12 @@ impl<F> ProviderProcess<F> {
             .is_some_and(|reader| !reader.is_finished())
             && Instant::now() < deadline
         {
-            let _ = self.receiver.recv_timeout(Duration::from_millis(20));
+            // A reader that no longer queues (its consumer is gone) only needs time to see EOF.
+            if let Err(mpsc::RecvTimeoutError::Disconnected) =
+                self.receiver.recv_timeout(Duration::from_millis(20))
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
         let threads = [
             ("stdout reader", self.reader.take()),

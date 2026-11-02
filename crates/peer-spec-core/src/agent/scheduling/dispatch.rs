@@ -10,7 +10,9 @@
 //! - review decisions and source recovery, which release the holds of a waiting job;
 //! - released provider capacity: any run reaching a terminal status (its reservation is deleted
 //!   in the same commit) raises every dispatcher, and so does every dispatch claim, which changes
-//!   the round-robin order of the other specifications.
+//!   the round-robin order of the other specifications;
+//! - lifted admission fences: a discussion's compaction ending and a Git checkout reservation
+//!   being released raise every dispatcher.
 //!
 //! The fallback covers changes no commit of this workbench signals. No dispatcher starts when the
 //! workbench opens: activation pauses every queue that holds unsettled work, and such a queue stays
@@ -146,7 +148,8 @@ impl QueueWakeups {
         }
     }
 
-    /// Wakes every running dispatcher, after provider capacity may have been released.
+    /// Wakes every running dispatcher, after provider capacity or an admission fence may have
+    /// been released.
     pub(crate) fn raise_all(&self) {
         let signals: Vec<_> = crate::execution::recover_lock(&self.signals)
             .values()
@@ -510,7 +513,7 @@ impl Workbench {
     pub(in crate::agent) fn dispatch_editing_head(&self, id: &str) -> Result<bool, WorkbenchError> {
         let (job, frozen) = {
             let state = self.writer()?;
-            let claim = claim_head(&state, id);
+            let claim = claim_head(&state, &self.agents.compactions, id);
             // The claim's transaction has committed or rolled back; publish what committed.
             publish_editing(&state, id)?;
             match claim? {
@@ -608,7 +611,12 @@ fn dispatch_available(state: &WriterSection<'_>, id: &str) -> Result<bool, Workb
 }
 
 /// The claim transaction of one dispatcher pass; see [`Workbench::dispatch_editing_head`].
-pub(super) fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, WorkbenchError> {
+/// `compactions` are the discussions compacting now, whose turn-holding head waits.
+pub(super) fn claim_head(
+    state: &WriterSection<'_>,
+    compactions: &crate::agent::compaction::Compactions,
+    id: &str,
+) -> Result<HeadClaim, WorkbenchError> {
     generation(state, id)?;
     persistence::recover_published(state)?;
     if session_controls::settle_stops(state, id)? {
@@ -785,8 +793,24 @@ pub(super) fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClai
         persistence::publish_run(state, &job.job_id)?;
         return Ok(HeadClaim::Wait);
     }
-    let (count,busy):(i64,bool)=tx.query_row("SELECT (SELECT COUNT(*) FROM agent_reservations),EXISTS(SELECT 1 FROM agent_reservations r JOIN agent_admissions a ON a.run_id=r.run_id WHERE (r.conversation_id=?1 AND r.editing_worker=CASE WHEN (SELECT mode FROM editing_jobs WHERE id=?3)='SingleWorker' THEN 1 ELSE 0 END) OR (r.specification_id=?2 AND json_extract(a.input,'$.manifest.action.intent')='RequestEdit' AND (SELECT mode FROM editing_jobs WHERE id=?3)!='ParallelSessions'))",params![job.conversation_id,id,job.job_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
-    if count >= 4 || busy {
+    // The fences admission re-checks after the claim are temporary: the head waits for them to
+    // lift (their release raises the dispatchers) instead of failing and pausing the queue. A
+    // compaction holds the discussion's turn, which the Single worker's run does not take.
+    let compacting =
+        job.mode != EditingMode::SingleWorker && compactions.contains(&job.conversation_id);
+    let checkout = !compacting && !state.checkouts.is_empty() && {
+        let path: String =
+            tx.query_row("SELECT path FROM specifications WHERE id=?1", [id], |row| {
+                row.get(0)
+            })?;
+        state.checkouts.reserves(std::path::Path::new(&path))
+    };
+    if compacting || checkout {
+        tx.commit()?;
+        return Ok(HeadClaim::Wait);
+    }
+    let (count,busy):(i64,bool)=tx.query_row("SELECT (SELECT COUNT(*) FROM agent_reservations),EXISTS(SELECT 1 FROM agent_reservations r JOIN agent_admissions a ON a.run_id=r.run_id WHERE (r.conversation_id=?1 AND r.ask=0 AND r.editing_worker=CASE WHEN (SELECT mode FROM editing_jobs WHERE id=?3)='SingleWorker' THEN 1 ELSE 0 END) OR (r.specification_id=?2 AND json_extract(a.input,'$.manifest.action.intent')='RequestEdit' AND (SELECT mode FROM editing_jobs WHERE id=?3)!='ParallelSessions'))",params![job.conversation_id,id,job.job_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    if count >= crate::agent::AGENT_CAPACITY || busy {
         tx.commit()?;
         return Ok(HeadClaim::Wait);
     }

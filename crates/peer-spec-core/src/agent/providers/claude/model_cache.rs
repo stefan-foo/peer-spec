@@ -11,8 +11,9 @@
 //! anew ([`ClaudeModelCache::refresh`]).
 //!
 //! **What is kept.** Each discovery's outcome, the curated fallback with its reason included, so
-//! turns use the list the provider's status reports until the next refresh. A cancelled discovery
-//! keeps nothing.
+//! turns use the list the provider's status reports until the next refresh; a turn on a model the
+//! curated list lacks discovers again ([`ClaudeModelCache::models_offering`]). A cancelled
+//! discovery keeps nothing.
 //!
 //! Ownership: part of the shared core state. The map lock is a leaf held only to read or insert
 //! an entry, never across hashing or the discovery process; two concurrent misses may both
@@ -20,7 +21,9 @@
 use super::discovery::{self, ClaudeModels};
 use super::{executable, invocation};
 use crate::agent::providers::program_identity::{ProgramDigests, ProgramIdentity};
-use crate::agent::{AgentModel, ClaudeCodeSettings, InstallState, ProviderStatus};
+use crate::agent::{
+    AgentModel, ClaudeCodeSettings, InstallState, ModelRef, ModelSource, ProviderStatus,
+};
 use crate::{Cancellation, WorkbenchError};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -97,6 +100,26 @@ impl ClaudeModelCache {
             entries.clear();
         }
         entries.insert(key, models.clone());
+        Ok(models)
+    }
+
+    /// The models of `executable` for a turn or compaction on `model`: the cached outcome, or a
+    /// new discovery when that outcome is the curated list of a failed discovery and lacks
+    /// `model`, since only a discovery lists the program's aliases and variants.
+    pub(in crate::agent) fn models_offering(
+        &self,
+        executable: &Path,
+        cwd: &Path,
+        scratch: &Path,
+        model: &ModelRef,
+        cancellation: &Cancellation,
+    ) -> Result<ClaudeModels, WorkbenchError> {
+        let models = self.models(executable, cwd, scratch, Freshness::Cached, cancellation)?;
+        if matches!(models.source, ModelSource::Curated { .. })
+            && !models.models().iter().any(|listed| listed.is(model))
+        {
+            return self.models(executable, cwd, scratch, Freshness::Refresh, cancellation);
+        }
         Ok(models)
     }
 

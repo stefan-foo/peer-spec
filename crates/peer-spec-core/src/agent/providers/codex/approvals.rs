@@ -25,6 +25,17 @@ pub(super) fn elicitation_decline() -> Value {
     json!({"action": "decline"})
 }
 
+/// The answer to Codex's request `id` of a `method` Peer Spec does not take: an MCP elicitation
+/// is declined, anything else is unsupported (-32601), and the turn goes on.
+pub(super) fn refusal(id: &Value, method: &str) -> Value {
+    if method == ELICITATION {
+        json!({"id": id, "result": elicitation_decline()})
+    } else {
+        json!({"id": id, "error": {"code": -32601,
+            "message": "Peer Spec does not implement this provider callback."}})
+    }
+}
+
 const COMMAND_EXECUTION: &str = "item/commandExecution/requestApproval";
 const FILE_CHANGE: &str = "item/fileChange/requestApproval";
 const PERMISSIONS: &str = "item/permissions/requestApproval";

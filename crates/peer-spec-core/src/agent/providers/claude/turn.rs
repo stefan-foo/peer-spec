@@ -60,7 +60,6 @@ use super::invocation::{
     ASK_USER_QUESTION, CONTRACT_VERSION, Grant, PermissionMode, Session, turn_tools,
 };
 use super::live::{LiveProcess, SessionLaunch};
-use super::model_cache::Freshness;
 use super::stream::{Expected, Line, MessageProgress, Stream, ToolKind, tool_kind};
 use super::turn_folder;
 use crate::agent::policy::{
@@ -127,11 +126,11 @@ pub(in crate::agent) fn turn(
     // The models the program lists (cached; discovered on a miss), as Codex's session opening
     // does: a saved level the model no longer offers becomes its default (SPEC-021 REQ-137.2), a
     // model it does not list is refused.
-    let models = state.claude_models().models(
+    let models = state.claude_models().models_offering(
         &executable,
         capture.working_directory(),
         &capture.scratch,
-        Freshness::Cached,
+        &configuration.model,
         stop.cancellation(),
     )?;
     stop.check()?;
@@ -173,6 +172,19 @@ pub(in crate::agent) fn turn(
         capture.settle_side_chat_start(crate::agent::side_chat_start::SideChatStart::Fork {
             parent_thread_id: parent.to_owned(),
         })?;
+        let guard = state.writer()?;
+        crate::agent::cost::seed_fork(
+            &guard.store.connection,
+            &crate::agent::cost::Entry {
+                run_id: &run.run_id,
+                conversation_id: &run.conversation_id,
+                context_id: &run.context_id,
+                provider: ProviderKind::ClaudeCode,
+                currency: super::usage::CURRENCY,
+            },
+            parent,
+            &crate::diagnostics_log::utc_timestamp(std::time::SystemTime::now()),
+        )?;
     }
     capture.write_turn_context(
         &continuation,
@@ -860,6 +872,16 @@ impl Live<'_> {
                         if self.initialized && (self.own_started || names_message) {
                             self.own_started = true;
                             self.acknowledge(state, run, capture)?;
+                            // The stop stays the turn's outcome; the meter keeps its last reading.
+                            if let Err(error) = self.record_usage(state, run, configuration) {
+                                crate::diagnostics_log::warning(
+                                    "agent.claude",
+                                    format_args!(
+                                        "a stopped turn's context usage was not recorded ({})",
+                                        error.code()
+                                    ),
+                                );
+                            }
                         }
                         self.ended_on_result = true;
                         return Err(self.stopped());
@@ -900,7 +922,7 @@ impl Live<'_> {
                 }
                 Line::Compacted => {
                     let guard = state.writer()?;
-                    continuity::compacted(&guard.store.connection, &run.context_id)?;
+                    continuity::compacted_in_turn(&guard.store.connection, run, capture)?;
                 }
                 Line::Answering => self.close_steering(),
                 Line::Message { uuid, progress } if uuid == self.message_id => match progress {
@@ -953,6 +975,9 @@ impl Live<'_> {
                     request_id,
                     request,
                 } => self.control_request(state, run, &request_id, request)?,
+                Line::ControlCancel { request_id } => {
+                    self.withdrawn(state, run, &request_id)?;
+                }
                 Line::Other => {}
             }
         }
@@ -1148,6 +1173,36 @@ impl Live<'_> {
         };
         self.live.process.send(&response, &Cancellation::new())?;
         self.answered = Some((open_id, tool_use_id));
+        self.close_question(state, run, request_id)
+    }
+
+    /// Closes the open question or approval `request_id` that Claude Code withdrew: the person's
+    /// card goes and the run runs again; nothing is sent, Claude Code awaits no answer. Another
+    /// request id changes nothing.
+    fn withdrawn(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        request_id: &str,
+    ) -> Result<(), WorkbenchError> {
+        if self
+            .question
+            .as_ref()
+            .is_none_or(|open| open.request_id != request_id)
+        {
+            return Ok(());
+        }
+        self.question = None;
+        self.close_question(state, run, request_id)
+    }
+
+    /// Resolves the question record `request_id`, whose card goes, and runs the run again.
+    fn close_question(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        request_id: &str,
+    ) -> Result<(), WorkbenchError> {
         self.preview_into(run);
         run.question_request = None;
         run.status = AgentRunStatus::Running;

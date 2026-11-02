@@ -71,7 +71,8 @@ impl Server {
             uuid::Uuid::new_v4().simple()
         );
         let (command, launch_environment) = launch::command(executable, directory, &password)?;
-        let process = ProviderProcess::<Value>::spawn(command, directory, &scratch, "OpenCode")?;
+        let mut process =
+            ProviderProcess::<Value>::spawn(command, directory, &scratch, "OpenCode")?;
         let deadline = Instant::now() + START_LIMIT;
         let origin = loop {
             cancellation.check()?;
@@ -95,6 +96,8 @@ impl Server {
                 Err(RecvTimeoutError::Timeout) => {}
             }
         };
+        // Nothing reads the server's later output, which must not fill its pipe.
+        process.discard_output();
         let http = Http::new(&origin, launch::USERNAME, &password)?;
         let info = loop {
             cancellation.check()?;
@@ -157,7 +160,8 @@ impl Drop for Server {
 
 struct Registry {
     live: Option<Arc<Server>>,
-    /// When the last lease of the live server ended (or when it started).
+    /// When the last lease of the live server ended (or when it started); meaningful only while
+    /// a server is live and unleased.
     idle_since: Instant,
     leases: usize,
     closed: bool,
@@ -215,6 +219,9 @@ impl Drop for Lease {
         registry.leases = registry.leases.saturating_sub(1);
         if registry.leases == 0 {
             registry.idle_since = Instant::now();
+            drop(registry);
+            // The reaper counts the idle limit from now.
+            self.shared.changed.notify_all();
         }
     }
 }
@@ -254,6 +261,7 @@ impl OpenCodeServers {
             return Err(closing());
         }
         registry.live = Some(server.clone());
+        registry.idle_since = Instant::now();
         let lease = self.lease(&mut registry, server);
         drop(registry);
         self.start_reaper()?;
@@ -360,10 +368,16 @@ fn reap(shared: &Shared) {
             registry = recover_lock(&shared.registry);
             continue;
         }
-        let wait = registry
-            .idle_limit
-            .saturating_sub(registry.idle_since.elapsed())
-            .clamp(Duration::from_millis(50), Duration::from_secs(30));
+        // Without a live, unleased server there is nothing to count down: wait for a change (the
+        // last lease's end, a new limit, the close) or the whole limit.
+        let wait = if registry.live.is_none() || registry.leases > 0 {
+            registry.idle_limit
+        } else {
+            registry
+                .idle_limit
+                .saturating_sub(registry.idle_since.elapsed())
+                .clamp(Duration::from_millis(50), Duration::from_secs(30))
+        };
         registry = shared
             .changed
             .wait_timeout(registry, wait)

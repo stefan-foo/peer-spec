@@ -20,6 +20,8 @@ use std::time::SystemTime;
 /// Reset times above this are milliseconds: 10^11 seconds is in the year 5138, 10^11
 /// milliseconds in 1973.
 const MILLISECONDS_ABOVE: i64 = 100_000_000_000;
+/// The currency of `total_cost_usd`.
+pub(super) const CURRENCY: &str = "USD";
 
 /// The usage of one main-conversation request, decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,7 +109,7 @@ pub(super) fn session_cost(result: &Value) -> Option<SessionCost> {
         .is_some_and(|value| value.is_finite() && value >= 0.0)
         .then(|| SessionCost {
             amount: amount.to_string(),
-            currency: "USD".into(),
+            currency: CURRENCY.into(),
         })
 }
 

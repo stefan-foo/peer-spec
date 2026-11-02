@@ -53,7 +53,7 @@ pub(super) fn execute(
         super::scheduling::require_available(&state, specification_id)?;
         let count: i64 =
             tx.query_row("SELECT COUNT(*) FROM agent_reservations", [], |r| r.get(0))?;
-        if count >= 4 {
+        if count >= super::AGENT_CAPACITY {
             return Err(WorkbenchError::Unavailable("Reconciliation has no provider capacity. Original proposal is retained for review.".into()));
         }
         let run_id = uuid::Uuid::new_v4().to_string();

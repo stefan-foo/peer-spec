@@ -623,19 +623,10 @@ pub(super) fn complete(
                 [&receipt.message_id],
             )?;
         }
-        let sent: String = transaction.query_row(
-            "SELECT sent_messages FROM agent_continuity WHERE context_id=?1",
-            [&run.context_id],
-            |r| r.get(0),
-        )?;
-        let mut messages: Vec<(String, i64)> = serde_json::from_str(&sent)?;
-        let version = (receipt.message_id.clone(), receipt.message_version);
-        if !messages.contains(&version) {
-            messages.push(version);
-        }
-        transaction.execute(
-            "UPDATE agent_continuity SET sent_messages=?2 WHERE context_id=?1",
-            params![run.context_id, serde_json::to_string(&messages)?],
+        super::continuity::record_sent(
+            &transaction,
+            &run.context_id,
+            (receipt.message_id.clone(), receipt.message_version),
         )?;
     }
     let stored = serde_json::to_value(status)?;
