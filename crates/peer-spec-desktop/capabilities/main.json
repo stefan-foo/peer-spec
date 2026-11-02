@@ -181,6 +181,7 @@
     "allow-submit-and-act",
     "allow-submit-design-screen",
     "allow-send-suggested-reply",
+    "allow-send-option-choice",
     "allow-submission-receipt",
     "allow-queue-follow-up",
     "allow-list-follow-ups",
