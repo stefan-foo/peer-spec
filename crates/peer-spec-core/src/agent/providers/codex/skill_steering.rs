@@ -1,9 +1,8 @@
 //! Skill metadata and package reads must not block the live provider's event and acknowledgement loop.
-use super::prompt_protocol;
 use super::provider_cache::ProtocolContract;
 use crate::agent::{capture::Capture, skills, steering};
-use crate::{Cancellation, WorkbenchError};
-use std::path::Path;
+use crate::{Cancellation, CoreState, WorkbenchError};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 
 /// At most one owned preparation runs per active turn. Dropping it cancels and joins its child work.
@@ -15,7 +14,11 @@ pub(in crate::agent) struct Preparation {
 }
 
 impl Preparation {
-    pub fn start(delivery: steering::Delivery, capture: &Capture) -> Result<Self, WorkbenchError> {
+    pub fn start(
+        state: &Arc<CoreState>,
+        delivery: steering::Delivery,
+        capture: &Capture,
+    ) -> Result<Self, WorkbenchError> {
         let request_id = delivery.receipt.request_id.clone();
         let turn_id = delivery.turn_id.clone();
         let configuration = capture.configuration.clone();
@@ -25,6 +28,7 @@ impl Preparation {
         let protocol_verified = !capture.skill_inputs.is_empty();
         let cancellation = Cancellation::new();
         let signal = cancellation.clone();
+        let state = Arc::clone(state);
         let worker = std::thread::Builder::new()
             .name("peer-skill-steering".into())
             .spawn(move || {
@@ -37,15 +41,14 @@ impl Preparation {
                 )?;
                 prepared.text = skills::rewrite_mentions(&delivery.source_body, &delivery.body)?;
                 if !prepared.inputs.is_empty() && !protocol_verified {
-                    prompt_protocol::verify(
-                        Path::new(&configuration.executable_path),
-                        &scratch,
-                        &super::policy::spawn_overrides(&configuration.switches()),
-                        &(&signal).into(),
+                    state.provider_cache().protocol(
+                        &configuration,
                         ProtocolContract {
                             skills: true,
                             ..ProtocolContract::default()
                         },
+                        &scratch,
+                        &(&signal).into(),
                     )?;
                 }
                 signal.check()?;
@@ -143,7 +146,7 @@ mod tests {
             turn_id: "turn".into(),
         };
         let beginning = Instant::now();
-        let preparation = Preparation::start(delivery, &capture).unwrap();
+        let preparation = Preparation::start(&app.core, delivery, &capture).unwrap();
         assert!(beginning.elapsed() < Duration::from_secs(1));
         while !started.exists() && beginning.elapsed() < Duration::from_secs(3) {
             std::thread::sleep(Duration::from_millis(10));

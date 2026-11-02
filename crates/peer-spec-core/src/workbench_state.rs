@@ -768,16 +768,24 @@ impl Drop for ReadConnection<'_> {
 impl CheckoutReservations {
     /// Refuses `path` while a Git checkout reserves an overlapping root.
     pub(crate) fn require_unreserved(&self, path: &Path) -> Result<(), WorkbenchError> {
-        if self
-            .roots
-            .iter()
-            .any(|root| path.starts_with(root) || root.starts_with(path))
-        {
+        if self.reserves(path) {
             return Err(WorkbenchError::Conflict(
                 "A Git checkout is changing this folder. Try again after it finishes.".into(),
             ));
         }
         Ok(())
+    }
+
+    /// Whether no Git checkout reserves anything.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.roots.is_empty()
+    }
+
+    /// Whether a Git checkout reserves a root that overlaps `path`.
+    pub(crate) fn reserves(&self, path: &Path) -> bool {
+        self.roots
+            .iter()
+            .any(|root| path.starts_with(root) || root.starts_with(path))
     }
 }
 
@@ -795,10 +803,12 @@ impl CheckoutReservations {
 }
 
 impl CheckoutReservation<'_> {
-    /// Releases the root inside a writer section of the same core.
+    /// Releases the root inside a writer section of the same core, and wakes the queue
+    /// dispatchers whose head waited for it.
     pub(crate) fn release(mut self, writer: &mut WriterSection<'_>) {
         writer.checkouts.remove(&self.root);
         self.held = false;
+        writer.queue_wakeups().raise_all();
     }
 }
 
@@ -818,6 +828,8 @@ impl Drop for CheckoutReservation<'_> {
         {
             state.checkouts.remove(&self.root);
         }
+        // A queue head may have waited for this root.
+        self.core.queue_wakeups.raise_all();
     }
 }
 

@@ -265,6 +265,32 @@ pub(super) fn record(
     Ok(true)
 }
 
+/// Records, inside the caller's transaction, the latest figure of the provider session
+/// `parent_thread_id` as the baseline of the entry's run, the first of a context that forks that
+/// session: Claude Code restores the parent's spend in a fork's `total_cost_usd` (2.1.277 and
+/// later), which would otherwise count again. A fork that starts from zero is caught by
+/// [`record`]'s lower-figure rule. Nothing is recorded when the parent reported nothing.
+pub(super) fn seed_fork(
+    connection: &Connection,
+    entry: &Entry<'_>,
+    parent_thread_id: &str,
+    observed_at: &str,
+) -> Result<(), WorkbenchError> {
+    let parent: Option<String> = connection
+        .query_row(
+            "SELECT r.amount FROM reported_costs r JOIN agent_continuity c ON c.context_id=r.context_id
+             WHERE c.provider_thread_id=?1 AND r.currency=?2 ORDER BY r.sequence DESC LIMIT 1",
+            params![parent_thread_id, entry.currency],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(parent) = parent else {
+        return Ok(());
+    };
+    let parent = stored(&parent)?;
+    upsert(connection, entry, parent, parent, observed_at)
+}
+
 fn record_entry(
     connection: &Connection,
     entry: &Entry<'_>,
@@ -295,6 +321,17 @@ fn record_entry(
         Some(Ordering::Less) | None => Decimal::ZERO,
         Some(_) => baseline,
     };
+    upsert(connection, entry, baseline, amount, observed_at)
+}
+
+/// Writes the run's row of the entry's currency: its session `baseline` and latest `amount`.
+fn upsert(
+    connection: &Connection,
+    entry: &Entry<'_>,
+    baseline: Decimal,
+    amount: Decimal,
+    observed_at: &str,
+) -> Result<(), WorkbenchError> {
     connection.execute(
         "INSERT INTO reported_costs(run_id,currency,provider,context_id,conversation_id,sequence,baseline,amount,recorded_at)
          VALUES(?1,?2,?3,?4,?5,(SELECT COALESCE(MAX(sequence),0)+1 FROM reported_costs),?6,?7,?8)

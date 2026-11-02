@@ -682,8 +682,37 @@ fn steer_mid_turn_is_delivered_by_its_end_turn_response() {
             .iter()
             .any(|message| message.body == "First. Steered.")
     );
+    // The turn's acknowledgement at its end keeps the steered message on record, so the next
+    // turn does not state it again.
+    follow_up(&provider, "Anything else?");
+    let next = answered(&provider);
+    assert_eq!(next.status, AgentRunStatus::Completed, "{:?}", next.error);
+    let text = prompt_texts(&provider).pop().unwrap();
+    assert!(text.contains("Anything else?"), "{text}");
+    assert!(!text.contains("Also check the README."), "{text}");
     drop(provider);
     std::fs::remove_file(marker).unwrap();
+}
+
+/// An ACP session has no instructions of its own: a context's first prompt starts with Peer
+/// Spec's stable instructions and a continuing turn does not repeat them.
+#[test]
+fn the_first_prompt_of_a_context_carries_the_stable_instructions() {
+    let provider = FakeAgent::new(script(completed("Answered.")));
+    for body in ["First question", "Second question"] {
+        follow_up(&provider, body);
+        let run = answered(&provider);
+        assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    }
+    let texts = prompt_texts(&provider);
+    assert_eq!(texts.len(), 2);
+    assert!(
+        texts[0].starts_with("<peerspec_instructions"),
+        "{}",
+        texts[0]
+    );
+    assert!(texts[0].contains(crate::agent::continuity::DEVELOPER_INSTRUCTIONS));
+    assert!(!texts[1].contains("peerspec_instructions"), "{}", texts[1]);
 }
 
 /// An error response to the steer prompt means the agent did not take it: the request is
@@ -1481,6 +1510,12 @@ fn a_turn_that_ends_without_output_is_not_acknowledged_and_is_retried_once() {
     assert_eq!(retry.status, AgentRunStatus::Failed);
     let prompts = prompt_texts(&provider);
     assert_eq!(prompts.len(), 2, "one automatic retry: {:?}", retry.error);
-    assert!(prompts[1].starts_with("Propose the look of the app"), "{}", prompts[1]);
+    let retried = prompts[1]
+        .strip_prefix(&crate::agent::instructions::instructions_message())
+        .expect("the retry's new context starts with the stable instructions");
+    assert!(
+        retried.starts_with("Propose the look of the app"),
+        "{retried}"
+    );
     let _ = std::fs::remove_file(opened);
 }

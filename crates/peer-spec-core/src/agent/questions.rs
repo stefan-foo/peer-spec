@@ -738,13 +738,22 @@ impl Workbench {
         persistence::publish_run(&state, run_id)?;
         if live && approvals::switches_to_full_access(&draft.request, &answers) {
             // Only an answer a live turn takes switches the provider. A failed save leaves the
-            // mode unchanged; the admitted answer still allows this one request.
-            persistence::save_approval_mode(
+            // mode unchanged; the admitted answer still allows this one request, so the command
+            // succeeds.
+            match persistence::save_approval_mode(
                 &state.store,
                 run.requested_model.provider,
                 ApprovalMode::FullAccess,
-            )?;
-            state.publish_settings_changed(crate::SettingsArea::Agent)?;
+            ) {
+                Ok(()) => state.publish_settings_changed(crate::SettingsArea::Agent)?,
+                Err(error) => crate::diagnostics_log::warning(
+                    "agent.questions",
+                    format_args!(
+                        "the full access approval mode was not saved ({})",
+                        error.code()
+                    ),
+                ),
+            }
         }
         self.apply_effect(state, effect)
     }

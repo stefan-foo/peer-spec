@@ -42,6 +42,8 @@
 //! asking permission; on `once` its `write`, relative to the session directory, is applied),
 //! `{"write": {"path", "text"}}`, `{"form": [fields]}` (a question form; the answer, or
 //! `cancelled`, becomes text), `{"usage": {"cost", "tokens"}}` (step ended and session usage),
+//! `{"compacted": true}` (OpenCode's own compaction: `session.compaction.started` with reason
+//! `auto`, then `session.compaction.ended`),
 //! `{"wait_steer": true}`, `{"wait_interrupt": true}`, `{"fail": type}`, `{"exit_once": marker}`
 //! (exits the process unless `marker` exists, creating it first) and
 //! `{"sleep": ms}`. An interrupt ends a waiting step and the execution
@@ -557,6 +559,15 @@ impl Server {
                 })
                 .unwrap();
             drop(state);
+        } else if step["compacted"] == true {
+            self.emit(
+                "session.compaction.started",
+                json!({"sessionID":session,"reason":"auto"}),
+            );
+            self.emit(
+                "session.compaction.ended",
+                json!({"sessionID":session,"reason":"auto"}),
+            );
         } else if step["wait_interrupt"] == true {
             let state = self.state.lock().unwrap();
             let (state, _) = self

@@ -401,14 +401,24 @@ pub(super) fn bind(
 }
 
 /// A provider acknowledgement establishes which exact posted versions are already in its history,
-/// and what else the context now holds ([`Capture::delivered`]).
+/// and what else the context now holds ([`Capture::delivered`]; nothing known after a compaction
+/// during the turn, [`compacted_in_turn`]). Versions already on record stay: ACP and OpenCode
+/// acknowledge when the turn ends, after steering delivered during it added its message
+/// ([`super::steering`]).
 pub(super) fn acknowledged(
     connection: &Connection,
     run: &AgentRun,
     capture: &Capture,
 ) -> Result<(), WorkbenchError> {
+    let receipts: Vec<(String, i64)> = serde_json::from_value(capture.message_receipts()?)?;
+    let sent = sent_with(connection, &run.context_id, receipts)?.ok_or_else(refused)?;
+    let delivered = if capture.compacted() {
+        None
+    } else {
+        Some(serde_json::to_string(capture.delivered()?)?)
+    };
     let changed = connection.execute("UPDATE agent_continuity SET sent_messages=?3,pending_run_id=NULL,delivered=?4 WHERE context_id=?1 AND pending_run_id=?2",
-        params![run.context_id, run.run_id, serde_json::to_string(&capture.message_receipts()?)?, serde_json::to_string(capture.delivered()?)?])?;
+        params![run.context_id, run.run_id, serde_json::to_string(&sent)?, delivered])?;
     if changed != 1 {
         return Err(refused());
     }
@@ -427,6 +437,18 @@ pub(super) fn compacted(connection: &Connection, context_id: &str) -> Result<(),
     Ok(())
 }
 
+/// [`compacted`] for a compaction the provider reported during `capture`'s turn, which that turn's
+/// acknowledgement, possibly later, keeps.
+pub(super) fn compacted_in_turn(
+    connection: &Connection,
+    run: &AgentRun,
+    capture: &Capture,
+) -> Result<(), WorkbenchError> {
+    compacted(connection, &run.context_id)?;
+    capture.note_compacted();
+    Ok(())
+}
+
 /// Adds the immutable posted answer version only after a matching live steering acknowledgement.
 /// The caller commits this together with the answer's delivered receipt.
 pub(super) fn acknowledge_answer(
@@ -438,22 +460,50 @@ pub(super) fn acknowledge_answer(
         "SELECT message_id FROM agent_answers WHERE run_id=?1 AND request_id=?2 AND delivery='queued' AND message_id IS NOT NULL",
         params![run.run_id, request_id], |row| row.get(0),
     )?;
-    let sent: String = connection.query_row(
-        "SELECT sent_messages FROM agent_continuity WHERE context_id=?1",
-        [&run.context_id],
-        |row| row.get(0),
-    )?;
-    let mut messages: Vec<(String, i64)> = serde_json::from_str(&sent)?;
     // Async admission creates a new human comment at version one; later edits are separate input.
-    let receipt = (message, 1);
-    if !messages.contains(&receipt) {
-        messages.push(receipt);
-    }
+    record_sent(connection, &run.context_id, (message, 1))
+}
+
+/// Records that `context_id` holds the posted version `receipt`, delivered during a turn (an
+/// answer, a steered message).
+pub(super) fn record_sent(
+    connection: &Connection,
+    context_id: &str,
+    receipt: (String, i64),
+) -> Result<(), WorkbenchError> {
+    let sent = sent_with(connection, context_id, [receipt])?
+        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
     connection.execute(
         "UPDATE agent_continuity SET sent_messages=?2 WHERE context_id=?1",
-        params![run.context_id, serde_json::to_string(&messages)?],
+        params![context_id, serde_json::to_string(&sent)?],
     )?;
     Ok(())
+}
+
+/// The posted versions `context_id` holds on record with `received` added, each once; `None`
+/// when the context has no record.
+fn sent_with(
+    connection: &Connection,
+    context_id: &str,
+    received: impl IntoIterator<Item = (String, i64)>,
+) -> Result<Option<Vec<(String, i64)>>, WorkbenchError> {
+    let Some(recorded) = connection
+        .query_row(
+            "SELECT sent_messages FROM agent_continuity WHERE context_id=?1",
+            [context_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let mut sent: Vec<(String, i64)> = serde_json::from_str(&recorded)?;
+    for receipt in received {
+        if !sent.contains(&receipt) {
+            sent.push(receipt);
+        }
+    }
+    Ok(Some(sent))
 }
 
 /// A validated setup rejection is not an uncertain user-message delivery.

@@ -18,7 +18,8 @@
 //! - `result` ends the turn ([`Finished`]).
 //! - `control_response` answers one of the turn's control requests (the hook registration, an
 //!   interrupt or a cancel); `control_request` is Claude Code asking the host
-//!   ([`Line::ControlRequest`]: the question hook, SPEC-026 D5); everything else is ignored.
+//!   ([`Line::ControlRequest`]: the question hook, SPEC-026 D5), and `control_cancel_request`
+//!   withdraws one it gave up on ([`Line::ControlCancel`]); everything else is ignored.
 use super::invocation::PermissionMode;
 use super::usage::{self, RequestUsage};
 use crate::WorkbenchError;
@@ -67,6 +68,11 @@ pub(super) enum Line {
     ControlRequest {
         request_id: String,
         request: Value,
+    },
+    /// Claude Code abandoned its control request `request_id` (an interrupt or a callback it
+    /// stopped waiting for): it expects no `control_response` for it any more.
+    ControlCancel {
+        request_id: String,
     },
     Other,
 }
@@ -218,6 +224,9 @@ impl Stream {
             Some("control_request") => Ok(Line::ControlRequest {
                 request_id: value["request_id"].as_str().unwrap_or_default().to_owned(),
                 request: value["request"].clone(),
+            }),
+            Some("control_cancel_request") => Ok(Line::ControlCancel {
+                request_id: value["request_id"].as_str().unwrap_or_default().to_owned(),
             }),
             _ => Ok(Line::Other),
         }
@@ -889,6 +898,13 @@ mod tests {
             Line::ControlRequest {
                 request_id: "r1".into(),
                 request: callback["request"].clone()
+            }
+        );
+        let withdrawn = json!({"type": "control_cancel_request", "request_id": "r1"});
+        assert_eq!(
+            stream.line(&withdrawn, &expected()).unwrap(),
+            Line::ControlCancel {
+                request_id: "r1".into()
             }
         );
         let refused = json!({"type": "control_response", "response": {"subtype": "error",

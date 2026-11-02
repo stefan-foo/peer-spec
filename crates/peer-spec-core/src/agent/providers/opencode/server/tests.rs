@@ -621,6 +621,57 @@ fn stop_interrupts_the_session_and_its_children_and_keeps_the_server() {
     assert!(server.app.core.opencode_servers().is_running());
 }
 
+/// A turn that fails after its prompt was sent (here on a malformed event: a tool without a
+/// name) interrupts its session, so it does not keep generating on the shared server.
+#[test]
+fn a_turn_failing_after_its_prompt_interrupts_the_session() {
+    let server = FakeServer::with_turns(json!([[
+        {"tool":{"name":"","input":{}}},
+        {"wait_interrupt":true}
+    ]]));
+    let failed = server.finished(AgentActionIntent::Answer);
+    assert_eq!(failed.status, AgentRunStatus::Failed);
+    assert!(
+        failed.error.as_deref().unwrap().contains("malformed"),
+        "{:?}",
+        failed.error
+    );
+    let session = server.requests("POST", "/prompt")[0]["path"]
+        .as_str()
+        .unwrap()
+        .replace("/prompt", "/interrupt");
+    assert!(eventually(|| server
+        .requests("POST", "/interrupt")
+        .iter()
+        .any(|interrupt| interrupt["path"] == session.as_str())));
+    assert!(server.app.core.opencode_servers().is_running());
+}
+
+/// OpenCode's own compaction during a turn leaves what the context received unknown, also after
+/// the turn's acknowledgement at its end, so the next turn states it all again (SPEC-026 D7).
+#[test]
+fn a_compaction_during_a_turn_clears_what_the_context_received() {
+    let delivered = |turn: Value| {
+        let server = FakeServer::with_turns(json!([turn]));
+        let run = server.finished(AgentActionIntent::Answer);
+        assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+        server
+            .fixture
+            .database()
+            .query_row(
+                "SELECT delivered FROM agent_continuity WHERE context_id=?1",
+                [&run.context_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .unwrap()
+    };
+    assert!(delivered(json!([{"text":"Answered."}])).is_some());
+    assert_eq!(
+        delivered(json!([{"compacted":true},{"text":"Answered."}])),
+        None
+    );
+}
+
 #[test]
 fn saved_project_approvals_and_failures_are_refused_without_their_detail() {
     let server = FakeServer::new(json!({

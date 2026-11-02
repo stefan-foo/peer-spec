@@ -220,6 +220,15 @@ pub(super) fn instructions_update() -> String {
     )
 }
 
+/// The stable instructions as the first message of a context gives them when its provider has no
+/// session instructions (ACP and OpenCode; Codex and Claude Code set them up with the session).
+pub(super) fn instructions_message() -> String {
+    format!(
+        "<peerspec_instructions kind=\"application\">\nPeer Spec's instructions for this discussion:\n{}\n</peerspec_instructions>\n\n",
+        continuity::DEVELOPER_INSTRUCTIONS
+    )
+}
+
 /// The one-line reference that replaces repository instructions this context already holds
 /// unchanged (SPEC-020 decision 3). `files` are repository-relative.
 pub(super) fn repository_instructions_reference(root: &Path, files: &[String]) -> String {

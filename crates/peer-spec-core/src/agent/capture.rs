@@ -71,6 +71,9 @@ pub(super) struct Capture {
     /// What the context holds once this turn is acknowledged, set when
     /// [`Self::write_turn_context`] decided what the turn states.
     delivered: std::sync::OnceLock<super::continuity::Delivered>,
+    /// The provider compacted the context during this turn
+    /// ([`super::continuity::compacted_in_turn`]), so its acknowledgement records nothing as held.
+    compacted: std::sync::atomic::AtomicBool,
     /// A side chat's parent's private workspace, which this turn's agent may not write (SPEC-033
     /// REQ-255.6); `None` outside a side chat or when the parent has no open context.
     pub parent_workspace: Option<PathBuf>,
@@ -2027,6 +2030,7 @@ pub(super) fn build(
         project_directory,
         extensions: AgentExtensions::default(),
         delivered: std::sync::OnceLock::new(),
+        compacted: std::sync::atomic::AtomicBool::new(false),
         parent_workspace,
         planned_side_chat_start,
         side_chat_start: std::sync::OnceLock::new(),
@@ -2552,6 +2556,17 @@ impl Capture {
         self.delivered.get().ok_or_else(|| {
             WorkbenchError::RecoveryRequired("The turn context is not written yet.".into())
         })
+    }
+
+    /// Notes that the provider compacted the context during this turn.
+    pub(super) fn note_compacted(&self) {
+        self.compacted
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether the provider compacted the context during this turn ([`Self::note_compacted`]).
+    pub(super) fn compacted(&self) -> bool {
+        self.compacted.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// How this turn gives the stable instructions, as its `turn-context.json` records it.

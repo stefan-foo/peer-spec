@@ -11,7 +11,6 @@
 use super::executable;
 use super::invocation::{Session, turn_tools};
 use super::live::{LiveProcess, SessionLaunch};
-use super::model_cache::Freshness;
 use super::stream::{Expected, Line, Stream};
 use super::turn::{self, HOOK_REQUEST_ID};
 use super::turn_folder;
@@ -55,11 +54,11 @@ pub(in crate::agent) fn compact_context(
     let folder = turn_folder::folder(state.directory(), &target.context_id)?;
     let executable =
         executable::require_ready(&settings.claude, &folder.scratch, stop.cancellation())?;
-    let models = state.claude_models().models(
+    let models = state.claude_models().models_offering(
         &executable,
         place.working_directory(),
         &folder.scratch,
-        Freshness::Cached,
+        &target.model,
         stop.cancellation(),
     )?;
     stop.check()?;

@@ -255,10 +255,10 @@ impl Transport {
                     .map(SetupResponse::Accepted)
                     .ok_or_else(|| unavailable("Provider response has no result."));
             }
-            if frame.id.is_some() && frame.method.is_some() {
-                return Err(unavailable(
-                    "Provider requested an unsupported operation during setup.",
-                ));
+            // A server request (an MCP server's elicitation while a thread resumes) is answered as
+            // the turn loop answers it, and the wait for the pending response continues.
+            if let (Some(request), Some(callback)) = (&frame.id, frame.method.as_deref()) {
+                self.send(&super::approvals::refusal(request, callback))?;
             }
         }
         self.trace.record(
@@ -574,15 +574,24 @@ mod tests {
                 json!({"read": "frame"}),
             ];
             start.extend(steps.as_array().unwrap().iter().cloned());
+            let requests = directory.join("requests.jsonl");
             let executable = fake_provider::install(
                 &directory,
                 "provider",
-                &json!({"start": start, "default": []}),
+                &json!({"start": start, "requests": requests, "default": []}),
             );
             Self {
                 directory,
                 executable,
             }
+        }
+        /// Every line the provider read, in order.
+        fn requests(&self) -> Vec<Value> {
+            std::fs::read_to_string(self.directory.join("requests.jsonl"))
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect()
         }
         fn spawn(&self, cancellation: &Cancellation) -> Transport {
             self.spawn_with(&cancellation.into())
@@ -615,6 +624,35 @@ mod tests {
         assert!(error.to_string().contains("-32602"));
         assert!(!error.to_string().contains("SECRET"));
         transport.begin_request("thread/resume", json!({})).unwrap();
+    }
+
+    #[test]
+    fn a_server_request_during_setup_is_answered_and_the_wait_continues() {
+        // An MCP server asks for a form while the thread resumes, then Codex sends another callback.
+        let provider = DelayedProvider::with_requests(json!([
+            {"emit": {"id": 50, "method": "mcpServer/elicitation/request", "params": {}}},
+            {"emit": {"id": 51, "method": "fixture/unknownCallback", "params": {}}},
+            {"read": true},
+            {"read": true},
+            {"respond": {"ready": true}}
+        ]));
+        let mut transport = provider.spawn(&Cancellation::new());
+        assert_eq!(
+            transport
+                .request_with_timeout("thread/resume", json!({}), Duration::from_secs(10))
+                .unwrap(),
+            json!({"ready":true})
+        );
+        let requests = provider.requests();
+        let answer = |id: u64| {
+            requests
+                .iter()
+                .find(|frame| frame["id"] == id && frame.get("method").is_none())
+                .unwrap_or_else(|| panic!("request {id} was not answered: {requests:?}"))
+        };
+        assert_eq!(answer(50)["result"], json!({"action":"decline"}));
+        assert_eq!(answer(51)["error"]["code"], -32601);
+        assert_eq!(transport.next_id, 3, "the setup request is not resent");
     }
 
     #[cfg(unix)] // Unix-only: Windows has no signal masks to inherit.

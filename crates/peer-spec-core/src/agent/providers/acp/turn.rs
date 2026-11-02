@@ -275,17 +275,23 @@ fn prompt_blocks(
 }
 
 /// The turn prompt with the selected skills and the captured context appended, as every ACP and
-/// OpenCode 2.x turn sends it; records the effective input.
+/// OpenCode 2.x turn sends it; records the effective input. These sessions have no instructions
+/// of their own, so a context's first turn starts with the stable instructions.
 pub(in crate::agent) fn prompt(
     capture: &Capture,
     cancellation: &Cancellation,
 ) -> Result<String, WorkbenchError> {
-    let mut prompt = capture.turn_prompt()?;
+    let mut turn = capture.turn_prompt()?;
     if let Some(skills) = crate::agent::skills::selected_skills_prompt(capture, cancellation)? {
-        prompt.push_str(&skills);
+        turn.push_str(&skills);
     }
     let context = capture.additional_context(EditingMeans::UnconfinedCommands, None)?;
-    instructions::record_effective_input(capture, &prompt, &context, None)?;
+    instructions::record_effective_input(capture, &turn, &context, None)?;
+    let mut prompt = String::new();
+    if capture.instructions_delivery()? == instructions::AgentInstructionsDelivery::Initial {
+        prompt.push_str(&instructions::instructions_message());
+    }
+    prompt.push_str(&turn);
     let entries = context
         .as_object()
         .ok_or_else(|| unavailable("The captured agent context is invalid."))?;

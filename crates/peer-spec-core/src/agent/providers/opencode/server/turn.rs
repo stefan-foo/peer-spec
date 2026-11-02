@@ -25,9 +25,12 @@
 //!
 //! Stop interrupts the child sessions and the session (OpenCode also interrupts a running
 //! subagent with its parent), refuses the open requests and waits briefly for the interruption;
-//! the shared server keeps running.
+//! the shared server keeps running. A turn that fails for any other reason after its prompt was
+//! sent does the same unless the session's execution has already ended, so no failed turn leaves
+//! its session generating on the shared server. Each of these requests is bounded by the short
+//! stop timeout and all of them by [`STOP_LIMIT`].
 use super::catalog::CatalogModel;
-use super::http::{EventStream, Http, Method, SILENCE_LIMIT, StreamItem};
+use super::http::{EventStream, Http, Method, Reply, SILENCE_LIMIT, StreamItem};
 use super::permissions::{self, Decision};
 use super::{Lease, launch};
 use crate::agent::providers::acp::file_authority::FileAuthority;
@@ -60,6 +63,9 @@ const PROVIDER: ProviderKind = ProviderKind::OpenCode;
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 /// Longest wait for the interruption after Stop.
 const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
+/// Longest time Stop spends refusing requests and interrupting child sessions; the session's
+/// own interrupt is always sent.
+const STOP_LIMIT: Duration = Duration::from_secs(5);
 /// The most tool calls whose input is kept for their permission requests.
 const TOOL_LIMIT: usize = 64;
 /// The most requests waiting for the person behind the open one.
@@ -236,6 +242,7 @@ pub(in crate::agent) fn turn(
         }
         continuity::pending(&writer.store.connection, run)?;
     }
+    let steps = work_steps::begin(state, &run.run_id)?;
     stop.check()?;
     let prompt_id = message_id();
     http.post(
@@ -254,11 +261,13 @@ pub(in crate::agent) fn turn(
         prompt_delivered: false,
         worked: false,
         idle: false,
+        execution_ended: false,
+        stopping: false,
         text: Text::default(),
         authority,
         web,
         last_persisted: Instant::now(),
-        steps: work_steps::begin(state, &run.run_id)?,
+        steps,
         usage: TurnContextUsage::new(),
         reading: Reading {
             window: model.context_window,
@@ -381,16 +390,19 @@ pub(super) fn resume_session(http: &Http, id: &str) -> Result<Value, WorkbenchEr
     read.into_success("the session read")
 }
 
-/// Asks the server to interrupt session `id`. Best effort: a stop does not wait on its answer.
-pub(super) fn interrupt_session(http: &Http, id: &str) {
-    if let Ok(session) = segment(id) {
-        let _ = http.request(
-            Method::Post,
-            &format!("/api/session/{session}/interrupt"),
-            &[],
-            None,
-        );
-    }
+/// Asks the server to interrupt session `id`, bounded by the stop timeout. Best effort: a stop
+/// does not wait on its answer. Returns whether the server took the request.
+pub(super) fn interrupt_session(http: &Http, id: &str) -> bool {
+    let Ok(session) = segment(id) else {
+        return false;
+    };
+    http.stop_request(
+        Method::Post,
+        &format!("/api/session/{session}/interrupt"),
+        &[],
+        None,
+    )
+    .is_ok_and(|reply| reply.succeeded())
 }
 
 fn session_id(session: &Value) -> Result<String, WorkbenchError> {
@@ -540,6 +552,11 @@ struct Live {
     worked: bool,
     /// The session's execution ended after the last delivered input.
     idle: bool,
+    /// OpenCode ended the session's execution with a failure or an interruption.
+    execution_ended: bool,
+    /// The turn is stopping ([`Self::cancel`]): its requests are stop-time requests, and it
+    /// stops once.
+    stopping: bool,
     text: Text,
     authority: FileAuthority,
     web: bool,
@@ -559,7 +576,35 @@ struct Live {
 }
 
 impl Live {
+    /// Follows the turn after its prompt was sent. A failure stops the session ([`Self::cancel`])
+    /// unless its execution has already ended; the failure stays the turn's result.
     fn drive(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        capture: &Capture,
+        stop: &StopCheckpoint,
+        commands: &mpsc::Receiver<Command>,
+    ) -> Result<FinalOutput, WorkbenchError> {
+        let result = self.follow(state, run, capture, stop, commands);
+        if result.is_err() && !self.execution_over() {
+            self.cancel();
+        }
+        result
+    }
+
+    /// Whether the session has nothing left to interrupt: OpenCode ended its execution, or it
+    /// went idle after its input.
+    fn execution_over(&self) -> bool {
+        self.execution_ended || self.idle_after_input()
+    }
+
+    /// The session went idle after the prompt and every sent steer.
+    fn idle_after_input(&self) -> bool {
+        self.prompt_delivered && self.idle && self.steering.sent.is_none()
+    }
+
+    fn follow(
         &mut self,
         state: &Arc<CoreState>,
         run: &mut AgentRun,
@@ -585,7 +630,7 @@ impl Live {
             match self.events.recv_timeout(Duration::from_millis(50)) {
                 Ok(Ok(StreamItem::Event(event))) => {
                     self.last_item = Instant::now();
-                    self.event(state, run, &event)?;
+                    self.event(state, run, capture, &event)?;
                 }
                 Ok(Ok(StreamItem::Heartbeat | StreamItem::Connected)) => {
                     self.last_item = Instant::now();
@@ -603,7 +648,7 @@ impl Live {
                     }
                 }
             }
-            if self.prompt_delivered && self.idle && self.steering.sent.is_none() {
+            if self.idle_after_input() {
                 if self.open.is_some() || !self.waiting.is_empty() {
                     return Err(unavailable(
                         "OpenCode completed with an unanswered request.",
@@ -651,6 +696,7 @@ impl Live {
         &mut self,
         state: &Arc<CoreState>,
         run: &mut AgentRun,
+        capture: &Capture,
         event: &Value,
     ) -> Result<(), WorkbenchError> {
         let data = &event["data"];
@@ -706,6 +752,12 @@ impl Live {
                     )?;
                 }
             }
+            // OpenCode's own compaction: what the context received is no longer known to be in it
+            // (SPEC-026 D7).
+            "session.compaction.ended" if root => {
+                let writer = state.writer()?;
+                continuity::compacted_in_turn(&writer.store.connection, run, capture)?;
+            }
             "session.execution.started" if root => self.idle = false,
             "session.execution.succeeded" if root => self.idle = true,
             "session.execution.failed" if root => {
@@ -718,9 +770,11 @@ impl Live {
                                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
                     })
                     .unwrap_or("unknown");
+                self.execution_ended = true;
                 return Err(execution_failure(reason));
             }
             "session.execution.interrupted" if root => {
+                self.execution_ended = true;
                 return Err(unavailable("OpenCode interrupted the turn."));
             }
             "session.text.delta" if root => {
@@ -818,7 +872,8 @@ impl Live {
                 }
                 self.withdrawn(state, run, id)?;
             }
-            // Other events (instructions, statuses, shells, retries, compaction) are not evidence.
+            // Other events (instructions, statuses, shells, retries, a compaction starting) are not
+            // evidence.
             _ => {}
         }
         Ok(())
@@ -1194,7 +1249,7 @@ impl Live {
         if let Some(reason) = reason {
             body["message"] = json!(reason);
         }
-        let reply = self.lease.server.http().request(
+        let reply = self.request(
             Method::Post,
             &format!(
                 "/api/session/{}/permission/{}/reply",
@@ -1211,8 +1266,24 @@ impl Live {
         reply.into_success("the permission reply").map(|_| ())
     }
 
+    /// One request of a reply or refusal; bounded by the stop timeout once the turn stops.
+    fn request(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> Result<Reply, WorkbenchError> {
+        let http = self.lease.server.http();
+        if self.stopping {
+            http.stop_request(method, path, query, body)
+        } else {
+            http.request(method, path, query, body)
+        }
+    }
+
     fn cancel_form(&mut self, session: &str, id: &str, reason: &str) -> Result<(), WorkbenchError> {
-        let reply = self.lease.server.http().request(
+        let reply = self.request(
             Method::Delete,
             &format!("/api/session/{}/form/{}", segment(session)?, segment(id)?),
             &[("message", reason)],
@@ -1295,8 +1366,16 @@ impl Live {
     }
 
     /// Refuses the open and waiting requests, interrupts the child sessions and the session and
-    /// waits briefly for the interruption. The server keeps running.
+    /// waits briefly for the interruption. The server keeps running. Runs once per turn: the
+    /// refusals and child interrupts stop at [`STOP_LIMIT`], each request is bounded by the stop
+    /// timeout, and the number not sent is logged.
     fn cancel(&mut self) {
+        if self.stopping {
+            return;
+        }
+        self.stopping = true;
+        let limit = Instant::now() + STOP_LIMIT;
+        let mut unsent = 0usize;
         let asks: Vec<_> = self
             .open
             .take()
@@ -1304,7 +1383,9 @@ impl Live {
             .chain(self.waiting.drain(..))
             .collect();
         for ask in &asks {
-            let _ = self.refuse(ask, STOPPED);
+            if Instant::now() >= limit || self.refuse(ask, STOPPED).is_err() {
+                unsent += 1;
+            }
         }
         let http = self.lease.server.http();
         let children: Vec<_> = self
@@ -1313,10 +1394,22 @@ impl Live {
             .filter(|session| **session != self.session_id)
             .cloned()
             .collect();
-        for session in children.iter().chain(std::iter::once(&self.session_id)) {
-            interrupt_session(&http, session);
+        for session in &children {
+            if Instant::now() >= limit || !interrupt_session(http, session) {
+                unsent += 1;
+            }
         }
-        let deadline = Instant::now() + INTERRUPT_GRACE;
+        if !interrupt_session(http, &self.session_id) {
+            unsent += 1;
+        }
+        if unsent > 0 {
+            crate::diagnostics_log::warning(
+                "agent.opencode",
+                format_args!("stopping a turn left {unsent} refusals or interrupts unsent."),
+            );
+        }
+        // A server that did not take the interrupts within the limit is not waited on further.
+        let deadline = (Instant::now() + INTERRUPT_GRACE).min(limit);
         while Instant::now() < deadline {
             match self.events.recv_timeout(Duration::from_millis(50)) {
                 Ok(Ok(StreamItem::Event(event)))

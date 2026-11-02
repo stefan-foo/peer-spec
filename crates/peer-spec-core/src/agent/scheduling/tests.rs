@@ -2349,7 +2349,7 @@ pub(super) fn ended(app: &Workbench, job: &AgentRun, state: &str, status: AgentR
 
 /// Takes one claim on the queue head without admitting a provider.
 pub(super) fn claim(app: &Workbench, id: &str) -> dispatch::HeadClaim {
-    dispatch::claim_head(&app.writer().unwrap(), id).unwrap()
+    dispatch::claim_head(&app.writer().unwrap(), &app.agents.compactions, id).unwrap()
 }
 
 /// Makes the specification unavailable, so a dispatcher only ever waits.
@@ -2810,6 +2810,35 @@ fn scheduling_temporary_refusal_waits_without_pausing() {
         job_of(&activity, &job.run_id).state,
         EditingJobState::Queued
     );
+}
+
+/// A Git checkout changing the specification's folder holds the head without claiming it, so
+/// admission does not refuse a claimed job and pause the queue; the head is claimed once the
+/// checkout ends.
+#[test]
+fn scheduling_checkout_reservation_waits_without_claiming() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let job = enqueue(&app, &fixture.conversation_id, None);
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    // Registered paths are canonical (the temporary directory may be behind a symbolic link).
+    let root = crate::platform::canonicalize(&fixture.root).unwrap();
+    let reservation = app.writer().unwrap().reserve_checkout(&root).unwrap();
+    assert!(matches!(
+        claim(&app, &fixture.specification_id),
+        dispatch::HeadClaim::Wait
+    ));
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(!activity.paused);
+    assert_eq!(
+        job_of(&activity, &job.run_id).state,
+        EditingJobState::Queued
+    );
+    reservation.release(&mut app.writer().unwrap());
+    match claim(&app, &fixture.specification_id) {
+        dispatch::HeadClaim::Dispatch(claimed) => assert_eq!(claimed.0.job_id, job.run_id),
+        _ => panic!("the head was not claimed after the checkout ended"),
+    }
 }
 
 /// Resume clears the session's "queue could not be restored" blocker of its specification.
