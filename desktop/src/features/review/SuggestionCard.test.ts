@@ -128,17 +128,18 @@ describe("the change card of an agent change", () => {
     mounted.unmount();
   });
 
-  it("has one action row: Accept, Reject, then Open in review, and no Refresh while the preview is current", () => {
+  it("has its actions in the header: Accept, Reject, then Review, and no Refresh while the preview is current", () => {
     const { mounted } = card(presentationWith({ rows }));
     expect(mounted.container.querySelectorAll(".change-card .proposal-decisions")).toHaveLength(1);
-    expect(actionLabels(mounted.container)).toEqual(["Accept", "Reject", "Open in review"]);
+    expect(actionLabels(mounted.container)).toEqual(["Accept", "Reject", "Review"]);
+    expect(query(mounted.container, ".change-card-header .proposal-decisions")).toBeTruthy();
     expect(mounted.container.textContent).not.toContain("Show in document");
     mounted.unmount();
   });
 
   it("offers Refresh in that row only when the core blocks accepting for want of a current preview", () => {
     const { mounted } = card(presentationWith({ rows, staleBlocker: "NoCurrentPreview" }));
-    expect(actionLabels(mounted.container)).toEqual(["Accept", "Reject", "Refresh", "Open in review"]);
+    expect(actionLabels(mounted.container)).toEqual(["Accept", "Reject", "Refresh", "Review"]);
     expect(buttonNamed(mounted.container, "Accept").hasAttribute("disabled")).toBe(true);
     mounted.unmount();
   });
@@ -146,64 +147,61 @@ describe("the change card of an agent change", () => {
   it("shows a Commenter the card without Accept or Reject (SCN-360)", () => {
     const { mounted } = card(presentationWith({ mayDecide: false, rows }));
     expect(mounted.container.textContent).toContain("requirements.md");
-    expect(actionLabels(mounted.container)).toEqual(["Open in review"]);
+    expect(actionLabels(mounted.container)).toEqual(["Review"]);
     mounted.unmount();
   });
 
-  it("opens the review from Open in review", () => {
+  it("opens the review from Review, and on a file from its row", () => {
     const { mounted, onFullReview } = card(presentationWith({ rows }));
-    click(buttonNamed(mounted.container, "Open in review"));
-    expect(onFullReview).toHaveBeenCalledWith("p1");
+    click(buttonNamed(mounted.container, "Review"));
+    expect(onFullReview).toHaveBeenLastCalledWith("p1", null);
+    click(query(mounted.container, ".change-card-file-row"));
+    expect(onFullReview).toHaveBeenLastCalledWith("p1", "requirements.md");
     mounted.unmount();
   });
 
-  it("shows a single file's lines under the title without a row, and each of several files below its own row", () => {
-    const single = card(presentationWith({ rows }));
-    expect(single.mounted.container.querySelectorAll(".proposal-diff-row")).toHaveLength(2);
-    expect(single.mounted.container.querySelector(".change-card-files")).toBeNull();
-    single.mounted.unmount();
+  it("counts the files and lists one row for each, with no lines under it", () => {
+    const { mounted } = card(presentationWith({ rows }));
+    expect(query(mounted.container, ".change-card-heading").textContent).toContain("1 file changed");
+    expect(mounted.container.querySelectorAll(".change-card-file-row")).toHaveLength(1);
+    expect(mounted.container.querySelector(".proposal-diff-row")).toBeNull();
+    mounted.unmount();
+  });
 
-    const base = reviewPresentation("p1", "c1", [
-      { path: "requirements.md", spans: [2] },
-      { path: "design.md", spans: [3] },
-    ]);
-    const files = base.detail.files.map((file) => ({
-      ...file,
-      blocks: file.blocks.map((block) => ({ ...block, rows: [removed, added] })),
-    }));
+  it("lists the first four files and the rest behind a count", () => {
+    const names = ["a.md", "b.md", "c.md", "d.md", "e.md", "f.md"];
+    const base = reviewPresentation(
+      "p1",
+      "c1",
+      names.map((path, index) => ({ path, spans: [index + 1] })),
+    );
     const { mounted } = card({
       ...base,
-      detail: { ...base.detail, files },
       overview: {
-        files: files.map((file, index) => ({
-          relative_path: file.relative_path,
+        files: names.map((path, index) => ({
+          relative_path: path,
           file_index: index,
           kind: "Modified" as const,
           added: 1,
-          removed: 1,
+          removed: 0,
         })),
-        added: 2,
-        removed: 2,
+        added: 6,
+        removed: 0,
       },
     });
-    expect(mounted.container.textContent).toContain("Changed 2 files");
-    expect(mounted.container.querySelectorAll(".proposal-diff-row")).toHaveLength(0);
-    const fileRows = mounted.container.querySelectorAll<HTMLElement>(".change-card-file-row");
-    expect(fileRows).toHaveLength(2);
-    click(fileRows[1] ?? mounted.container);
-    const second = mounted.container.querySelectorAll(".change-card-file")[1];
-    expect(second?.querySelectorAll(".proposal-diff-row")).toHaveLength(2);
-    expect(fileRows[1]?.getAttribute("aria-expanded")).toBe("true");
-    click(fileRows[1] ?? mounted.container);
-    expect(mounted.container.querySelectorAll(".proposal-diff-row")).toHaveLength(0);
+    expect(mounted.container.querySelectorAll(".change-card-file-row")).toHaveLength(4);
+    click(buttonNamed(mounted.container, "2 more"));
+    expect(mounted.container.querySelectorAll(".change-card-file-row")).toHaveLength(6);
+    expect(mounted.container.querySelector(".change-card-more")).toBeNull();
     mounted.unmount();
   });
 
-  it("shows the only file's whole text under the title, which names the file and its kind once", () => {
-    const { mounted } = card(wholeFilePresentation([wholeFile("Added", "notes.md", { text: "one\ntwo\n" })]));
-    expect(query(mounted.container, ".change-card-lines").textContent).toBe("one\ntwo\n");
-    expect(query(mounted.container, ".change-card-header").textContent).toContain("Changed notes.mdNew file");
-    expect(mounted.container.querySelector(".change-card-file-row")).toBeNull();
+  it("marks an added file and shows a nested file's folder dimmed beside its name", () => {
+    const { mounted } = card(wholeFilePresentation([wholeFile("Added", "adrs/001.md", { text: "one\n" })]));
+    const row = query(mounted.container, ".change-card-file-row");
+    expect(query(row, ".changed-file-base").textContent).toBe("001.md");
+    expect(query(row, ".changed-file-folder").textContent).toBe("adrs/");
+    expect(query(row, ".changed-file-mark").getAttribute("aria-label")).toBe("Added");
     mounted.unmount();
   });
 
@@ -217,22 +215,22 @@ describe("the change card of an agent change", () => {
 describe("an applied change", () => {
   const rows = [removed, added];
 
-  it("shows the card with Revert while the chat has not moved on", () => {
+  it("shows the card with Undo while the chat has not moved on", () => {
     const { mounted } = card(applied(presentationWith({ rows }), false));
     expect(mounted.container.querySelector(".change-card-folded")).toBeNull();
-    expect(actionLabels(mounted.container)).toEqual(["Revert", "Open in review"]);
+    expect(actionLabels(mounted.container)).toEqual(["Undo", "Review"]);
     mounted.unmount();
   });
 
   it("folds to one line once a person has written after it, and a click shows the card again", () => {
     const { mounted } = card(applied(presentationWith({ rows }), true));
     const line = query(mounted.container, ".change-card-folded");
-    expect(line.textContent).toContain("Changed requirements.md");
+    expect(line.textContent).toContain("1 file changed");
     expect(line.getAttribute("aria-expanded")).toBe("false");
-    expect(mounted.container.querySelector(".proposal-diff-row")).toBeNull();
+    expect(mounted.container.querySelector(".change-card-file-row")).toBeNull();
     click(line);
-    expect(mounted.container.querySelectorAll(".proposal-diff-row")).toHaveLength(2);
-    click(query(mounted.container, ".change-card-header"));
+    expect(mounted.container.querySelectorAll(".change-card-file-row")).toHaveLength(1);
+    click(query(mounted.container, ".change-card-toggle"));
     expect(mounted.container.querySelector(".change-card-folded")).not.toBeNull();
     mounted.unmount();
   });
@@ -244,7 +242,7 @@ describe("an applied change", () => {
       transcript: { ...base.transcript, has_following_person_message: true, starts_collapsed: true },
     });
     expect(mounted.container.querySelector(".change-card-folded")).toBeNull();
-    expect(actionLabels(mounted.container)).toEqual(["Accept", "Reject", "Open in review"]);
+    expect(actionLabels(mounted.container)).toEqual(["Accept", "Reject", "Review"]);
     mounted.unmount();
   });
 

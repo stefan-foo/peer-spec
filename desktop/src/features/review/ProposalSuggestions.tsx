@@ -22,7 +22,10 @@ export function useTranscriptSuggestions(
 ) {
   const state = useDiscussionReview(conversationId);
   const { review } = state;
-  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState<{ proposalId: string; path: string | null } | null>(null);
+  const openReview = useCallback((proposalId: string, path: string | null) => {
+    setReviewing({ proposalId, path });
+  }, []);
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(new Map());
   // The transcript's span scan depends on the messages only, not on each record change.
   const firstSpan = useMemo(() => firstTranscriptSpan(messages), [messages]);
@@ -52,7 +55,7 @@ export function useTranscriptSuggestions(
                   view={state}
                   review={review}
                   resolution={resolution}
-                  onFullReview={setReviewing}
+                  onFullReview={openReview}
                 />
               </MeasuredSuggestion>
             ),
@@ -80,7 +83,7 @@ export function useTranscriptSuggestions(
               view={state}
               review={review}
               resolution={resolution}
-              onFullReview={setReviewing}
+              onFullReview={openReview}
             />
           ))}
           {state.hasMore && (
@@ -97,7 +100,8 @@ export function useTranscriptSuggestions(
       )}
       {reviewing !== null && review !== null && (
         <FullReviewDialog
-          proposalId={reviewing}
+          proposalId={reviewing.proposalId}
+          initialPath={reviewing.path}
           view={state}
           review={review}
           onClose={() => {

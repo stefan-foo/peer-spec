@@ -123,19 +123,13 @@ const runFailureActionLabels: Readonly<Record<RunFailureAction, string>> = {
   dismiss: "Dismiss",
 };
 
-/** The tooltip of an action that needs one; the renderer keeps it on the button. */
-const runFailureActionTitles: Readonly<Partial<Record<RunFailureAction, string>>> = {
-  newSession: "Starts a new agent session for this discussion. It reads the whole discussion again.",
-};
-
 /** The failed state's last row: the run's error and its actions, which the renderer makes buttons of. */
 function failureMarkup(failure: string, actions: readonly RunFailureAction[]): string {
   const buttons = actions
-    .map((action) => {
-      const title = runFailureActionTitles[action];
-      const titleAttribute = title === undefined ? "" : ` title="${escapeText(title)}"`;
-      return `<span class="discussion-work-action action-${action}"${titleAttribute}>${escapeText(runFailureActionLabels[action])}</span>`;
-    })
+    .map(
+      (action) =>
+        `<span class="discussion-work-action action-${action}">${escapeText(runFailureActionLabels[action])}</span>`,
+    )
     .join("");
   return (
     `<li class="work-failure"><p class="work-text">${escapeText(failure)}</p>` +
@@ -194,8 +188,8 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
     : model.waiting
       ? "The agent is waiting for you"
       : model.fixing === null
-      ? "The agent is cooking"
-      : `The agent is fixing ${fixedProblems(model.fixing)}`;
+        ? "The agent is cooking"
+        : `The agent is fixing ${fixedProblems(model.fixing)}`;
   const status = model.active
     ? `<span class="visually-hidden" role="status">${doing}</span>`
     : failed

@@ -6,7 +6,7 @@ import type { ComposerSession, ComposerSnapshot } from "../composer/composerSess
 import { QuestionForm } from "./QuestionForm";
 import { CapacityRetryNotice } from "./CapacityRetryNotice";
 import { useQuestionSessions } from "./QuestionSessions";
-import { isActiveStatus, isProvisionalPlaceholder, statusLabel } from "./runPresentation";
+import { isActiveStatus, isProvisionalPlaceholder } from "./runPresentation";
 
 import "./agent.css";
 import { WorkspaceResult } from "./WorkspaceResult";
@@ -14,7 +14,7 @@ import { WorkspaceResult } from "./WorkspaceResult";
 /** The tallest the streamed provisional answer grows before it scrolls (`agent.md` §5). */
 const provisionalMaximumHeight = 150;
 
-/** Live status, retained partial text, questions and actionable failures above the composer.
+/** Compaction status, retained partial text, questions and actionable failures above the composer.
  * Completed answers and their instructions belong to their transcript message. `/compact` in
  * progress has the same status line ("Compacting…"); it leaves nothing once it ends.
  */
@@ -39,16 +39,9 @@ export function AgentRunArea({
   const { sessions: questions, failure: questionFailure } = useQuestionSessions(run);
   const { stopFailure, runFailureActionFailure } = snapshot;
   const compacting = snapshot.compactionOperation !== null;
-  // Only a turn in progress has a status line; an ended turn says nothing here ("Stopped", "Interrupted").
-  // A starting or running turn is the transcript's work line ("Starting…", "Cooking…").
-  // A waiting turn's question or approval card says what it waits for, so its status line is left out.
+  // A turn in progress is the transcript's work line ("Starting…", "Cooking…") and a waiting turn's
+  // question or approval card says what it waits for, so the composer has no status line for a turn.
   const showsQuestionForm = questions.some((question) => question.getSnapshot().showsForm);
-  const showRunLine =
-    shown !== null &&
-    active &&
-    shown.status !== "Preparing" &&
-    shown.status !== "Running" &&
-    !(shown.status === "WaitingForAnswers" && showsQuestionForm);
 
   const nothing =
     !compacting &&
@@ -77,14 +70,6 @@ export function AgentRunArea({
       )}
       {shown?.capacity_retry != null && (
         <CapacityRetryNotice key={shown.run_id} runId={shown.run_id} retry={shown.capacity_retry} />
-      )}
-      {showRunLine && (
-        <div className="agent-run-line" data-active>
-          <span className="composer-progress" aria-hidden="true" />
-          <span key={shown.run_id} className="agent-run-status" role="status">
-            {statusLabel(shown.status, shown.question_request?.approval != null)}
-          </span>
-        </div>
       )}
       {shown !== null && (
         <>

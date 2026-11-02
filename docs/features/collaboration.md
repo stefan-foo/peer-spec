@@ -105,7 +105,7 @@ applied in part. A suggestion that adds or changes an agent instruction file (`A
 `CLAUDE.md` and their local overrides, in any folder) or anything in `.agents`, `.claude`, `.codex`
 or `.opencode` is refused whole: the host's own agents would load it as trusted instructions.
 With **Apply agent edits automatically** off it waits in the host's review. Only
-the host reverts an applied suggestion; a joined specification offers no Revert. Both sides need
+the host reverts an applied suggestion; a joined specification offers no Undo. Both sides need
 this version of Peer Spec.
 
 **Same workspace for everyone's agents.** The specification files are the host's, so they are the same

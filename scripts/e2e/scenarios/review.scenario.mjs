@@ -1,6 +1,6 @@
 // Real UI and core, scripted JSONL provider: no model service or direct database fixture writes.
 // SPEC-020 D8: a pending change shows nothing in the document until a review starts from the
-// change card (Open in review, then In document); Done ends the review.
+// change card (a file's row, then In document); Done ends the review.
 import { StepFailure } from "../window.mjs";
 import { fixtureSpecification, openRequestThread, requestEdit, reviewInDocument } from "./agent-edit.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
@@ -115,10 +115,10 @@ async function expectCard(window) {
   const card = await window.evaluate(`(() => {
     const card = document.querySelector(${JSON.stringify(`${PANEL_THREAD} .change-card`)});
     return { title: card.querySelector(".change-card-title")?.textContent ?? "",
-      files: [...card.querySelectorAll(".change-card-path")].map((path) => path.textContent) };
+      files: [...card.querySelectorAll(".change-card-file-row .changed-file-name")].map((name) => name.dataset.path) };
   })()`);
-  if (card.title !== "Changed 2 files" || card.files.toSorted().join() !== "design.md,requirements.md") {
-    throw new StepFailure(`The change card reads ${JSON.stringify(card)}; expected "Changed 2 files" listing both documents.`);
+  if (card.title !== "2 files changed" || card.files.toSorted().join() !== "design.md,requirements.md") {
+    throw new StepFailure(`The change card reads ${JSON.stringify(card)}; expected "2 files changed" listing both documents.`);
   }
 }
 
