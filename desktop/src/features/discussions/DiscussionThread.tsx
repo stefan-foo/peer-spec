@@ -21,6 +21,7 @@ import {
   setConversationResolved,
 } from "../../ipc/discussions";
 import { listDocuments } from "../../ipc/documents";
+import { sendOptionChoice } from "../../ipc/composer";
 import { describeFailure } from "../../ipc/host";
 
 import { RunInput } from "../agent/RunInput";
@@ -532,6 +533,23 @@ export function DiscussionThread({
     setEndRequest((count) => count + 1);
     reloadTranscript();
   }, [reloadTranscript]);
+  // An agent answer's options (SPEC-034 D10): a choice goes back as the person's next message, which
+  // the core words and checks; "Something else…" hands the focus to the composer.
+  const chooseOptions = useCallback(
+    (messageId: string, indices: number[]) => {
+      if (selectedId === null) return;
+      setActionFailure(null);
+      sendOptionChoice(selectedId, messageId, indices).then(posted, (error: unknown) => {
+        setActionFailure(`The choice could not be sent: ${describeFailure(error)}`);
+        reloadTranscript();
+      });
+    },
+    [selectedId, posted, reloadTranscript],
+  );
+  const [composerFocus, setComposerFocus] = useState(0);
+  const chooseOtherOption = useCallback(() => {
+    setComposerFocus((count) => count + 1);
+  }, []);
   // Copy on a message copies its text as its author wrote it; the surface writes the clipboard.
   const [instructionsFor, setInstructionsFor] = useState<{ conversationId: string; runId: string } | null>(
     null,
@@ -997,6 +1015,8 @@ export function DiscussionThread({
           onShowInstructions={showInstructions}
           onOpenAttachment={openMessageAttachment}
           onRunFailureAction={failure.act}
+          onChooseOptions={chooseOptions}
+          onChooseOtherOption={chooseOtherOption}
           onEscape={sideChat === undefined ? panel?.onBack : sideChatParts.onEscape}
           overlay={
             replyDraftOfThread !== null && (messageSelection !== null || replying !== null) ? (
@@ -1092,6 +1112,7 @@ export function DiscussionThread({
         presentation={presentation}
         onPosted={posted}
         suggestedPrompt={working === null ? suggestedPromptFor(messages ?? noMessages) : null}
+        focusRequest={composerFocus}
       />
       {editing && editable !== undefined && (
         <EditMessageDialog

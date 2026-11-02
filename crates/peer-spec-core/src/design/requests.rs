@@ -21,7 +21,9 @@
 //! `agent` calls [`request_context`](super::request_context) for the turn context.
 use super::views::{BlockedReason, DesignViewAccounting};
 use crate::agent::{AgentChoice, SubmitReceipt};
-use crate::anchors::{AnchorKind, ElementPlace, ElementScope, Region, SourceAnchor, StandIn};
+use crate::anchors::{
+    AnchorKind, DesignPoint, ElementPlace, ElementScope, Region, SourceAnchor, StandIn,
+};
 use crate::conversations::{
     ComposerPreferences, ComposerRecipient, DiscussionOwner, DiscussionScope, DiscussionVisibility,
     Submission,
@@ -139,6 +141,33 @@ pub(crate) fn upgrade_to_42(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
+/// Schema 45 → 46 (SPEC-034 D8): a design place may be a point, and a request's picture may be a
+/// close-up of one of its places. `design_places` is rebuilt so its kind check admits `Point`
+/// (every row is copied unchanged); `design_pictures` gains a nullable `place` column, which no
+/// existing picture has. A schema 45 build refuses the upgraded store.
+pub(crate) fn upgrade_to_46(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE TABLE design_places_v46 (
+            owner_kind TEXT NOT NULL CHECK(owner_kind IN ('Draft','Message')),
+            owner_id TEXT NOT NULL,
+            number INTEGER NOT NULL CHECK(number BETWEEN 1 AND 24),
+            kind TEXT NOT NULL CHECK(kind IN ('Element','Screen','Area','Point')),
+            specification_id TEXT NOT NULL,
+            screen_path TEXT NOT NULL,
+            screen_node TEXT,
+            source_revision TEXT NOT NULL,
+            evidence TEXT NOT NULL,
+            evidence_digest TEXT NOT NULL,
+            words TEXT NOT NULL,
+            details TEXT NOT NULL,
+            PRIMARY KEY(owner_kind,owner_id,number)
+         );
+         INSERT INTO design_places_v46 SELECT * FROM design_places;
+         ALTER TABLE design_pictures ADD COLUMN place INTEGER CHECK(place BETWEEN 1 AND 24);",
+    )?;
+    crate::storage::rebuild_table(connection, "design_places", "design_places_v46")
+}
+
 /// Deletes the design requests, places and checks of a discussion's messages, inside the
 /// discussion's deletion transaction and before its messages go (their picture rows go with each
 /// message by trigger). Design drafts belong to a design, not a discussion, and are kept.
@@ -254,6 +283,15 @@ pub enum DesignPlaceTarget {
     Screen,
     /// An area drawn on the screen.
     Area { region: Region },
+    /// A point a person pointed at (SPEC-034 D8), anchored on the element under it like
+    /// [`Self::Element`].
+    Point {
+        offset: u64,
+        #[serde(deserialize_with = "required_option")]
+        #[cfg_attr(feature = "specta", specta(type = Option<StandIn>))]
+        stand_in: Option<StandIn>,
+        point: DesignPoint,
+    },
 }
 
 impl DesignPlaceTarget {
@@ -262,6 +300,7 @@ impl DesignPlaceTarget {
             Self::Element { .. } => "Element",
             Self::Screen => "Screen",
             Self::Area { .. } => "Area",
+            Self::Point { .. } => "Point",
         }
     }
 
@@ -270,6 +309,16 @@ impl DesignPlaceTarget {
             Self::Element { offset, stand_in } => ElementPlace::Element {
                 offset: *offset,
                 stand_in: stand_in.clone(),
+                point: None,
+            },
+            Self::Point {
+                offset,
+                stand_in,
+                point,
+            } => ElementPlace::Element {
+                offset: *offset,
+                stand_in: stand_in.clone(),
+                point: Some(*point),
             },
             Self::Screen => ElementPlace::WholeDesign { region: None },
             Self::Area { region } => ElementPlace::WholeDesign {
@@ -296,13 +345,18 @@ impl DesignPlaceTarget {
         let landmarks = anchor.element().ok_or_else(|| {
             WorkbenchError::RecoveryRequired("A stored design place has no element anchor.".into())
         })?;
-        match (kind, landmarks.scope, landmarks.region) {
-            ("Element", ElementScope::Element, None) => Ok(Self::Element {
+        match (kind, landmarks.scope, landmarks.region, landmarks.point) {
+            ("Element", ElementScope::Element, None, None) => Ok(Self::Element {
                 offset: anchor.range().start(),
                 stand_in: landmarks.stand_in.clone(),
             }),
-            ("Screen", ElementScope::WholeDesign, None) => Ok(Self::Screen),
-            ("Area", ElementScope::WholeDesign, Some(region)) => Ok(Self::Area { region }),
+            ("Point", ElementScope::Element, None, Some(point)) => Ok(Self::Point {
+                offset: anchor.range().start(),
+                stand_in: landmarks.stand_in.clone(),
+                point,
+            }),
+            ("Screen", ElementScope::WholeDesign, None, None) => Ok(Self::Screen),
+            ("Area", ElementScope::WholeDesign, Some(region), None) => Ok(Self::Area { region }),
             _ => Err(WorkbenchError::RecoveryRequired(
                 "A stored design place does not match its anchor.".into(),
             )),
@@ -592,6 +646,9 @@ pub struct CapturedPicture {
     pub screen_path: String,
     /// The variant shown (1–3) for a Variations request; `None` for every other action.
     pub variant: Option<u8>,
+    /// The number of the point or area this picture is a close-up of (SPEC-034 D8); `None` for
+    /// the picture of the whole screen.
+    pub place: Option<u8>,
     pub result: CaptureResult,
 }
 
@@ -610,6 +667,8 @@ pub(super) struct PreparedPicture {
     /// The screen as its place names it.
     screen_path: String,
     variant: Option<u8>,
+    /// The point or area a close-up shows; `None` for a whole screen.
+    place: Option<u8>,
     content: PreparedContent,
 }
 
@@ -647,6 +706,7 @@ impl PreparedPicture {
         Ok(Self {
             screen_path,
             variant,
+            place: None,
             content,
         })
     }
@@ -674,8 +734,9 @@ enum PreparedContent {
 }
 
 /// Checks the pictures of a request whose places are `places` (REQ-183): at most
-/// [`MAXIMUM_PICTURES`], each of a screen a place is on, once per screen and variant, a variant
-/// only for Variations, a failure with a reason, and each image through
+/// [`MAXIMUM_PICTURES`], each of a screen a place is on, once per screen, variant and close-up, a
+/// variant only for Variations, a close-up only of a point or area on that screen (SPEC-034 D8),
+/// a failure with a reason, and each image through
 /// [`crate::attachments::inspect`] as a PNG or JPEG of at most [`MAXIMUM_PICTURE_EDGE`] pixels a
 /// side, named `screen-‹n›.png` (or `.jpg`) by its order. Errors: `Limit` for too many pictures,
 /// an oversized image or reason; `InvalidInput` for anything else.
@@ -717,20 +778,34 @@ fn prepare_pictures(
                 ));
             }
         }
-        if prepared
-            .iter()
-            .any(|earlier| earlier.screen_path == screen_path && earlier.variant == picture.variant)
-        {
+        if let Some(number) = picture.place {
+            let shown = places.iter().any(|place| {
+                place.number == number
+                    && place.screen_path == screen_path
+                    && matches!(
+                        place.target,
+                        DesignPlaceTarget::Point { .. } | DesignPlaceTarget::Area { .. }
+                    )
+            });
+            if !shown || picture.variant.is_some() {
+                return Err(WorkbenchError::InvalidInput(
+                    "A close-up is of a point or area of the request on its screen.".into(),
+                ));
+            }
+        }
+        if prepared.iter().any(|earlier| {
+            earlier.screen_path == screen_path
+                && earlier.variant == picture.variant
+                && earlier.place == picture.place
+        }) {
             return Err(WorkbenchError::InvalidInput(format!(
                 "{screen_path} has more than one picture."
             )));
         }
-        prepared.push(PreparedPicture::check(
-            index + 1,
-            screen_path,
-            picture.variant,
-            picture.result,
-        )?);
+        prepared.push(PreparedPicture {
+            place: picture.place,
+            ..PreparedPicture::check(index + 1, screen_path, picture.variant, picture.result)?
+        });
     }
     Ok(prepared)
 }
@@ -798,8 +873,8 @@ pub(super) fn attach_pictures(
         };
         transaction.execute(
             "INSERT INTO design_pictures(message_id,ordinal,role,screen_path,variant,
-                 attachment_ordinal,no_picture_reason)
-             VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                 attachment_ordinal,no_picture_reason,place)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
             params![
                 message_id,
                 ordinal,
@@ -807,7 +882,8 @@ pub(super) fn attach_pictures(
                 picture.screen_path,
                 picture.variant,
                 attachment_ordinal,
-                reason
+                reason,
+                picture.place
             ],
         )?;
     }
@@ -824,6 +900,8 @@ pub struct MessageDesignPicture {
     pub screen_path: String,
     /// The variant shown (1–3) for a Variations request; `None` otherwise.
     pub variant: Option<u8>,
+    /// The point or area of the request a close-up shows (SPEC-034 D8); `None` for a screen.
+    pub place: Option<u8>,
     pub role: super::request_context::PictureRole,
     pub content: DesignPictureContent,
 }
@@ -843,6 +921,7 @@ pub enum DesignPictureContent {
 struct PictureColumns {
     screen_path: String,
     variant: Option<u8>,
+    place: Option<u8>,
     role: super::request_context::PictureRole,
     attachment_id: Option<String>,
     no_picture_reason: Option<String>,
@@ -869,6 +948,7 @@ pub(crate) fn message_pictures_from_json(
             Ok(MessageDesignPicture {
                 screen_path: row.screen_path,
                 variant: row.variant,
+                place: row.place,
                 role: row.role,
                 content,
             })
@@ -981,7 +1061,10 @@ impl StoredPlace {
         match &self.target {
             DesignPlaceTarget::Screen => "the whole screen".into(),
             DesignPlaceTarget::Area { .. } => "the area".into(),
-            DesignPlaceTarget::Element { .. } => match self.anchor.element() {
+            DesignPlaceTarget::Point { .. } | DesignPlaceTarget::Element { .. } => match self
+                .anchor
+                .element()
+            {
                 Some(landmarks) if !landmarks.text_excerpt.is_empty() => {
                     let excerpt: String = landmarks.text_excerpt.chars().take(60).collect();
                     format!("{} “{excerpt}”", landmarks.tag)
@@ -1473,6 +1556,14 @@ impl Workbench {
                         DesignPlaceTarget::Element { stand_in, .. } => DesignPlaceTarget::Element {
                             offset: attachment.range().start(),
                             stand_in: stand_in.clone(),
+                        },
+                        // The point stays where it was pointed at on the screen.
+                        DesignPlaceTarget::Point {
+                            stand_in, point, ..
+                        } => DesignPlaceTarget::Point {
+                            offset: attachment.range().start(),
+                            stand_in: stand_in.clone(),
+                            point: *point,
                         },
                         other => other.clone(),
                     };

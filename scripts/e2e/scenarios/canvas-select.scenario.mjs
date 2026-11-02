@@ -6,7 +6,7 @@
 // region per screen with a picture each. A click on a screen's label with Select selects the whole screen
 // ("Whole design · ‹screen›"). Double-clicking Verify's label opens it: the other screens fade, the bar
 // shows "Canvas", the screen and its size, a request there is on screens/verify.html, and Esc returns.
-// More ▸ Link to screen… on Sign in's Continue draws a step line that follows the pointer, and a click on
+// the menu's Link to screen… on Sign in's Continue draws a step line that follows the pointer, and a click on
 // Welcome writes the step from #continue.
 // Light and dark at 1400 and 900 px. First of all, the process working set with no live screen, with 12
 // live screens (a 12-screen canvas at 50 %) and after they stopped, logged for evidence/t6.3-canvas-memory.md. Needs the fake-codex
@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { StepFailure } from "../window.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject, FIXTURE_SPECIFICATION, PANEL_TOGGLE, panelState, selectedFileTab, setRecipient } from "./fixture-project.mjs";
-import { chooseMenuEntry, DIALOG, DIALOG_FIELD, dialogState, openDesignRequest, TRAY } from "./design-steps.mjs";
+import { chooseMenuEntry, DIALOG, DIALOG_FIELD, clickDialogField, dialogState, openDesignRequest, SELECTION_MENU, selectionMenuEntries, TRAY } from "./design-steps.mjs";
 import { openCanvasDocument } from "./canvas-view.scenario.mjs";
 
 export const name = "canvas-select";
@@ -77,22 +77,46 @@ async function framePoint(window, id, selector) {
   return { x: frame.left + inner.x * frame.scale, y: frame.top + inner.y * frame.scale };
 }
 
-/** Clicks `selector` in screen `id` until `done`, as the probe may need a moment after Select reaches it. */
+/**
+ * Clicks `selector` in screen `id` until `done`. The probe takes Select a moment after the frame is
+ * marked as picking, and a click before that, or one the frame drops while it takes focus, does
+ * nothing; so each try first hovers until the screen shows a hover mark (hovering changes nothing).
+ * A plain click is repeated while nothing changed, since picking the same element again is
+ * harmless; a Shift-click is not idempotent (a second one on a kept element unkeeps it), so it is
+ * sent once and given longer.
+ */
 async function pickOnScreen(window, id, selector, description, done, { shift = false } = {}) {
   await window.waitUntil(`${id} to hold Select`, () => window.evaluate(`document.querySelector('.canvas-screen[data-node-id="${id}"][data-picking] iframe') !== null`), { timeout: 15_000 });
-  // A click repeats only while nothing changed: a second Shift-click on a kept element would unkeep it.
   const state = () => window.evaluate(`document.querySelector(".design-selection-dialog .comment-composer-quote")?.textContent ?? null`);
-  await window.waitUntil(description, async () => {
-    const before = await state();
-    const point = await framePoint(window, id, selector);
-    await window.hoverAt(point.x, point.y);
-    await window.clickAt(point.x, point.y, { shift });
-    await window.waitUntil("the click to reach the canvas", async () => (await done()) || (await state()) !== before, { timeout: 2_000 }).catch(() => undefined);
-    return done();
-  }, { timeout: 15_000 }).catch(async (error) => {
+  const hovered = () => window.evaluate(`document.querySelector('.canvas-places-screen[data-node-id="${id}"] .design-mark[data-kind="hover"]') !== null`);
+  // A move to the same point fires no new mousemove, so each hover moves by a pixel.
+  let nudge = 0;
+  const click = async () => {
+    let point = null;
+    await window.waitUntil(`the hover mark on ${selector} of ${id}`, async () => {
+      point = await framePoint(window, id, selector);
+      nudge = 1 - nudge;
+      await window.hoverAt(point.x + nudge, point.y);
+      return hovered();
+    }, { timeout: 15_000 });
+    await window.clickAt(point.x + nudge, point.y, { shift });
+  };
+  try {
+    if (shift) {
+      await click();
+      await window.waitUntil(description, done, { timeout: 10_000 });
+    } else {
+      await window.waitUntil(description, async () => {
+        const before = await state();
+        await click();
+        await window.waitUntil("the click to reach the canvas", async () => (await done()) || (await state()) !== before, { timeout: 3_000 }).catch(() => undefined);
+        return done();
+      }, { timeout: 20_000 });
+    }
+  } catch (error) {
     await window.screenshot(`failed-${id}`);
     throw new StepFailure(`${error.message} The quote line reads ${JSON.stringify(await state())}.`);
-  });
+  }
 }
 
 /** Drags with the real mouse from window point `from` to `to`. */
@@ -267,7 +291,6 @@ export async function run(app) {
   await pickOnScreen(window, "sign-in", "#title", "the dialog on Sign in's heading", () => dialogOpen(window));
   let dialog = await dialogState(window);
   check(dialog.quote.includes(signIn), `The quote line reads ${JSON.stringify(dialog.quote)}; expected it to name ${signIn}.`);
-  check(await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}) === null`), "Selecting a canvas element opened an agent request.");
   await pickOnScreen(window, "verify", "#title", "Verify's heading to join the request", async () => (await dialogState(window))?.quote === "2 elements on 2 screens", { shift: true });
   check(await window.evaluate(`document.querySelector(${JSON.stringify(TRAY)}) !== null`), "The kept place on Sign in is not in the tray.");
   const drawnMarks = () =>
@@ -282,7 +305,7 @@ export async function run(app) {
   await window.screenshot("01-two-screens");
   await openDesignRequest(window);
   await setRecipient(window, DIALOG, "own_agent");
-  await window.click(DIALOG_FIELD);
+  await clickDialogField(window);
   await window.type("Make these headings match");
   await window.waitUntil("the field to hold the words", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}).value.includes("match")`));
   await window.press("Enter");
@@ -322,7 +345,7 @@ export async function run(app) {
   );
   await window.screenshot("03-area-across-screens");
   await openDesignRequest(window);
-  await window.click(DIALOG_FIELD);
+  await clickDialogField(window);
   await window.type("Line these up");
   await window.press("Enter");
   await window.waitUntil("the area request to post", async () => !(await dialogOpen(window)), { timeout: 30_000 });
@@ -348,24 +371,18 @@ export async function run(app) {
   await window.press("Escape");
   await window.waitUntil("the dialog to close", async () => !(await dialogOpen(window)));
 
-  // Link to screen… (REQ-234.1): More ▸ Link to screen… on Sign in's Continue button draws a step line from
+  // Link to screen… (REQ-234.1): the menu's Link to screen… on Sign in's Continue button draws a step line from
   // it that follows the pointer; a click on Welcome writes a step from #continue.
   const canvasFile = join(specificationDirectory, CANVAS);
   const beforeLink = readFileSync(canvasFile, "utf8");
   await pickOnScreen(window, "sign-in", "#continue", "the dialog on Sign in's Continue", () => dialogOpen(window));
   await openDesignRequest(window);
-  const linkEntry = await window.waitUntil("Link to screen… in More", () =>
-    window.evaluate(`(() => {
-      const menu = '[role="menu"][aria-label="More"]';
-      if (document.querySelector(menu) === null) {
-        [...document.querySelectorAll(${JSON.stringify(`${DIALOG} .design-tool-strip button`)})].find((button) => button.textContent === "More" && !button.disabled)?.click();
-      }
-      const entry = [...document.querySelectorAll(menu + " .ps-menu-item")].find((item) => item.querySelector(".ps-menu-label")?.textContent === "Link to screen…");
-      return entry === undefined ? null : { disabled: entry.disabled, title: entry.title };
-    })()`), { timeout: 10_000 });
+  const linkEntry = await window.waitUntil("Link to screen… in the menu", async () => (await selectionMenuEntries(window)).find((entry) => entry.label === "Link to screen…") ?? null, { timeout: 10_000 });
   check(!linkEntry.disabled, `Link to screen… is off on a canvas: ${JSON.stringify(linkEntry.title)}.`);
+  await window.click(SELECTION_MENU);
+  await window.waitForSelector('[role="menu"]');
   await window.screenshot("04a-link-menu");
-  await window.evaluate(`[...document.querySelectorAll('[role="menu"][aria-label="More"] .ps-menu-item')].find((item) => item.querySelector(".ps-menu-label")?.textContent === "Link to screen…").click()`);
+  await chooseMenuEntry(window, "Link to screen…");
   await window.waitUntil("the step line", () => window.evaluate(`document.querySelector(".canvas-arrange-drag line") !== null && document.querySelector(${JSON.stringify(DIALOG)}) === null`), { timeout: 5_000 });
   const welcomeBox = await centreOf(window, '.canvas-screen[data-node-id="welcome"]');
   for (const step of [0.5, 1]) {

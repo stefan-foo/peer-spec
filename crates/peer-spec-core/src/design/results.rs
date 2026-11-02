@@ -623,7 +623,7 @@ impl Workbench {
                 region: *region,
             }),
             DesignPlaceTarget::Screen => Ok(ResultPlace::Screen),
-            DesignPlaceTarget::Element { .. } => {
+            DesignPlaceTarget::Element { .. } | DesignPlaceTarget::Point { .. } => {
                 let bytes = read_object(self.core.directory(), revision)?;
                 let original = crate::discussions::retained_source(
                     self.core.directory(),

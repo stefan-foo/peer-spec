@@ -21,6 +21,7 @@ import {
 } from "../discussions/DiscussionsContext";
 import {
   type DrawnBox,
+  type FramePoint,
   type PlaceScreen,
   type SelectedPlace,
   areaPlace,
@@ -29,11 +30,12 @@ import {
   onScreenOf,
   pickedPlace,
   placeKey,
+  pointPlace,
   screenPlace,
 } from "./designSelection";
 import type { DesignDraftControls } from "./useDesignDraft";
 
-/** The element, area or whole screen the selection dialog is open on, with the composer it writes in. */
+/** The element, point, area or whole screen the selection dialog is open on, with the composer it writes in. */
 export interface DesignSelection {
   place: SelectedPlace;
   /**
@@ -90,8 +92,9 @@ export interface DesignSelectionContext {
  * with text keeps it, and the same element at the same revision reopens the same composer. An
  * area drawn with the Area tool is selected the same way (REQ-236.1); Shift held while drawing
  * adds it, and an area across screens keeps one region per screen. A whole screen (SCN-490) is
- * selected the same way too. While a discussion waits to be reattached, a pick attaches it
- * (REQ-182.3).
+ * selected the same way too. A point pointed at with the pointing tool (SPEC-034 D8) always adds:
+ * the open selection is kept as a place first, so each pin gets the next number. While a
+ * discussion waits to be reattached, a pick attaches it (REQ-182.3).
  */
 export function useDesignSelection(context: DesignSelectionContext) {
   const { specificationId, scope, screen, controls, onPicked, onDoubleClick } = context;
@@ -398,6 +401,23 @@ export function useDesignSelection(context: DesignSelectionContext) {
     [settleInScope, specificationId, onPicked, choose],
   );
 
+  /**
+   * A point pointed at with the pointing tool (SPEC-034 D8) at `at` (the frame's CSS pixels), on the
+   * element the frame reported under it (`picked`). It adds a numbered pin: the open selection is
+   * kept as a place first.
+   */
+  const selectPoint = useCallback(
+    (picked: DesignPick, at: FramePoint) => {
+      settleInScope(async (stale) => {
+        const on = latest.current.screen;
+        if (on === null) return;
+        onPicked();
+        await choose(pointPlace(picked, at, specificationId, on), { shift: true, double: false }, stale);
+      });
+    },
+    [settleInScope, specificationId, onPicked, choose],
+  );
+
   /** A screen chosen as a whole, with no element (SCN-490; `shift` adds it). */
   const selectScreen = useCallback(
     (on: PlaceScreen, shift: boolean) => {
@@ -424,7 +444,7 @@ export function useDesignSelection(context: DesignSelectionContext) {
     [settleInScope, cancel],
   );
 
-  /** Another place (the tool strip): the open selection becomes a kept place and the dialog closes. */
+  /** Another place (the selection menu): the open selection becomes a kept place and the dialog closes. */
   const anotherPlace = useCallback(() => {
     settleInScope(async (stale) => {
       const current = selectionNow.current;
@@ -453,6 +473,7 @@ export function useDesignSelection(context: DesignSelectionContext) {
     failure,
     dismissFailure,
     pick,
+    selectPoint,
     selectArea,
     selectScreen,
     clear,

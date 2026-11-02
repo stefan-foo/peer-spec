@@ -85,6 +85,40 @@ impl Engine {
         serde_json::from_slice(&reply.result).map_err(|_| CaptureFailure::Unreadable)
     }
 
+    /// Evaluates `expression` in the page (awaiting a promise when `promise`) and returns its
+    /// value, `null` when it has none. Errors: those of [`Self::call`], and
+    /// [`CaptureFailure::Refused`] with the exception's text when the expression throws.
+    pub(super) fn evaluate(
+        &self,
+        expression: &str,
+        promise: bool,
+        timeout: Duration,
+    ) -> Result<serde_json::Value, CaptureFailure> {
+        let result = self.call(
+            "Runtime.evaluate",
+            serde_json::json!({
+                "expression": expression,
+                "awaitPromise": promise,
+                "returnByValue": true,
+            }),
+            timeout,
+        )?;
+        if let Some(exception) = result.get("exceptionDetails") {
+            let text = exception
+                .get("exception")
+                .and_then(|exception| exception.get("description"))
+                .or_else(|| exception.get("text"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("the page's script failed");
+            return Err(CaptureFailure::Refused(text.to_owned()));
+        }
+        Ok(result
+            .get("result")
+            .and_then(|value| value.get("value"))
+            .cloned()
+            .unwrap_or(serde_json::Value::Null))
+    }
+
     /// Sends the message `message(id)` under a fresh id and waits up to `timeout` for its reply.
     fn send(
         &self,

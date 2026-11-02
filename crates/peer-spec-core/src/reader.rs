@@ -32,7 +32,18 @@ pub(crate) const DOCUMENT_MARKDOWN: Options = MESSAGE_MARKDOWN.union(Options::EN
 /// A citation is emitted as `<a data-ps-citation="<path>" data-ps-citation-line="<line>">`; the
 /// host maps it to a URL (see [`crate::renderer_protocol`]).
 pub(crate) fn render_message(source: &str) -> String {
-    render(source, None)
+    render(source, MESSAGE_MARKDOWN, None)
+}
+
+/// [`render_message`] for an agent's thought or earlier message in its reported work (SPEC-034
+/// D5): the same inert rendering without task-list checkboxes, since a work row holds display-only
+/// text and no controls.
+pub(crate) fn render_work_text(source: &str) -> String {
+    render(
+        source,
+        Options::ENABLE_TABLES.union(Options::ENABLE_STRIKETHROUGH),
+        None,
+    )
 }
 
 /// [`render_message`] for a discussion message read on this device: each agent or person token
@@ -45,22 +56,63 @@ pub(crate) fn render_message(source: &str) -> String {
 /// exists, which opens like a document link, `<span class="peer-ref is-missing">` when it is gone
 /// (REQ-121.2) and `<span class="peer-ref is-unreadable">` when the specification could not be
 /// read, each with a tooltip that says so. A passage's tooltip is its quoted text (D19).
+///
+/// The message's first options block outside quotes (`options_block`, SPEC-034 D10) becomes its
+/// cards or page card, with the options in `chosen` (0-based) marked as the person's choice; an
+/// invalid or later options block stays a code block that says why.
 pub(crate) fn render_discussion_message(
     source: &str,
     tokens: &PeerTokenReader,
     references: &MessageReferences,
+    chosen: Option<&[u32]>,
 ) -> String {
-    render(source, Some((tokens, references)))
+    render(source, MESSAGE_MARKDOWN, Some((tokens, references, chosen)))
 }
 
-fn render(source: &str, readers: Option<(&PeerTokenReader, &MessageReferences)>) -> String {
+fn render(
+    source: &str,
+    extensions: Options,
+    readers: Option<(&PeerTokenReader, &MessageReferences, Option<&[u32]>)>,
+) -> String {
     let mut literal_depth = 0;
     let mut quoted = 0usize;
     let mut wrappers = Vec::new();
     // Inside a token or reference: its words are replaced by its label, then its element closes.
     let mut replaced: Option<&'static str> = None;
-    let parser = Parser::new_ext(source, MESSAGE_MARKDOWN).into_offset_iter();
+    // Inside an options block: its source so far; and whether the message already had one.
+    let mut options_source: Option<String> = None;
+    let mut options_seen = false;
+    let parser = Parser::new_ext(source, extensions).into_offset_iter();
     let events = parser.map(|(event, range)| {
+        if let Some((_, references, chosen)) = readers
+            && options_source.is_some()
+        {
+            match event {
+                Event::End(TagEnd::CodeBlock) => {
+                    let block = options_source.take().unwrap_or_default();
+                    let first = !options_seen;
+                    options_seen = true;
+                    return Event::Html(
+                        crate::options_block::markup(&block, first, references, chosen).into(),
+                    );
+                }
+                Event::Text(text) => {
+                    if let Some(block) = options_source.as_mut() {
+                        block.push_str(&text);
+                    }
+                }
+                _ => {}
+            }
+            return Event::Html(CowStr::Borrowed(""));
+        }
+        if let Event::Start(Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(info))) = &event
+            && quoted == 0
+            && readers.is_some()
+            && crate::options_block::names_block(info)
+        {
+            options_source = Some(String::new());
+            return Event::Html(CowStr::Borrowed(""));
+        }
         if let Some(closing) = replaced {
             if matches!(event, Event::End(TagEnd::Link)) {
                 replaced = None;
@@ -71,7 +123,7 @@ fn render(source: &str, readers: Option<(&PeerTokenReader, &MessageReferences)>)
         if let Event::Start(Tag::Link { dest_url, .. }) = &event
             && literal_depth == 0
             && quoted == 0
-            && let Some((tokens, references)) = readers
+            && let Some((tokens, references, _)) = readers
         {
             if let Some(label) = crate::extension_commands::canonical_label(dest_url) {
                 replaced = Some("</span>");
@@ -853,7 +905,7 @@ mod tests {
         let source = format!(
             "{command}\n\n`{command}`\n\n> {command}\n\n[wrong](peer-command:not/valid/path)"
         );
-        let html = super::render_discussion_message(&source, &tokens, &references);
+        let html = super::render_discussion_message(&source, &tokens, &references, None);
         assert_eq!(html.matches("class=\"peer-command\"").count(), 1, "{html}");
         assert!(html.contains(">/event-demo:design</span>"), "{html}");
         assert!(

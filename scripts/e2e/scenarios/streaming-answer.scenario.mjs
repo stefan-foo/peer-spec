@@ -1,7 +1,8 @@
 // SPEC-026 D12, D13 on the real window: a held fake-Codex turn has streamed a reasoning summary and
-// the start of its answer. The reasoning reads as plain text (no Markdown markers), the answer
+// the start of its answer. The reasoning reads as rendered Markdown (no source markers), the answer
 // preview is Markdown (a heading and a list), and after release the posted message has the same
-// heading and list where the preview had them. Light and dark screenshots.
+// heading and list where the preview had them. Light and dark screenshots. SPEC-034 D5: the turn's earlier
+// commentary message is not part of the answer; once posted, "Worked for" opens it as a plain row in the steps.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,12 +20,13 @@ import {
 
 export const name = "streaming-answer";
 export const description =
-  "a held turn shows its reasoning summary as plain text and its streaming answer as Markdown (heading and list); the posted message has the same blocks in the same place; light and dark";
+  "a held turn shows its reasoning summary and its streaming answer as rendered Markdown (bold; heading and list); the posted message has the same blocks in the same place; its earlier commentary is a plain row under Worked for; light and dark";
 
 const QUESTION = "Question with a Markdown answer";
 const TRANSCRIPT_FRAME = `${PANEL_THREAD} iframe.content-surface-frame`;
 const ANSWER = "## Findings\n\n- one\n- two";
 const REASONING = ["**Checking the retry rules**", "\n\nThe `timeout` rule applies to every attempt."];
+const COMMENTARY = "Now check the retry rules.";
 
 /** The provider's final text for `markdown`: the plain Markdown reply the core reads as the finished answer (SPEC-026 D1). */
 const finalAnswer = (markdown) => markdown;
@@ -59,7 +61,7 @@ export async function run(app) {
   const split = finalText.indexOf("- two") + "- two".length;
   await installFakeProvider(app, finalText, {
     releaseFile,
-    stream: { reasoning: REASONING, answerChunks: [finalText.slice(0, split)] },
+    stream: { commentary: [COMMENTARY], reasoning: REASONING, answerChunks: [finalText.slice(0, split)] },
   });
 
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
@@ -81,12 +83,13 @@ export async function run(app) {
     throw new StepFailure(`The answer preview reads ${JSON.stringify(preview)} (source markers: ${String(source)}).`);
   }
 
-  // SCN-428: the reasoning summary reads as plain text under the opened work line.
+  // SCN-428: the reasoning summary reads without Markdown markers under the opened work line, rendered (SPEC-034).
   await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work-toggle").click()`);
   await window.waitUntil("the reasoning step", async () => window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work.is-expanded .work-thought") !== null`), { timeout: 30_000 });
-  const reasoning = await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work .work-thought p").innerText`);
-  if (!reasoning.startsWith("Checking the retry rules") || !reasoning.includes("The timeout rule applies to every attempt.") || /[*`#]/.test(reasoning)) {
-    throw new StepFailure(`The reasoning reads ${JSON.stringify(reasoning)}.`);
+  const reasoning = await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work .work-thought .work-text").innerText`);
+  const bold = await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work .work-thought .work-text strong")?.textContent ?? null`);
+  if (!reasoning.startsWith("Checking the retry rules") || !reasoning.includes("The timeout rule applies to every attempt.") || /[*`#]/.test(reasoning) || bold !== "Checking the retry rules") {
+    throw new StepFailure(`The reasoning reads ${JSON.stringify(reasoning)} (bold: ${JSON.stringify(bold)}).`);
   }
   await window.setAppearance("Light");
   await window.screenshot("01-streaming-light");
@@ -96,7 +99,8 @@ export async function run(app) {
     if (appearance === "Dark") await window.screenshot("02-streaming-dark");
   }
 
-  // Released: the message is posted and the preview is gone; the blocks are where the preview had them.
+  // Released: the message is posted and the preview is gone; the blocks are where the preview had them
+  // (measured from the end of the work line, which now also holds the commentary row, SPEC-034 D5).
   writeFileSync(releaseFile, "release");
   await window.waitUntil(
     "the posted message",
@@ -115,4 +119,28 @@ export async function run(app) {
     }
   }
   await window.screenshot("03-posted-light");
+
+  // SPEC-034 D5: only the last message is the answer; "Worked for" opens the earlier one as a plain row.
+  const ANSWER_ARTICLE = "article.discussion-message.is-agent[id^='message-']";
+  const meta = await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector("${ANSWER_ARTICLE} .discussion-message-meta").textContent`);
+  // The answer's own blocks, without the work steps the body starts with.
+  const body = await window.evaluateInFrame(TRANSCRIPT_FRAME, `[...document.querySelector("${POSTED}").children].filter((block) => !block.matches(".discussion-work")).map((block) => block.textContent).join("")`);
+  if (!/ · Worked for \d/.test(meta) || body.includes(COMMENTARY)) {
+    throw new StepFailure(`The posted answer's name line reads ${JSON.stringify(meta)} and its body ${JSON.stringify(body)}.`);
+  }
+  // The steps opened while the turn ran stay open on the posted answer; open them otherwise.
+  await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work.is-expanded") === null && document.querySelector("${ANSWER_ARTICLE} .discussion-work-toggle").click()`);
+  await window.waitUntil("the commentary row", async () => window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work.is-expanded .work-commentary") !== null`), { timeout: 30_000 });
+  const row = await window.evaluateInFrame(TRANSCRIPT_FRAME, `(() => {
+    const rows = [...document.querySelectorAll(".discussion-work.is-expanded .discussion-work-steps > li")];
+    const text = document.querySelector(".discussion-work.is-expanded .work-commentary .work-text");
+    return { order: rows.map((row) => row.className), text: text.innerText, style: getComputedStyle(text).fontStyle };
+  })()`);
+  if (row.text !== COMMENTARY || row.style !== "normal" || row.order[0] !== "work-commentary" || row.order[1] !== "work-thought") {
+    throw new StepFailure(`The commentary row reads ${JSON.stringify(row)}.`);
+  }
+  await window.screenshot("04-worked-light");
+  await window.setAppearance("Dark");
+  await window.screenshot("05-worked-dark");
+  await window.setAppearance("Light");
 }

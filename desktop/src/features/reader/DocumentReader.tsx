@@ -536,6 +536,7 @@ export function DocumentReader({
           path,
           shownRevision,
           range,
+          target.diagramPlace,
         );
         const preferences = { ...draft.composer_preferences, to: { kind: target.mode } as const };
         if (!sameRecipient(preferences.to, draft.composer_preferences.to)) {
@@ -835,6 +836,7 @@ export function DocumentReader({
           draft={pointedCard}
           rect={pointedDraft.rect}
           kind={pointedDraft.kind}
+          diagramPlace={draftAnchors.get(pointedCard.id)?.original.diagram_place ?? null}
           quote={pointedQuote}
           onCancel={cancelPointedDraft}
           onPosted={pointedPosted}
@@ -847,7 +849,13 @@ export function DocumentReader({
       <SelectionCommentBar
         rect={rect}
         onChoose={(chosen) => {
-          startNewDiscussion({ mode: chosen, kind: "selection", selection: selected.selection, rect });
+          startNewDiscussion({
+            mode: chosen,
+            kind: "selection",
+            selection: selected.selection,
+            rect,
+            diagramPlace: null,
+          });
         }}
         onReference={
           openId === null
@@ -869,6 +877,7 @@ export function DocumentReader({
     startNewDiscussion,
     openId,
     referenceSelection,
+    draftAnchors,
   ]);
   // A marker opens its discussion's thread (or unposted composer) in the Discussions panel.
   const openMarker = useCallback(

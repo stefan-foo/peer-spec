@@ -18,6 +18,18 @@ Global discussion titles are optional. The first posted message supplies a short
 
 An agent may end its answer with a hidden trailer of up to three short replies the person is likely to send next (for example "Yes, make this change" after it offers to do something). The core removes the trailer from the answer and its streaming preview and stores the replies with the message. While that answer is the discussion's latest message, its owner sees the first reply as placeholder text in the empty composer addressed to their own agent. No reply buttons appear under the answer. **Tab** copies the suggestion into the editable draft and keeps focus there; it does not send. **Enter** then sends normally, using the composer's current model and reasoning level. Existing draft text is preserved, and Shift+Tab keeps normal focus navigation. A new message or a running turn removes the suggestion; other people's replies and composers addressed to Chat or another agent do not offer it. Focused validation: `npx vitest run src/features/composer/SkillInput.test.ts src/features/discussions/transcriptMarkup.test.ts` in `desktop/`; on Windows, `node scripts/e2e/run.mjs suggested-replies`.
 
+## Options in answers (desktop)
+
+An agent can offer a choice as cards (SPEC-034 D10). It writes one fenced block of the language `peer-spec-options` in its answer, holding JSON; only `options` and each `title` are required:
+
+```peer-spec-options
+{"question": "Which send button?", "multiple": false, "options": [
+  {"title": "Solid", "description": "Filled with the accent colour.", "preview": "<button>Send</button>"},
+  {"title": "Outline"}]}
+```
+
+The transcript shows the question, if any, and 2 to 4 quiet cards: a title, an optional line of text and an optional preview, a small piece of HTML and CSS shown in a frame with `sandbox=""` (no scripts, forms or navigation, no network, an opaque origin; the preview takes no pointer or focus). On your own agent's latest answer the cards are controls: a card sends **Option 2 — Outline** at once as your next message; with `"multiple": true` cards toggle and **Send** sends the chosen ones as a list. **Something else…** moves the focus to the composer. After a choice the cards stay, read-only, with the chosen ones marked; older answers, other people's agents' answers and a running turn's preview show the cards without controls. One choice per answer: the core checks again that the answer is still the latest (`send_option_choice`) and records the choice with its receipt. For a larger set the agent writes an HTML page into the specification and the block is `{"page": "proposals/buttons.html"}` (optional `title`, `description`, `question`); the card opens the page in the design view once it is in the specification. A block that breaks the format (more than 4 options, a page outside the specification, unknown fields, a second block) stays a visible code block whose tooltip says why. Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core options_block`, `pwsh scripts/test-core.ps1 -p peer-spec-core an_option_choice_is_sent_once`, `pwsh scripts/test-core.ps1 -p peer-spec-core renderer_protocol`; on Windows, `node scripts/e2e/run.mjs options`.
+
 ## Streaming answers
 
 Discussion answers now appear progressively in the live response area while Codex works. The answer text is shown as it arrives (the desktop app renders it as Markdown, see [the agent's work](agent-and-proposals.md#durable-agent-status-in-the-desktop-app)); a completed answer and the changes the agent made in its copy still pass the existing publication checks.
@@ -49,7 +61,7 @@ Row status comes from the core's summaries and queue, never from timing. A mark 
 **Comment anywhere.** The gutter "+" is gone. Commenting uses a **pointer mode** chosen with the document bar's control (a comment icon and two key caps, **C** for Chat and **A** for Your agent, blue while a mode is active; no mode names are shown) or with the same keys in the document:
 
 - With nothing selected, **C** or **A** enters Chat or Your agent pointer mode; the active key again or **Escape** leaves it. The control's buttons do the same. There is no Edit key: the agent decides whether a message asks or instructs. The control is disabled, with the reason in its tooltip, when no Markdown document is open in Read or when a viewer of a shared specification cannot comment.
-- In pointer mode the pointer targets a word (over a word, text cursor), the smallest element (over empty space inside a paragraph, list item, heading, table cell or code block, a small "+") or, by dragging, a selection. A diagram is targeted whole (normal pointer). One highlight box glides between targets in 110 ms and only fades under Reduce Motion.
+- In pointer mode the pointer targets a word (over a word, text cursor), the smallest element (over empty space inside a paragraph, list item, heading, table cell or code block, a small "+") or, by dragging, a selection. A diagram is targeted whole (normal pointer). In Your agent mode a click on a rendered Mermaid diagram also names the point and a drag the box you pointed at (fractions of the diagram, with its drawn size); the discussion stays anchored to the whole diagram, the composer's quote reads "point on diagram" or "area on diagram", and your agent receives the point or box with the anchor. The keyboard and Chat still target the whole diagram. One highlight box glides between targets in 110 ms and only fades under Reduce Motion.
 - With text selected outside pointer mode, a small bar over the selection offers **Chat** (C) and **Your agent** (A), and **Reference in message** (see `#` references).
 - Choosing a target opens a floating composer at it with To set by the mode (C: Chat, A: Your agent) and the usual send button; **Alt+1** switches To between Chat and Your agent inside any composer, and the To chip's menu offers the rest. The target is anchored through the core's rendered-selection resolution as a passage range (or a whole diagram), and anchor storage is unchanged.
 - The floating composer and selection controls cover the discussion connector wherever they overlap;
@@ -64,7 +76,7 @@ Row status comes from the core's summaries and queue, never from timing. A mark 
 
 Agent work steps, questions, run details, Stop, steering, the editing queue, review and Agent work are in [Agent runs in the desktop app](agent-and-proposals.md#agent-runs-in-the-desktop-app). Not in the desktop app yet: the list's file filter, the sharing interface of SPEC-015 REQ-093, deleting an unposted draft (clear its text instead).
 
-Validate with `npx vitest run src/features/discussions src/features/composer src/features/reader src/app` in `desktop/`, `cargo test -p peer-spec-desktop` (capabilities, the composer wire test and the bindings check) and `cargo test -p peer-spec-core renderer_protocol wire`. On screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs discussions-panel discussions comment-anywhere` covers the panel, its width priority, threads, pointer modes and pins.
+Validate with `npx vitest run src/features/discussions src/features/composer src/features/reader src/app` in `desktop/`, `cargo test -p peer-spec-desktop` (capabilities, the composer wire test and the bindings check) and `cargo test -p peer-spec-core renderer_protocol wire`. On screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs discussions-panel discussions comment-anywhere` covers the panel, its width priority, threads, pointer modes and pins, and a point and a box on a Mermaid diagram (`comment-anywhere`).
 
 **Rows that explain themselves.** The core derives a row's preview, last activity and attention from stored state (`DiscussionSummary.last_activity_at`, `preview`, `attention`; `DiscussionFilter::NeedsAttention`) and announces a change with `DiscussionGroupChanged`, so the list re-reads without polling; times update once a minute from one shared clock. Validate with `cargo test -p peer-spec-core --lib -- conversations::summaries wire:: agent::scheduling::presentation`.
 
@@ -108,8 +120,11 @@ as updates arrive. Short progress messages appear directly in the chat, outside 
 Active work updates keep the existing transcript, clock, reading position and change-card controls
 in place; a closed disclosure retains the latest steps without rebuilding its hidden list.
 When the turn ends its duration joins the
-name line's metadata on the right, **Sonnet 5.5 · Low · 1m 12s ›**; clicking that opens the same steps above the answer.
-A turn you stop is a regular ending, not a failure: its line becomes a muted **Stopped after 41s** (just **Stopped** when no duration was reported) under the agent's name, opening the steps when it reported any, with no red, icon or error. It stays until the next turn replaces it (`node scripts/e2e/run.mjs stop-turn`).
+name line's metadata on the right, **Sonnet 5.5 · Low · Worked for 1m 12s ›**; clicking that opens the same steps above the answer.
+Only the agent's last message of the turn is posted as the answer; the messages it wrote earlier in
+the turn (between its tool calls) are kept in the steps, in order, as plain rows in the text colour
+(not italic, no verb), so the answer never starts with "Now check the variant." (SPEC-034 D5).
+A turn you stop is a regular ending, not a failure: its line becomes a muted **Stopped after 41s** (just **Stopped** when no duration was reported) under the agent's name, its steps open by themselves when it reported any (your fold is kept), with no red, icon or error; its last message stays muted below. It stays until the next turn replaces it (`node scripts/e2e/run.mjs stop-turn`).
 If the turn ends with an error, the same line turns into **Failed** (or **Interrupted**) in red,
 without an icon, and opens by itself: its last row is the error in red with **Retry** and
 **Dismiss** under it, and **Open settings** only when the provider is not set up (Retry is left to a queued request's own receipt; Dismiss only where the core allows it).

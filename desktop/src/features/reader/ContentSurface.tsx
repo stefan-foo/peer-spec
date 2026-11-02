@@ -146,6 +146,10 @@ interface ContentSurfaceProps {
   onShowInstructions?: (messageId: string) => void;
   /** Sends suggested reply `index` under the own-agent answer the person chose (`sendSuggestedReply`). */
   onSendSuggestedReply?: (messageId: string, index: number) => void;
+  /** Sends the options `indices` the person chose under their own agent's latest answer (`chooseOptions`). */
+  onChooseOptions?: (messageId: string, indices: number[]) => void;
+  /** "Something else…" under an answer's options (`chooseOtherOption`): the owner focuses its composer. */
+  onChooseOtherOption?: (messageId: string) => void;
   /**
    * The person chose the attachment with `digest` of a transcript message (`openAttachment`): an image opens the
    * preview, any other file opens in its application. The surface checks the generation and that it is shown.
@@ -311,6 +315,8 @@ export function ContentSurface({
   onCopyMessage,
   onShowInstructions,
   onSendSuggestedReply,
+  onChooseOptions,
+  onChooseOtherOption,
   onOpenAttachment,
   onRunFailureAction,
   onEscape,
@@ -380,6 +386,8 @@ export function ContentSurface({
     onCopyMessage,
     onShowInstructions,
     onSendSuggestedReply,
+    onChooseOptions,
+    onChooseOtherOption,
     onOpenAttachment,
     onRunFailureAction,
     onEscape,
@@ -402,6 +410,8 @@ export function ContentSurface({
       onCopyMessage,
       onShowInstructions,
       onSendSuggestedReply,
+      onChooseOptions,
+      onChooseOtherOption,
       onOpenAttachment,
       onRunFailureAction,
       onEscape,
@@ -733,6 +743,20 @@ export function ContentSurface({
               typeof index === "number"
             )
               latest.current.onSendSuggestedReply?.(messageId, index);
+          } else if (name === "chooseOptions" || name === "chooseOtherOption") {
+            const messageId = payloadField(payload, "messageID");
+            const indices = payloadField(payload, "indices");
+            const current =
+              payloadField(payload, "generation") === channelRef.current?.generation &&
+              !latest.current.hidden &&
+              typeof messageId === "string";
+            if (current && name === "chooseOtherOption") latest.current.onChooseOtherOption?.(messageId);
+            else if (
+              current &&
+              Array.isArray(indices) &&
+              indices.every((index): index is number => typeof index === "number")
+            )
+              latest.current.onChooseOptions?.(messageId, indices);
           } else if (name === "openAttachment") {
             const request = parseOpenAttachment(payload);
             if (

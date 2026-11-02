@@ -21,11 +21,12 @@ import {
   addFixtureProject,
   clickSend,
   pinDiscussionsPanel,
+  sendButton,
   setRecipient,
   showDiscussionsPanel,
   showPanelList,
 } from "./fixture-project.mjs";
-import { DIALOG, DIALOG_FIELD, SELECT, TRAY, dialogState, enterDesignMode, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
+import { DIALOG, DIALOG_FIELD, SELECT, TRAY, chooseSelectionMenuEntry, dialogState, enterDesignMode, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
 
 export const name = "design-request";
 export const description =
@@ -42,7 +43,7 @@ const turnStarts = (requests) =>
     : [];
 
 async function select(window, selector, quote) {
-  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false, { request: true });
+  await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false);
   await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
 }
 
@@ -95,6 +96,8 @@ export async function run(app) {
   await showPanelList(window);
   await select(window, "#back", "Button “Back”");
   await setRecipient(window, DIALOG, "own_agent");
+  // Enter on an empty field sends nothing until the core has answered for the new recipient and Send is enabled.
+  await window.waitUntil("Send to be enabled for your agent", async () => (await sendButton(window, DIALOG))?.disabled === false);
   await window.press("Enter");
   await window.waitUntil("the Polish wording", async () => {
     await window.waitForSelector(PANEL_THREAD).catch(() => undefined);
@@ -109,10 +112,10 @@ export async function run(app) {
   await showPanelList(window);
   await select(window, "#pay", "Button “Pay”");
   await say(window, "one");
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await select(window, "#total", "Paragraph");
   await say(window, "two");
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await select(window, "#back", "Button “Back”");
   await say(window, "three");
   await window.screenshot("03-three");
@@ -126,10 +129,10 @@ export async function run(app) {
   await showPanelList(window);
   await select(window, "#pay", "Button “Pay”");
   await say(window, "a");
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await select(window, "#back", "Button “Back”");
   await say(window, "b");
-  await window.clickByName("Another place", { role: "button" });
+  await chooseSelectionMenuEntry(window, "Another place");
   await window.waitUntil("the tray", () => window.evaluate(`document.querySelector(${JSON.stringify(TRAY)}) !== null`));
   await window.clickByName("Send to agent", { role: "button" });
   await window.waitUntil("a row listing 2 places", async () => {

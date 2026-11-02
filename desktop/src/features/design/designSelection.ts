@@ -8,6 +8,7 @@ import type {
   ComputedStyles,
   DesignBounds,
   DesignPick,
+  DesignPoint,
   DesignPlaceDetails,
   DesignPlaceInput,
   DesignViewport,
@@ -24,8 +25,8 @@ export const maximumPlaces: number = designProtocol.limits.maximumPlaces;
 /** What kind of element a selected element is. */
 export type ElementKind = "button" | "text" | "container";
 
-/** What the selection dialog is open on, which chooses its starters: an element's kind, an area or a whole screen. */
-export type SelectionKind = ElementKind | "area" | "screen";
+/** What the selection dialog is open on, which chooses its starters: an element's kind, a point, an area or a whole screen. */
+export type SelectionKind = ElementKind | "point" | "area" | "screen";
 
 /**
  * The screen a place is made on: the design `path` at the saved `revision`, shown at `viewport`,
@@ -70,6 +71,7 @@ export const starters: Readonly<Record<SelectionKind, readonly [string, string, 
   button: ["Make it the main action", "Make it less prominent", "Clearer label"],
   text: ["Shorter, clearer wording", "Make it stand out more", "Make it quieter"],
   container: ["Tighter spacing", "Clearer hierarchy", "Use the design’s own tokens"],
+  point: ["Change this", "Make it stand out more", "Match the rest of the design"],
   area: ["Simplify this part", "Make it easier to scan", "Match the rest of the design"],
   screen: ["Clearer hierarchy", "Make it easier to scan", "Use the design’s own tokens"],
 };
@@ -100,16 +102,21 @@ function labelOf(pick: DesignPick): string {
   return words === "" ? `<${pick.tag}>` : `${kind.charAt(0).toUpperCase()}${kind.slice(1)} “${words}”`;
 }
 
-/** The place `pick` makes on `screen` of `specificationId`. */
-export function pickedPlace(pick: DesignPick, specificationId: string, screen: PlaceScreen): PickedPlace {
-  const { path, revision, viewport, node } = screen;
-  const details: DesignPlaceDetails = {
+/** What the frame reported about the element of `pick`, as a place records it. */
+function pickDetails(pick: DesignPick, viewport: DesignViewport): DesignPlaceDetails {
+  return {
     bounds: pick.bounds,
     viewport,
     styles: stylesOf(pick.styles),
     role: pick.role,
     name: pick.name,
   };
+}
+
+/** The place `pick` makes on `screen` of `specificationId`. */
+export function pickedPlace(pick: DesignPick, specificationId: string, screen: PlaceScreen): PickedPlace {
+  const { path, revision, viewport, node } = screen;
+  const details = pickDetails(pick, viewport);
   const label = labelOf(pick);
   return {
     offset: pick.offset,
@@ -128,6 +135,52 @@ export function pickedPlace(pick: DesignPick, specificationId: string, screen: P
     reason: pick.reason,
     text: pick.text_only ? pick.content : null,
     styles: pick.styles,
+  };
+}
+
+/** A point in the frame's CSS pixels. */
+export interface FramePoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * A point pointed at on the shown design (SPEC-034 D8): a click with the pointing tool drops a
+ * numbered pin there. The core anchors it on the element under the point, which the frame
+ * reported as a pick; Style, Text and the parent control do not apply.
+ */
+export interface PointPlace {
+  kind: "point";
+  /** The place as the request sends it; its words are the dialog's field. */
+  input: DesignPlaceInput;
+  /** The point in the frame's CSS pixels, where the overlay draws its pin. */
+  point: FramePoint;
+  /** What the quote line calls it. */
+  label: string;
+}
+
+/** The point `at` (the frame's CSS pixels) on the element of `pick`, on `screen` of `specificationId`. */
+export function pointPlace(pick: DesignPick, at: FramePoint, specificationId: string, screen: PlaceScreen): PointPlace {
+  const { path, revision, viewport, node } = screen;
+  const point: DesignPoint = {
+    x: at.x,
+    y: at.y,
+    viewport_width: viewport.width,
+    viewport_height: viewport.height,
+  };
+  return {
+    kind: "point",
+    input: {
+      target: { Point: { offset: pick.offset, stand_in: standInOf(pick), point } },
+      specification_id: specificationId,
+      screen_path: path,
+      screen_node: node,
+      source_revision: revision,
+      words: "",
+      details: pickDetails(pick, viewport),
+    },
+    point: at,
+    label: `Point on ${labelOf(pick)}`,
   };
 }
 
@@ -157,12 +210,12 @@ export interface ScreenPlace {
   label: string;
 }
 
-/** What the selection dialog is open on: an element, an area or a whole screen. */
-export type SelectedPlace = PickedPlace | AreaPlace | ScreenPlace;
+/** What the selection dialog is open on: an element, a point, an area or a whole screen. */
+export type SelectedPlace = PickedPlace | PointPlace | AreaPlace | ScreenPlace;
 
-/** The element `place` selects, or `null` for an area or a whole screen. */
+/** The element `place` selects, or `null` for a point, an area or a whole screen. */
 export function elementOf(place: SelectedPlace): PickedPlace | null {
-  return place.kind === "area" || place.kind === "screen" ? null : place;
+  return place.kind === "point" || place.kind === "area" || place.kind === "screen" ? null : place;
 }
 
 /** The whole of `screen` of `specificationId` as a place. */
@@ -217,6 +270,7 @@ export function areaPlace(box: DrawnBox, specificationId: string, screen: PlaceS
 export function placeKey(place: SelectedPlace): string {
   const screen = `${place.input.screen_path}\u0000${place.input.screen_node ?? ""}`;
   if (place.kind === "screen") return `${screen}\u0000screen`;
+  if (place.kind === "point") return `${screen}\u0000point:${String(place.point.x)},${String(place.point.y)}`;
   if (place.kind !== "area") return `${screen}\u0000element:${String(place.offset)}`;
   const { x, y, width, height } = place.box;
   return `${screen}\u0000area:${String(x)},${String(y)},${String(width)},${String(height)}`;
@@ -231,6 +285,19 @@ export function onScreenOf(place: Pick<DesignPlaceInput, "screen_path" | "screen
 export function areaRegion(input: Pick<DesignPlaceInput, "target">): Region | null {
   const { target } = input;
   return typeof target === "object" && "Area" in target ? target.Area.region : null;
+}
+
+/** The point of a point place, or `null` for any other place. */
+export function placePoint(input: Pick<DesignPlaceInput, "target">): DesignPoint | null {
+  const { target } = input;
+  return typeof target === "object" && "Point" in target ? target.Point.point : null;
+}
+
+/** Where a point is drawn on a design shown at `viewport`: only at the size it was pointed at. */
+export function pointAt(point: DesignPoint, viewport: Pick<DesignViewport, "width" | "height">): FramePoint | null {
+  if (point.x === null || point.y === null) return null;
+  if (point.viewport_width !== viewport.width || point.viewport_height !== viewport.height) return null;
+  return { x: point.x, y: point.y };
 }
 
 /** Where an area's region is drawn on a design shown at `viewport`: only at the size it was drawn at. */
