@@ -477,7 +477,7 @@
     event.stopImmediatePropagation();
     event.preventDefault();
     // A pick or a clear ends a text selection the person made (or Select all made) in the design.
-    if (tool === "select") collapseTextSelection();
+    collapseTextSelection();
     const target = targetOf(event);
     const place = target === null ? null : placeOf(target);
     if (place === null) {

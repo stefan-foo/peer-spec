@@ -424,7 +424,7 @@ button.design-badge {
   color: var(--color-text-tertiary);
 }
 
-/* The parent control ends the quote line. */
+/* The parent and child controls, the "…" menu and the close control end the quote line. */
 .design-selection-parent {
   display: inline-flex;
   flex: none;

@@ -179,7 +179,7 @@ export function useDesignEditing({
 
   // The core refuses to remove a stand-in, so the control is off up front with the reason Text gives.
   const removeUnavailable = unavailable ?? (selected !== null && selected.reason !== "Own" ? standInEditReason : null);
-  const stripActions: ElementEdits = {
+  const elementEdits: ElementEdits = {
     style: { disabled: !editable, unavailable, onClick: openProperties },
     text: { disabled: !editable || textUnavailable !== null || busy, unavailable: textUnavailable, onClick: startText },
     remove: { disabled: !editable || removeUnavailable !== null || busy, unavailable: removeUnavailable, onClick: removeSelected },
@@ -266,7 +266,7 @@ export function useDesignEditing({
     applyText,
     closeText,
     startText,
-    stripActions,
+    elementEdits,
     tweaks,
     bar,
     onKey,

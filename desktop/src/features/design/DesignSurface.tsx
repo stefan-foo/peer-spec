@@ -790,7 +790,7 @@ export function DesignSurface({
               stage: { width: placement.stage.width - occupied, height: placement.stage.height },
               reservedBottom: trayShown ? trayReserve : 0,
             }}
-            edits={editing.stripActions}
+            edits={editing.elementEdits}
             onCancel={() => {
               // The field that had the focus is gone: the keys stay in the application.
               selection.cancel();
