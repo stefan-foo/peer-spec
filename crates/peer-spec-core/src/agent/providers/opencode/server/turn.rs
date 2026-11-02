@@ -263,7 +263,7 @@ pub(in crate::agent) fn turn(
         idle: false,
         execution_ended: false,
         stopping: false,
-        text: TextSegments::new(PROVIDER.display_name(), format!("{}-text", PROVIDER.id())),
+        text: TextSegments::new(PROVIDER),
         full_access_authority: authority.reading_anywhere(),
         authority,
         web,
@@ -727,13 +727,13 @@ impl Live {
             }
             "session.text.delta" if root => {
                 let delta = data["delta"].as_str().ok_or_else(malformed)?;
-                let commentary = self.text.append(&part_key(data)?, delta)?;
-                self.steps.record(state, &run.run_id, commentary)?;
+                let commentary = self.text.append(&part_key(data)?, delta, self.steps.len())?;
+                self.steps.insert(state, &run.run_id, commentary)?;
             }
             "session.text.ended" if root => {
                 let text = data["text"].as_str().ok_or_else(malformed)?;
-                let commentary = self.text.replace(&part_key(data)?, text)?;
-                self.steps.record(state, &run.run_id, commentary)?;
+                let commentary = self.text.replace(&part_key(data)?, text, self.steps.len())?;
+                self.steps.insert(state, &run.run_id, commentary)?;
             }
             "session.reasoning.started" | "session.reasoning.delta" | "session.reasoning.ended" => {
                 self.reasoning(state, run, kind, data)?;

@@ -852,7 +852,7 @@ impl Live<'_> {
                 mcp_servers: self.mcp_servers,
                 permission_mode: self.permission_mode,
             };
-            match self.stream.line(&line, &expected)? {
+            match self.stream.line(&line, &expected, self.work_steps.len())? {
                 Line::Init(init) => {
                     if self.initialized {
                         return Err(unavailable("Claude Code started its session twice."));
@@ -871,7 +871,7 @@ impl Live<'_> {
                 }
                 Line::Preview(commentary) => {
                     self.dirty = true;
-                    self.work_steps.record(state, &run.run_id, commentary)?;
+                    self.work_steps.insert(state, &run.run_id, commentary)?;
                 }
                 Line::WorkSteps(steps) => {
                     if !self.initialized {
@@ -1557,7 +1557,7 @@ impl Live<'_> {
                 mcp_servers: &[],
                 permission_mode: self.permission_mode,
             };
-            match self.stream.line(&line, &expected)? {
+            match self.stream.line(&line, &expected, self.work_steps.len())? {
                 Line::Message { uuid, progress } => {
                     self.message_progress(state, run, &uuid, progress);
                 }
