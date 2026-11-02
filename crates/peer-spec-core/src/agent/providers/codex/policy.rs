@@ -474,11 +474,19 @@ pub(in crate::agent) fn process_policy(
     }
 }
 
+/// The Codex setting that caps, and at `0` turns off, its own loading of `AGENTS.md` files from
+/// the Git root down to its working folder. Its user-level `AGENTS.md` stays loaded.
+pub(in crate::agent) const PROJECT_DOC_LIMIT: &str = "project_doc_max_bytes";
+
 /// The `-c` overrides of a turn's provider process under `policy` (SPEC-016 DD-08): the
 /// `peer-ask` permission profile (reads, a `deny` entry per denied location, writes only to the
 /// private `workspace`, the selected `project_directory`, historical `new_specification` and the
 /// run's scratch, and network for commands exactly when `network` is set: the provider's web
-/// setting), the reasoning effort and the integration switches of `configuration`. A process
+/// setting), the reasoning effort and the integration switches of `configuration`. A turn in the
+/// selected `project_directory` has Codex's own project instructions off ([`PROJECT_DOC_LIMIT`]):
+/// Peer Spec already sends the repository's `AGENTS.md` and `CLAUDE.md` from its root down to the
+/// project (`RepositoryContext::project_instructions`), and Codex would load each `AGENTS.md`
+/// among them a second time (probed with Codex 0.160.0). A process
 /// serves one turn, so a changed web setting applies from the next turn. A session without either folder (prompt refinement) writes only to scratch. The environment of agent commands is whatever Codex
 /// builds from the user's own configuration; Peer Spec adds no environment policy.
 pub(in crate::agent) fn run_overrides(
@@ -549,6 +557,9 @@ pub(in crate::agent) fn run_overrides(
         "model_reasoning_effort".into(),
         serde_json::to_string(&configuration.reasoning_effort)?,
     ));
+    if project_directory.is_some() {
+        overrides.push((PROJECT_DOC_LIMIT.into(), "0".into()));
+    }
     overrides.extend(integration_overrides(&configuration.switches()));
     Ok(overrides)
 }
@@ -988,8 +999,8 @@ pub(in crate::agent) fn verify_thread(
             "Provider did not retain the verified execution environment.",
         ));
     }
-    // Codex owns global and project instruction discovery and precedence. Additional instruction
-    // sources are expected when a specification lives below repository-level AGENTS.md files.
+    // Codex owns its user-level instructions and, outside project turns, the working folder's
+    // AGENTS.md (a private copy's own file); project turns turn its project docs off.
     if !value["instructionSources"].is_array() {
         return Err(unavailable(
             "Provider instruction provenance is unavailable.",
@@ -2021,6 +2032,98 @@ mod tests {
         std::fs::rename(workspace.join("added.md"), workspace.join("renamed.md")).unwrap();
         std::fs::remove_file(workspace.join("renamed.md")).unwrap();
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// The installed Codex, a disposable Git repository in the home folder and no model turn: a
+    /// thread started in a selected project with a project turn's overrides loads none of the
+    /// repository's `AGENTS.md` files, which Peer Spec sends itself; with Codex's own project
+    /// instructions left on, the same thread loads each one from the Git root down to the
+    /// project. Run `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- --ignored
+    /// real_project_thread_loads_no_repository_instructions` (macOS: `./scripts/test-core.sh`).
+    #[test]
+    #[ignore = "Runs the installed Codex against disposable paths; no model turn"]
+    fn real_project_thread_loads_no_repository_instructions() {
+        let base = crate::platform::user_folders()
+            .home
+            .unwrap()
+            .join(format!(".peerspec-project-docs-{}", uuid::Uuid::new_v4()));
+        let project_relative: PathBuf = ["repo", "apps", "selected"].iter().collect();
+        for child in [
+            Path::new("capture"),
+            Path::new("scratch"),
+            &project_relative,
+        ] {
+            std::fs::create_dir_all(base.join(child)).unwrap();
+        }
+        let base = crate::platform::canonicalize(&base).unwrap();
+        let repository = base.join("repo");
+        let project = base.join(&project_relative);
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .arg(&repository)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let instructions = [repository.join("AGENTS.md"), project.join("AGENTS.md")];
+        for file in &instructions {
+            std::fs::write(file, "Instructions.\n").unwrap();
+        }
+        let executable = executable::default_executable().unwrap();
+        let stop = StopCheckpoint::from(&crate::Cancellation::new());
+        let configuration = configuration(&executable, false);
+        let policy = ContainmentPolicy {
+            denied_reads: vec![],
+        };
+        let overrides = run_overrides(
+            base_overrides(Approvals::Never),
+            &base.join("capture"),
+            &repository,
+            None,
+            None,
+            Some(&project),
+            &base.join("scratch"),
+            &configuration,
+            &policy,
+            false,
+        )
+        .unwrap();
+        let sources = |overrides: &[(String, String)]| {
+            let mut transport = Transport::spawn(
+                &executable,
+                &project,
+                &base.join("scratch"),
+                overrides,
+                &stop,
+                false,
+            )
+            .unwrap();
+            let thread = transport
+                .request(
+                    "thread/start",
+                    json!({"cwd":project, "approvalPolicy":"never", "ephemeral":true}),
+                )
+                .unwrap();
+            eprintln!("instructionSources: {}", thread["instructionSources"]);
+            thread["instructionSources"].as_array().unwrap().clone()
+        };
+        let project_turn = sources(&overrides);
+        let own_loading: Vec<_> = overrides
+            .iter()
+            .filter(|(key, _)| key != PROJECT_DOC_LIMIT)
+            .cloned()
+            .collect();
+        let with_own_loading = sources(&own_loading);
+        std::fs::remove_dir_all(&base).unwrap();
+        for file in &instructions {
+            assert!(!project_turn.contains(&json!(file)), "{}", file.display());
+            assert!(
+                with_own_loading.contains(&json!(file)),
+                "{}",
+                file.display()
+            );
+        }
     }
 
     fn extension_server(name: &str) -> McpServer {
