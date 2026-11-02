@@ -1582,8 +1582,11 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
             job.captured_message_version
         );
         assert_eq!(manifest["automatically_apply_edits"], false);
-        assert!(text.contains("Ask answer: cancellation keeps verified history"));
-        assert!(text.contains("Comment: keep the original title"));
+        // The capture record names messages by version; their text is in the admission input,
+        // which dispatch refreshed with the later messages.
+        let admitted = admitted_text(&db, &job.run_id);
+        assert!(admitted.contains("Ask answer: cancellation keeps verified history"));
+        assert!(admitted.contains("Comment: keep the original title"));
         assert_retained_queue_authority(&db, &job.run_id, &original);
         // Worker reuse includes unseen Ask answers, retaining the exact admission's authority.
         let mut input = persistence::admission(&db, &job.run_id).unwrap();
@@ -2060,13 +2063,7 @@ fn scheduling_session_stale_versions_preserve_waiting_authority() {
     app.dispatch_editing_head(&fixture.specification_id)
         .unwrap();
     action_tests::await_terminal(&app, &new_id);
-    let captured: String = db
-        .query_row(
-            "SELECT manifest FROM agent_captures WHERE run_id=?1",
-            [&new_id],
-            |r| r.get(0),
-        )
-        .unwrap();
+    let captured = admitted_text(&db, &new_id);
     assert!(captured.contains("Late context keeps its posted version"));
     assert!(captured.contains("Explicit Activity revision"));
 }
@@ -2324,6 +2321,16 @@ fn scheduling_failed_pause_write_is_reported_as_recovery_changed() {
             )
             .unwrap()
     );
+}
+
+/// The admission input of `run_id`, which holds the text of the messages its capture names.
+fn admitted_text(db: &rusqlite::Connection, run_id: &str) -> String {
+    db.query_row(
+        "SELECT input FROM agent_admissions WHERE run_id=?1",
+        [run_id],
+        |r| r.get(0),
+    )
+    .unwrap()
 }
 
 /// Sets the stored state of `job` and the status of its run, as a dispatched job that ended.
