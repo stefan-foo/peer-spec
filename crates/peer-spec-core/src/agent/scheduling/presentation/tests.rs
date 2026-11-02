@@ -168,7 +168,8 @@ fn state_attention_matches_the_native_set() {
         (NoChanges, false),
         (Failed, true),
         (Cancelled, false),
-        (Rejected, true),
+        // A rejected result is the person's own decision, a regular end.
+        (Rejected, false),
         (RecoveryRequired, true),
         (NeedsResubmission, true),
         (Skipped, false),
@@ -201,8 +202,9 @@ fn a_paused_queue_names_the_ended_jobs_that_must_be_skipped() {
     let jobs = vec![
         ordered("failed", Failed),
         ordered("applied", Applied),
+        // A rejected result (the person's decision) and a stopped request (Stop, Quit) never
+        // hold the queue.
         ordered("rejected", Rejected),
-        // A stopped request (Stop, Quit) never holds the queue.
         ordered("stopped", Cancelled),
         ordered("clarify", NeedsClarification),
         // Not skippable and not part of this blocker.
@@ -214,15 +216,15 @@ fn a_paused_queue_names_the_ended_jobs_that_must_be_skipped() {
     let (jobs, blocker) = annotated(EditingMode::SequentialSessions, true, &[], jobs);
     let blocker = blocker.expect("a blocker");
     assert_eq!(blocker.kind, QueueBlockerKind::NeedsAttention);
-    assert_eq!(blocker.job_ids, ["failed", "rejected", "clarify"]);
+    assert_eq!(blocker.job_ids, ["failed", "clarify"]);
     // Every request that ended without a result, the stopped one included, offers Retry; a
-    // bypassed request and one waiting for recovery do not.
+    // rejected one, a bypassed request and one waiting for recovery do not.
     let retry: Vec<_> = jobs
         .iter()
         .filter(|job| job.can_retry)
         .map(|job| job.job_id.as_str())
         .collect();
-    assert_eq!(retry, ["failed", "rejected", "stopped", "clarify"]);
+    assert_eq!(retry, ["failed", "stopped", "clarify"]);
 }
 
 #[test]
@@ -314,7 +316,6 @@ fn stored_pause_texts_read_back_as_their_reason() {
         Restart,
         RestoreFailed,
         RequestFailed,
-        ResultRejected,
         NeedsClarification,
         RecoveryRequired,
         NeedsResubmission,
@@ -326,7 +327,8 @@ fn stored_pause_texts_read_back_as_their_reason() {
     // Texts written before reasons were typed.
     for (text, reason) in [
         (PAUSED_DURING_SHUTDOWN, Restart),
-        ("Predecessor needs attention: Rejected", ResultRejected),
+        ("Predecessor needs attention: Rejected", User),
+        ("A request's result was rejected", User),
         ("Predecessor needs attention: Failed", RequestFailed),
         ("Predecessor needs attention", RequestFailed),
         (

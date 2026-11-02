@@ -45,6 +45,7 @@ import {
   placeholderFor,
   sendAdvice,
   sendTooltip,
+  discussionTurnRunId,
 } from "./composerAdvice";
 import { personColor, personColorOf } from "../collaboration/personColor";
 import { useOwnKeyPin } from "../collaboration/useSharing";
@@ -167,6 +168,7 @@ export function Composer({
         ? null
         : personColorOf(toOwner, ownPin);
   const activeRunId = snapshot.activeRunId;
+  const turnRunId = discussionTurnRunId(snapshot);
   // The ask your agent is answering beside the discussion's turn; its end changes what Send does.
   const ask = snapshot.state?.ask ?? null;
   const askRunId = ask?.run_id ?? null;
@@ -192,13 +194,13 @@ export function Composer({
         ? []
         : [cache.subscribe(entityKeys.presence(specificationId), refresh)]),
       ...(conversationId === null ? [] : [cache.subscribe(entityKeys.conversation(conversationId), refresh)]),
-      ...(activeRunId === null ? [] : [cache.subscribe(entityKeys.run(activeRunId), refresh)]),
+      ...(turnRunId === null ? [] : [cache.subscribe(entityKeys.run(turnRunId), refresh)]),
       ...(askRunId === null ? [] : [cache.subscribe(entityKeys.run(askRunId), refresh)]),
     ];
     return () => {
       for (const stop of unsubscribe) stop();
     };
-  }, [session, cache, specificationId, conversationId, activeRunId, askRunId, models.revision, audience]);
+  }, [session, cache, specificationId, conversationId, turnRunId, askRunId, models.revision, audience]);
 
   // Leaving the composer saves what the pause had not.
   useEffect(
@@ -219,13 +221,17 @@ export function Composer({
     [advertisedName, chosenId],
   );
   const latestRunFailed =
-    run !== null && isDismissibleFailure(run.status) && run.error !== null && !snapshot.latestRunFailureDismissed;
+    run !== null &&
+    isDismissibleFailure(run.status) &&
+    run.error !== null &&
+    !snapshot.latestRunFailureDismissed;
   const advice = sendAdvice({ snapshot, discoveringModels: models.discovering, modelName, latestRunFailed });
   const hasText = snapshot.projection.text.trim() !== "";
   const admitting = snapshot.continuing;
   const busy = snapshot.posting || admitting;
-  // The discussion’s own turn is in progress, so the composer offers its Stop (the worker has its own).
-  const running = snapshot.activeRunId !== null;
+  // The discussion’s turn is in progress (its own run, or the worker’s run of its queued request),
+  // so the composer offers its Stop.
+  const running = turnRunId !== null;
   // The send button is Stop while the turn runs (or `/compact` compacts) and nothing is written or attached.
   const compacting = snapshot.compactionOperation !== null;
   const stoppable = running || compacting;

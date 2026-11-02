@@ -39,7 +39,7 @@ export function EditingPausedNotice({
 /**
  * The persistent indicator of a paused queue (decision 3, DESIGN.md 60), shown in Activity and in
  * the composer of every discussion the pause affects: why the queue is paused (the core's typed
- * reason or blocker), how to continue, and the actions. **Retry** runs the failed or rejected
+ * reason or blocker), how to continue, and the actions. **Retry** runs the failed
  * request again (only when the core allows it), **Skip request** skips one settled blocker while
  * keeping the queue paused, and **Skip and resume** skips the blockers and continues. **Resume**
  * continues a queue whose pause has no skippable blocker, and **Show request** selects the blocking

@@ -169,6 +169,8 @@ impl Lookup {
 }
 
 /// Caller holds the admission transaction. The snapshot includes complete threads or an explicit limit.
+/// A discussion without posted messages (its only message taken back to edit, or a shared
+/// discussion that has received none yet) has nothing to review and is left out.
 /// A turn of a discussion visible to everyone (`asking`) leaves owner-only discussions out, so
 /// its answer cannot carry them to others (SPEC-009 REQ-044.2); an owner-only discussion's turn
 /// reads them all.
@@ -181,6 +183,7 @@ pub(super) fn freeze(
         "SELECT c.id FROM conversations c WHERE c.specification_id=?1 AND c.resolved=0
          AND (?2 OR {})
          AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)
+         AND EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id)
          ORDER BY c.ordinal LIMIT 101",
         conversations::VISIBLE_TO_EVERYONE
     ))?;
@@ -234,11 +237,6 @@ pub(super) fn freeze(
                 return Ok(Snapshot::limit(specification_id));
             }
             messages.push(message);
-        }
-        if messages.is_empty() {
-            return Err(WorkbenchError::RecoveryRequired(
-                "A review discussion has no posted messages.".into(),
-            ));
         }
         let discussion = Discussion {
             conversation_id: id,

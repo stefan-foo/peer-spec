@@ -38,7 +38,13 @@ import {
   prepareFile,
   refusalText,
 } from "./attachmentFiles";
-import { attachmentsBlockedReason, canResumeConversation, resumeIntent, steersTurn } from "./composerAdvice";
+import {
+  attachmentsBlockedReason,
+  canResumeConversation,
+  discussionTurnRunId,
+  resumeIntent,
+  steersTurn,
+} from "./composerAdvice";
 import { type ComposerRecipient, ownAgent, sameRecipient } from "./recipient";
 import {
   type Projection,
@@ -1360,11 +1366,11 @@ export class ComposerSession {
 
   /** Requests a stop of the discussion's turn in progress and returns at once; the outcome is a run change. */
   async stopRun(): Promise<void> {
-    const { activeRunId, stopping } = this.current;
-    if (activeRunId === null || stopping) return;
+    const runId = discussionTurnRunId(this.current);
+    if (runId === null || this.current.stopping) return;
     this.patch({ stopping: true, stopFailure: null });
     try {
-      await this.deps.api.stopAgent(activeRunId);
+      await this.deps.api.stopAgent(runId);
       this.requestState();
     } catch (error: unknown) {
       this.patch({ stopFailure: describeFailure(error) });

@@ -165,6 +165,17 @@ export function hasDiscussionTurn(snapshot: ComposerSnapshot): boolean {
 }
 
 /**
+ * The run Stop ends: the discussion’s turn as the core names it, or its own run until the core has
+ * answered. Resume of a paused One session queue starts the worker’s run, which is not the
+ * discussion’s own (`activeRunId`) but is its turn.
+ */
+export function discussionTurnRunId(
+  snapshot: Pick<ComposerSnapshot, "activeRunId" | "state">,
+): string | null {
+  return snapshot.state?.turn_run_id ?? snapshot.activeRunId;
+}
+
+/**
  * Whether the next message to your agent meets the discussion’s turn in progress: it then waits for
  * the turn as a follow-up (Enter) or steers it (Steer now) instead of starting or queuing another,
  * whatever the editing mode.
