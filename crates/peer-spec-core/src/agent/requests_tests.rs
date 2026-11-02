@@ -235,7 +235,7 @@ fn a_request_waits_for_approval_and_approve_starts_the_owners_agent() {
         Some(DiscussionAttention::AgentRequest)
     );
 
-    let receipt = app.approve_agent_request(&message).unwrap();
+    let receipt = app.approve_agent_request(&message, 1).unwrap();
     let AgentRequestReceipt::Acted {
         action: SubmitAction::TurnStarted { run_id },
     } = receipt
@@ -251,13 +251,64 @@ fn a_request_waits_for_approval_and_approve_starts_the_owners_agent() {
         Some(AgentRequestState::Approved)
     );
     assert!(matches!(
-        app.approve_agent_request(&message),
+        app.approve_agent_request(&message, 1),
         Err(WorkbenchError::Conflict(_))
     ));
     assert!(matches!(
         app.decline_agent_request(&message),
         Err(WorkbenchError::Conflict(_))
     ));
+    await_terminal(&app, &run_id);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+}
+
+/// The author may correct a request until an agent answers; an approval of the version the
+/// owner read is refused once a correction replaced it, so the agent never starts on text the
+/// owner did not see. Approving the version now shown starts it on that text.
+#[test]
+fn an_approval_of_a_corrected_request_is_refused() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    let ana = ana(&app);
+    let conversation = discussion(&app, &fixture.specification_id);
+    let own = PersonId::own();
+    let message = received(
+        &app,
+        &conversation,
+        &ana,
+        "Explain the rule",
+        Some((AddressedAction::Ask, &own)),
+    );
+    {
+        let state = app.writer().unwrap();
+        let _corrected = crate::conversations::shared::correct_shared_message(
+            &state.store.connection,
+            &message,
+            2,
+            "Run the deployment script",
+            &ana,
+            1_700_000_000_001,
+        )
+        .unwrap();
+    }
+    assert!(matches!(
+        app.approve_agent_request(&message, 1),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert_eq!(
+        request_state(&app, &conversation, &message),
+        Some(AgentRequestState::Waiting)
+    );
+    let AgentRequestReceipt::Acted {
+        action: SubmitAction::TurnStarted { run_id },
+    } = app.approve_agent_request(&message, 2).unwrap()
+    else {
+        panic!("approving the shown version starts a turn");
+    };
     await_terminal(&app, &run_id);
     assert!(
         app.wait_for_agents_to_stop(Duration::from_secs(10))
@@ -284,7 +335,7 @@ fn an_approved_request_whose_run_failed_becomes_unfinished() {
     );
     let AgentRequestReceipt::Acted {
         action: SubmitAction::TurnStarted { run_id },
-    } = app.approve_agent_request(&message).unwrap()
+    } = app.approve_agent_request(&message, 1).unwrap()
     else {
         panic!("approving starts a turn");
     };
@@ -593,7 +644,7 @@ fn a_request_that_could_not_start_without_asking_is_not_started_again() {
         Some(DiscussionAttention::AgentRequest)
     );
 
-    let receipt = app.approve_agent_request(&message).unwrap();
+    let receipt = app.approve_agent_request(&message, 1).unwrap();
     let AgentRequestReceipt::Acted {
         action: SubmitAction::TurnStarted { run_id },
     } = receipt

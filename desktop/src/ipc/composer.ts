@@ -342,9 +342,13 @@ export function encodePeerToken(personId: string): Promise<EncodedPeerToken> {
 /**
  * `approve_agent_request`: the owner approves another person's request for their agent (SPEC-018
  * REQ-115.3): the agent starts on that message, or keeps it as a follow-up while it cooks there.
+ * Refused when the author corrected the message after `seenVersion`, the version the owner read.
  */
-export function approveAgentRequest(messageId: string): Promise<AgentRequestReceipt> {
-  return call("approve_agent_request", { message_id: messageId });
+export function approveAgentRequest(
+  messageId: string,
+  seenVersion: number,
+): Promise<AgentRequestReceipt> {
+  return call("approve_agent_request", { message_id: messageId, seen_version: seenVersion });
 }
 
 /** `decline_agent_request`: the owner declines the request; nothing runs and the author sees "Declined". */

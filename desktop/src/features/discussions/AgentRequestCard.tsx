@@ -144,7 +144,7 @@ export function useRequestCardSlots({
     // The request is approved first, so a later "without asking" start never takes it from the owner.
     approve: (message, alwaysAllow) => {
       run("The request could not be approved:", async () => {
-        const receipt = await approveAgentRequest(message.id);
+        const receipt = await approveAgentRequest(message.id, message.version);
         if (alwaysAllow && message.person.pin !== null)
           await setAgentTalkOverride(message.person.pin, "without_asking");
         return { failure: null, notice: "AddedToFollowUps" in receipt ? approvedAsFollowUp : null };

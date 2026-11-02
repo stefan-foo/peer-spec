@@ -1998,7 +1998,11 @@ fn a_guest_design_request_is_recorded_with_the_picture_it_uploaded() {
         authority.upload(ana.member, &digest, &picture),
         UploadOutcome::Kept
     );
-    let (accepted, message, attachment) = fixture.guest_design_command(&request, &picture, |_| {});
+    // The guest's own name never reaches the record: Open would pick a program by its extension.
+    let (accepted, message, attachment) =
+        fixture.guest_design_command(&request, &picture, |attachment| {
+            attachment.name = "mockup.html".into();
+        });
     let receipt = fixture.run(&ana, &accepted);
     assert_eq!(receipt.state, ReceiptState::Committed, "{receipt:?}");
     let app = fixture.app();
@@ -2011,6 +2015,7 @@ fn a_guest_design_request_is_recorded_with_the_picture_it_uploaded() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, attachment.id.to_string());
     assert_eq!(listed[0].digest, digest.to_string());
+    assert_eq!(listed[0].name, "screen-1.png");
     let recorded = design_notes::request_of(&reads, &message.to_lowercase())
         .unwrap()
         .unwrap();
