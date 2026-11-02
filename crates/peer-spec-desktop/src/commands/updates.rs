@@ -3,10 +3,12 @@
 //! runs after the interface's quit flow and releases the data directory as `release_and_quit`
 //! does before the installer starts.
 
-use peer_spec_core::{WorkbenchError, WorkbenchFailure};
+use peer_spec_core::preferences::UpdateChecksPreference;
+use peer_spec_core::{Lane, WorkbenchError, WorkbenchFailure};
+use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime, State};
 
-use super::failure;
+use super::{failure, submit, workbench};
 use crate::state::LaunchedWorkbench;
 use crate::updates::{UpdateStatus, Updates};
 
@@ -16,7 +18,7 @@ pub async fn update_status<R: Runtime>(
     app: AppHandle<R>,
     updates: State<'_, Updates>,
 ) -> Result<UpdateStatus, WorkbenchFailure> {
-    Ok(updates.status(&app))
+    Ok(updates.status(&app).await)
 }
 
 /// Check now (REQ-262.2): checks the feed once, whatever the switch says, and resolves with the
@@ -51,26 +53,56 @@ pub async fn postpone_update<R: Runtime>(
     Ok(updates.postpone(&app))
 }
 
-/// Saves whether Peer Spec checks for updates by itself (D8).
+/// Saves whether Peer Spec checks for updates by itself (D8) on the mutation lane, then
+/// announces the saved value.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn set_automatic_update_checks<R: Runtime>(
     app: AppHandle<R>,
+    launched: State<'_, LaunchedWorkbench>,
     updates: State<'_, Updates>,
     automatic: bool,
 ) -> Result<UpdateStatus, WorkbenchFailure> {
-    updates.set_automatic_checks(&app, automatic)
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_update_checks(UpdateChecksPreference { automatic })
+    })
+    .await?;
+    Ok(updates.remember_automatic_checks(&app, Some(automatic)))
 }
 
-/// Installs the verified update after the quit flow (REQ-075.1, REQ-263): releases the data
-/// directory, starts the installer and exits. Settles only on failure. When the release fails,
-/// the update stays ready and storage stays open; when the installer cannot start after the
-/// release, the update is marked failed and the interface offers only to quit.
+/// Whether the installer of a released application started.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InstallOutcome {
+    /// The installer runs and the application exits.
+    Started,
+    /// The data directory is released but the installer did not start: the application can
+    /// only quit.
+    NotStarted { message: String },
+}
+
+/// Installs the verified update after the quit flow (REQ-075.1, REQ-263): prepares the
+/// installer, releases the data directory, starts the installer and exits. An error means the
+/// installer could not be prepared or the release failed: the update stays ready and storage
+/// stays open. [`InstallOutcome::NotStarted`] means storage is released and the update is marked
+/// failed.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn install_update<R: Runtime>(app: AppHandle<R>) -> Result<(), WorkbenchFailure> {
+pub async fn install_update<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<InstallOutcome, WorkbenchFailure> {
     let updates = app.state::<Updates>();
     let (update, bytes) = updates
         .begin_install(&app)
         .map_err(|message| failure(WorkbenchError::InvalidInput(message)))?;
+    let prepared = match crate::updates::prepare_install(&update, &bytes) {
+        Ok(prepared) => prepared,
+        Err(message) => {
+            updates.end_install(&app, update, bytes, None);
+            return Err(failure(WorkbenchError::Unavailable(format!(
+                "The update could not be prepared: {message}"
+            ))));
+        }
+    };
     let releasing = app.clone();
     // The core's close joins workers within its own bound; it blocks, so it runs off the
     // runtime's threads.
@@ -84,53 +116,17 @@ pub async fn install_update<R: Runtime>(app: AppHandle<R>) -> Result<(), Workben
         updates.end_install(&app, update, bytes, None);
         return Err(error);
     }
-    match install(&app, &update, &bytes) {
-        Ok(()) => Ok(()),
+    match crate::updates::start_install(&app, prepared) {
+        Ok(()) => Ok(InstallOutcome::Started),
         Err(message) => {
             crate::log::warning(
                 "desktop.updates",
                 format_args!("the update installer did not start: {message}"),
             );
             updates.end_install(&app, update, bytes, Some(message.clone()));
-            Err(failure(WorkbenchError::Unavailable(format!(
-                "The update installer could not start: {message}"
-            ))))
+            Ok(InstallOutcome::NotStarted { message })
         }
     }
-}
-
-/// Starts the platform's install of the released application and exits it.
-#[cfg(target_os = "windows")]
-fn install<R: Runtime>(
-    app: &AppHandle<R>,
-    update: &tauri_plugin_updater::Update,
-    bytes: &[u8],
-) -> Result<(), String> {
-    crate::updates::start_installer(update, bytes).map_err(|error| error.to_string())?;
-    app.exit(0);
-    Ok(())
-}
-
-/// Replaces the application bundle (the plugin verifies the bytes again) and restarts.
-/// Not validated (D12).
-#[cfg(target_os = "macos")]
-fn install<R: Runtime>(
-    app: &AppHandle<R>,
-    update: &tauri_plugin_updater::Update,
-    bytes: &[u8],
-) -> Result<(), String> {
-    update.install(bytes).map_err(|error| error.to_string())?;
-    app.restart();
-}
-
-/// Linux packages are not installed by Peer Spec (D12): `open_update_download` applies instead.
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn install<R: Runtime>(
-    _app: &AppHandle<R>,
-    _update: &tauri_plugin_updater::Update,
-    _bytes: &[u8],
-) -> Result<(), String> {
-    Err("Peer Spec cannot install packages on this system; download the update instead.".into())
 }
 
 /// Opens the announced update's download link in the browser (Linux, D12). The link comes from

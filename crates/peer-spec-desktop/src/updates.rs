@@ -18,7 +18,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use peer_spec_core::preferences::UpdateChecksPreference;
+use peer_spec_core::{Cancellation, Lane, execution};
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -137,6 +137,9 @@ pub struct UpdateStatus {
     pub last_checked_at: Option<u64>,
     /// The version the person chose Later for in this session (D11).
     pub postponed_version: Option<String>,
+    /// Grows with every announced change, so the interface keeps the newest of a command's
+    /// result and the events that crossed it.
+    pub revision: u64,
 }
 
 /// The updater of this application process: its support, state, schedule and verified download.
@@ -154,14 +157,15 @@ struct Inner {
     state: UpdateState,
     /// The plugin's description of the update in `state`, for downloading it.
     pending: Option<Update>,
-    /// The verified artifact while `state` is ready or installing.
-    verified: Option<Vec<u8>>,
+    /// The update that was downloaded and its verified artifact while `state` is ready.
+    verified: Option<(Update, Vec<u8>)>,
     automatic_checks: Option<bool>,
     last_checked_at: Option<u64>,
     /// When the last check finished, for the schedule.
     last_checked: Option<Instant>,
     postponed_version: Option<String>,
     last_progress: Option<Instant>,
+    revision: u64,
 }
 
 /// The schedule thread and its stop signal.
@@ -185,6 +189,7 @@ impl Updates {
                 last_checked: None,
                 postponed_version: None,
                 last_progress: None,
+                revision: 0,
             }),
             schedule: Schedule::default(),
         }
@@ -214,9 +219,11 @@ impl Updates {
                     }
                     drop(guard);
                     let updates = app.state::<Updates>();
-                    if updates.check_is_due(&app, launched_at) {
-                        tauri::async_runtime::block_on(updates.check(&app));
-                    }
+                    tauri::async_runtime::block_on(async {
+                        if updates.check_is_due(&app, launched_at).await {
+                            updates.check(&app).await;
+                        }
+                    });
                 }
             });
         match thread {
@@ -236,12 +243,20 @@ impl Updates {
         lock(&self.schedule.thread).take();
     }
 
-    /// The current status, reading the saved switch again.
-    pub(crate) fn status<R: Runtime>(&self, app: &AppHandle<R>) -> UpdateStatus {
-        let automatic = read_automatic_checks(app);
-        let mut inner = self.lock();
-        inner.automatic_checks = automatic;
-        self.snapshot(&inner)
+    /// The current status, after reading the saved switch again on the interactive lane.
+    pub(crate) async fn status<R: Runtime>(&self, app: &AppHandle<R>) -> UpdateStatus {
+        let automatic = read_automatic_checks(app).await;
+        self.remember_automatic_checks(app, automatic)
+    }
+
+    /// Keeps the saved switch the core read or wrote, and announces it.
+    pub(crate) fn remember_automatic_checks<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        automatic: Option<bool>,
+    ) -> UpdateStatus {
+        self.lock().automatic_checks = automatic;
+        self.announce(app)
     }
 
     /// Checks the feed once, whatever the saved switch says (Check now, REQ-262.2). Does nothing
@@ -292,13 +307,12 @@ impl Updates {
                 }
             }
         }
-        self.announce(app);
-        self.status(app)
+        self.announce(app)
     }
 
     /// Downloads and verifies the update found by the last check (REQ-263.1), announcing
     /// progress. Resolves when it is ready or failed; a download already running or done is not
-    /// repeated.
+    /// repeated, and none starts while a check runs. Downloading undoes Later for the version.
     pub(crate) async fn download<R: Runtime>(
         &self,
         app: &AppHandle<R>,
@@ -309,12 +323,19 @@ impl Updates {
                 UpdateState::Downloading { .. }
                 | UpdateState::Ready { .. }
                 | UpdateState::Installing { .. } => return Ok(self.snapshot(&inner)),
-                _ => {}
+                UpdateState::Available { .. } | UpdateState::Failed { update: Some(_), .. } => {}
+                UpdateState::Idle
+                | UpdateState::Checking
+                | UpdateState::UpToDate
+                | UpdateState::Failed { update: None, .. } => {
+                    return Err("No update is available to download.".to_owned());
+                }
             }
             let update = inner
                 .pending
                 .clone()
                 .ok_or_else(|| "No update is available to download.".to_owned())?;
+            inner.postponed_version = None;
             inner.state = UpdateState::Downloading {
                 update: available(&update),
                 downloaded: 0,
@@ -357,10 +378,10 @@ impl Updates {
             let mut inner = self.lock();
             match downloaded {
                 Ok(bytes) => {
-                    inner.verified = Some(bytes);
                     inner.state = UpdateState::Ready {
                         update: available(&update),
                     };
+                    inner.verified = Some((update, bytes));
                 }
                 Err(error) => {
                     let message = error.to_string();
@@ -376,36 +397,22 @@ impl Updates {
                 }
             }
         }
-        self.announce(app);
-        Ok(self.status(app))
+        Ok(self.announce(app))
     }
 
     /// Later (D11): hides the title-bar notice of the announced version for this session.
     pub(crate) fn postpone<R: Runtime>(&self, app: &AppHandle<R>) -> UpdateStatus {
         {
             let mut inner = self.lock();
-            inner.postponed_version = announced(&inner.state).map(|update| update.version.clone());
+            if let Some(version) = announced(&inner.state).map(|update| update.version.clone()) {
+                inner.postponed_version = Some(version);
+            }
         }
-        self.announce(app);
-        self.status(app)
+        self.announce(app)
     }
 
-    /// Saves the automatic-check switch through the core.
-    pub(crate) fn set_automatic_checks<R: Runtime>(
-        &self,
-        app: &AppHandle<R>,
-        automatic: bool,
-    ) -> Result<UpdateStatus, peer_spec_core::WorkbenchFailure> {
-        let workbench = app.state::<LaunchedWorkbench>().workbench()?;
-        workbench
-            .save_update_checks(UpdateChecksPreference { automatic })
-            .map_err(|error| peer_spec_core::WorkbenchFailure::from(&error))?;
-        self.announce(app);
-        Ok(self.status(app))
-    }
-
-    /// Takes the verified update for installing, marking it as installing. Errors when none is
-    /// ready.
+    /// Takes the downloaded update and its verified bytes for installing, marking it as
+    /// installing. Errors when none is ready.
     pub(crate) fn begin_install<R: Runtime>(
         &self,
         app: &AppHandle<R>,
@@ -416,20 +423,19 @@ impl Updates {
                 return Err("No downloaded update is ready to install.".to_owned());
             };
             let update = update.clone();
-            match (inner.pending.clone(), inner.verified.take()) {
-                (Some(pending), Some(bytes)) => {
-                    inner.state = UpdateState::Installing { update };
-                    (pending, bytes)
-                }
-                _ => return Err("No downloaded update is ready to install.".to_owned()),
-            }
+            let Some(verified) = inner.verified.take() else {
+                return Err("No downloaded update is ready to install.".to_owned());
+            };
+            inner.state = UpdateState::Installing { update };
+            verified
         };
         self.announce(app);
         Ok(taken)
     }
 
-    /// Returns an update whose install did not start to `ready` (the data directory could not be
-    /// released) or to failed (the installer could not start after the release).
+    /// Returns an update whose install did not start to `ready` (its installer could not be
+    /// prepared or the data directory could not be released) or to failed (the installer could
+    /// not start after the release).
     pub(crate) fn end_install<R: Runtime>(
         &self,
         app: &AppHandle<R>,
@@ -443,7 +449,7 @@ impl Updates {
             match failure {
                 None => {
                     inner.state = UpdateState::Ready { update: announced };
-                    inner.verified = Some(bytes);
+                    inner.verified = Some((update.clone(), bytes));
                 }
                 Some(message) => {
                     inner.state = UpdateState::Failed {
@@ -463,11 +469,11 @@ impl Updates {
         announced(&self.lock().state).map(|update| update.download_url.clone())
     }
 
-    fn check_is_due<R: Runtime>(&self, app: &AppHandle<R>, launched_at: Instant) -> bool {
+    async fn check_is_due<R: Runtime>(&self, app: &AppHandle<R>, launched_at: Instant) -> bool {
         if launched_at.elapsed() < FIRST_CHECK_DELAY {
             return false;
         }
-        let automatic = read_automatic_checks(app);
+        let automatic = read_automatic_checks(app).await;
         let mut inner = self.lock();
         inner.automatic_checks = automatic;
         automatic == Some(true)
@@ -484,18 +490,24 @@ impl Updates {
             automatic_checks: inner.automatic_checks,
             last_checked_at: inner.last_checked_at,
             postponed_version: inner.postponed_version.clone(),
+            revision: inner.revision,
         }
     }
 
-    /// Emits the status to the main window, without reading the saved switch again.
-    fn announce<R: Runtime>(&self, app: &AppHandle<R>) {
-        let status = self.snapshot(&self.lock());
-        if let Err(error) = app.emit_to(MAIN, STATUS_EVENT, status) {
+    /// Emits the status under a new revision to the main window and returns it.
+    fn announce<R: Runtime>(&self, app: &AppHandle<R>) -> UpdateStatus {
+        let status = {
+            let mut inner = self.lock();
+            inner.revision += 1;
+            self.snapshot(&inner)
+        };
+        if let Err(error) = app.emit_to(MAIN, STATUS_EVENT, status.clone()) {
             crate::log::warning(
                 "desktop.updates",
                 format_args!("could not announce the update status: {error}"),
             );
         }
+        status
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -533,10 +545,15 @@ fn available(update: &Update) -> AvailableUpdate {
     }
 }
 
-/// The saved switch, or none while the workbench is not open; an invalid file is logged.
-fn read_automatic_checks<R: Runtime>(app: &AppHandle<R>) -> Option<bool> {
+/// The saved switch, read on the interactive lane, or none while the workbench is not open; an
+/// unreadable file is logged.
+async fn read_automatic_checks<R: Runtime>(app: &AppHandle<R>) -> Option<bool> {
     let workbench = app.state::<LaunchedWorkbench>().workbench().ok()?;
-    match workbench.update_checks() {
+    let read = execution::submit(Lane::Interactive, Cancellation::new(), move |_| {
+        workbench.update_checks()
+    })
+    .await;
+    match read {
         Ok(preference) => Some(preference.automatic),
         Err(error) => {
             crate::log::warning(
@@ -674,25 +691,91 @@ fn support(feed: Option<&Url>, overridden: bool, installed: bool) -> UpdateSuppo
     }
 }
 
-/// Starts the verified installer and lets the application exit (Windows): written to a new
-/// folder under the temporary directory, started outside the application job in passive mode
-/// with relaunch, given this launch's arguments to relaunch with.
-#[cfg(target_os = "windows")]
-pub(crate) fn start_installer(update: &Update, bytes: &[u8]) -> std::io::Result<()> {
-    use std::os::windows::process::CommandExt;
+/// An update whose install can start once the data directory is released. On Windows the
+/// verified installer is already written, so a full disk refuses the install while storage is
+/// still open.
+pub(crate) struct PreparedInstall {
+    #[cfg(target_os = "windows")]
+    installer: std::path::PathBuf,
+    #[cfg(target_os = "macos")]
+    update: Update,
+    #[cfg(target_os = "macos")]
+    bytes: Vec<u8>,
+}
 
+/// Writes the verified installer to a new folder under the temporary directory (Windows).
+#[cfg(target_os = "windows")]
+pub(crate) fn prepare_install(update: &Update, bytes: &[u8]) -> Result<PreparedInstall, String> {
     let folder = std::env::temp_dir()
         .join("peer-spec-updates")
         .join(format!("{}-{}", std::process::id(), unix_millis()));
-    std::fs::create_dir_all(&folder)?;
     let installer = folder.join(format!("Peer Spec_{}_x64-setup.exe", update.version));
-    std::fs::write(&installer, bytes)?;
-    let mut command = std::process::Command::new(&installer);
+    std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::write(&installer, bytes))
+        .map_err(|error| format!("the installer could not be written: {error}"))?;
+    Ok(PreparedInstall { installer })
+}
+
+/// Keeps the verified bundle for the plugin's install (macOS, not validated, D12).
+#[cfg(target_os = "macos")]
+pub(crate) fn prepare_install(update: &Update, bytes: &[u8]) -> Result<PreparedInstall, String> {
+    Ok(PreparedInstall {
+        update: update.clone(),
+        bytes: bytes.to_vec(),
+    })
+}
+
+/// Linux packages are not installed by Peer Spec (D12): the download link applies instead.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub(crate) fn prepare_install(_update: &Update, _bytes: &[u8]) -> Result<PreparedInstall, String> {
+    Err("Peer Spec cannot install packages on this system; download the update instead.".into())
+}
+
+/// Starts the prepared installer after the release and exits the application (Windows): outside
+/// the application job, in passive mode with relaunch, given this launch's arguments to relaunch
+/// with. The installer is per user (`installMode: currentUser`), so it starts without
+/// elevation; a per-machine installer would need `ShellExecute` with `runas` instead.
+#[cfg(target_os = "windows")]
+pub(crate) fn start_install<R: Runtime>(
+    app: &AppHandle<R>,
+    prepared: PreparedInstall,
+) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+
+    let mut command = std::process::Command::new(&prepared.installer);
     for argument in installer_arguments(std::env::args_os().skip(1)) {
         command.raw_arg(argument);
     }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     peer_spec_core::launch_outside_application_job(&mut command);
-    command.spawn().map(drop)
+    command.spawn().map_err(|error| error.to_string())?;
+    app.exit(0);
+    Ok(())
+}
+
+/// Replaces the application bundle (the plugin verifies the bytes again) and restarts.
+#[cfg(target_os = "macos")]
+pub(crate) fn start_install<R: Runtime>(
+    app: &AppHandle<R>,
+    prepared: PreparedInstall,
+) -> Result<(), String> {
+    prepared
+        .update
+        .install(&prepared.bytes)
+        .map_err(|error| error.to_string())?;
+    app.restart();
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub(crate) fn start_install<R: Runtime>(
+    _app: &AppHandle<R>,
+    _prepared: PreparedInstall,
+) -> Result<(), String> {
+    Err("Peer Spec cannot install packages on this system; download the update instead.".into())
 }
 
 /// The NSIS arguments of an update: passive mode, update mode, relaunch, then `/ARGS` and the
@@ -856,8 +939,10 @@ mod tests {
             automatic_checks: Some(true),
             last_checked_at: None,
             postponed_version: None,
+            revision: 7,
         };
         let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(json["revision"], 7);
         assert_eq!(json["support"]["kind"], "supported");
         assert_eq!(json["support"]["method"], "install");
         assert_eq!(json["state"]["kind"], "downloading");

@@ -27,18 +27,19 @@ class UpdateStatusStore {
     };
   };
 
-  /** Takes a status the host reported, from an event or from the answer of a command. */
+  /**
+   * Takes a status the host reported, from an event or from the answer of a command, unless a
+   * newer one (a higher revision) already arrived.
+   */
   accept(status: UpdateStatus): void {
+    if (this.status !== null && status.revision < this.status.revision) return;
     this.status = status;
     for (const listener of [...this.listeners]) listener();
   }
 
   private attach(): void {
     const attachment = ++this.attachment;
-    // An event that arrives before the first read answers is newer than the read.
-    let received = false;
     void listenUpdateStatus((status) => {
-      received = true;
       this.accept(status);
     }).then(
       (stop) => {
@@ -52,7 +53,7 @@ class UpdateStatusStore {
     );
     updateStatus().then(
       (status) => {
-        if (this.attachment === attachment && !received) this.accept(status);
+        if (this.attachment === attachment) this.accept(status);
       },
       () => undefined, // The host has no updater to ask: the views show nothing.
     );
