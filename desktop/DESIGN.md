@@ -394,7 +394,7 @@ Lucide was better only for the ellipsis dots and the upright pin. Phosphor's npm
 no release since 2025-05, so instead of a dependency the geometry of the 54 glyphs in use (Copy and ArrowSquareOut, for the attachment preview, in the regular weight only) is copied
 unmodified into `src/components/icons/phosphor.ts`, with the MIT licence beside it
 (`PHOSPHOR-LICENSE.txt`), and recorded in `supply-chain/approvals.toml`. Small glyphs the vendored set lacks are drawn as stroked centre lines on a 16-unit grid at the
-stroked Phosphor weight (1.5 px at 16 px) in `Icon.tsx`: the paperclip, design controls, plain
+stroked Phosphor weight (1.5 px at 16 px) in `Icon.tsx`: the paperclip, design controls (with the design bar's Export, `square.and.arrow.up`), plain
 answer-only question mark, checked approval shield and open approval lock. Ask keeps the closed
 Phosphor lock. The answer-only question mark is 14 px inside Send; the ordinary arrow stays 12 px.
 To add another vendored glyph, copy its `regular` and `fill` paths from the package's
@@ -848,7 +848,8 @@ Each is a deliberate departure, with its reason:
     - _View menu._ One `…` button (tooltip "View") replaces the zoom group and the Open split
       button: **Zoom** (the current value, as a title row), **Zoom out**, **Zoom in** and **Actual
       size** (they keep the menu open so a step can be repeated, and show their shortcuts),
-      **Open in editor** and **Reveal in Explorer / Finder / file manager**. It is drawn only while
+      **Export as PDF…** and **Print…** for a Markdown document (SPEC-034 D9), **Open in editor** and
+      **Reveal in Explorer / Finder / file manager**. It is drawn only while
       a document is shown, together with Read | Source; on Home the bar holds only "Peer Spec", the
       panel tools and the window controls.
     - _Departures._ The "layout is final" rule of the Window layout section (unbuilt tools stay as

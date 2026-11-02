@@ -5,8 +5,10 @@ import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import { useReaderControls } from "../features/reader/ReaderControls";
 import { zoomLabel } from "../features/reader/readerState";
 import { useExternalOpening } from "../features/reader/useExternalOpening";
+import { exportDocumentPdf, printDocument } from "../ipc/pages";
 import { currentPlatform, fileManagerLabel } from "../theme/platform";
 import { commandShortcutLabel, isAppCommandAvailable, runAppCommand } from "./appCommands";
+import { usePageExport } from "./usePageExport";
 
 const readShortcut = commandShortcutLabel("read_mode");
 const sourceShortcut = commandShortcutLabel("source_mode");
@@ -21,7 +23,8 @@ const findShortcut = commandShortcutLabel("find_in_document");
  * leaves the bar in a narrow window, and this is where it stays reachable), its magnification (its
  * value, Zoom out, Zoom in, Actual size, which keep the menu open so a step can be repeated), Find in
  * document (the Ctrl+F command, offered while it can act) and the external actions Open in editor
- * and Reveal in the platform's file manager. It acts through
+ * and Reveal in the platform's file manager, and for a Markdown document Export as PDF and Print
+ * (SPEC-034 D9), which the host renders without the application around it. It acts through
  * the same reader controls and the same core-checked opening as the keyboard shortcuts it lists.
  * It is drawn only while a document is shown.
  */
@@ -29,6 +32,15 @@ export function ViewMenu({ selected }: { selected: SelectedEntry | null }) {
   const reader = useReaderControls();
   const opening = useExternalOpening(selected);
   const [open, setOpen] = useState(false);
+  const markdown =
+    selected?.kind === "specification" && selected.document?.kind === "Markdown"
+      ? { specificationId: selected.specification.id, path: selected.document.relative_path }
+      : null;
+  const page = usePageExport(
+    markdown === null ? null : () => exportDocumentPdf(markdown.specificationId, markdown.path),
+    markdown === null ? null : () => printDocument(markdown.specificationId, markdown.path),
+    "Couldn’t export the document",
+  );
   return (
     <>
       <MenuButton
@@ -95,6 +107,23 @@ export function ViewMenu({ selected }: { selected: SelectedEntry | null }) {
               runAppCommand("find_in_document");
             },
           },
+          ...(markdown === null
+            ? []
+            : [
+                {
+                  label: "Export as PDF…",
+                  separated: true,
+                  disabled: page.pdf.disabled,
+                  title: page.pdf.unavailable ?? undefined,
+                  onSelect: page.pdf.onSelect,
+                },
+                {
+                  label: "Print…",
+                  disabled: page.print.disabled,
+                  title: page.print.unavailable ?? undefined,
+                  onSelect: page.print.onSelect,
+                },
+              ]),
           {
             label: "Open in editor",
             separated: true,
@@ -113,6 +142,7 @@ export function ViewMenu({ selected }: { selected: SelectedEntry | null }) {
         ]}
       />
       {opening.failureDialog}
+      {page.failureDialog}
     </>
   );
 }

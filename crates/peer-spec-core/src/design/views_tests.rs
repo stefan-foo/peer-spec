@@ -619,6 +619,7 @@ fn the_policy_names_the_design_origin_the_allowed_hosts_and_no_connections() {
     ] {
         assert_eq!(directive(none), "'none'", "{none}");
     }
+    assert_eq!(directive("sandbox"), "allow-scripts");
     assert!(!policy.contains("'self'"));
 }
 
@@ -733,6 +734,62 @@ fn an_ended_view_and_another_windows_view_are_refused() {
     assert_eq!(
         fixture.get("/not-a-view/x.css").unwrap_err().status,
         DesignRefusalStatus::NotFound
+    );
+}
+
+#[test]
+fn a_copy_serves_the_same_design_to_its_own_window_only() {
+    let fixture = Fixture::new();
+    let view = fixture.register();
+    let export = "page-export-1";
+    assert!(matches!(
+        fixture
+            .app
+            .copy_design_view("discussion-x", &view.view_id, export, ORIGIN),
+        Err(WorkbenchError::NotFound(_))
+    ));
+    let copy = fixture
+        .app
+        .copy_design_view(WINDOW, &view.view_id, export, ORIGIN)
+        .unwrap();
+    assert_ne!(copy.view_id, view.view_id);
+    assert_eq!(copy.file_name, "checkout.html");
+    let copy_path = copy.url.strip_prefix(ORIGIN).unwrap();
+    assert_eq!(
+        copy_path.replacen(&copy.view_id, &view.view_id, 1),
+        design_path(&view)
+    );
+    let served = fixture
+        .app
+        .design_resource(export, copy_path, Some("document"), &Cancellation::new())
+        .unwrap();
+    // The same served copy, its probe under the copy's own id.
+    assert_eq!(
+        format!("{served:?}").replace(&copy.view_id, &view.view_id),
+        format!("{:?}", fixture.get(&design_path(&view)).unwrap())
+    );
+    // The main window cannot load the copy, nor the export window the original.
+    assert!(fixture.get(copy_path).is_err());
+    assert!(
+        fixture
+            .app
+            .design_resource(export, &design_path(&view), None, &Cancellation::new())
+            .is_err()
+    );
+    // Each ends on its own.
+    fixture.app.end_design_view(WINDOW, &view.view_id);
+    assert!(
+        fixture
+            .app
+            .design_resource(export, copy_path, None, &Cancellation::new())
+            .is_ok()
+    );
+    fixture.app.end_design_views_of_window(export);
+    assert!(
+        fixture
+            .app
+            .design_resource(export, copy_path, None, &Cancellation::new())
+            .is_err()
     );
 }
 
