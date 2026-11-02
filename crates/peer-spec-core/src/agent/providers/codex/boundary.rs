@@ -204,11 +204,14 @@ fn security_request(value: &Value) -> Result<Value, WorkbenchError> {
         .and_then(Value::as_array_mut)
         .ok_or_else(refused)?;
     // The effort may change between turns; records written before the per-turn overrides were
-    // left out still hold them.
+    // left out still hold them. Codex's project instructions are off exactly in project turns,
+    // which `project_write_directory` already compares; they are instructions, not permissions.
     overrides.retain(|entry| {
-        !entry[0]
-            .as_str()
-            .is_some_and(|key| key == "model_reasoning_effort" || PER_TURN_OVERRIDES.contains(&key))
+        !entry[0].as_str().is_some_and(|key| {
+            key == "model_reasoning_effort"
+                || key == policy::PROJECT_DOC_LIMIT
+                || PER_TURN_OVERRIDES.contains(&key)
+        })
     });
     Ok(value)
 }
@@ -418,6 +421,84 @@ mod project_write_tests {
             );
             std::fs::remove_dir_all(temporary).unwrap();
         }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// A project turn turns Codex's own project instructions off, since Peer Spec sends the
+    /// repository's instruction files itself; a private-copy turn keeps them. A project context
+    /// bound before they were turned off still resumes.
+    #[test]
+    fn project_turns_turn_off_codex_project_docs_and_keep_older_contexts() {
+        let base = crate::test_support::non_repository_temp_dir()
+            .join(format!("project-docs-{}", uuid::Uuid::new_v4()));
+        let project = base.join("repo/apps/selected");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(base.join("repo/.git")).unwrap();
+        std::fs::write(base.join("repo/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        let (project, identity) = crate::files::canonical_directory(&project).unwrap();
+        let repository = RepositoryContext::resolve_project(&project, &identity, false).unwrap();
+        let workspace = base.join("workspace");
+        let capture = base.join("capture");
+        let scratch = base.join("scratch");
+        let extensions = AgentExtensions::default();
+        let place = SessionPlace {
+            repository: &repository,
+            capture: &capture,
+            scratch: &scratch,
+            workspace: None,
+            new_specification: None,
+            project_directory: Some(&project),
+            extensions: &extensions,
+            parent_workspace: None,
+        };
+        let configuration = AgentConfiguration {
+            executable_path: "/fixture".into(),
+            model: crate::agent::ModelRef::codex("m"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: false,
+            plugins_enabled: false,
+            skills_enabled: false,
+            debug_diagnostics: false,
+        };
+        let policy = ContainmentPolicy {
+            denied_reads: vec![],
+        };
+        let overrides = |workspace: Option<&Path>, project: Option<&Path>| {
+            policy::run_overrides(
+                vec![],
+                &capture,
+                &repository.root,
+                workspace,
+                None,
+                project,
+                &scratch,
+                &configuration,
+                &policy,
+                false,
+            )
+            .unwrap()
+        };
+        let off = (policy::PROJECT_DOC_LIMIT.to_owned(), "0".to_owned());
+        let project_overrides = overrides(None, Some(&project));
+        assert!(project_overrides.contains(&off));
+        assert!(!overrides(Some(&workspace), None).contains(&off));
+
+        let mut before = project_overrides.clone();
+        before.retain(|entry| entry != &off);
+        let previous = Boundary {
+            requested: requested(&configuration, &place, &before, &policy).unwrap(),
+            input_version: 1,
+            effective: Value::Null,
+            instruction_sources: vec![],
+        };
+        let current = requested(&configuration, &place, &project_overrides, &policy).unwrap();
+        assert!(
+            current["overrides"]
+                .as_array()
+                .unwrap()
+                .contains(&json!([policy::PROJECT_DOC_LIMIT, "0"]))
+        );
+        previous.verify_requested(&current).unwrap();
         std::fs::remove_dir_all(base).unwrap();
     }
 }
