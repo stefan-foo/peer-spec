@@ -37,15 +37,16 @@ export async function openDownloadLink(): Promise<void> {
 /**
  * Install and restart (SPEC-013 D10). The update downloads and verifies while the application
  * stays usable, then the quit flow runs with the purpose `update`; an update that is already ready
- * goes to the quit flow at once. It carries on if the view that asked has closed meanwhile. A failed
- * download is shown by the status, and the quit flow is not started. Resolves whether the quit flow
- * was requested.
+ * goes to the quit flow at once. It carries on if the view that asked has closed meanwhile, unless
+ * the person chose Later for the version while it downloaded. A failed download is shown by the
+ * status, and the quit flow is not started. Resolves whether the quit flow was requested.
  */
 export async function installAndRestart(state: UpdateState): Promise<boolean> {
   if (state.kind !== "ready") {
-    const status = await downloadUpdate();
-    updateStatusStore.accept(status);
-    if (status.state.kind !== "ready") return false;
+    updateStatusStore.accept(await downloadUpdate());
+    const status = updateStatusStore.getSnapshot();
+    if (status?.state.kind !== "ready") return false;
+    if (status.postponed_version === status.state.update.version) return false;
   }
   requestQuitFlow("update");
   return true;

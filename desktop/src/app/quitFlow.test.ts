@@ -40,6 +40,7 @@ function host(options: {
   stopFails?: boolean;
   saved?: boolean;
   releaseFails?: boolean;
+  installerFails?: boolean;
 }) {
   const calls: string[] = [];
   const deps: QuitDeps = {
@@ -65,9 +66,13 @@ function host(options: {
     },
     installUpdate: () => {
       calls.push("install");
-      return options.releaseFails === true
-        ? Promise.reject(failure("unavailable", "The installer could not be started."))
-        : new Promise(() => undefined); // the host exits; the call never settles
+      if (options.releaseFails === true) {
+        return Promise.reject(failure("unavailable", "The installer could not be written."));
+      }
+      if (options.installerFails === true) {
+        return Promise.resolve({ kind: "not_started" as const, message: "Access is denied." });
+      }
+      return new Promise(() => undefined); // the host exits; the call never settles
     },
     quitNow: () => {
       calls.push("exit");
@@ -195,7 +200,10 @@ describe("QuitFlow", () => {
       stopAllAgents: record("stop"),
       prepareDrafts: () => Promise.resolve(true),
       releaseAndQuit: record("release"),
-      installUpdate: record("install"),
+      installUpdate: () => {
+        calls.push("install");
+        return Promise.resolve({ kind: "started" as const });
+      },
       quitNow: record("exit"),
     });
     flow.request();
@@ -206,6 +214,7 @@ describe("QuitFlow", () => {
         title: "Unable to check active sessions",
         message: "The workbench is closed.",
         mayQuitAnyway: false,
+        mayKeepWorking: true,
       },
     });
     flow.quitAnyway();
@@ -224,6 +233,7 @@ describe("QuitFlow", () => {
         title: "The agent has not confirmed it stopped.",
         message: "The control lane is closed.",
         mayQuitAnyway: false,
+        mayKeepWorking: true,
       },
     });
   });
@@ -250,6 +260,7 @@ describe("QuitFlow", () => {
         title: "Peer Spec could not finish closing its data folder.",
         message: "Agent turns are still stopping. Quitting releases the folder.",
         mayQuitAnyway: true,
+        mayKeepWorking: true,
       },
     });
     flow.quitAnyway();
@@ -282,7 +293,7 @@ describe("QuitFlow", () => {
     expect(quitStage.kind === "confirming" && quitStage.warning.confirmLabel).toBe("Stop sessions and quit");
   });
 
-  it("offers to quit when the installer could not be started, since the folder may be released", async () => {
+  it("keeps working when the installer could not be prepared or the folder released", async () => {
     const { calls, flow } = host({ releaseFails: true });
     flow.request("update");
     await settle();
@@ -290,10 +301,31 @@ describe("QuitFlow", () => {
       kind: "failed",
       failure: {
         title: "The update could not be installed.",
-        message: "The installer could not be started. Quitting releases the folder.",
+        message: "The installer could not be written. Quitting releases the folder.",
         mayQuitAnyway: true,
+        mayKeepWorking: true,
       },
     });
+    flow.cancel();
+    expect(flow.getSnapshot()).toEqual({ kind: "idle" });
+    expect(calls).toEqual(["prepare", "stop", "drafts", "stop", "install"]);
+  });
+
+  it("only quits when the installer did not start after the folder was released", async () => {
+    const { calls, flow } = host({ installerFails: true });
+    flow.request("update");
+    await settle();
+    expect(flow.getSnapshot()).toEqual({
+      kind: "failed",
+      failure: {
+        title: "The update could not be installed.",
+        message: "Access is denied. Peer Spec closed its data folder and needs to quit.",
+        mayQuitAnyway: true,
+        mayKeepWorking: false,
+      },
+    });
+    flow.cancel();
+    expect(flow.getSnapshot().kind).toBe("failed");
     flow.quitAnyway();
     expect(calls).toEqual(["prepare", "stop", "drafts", "stop", "install", "exit"]);
   });

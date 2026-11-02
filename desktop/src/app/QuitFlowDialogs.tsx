@@ -166,16 +166,20 @@ export function QuitFlowDialogs() {
             <div className="dialog-actions">
               {stage.failure.mayQuitAnyway && (
                 <Button
+                  variant={stage.failure.mayKeepWorking ? "bordered" : "prominent"}
+                  autoFocus={!stage.failure.mayKeepWorking}
                   onClick={() => {
                     flow.quitAnyway();
                   }}
                 >
-                  Quit anyway
+                  {stage.failure.mayKeepWorking ? "Quit anyway" : "Quit"}
                 </Button>
               )}
-              <Button variant="prominent" onClick={keepWorking} autoFocus>
-                Keep working
-              </Button>
+              {stage.failure.mayKeepWorking && (
+                <Button variant="prominent" onClick={keepWorking} autoFocus>
+                  Keep working
+                </Button>
+              )}
             </div>
           </div>
         </ModalDialog>
