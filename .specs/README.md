@@ -60,6 +60,7 @@ full text; answering here is enough, the answers are then recorded there.
 | [SPEC-012](SPEC-012-session-context-provider-usage/requirements.md) | Session context and provider usage | Increment 1 (T1–T12). | Compact now, worker context, real-provider verification (T13). |
 | [SPEC-020](SPEC-020-agent-conversation-model/requirements.md) | Agent conversation model | T1–T5, T7. | T6, waiting on Q1. |
 | [SPEC-034](SPEC-034-design-mode-and-agent-transcript-refinements/tasks.md) | Design mode and agent transcript refinements | Intake of the 2026-11-02 report (T1–T14). | Investigation, proposals, then all tasks. |
+| [SPEC-035](SPEC-035-agent-access-and-tools/tasks.md) | Agent access and tools | One Access choice, in-place edits with Undo, change review, one MCP server, simplifications. | Lanes T1–T7, then one validation. |
 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) | Desktop installer and updater | Windows: signed update feed from the release script, update checks, Install and restart through the quit flow, uninstall. | Hosting (Q1); macOS and Linux unvalidated. |
 
 ## Ready or drafted, not authorized
