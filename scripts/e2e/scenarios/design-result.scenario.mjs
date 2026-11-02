@@ -34,6 +34,7 @@ import {
   DESIGN_FRAME,
   DIALOG,
   DIALOG_FIELD,
+  clickDialogField,
   SELECT,
   dialogState,
   enterDesignMode,
@@ -180,7 +181,7 @@ async function request(window, selector, quote, words) {
   await pickElement(window, selector, `the dialog on ${selector}`, async () => (await dialogState(window))?.quote.includes(quote) ?? false);
   await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
   await setRecipient(window, DIALOG, "own_agent");
-  await window.click(DIALOG_FIELD);
+  await clickDialogField(window);
   await window.type(words);
   await window.waitUntil("the field to hold the words", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}).value.includes(${JSON.stringify(words)})`));
   await window.press("Enter");

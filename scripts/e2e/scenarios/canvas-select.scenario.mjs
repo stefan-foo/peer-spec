@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { StepFailure } from "../window.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject, FIXTURE_SPECIFICATION, PANEL_TOGGLE, panelState, selectedFileTab, setRecipient } from "./fixture-project.mjs";
-import { chooseMenuEntry, DIALOG, DIALOG_FIELD, dialogState, openDesignRequest, SELECTION_MENU, selectionMenuEntries, TRAY } from "./design-steps.mjs";
+import { chooseMenuEntry, DIALOG, DIALOG_FIELD, clickDialogField, dialogState, openDesignRequest, SELECTION_MENU, selectionMenuEntries, TRAY } from "./design-steps.mjs";
 import { openCanvasDocument } from "./canvas-view.scenario.mjs";
 
 export const name = "canvas-select";
@@ -281,7 +281,7 @@ export async function run(app) {
   await window.screenshot("01-two-screens");
   await openDesignRequest(window);
   await setRecipient(window, DIALOG, "own_agent");
-  await window.click(DIALOG_FIELD);
+  await clickDialogField(window);
   await window.type("Make these headings match");
   await window.waitUntil("the field to hold the words", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)}).value.includes("match")`));
   await window.press("Enter");
@@ -321,7 +321,7 @@ export async function run(app) {
   );
   await window.screenshot("03-area-across-screens");
   await openDesignRequest(window);
-  await window.click(DIALOG_FIELD);
+  await clickDialogField(window);
   await window.type("Line these up");
   await window.press("Enter");
   await window.waitUntil("the area request to post", async () => !(await dialogOpen(window)), { timeout: 30_000 });

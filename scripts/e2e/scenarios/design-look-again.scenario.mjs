@@ -19,7 +19,7 @@ import { StepFailure } from "../window.mjs";
 import { fixtureSpecification } from "./agent-edit.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { PANEL_THREAD, addFixtureProject, pinDiscussionsPanel, setRecipient, showDiscussionsPanel, showPanelList } from "./fixture-project.mjs";
-import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, SELECT, TRAY, chooseSelectionMenuEntry, dialogState, enterDesignMode, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
+import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, clickDialogField, SELECT, TRAY, chooseSelectionMenuEntry, dialogState, enterDesignMode, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
 
 export const name = "design-look-again";
 export const description =
@@ -144,7 +144,7 @@ export async function run(app) {
   if (await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null`)) {
     await select(window, "#pay", "Button “Pay”");
   }
-  await window.click(DIALOG_FIELD);
+  await clickDialogField(window);
   await say(window, "Make it blue");
   const focused = await window.evaluate("document.hasFocus()");
   await window.press("Enter");

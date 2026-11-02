@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 import { StepFailure } from "../window.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject, FIXTURE_SPECIFICATION, selectedFileTab, setRecipient } from "./fixture-project.mjs";
-import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, SELECTION_MENU, chooseMenuEntry, dialogState, enterDesignMode, openDesign, pickElement } from "./design-steps.mjs";
+import { DESIGN_FRAME, DIALOG, clickDialogField, dialogPlaceholder, SELECTION_MENU, chooseMenuEntry, dialogState, enterDesignMode, openDesign, pickElement } from "./design-steps.mjs";
 import { openCanvasDocument } from "./canvas-view.scenario.mjs";
 
 export const name = "design-system";
@@ -203,7 +203,7 @@ export async function run(app) {
     const dialog = await dialogState(window);
     return (await selectedFileTab(window))?.includes("gallery.html") && dialog !== null;
   }, { timeout: 20_000 });
-  const placeholder = await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)})?.placeholder ?? null`);
+  const placeholder = await dialogPlaceholder(window);
   check(placeholder === "What should change in ps-button?", `The gallery's dialog reads ${JSON.stringify(placeholder)}.`);
   await window.screenshot("04-edit-from-frame");
   await window.press("Escape");
@@ -222,11 +222,11 @@ export async function run(app) {
   await chooseMenuEntry(window, "Edit ps-button");
   await window.waitUntil("the gallery's dialog after Edit", async () => {
     const shown = (await selectedFileTab(window))?.includes("gallery.html") ?? false;
-    const field = await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)})?.placeholder ?? null`);
+    const field = await dialogPlaceholder(window);
     return shown && field === "What should change in ps-button?";
   }, { timeout: 20_000 });
   check(await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_FRAME)}) !== null`), "The gallery is not shown as a design.");
-  await window.click(DIALOG_FIELD);
+  await clickDialogField(window);
   await window.type("Rounder corners");
   await setRecipient(window, DIALOG, "own_agent");
   await window.press("Enter");
