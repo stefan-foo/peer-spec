@@ -8,6 +8,7 @@ use crate::agent::{
     ContextState, ProviderKind, ProviderProgram, steering,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -127,7 +128,10 @@ fn retains_reported_thinking_separately_from_the_answer() {
         thought.detail.as_deref(),
         Some("Inspect the source. Check the result.")
     );
-    assert!(thought.ended_at.is_none());
+    assert!(
+        thought.ended_at.is_some(),
+        "the answer that followed ended the thought"
+    );
     let messages = provider
         .app
         .list_messages(&provider.fixture.conversation_id, 0)
@@ -1523,4 +1527,189 @@ fn a_turn_that_ends_without_output_is_not_acknowledged_and_is_retried_once() {
         "{retried}"
     );
     let _ = std::fs::remove_file(opened);
+}
+
+/// A thinking chunk of reasoning part `part`.
+fn thought(part: &str, text: &str) -> Value {
+    json!({"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{
+        "sessionUpdate":"agent_thought_chunk","messageId":part,"content":{"type":"text","text":text}}}}})
+}
+
+/// Each reasoning step of the run by its detail, with whether it has ended.
+fn reasoning_steps(provider: &FakeAgent, run_id: &str) -> BTreeMap<String, bool> {
+    provider
+        .app
+        .run_work_steps(run_id)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .filter(|step| step.kind == crate::agent::work_steps::RunWorkStepKind::ReasoningSummary)
+        .map(|step| (step.detail.unwrap_or_default(), step.ended_at.is_some()))
+        .collect()
+}
+
+/// Asserts which reasoning steps have ended after `steps`, read while a command approval holds
+/// the turn, so only the stream's order (not the turn's end) can have ended them. An ended step
+/// is persisted at once; a still-open one only at the next periodic flush, so it is not read.
+fn assert_ended_while_held(mut steps: Vec<Value>, ended: &[&str]) {
+    steps.push(json!({"emit":{"id":"permission","method":"session/request_permission","params":{"sessionId":"oc-session","toolCall":{"toolCallId":"held","kind":"execute","rawInput":{"command":"git status"}},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]}}}));
+    let provider = FakeAgent::new(script(json!(steps)));
+    let run = provider.ask(AgentActionIntent::Answer);
+    provider.wait(&run.run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let actual: Vec<String> = reasoning_steps(&provider, &run.run_id)
+        .into_iter()
+        .filter_map(|(detail, ended)| ended.then_some(detail))
+        .collect();
+    assert_eq!(actual, ended);
+}
+
+#[test]
+fn a_thought_ends_when_the_answer_or_a_tool_call_follows() {
+    assert_ended_while_held(
+        vec![thought("part-1", "Plan."), chunk("Answering.")],
+        &["Plan."],
+    );
+    assert_ended_while_held(
+        vec![
+            thought("part-1", "Plan."),
+            json!({"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"tool_call","toolCallId":"shell","kind":"execute","status":"in_progress","title":"git status","rawInput":{"command":"git status"}}}}}),
+        ],
+        &["Plan."],
+    );
+}
+
+#[test]
+fn a_thought_of_another_part_ends_the_previous_one() {
+    // The open second part is not ended; the turn's end does that.
+    assert_ended_while_held(
+        vec![
+            thought("part-1", "First. "),
+            thought("part-1", "Still first."),
+            thought("part-2", "Second."),
+        ],
+        &["First. Still first."],
+    );
+}
+
+#[test]
+fn the_end_of_the_turn_ends_the_open_thought_whatever_its_outcome() {
+    for (stop_reason, status) in [
+        ("end_turn", AgentRunStatus::Completed),
+        ("cancelled", AgentRunStatus::Failed),
+    ] {
+        let provider = FakeAgent::new(script(json!([
+            chunk("The answer."),
+            thought("part-1", "Afterthought."),
+            {"respond":{"stopReason":stop_reason}}
+        ])));
+        let run = provider.ask(AgentActionIntent::Answer);
+        let finished = provider.wait(&run.run_id, |run| !run.status.is_active());
+        assert_eq!(finished.status, status, "{:?}", finished.error);
+        assert_eq!(
+            reasoning_steps(&provider, &run.run_id),
+            BTreeMap::from([("Afterthought.".into(), true)])
+        );
+    }
+}
+
+/// Runs one turn under `mode`, with `denied` added to the denied reads, whose agent asks in order
+/// for each `(id, kind, path)` file permission and then answers; returns each response's outcome.
+fn file_permissions(
+    mode: ApprovalMode,
+    denied: &[&Path],
+    requests: &[(&str, &str, &Path)],
+) -> BTreeMap<String, Value> {
+    let mut steps = Vec::new();
+    for (id, kind, path) in requests {
+        steps.extend([
+            json!({"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"tool_call","toolCallId":id,"kind":kind,"status":"pending","title":"file tool","locations":[{"path":path}],"rawInput":{}}}}}),
+            json!({"emit":{"id":id,"method":"session/request_permission","params":{"sessionId":"oc-session","toolCall":{"toolCallId":id,"kind":kind,"locations":[],"rawInput":{}},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]}}}),
+            json!({"read":true}),
+        ]);
+    }
+    steps.extend(completed("Files checked.").as_array().unwrap().clone());
+    let provider = FakeAgent::new(script(json!(steps)));
+    std::fs::write(
+        provider.app.data_directory().join("containment.json"),
+        serde_json::to_vec(&json!({"version":1,"denied_reads":denied})).unwrap(),
+    )
+    .unwrap();
+    provider
+        .app
+        .save_provider_approval_mode(ProviderKind::OpenCode, mode)
+        .unwrap();
+    let run = provider.ask(AgentActionIntent::Answer);
+    let finished = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    provider
+        .frames()
+        .into_iter()
+        .filter(|frame| frame.get("result").is_some())
+        .filter_map(|frame| {
+            let id = frame["id"].as_str()?.to_owned();
+            requests
+                .iter()
+                .any(|(request, ..)| *request == id)
+                .then(|| (id, frame["result"]["outcome"].clone()))
+        })
+        .collect()
+}
+
+fn selected(option: &str) -> Value {
+    json!({"outcome":"selected","optionId":option})
+}
+
+#[test]
+fn full_access_reads_and_searches_anywhere_but_denied_paths_and_writes_stay_refused() {
+    let outside = std::env::temp_dir().join(format!("peer-outside-{}", uuid::Uuid::new_v4()));
+    let secret = std::env::temp_dir().join(format!("peer-secret-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(&secret).unwrap();
+    std::fs::write(outside.join("plan.md"), "Plan").unwrap();
+    std::fs::write(secret.join("key"), "secret").unwrap();
+    let outcomes = file_permissions(
+        ApprovalMode::FullAccess,
+        &[&secret],
+        &[
+            ("read", "read", &outside.join("plan.md")),
+            ("search", "search", &outside),
+            ("credential", "read", &secret.join("key")),
+            ("write", "edit", &outside.join("new.md")),
+        ],
+    );
+    assert_eq!(
+        outcomes,
+        BTreeMap::from([
+            ("read".into(), selected("once")),
+            ("search".into(), selected("once")),
+            ("credential".into(), selected("reject")),
+            ("write".into(), selected("reject")),
+        ])
+    );
+    std::fs::remove_dir_all(outside).unwrap();
+    std::fs::remove_dir_all(secret).unwrap();
+}
+
+#[test]
+fn outside_full_access_a_read_outside_the_turn_is_rejected() {
+    let outside = std::env::temp_dir().join(format!("peer-outside-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("plan.md"), "Plan").unwrap();
+    let outcomes = file_permissions(
+        ApprovalMode::Ask,
+        &[],
+        &[("read", "read", &outside.join("plan.md"))],
+    );
+    assert_eq!(
+        outcomes,
+        BTreeMap::from([("read".into(), selected("reject"))])
+    );
+    std::fs::remove_dir_all(outside).unwrap();
 }
