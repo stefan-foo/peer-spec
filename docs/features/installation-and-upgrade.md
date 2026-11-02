@@ -1,6 +1,6 @@
 # Installation and upgrade
 
-How the desktop app is installed, upgraded and removed. This section covers the Windows installer; the Linux `.deb` and the macOS `.dmg` are not built yet (SPEC-008 T5.2).
+How the desktop app is installed, updated and removed. This section covers the Windows installer and updater; the Linux `.deb` and the macOS `.dmg` are not built yet (SPEC-008 T5.2).
 
 ## Tauri app on macOS (local development)
 
@@ -27,11 +27,23 @@ Focused validation: `./scripts/run-desktop.sh --build-only`; `./scripts/test-cor
 - **Notices.** The third-party notices (`THIRD_PARTY_NOTICES.txt`, `RUST_NOTICES.txt`, Chromium's `cef\CREDITS.html`) and the software bill of materials (`sbom.cdx.json`, CycloneDX) are installed in the `THIRD_PARTY_NOTICES` folder of the installation folder. Settings → About names that folder.
 - **Project license.** See the [repository license](../../LICENSE).
 
-## Upgrade and uninstall keep your data
+## Updates
 
-Install a newer release over the existing one; there is no update check and nothing is downloaded (the updater is SPEC-013). Close Peer Spec first, or let the installer close it. Upgrading replaces the program files only.
+An installed build checks its **update feed** for a newer version and installs it itself (SPEC-013). A feed is one static folder served over HTTPS: `latest.json` (the Tauri updater's format: version, notes, date, and per target the installer's URL and signature) beside the signed installers. The feed URL is pinned in `crates/peer-spec-desktop/tauri.conf.json` → `plugins.updater.endpoints`. It is empty until a host is chosen, so current builds show that they have no update source in Settings → About → Updates and make no update request. Development builds (`run-desktop.ps1`) never update.
 
-Your data directory, `~/.peerspec` by default (or the one chosen with `--data-directory` or `PEERSPEC_HOME`), is never touched by installing, upgrading or uninstalling. The uninstaller's **Delete the application data** checkbox is unchecked by default and, when checked, removes only `%APPDATA%\local.peerspec.desktop` and `%LOCALAPPDATA%\local.peerspec.desktop` plus the installer's own registry keys. It does not remove `~/.peerspec`, so to delete your specifications' history and settings delete that folder yourself.
+- **Checks.** About a minute after launch and then every six hours while **Check for updates automatically** is on (the default); **Check now** checks once at any time. The title bar shows **Update** when a newer version is found; **Later** hides it until the next launch.
+- **Installing.** **Install and restart** downloads the installer while you keep working and verifies its signature against the public key pinned in `tauri.conf.json` (`plugins.updater.pubkey`), including the version it was signed for, so a feed cannot pass an older signed installer off as newer. Only a higher version is offered. Then the quit flow runs as for quitting (the same warning for running turns, queues, Git and source operations and drafts; **Keep working** cancels and keeps the download for this session). Confirming releases the data directory and starts the installer in passive mode (a progress window, no questions) outside Peer Spec's process job; Peer Spec reopens with the new version and the same launch arguments when it finishes.
+- **Your data.** Updating replaces the program files only; `~/.peerspec` (or the directory chosen with `--data-directory` or `PEERSPEC_HOME`) is kept.
+- **Linux** `.deb` installations will show the same notice with **Download**, which opens the installer link in the browser. **macOS** installs the signed `.app.tar.gz` and restarts. Neither is validated yet.
+- **Testing a feed.** `PEER_SPEC_UPDATE_FEED=<url of latest.json>` replaces the pinned feed for one launch, also in a development build. It must be HTTPS, or plain HTTP on `127.0.0.1`, `localhost` or `[::1]`; any other value is ignored and logged. Signatures are still required.
+
+You can still update without the updater: install a newer release over the existing one. Close Peer Spec first, or let the installer close it.
+
+## Uninstall
+
+Open Windows **Settings → Apps → Installed apps**, find **Peer Spec** and choose **Uninstall**, or run `uninstall.exe` in the installation folder (`/S` runs it silently). It needs no administrator rights and removes the program files, the Start menu shortcut and the installer's registry entries.
+
+Your data directory, `~/.peerspec` by default, is never touched by installing, updating or uninstalling. The uninstaller's **Delete the application data** checkbox is unchecked by default and, when checked, removes only `%APPDATA%\local.peerspec.desktop` and `%LOCALAPPDATA%\local.peerspec.desktop` (the web engine's profile) plus the installer's own registry keys. To delete your specifications' history and settings, delete `~/.peerspec` yourself.
 
 ## Building
 
@@ -43,4 +55,23 @@ It prepares the pinned CEF and the reviewed SQLite like `scripts/run-desktop.ps1
 
 The installer uses the Tauri default LZMA compression. Its stub embeds the unmodified LZMA SDK code under CPL-1.0 (weak copyleft, approved by the user on 2026-10-06); only changes to that code itself would have to be shared.
 
-Validate with `python scripts/test-dependency-gate.py`, then inspect the installer with `7z l <installer>` (no WebView2 files; `peer-spec-probe.exe`, `libcef.dll` and `THIRD_PARTY_NOTICES\` present). A per-user silent test into a disposable folder is `"<installer>" /S /D=<folder>`, then `<folder>\uninstall.exe /S`.
+### Releasing an update
+
+1. Raise `version` in `crates/peer-spec-desktop/Cargo.toml`; the updater offers only a higher version.
+2. Run `pwsh scripts/package-windows.ps1 [-UpdateNotes "<what changed>"] [-UpdateBaseUrl <url of the feed folder>]`. When the updater key exists, the script also writes `.build\release\x86_64-pc-windows-msvc\update-feed\`: the installer, its `.sig` and `latest.json` for that version. Without the key it warns that the feed was skipped and builds only the installer, as before. The base URL defaults to the folder of the pinned endpoint, or to `http://127.0.0.1:8787/` for local testing when none is pinned.
+3. Upload the folder's files to the feed's location, replacing `latest.json`. Installed apps find the update at their next check.
+
+The key is `%USERPROFILE%\.peerspec-release\updater.key` (outside the repository), or `TAURI_SIGNING_PRIVATE_KEY` (the key text or a path) with `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Its public half is `plugins.updater.pubkey`. Back the key up: installations accept only updates signed with it, so a lost key means reinstalling by hand, and a leaked key lets anyone who can serve the feed sign an update. To replace it, run `node desktop/node_modules/@tauri-apps/cli/tauri.js signer generate -w <path>` and put the new `.pub` content in `tauri.conf.json`; installations of builds with the old key then no longer accept updates.
+
+`scripts/update-feed.py` signs installers with the Python standard library only, because the pinned Tauri CLI does not write the app version into the signature and the updater requires it (`requireSignedVersion`). `python scripts/update-feed.py verify --file <installer> --signature <installer>.sig --version <version>` checks a signed installer against the pinned key.
+
+To try an update locally, serve the feed folder and point an installed build at it:
+
+```powershell
+python -m http.server 8787 --bind 127.0.0.1 --directory .build\release\x86_64-pc-windows-msvc\update-feed
+$env:PEER_SPEC_UPDATE_FEED = 'http://127.0.0.1:8787/latest.json'; & "$env:LOCALAPPDATA\Peer Spec\peer-spec-desktop.exe"
+```
+
+To host the feed later, any static HTTPS location works. One option is a public releases-only GitHub repository (`https://github.com/<owner>/<repo>/releases/latest/download/latest.json`, with the folder's files uploaded as release assets); this source repository is private, so downloads from its own releases would need a sign-in. Object storage also works. Put the URL in `plugins.updater.endpoints`; builds made before that check nothing.
+
+Validate with `python scripts/test-update-feed.py` and `python scripts/test-dependency-gate.py`, then inspect the installer with `7z l <installer>` (no WebView2 files; `peer-spec-probe.exe`, `libcef.dll` and `THIRD_PARTY_NOTICES\` present). A per-user silent test into a disposable folder is `"<installer>" /S /D=<folder>`, then `<folder>\uninstall.exe /S`.
