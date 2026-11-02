@@ -186,6 +186,7 @@ macro_rules! application_commands {
             composer::submit_and_act,
             composer::submit_design_screen,
             composer::send_suggested_reply,
+            composer::send_option_choice,
             composer::submission_receipt,
             composer::queue_follow_up,
             composer::list_follow_ups,

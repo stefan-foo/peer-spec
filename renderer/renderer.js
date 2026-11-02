@@ -89,7 +89,15 @@
     [references.peerToken.pinAttribute, { tags: ["span"], valid: value => digestPattern.test(value) }],
     // A quote card names the message its excerpt came from; a side-chat link names its conversation.
     [references.sourceMessage.attribute, { tags: ["div"], valid: value => identifierPattern.test(value) }],
-    [references.sideChat.attribute, { tags: ["span"], valid: value => identifierPattern.test(value) }]
+    [references.sideChat.attribute, { tags: ["span"], valid: value => identifierPattern.test(value) }],
+    // An options block of an agent answer (SPEC-034 D10): its kind, each card's position and a card's preview as
+    // base64, which stays inert text until the renderer puts it in a sandboxed frame.
+    [references.options.attribute, { tags: ["div"], valid: value => value === "single" || value === "multiple" }],
+    [references.options.optionAttribute, { tags: ["div"], valid: value => /^[0-9]$/.test(value) && Number(value) < limits.maximumOptions }],
+    [references.options.previewAttribute, {
+      tags: ["div"],
+      valid: value => value.length <= Math.ceil(limits.maximumOptionPreviewBytes / 3) * 4 && /^[A-Za-z0-9+/]*={0,2}$/.test(value)
+    }]
   ]);
   const contentDataAttributes = ["data-ps-source", ...referenceRules.keys()];
   const inertContentAttributes = [...contentDataAttributes, "datetime"];
@@ -840,6 +848,163 @@
     revealQuotedMessage(event.target);
   });
 
+  // --- Options ----------------------------------------------------------------------------------------------------
+  // An agent answer's options block (SPEC-034 D10) arrives as `div.peer-options[data-ps-options]` with one
+  // `div.peer-option[data-ps-option]` per card; the core rendered it from the agent's block and marks a made choice
+  // (`is-answered`, `is-chosen`). The renderer shows each card's preview in a nested frame with `sandbox=""`: no
+  // scripts, forms, popups or navigation, an opaque origin, and the content policy this document passes on (no
+  // network, images only from the asset origin); the frame takes no pointer or focus, so the card stays the control.
+  // Only the latest message of the transcript, an answer of the person's own agent not yet answered, can be chosen
+  // from: a single-choice card sends at once; with `multiple`, cards toggle and Send sends them. "Something else…"
+  // asks the host to focus the composer. The host decides again whether the choice is still offered.
+  const optionsSelector = `${messageBodyPath} div.peer-options[${references.options.attribute}]`;
+  const optionCardSelector = `:scope > .peer-options-cards > div.peer-option[${references.options.optionAttribute}]`;
+  // The cards the person toggled in a multiple-choice block, by message, kept through transcript renders.
+  const optionSelections = new Map();
+
+  function optionPreviewDocument(html) {
+    const scheme = isDarkAppearance() ? "dark" : "light";
+    return `<!doctype html><html style="color-scheme:${scheme}"><head><meta charset="utf-8">`
+      + "<style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}"
+      + "body{display:grid;place-items:center;font:13px/1.4 system-ui,sans-serif}</style></head>"
+      + `<body>${html}</body></html>`;
+  }
+
+  function optionPreview(encoded) {
+    let html;
+    try {
+      html = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(encoded), character => character.charCodeAt(0)));
+    } catch {
+      return null;
+    }
+    const frame = document.createElement("iframe");
+    frame.className = "peer-option-preview";
+    frame.setAttribute("sandbox", "");
+    frame.setAttribute("loading", "lazy");
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    frame.srcdoc = optionPreviewDocument(html);
+    return frame;
+  }
+
+  function optionsButton(className, label) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.textContent = label;
+    return button;
+  }
+
+  function installOptions(root) {
+    const messages = root.querySelectorAll(":scope > .discussion-transcript > article.discussion-message[id^='message-']");
+    const latest = messages[messages.length - 1] ?? null;
+    root.querySelectorAll(optionsSelector).forEach(block => {
+      const article = block.closest("article.discussion-message");
+      const messageID = messageIDOf(article);
+      const multiple = block.getAttribute(references.options.attribute) === "multiple";
+      const cards = Array.from(block.querySelectorAll(optionCardSelector));
+      cards.forEach(card => {
+        const encoded = card.getAttribute(references.options.previewAttribute);
+        const preview = encoded === null ? null : optionPreview(encoded);
+        if (preview) card.prepend(preview);
+      });
+      const open = messageID !== null && article === latest && article.matches(".is-agent.is-own:not(.is-app)")
+        && !block.classList.contains("is-answered");
+      if (!open) return;
+      block.classList.add("is-open");
+      const selected = multiple ? (optionSelections.get(messageID) ?? new Set()) : null;
+      if (selected) optionSelections.set(messageID, selected);
+      const group = block.querySelector(":scope > .peer-options-cards");
+      group.setAttribute("role", "group");
+      const question = block.querySelector(":scope > .peer-options-question");
+      group.setAttribute("aria-label", question?.textContent ?? "Options");
+      cards.forEach(card => {
+        const index = Number(card.getAttribute(references.options.optionAttribute));
+        card.tabIndex = 0;
+        card.setAttribute("role", multiple ? "checkbox" : "button");
+        if (selected) {
+          card.setAttribute("aria-checked", String(selected.has(index)));
+          card.classList.toggle("is-selected", selected.has(index));
+        }
+        card.peerSpecOption = { messageID, index, block };
+      });
+      const actions = document.createElement("div");
+      actions.className = "peer-options-actions";
+      const other = optionsButton("peer-options-other", "Something else…");
+      other.peerSpecOptions = { messageID, block };
+      actions.appendChild(other);
+      if (multiple) {
+        const send = optionsButton("peer-options-send", "Send");
+        send.hidden = selected.size === 0;
+        send.peerSpecOptions = { messageID, block };
+        actions.appendChild(send);
+      }
+      block.appendChild(actions);
+    });
+  }
+
+  function sendOptions(block, messageID, indices) {
+    block.classList.remove("is-open");
+    block.classList.add("is-sending");
+    block.querySelectorAll("div.peer-option[tabindex]").forEach(card => {
+      card.removeAttribute("tabindex");
+      card.setAttribute("aria-disabled", "true");
+    });
+    block.querySelectorAll(".peer-options-actions > button").forEach(button => { button.disabled = true; });
+    optionSelections.delete(messageID);
+    window.peerSpecPostToHost("chooseOptions", { generation: sourceGeneration, messageID, indices });
+  }
+
+  function chooseOption(card) {
+    const { messageID, index, block } = card.peerSpecOption;
+    if (!block.classList.contains("is-open")) return;
+    const selected = optionSelections.get(messageID);
+    if (!selected) {
+      card.classList.add("is-chosen");
+      sendOptions(block, messageID, [index]);
+      return;
+    }
+    if (selected.has(index)) selected.delete(index);
+    else selected.add(index);
+    card.classList.toggle("is-selected", selected.has(index));
+    card.setAttribute("aria-checked", String(selected.has(index)));
+    const send = block.querySelector(":scope > .peer-options-actions > .peer-options-send");
+    if (send) send.hidden = selected.size === 0;
+  }
+
+  documentRoot.addEventListener("click", event => {
+    const target = event.target instanceof Element ? event.target : null;
+    const card = target?.closest("div.peer-option");
+    if (card?.peerSpecOption) {
+      // A drag that selected a card's text is not a choice of it.
+      if (window.getSelection()?.isCollapsed === false) return;
+      event.preventDefault();
+      chooseOption(card);
+      return;
+    }
+    const button = target?.closest(".peer-options-actions > button");
+    if (!button?.peerSpecOptions || button.disabled) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const { messageID, block } = button.peerSpecOptions;
+    if (button.classList.contains("peer-options-other")) {
+      window.peerSpecPostToHost("chooseOtherOption", { generation: sourceGeneration, messageID });
+      return;
+    }
+    const selected = optionSelections.get(messageID);
+    if (selected && selected.size > 0) {
+      block.querySelectorAll("div.peer-option.is-selected").forEach(chosen => chosen.classList.add("is-chosen"));
+      sendOptions(block, messageID, Array.from(selected).sort((a, b) => a - b));
+    }
+  });
+
+  documentRoot.addEventListener("keydown", event => {
+    if ((event.key !== "Enter" && event.key !== " ") || !event.target.peerSpecOption || event.target.getAttribute("tabindex") === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    chooseOption(event.target);
+  });
+
   // --- Message selection ----------------------------------------------------------------------------------------
   // A selection inside the body of one posted message of a transcript can be replied to or started a side chat from
   // (SPEC-033): the renderer reports it as messageSelection and the host shows the bar. The range must lie in one
@@ -848,7 +1013,7 @@
   // range's text with white space collapsed; one over the limit is reported as too long, without text. Nulls clear.
   // A render keeps a selection that its message still shows as it was (a streamed update elsewhere in the transcript).
   // A scroll or a layout change reports the selection again, so the bar follows it.
-  const unquotableInMessage = ".discussion-work, .discussion-work-interim, .discussion-excerpt-replies, .discussion-side-chats";
+  const unquotableInMessage = ".discussion-work, .discussion-work-interim, .discussion-excerpt-replies, .discussion-side-chats, .peer-options-actions";
   const maximumExcerptCharacters = limits.maximumExcerptCharacters;
 
   function messageArticle(messageID) {
@@ -1401,6 +1566,7 @@
     installAttachments(stage);
     installQuoteCards(stage);
     installSideChatLinks(stage);
+    installOptions(stage);
     refreshRevealedMessageTime(stage);
     const retainedMessageSelection = captureMessageSelection();
     const retainedView = retainsSelection ? captureReadingState() : null;
