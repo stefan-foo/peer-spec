@@ -1,5 +1,6 @@
 import { InlineNotice } from "../../components";
 import type { HostState } from "../../ipc/appInfo";
+import { UpdatesSection } from "../updates/UpdatesSection";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsSection } from "./SettingsSection";
 
@@ -12,8 +13,9 @@ function engineVersion(info: { version: string | null; cef_version: string | nul
 }
 
 /**
- * The About pane: versions, and what network traffic Peer Spec does not control (REQ-058.5). The
- * disclosure stays visible because it is a statement about privacy, not an optional explanation.
+ * The About pane: versions, updates (SPEC-013) and what network traffic Peer Spec makes or does not
+ * control (REQ-058.5). The disclosure stays visible because it is a statement about privacy, not an
+ * optional explanation.
  */
 export function AboutSettings({ host }: { host: HostState }) {
   return (
@@ -38,13 +40,17 @@ export function AboutSettings({ host }: { host: HostState }) {
           <InlineNotice severity="warning">Version information is not available.</InlineNotice>
         )}
       </SettingsSection>
-      <SettingsSection title="Privacy" description="Peer Spec sends no telemetry and checks for no updates.">
+      <UpdatesSection />
+      <SettingsSection
+        title="Privacy"
+        description="Peer Spec sends no telemetry. It checks its update feed and runs the Git operations you start."
+      >
         <details className="settings-network">
           <summary>What Peer Spec connects to</summary>
           <p className="settings-text">
-            Peer Spec sends no telemetry or crash reports and does not check for updates; to update, install a
-            newer release over the existing one. It connects to the network only for Git operations you run.
-            Two kinds of traffic come from components it does not control:
+            Peer Spec sends no telemetry or crash reports. It connects to the network only for Git operations
+            you run and to check its update feed, which you can turn off in Updates. Two kinds of traffic come
+            from components it does not control:
           </p>
           <ul className="settings-list">
             <li>

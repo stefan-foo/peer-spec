@@ -9,6 +9,7 @@ import { JoinWaitingChip } from "../features/collaboration/JoinWaitingChip";
 import type { DiscussionInboxRow } from "../generated/bindings";
 import { needsYouCountLabel } from "../features/discussions/discussionsViewModel";
 import type { DiscussionList } from "../features/discussions/useDiscussionList";
+import { UpdateTitleButton } from "../features/updates/UpdateTitleButton";
 import { currentPlatform } from "../theme/platform";
 import { AppMenu } from "./AppMenu";
 import { commandShortcutLabel, runAppCommand } from "./appCommands";
@@ -186,6 +187,7 @@ interface TitleBarProps {
  * joined-specification controls), the agent status in a slot of reserved width, the Discussions panel
  * toggle (its place stays reserved while no specification is shown), and the window buttons. The
  * search field and the tools keep their place whatever the agents do and whichever view is shown.
+ * While an update is offered, its Update button leads the end group (SPEC-013 D9).
  *
  * When the bar is short its parts give way in a fixed order, in CSS (TitleBar.css): the search field
  * shortens to 120 px, then the agent status shortens to its count, then the specification name ends in
@@ -234,6 +236,7 @@ export function TitleBar({
           <CollaborationControls specification={specification} shownPath={shownPath} />
         </div>
         <div className="toolbar-end">
+          <UpdateTitleButton />
           <AgentStatus specificationId={specification?.id ?? null} onOpen={onOpenAgentDiscussion} />
           <span className="titlebar-panel-toggle" aria-hidden={specification === null ? true : undefined}>
             {specification !== null && (

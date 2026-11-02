@@ -63,6 +63,12 @@ function host(options: {
         ? Promise.reject(failure("unavailable", "Agent turns are still stopping."))
         : new Promise(() => undefined); // the host exits; the call never settles
     },
+    installUpdate: () => {
+      calls.push("install");
+      return options.releaseFails === true
+        ? Promise.reject(failure("unavailable", "The installer could not be started."))
+        : new Promise(() => undefined); // the host exits; the call never settles
+    },
     quitNow: () => {
       calls.push("exit");
       return new Promise(() => undefined);
@@ -128,13 +134,32 @@ describe("quitWarning", () => {
   });
 });
 
+describe("quitWarning for an update", () => {
+  it("words the warning for installing, from the same report", () => {
+    const agents = quitWarning(
+      report({ idle: false, requires_agent_stop: true, running_turns: [runningTurn] }),
+      "update",
+    );
+    expect(agents?.message).toBe(
+      "Installing the update quits Peer Spec and stops the active sessions. Your discussions and saved work will remain available.",
+    );
+    expect(agents?.confirmLabel).toBe("Stop sessions and update");
+
+    const other = quitWarning(report({ idle: false, git_checkouts: ["/repo"] }), "update");
+    expect(other?.message).toBe(
+      "Installing the update quits Peer Spec and interrupts the work below. Your discussions and saved work will remain available.",
+    );
+    expect(other?.confirmLabel).toBe("Update anyway");
+  });
+});
+
 describe("QuitFlow", () => {
   it("quits at once when nothing is in flight: stop, save, stop again, release", async () => {
     const { calls, flow } = host({});
     flow.request();
     await settle();
     expect(calls).toEqual(["prepare", "stop", "drafts", "stop", "release"]);
-    expect(flow.getSnapshot()).toEqual({ kind: "quitting", warned: false });
+    expect(flow.getSnapshot()).toEqual({ kind: "quitting", warned: false, purpose: "quit" });
   });
 
   it("stops nothing until the person confirms, and Keep working leaves everything running", async () => {
@@ -156,7 +181,7 @@ describe("QuitFlow", () => {
     flow.confirm();
     await settle();
     expect(calls).toEqual(["prepare", "prepare", "stop", "drafts", "stop", "release"]);
-    expect(flow.getSnapshot()).toEqual({ kind: "quitting", warned: true });
+    expect(flow.getSnapshot()).toEqual({ kind: "quitting", warned: true, purpose: "quit" });
   });
 
   it("keeps the application open when the core cannot say what is in flight", async () => {
@@ -170,6 +195,7 @@ describe("QuitFlow", () => {
       stopAllAgents: record("stop"),
       prepareDrafts: () => Promise.resolve(true),
       releaseAndQuit: record("release"),
+      installUpdate: record("install"),
       quitNow: record("exit"),
     });
     flow.request();
@@ -206,7 +232,7 @@ describe("QuitFlow", () => {
     const { calls, flow } = host({ saved: false });
     flow.request();
     await settle();
-    expect(flow.getSnapshot()).toEqual({ kind: "unsavedDrafts" });
+    expect(flow.getSnapshot()).toEqual({ kind: "unsavedDrafts", purpose: "quit" });
     expect(calls).toEqual(["prepare", "stop", "drafts", "stop"]);
 
     flow.quitWithoutSaving();
@@ -228,5 +254,47 @@ describe("QuitFlow", () => {
     });
     flow.quitAnyway();
     expect(calls).toEqual(["prepare", "stop", "drafts", "stop", "release", "exit"]);
+  });
+
+  it("installs the update instead of releasing, after the same stop and save steps", async () => {
+    const { calls, flow } = host({});
+    flow.request("update");
+    await settle();
+    expect(calls).toEqual(["prepare", "stop", "drafts", "stop", "install"]);
+    expect(flow.getSnapshot()).toEqual({ kind: "quitting", warned: false, purpose: "update" });
+  });
+
+  it("asks with the update wording, and Keep working leaves the flow idle", async () => {
+    const busy = report({ idle: false, requires_agent_stop: true, running_turns: [runningTurn] });
+    const { calls, flow } = host({ report: busy });
+    flow.request("update");
+    await settle();
+    const stage = flow.getSnapshot();
+    expect(stage.kind === "confirming" && stage.warning.confirmLabel).toBe("Stop sessions and update");
+
+    flow.cancel();
+    expect(flow.getSnapshot()).toEqual({ kind: "idle" });
+    expect(calls).toEqual(["prepare"]);
+
+    flow.request("quit");
+    await settle();
+    const quitStage = flow.getSnapshot();
+    expect(quitStage.kind === "confirming" && quitStage.warning.confirmLabel).toBe("Stop sessions and quit");
+  });
+
+  it("offers to quit when the installer could not be started, since the folder may be released", async () => {
+    const { calls, flow } = host({ releaseFails: true });
+    flow.request("update");
+    await settle();
+    expect(flow.getSnapshot()).toEqual({
+      kind: "failed",
+      failure: {
+        title: "The update could not be installed.",
+        message: "The installer could not be started. Quitting releases the folder.",
+        mayQuitAnyway: true,
+      },
+    });
+    flow.quitAnyway();
+    expect(calls).toEqual(["prepare", "stop", "drafts", "stop", "install", "exit"]);
   });
 });
