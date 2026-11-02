@@ -680,6 +680,13 @@ export type AttachmentsUnavailableReason =
  */
 "JoinedSharedDiscussion";
 
+export type AvailableUpdate = {
+	version: string,
+	notes: string | null,
+	published_at: string | null,
+	download_url: string,
+};
+
 /**
  *  Durable attention and unread agent replies across the open catalog. Items are bounded,
  *  while `attention_count` covers every NeedsInput ("needs you") discussion (REQ-091.1).
@@ -6434,6 +6441,23 @@ export type TurnStartReason =
 export type UnattachedReason = "UnverifiedFileIdentity" | "DifferentFileIdentity" | "InvalidCurrentSource" | "OriginalRangeInvalid" | "RemovedContent" | { DuplicateMatch: {
 	occurrences: number,
 } } | "ContextMismatch" | "RelocationLimit";
+
+export type UpdateMethod = "install" | "download";
+
+export type UpdateStage = "check" | "download" | "install";
+
+export type UpdateState = { kind: "idle" } | { kind: "checking" } | { kind: "up_to_date" } | { kind: "available", update: AvailableUpdate } | { kind: "downloading", update: AvailableUpdate, downloaded: number, total: number | null } | { kind: "ready", update: AvailableUpdate } | { kind: "installing", update: AvailableUpdate } | { kind: "failed", stage: UpdateStage, message: string, update: AvailableUpdate | null };
+
+export type UpdateStatus = {
+	current_version: string,
+	support: UpdateSupport,
+	state: UpdateState,
+	automatic_checks: boolean | null,
+	last_checked_at: number | null,
+	postponed_version: string | null,
+};
+
+export type UpdateSupport = { kind: "supported", feed_origin: string, method: UpdateMethod } | { kind: "development_build" } | { kind: "no_feed" };
 
 /**  Whether the interface may offer one usage action (SPEC-012 D2). */
 export type UsageActionSupport = "Available" | 
