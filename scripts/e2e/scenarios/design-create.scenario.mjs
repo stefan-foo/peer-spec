@@ -163,19 +163,23 @@ export async function run(app) {
     window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .proposal-card`)})?.innerText ?? null`));
   check(text.includes("settings.html"), `The change card does not list the added file: ${JSON.stringify(card)} ${JSON.stringify(text)}.`);
   check(!existsSync(join(folder, DESIGN)), "The design exists before Accept.");
-  // SCN-484, REQ-186: the new design renders in the card, after side only, with its elements outlined.
-  const renderedCard = await window.waitUntil("the new design rendered in the card", () =>
+  // SCN-484, REQ-186: the new design previews in the review, after side only, with its elements outlined.
+  await window.click(`${PANEL_THREAD} .change-card-file-row`);
+  await window.waitForName("Suggested changes", { role: "dialog" });
+  const renderedCard = await window.waitUntil("the new design previewed in the review", () =>
     window.evaluate(`(() => {
-      const root = document.querySelector(${JSON.stringify(`${PANEL_THREAD} .proposal-card .rendered-review`)});
+      const root = document.querySelector("dialog[open] .rendered-review");
       if (root === null) return null;
       const frames = [...root.querySelectorAll("iframe.rendered-review-frame")].map((frame) => frame.dataset.side);
       const outlines = root.querySelectorAll('.design-mark[data-kind="added"]').length;
       return frames.length > 0 && outlines > 0 ? { frames, outlines, labels: root.querySelectorAll(".rendered-review-label").length } : null;
     })()`), { timeout: 30_000 });
-  check(renderedCard.frames.join() === "after" && renderedCard.labels === 0, `The new design's card renders ${JSON.stringify(renderedCard)}; expected only the after side, unlabelled.`);
-  await window.waitUntil("the new design's title in the card", () =>
-    window.evaluateInFrame(`${PANEL_THREAD} .proposal-card iframe.rendered-review-frame`, `document.getElementById("title")?.textContent === "Settings"`), { timeout: 20_000 });
-  await shot(window, "03-change-card");
+  check(renderedCard.frames.join() === "after" && renderedCard.labels === 0, `The new design's preview renders ${JSON.stringify(renderedCard)}; expected only the after side, unlabelled.`);
+  await window.waitUntil("the new design's title in the preview", () =>
+    window.evaluateInFrame("dialog[open] iframe.rendered-review-frame", `document.getElementById("title")?.textContent === "Settings"`), { timeout: 20_000 });
+  await shot(window, "03-review-preview");
+  await window.press("Escape");
+  await window.waitUntil("the review to close", () => window.evaluate(`document.querySelector("dialog[open]") === null`));
   await window.waitUntil("Accept on the change card", () =>
     window.evaluate(`(() => { const accept = [...document.querySelectorAll(${JSON.stringify(`${PANEL_THREAD} .proposal-card button`)})].find((button) => button.textContent.trim() === "Accept"); accept?.click(); return accept !== undefined; })()`));
   await window.waitUntil("the design on disk", () => existsSync(join(folder, DESIGN)), { timeout: 30_000 });

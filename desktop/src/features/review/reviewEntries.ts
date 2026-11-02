@@ -1,4 +1,9 @@
-import type { ProposalDetail, ProposalFile, ProposalOverviewKind } from "../../generated/bindings";
+import type {
+  ProposalDetail,
+  ProposalFile,
+  ProposalOverviewKind,
+  ProposalPresentation,
+} from "../../generated/bindings";
 
 /**
  * What a suggestion changes, as the review surfaces name it (SPEC-016 REQ-107.1). The core sends
@@ -74,5 +79,33 @@ export function entryChangeCounts(detail: ProposalDetail): { path: string; count
   return reviewEntries(detail).flatMap((entry) => {
     const count = isWholeFile(entry) ? (wholeFileBlockId(entry) === null ? 0 : 1) : entry.file.blocks.length;
     return count === 0 ? [] : [{ path: entry.path, count }];
+  });
+}
+
+/** The core's added and removed lines per path (a rename under its new path); empty without an overview. */
+export function overviewCounts(
+  presentation: ProposalPresentation,
+): ReadonlyMap<string, { added: number; removed: number }> {
+  return new Map(
+    (presentation.overview?.files ?? []).map((file) => [
+      file.relative_path,
+      { added: file.added, removed: file.removed },
+    ]),
+  );
+}
+
+/** One change the keyboard steps to: a modified file's block, or an added, deleted or renamed file as a whole. */
+export interface ReviewChange {
+  path: string;
+  blockId: string;
+}
+
+/** The changes of a suggestion in review order: each file's blocks, one for a whole-file entry. */
+export function reviewChanges(entries: readonly ReviewEntry[]): ReviewChange[] {
+  return entries.flatMap((entry): ReviewChange[] => {
+    if (!isWholeFile(entry))
+      return entry.file.blocks.map((block) => ({ path: entry.path, blockId: block.id }));
+    const blockId = wholeFileBlockId(entry);
+    return blockId === null ? [] : [{ path: entry.path, blockId }];
   });
 }

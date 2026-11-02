@@ -11,11 +11,11 @@ type Reading =
   | { key: string; kind: "failed"; message: string };
 
 /**
- * Revert for an applied suggestion (SPEC-016 REQ-107.3): enabled while the core says every file is
+ * Undo for an applied suggestion (SPEC-016 REQ-107.3): enabled while the core says every file is
  * still as the suggestion left it, otherwise disabled with the core's reason as its tooltip. The
  * core is asked when the suggestion's recorded state changes or a file of its specification
- * changes (the review's `fileGeneration`); every Revert of one suggestion shares that answer, and
- * Revert itself revalidates. It sits with the other decision controls and in the thread and
+ * changes (the review's `fileGeneration`); every Undo of one suggestion shares that answer, and
+ * the undo itself revalidates. It sits with the other decision controls and in the thread and
  * edit-history views.
  */
 export function RevertButton({
@@ -23,11 +23,14 @@ export function RevertButton({
   review,
   busy,
   size = "small",
+  label = "Undo",
 }: {
   summary: Pick<ProposalSummary, "proposal_id" | "status" | "operation_status" | "reverted_by">;
   review: DiscussionReview;
   busy: boolean;
   size?: "small" | "regular";
+  /** "Undo" for a card, "Undo all" for the whole change on the review page. */
+  label?: string;
 }): ReactElement {
   const id = summary.proposal_id;
   const fileGeneration = useSyncExternalStore(review.subscribe, () => review.getSnapshot().fileGeneration);
@@ -55,7 +58,7 @@ export function RevertButton({
   const held = reading?.key === key ? reading : null;
   const reason =
     held === null
-      ? "Checking whether this can be reverted"
+      ? "Checking whether this can be undone"
       : held.kind === "failed"
         ? held.message
         : revertibilityReason(held.revertibility);
@@ -70,7 +73,7 @@ export function RevertButton({
       }}
     >
       <Icon name="revert" size={size === "small" ? 12 : 14} />
-      Revert
+      {label}
     </Button>
   );
 }

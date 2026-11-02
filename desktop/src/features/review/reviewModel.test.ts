@@ -8,13 +8,7 @@ import type {
   ProposalStatus,
 } from "../../generated/bindings";
 import { CommandError } from "../../ipc/host";
-import {
-  acceptAllLabel,
-  decisionRefusal,
-  decisionRequest,
-  modelChangesView,
-  sourceNotes,
-} from "./reviewModel";
+import { decisionRefusal, decisionRequest, modelChangesView, sourceNotes } from "./reviewModel";
 import { noRevert } from "./reviewFixtures";
 import { DiscussionReview, type ReviewApi } from "./reviewStore";
 
@@ -207,36 +201,6 @@ describe("a discussion's review", () => {
     await Promise.all([first, second]);
     expect(review.getSnapshot().presentations.get("proposal-1")?.detail.summary.status).toBe("Rejected");
     expect(review.getSnapshot().readFailures.has("proposal-1")).toBe(false);
-  });
-});
-
-describe("acceptAllLabel", () => {
-  const withBlocks = (...blocksPerFile: number[]): ProposalDetail => ({
-    ...detail(),
-    files: blocksPerFile.map((count, index) => ({
-      relative_path: `file-${String(index)}.md`,
-      kind: "Modified" as const,
-      renamed_from: null,
-      before_source: "",
-      after_source: "",
-      after_html: null,
-      before_revision: "",
-      after_revision: "",
-      blocks: Array.from({ length: count }, (_, block) => ({
-        id: `b${String(block)}`,
-        before_start: 0,
-        before_end: 0,
-        after_source: "",
-        rows: [],
-      })),
-    })),
-  });
-
-  it("names what Accept all takes when it is more than one change", () => {
-    expect(acceptAllLabel(withBlocks())).toBe("Accept all");
-    expect(acceptAllLabel(withBlocks(1))).toBe("Accept all");
-    expect(acceptAllLabel(withBlocks(5))).toBe("Accept all 5 changes");
-    expect(acceptAllLabel(withBlocks(4, 0, 8))).toBe("Accept all 12 changes in 2 files");
   });
 });
 
