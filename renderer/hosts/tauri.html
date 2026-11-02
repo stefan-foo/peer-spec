@@ -114,6 +114,14 @@
         background-image: linear-gradient(90deg, var(--text-3) 0%, var(--text) 50%, var(--text-3) 100%);
       }
     }
+    /* A document saved as PDF or printed (SPEC-034 D9) is this page on its own: the page margins replace the
+       reading column's padding, the column fills the page, the document takes its full height and the copy
+       controls are left out. */
+    @media print {
+      html { overflow: visible; }
+      #document:not(:has(> .discussion-transcript)):not(:has(> .native-message-body)) { width: auto; padding: 0; }
+      .copy-control, .message-instructions-control, .diagram-repair-control { display: none; }
+    }
     .image-unavailable {
       display: inline-block; margin-block: 1em; padding: 0.5em 0.8em; border-radius: 6px; font-size: 0.92em;
       color: color-mix(in srgb, CanvasText 72%, transparent);

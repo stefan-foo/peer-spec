@@ -89,6 +89,12 @@ const NOT_LOOKING: &str = "The agent's copy is shown only while Peer Spec looks 
 /// The policy a design protocol response carries (design §4, REQ-173.2), naming `design_origin`,
 /// the engine's design protocol origin, because `'self'` differs between engines for opaque
 /// frames. Without `scripts` (an untrusted project, D24, or a refusal) no script runs at all.
+///
+/// The `sandbox` directive gives a design the opaque origin of its sandboxed frame also where it is
+/// loaded as a page of its own (an export or print window, SPEC-034 D9), so it renders and runs as
+/// in the frame. It allows scripts in both cases: in a frame the stricter `sandbox` attribute still
+/// applies, and without `scripts` the `script-src 'none'` above blocks every page script, while
+/// the host can still read the page's state through DevTools.
 pub fn design_content_security_policy(design_origin: &str, scripts: bool) -> String {
     let script = if scripts {
         format!("script-src {design_origin} 'unsafe-inline' 'unsafe-eval' {CDN_HOSTS}")
@@ -101,7 +107,7 @@ pub fn design_content_security_policy(design_origin: &str, scripts: bool) -> Str
          font-src {design_origin} data: https://fonts.gstatic.com {CDN_HOSTS}; \
          img-src {design_origin} data: blob:; media-src {design_origin} data: blob:; \
          connect-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; \
-         form-action 'none'; base-uri 'none'"
+         form-action 'none'; base-uri 'none'; sandbox allow-scripts"
     )
 }
 
@@ -194,6 +200,16 @@ pub struct DesignView {
     /// The width the design declares with `<meta name="viewport">` (design §5), which the
     /// interface shows it at unless the person chose another size (REQ-175.2).
     pub declared_viewport_width: Option<u32>,
+}
+
+/// A copy of a registered view for another window ([`Workbench::copy_design_view`]): that
+/// window loads `url` as its page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesignViewCopy {
+    pub view_id: String,
+    pub url: String,
+    /// The design's file name, for naming what is made of it.
+    pub file_name: String,
 }
 
 /// What a blocked request was for.
@@ -368,7 +384,7 @@ struct RegisteredView {
 }
 
 /// One start tag of a view's revision: what a checked pick reports about its place.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct ViewPlace {
     offset: u32,
     /// Lowercase, as the source map records it.
@@ -378,7 +394,7 @@ struct ViewPlace {
 
 /// The start tags of a view's revision in source order, kept from registration so a message is
 /// checked without reading or parsing the design again.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct ViewPlaces(Vec<ViewPlace>);
 
 impl ViewPlaces {
@@ -617,6 +633,56 @@ impl DesignViews {
         }
         views.insert(view_id, view);
         Ok(())
+    }
+
+    /// Adds as `copy_id` a view of `to_window` that serves exactly what the view `view_id` of
+    /// `window` serves (the same design, revision, source and trust), with empty lists, and returns
+    /// the design's URL path with its file name. Refused like [`Self::with_view`] for a view `window` does not have,
+    /// and for too many views.
+    fn copy(
+        &self,
+        window: &str,
+        view_id: &str,
+        to_window: &str,
+        copy_id: String,
+    ) -> Result<(String, String), WorkbenchError> {
+        let mut views = self.lock();
+        let view = match views.get(view_id) {
+            Some(view) if view.window == window => view,
+            _ => {
+                return Err(WorkbenchError::NotFound(
+                    "This design view has ended. Reload the design.".into(),
+                ));
+            }
+        };
+        if views.len() >= MAXIMUM_VIEWS {
+            return Err(WorkbenchError::Limit(format!(
+                "At most {MAXIMUM_VIEWS} designs can be shown at once. Close some first."
+            )));
+        }
+        let path = view_path(&copy_id, &view.design);
+        let file_name = view.design.file_name().to_owned();
+        let copy = RegisteredView {
+            window: to_window.to_owned(),
+            specification_id: view.specification_id.clone(),
+            root: view.root.clone(),
+            outside: view.outside.clone(),
+            specification_folder: view.specification_folder.clone(),
+            design: view.design.clone(),
+            revision: view.revision.clone(),
+            recorded_text: view.recorded_text.clone(),
+            recorded_files: Arc::clone(&view.recorded_files),
+            agent_copy: view.agent_copy.clone(),
+            proposal_after: view.proposal_after.clone(),
+            variant: view.variant,
+            places: view.places.clone(),
+            scripts: view.scripts,
+            blocked: Vec::new(),
+            blocked_count: 0,
+            loaded_paths: Vec::new(),
+        };
+        views.insert(copy_id, copy);
+        Ok((path, file_name))
     }
 
     /// Runs `action` on the view `view_id` of `window`; an unknown or ended view, or one of
@@ -1123,6 +1189,31 @@ impl Workbench {
             revision,
             scripts: placement.scripts,
             declared_viewport_width,
+        })
+    }
+
+    /// Registers for `to_window` a copy of the view `view_id` of `window`: the same design at the
+    /// same revision from the same source, under its own id and URL on `design_origin`, so another
+    /// window can load the shown design as a page of its own (an export or print, SPEC-034 D9).
+    /// The copy ends with its window or [`Self::end_design_view`] like any view; the original is
+    /// unchanged. Errors: [`WorkbenchError::NotFound`] when `window` has no such view,
+    /// [`WorkbenchError::Limit`] when too many views are registered. Reads and writes nothing.
+    pub fn copy_design_view(
+        &self,
+        window: &str,
+        view_id: &str,
+        to_window: &str,
+        design_origin: &str,
+    ) -> Result<DesignViewCopy, WorkbenchError> {
+        let copy_id = new_view_id()?;
+        let (path, file_name) =
+            self.core
+                .design_views()
+                .copy(window, view_id, to_window, copy_id.clone())?;
+        Ok(DesignViewCopy {
+            url: format!("{design_origin}{path}"),
+            view_id: copy_id,
+            file_name,
         })
     }
 
