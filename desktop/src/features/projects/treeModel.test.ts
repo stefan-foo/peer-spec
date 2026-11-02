@@ -93,6 +93,38 @@ describe("specification rows", () => {
     expect(rows({ kind: "specification", id: "a-s0" })).toBe(unselected);
     expect(rows({ kind: "document", specificationId: "a-s0", path: "design.md" })).toBe(unselected);
   });
+
+  it("hold their folders and files in the Files view, or a notice while they are not listed", () => {
+    const entry = (relativePath: string): DocumentEntry => ({
+      relative_path: relativePath,
+      title: relativePath,
+      kind: "Markdown",
+      size: 1,
+      viewer: null,
+    });
+    const [node] = catalogTree(presentation([project("a", 3)]), {
+      ...compact,
+      specificationFiles: (id) =>
+        id === "a-s0"
+          ? { kind: "loaded", entries: [entry("notes/one.md"), entry("requirements.md")], warnings: [] }
+          : id === "a-s1"
+            ? { kind: "failed", message: "denied" }
+            : undefined,
+    });
+    const rows = (index: number) =>
+      visibleRows(node?.children[index]?.children ?? [], () => true).map((row) => [row.node.id, row.level]);
+    expect(rows(0)).toEqual([
+      ["file:a-s0:requirements.md", 1],
+      ["folder:a-s0:notes", 1],
+      ["file:a-s0:notes/one.md", 2],
+    ]);
+    expect(node?.children[1]?.children.map((child) => child.row)).toEqual([
+      { kind: "notice", message: "Files could not be listed: denied" },
+    ]);
+    expect(node?.children[2]?.children.map((child) => child.row)).toEqual([
+      { kind: "notice", message: "Loading files…" },
+    ]);
+  });
 });
 
 describe("visibleRows", () => {

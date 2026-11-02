@@ -302,6 +302,34 @@
   padding-left: calc(var(--space-3) + var(--space-4-5));
 }
 
+/* In the Files view a specification is a folder: its caret takes the place of the indent, and its
+   folders and files step in from there, a caret's width apart per level. */
+.tree-row-specification[data-expandable="true"] {
+  padding-left: var(--space-3);
+}
+
+.tree-row-document {
+  padding-left: calc(var(--space-3) + var(--space-4-5) * (var(--tree-level) - 2));
+}
+
+.tree-caret.tree-caret-leading,
+.tree-caret.tree-caret-leading[data-expanded="false"] {
+  opacity: 1;
+  transform: none;
+}
+
+.tree-caret-space {
+  flex: 0 0 auto;
+  width: 20px;
+}
+
+.tree-document-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  margin-left: calc(-1 * var(--space-1));
+  color: var(--color-text-secondary);
+}
+
 .tree-row:hover:not(.tree-row-selected, .tree-row-section) {
   background: var(--color-row-hover);
 }
@@ -803,17 +831,4 @@
 
 .sidebar-collapse-icon[data-collapsing="true"] {
   transform: scaleY(-1);
-}
-
-/* The navigator's Files view (FilesNavigator.tsx): the filter row, then the tree. Its focus shows on
-   the active row (DocumentTreeRows.css), not around the whole list. */
-.files-navigator {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.files-navigator-list {
-  padding-bottom: var(--space-1);
-  outline: none;
 }

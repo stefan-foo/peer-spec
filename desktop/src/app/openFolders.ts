@@ -17,6 +17,30 @@ function change(specificationId: string, update: (open: ReadonlySet<string>) => 
   });
 }
 
+/** Opens or closes `folder` of `specificationId`'s tree. */
+export function setFolderOpen(specificationId: string, folder: string, isOpen: boolean): void {
+  change(specificationId, (current) => {
+    if (current.has(folder) === isOpen) return current;
+    const next = new Set(current);
+    if (isOpen) next.add(folder);
+    else next.delete(folder);
+    return next;
+  });
+}
+
+/** Opens the folders of `specificationId`'s tree holding `path`; the other folders keep their state. */
+export function revealDocument(specificationId: string, path: string): void {
+  change(specificationId, (current) => {
+    const closed = enclosingFolders(path).filter((folder) => !current.has(folder));
+    return closed.length === 0 ? current : new Set([...current, ...closed]);
+  });
+}
+
+/** The open folders of every specification's tree, for the navigator's Files view, which lists several. */
+export function useAllOpenFolders(): ReadonlyMap<string, ReadonlySet<string>> {
+  return useStoreValue(store, (all) => all);
+}
+
 /** The folders of one specification's tree that are open, and what changes them. */
 export interface OpenFolders {
   open: ReadonlySet<string>;
@@ -36,13 +60,7 @@ export function useOpenFolders(specificationId: string): OpenFolders {
   const open = useStoreValue(store, (all) => all.get(specificationId) ?? noFolders);
   const setOpen = useCallback(
     (folder: string, isOpen: boolean) => {
-      change(specificationId, (current) => {
-        if (current.has(folder) === isOpen) return current;
-        const next = new Set(current);
-        if (isOpen) next.add(folder);
-        else next.delete(folder);
-        return next;
-      });
+      setFolderOpen(specificationId, folder, isOpen);
     },
     [specificationId],
   );
@@ -61,10 +79,7 @@ export function useOpenFolders(specificationId: string): OpenFolders {
   );
   const reveal = useCallback(
     (path: string) => {
-      change(specificationId, (current) => {
-        const closed = enclosingFolders(path).filter((folder) => !current.has(folder));
-        return closed.length === 0 ? current : new Set([...current, ...closed]);
-      });
+      revealDocument(specificationId, path);
     },
     [specificationId],
   );
