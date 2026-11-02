@@ -4,14 +4,21 @@ import type {
   ProjectRow,
   SpecificationRow,
 } from "../../generated/bindings";
+import {
+  type DocumentFile,
+  type DocumentFolder,
+  type DocumentTreeNode,
+  documentTree,
+} from "../../app/documentTree";
 import { openingDocument } from "../../app/fileStripModel";
 
 /**
  * The sidebar tree as presentation rows, in the order the core returned (`catalog_view`). This
  * adds only presentation: which rows are expanded and the compact list of the native sidebar
  * (`CatalogTreeView.swift`), which shows five specifications per project with Show more, keeps the
- * selected one visible, and shows all while searching. Rows are only projects and specifications: a
- * selected specification adds no rows (REQ-087.3); its documents are reached from the document bar.
+ * selected one visible, and shows all while searching. In the Projects view rows are only projects
+ * and specifications: a selected specification adds no rows (REQ-087.3); its documents are reached
+ * from the document bar. In the Files view each specification is a folder holding its files.
  */
 
 /** Specifications shown per project before Show more. */
@@ -23,7 +30,10 @@ export type TreeRow =
   | { kind: "specification"; specification: SpecificationRow }
   | { kind: "show_more"; projectId: string; remaining: number }
   | { kind: "show_less"; projectId: string }
-  | { kind: "notice"; message: string };
+  | { kind: "notice"; message: string }
+  // A folder or file of a specification, in the Files view (`documentTree.ts`).
+  | { kind: "document_folder"; specificationId: string; folder: DocumentFolder }
+  | { kind: "document_file"; specificationId: string; file: DocumentFile };
 
 export interface TreeNode {
   /** Stable across refreshes; used for focus and React keys. */
@@ -90,13 +100,55 @@ export interface TreeOptions {
   /** Projects whose complete specification list is shown. */
   expandedLists: ReadonlySet<string>;
   selection: CatalogSelection | null;
+  /**
+   * In the Files view, the files of a specification as far as they are listed: `undefined` until
+   * the specification is first expanded. Absent in the Projects view.
+   */
+  specificationFiles?: (specificationId: string) => DocumentListing["documents"] | undefined;
 }
 
-function specificationNode(specification: SpecificationRow): TreeNode {
+function documentNodes(specificationId: string, nodes: readonly DocumentTreeNode[]): TreeNode[] {
+  return nodes.map((node) =>
+    node.kind === "folder"
+      ? {
+          id: `folder:${specificationId}:${node.path}`,
+          row: { kind: "document_folder", specificationId, folder: node },
+          children: documentNodes(specificationId, node.children),
+        }
+      : {
+          id: `file:${specificationId}:${node.path}`,
+          row: { kind: "document_file", specificationId, file: node },
+          children: [],
+        },
+  );
+}
+
+/** The rows under a specification in the Files view: its files, or one notice while there are none. */
+function fileNodes(specificationId: string, files: DocumentListing["documents"] | undefined): TreeNode[] {
+  const notice = (message: string): TreeNode[] => [
+    { id: `notice:${specificationId}:files`, row: { kind: "notice", message }, children: [] },
+  ];
+  if (files === undefined || files.kind === "loading") return notice("Loading files…");
+  if (files.kind === "failed") return notice(`Files could not be listed: ${files.message}`);
+  if (files.entries.length === 0) return notice("No files");
+  return [
+    ...documentNodes(specificationId, documentTree(files.entries)),
+    ...files.warnings.map((message, index) => ({
+      id: `notice:${specificationId}:warning:${String(index)}`,
+      row: { kind: "notice" as const, message },
+      children: [],
+    })),
+  ];
+}
+
+function specificationNode(specification: SpecificationRow, options: TreeOptions): TreeNode {
   return {
     id: `specification:${specification.id}`,
     row: { kind: "specification", specification },
-    children: [],
+    children:
+      options.specificationFiles === undefined
+        ? []
+        : fileNodes(specification.id, options.specificationFiles(specification.id)),
   };
 }
 
@@ -111,7 +163,7 @@ export function catalogTree(presentation: CatalogPresentation, options: TreeOpti
           (specification, index) =>
             index < COMPACT_SPECIFICATION_COUNT || specification.id === selectedSpecification,
         );
-    const children = shown.map((specification) => specificationNode(specification));
+    const children = shown.map((specification) => specificationNode(specification, options));
     if (!options.searching && project.specifications.length > COMPACT_SPECIFICATION_COUNT) {
       children.push(
         complete
@@ -140,7 +192,9 @@ export function catalogTree(presentation: CatalogPresentation, options: TreeOpti
     nodes.push({
       id: "section:opened",
       row: { kind: "section", title: "Opened specifications" },
-      children: presentation.standalone_specs.map((specification) => specificationNode(specification)),
+      children: presentation.standalone_specs.map((specification) =>
+        specificationNode(specification, options),
+      ),
     });
   }
   return nodes;

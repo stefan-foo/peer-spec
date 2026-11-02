@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 
+import { documentKindIcon } from "../../app/DocumentTreeRows";
 import { Icon, type MenuAction, MenuButton, pluralize } from "../../components";
 import type { ProjectRow, SpecificationMarks, SpecificationRow } from "../../generated/bindings";
 import { type ProjectBounds, changesOrder, dropGap, gapPosition } from "./projectReorder";
@@ -79,6 +80,10 @@ function rowLabel(node: TreeNode): string {
       return "Show less";
     case "notice":
       return node.row.message;
+    case "document_folder":
+      return node.row.folder.name;
+    case "document_file":
+      return node.row.file.name;
   }
 }
 
@@ -88,6 +93,8 @@ function selectionOf(node: TreeNode): CatalogSelection | null {
       return { kind: "project", id: node.row.project.id };
     case "specification":
       return { kind: "specification", id: node.row.specification.id };
+    case "document_file":
+      return { kind: "document", specificationId: node.row.specificationId, path: node.row.file.path };
     default:
       return null;
   }
@@ -99,9 +106,13 @@ function selectionKey(selection: CatalogSelection): string {
     : `${selection.kind}:${selection.id}`;
 }
 
-function isSelected(node: TreeNode, selection: CatalogSelection | null): boolean {
+/**
+ * Whether `node` shows as selected. A specification does while one of its documents is shown,
+ * unless it is expanded in the Files view: then the shown file's row is the selected one.
+ */
+function isSelected(node: TreeNode, selection: CatalogSelection | null, expanded: boolean): boolean {
   if (node.row.kind === "specification") {
-    return node.row.specification.id === activeSpecificationId(selection);
+    return node.row.specification.id === activeSpecificationId(selection) && !expanded;
   }
   const own = selectionOf(node);
   return own !== null && selection !== null && selectionKey(own) === selectionKey(selection);
@@ -111,7 +122,8 @@ function isSelected(node: TreeNode, selection: CatalogSelection | null): boolean
  * The project tree (tree view pattern), following the native source-list outline: one tab stop,
  * Up and Down move between visible rows, Right and Left expand, collapse or move to the parent,
  * Return or Space selects, and the context-menu key, Shift+F10 or a right click open a row's
- * actions. Rows render only what the core returned.
+ * actions. Rows render only what the core returned. In the navigator's Files view specifications
+ * expand like folders, over their folders and files: a file row opens that document.
  */
 export function CatalogTree({
   nodes,
@@ -225,9 +237,15 @@ export function CatalogTree({
   };
 
   // The tab stop: the focused row while it is visible, else the selected row, else the first.
+  const hasMenu = (node: TreeNode) => node.row.kind === "project" || node.row.kind === "specification";
+  // A project collapses to its header; specifications have children only in the Files view
+  // (REQ-087.3), where they and folders collapse to their row.
+  const canExpand = (node: TreeNode) => node.children.length > 0 || node.row.kind === "project";
+
   const tabStop =
     rows.find((row) => row.node.id === focusedId)?.node.id ??
-    rows.find((row) => isSelected(row.node, selection))?.node.id ??
+    rows.find((row) => isSelected(row.node, selection, canExpand(row.node) && isExpanded(row.node)))?.node
+      .id ??
     rows[0]?.node.id;
 
   const focusRow = (id: string | undefined) => {
@@ -236,10 +254,6 @@ export function CatalogTree({
       rowRefs.current.get(id)?.focus();
     }
   };
-
-  const hasMenu = (node: TreeNode) => node.row.kind === "project" || node.row.kind === "specification";
-  // A project collapses to its header; specifications have no children (REQ-087.3).
-  const canExpand = (node: TreeNode) => node.children.length > 0 || node.row.kind === "project";
 
   // Type-to-select: typing the start of a row's name moves focus to the next matching row, as the
   // native outline does; the typed text is forgotten after a pause.
@@ -272,6 +286,9 @@ export function CatalogTree({
         return;
       case "show_less":
         onShowAll(node.row.projectId, false);
+        return;
+      case "document_folder":
+        onExpandedChange(node, !isExpanded(node));
         return;
       default: {
         const own = selectionOf(node);
@@ -370,10 +387,27 @@ export function CatalogTree({
     </span>
   );
 
+  // The disclosure triangle; it expands or collapses without selecting the row. A project's sits at
+  // the end of its header and turns; a specification's or folder's leads the row, as in a file tree
+  // (the Documents pop-up), and always shows.
+  const caret = (node: TreeNode, expanded: boolean, leading = false) => (
+    <span
+      className={leading ? "tree-caret tree-caret-leading" : "tree-caret"}
+      data-expanded={expanded}
+      aria-hidden="true"
+      onClick={(event) => {
+        event.stopPropagation();
+        onExpandedChange(node, !expanded);
+      }}
+    >
+      <Icon name={leading && expanded ? "disclosureExpanded" : "disclosure"} size={11} />
+    </span>
+  );
+
   const renderNode = (node: TreeNode, level: number) => {
     const expandable = canExpand(node);
     const expanded = expandable && isExpanded(node);
-    const selected = isSelected(node, selection);
+    const selected = isSelected(node, selection, expanded);
     const common = {
       role: "treeitem",
       "aria-level": level,
@@ -455,17 +489,7 @@ export function CatalogTree({
                 </span>
               )}
               {menu(node, project.label, projectActions(project))}
-              <span
-                className="tree-caret"
-                data-expanded={expanded}
-                aria-hidden="true"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onExpandedChange(node, !expanded);
-                }}
-              >
-                <Icon name="disclosure" size={11} />
-              </span>
+              {caret(node, expanded)}
             </div>
             {children}
           </li>
@@ -496,14 +520,17 @@ export function CatalogTree({
             <div
               className={rowClass("specification")}
               data-available={specification.available}
+              data-expandable={expandable}
               title={specification.available ? specification.path : `Unavailable: ${specification.path}`}
               onClick={select}
             >
+              {expandable && caret(node, expanded, true)}
               <span className="tree-label">{specification.title}</span>
               {specificationBadge?.(specification)}
               {marks !== undefined && <SpecificationMarkView marks={marks} />}
               {menu(node, specification.title, specificationActions(specification))}
             </div>
+            {children}
           </li>
         );
       }
@@ -526,6 +553,44 @@ export function CatalogTree({
             </div>
           </li>
         );
+      case "document_folder": {
+        const { folder } = node.row;
+        return (
+          <li
+            key={node.id}
+            {...common}
+            aria-label={expanded ? folder.name : `${folder.name}, ${pluralize(folder.fileCount, "file")}`}
+          >
+            <div className={rowClass("document")} title={folder.path} onClick={select}>
+              {caret(node, expanded, true)}
+              <span className="tree-document-icon" aria-hidden="true">
+                <Icon name="project" size={14} />
+              </span>
+              <span className="tree-label">{folder.name}</span>
+              {!expanded && (
+                <span className="tree-count" aria-hidden="true">
+                  {folder.fileCount}
+                </span>
+              )}
+            </div>
+            {children}
+          </li>
+        );
+      }
+      case "document_file": {
+        const { file } = node.row;
+        return (
+          <li key={node.id} {...common} aria-label={file.name}>
+            <div className={rowClass("document")} title={file.path} onClick={select}>
+              <span className="tree-caret-space" aria-hidden="true" />
+              <span className="tree-document-icon" aria-hidden="true">
+                <Icon name={documentKindIcon(file.entry.kind)} size={14} />
+              </span>
+              <span className="tree-label">{file.name}</span>
+            </div>
+          </li>
+        );
+      }
     }
   };
 
