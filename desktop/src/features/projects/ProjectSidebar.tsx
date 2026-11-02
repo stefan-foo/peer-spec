@@ -36,7 +36,7 @@ import { HomeSidebarRow } from "../home/HomeSidebarRow";
 import { RecoveryBadge } from "../recovery/RecoveryBlockerList";
 import { placesNeedingRecovery } from "../recovery/recoveryModel";
 import { useRecovery } from "../recovery/useRecoveryBlockers";
-import { RepositoryDialog, type RepositoryDialogHandle } from "../repositories/RepositoryDialog";
+import { RepositoryPopover, type RepositoryPopoverHandle } from "../repositories/RepositoryPopover";
 import { LinkedCheckoutFooter } from "../collaboration/CodeContext";
 import { JoinRequestDot } from "../collaboration/JoinRequestDot";
 import { useJoinRequests } from "../collaboration/JoinRequests";
@@ -119,7 +119,7 @@ type OpenDialog =
   | { kind: "locations"; project: ProjectRow }
   | { kind: "new_specification"; projectId: string }
   | { kind: "visibility"; project: ProjectRow }
-  | { kind: "repository"; projectId: string; anchor?: RefObject<HTMLButtonElement | null> }
+  | { kind: "repository"; projectId: string }
   | null;
 
 function toggled(set: ReadonlySet<string>, id: string, member: boolean): ReadonlySet<string> {
@@ -340,7 +340,8 @@ export function ProjectSidebar({
     );
   }, [presentation, selection]);
 
-  const repositoryDialog = useRef<RepositoryDialogHandle>(null);
+  const repositoryPopover = useRef<RepositoryPopoverHandle>(null);
+  const repositoryButton = useRef<HTMLButtonElement>(null);
   const repositories = useRepositories(selectedProject?.id);
   const recoveryBlockers = useRecovery().blockers;
   const needsRecovery = useMemo(() => placesNeedingRecovery(recoveryBlockers), [recoveryBlockers]);
@@ -479,6 +480,8 @@ export function ProjectSidebar({
         // A folder outside Git has nothing to browse (the footer is absent for it too).
         disabled: busy || repositories.entries.get(project.id)?.snapshot === null,
         onSelect: () => {
+          // The popover opens above the footer, which shows the selected project.
+          if (project.id !== selectedProject?.id) onSelectionChange({ kind: "project", id: project.id });
           repositories.refresh(project.id);
           setDialog({ kind: "repository", projectId: project.id });
         },
@@ -755,7 +758,7 @@ export function ProjectSidebar({
     projectToRefresh !== undefined,
   );
   useAppCommand("add_specification", startCreation, ready && canStartCreation);
-  // The title bar's app menu opens the selected project's Git dialog; a folder outside Git has none.
+  // The shortcut and the palette open the selected project's Git popover; a folder outside Git has none.
   useAppCommand(
     "show_repositories",
     () => {
@@ -1079,11 +1082,12 @@ export function ProjectSidebar({
               project={selectedProject}
               entry={selectedRepository}
               open={dialog?.kind === "repository" && dialog.projectId === selectedProject.id}
-              onOpen={(anchor) => {
-                if (dialog?.kind === "repository") repositoryDialog.current?.requestClose();
+              buttonRef={repositoryButton}
+              onOpen={() => {
+                if (dialog?.kind === "repository") repositoryPopover.current?.requestClose();
                 else {
                   repositories.refresh(selectedProject.id);
-                  setDialog({ kind: "repository", projectId: selectedProject.id, anchor });
+                  setDialog({ kind: "repository", projectId: selectedProject.id });
                 }
               }}
             />
@@ -1172,9 +1176,9 @@ export function ProjectSidebar({
         />
       )}
       {dialog?.kind === "repository" && repositoryProject !== undefined && (
-        <RepositoryDialog
-          ref={repositoryDialog}
-          {...(dialog.anchor === undefined ? {} : { anchor: dialog.anchor })}
+        <RepositoryPopover
+          ref={repositoryPopover}
+          anchor={repositoryButton}
           project={repositoryProject}
           entry={
             repositories.entries.get(repositoryProject.id) ?? {
