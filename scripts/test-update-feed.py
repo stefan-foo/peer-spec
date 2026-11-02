@@ -25,6 +25,13 @@ FIXTURE_PASSWORD = 'fixture-password'
 INSTALLER_NAME = 'Peer Spec_0.1.0_x64-unsigned-internal-setup.exe'
 
 
+def public_key_text(key):
+    """The base64 public key as `plugins.updater.pubkey` pins it."""
+    key_id = ''.join(f'{byte:02X}' for byte in reversed(key.key_number))
+    text = f'untrusted comment: minisign public key: {key_id}\n' + base64.b64encode(b'Ed' + key.key_number + key.public).decode() + '\n'
+    return base64.b64encode(text.encode()).decode()
+
+
 class Ed25519Tests(unittest.TestCase):
     """RFC 8032 section 7.1, tests 1 and 2."""
 
@@ -72,7 +79,7 @@ class FixtureKeyTests(unittest.TestCase):
     def test_decrypted_key_matches_the_public_key_file(self):
         self.assertEqual(self.key.public, self.public.public)
         self.assertEqual(self.key.key_number, self.public.key_number)
-        self.assertEqual(feed.public_key_text(self.key), (FIXTURES / 'test.key.pub').read_text(encoding='utf-8').strip())
+        self.assertEqual(public_key_text(self.key), (FIXTURES / 'test.key.pub').read_text(encoding='utf-8').strip())
 
     def test_wrong_password_is_refused_clearly(self):
         with self.assertRaises(feed.UpdateFeedError) as raised:

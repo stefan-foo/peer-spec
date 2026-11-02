@@ -19,7 +19,6 @@ import type {
   ProjectRow,
   SpecificationRow,
 } from "../../generated/bindings";
-import { documentInventory } from "../../ipc/documents";
 import { describeFailure, failureCode } from "../../ipc/host";
 import {
   newOperationId,
@@ -190,19 +189,22 @@ export function ProjectSidebar({
   const [view, setView] = useState<NavigatorView>("projects");
   const [expandedSpecifications, setExpandedSpecifications] = useState<ReadonlySet<string>>(new Set());
   const openFolders = useAllOpenFolders();
-  const listedSpecifications = useMemo(
-    () => (view === "files" ? [...expandedSpecifications] : []),
-    [view, expandedSpecifications],
-  );
+  // The documents of the active specification, from the core's inventory (document_inventory), are
+  // listed together with the files of the specifications expanded in the Files view
+  // (`useSpecificationFiles`), so they are listed again whenever the catalog is stale: a scan after
+  // a change on disk (`CatalogChanged`), missed notices (`Resync`) or a manual refresh, and when
+  // the extensions change. They are not tree rows (REQ-087.3); selecting a specification opens one
+  // of them.
+  const activeSpecification = activeSpecificationId(selection);
+  const listedSpecifications = useMemo(() => {
+    const listed = new Set(view === "files" ? expandedSpecifications : []);
+    if (activeSpecification !== null) listed.add(activeSpecification);
+    return [...listed];
+  }, [view, expandedSpecifications, activeSpecification]);
   const specificationFiles = useSpecificationFiles(listedSpecifications);
 
   const searching = query.trim() !== "";
   const presentation = catalog.presentation;
-  // The documents of the active specification, from the core's inventory (document_inventory),
-  // listed again whenever the catalog is stale: a scan after a change on disk (`CatalogChanged`),
-  // missed notices (`Resync`) or a manual refresh, and when the extensions change. They are not tree rows (REQ-087.3); selecting a
-  // specification opens one of them.
-  const activeSpecification = activeSpecificationId(selection);
   // A specification that becomes selected, from the tree or from a link, the title bar or the
   // restored window, shows its project when the person collapsed it (adjusted while rendering, so
   // no frame shows the selection hidden). The saved collapsed set is not touched.
@@ -226,60 +228,14 @@ export function ProjectSidebar({
     setRevealed((current) => toggled(current, projectId, false));
     projects.setCollapsed(projectId, !expand);
   };
-  const [listing, setListing] = useState<DocumentListing | null>(null);
-  const [documentReloads, setDocumentReloads] = useState(0);
-  useEffect(() => {
-    const reload = () => {
-      setDocumentReloads((count) => count + 1);
-    };
-    const unsubscribeCatalog = cache.subscribe(entityKeys.catalog, reload);
-    // Turning an extension on or off changes which files it claims: their kind and viewer.
-    const unsubscribePlugins = cache.subscribe(entityKeys.settings("Plugins"), reload);
-    const unsubscribeDocuments =
-      activeSpecification === null
-        ? null
-        : cache.subscribe(entityKeys.documents(activeSpecification), reload);
-    return () => {
-      unsubscribeCatalog();
-      unsubscribePlugins();
-      unsubscribeDocuments?.();
-    };
-  }, [cache, activeSpecification]);
-  useEffect(() => {
-    if (activeSpecification === null) {
-      return;
-    }
-    let current = true;
-    documentInventory(activeSpecification).then(
-      (inventory) => {
-        if (current)
-          setListing({
-            specificationId: activeSpecification,
-            documents: { kind: "loaded", entries: inventory.entries, warnings: inventory.warnings },
-          });
-      },
-      (error: unknown) => {
-        if (current) {
-          setListing({
-            specificationId: activeSpecification,
-            documents: { kind: "failed", message: describeFailure(error) },
-          });
-        }
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [activeSpecification, documentReloads]);
-  // A listing of another specification is stale: the active one is still loading.
+  const activeFiles = activeSpecification === null ? undefined : specificationFiles.get(activeSpecification);
+  // Until the active specification is listed, it is loading.
   const documents = useMemo<DocumentListing | null>(
     () =>
       activeSpecification === null
         ? null
-        : listing?.specificationId === activeSpecification
-          ? listing
-          : { specificationId: activeSpecification, documents: { kind: "loading" } },
-    [activeSpecification, listing],
+        : { specificationId: activeSpecification, documents: activeFiles ?? { kind: "loading" } },
+    [activeSpecification, activeFiles],
   );
 
   // Selecting a specification opens a document, as in the native app: the one last shown for it in
