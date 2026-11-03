@@ -78,13 +78,19 @@ already clear and correct.
 
 ## Commit, merge and push
 
-Every commit this workflow creates, including worker and merge commits, use the locally configured Git identity. Do not add agent, assistant, co-author or sign-off attribution. For example:
+Every commit this workflow creates, including worker and merge commits, uses the Git identity
+configured locally for the repository (`user.name` and `user.email` from the repository, then
+global, Git configuration). Do not set `GIT_AUTHOR_*` or `GIT_COMMITTER_*`, do not change Git
+configuration, and do not add agent, assistant, co-author or sign-off attribution. Check
+`git config user.name` and `git config user.email` before the first commit and stop if either is
+empty.
 
 ```sh
 git commit -m 'Describe the resulting behavior'
 ```
 
-Inspect each new commit's author and committer fields to confirm they match the configured identity.
+Inspect each new commit's author and committer fields to confirm they match the configured
+identity.
 Do not rewrite pre-existing history or other people's commits to change their identity.
 
 - Stage only authorized changes, including the requested project skills. When an authorized
