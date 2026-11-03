@@ -4,14 +4,14 @@ import { commandShortcutLabel } from "../../app/appCommands";
 import { Icon, IconButton, MenuButton } from "../../components";
 import type { DesignViewAccounting } from "../../generated/bindings";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
-import { type BarTool, BarToolGroup, designTools } from "./BarToolGroup";
+import { BarToolGroup, type DesignBarTool, designTools } from "./BarToolGroup";
 import { BlockedPopover, BlockedRequests, blockedLabel } from "./BlockedRequests";
 import { useDesignMode } from "./DesignMode";
 import { exportSubmenu } from "./designExportMenu";
 import type { DesignSize } from "./designSizes";
 import { SizeControl } from "./SizeControl";
 
-export type { BarTool } from "./BarToolGroup";
+export type { DesignBarTool } from "./BarToolGroup";
 
 /** The design bar folds its controls into a menu below this width, in CSS pixels. */
 const compactBarBelow = 560;
@@ -67,9 +67,9 @@ export function DesignBar({
   /** The tools are off while a kept version is shown (REQ-240.2). */
   toolsDisabled: boolean;
   /** The tool that is on, or `null` for none (view only). */
-  activeTool: BarTool | null;
+  activeTool: DesignBarTool | null;
   /** Turns `tool` on, or off when it is on. */
-  onToggleTool: (tool: BarTool) => void;
+  onToggleTool: (tool: DesignBarTool) => void;
   size: DesignSize;
   scale: number;
   onSizeChange: (size: DesignSize) => void;

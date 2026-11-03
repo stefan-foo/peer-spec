@@ -50,11 +50,10 @@ const state: ComposerState = {
   unsandboxed_commands: false,
   mode: "ask",
   mode_overridden: false,
-  default_mode: "ask",
   auto_review_unavailable: null,
   specification_changes: "review",
   specification_changes_overridden: false,
-  default_specification_changes: "review",
+  specification_changes_locked: null,
   commands_allowed: false,
   to_notice: null,
   to_unavailable: null,
@@ -330,6 +329,34 @@ describe("A design's selection dialog", () => {
     expect(session.getProjection().text).toBe("");
     expect(session.getSnapshot().draft.revision).toBe(3);
     expect(session.getSnapshot().failure).toBeNull();
+  });
+
+  it("says so when the sent draft could not be read again, and does not send it again", async () => {
+    const host = fakeApi();
+    host.api.readDraft = vi.fn(() => Promise.reject(new Error("Disk unavailable")));
+    const submit = vi.fn((request: SubmitRequest) =>
+      Promise.resolve({
+        submission_id: request.submission_id,
+        draft_id: "d1",
+        draft_revision: 3,
+        conversation_id: "c9",
+        message_id: "m9",
+        action: "None",
+      } satisfies SubmitReceipt),
+    );
+    const session = new ComposerSession(
+      { ...draft, scope: "Inline", conversation_id: null, revision: 2, body: "Make the table compact" },
+      { api: host.api, newId: () => "id", later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    session.attachDesign({ composerState: () => Promise.resolve(state), submit, digestContext: "0" });
+    await session.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await session.submit();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(session.getSnapshot().failure).toContain("Request sent, but the draft could not be refreshed");
+    expect(session.getSnapshot().submissionPending).toBe(false);
+    expect(submit).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -628,15 +655,15 @@ describe("the Access chip", () => {
   }
 
   it("shows what the core says the next turn runs in until the discussion chooses its own, and saves the choice", async () => {
-    const { session, preferences } = await accessSession({ ...state, default_mode: "auto_review", mode: "auto_review" });
+    const { session, preferences } = await accessSession({ ...state, mode: "auto_review" });
     expect(session.getSnapshot().mode).toBeNull();
-    expect(session.getSnapshot().knownAccess).toMatchObject({ default_mode: "auto_review", specification_changes: "review" });
+    expect(session.getSnapshot().knownAccess).toMatchObject({ mode: "auto_review", specification_changes: "review" });
     session.setMode("full_access");
     session.setSpecificationChanges("apply_directly");
     expect(session.getSnapshot()).toMatchObject({ mode: "full_access", specificationChanges: "apply_directly" });
     await session.save();
     expect(preferences.at(-1)).toMatchObject({ mode: "full_access", specification_changes: "apply_directly", commands_allowed: false });
-    session.useDefaultAccess();
+    session.followDefaults();
     await session.save();
     expect(preferences.at(-1)).toMatchObject({ mode: null, specification_changes: null });
   });

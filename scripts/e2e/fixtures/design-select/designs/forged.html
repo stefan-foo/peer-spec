@@ -5,8 +5,11 @@
   <h1 id="title">Forged mark</h1>
   <button id="real" type="button">Real</button>
   <script>
-    // A design script posting its own pick, as the probe would: offset 3 is inside the doctype, not a start tag.
+    // A design script posting its own pick, as the probe would: offset 3 is inside the doctype, not a start tag;
+    // and a drawn area, which no one drew.
     function forge() {
+      window.parent.postMessage({ peerSpecProtocol: 1, kind: "message", name: "drag", payload: {
+        x: 10, y: 10, width: 120, height: 60, done: true, cancelled: false, shift: false } }, "*");
       var styles = {};
       ["backgroundColor", "borderRadius", "color", "display", "fontFamily", "fontSize", "fontWeight", "gap", "height", "lineHeight", "margin", "padding", "width"].forEach(function (name) { styles[name] = "x"; });
       window.parent.postMessage({ peerSpecProtocol: 1, kind: "message", name: "pick", payload: {

@@ -408,19 +408,34 @@
     };
   }
 
-  // Hover: one report per frame while the pointer moves, only when the place or its box changed.
+  // Hover: one report per frame while the pointer moves, only when the place, its box or its
+  // component changed. The component found for the hovered element is kept until the pointer moves
+  // to another element or the document changes.
   let pointer = null;
   let hoverScheduled = false;
-  let hovered = { offset: null, key: JSON.stringify([null, null, null]) };
+  let hovered = { offset: null, bounds: null, component: null };
+  let foundFor = { element: null, found: null };
+  function foundComponentOf(element) {
+    if (foundFor.element !== element) foundFor = { element, found: componentOf(element) };
+    return foundFor.found;
+  }
+  function sameBox(a, b) {
+    return a === b || (a !== null && b !== null && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
+  }
+  /** Whether two component reports name the same component, box and position (`componentReport`). */
+  function sameComponent(a, b) {
+    if (a === null || b === null) return a === b;
+    return a.offset === b.offset && a.children === b.children && a.item === b.item && sameBox(a.bounds, b.bounds)
+      && (a.cell === null ? b.cell === null : b.cell !== null && a.cell.row === b.cell.row && a.cell.column === b.cell.column);
+  }
   function reportHover() {
     hoverScheduled = false;
     const place = tool === "select" && pointer !== null && !(press !== null && press.dragging) ? placeOf(pointer) : null;
     const offset = place === null ? null : place.offset;
     const bounds = place === null ? null : boundsOf(place.element);
-    const component = place === null ? null : componentReport(componentOf(pointer), pointer);
-    const key = JSON.stringify([offset, bounds, component]);
-    if (key === hovered.key) return;
-    hovered = { offset, key };
+    const component = place === null ? null : componentReport(foundComponentOf(pointer), pointer);
+    if (offset === hovered.offset && sameBox(bounds, hovered.bounds) && sameComponent(component, hovered.component)) return;
+    hovered = { offset, bounds, component };
     send("hover", { offset, bounds, component });
   }
   function scheduleHover() {
@@ -470,6 +485,8 @@
   }
   function scheduleLayoutReports() {
     if (hovered.offset !== null) scheduleHover();
+    // Scrolling while dragging moves the press's corner with the content.
+    if (press !== null && press.dragging) scheduleDrag();
     if (!stepBoxesScheduled && steps.length > 0) {
       stepBoxesScheduled = true;
       nextFrame(reportStepBoxes);
@@ -505,6 +522,7 @@
   }, { passive: true });
   new Observer(() => {
     offsetCounts.clear();
+    foundFor = { element: null, found: null };
     scheduleLayoutReports();
   }).observe(document, {
     subtree: true, childList: true, attributes: true, characterData: true,
@@ -531,65 +549,92 @@
   // Drag (design §6): with Select, pressing and moving at least `minimumDragSize` CSS pixels draws an
   // area instead of picking. The probe reports the rectangle from the press to the pointer, inside
   // the viewport, once per frame while dragging and once more when released; the click that ends
-  // the drag picks nothing. The host draws it above the frame and keeps it as an area place.
+  // the drag picks nothing. The host draws it above the frame and keeps it as an area place. A
+  // press the browser cancels, or whose release the frame never saw (the pointer moves with the
+  // button up), ends with a cancelled drag, which the host forgets.
   const minimumDragSize = 4;
+  // The primary button's press: where it started in document coordinates (so the corner stays on
+  // the content when the document scrolls while dragging), where the pointer is in the viewport,
+  // and whether it became a drag.
   let press = null;
   let dragScheduled = false;
   let clickEndsDrag = false;
-  function dragBox(event) {
+  /** The rectangle from the press to the pointer, in viewport coordinates inside the viewport. */
+  function dragBox() {
     const root = document.documentElement;
     const width = root ? root.clientWidth : 0;
     const height = root ? root.clientHeight : 0;
     const clamp = (value, limit) => Math.min(Math.max(value, 0), limit);
-    const x = clamp(event.clientX, width);
-    const y = clamp(event.clientY, height);
-    const left = Math.round(Math.min(press.x, x));
-    const top = Math.round(Math.min(press.y, y));
+    const startX = clamp(press.x - window.scrollX, width);
+    const startY = clamp(press.y - window.scrollY, height);
+    const x = clamp(press.clientX, width);
+    const y = clamp(press.clientY, height);
+    const left = Math.round(Math.min(startX, x));
+    const top = Math.round(Math.min(startY, y));
     return {
-      x: left, y: top, width: Math.round(Math.max(press.x, x)) - left, height: Math.round(Math.max(press.y, y)) - top,
+      x: left, y: top, width: Math.round(Math.max(startX, x)) - left, height: Math.round(Math.max(startY, y)) - top,
     };
   }
   function reportDrag() {
     dragScheduled = false;
-    if (press !== null && press.dragging) send("drag", { ...press.box, done: false, shift: false });
+    if (press !== null && press.dragging) send("drag", { ...dragBox(), done: false, cancelled: false, shift: false });
   }
-  function trackPress(type, event) {
-    if (event.button !== 0 && type !== "pointermove") return;
-    if (type === "pointerdown") {
-      press = { pointer: event.pointerId, x: event.clientX, y: event.clientY, dragging: false, box: null };
-      clickEndsDrag = false;
-      return;
-    }
+  function scheduleDrag() {
+    if (dragScheduled) return;
+    dragScheduled = true;
+    nextFrame(reportDrag);
+  }
+  function pressStart(event) {
+    if (event.button !== 0) return;
+    press = {
+      pointer: event.pointerId,
+      x: event.clientX + window.scrollX,
+      y: event.clientY + window.scrollY,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      dragging: false,
+    };
+    clickEndsDrag = false;
+  }
+  function pressMove(event) {
     if (press === null || event.pointerId !== press.pointer) return;
-    const box = dragBox(event);
-    if (type === "pointermove") {
-      if (!press.dragging && Math.abs(event.clientX - press.x) < minimumDragSize
-        && Math.abs(event.clientY - press.y) < minimumDragSize) return;
-      if (!press.dragging) collapseTextSelection();
-      press.dragging = true;
-      press.box = box;
-      if (!dragScheduled) {
-        dragScheduled = true;
-        nextFrame(reportDrag);
-      }
+    if ((event.buttons & 1) === 0) {
+      pressCancel();
       return;
     }
-    // pointerup
-    const dragged = press.dragging;
+    press.clientX = event.clientX;
+    press.clientY = event.clientY;
+    if (!press.dragging) {
+      if (Math.abs(event.clientX + window.scrollX - press.x) < minimumDragSize
+        && Math.abs(event.clientY + window.scrollY - press.y) < minimumDragSize) return;
+      collapseTextSelection();
+      press.dragging = true;
+    }
+    scheduleDrag();
+  }
+  function pressEnd(event) {
+    if (event.button !== 0 || press === null || event.pointerId !== press.pointer) return;
+    press.clientX = event.clientX;
+    press.clientY = event.clientY;
+    const box = press.dragging ? dragBox() : null;
     press = null;
-    if (!dragged) return;
+    if (box === null) return;
     clickEndsDrag = true;
-    send("drag", { ...box, done: true, shift: event.shiftKey });
+    send("drag", { ...box, done: true, cancelled: false, shift: event.shiftKey });
+  }
+  /** Ends the press without an area; a drag in progress is told to the host as cancelled. */
+  function pressCancel() {
+    const dragging = press !== null && press.dragging;
+    press = null;
+    if (dragging) send("drag", { x: 0, y: 0, width: 0, height: 0, done: true, cancelled: true, shift: false });
   }
   listen.call(window, "pointermove", event => {
     if (tool !== "select") return;
     pointer = targetOf(event);
-    if (press !== null) trackPress("pointermove", event);
+    pressMove(event);
     scheduleHover();
   }, true);
-  listen.call(window, "pointercancel", () => {
-    press = null;
-  }, true);
+  listen.call(window, "pointercancel", pressCancel, true);
   listen.call(window, "pointerout", event => {
     if (event.relatedTarget !== null) return;
     // The pointer left the document.
@@ -600,7 +645,8 @@
     listen.call(window, type, event => {
       if (!takesClicks(event)) return;
       event.stopImmediatePropagation();
-      if (tool === "select" && (type === "pointerdown" || type === "pointerup")) trackPress(type, event);
+      if (tool === "select" && type === "pointerdown") pressStart(event);
+      if (tool === "select" && type === "pointerup") pressEnd(event);
       // Keeps focus and text selection where they are; touch keeps its scrolling.
       if (!type.startsWith("touch")) event.preventDefault();
     }, { capture: true, passive: false });

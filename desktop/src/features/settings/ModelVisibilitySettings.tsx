@@ -149,7 +149,7 @@ export function ModelVisibilitySettings({
           />
         </label>
       )}
-      <div role="group" aria-label="Models shown in pickers" className="settings-model-groups">
+      <div role="group" aria-label="Models shown in pickers">
         {found.map(({ group, rows }) => {
           if (searching && rows.length === 0) return null;
           const { provider, status, counts } = group;

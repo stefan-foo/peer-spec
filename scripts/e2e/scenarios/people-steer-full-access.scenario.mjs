@@ -1,8 +1,8 @@
 // SPEC-035 D1 in collaboration, two apps (a host and a Commenter guest; needs `fake-codex.exe`): while
 // the host's own turn cooks at Full access, "Steer my agent" with the guest's later message does not
 // reach that turn: the message is added to the host's follow-ups with the reason, and no steer line
-// reaches the guest. When the turn ends, the follow-up runs as the guest's request, at Edit
-// automatically (its thread asks Codex for approvals, "on-request"). See people-steps.mjs.
+// reaches the guest. When the turn ends, the follow-up runs as the guest's request, in Ask (its
+// thread asks Codex for approvals, "on-request"). See people-steps.mjs.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

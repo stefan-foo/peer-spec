@@ -18,7 +18,7 @@ export const specificationChangesLabel = "Specification changes";
  * the same two choices as the composer's Access menu. Saved when it changes; a discussion's own
  * choice wins, and Full access always applies directly.
  */
-export function AgentAccessSettings(): ReactElement {
+export function SpecificationChangesSettings(): ReactElement {
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
   const [retries, setRetries] = useState(0);
   // Another window changed the default.

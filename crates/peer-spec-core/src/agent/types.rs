@@ -242,10 +242,10 @@ pub struct Access {
 impl Access {
     /// The pair of `mode` and `specification_changes`; full access applies specification changes
     /// directly whatever was chosen.
-    pub fn new(mode: AgentMode, specification_changes: SpecificationChanges) -> Self {
+    pub const fn new(mode: AgentMode, specification_changes: SpecificationChanges) -> Self {
         Self {
             mode,
-            specification_changes: if mode == AgentMode::FullAccess {
+            specification_changes: if matches!(mode, AgentMode::FullAccess) {
                 SpecificationChanges::ApplyDirectly
             } else {
                 specification_changes
@@ -285,24 +285,31 @@ impl Access {
     }
 }
 
-/// SPEC-035's three levels as pairs, which tests name.
-#[cfg(test)]
-impl Access {
-    /// Ask, reviewing specification changes.
-    pub(crate) const REVIEW: Self = Self {
-        mode: AgentMode::Ask,
-        specification_changes: SpecificationChanges::Review,
-    };
-    /// Ask, applying specification changes directly.
-    pub(crate) const APPLY_DIRECTLY: Self = Self {
-        mode: AgentMode::Ask,
-        specification_changes: SpecificationChanges::ApplyDirectly,
-    };
-    /// Full access, which applies specification changes directly.
-    pub(crate) const FULL: Self = Self {
-        mode: AgentMode::FullAccess,
-        specification_changes: SpecificationChanges::ApplyDirectly,
-    };
+/// SPEC-035's one access level, which the mode and the specification changes replaced. A capture
+/// admitted before the two choices were separate and a `settings.toml` that still holds
+/// `[agent] access` name one.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LegacyAccessLevel {
+    ReviewChanges,
+    EditAutomatically,
+    FullAccess,
+}
+
+impl LegacyAccessLevel {
+    /// The pair the level meant: review changes asks and reviews, edit automatically asks and
+    /// applies directly, and full access is the full access mode.
+    pub(crate) fn into_pair(self) -> Access {
+        match self {
+            Self::ReviewChanges => Access::new(AgentMode::Ask, SpecificationChanges::Review),
+            Self::EditAutomatically => {
+                Access::new(AgentMode::Ask, SpecificationChanges::ApplyDirectly)
+            }
+            Self::FullAccess => {
+                Access::new(AgentMode::FullAccess, SpecificationChanges::ApplyDirectly)
+            }
+        }
+    }
 }
 
 impl<'de> Deserialize<'de> for Access {
@@ -315,27 +322,14 @@ impl<'de> Deserialize<'de> for Access {
                 mode: AgentMode,
                 specification_changes: SpecificationChanges,
             },
-            Level(Level),
-        }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "snake_case")]
-        enum Level {
-            ReviewChanges,
-            EditAutomatically,
-            FullAccess,
+            Level(LegacyAccessLevel),
         }
         Ok(match Stored::deserialize(deserializer)? {
             Stored::Pair {
                 mode,
                 specification_changes,
             } => Self::new(mode, specification_changes),
-            Stored::Level(Level::ReviewChanges) => Self::default(),
-            Stored::Level(Level::EditAutomatically) => {
-                Self::new(AgentMode::Ask, SpecificationChanges::ApplyDirectly)
-            }
-            Stored::Level(Level::FullAccess) => {
-                Self::new(AgentMode::FullAccess, SpecificationChanges::ApplyDirectly)
-            }
+            Stored::Level(level) => level.into_pair(),
         })
     }
 }

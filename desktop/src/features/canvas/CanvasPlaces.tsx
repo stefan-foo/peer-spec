@@ -1,5 +1,5 @@
 import type { DrawnBox } from "../design/designSelection";
-import { type PlaceMark, PlaceOverlay, type PlaceReports, hoverMarkOf } from "../design/PlaceOverlay";
+import { type PlaceMark, PlaceOverlay, type PlaceReports } from "../design/PlaceOverlay";
 import { type Room, type StageTransform, onScreen } from "./canvasGeometry";
 import type { DesignScreen } from "./canvasModel";
 
@@ -52,7 +52,7 @@ export function CanvasPlaces({
             <PlaceOverlay
               marks={screenMarks}
               reports={reports.get(screen.id) ?? noReports}
-              hover={hoverMarkOf(screenHover, null)}
+              hover={screenHover}
               scale={transform.scale}
             />
           </div>

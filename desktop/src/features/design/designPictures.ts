@@ -58,6 +58,12 @@ export function pictureClip(
   };
 }
 
+/** `box` with the close-up's margin around it. */
+function withMargin(box: DrawnBox | null): DrawnBox | null {
+  const m = areaCloseUpMargin;
+  return box === null ? null : { x: box.x - m, y: box.y - m, width: box.width + 2 * m, height: box.height + 2 * m };
+}
+
 /** Where a pointed element's close-up is: its component's box as reported, or its own, at the size it was pointed at. */
 function elementCloseUp(
   input: Pick<DesignPlaceInput, "details">,
@@ -87,17 +93,14 @@ export function closeUpClip(
   let around: DrawnBox | null;
   const point = placePoint(input);
   const region = areaRegion(input);
-  const m = areaCloseUpMargin;
   if (elementOffset(input) !== null) {
-    const drawn = elementCloseUp(input, viewport);
-    around = drawn === null ? null : { x: drawn.x - m, y: drawn.y - m, width: drawn.width + 2 * m, height: drawn.height + 2 * m };
+    around = withMargin(elementCloseUp(input, viewport));
   } else if (point !== null) {
     const at = pointAt(point, viewport);
     const r = pointCloseUpRadius;
     around = at === null ? null : { x: at.x - r, y: at.y - r, width: 2 * r, height: 2 * r };
   } else if (region !== null) {
-    const drawn = regionBox(region, viewport);
-    around = drawn === null ? null : { x: drawn.x - m, y: drawn.y - m, width: drawn.width + 2 * m, height: drawn.height + 2 * m };
+    around = withMargin(regionBox(region, viewport));
   } else {
     return null;
   }
