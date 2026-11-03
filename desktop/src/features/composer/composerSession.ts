@@ -1374,9 +1374,19 @@ export class ComposerSession {
   /** A committed submission: the cleared draft, then whoever shows the discussion refreshes it. */
   private async adopt(receipt: SubmitReceipt): Promise<void> {
     if (this.design !== null) {
-      // The core took the dialog's draft or made one: there is no draft here left to refresh.
+      // The core posted the dialog's draft and cleared it. The posted discussion's reply composer
+      // takes this session for that draft, so it must show the cleared head, not the sent words.
+      // A draft the core made for an empty field has no session here.
+      let failure: string | null = null;
+      if (receipt.draft_id === this.draftId) {
+        try {
+          await this.adoptHead(await this.deps.api.readDraft(this.draftId));
+        } catch (error: unknown) {
+          failure = `Request sent, but the draft could not be refreshed: ${describeFailure(error)}`;
+        }
+      }
       this.frozen = null;
-      this.patch({ failure: null, screenCanvas: null });
+      this.patch({ failure, screenCanvas: null });
       this.deps.posted?.(this.draftId, receipt);
       this.posted?.(receipt);
       return;

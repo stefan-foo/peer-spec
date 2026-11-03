@@ -192,14 +192,6 @@ export async function readingMode(window) {
   return checked;
 }
 
-/** Opens the Details disclosure of the selected provider on Settings > Providers (program, models, cost, limits, options, protection). */
-export async function openProviderDetails(window) {
-  const details = ".settings-view .provider-details details.provider-more";
-  await window.waitForSelector(`${details} > summary`);
-  if (!(await window.evaluate(`document.querySelector(${JSON.stringify(details)}).open`))) await window.click(`${details} > summary`);
-  await window.waitUntil("the provider's Details to open", () => window.evaluate(`document.querySelector(${JSON.stringify(details)}).open`));
-}
-
 /** Returns the panel to its list when it shows a thread. */
 export async function showPanelList(window) {
   const inThread = await window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)}) !== null`);

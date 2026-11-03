@@ -118,8 +118,7 @@ async function hideModels(window) {
     window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${VIEW} button`)})].some((button) => button.textContent === "Refresh models" && !button.disabled)`),
   { timeout: 60_000 });
   await window.clickByName("Refresh models", { role: "button" });
-  // Manage models… opens the table: a show toggle per model and a chip per reasoning level.
-  await window.clickByName("Manage models…", { role: "button" });
+  // The table under the defaults: a show toggle per model and a chip per reasoning level.
   const toggle = (label) =>
     window.evaluate(`(() => {
       const button = document.querySelector('[aria-label="Models shown in pickers"] button[aria-label=${JSON.stringify(`Show ${label}`)}]');
@@ -152,8 +151,6 @@ async function hideModels(window) {
   })`);
   if (!locked.model || !locked.level) throw new StepFailure(`The last shown choices are not disabled: ${JSON.stringify(locked)}.`);
   await window.screenshot("04-models");
-  await window.clickByName("Done", { role: "button" });
-  await window.waitUntil("the Manage models sheet to close", () => window.evaluate(`document.querySelector("dialog.manage-models-dialog") === null`));
 }
 
 export async function run(app) {
