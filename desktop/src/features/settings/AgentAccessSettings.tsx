@@ -2,37 +2,40 @@ import { type ReactElement, useEffect, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, Icon, InlineNotice, PopUpButton } from "../../components";
-import type { Access } from "../../generated/bindings";
-import { accessSeed, saveAccessSeed } from "../../ipc/agentSettings";
+import type { SpecificationChanges } from "../../generated/bindings";
+import { defaultSpecificationChanges, saveDefaultSpecificationChanges } from "../../ipc/agentSettings";
 import { describeFailure, hasHost } from "../../ipc/host";
-import { accessChoice, accessChoices } from "./accessChoices";
+import { specificationChangesChoice, specificationChangesChoices } from "./accessChoices";
 import { useSavedChoice } from "./savedChoice";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
+/** The row's label, which the Settings search matches. */
+export const specificationChangesLabel = "Specification changes";
+
 /**
- * The access new discussions start with (SPEC-035 D2): the same three levels as the composer's
- * Access chip. Full access can be chosen here, and only here does it start new discussions; each
- * discussion then keeps its own choice. The choice is saved when it changes.
+ * What a discussion that does not choose its own does with the agent's changes of a specification:
+ * the same two choices as the composer's Access menu. Saved when it changes; a discussion's own
+ * choice wins, and Full access always applies directly.
  */
 export function AgentAccessSettings(): ReactElement {
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
   const [retries, setRetries] = useState(0);
-  // Another window, or a discussion's composer, changed the seed.
+  // Another window changed the default.
   const settingsRevision = useSettingsRevision("Agent");
-  const seed = useSavedChoice<Access>(async (access) => {
-    await saveAccessSeed(access);
+  const changes = useSavedChoice<SpecificationChanges>(async (value) => {
+    await saveDefaultSpecificationChanges(value);
   });
-  const loadSeed = seed.load;
+  const loadChanges = changes.load;
 
   useEffect(() => {
     if (!hasHost()) return;
     let current = true;
-    accessSeed()
-      .then((access) => {
+    defaultSpecificationChanges()
+      .then((value) => {
         if (!current) return;
         setLoadFailure(null);
-        loadSeed(access);
+        loadChanges(value);
       })
       .catch((error: unknown) => {
         if (current) setLoadFailure(describeFailure(error));
@@ -40,10 +43,10 @@ export function AgentAccessSettings(): ReactElement {
     return () => {
       current = false;
     };
-  }, [settingsRevision, retries, loadSeed]);
+  }, [settingsRevision, retries, loadChanges]);
 
   return (
-    <SettingsSection title="New discussions">
+    <SettingsSection title="Discussions">
       {loadFailure !== null && (
         <div className="settings-row-notice">
           <InlineNotice>{loadFailure}</InlineNotice>
@@ -56,16 +59,16 @@ export function AgentAccessSettings(): ReactElement {
           </Button>
         </div>
       )}
-      {seed.value !== null && (
-        <SettingsRow label="Access" status={seed.status} onRetry={seed.retry}>
+      {changes.value !== null && (
+        <SettingsRow label={specificationChangesLabel} status={changes.status} onRetry={changes.retry}>
           <span className="settings-access-choice">
-            <Icon name={accessChoice(seed.value).icon} size={14} />
-            <PopUpButton<Access>
-              label="Access"
-              options={accessChoices}
-              value={seed.value}
-              disabled={seed.busy}
-              onChange={seed.choose}
+            <Icon name={specificationChangesChoice(changes.value).icon} size={14} />
+            <PopUpButton<SpecificationChanges>
+              label={specificationChangesLabel}
+              options={specificationChangesChoices}
+              value={changes.value}
+              disabled={changes.busy}
+              onChange={changes.choose}
             />
           </span>
         </SettingsRow>

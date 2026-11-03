@@ -53,7 +53,7 @@ export async function run(app) {
       await cardGoes(host);
       const chip = `${PANEL_THREAD} button[aria-label^="Access:"]`;
       await host.waitUntil("the Access chip to name the allowance", async () =>
-        (await host.evaluate(`document.querySelector(${JSON.stringify(chip)})?.getAttribute("aria-label")`)) === "Access: Review changes, commands allowed",
+        (await host.evaluate(`document.querySelector(${JSON.stringify(chip)})?.getAttribute("aria-label")`)) === "Access: Ask · Review first, commands allowed",
       );
     });
 

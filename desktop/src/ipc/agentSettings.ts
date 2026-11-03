@@ -1,5 +1,5 @@
 import type {
-  Access,
+  AgentMode,
   AgentTalkPolicy,
   AgentTalkSettings,
   ModelDefault,
@@ -9,10 +9,12 @@ import type {
   DefaultModels,
   InlineChatDefaults,
   ProviderKind,
+  ProviderModes,
   ProviderProgram,
   ProviderStatus,
   SessionSwitch,
   SessionSwitches,
+  SpecificationChanges,
 } from "../generated/bindings";
 import { call } from "./host";
 
@@ -139,14 +141,24 @@ export function saveProviderProgram(
   return call("save_provider_program", { provider, program });
 }
 
-/** `access_seed`: the access new discussions start with (`[agent] access`, SPEC-035 D2). */
-export function accessSeed(): Promise<Access> {
-  return call("access_seed");
+/** `provider_mode`: `provider`'s default mode and the modes it offers. Reads a file only. */
+export function providerMode(provider: ProviderKind): Promise<ProviderModes> {
+  return call("provider_mode", { provider });
 }
 
-/** `save_access_seed`: saves the access new discussions start with; each discussion keeps its own. */
-export function saveAccessSeed(access: Access): Promise<null> {
-  return call("save_access_seed", { access });
+/** `save_provider_mode`: saves `provider`'s default mode; discussions with their own mode keep it. */
+export function saveProviderMode(provider: ProviderKind, mode: AgentMode): Promise<null> {
+  return call("save_provider_mode", { provider, mode });
+}
+
+/** `default_specification_changes`: what discussions without their own choice do with specification changes. */
+export function defaultSpecificationChanges(): Promise<SpecificationChanges> {
+  return call("default_specification_changes");
+}
+
+/** `save_default_specification_changes`: saves it; discussions with their own choice keep it. */
+export function saveDefaultSpecificationChanges(specificationChanges: SpecificationChanges): Promise<null> {
+  return call("save_default_specification_changes", { specification_changes: specificationChanges });
 }
 
 /** `provider_web_access`: whether `provider`'s turns may use the web (on unless turned off). */

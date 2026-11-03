@@ -3,7 +3,7 @@
 // the approval card (Deny, Allow and the menu next to Allow); Allow lets the command run once. In a
 // second discussion "Allow for this discussion" from that menu lets the turn go on, the second command
 // of the turn runs without a card, and the composer's Access chip shows a checked "Commands allowed" row
-// (SPEC-035 D3) that turns the allowance off again. The access itself stays Review changes.
+// (SPEC-035 D3) that turns the allowance off again. The mode itself stays Ask and the specification changes Review first.
 
 import { StepFailure } from "../window.mjs";
 import {
@@ -106,20 +106,22 @@ export async function run(app) {
   await transcriptShows(window, "Both commands ran.");
   await cardGoes(window);
 
-  // The discussion allows commands now, as its Access chip shows; the access level itself is unchanged.
+  // The discussion allows commands now, as its Access chip shows; the mode and the specification changes are unchanged.
   const chip = `${PANEL_THREAD} button[aria-label^="Access:"]`;
   await window.waitForSelector(chip);
   await window.waitUntil("the Access chip to name the allowance", async () =>
-    (await window.evaluate(`document.querySelector(${JSON.stringify(chip)})?.getAttribute("aria-label")`)) === "Access: Review changes, commands allowed",
+    (await window.evaluate(`document.querySelector(${JSON.stringify(chip)})?.getAttribute("aria-label")`)) === "Access: Ask · Review first, commands allowed",
   );
   await window.click(chip);
   const menu = '.ps-menu[aria-label="Access"]';
   await window.waitForSelector(menu);
   const rows = await window.evaluate(`[...document.querySelector(${JSON.stringify(menu)}).querySelectorAll("[role^=menuitem]")].map((item) => ({ role: item.getAttribute("role"), label: item.textContent.trim(), checked: item.getAttribute("aria-checked") }))`);
   const expected = [
-    { role: "menuitemradio", label: "Review changes", checked: "true" },
-    { role: "menuitemradio", label: "Edit automatically", checked: "false" },
+    { role: "menuitemradio", label: "Ask", checked: "true" },
+    { role: "menuitemradio", label: "Auto review", checked: "false" },
     { role: "menuitemradio", label: "Full access", checked: "false" },
+    { role: "menuitemradio", label: "Review first", checked: "true" },
+    { role: "menuitemradio", label: "Apply directly", checked: "false" },
     { role: "menuitemcheckbox", label: "Commands allowed", checked: "true" },
   ];
   if (JSON.stringify(rows) !== JSON.stringify(expected)) {
@@ -128,7 +130,7 @@ export async function run(app) {
   await window.screenshot("05-access-menu");
   await window.clickByName("Commands allowed", { role: "menuitemcheckbox" });
   await window.waitUntil("the allowance to turn off", async () =>
-    (await window.evaluate(`document.querySelector(${JSON.stringify(chip)})?.getAttribute("aria-label")`)) === "Access: Review changes",
+    (await window.evaluate(`document.querySelector(${JSON.stringify(chip)})?.getAttribute("aria-label")`)) === "Access: Ask · Review first",
   );
   await window.screenshot("06-access-chip-allowance-off");
 }

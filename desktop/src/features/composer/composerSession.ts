@@ -1,7 +1,7 @@
 import { type Addressed, addressEdit, answersOnly, chooseCommand, withoutAsk } from "./agentAddressing";
 import type {
-  Access,
   AgentActionIntent,
+  AgentMode,
   AgentChoice,
   AgentRun,
   CompactionOutcome,
@@ -25,6 +25,7 @@ import type {
   PersonAgent,
   ProviderKind,
   ScreenOnCanvas,
+  SpecificationChanges,
   SubmitReceipt,
   SubmitRequest,
 } from "../../generated/bindings";
@@ -272,10 +273,12 @@ export interface ComposerSnapshot {
   agents: ReadonlyArray<PersonAgent>;
   /** The discussion’s own model choice; `null` follows the Settings defaults. */
   model: InlineChatDefaults | null;
-  /** The discussion’s own access choice; `null` follows the seed of new discussions (SPEC-035 D2). */
-  access: Access | null;
-  /** The access the core last said the next turn runs at; `null` until it has said. */
-  knownAccess: Access | null;
+  /** The discussion’s own mode; `null` follows the default of its model’s provider. */
+  mode: AgentMode | null;
+  /** The discussion’s own specification changes; `null` follows the default. */
+  specificationChanges: SpecificationChanges | null;
+  /** What the core last said about the next turn’s mode and specification changes; `null` until it has said. */
+  knownAccess: KnownAccess | null;
   /**
    * The discussion allows commands where no sandbox confines them (“Allow for this discussion”).
    * Only an approval card turns it on; the composer can only turn it off.
@@ -347,6 +350,15 @@ interface FrozenSubmission {
   identity: { id: string; revision: number; digest: string } | null;
 }
 
+/**
+ * The core's answer about the next turn's mode and specification changes (`composer_state`), kept
+ * while a changed choice is read again so the Access chip stays shown.
+ */
+export type KnownAccess = Pick<
+  ComposerState,
+  "default_mode" | "auto_review_unavailable" | "specification_changes" | "default_specification_changes"
+>;
+
 function preferencesKey(preferences: ComposerPreferences): string {
   const { to } = preferences;
   return JSON.stringify([
@@ -355,7 +367,8 @@ function preferencesKey(preferences: ComposerPreferences): string {
     preferences.model?.model.provider ?? null,
     preferences.model?.model.model_id ?? null,
     preferences.model?.reasoning_effort ?? null,
-    preferences.access ?? null,
+    preferences.mode ?? null,
+    preferences.specification_changes ?? null,
     preferences.commands_allowed ?? false,
   ]);
 }
@@ -436,7 +449,8 @@ export class ComposerSession {
       screenCanvas: null,
       agents: [],
       model: draft.composer_preferences.model,
-      access: draft.composer_preferences.access ?? null,
+      mode: draft.composer_preferences.mode ?? null,
+      specificationChanges: draft.composer_preferences.specification_changes ?? null,
       knownAccess: null,
       commandsAllowed: draft.composer_preferences.commands_allowed ?? false,
       state: null,
@@ -631,7 +645,8 @@ export class ComposerSession {
         draft: changed,
         to: changed.composer_preferences.to,
         model: changed.composer_preferences.model,
-        access: changed.composer_preferences.access ?? null,
+        mode: changed.composer_preferences.mode ?? null,
+        specificationChanges: changed.composer_preferences.specification_changes ?? null,
         commandsAllowed: changed.composer_preferences.commands_allowed ?? false,
         failure: null,
       });
@@ -650,13 +665,24 @@ export class ComposerSession {
     this.requestState();
   }
 
-  /**
-   * Chooses the access of this discussion’s next turns (SPEC-035 D2). It belongs to the discussion;
-   * the core makes it the seed of new discussions unless it is full access.
-   */
-  setAccess(access: Access): void {
+  /** Chooses the mode of this discussion’s next turns; other discussions keep following their defaults. */
+  setMode(mode: AgentMode): void {
+    this.chooseAccess({ mode });
+  }
+
+  /** Chooses what this discussion’s next turns do with their changes of the specification. */
+  setSpecificationChanges(specificationChanges: SpecificationChanges): void {
+    this.chooseAccess({ specificationChanges });
+  }
+
+  /** Makes this discussion follow the defaults again (Use default): its provider’s mode and the default specification changes. */
+  useDefaultAccess(): void {
+    this.chooseAccess({ mode: null, specificationChanges: null });
+  }
+
+  private chooseAccess(change: Pick<Partial<ComposerSnapshot>, "mode" | "specificationChanges">): void {
     if (this.current.posting) return;
-    this.patch({ access });
+    this.patch(change);
     this.scheduleSave();
     this.requestState();
   }
@@ -702,7 +728,8 @@ export class ComposerSession {
       ...this.savedPreferences,
       to: this.current.to,
       model: this.current.model,
-      access: this.current.access,
+      mode: this.current.mode,
+      specification_changes: this.current.specificationChanges,
       commands_allowed: this.current.commandsAllowed,
     };
   }
@@ -1024,7 +1051,12 @@ export class ComposerSession {
         this.patch({ commandsAllowed: state.commands_allowed });
       }
       this.patch({
-        knownAccess: state.access,
+        knownAccess: {
+          default_mode: state.default_mode,
+          auto_review_unavailable: state.auto_review_unavailable,
+          specification_changes: state.specification_changes,
+          default_specification_changes: state.default_specification_changes,
+        },
         stateFailure: null,
         agents: state.agents,
         activeRunId: discussion?.active_run_id ?? null,

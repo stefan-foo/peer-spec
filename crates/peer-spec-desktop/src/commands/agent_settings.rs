@@ -1,13 +1,13 @@
 //! The provider settings the Settings pages edit: the default model, the session switches (one at
-//! a time), each provider's program (turned on, executable), the access new discussions start
-//! with, Check again, sign-in and sign-out per provider, and the model choices of inline discussions and
+//! a time), each provider's program (turned on, executable) and default mode, the default
+//! specification changes, Check again, sign-in and sign-out per provider, and the model choices of inline discussions and
 //! diagram repair. Reading the saved selection and discovering models are
 //! `composer.rs` commands, shared with the composers. The core validates every value and owns the
 //! files; these commands only forward its calls on the matching execution lane.
 
 use peer_spec_core::agent::{
-    Access, ContainmentStatus, ProviderKind, ProviderProgram, ProviderState, ProviderStatus,
-    SessionSwitch, SessionSwitches,
+    AgentMode, ContainmentStatus, ProviderKind, ProviderModes, ProviderProgram, ProviderState,
+    ProviderStatus, SessionSwitch, SessionSwitches, SpecificationChanges,
 };
 use peer_spec_core::agent::{ApiKey, ModelRef};
 use peer_spec_core::conversations::{AgentTalkPolicy, AgentTalkSettings};
@@ -191,25 +191,60 @@ pub async fn save_provider_program(
     .await
 }
 
-/// The access new discussions start with (`[agent] access`, SPEC-035 D2). Reads the settings
+/// `provider`'s default mode (`[provider.*] mode`) and the modes it offers. Reads the settings
 /// file only.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn access_seed(
+pub async fn provider_mode(
     launched: State<'_, LaunchedWorkbench>,
-) -> Result<Access, WorkbenchFailure> {
+    provider: ProviderKind,
+) -> Result<ProviderModes, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| workbench.access_seed()).await
+    submit(Lane::Interactive, move |_| {
+        workbench.provider_mode(provider)
+    })
+    .await
 }
 
-/// Saves the access new discussions start with, keeping every other setting; each discussion
-/// keeps the access it holds.
+/// Saves `provider`'s default mode, keeping every other setting; the core refuses a mode the
+/// provider does not offer.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn save_access_seed(
+pub async fn save_provider_mode(
     launched: State<'_, LaunchedWorkbench>,
-    access: Access,
+    provider: ProviderKind,
+    mode: AgentMode,
 ) -> Result<(), WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    submit(Lane::Mutation, move |_| workbench.save_access_seed(access)).await
+    submit(Lane::Mutation, move |_| {
+        workbench.save_provider_mode(provider, mode)
+    })
+    .await
+}
+
+/// The specification changes of discussions that do not choose their own
+/// (`[agent] specification_changes`). Reads the settings file only.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn default_specification_changes(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<SpecificationChanges, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.default_specification_changes()
+    })
+    .await
+}
+
+/// Saves the default specification changes, keeping every other setting; each discussion keeps
+/// its own choice.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_default_specification_changes(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_changes: SpecificationChanges,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_default_specification_changes(specification_changes)
+    })
+    .await
 }
 
 /// Whether `provider`'s turns may use the web (SPEC-026 D6). Reads the settings file only.
