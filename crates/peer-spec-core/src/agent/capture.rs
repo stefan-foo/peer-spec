@@ -1071,8 +1071,9 @@ impl CaptureIdentity {
     /// Whether the copy's change of the run is applied when its turn ends, without review
     /// (SPEC-035 D1): a specification's Request edit turn that worked in a copy although its
     /// access edits in place, which an editing worker's turn and a joined specification's turn do
-    /// (an in-place turn has no copy and publishes no proposal from one); a joined specification's
-    /// change is then sent to its host. Variations hold three alternatives of which the
+    /// (an in-place turn has no copy and publishes no proposal from one); a guest replica's
+    /// change is then sent to its host (a shared copy in the person's checkout takes no edit turn:
+    /// its admission refuses it). Variations hold three alternatives of which the
     /// person keeps one (SPEC-024 REQ-230.4): applied as written, all three would land in the
     /// design, so they always wait for Keep this. A project discussion's turn is never applied
     /// automatically (SPEC-014 DD-09).
@@ -1115,7 +1116,8 @@ impl FrozenInput {
     /// copy, and the specification is this device's own. A joined specification
     /// ([`crate::collaboration::replica::is_joined`]) is its host's: the turn works in a copy whose
     /// change is applied when the turn ends ([`CaptureIdentity::applies_edits_automatically`]),
-    /// which sends it to the host. The caller decides for its own context too: an editing worker
+    /// which sends a guest replica's change to the host; a shared copy in the person's checkout
+    /// is read only and takes no edit turn at all (its admission refuses it). The caller decides for its own context too: an editing worker
     /// always has a copy.
     pub(super) fn edits_in_place(
         &self,
@@ -1529,6 +1531,50 @@ pub(super) fn stored_identity(
         ));
     }
     Ok(serde_json::from_str(&manifest)?)
+}
+
+/// The folder and the snapshot an in-place run's capture froze (its `in_place` start and its
+/// `sources`), so its turn change can be recorded after a restart interrupted the turn; `None`
+/// for a run without a capture or whose turn worked in a copy.
+///
+/// Errors: an unreadable capture or admission.
+pub(super) fn in_place_baseline(
+    connection: &rusqlite::Connection,
+    run_id: &str,
+) -> Result<
+    Option<(
+        super::workspace::SpecificationRoot,
+        super::in_place::Snapshot,
+    )>,
+    WorkbenchError,
+> {
+    let manifest: Option<String> = connection
+        .query_row(
+            "SELECT manifest FROM agent_captures WHERE run_id=?1",
+            [run_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(manifest) = manifest else {
+        return Ok(None);
+    };
+    let manifest: Manifest = serde_json::from_str(&manifest)?;
+    let (Some(start), Some(specification_id)) = (manifest.in_place, manifest.specification_id)
+    else {
+        return Ok(None);
+    };
+    let root = super::persistence::admission(connection, run_id)?.specification_root(&specification_id);
+    let files = manifest
+        .sources
+        .into_iter()
+        .map(|source| crate::review::SourceEntry {
+            relative_path: source.relative_path,
+            digest: source.digest,
+            identity: source.identity,
+            size: source.size,
+        })
+        .collect();
+    Ok(Some((root, super::in_place::Snapshot { start, files })))
 }
 
 /// The posted versions the discussion's open agent context has received; none without one.
@@ -2024,6 +2070,16 @@ pub(super) fn freeze_prepared(
         editing_generation,
         ..
     } = owner_input;
+    // A read-only copy of another person's shared specification takes no edit turn: its change
+    // could neither be written there nor reach the host (SPEC-035 D16).
+    if intent == AgentActionIntent::RequestEdit
+        && let Some(specification_id) = &specification_id
+    {
+        crate::collaboration::replica::checkout::require_not_shared_copy(
+            &state.store.connection,
+            specification_id,
+        )?;
+    }
     // The discussion's access, else the seed of new discussions (SPEC-035 D2), never Full access
     // for another person's request: their message may not run commands on this device unasked.
     let access = match crate::conversations::preferences::for_conversation(

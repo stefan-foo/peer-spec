@@ -76,6 +76,7 @@ pub(crate) use follow_ups::{
     WAITING_FOLLOW_UP, hold_after_restart as hold_follow_ups_after_restart, publish_follow_ups,
     upgrade_to_13, upgrade_to_49,
 };
+pub(crate) use in_place::record_interrupted as record_interrupted_in_place;
 pub(crate) use limits::ProviderLimitsStore;
 pub use limits::{
     LIMITS_FRESH_FOR, LimitBucket, LimitStatus, LimitWindow, LimitWindowSlot, LimitsFailure,
@@ -2199,9 +2200,9 @@ fn prepare_run(
             let hold = state
                 .in_place_turns()
                 .acquire(&root.specification_id, &checkpoint)?;
-            let snapshot = in_place::take_snapshot(&root, state.objects(), &cancellation)?;
             let path = crate::platform::canonicalize(&root.path)?;
-            let baseline = hold.track(root, snapshot.clone());
+            let (baseline, snapshot) =
+                hold.snapshot_and_track(root, state.objects(), &cancellation)?;
             in_place_turn = Some((hold, baseline));
             Some(capture::InPlaceTurnStart { path, snapshot })
         } else {

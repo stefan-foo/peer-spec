@@ -121,6 +121,9 @@ fn in_place_turns_of_one_specification_run_one_at_a_time() {
         Err(WorkbenchError::Conflict(_))
     ));
     let other = turns.hold_now("two").unwrap();
+    // A Git switch of a held specification's checkout waits for the turn.
+    assert!(matches!(turns.require_free("one"), Err(WorkbenchError::Conflict(_))));
+    turns.require_free("three").unwrap();
     // A waiting turn that is stopped stops waiting with its stop.
     let stopped = turns.acquire("one", &|| Err(WorkbenchError::Cancelled("stopped".into())));
     assert!(matches!(stopped, Err(WorkbenchError::Cancelled(_))));
@@ -340,6 +343,8 @@ fn a_turn_whose_change_cannot_be_recorded_says_so_on_its_run() {
     let baseline = TurnBaseline {
         root: root_of(&fixture.root.join("spec")),
         snapshot: Mutex::new(snapshot),
+        generation: AtomicU64::new(0),
+        incomplete: AtomicBool::new(false),
     };
     assert!(record(&app.core, &run.run_id, &baseline).is_err());
     record_or_flag(&app.core, &run.run_id, &baseline);
@@ -472,4 +477,163 @@ fn a_joined_specifications_turn_works_in_a_copy_and_sends_its_change_to_the_host
     let input = crate::collaboration::replica::tests::queued_input(&fixture, session);
     assert_eq!(input["proposal"], change.proposal_id.as_str());
     assert_eq!(input["edits"][0]["after_source"], "# Agent\n");
+}
+
+/// A write beside the turn while its snapshot is read waits for the snapshot and is then kept
+/// apart: once the specification names the turn's baseline, every write goes through it.
+#[test]
+fn a_write_while_the_snapshot_is_read_waits_for_it_and_stays_out_of_the_change() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let folder = fixture.root.join("work");
+    for index in 0..300 {
+        write(&folder.join(format!("{}/{index}.md", index % 3)), "text\n");
+    }
+    write(&folder.join("z.md"), "before\n");
+    let root = root_of(&folder);
+    let turns = InPlaceTurns::default();
+    let objects = app.core.objects();
+    std::thread::scope(|scope| {
+        let hold = turns.acquire("specification", &|| Ok(())).unwrap();
+        let taking = scope.spawn(|| {
+            let (baseline, _) = hold
+                .snapshot_and_track(root.clone(), objects, &Cancellation::new())
+                .unwrap();
+            (hold, baseline)
+        });
+        while crate::execution::recover_lock(&turns.held)
+            .get("specification")
+            .is_none_or(Option::is_none)
+        {
+            std::thread::yield_now();
+        }
+        let after = files::digest(b"peer\n");
+        objects.install(&after, b"peer\n").unwrap();
+        let before = files::digest(b"before\n");
+        turns
+            .write_beside_turn(
+                "specification",
+                &[WrittenFile {
+                    relative_path: "z.md",
+                    replaces: vec![Some(&before)],
+                    after: Some(&after),
+                }],
+                objects,
+                || {
+                    write(&folder.join("z.md"), "peer\n");
+                    Ok(())
+                },
+                Result::is_ok,
+            )
+            .unwrap();
+        let (_hold, baseline) = taking.join().unwrap();
+        assert_eq!(baseline.generation.load(Ordering::SeqCst), 1);
+        let snapshot = crate::execution::recover_lock(&baseline.snapshot);
+        assert_eq!(compare(&root, &snapshot, objects).unwrap(), TurnDiff::default());
+    });
+}
+
+/// After Peer Spec's write the snapshot takes the written text, not what the agent wrote over it
+/// right after: the agent's rewrite is the turn's change. A failed write leaves the snapshot.
+#[test]
+fn a_write_beside_the_turn_keeps_what_peer_spec_wrote_when_the_agent_writes_over_it() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let folder = fixture.root.join("work");
+    write(&folder.join("a.md"), "before\n");
+    write(&folder.join("b.md"), "before\n");
+    let root = root_of(&folder);
+    let turns = InPlaceTurns::default();
+    let objects = app.core.objects();
+    let hold = turns.acquire("specification", &|| Ok(())).unwrap();
+    let (baseline, _) = hold
+        .snapshot_and_track(root.clone(), objects, &Cancellation::new())
+        .unwrap();
+    let before = files::digest(b"before\n");
+    let peer = files::digest(b"peer\n");
+    objects.install(&peer, b"peer\n").unwrap();
+    let written = |path| WrittenFile {
+        relative_path: path,
+        replaces: vec![Some(&before)],
+        after: Some(&peer),
+    };
+    turns
+        .write_beside_turn(
+            "specification",
+            &[written("a.md")],
+            objects,
+            || {
+                write(&folder.join("a.md"), "peer\n");
+                // The agent writes over it at once.
+                write(&folder.join("a.md"), "agent\n");
+                Ok(())
+            },
+            Result::is_ok,
+        )
+        .unwrap();
+    // A refused write returns its own error; the agent's edit of b.md stays the agent's.
+    let refused = turns.write_beside_turn(
+        "specification",
+        &[written("b.md")],
+        objects,
+        || -> Result<(), WorkbenchError> {
+            write(&folder.join("b.md"), "agent\n");
+            Err(WorkbenchError::Conflict("refused".into()))
+        },
+        Result::is_ok,
+    );
+    assert!(matches!(refused, Err(WorkbenchError::Conflict(_))));
+    let snapshot = crate::execution::recover_lock(&baseline.snapshot);
+    let diff = compare(&root, &snapshot, objects).unwrap();
+    let agent = files::digest(b"agent\n");
+    let changes: Vec<(&str, Option<&str>, Option<&str>)> = diff
+        .entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.relative_path.as_str(),
+                entry.before_digest.as_deref(),
+                entry.after_digest.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            ("a.md", Some(peer.as_str()), Some(agent.as_str())),
+            ("b.md", Some(before.as_str()), Some(agent.as_str())),
+        ]
+    );
+    drop(snapshot);
+    drop(hold);
+}
+
+/// After a restart interrupted an in-place turn, its edits are compared with the snapshot its
+/// capture froze and get a turn change with Undo, as for a turn that ended.
+#[test]
+fn an_interrupted_in_place_turn_gets_its_turn_change_from_its_capture() {
+    let (fixture, app) = in_place_setup();
+    // A turn that changed nothing, then left as a restart leaves it: interrupted, no receipt,
+    // and the agent's edit in the folder.
+    let mut run = edit_turn(&app, &fixture, &[]);
+    {
+        let state = app.writer().unwrap();
+        run.status = AgentRunStatus::Interrupted;
+        persistence::save(&state.store.connection, &run).unwrap();
+        state
+            .store
+            .connection
+            .execute("DELETE FROM agent_result_receipts WHERE run_id=?1", [&run.run_id])
+            .unwrap();
+    }
+    write(&fixture.root.join("spec/notes.md"), "# Agent notes\n");
+    record_interrupted(&app.core, std::slice::from_ref(&run.run_id));
+    let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+    assert!(change.applied_in_place);
+    assert_eq!(change.affected_paths, ["notes.md"]);
+    let undone = app
+        .undo_turn_change(&change.proposal_id, &[], &UndoChoices::default())
+        .unwrap();
+    assert!(matches!(undone, TurnUndo::Undone { .. }));
+    assert!(!fixture.root.join("spec/notes.md").exists());
 }
