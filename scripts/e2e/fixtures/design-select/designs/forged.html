@@ -11,7 +11,7 @@
       ["backgroundColor", "borderRadius", "color", "display", "fontFamily", "fontSize", "fontWeight", "gap", "height", "lineHeight", "margin", "padding", "width"].forEach(function (name) { styles[name] = "x"; });
       window.parent.postMessage({ peerSpecProtocol: 1, kind: "message", name: "pick", payload: {
         offset: 3, reason: "own", path: [{ tag: "button", id: "", classes: "" }], text: "Forged", bounds: { x: 10, y: 10, width: 50, height: 20 },
-        styles: styles, role: "button", name: "Forged", shift: false, content: "Forged", double: false } }, "*");
+        styles: styles, role: "button", name: "Forged", shift: false, content: "Forged", double: false, component: null } }, "*");
     }
     setInterval(forge, 400);
   </script>

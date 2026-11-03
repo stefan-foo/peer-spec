@@ -2,32 +2,52 @@ import { Icon, IconButton } from "../../components";
 
 import "./design.css";
 
-/** The tools of the design and canvas bars that act on the design under the pointer (REQ-178.1). */
-export type BarTool = "select" | "area";
+/**
+ * The tools of the design and canvas bars that act on the design under the pointer (REQ-178.1):
+ * Point on a design, which points at an element (its component goes with it) or draws an area;
+ * Select and Area on a canvas.
+ */
+export type BarTool = "point" | "select" | "area";
+
+/** One tool of a bar's group: its name, shortcut and icon. */
+export interface BarToolChoice {
+  tool: BarTool;
+  label: string;
+  shortcut: string;
+  icon: "select" | "area";
+}
+
+/** The design bar's tool (design §6): Point, V (A and R choose it too). */
+export const designTools: readonly BarToolChoice[] = [{ tool: "point", label: "Point", shortcut: "V", icon: "select" }];
+
+/** The canvas bars' tools (REQ-232.5): Select (V) and Area (R). */
+export const canvasTools: readonly BarToolChoice[] = [
+  { tool: "select", label: "Select", shortcut: "V", icon: "select" },
+  { tool: "area", label: "Area", shortcut: "R", icon: "area" },
+];
 
 /**
  * The tools of a design or canvas bar as one segmented group (SPEC-024 REQ-178.1, D66): Interact
- * (no tool: the design runs as in a browser), Select and the pointing tool, one of them on. Each
- * names itself and its shortcut in its tooltip. With `unavailable` set, Select and pointing are
- * off with that reason and Interact shows as the one that is on.
+ * (no tool: the design runs as in a browser) and the bar's tools, one of them on. Each names
+ * itself and its shortcut in its tooltip. With `unavailable` set, the tools are off with that
+ * reason and Interact shows as the one that is on.
  */
 export function BarToolGroup({
   activeTool,
   onToggleTool,
   unavailable = null,
   interact = true,
-  pointing,
+  tools,
 }: {
   /** The tool that is on, or `null` for none (Interact). */
   activeTool: BarTool | null;
   /** Turns `tool` on, or off when it is on. */
   onToggleTool: (tool: BarTool) => void;
-  /** Why Select and pointing are off, or `null`. */
+  /** Why the tools are off, or `null`. */
   unavailable?: string | null;
   /** Whether the group has Interact; a canvas with no tool on arranges its screens, so it has none. */
   interact?: boolean;
-  /** The pointing tool's name and shortcut: "Point or area" on a design, "Area" on a canvas. */
-  pointing: { label: string; shortcut: string };
+  tools: readonly BarToolChoice[];
 }) {
   const off = unavailable !== null;
   const interacting = activeTool === null || off;
@@ -44,30 +64,21 @@ export function BarToolGroup({
           }}
         />
       )}
-      <IconButton
-        size="small"
-        label="Select"
-        shortcut="V"
-        icon={<Icon name="select" size={14} />}
-        aria-pressed={activeTool === "select" && !off}
-        disabled={off}
-        unavailable={unavailable}
-        onClick={() => {
-          onToggleTool("select");
-        }}
-      />
-      <IconButton
-        size="small"
-        label={pointing.label}
-        shortcut={pointing.shortcut}
-        icon={<Icon name="area" size={14} />}
-        aria-pressed={activeTool === "area" && !off}
-        disabled={off}
-        unavailable={unavailable}
-        onClick={() => {
-          onToggleTool("area");
-        }}
-      />
+      {tools.map((choice) => (
+        <IconButton
+          key={choice.tool}
+          size="small"
+          label={choice.label}
+          shortcut={choice.shortcut}
+          icon={<Icon name={choice.icon} size={14} />}
+          aria-pressed={activeTool === choice.tool && !off}
+          disabled={off}
+          unavailable={unavailable}
+          onClick={() => {
+            onToggleTool(choice.tool);
+          }}
+        />
+      ))}
     </div>
   );
 }

@@ -31,7 +31,7 @@
 //! other click posts `missed`; both are accepted only while the interface holds a tool, and the
 //! interface follows only a step that leaves the screen it shows.
 //!
-//! The host's own messages to the frame (`setTool`, `setPlaces`, `selectRelative`, `select`, `pickAt`,
+//! The host's own messages to the frame (`setTool`, `setPlaces`, `selectRelative`, `select`,
 //! `measure`, `preview`, `applyTweaks`, `revertPreviews`, `scrollTo`, `setSteps`) are listed in the generated document
 //! too, so the probe and the interface share one list; the host builds them from its own state,
 //! the probe validates them against the document, and the core never parses them. Previews only
@@ -41,6 +41,7 @@
 //! limit of `files` and the direct edits' property list and token limit (`design::edit`,
 //! `design::custom_properties`) only.
 use crate::design::edit::StyleProperty;
+use crate::design::requests::{DesignPlaceBox, DesignPlaceCell, DesignPlaceComponent};
 use crate::files::TEXT_LIMIT;
 use crate::renderer_protocol::{FRAME_VERSION_KEY, checked_external_url};
 use serde::Serialize;
@@ -86,6 +87,8 @@ const MAXIMUM_STYLE_VALUE_BYTES: u64 = 200;
 /// Longest whole text of a picked element without child elements, in characters: the text field
 /// starts from it (REQ-180.1); a longer text is not sent.
 const MAXIMUM_CONTENT_CHARACTERS: u64 = 10_000;
+/// Most child elements, and the largest position or row and column, a component reports.
+const MAXIMUM_CHILDREN: u64 = 100_000;
 /// Longest custom property name a tweak previews, with its `--`, in UTF-8 bytes.
 const MAXIMUM_TOKEN_NAME_BYTES: u64 = 128;
 /// Most steps one `setSteps` names and one `stepBoxes` reports (design §6).
@@ -113,6 +116,7 @@ pub(crate) const PROBE_PATH: &str = "__peerspec/probe.js";
 
 const LIMITS: &[(&str, u64)] = &[
     ("maximumBlockedEntries", MAXIMUM_BLOCKED_ENTRIES),
+    ("maximumChildren", MAXIMUM_CHILDREN),
     ("maximumClassesBytes", MAXIMUM_CLASSES_BYTES),
     ("maximumContentCharacters", MAXIMUM_CONTENT_CHARACTERS),
     ("maximumDirectiveBytes", MAXIMUM_DIRECTIVE_BYTES),
@@ -175,10 +179,9 @@ const DIALOG_SHORTCUTS: &[(bool, &str)] = &[
 const PLACE_REASONS: &[&str] = &["own", "scriptMade", "browserAdded"];
 /// The elements a browser adds when the markup leaves them out (`browserAdded`).
 const IMPLIED_TAGS: &[&str] = &["html", "head", "body", "tbody"];
-/// The tools the host sets in the frame (design §6; Sketch and Hand are cut, D58). `inert`: the
-/// host's overlay takes the pointer above the frame (pointing, or the app's text field over an
-/// element).
-const TOOLS: &[&str] = &["none", "select", "play", "inert"];
+/// The tools the host sets in the frame (design §6; Sketch and Hand are cut, D58). `select` is a
+/// canvas's Select and a design's Point, which also draws areas (`drag`).
+const TOOLS: &[&str] = &["none", "select", "play"];
 /// Where `selectRelative` moves from the selected element: to its nearest ancestor with a place
 /// of its own, or to its first descendant with one (`[` and `]`, REQ-179.1).
 const RELATIVES: &[&str] = &["parent", "child"];
@@ -344,6 +347,40 @@ const RECORDS: &[Record] = &[
         fields: BOUNDS,
     },
     Record {
+        name: "component",
+        fields: &[
+            Field::offset("offset"),
+            Field::new("reason", Kind::String)
+                .limited("maximumNameBytes")
+                .one_of(PLACE_REASONS),
+            Field::new("tag", Kind::String).limited("maximumTagBytes"),
+            Field::new("role", Kind::String).limited("maximumRoleBytes"),
+            Field::new("name", Kind::String).characters("maximumExcerptCharacters"),
+            Field::new("children", Kind::Integer)
+                .limited("maximumChildren")
+                .non_negative(),
+            Field::new("bounds", Kind::Record("bounds")),
+            Field::new("item", Kind::Integer)
+                .limited("maximumChildren")
+                .non_negative()
+                .nullable(),
+            Field::new("cell", Kind::Record("cell")).nullable(),
+        ],
+    },
+    Record {
+        name: "cell",
+        fields: &[
+            Field::new("row", Kind::Integer)
+                .limited("maximumChildren")
+                .non_negative(),
+            Field::new("column", Kind::Integer)
+                .limited("maximumChildren")
+                .non_negative(),
+            Field::new("rowHeader", Kind::String).characters("maximumExcerptCharacters"),
+            Field::new("columnHeader", Kind::String).characters("maximumExcerptCharacters"),
+        ],
+    },
+    Record {
         name: "pathStep",
         fields: &[
             Field::new("tag", Kind::String).limited("maximumTagBytes"),
@@ -443,15 +480,16 @@ const MESSAGES: &[Message] = &[
     },
     Message {
         name: "hover",
-        purpose: "With Select, the element under the pointer changed or moved: the offset of its place (itself or its nearest ancestor with a place of its own) and that place's box, or both null over nothing (the document's background).",
+        purpose: "With Select, the element under the pointer changed or moved: the offset of its place (itself or its nearest ancestor with a place of its own) and that place's box, with the element's nearest component (null without one), or all null over nothing (the document's background).",
         fields: &[
             Field::offset("offset").nullable(),
             Field::new("bounds", Kind::Record("bounds")).nullable(),
+            Field::new("component", Kind::Record("component")).nullable(),
         ],
     },
     Message {
         name: "pick",
-        purpose: "With Select, a click on an element: the offset of its place and why it is placed there, the clicked element's own path from the root (the last step is the element) and text excerpt, its whole text when it has no child elements (null otherwise, or when longer than the limit), the place's box, the clicked element's computed styles, accessible role and name (computed from markup), whether Shift was held, and whether the click is the second of a double-click (which opens the text field).",
+        purpose: "With Select, a click on an element: the offset of its place and why it is placed there, the clicked element's own path from the root (the last step is the element) and text excerpt, its whole text when it has no child elements (null otherwise, or when longer than the limit), the place's box, the clicked element's computed styles, accessible role and name (computed from markup), its nearest component (the closest ancestor-or-self that is a table, form, list, landmark, widget role or repeated structure and covers at most 60% of the viewport, with the element's row and column or position in it; null without one), whether Shift was held, and whether the click is the second of a double-click (which opens the text field).",
         fields: &[
             Field::offset("offset"),
             Field::new("reason", Kind::String)
@@ -466,8 +504,29 @@ const MESSAGES: &[Message] = &[
             Field::new("styles", Kind::Record("computedStyles")),
             Field::new("role", Kind::String).limited("maximumRoleBytes"),
             Field::new("name", Kind::String).characters("maximumExcerptCharacters"),
+            Field::new("component", Kind::Record("component")).nullable(),
             Field::new("shift", Kind::Boolean),
             Field::new("double", Kind::Boolean),
+        ],
+    },
+    Message {
+        name: "drag",
+        purpose: "With Select, the person pressed and moved at least 4 CSS pixels: the rectangle from the press to the pointer, inside the viewport, in CSS pixels, at most once per animation frame while dragging (done false) and once when released (done true, with whether Shift was held). The click that ends a drag picks nothing; the host draws the rectangle and keeps the released one as an area.",
+        fields: &[
+            Field::new("x", Kind::Number)
+                .limited("maximumGeometryMagnitude")
+                .non_negative(),
+            Field::new("y", Kind::Number)
+                .limited("maximumGeometryMagnitude")
+                .non_negative(),
+            Field::new("width", Kind::Number)
+                .limited("maximumGeometryMagnitude")
+                .non_negative(),
+            Field::new("height", Kind::Number)
+                .limited("maximumGeometryMagnitude")
+                .non_negative(),
+            Field::new("done", Kind::Boolean),
+            Field::new("shift", Kind::Boolean),
         ],
     },
     Message {
@@ -534,14 +593,6 @@ const HOST_MESSAGES: &[Message] = &[
         name: "select",
         purpose: "After an own change reloaded the design, the selection is restored on the element at offset: the probe answers with a pick of the one element that carries it (shift and double false), which the host checks like any pick, or with nothing.",
         fields: &[Field::offset("offset")],
-    },
-    Message {
-        name: "pickAt",
-        purpose: "With the inert tool, the person pointed at x, y (CSS pixels of the viewport) on the host's pointing layer (SPEC-034 D8): the probe answers with a pick of the element under that point (shift and double false), which the host checks like any pick, or with clear when nothing with a place is there.",
-        fields: &[
-            Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
-        ],
     },
     Message {
         name: "measure",
@@ -672,16 +723,25 @@ pub enum DesignMessage {
     },
     /// A link click, resolved against the view.
     Link { link: DesignLink },
-    /// With Select, the place under the pointer (a start tag of the revision) and its box, or
-    /// nothing under the pointer.
+    /// With Select or Point, the place under the pointer (a start tag of the revision) and its
+    /// box with its nearest component (whose offset is a start tag too), or nothing under the
+    /// pointer.
     Hover {
         offset: Option<u32>,
         bounds: Option<DesignBounds>,
+        component: Option<DesignPlaceComponent>,
     },
     /// With Select, a click on an element (REQ-179.1, .4, .5).
     Pick { pick: Box<DesignPick> },
     /// With Select, a click on empty space: clear the selection unless `shift`.
     Clear { shift: bool },
+    /// With Select, an area being drawn by dragging (`done` false) or drawn (`done` true, with
+    /// whether Shift was held), in the viewport's CSS pixels. Accepted only while a tool is active.
+    Drag {
+        area: DesignBounds,
+        done: bool,
+        shift: bool,
+    },
     /// The boxes of the places the host set, each offset a start tag of the revision.
     Boxes { places: Vec<PlaceBounds> },
     /// The document scrolled to `x`, `y` (CSS pixels); a rendered review scrolls the other side
@@ -735,9 +795,9 @@ pub struct DesignBounds {
     pub height: f64,
 }
 
-/// Why a picked element's place is where it is (REQ-179.4, D22).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+/// Why a picked element's place is where it is (REQ-179.4, D22); also why a component's place
+/// is where it is ([`DesignPlaceComponent`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum PlaceReason {
     /// The clicked element's own start tag.
@@ -811,6 +871,8 @@ pub struct DesignPick {
     pub role: String,
     /// The accessible name computed from markup, at most 200 characters.
     pub name: String,
+    /// The clicked element's nearest component; its offset is a start tag of the revision.
+    pub component: Option<DesignPlaceComponent>,
     pub shift: bool,
     /// The click is the second of a double-click: the text field opens (REQ-180.1).
     pub double: bool,
@@ -855,6 +917,7 @@ pub(crate) struct ReportedPick {
     pub(crate) styles: ComputedStyles,
     pub(crate) role: String,
     pub(crate) name: String,
+    pub(crate) component: Option<DesignPlaceComponent>,
     pub(crate) shift: bool,
     pub(crate) double: bool,
 }
@@ -896,6 +959,7 @@ impl ReportedPick {
             styles: self.styles,
             role: self.role,
             name: self.name,
+            component: self.component,
             shift: self.shift,
             double: self.double,
         })
@@ -941,9 +1005,15 @@ pub(crate) enum FrameMessage {
     Hover {
         offset: Option<u32>,
         bounds: Option<DesignBounds>,
+        component: Option<DesignPlaceComponent>,
     },
     Pick(Box<ReportedPick>),
     Clear {
+        shift: bool,
+    },
+    Drag {
+        area: DesignBounds,
+        done: bool,
         shift: bool,
     },
     Boxes(Vec<PlaceBounds>),
@@ -1056,25 +1126,33 @@ pub(crate) fn parse_frame_message(envelope: &Value, tool_active: bool) -> FrameM
                     "offset and bounds are not both given or both null",
                 );
             }
-            FrameMessage::Hover { offset, bounds }
+            let component = match component_of(&payload["component"]) {
+                Ok(component) => component,
+                Err(reason) => return rejected(Some(name), reason),
+            };
+            if offset.is_none() && component.is_some() {
+                return rejected(Some(name), "a component is given without an element");
+            }
+            FrameMessage::Hover {
+                offset,
+                bounds,
+                component,
+            }
         }
         "pick" => {
             let role = text("role");
-            if !role
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
-            {
+            if !is_role_name(&role) {
                 return rejected(Some(name), "role is not a role name");
             }
+            let component = match component_of(&payload["component"]) {
+                Ok(component) => component,
+                Err(reason) => return rejected(Some(name), reason),
+            };
             let path: Vec<PathStep> = records(payload, "path").map(path_step_of).collect();
             if path.is_empty() {
                 return rejected(Some(name), "path has no steps");
             }
-            let reason = match payload["reason"].as_str() {
-                Some("own") => PlaceReason::Own,
-                Some("scriptMade") => PlaceReason::ScriptMade,
-                _ => PlaceReason::BrowserAdded,
-            };
+            let reason = place_reason_of(&payload["reason"]);
             FrameMessage::Pick(Box::new(ReportedPick {
                 offset: offset_of(whole_number(&payload["offset"]).unwrap_or_default()),
                 reason,
@@ -1085,6 +1163,7 @@ pub(crate) fn parse_frame_message(envelope: &Value, tool_active: bool) -> FrameM
                 styles: styles_of(&payload["styles"]),
                 role,
                 name: text("name"),
+                component,
                 shift: flag("shift"),
                 double: flag("double"),
             }))
@@ -1116,6 +1195,17 @@ pub(crate) fn parse_frame_message(envelope: &Value, tool_active: bool) -> FrameM
                 })
                 .collect(),
         ),
+        "drag" if !tool_active => rejected(Some(name), "it is sent only while a tool is active"),
+        "drag" => FrameMessage::Drag {
+            area: DesignBounds {
+                x: number("x"),
+                y: number("y"),
+                width: number("width"),
+                height: number("height"),
+            },
+            done: flag("done"),
+            shift: flag("shift"),
+        },
         "stepClicked" | "missed" if !tool_active => {
             rejected(Some(name), "it is sent only while a tool is active")
         }
@@ -1157,6 +1247,56 @@ fn bounds_of(value: &Value) -> Option<DesignBounds> {
         width: number("width"),
         height: number("height"),
     })
+}
+
+/// Whether `role` is spelled as a role name: lowercase letters and hyphens.
+fn is_role_name(role: &str) -> bool {
+    role.bytes()
+        .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+}
+
+fn place_reason_of(value: &Value) -> PlaceReason {
+    match value.as_str() {
+        Some("own") => PlaceReason::Own,
+        Some("scriptMade") => PlaceReason::ScriptMade,
+        _ => PlaceReason::BrowserAdded,
+    }
+}
+
+/// A reported component (a `component` record or null); refused when its role is not a role name.
+fn component_of(value: &Value) -> Result<Option<DesignPlaceComponent>, &'static str> {
+    if !value.is_object() {
+        return Ok(None);
+    }
+    let text = |field: &str| value[field].as_str().unwrap_or_default().to_owned();
+    let count = |value: &Value| whole_number(value).map(|number| number as u32);
+    let role = text("role");
+    if !is_role_name(&role) {
+        return Err("the component's role is not a role name");
+    }
+    let bounds = bounds_of(&value["bounds"]).unwrap_or(ZERO_BOUNDS);
+    let cell = &value["cell"];
+    Ok(Some(DesignPlaceComponent {
+        offset: whole_number(&value["offset"]).unwrap_or_default(),
+        reason: place_reason_of(&value["reason"]),
+        tag: text("tag"),
+        role,
+        name: text("name"),
+        children: count(&value["children"]).unwrap_or_default(),
+        bounds: DesignPlaceBox {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+        },
+        item: count(&value["item"]),
+        cell: cell.is_object().then(|| DesignPlaceCell {
+            row: count(&cell["row"]).unwrap_or_default(),
+            column: count(&cell["column"]).unwrap_or_default(),
+            row_header: cell["rowHeader"].as_str().unwrap_or_default().to_owned(),
+            column_header: cell["columnHeader"].as_str().unwrap_or_default().to_owned(),
+        }),
+    }))
 }
 
 fn records<'a>(payload: &'a Map<String, Value>, field: &str) -> impl Iterator<Item = &'a Value> {

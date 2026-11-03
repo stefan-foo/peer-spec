@@ -2057,7 +2057,7 @@ export type DesignMessage =
 	width: number | null,
 	height: number | null,
 	fonts_ready: boolean,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Drag?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**
  *  Policy refusals were added to the view's blocked list: how many the list now holds (at
  *  most 50) and how many were counted in all.
@@ -2065,7 +2065,7 @@ export type DesignMessage =
 ({ Blocked: {
 	listed: number,
 	count: number,
-} }) & { Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+} }) & { Boxes?: never; Clear?: never; Drag?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  A forwarded key the interface may treat as pressed in the app; never a key that writes. */
 ({ Key: {
 	key: string,
@@ -2074,31 +2074,42 @@ export type DesignMessage =
 	alt: boolean,
 	control: boolean,
 	meta: boolean,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Drag?: never; Dropped?: never; Hover?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  A link click, resolved against the view. */
 ({ Link: {
 	link: DesignLink,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Drag?: never; Dropped?: never; Hover?: never; Key?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**
- *  With Select, the place under the pointer (a start tag of the revision) and its box, or
- *  nothing under the pointer.
+ *  With Select or Point, the place under the pointer (a start tag of the revision) and its
+ *  box with its nearest component (whose offset is a start tag too), or nothing under the
+ *  pointer.
  */
 ({ Hover: {
 	offset: number | null,
 	bounds: DesignBounds | null,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+	component: DesignPlaceComponent | null,
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Drag?: never; Dropped?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  With Select, a click on an element (REQ-179.1, .4, .5). */
 ({ Pick: {
 	pick: DesignPick,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Drag?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  With Select, a click on empty space: clear the selection unless `shift`. */
 ({ Clear: {
 	shift: boolean,
-} }) & { Blocked?: never; Boxes?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Drag?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+/**
+ *  With Select, an area being drawn by dragging (`done` false) or drawn (`done` true, with
+ *  whether Shift was held), in the viewport's CSS pixels. Accepted only while a tool is active.
+ */
+({ Drag: {
+	area: DesignBounds,
+	done: boolean,
+	shift: boolean,
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  The boxes of the places the host set, each offset a start tag of the revision. */
 ({ Boxes: {
 	places: PlaceBounds[],
-} }) & { Blocked?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+} }) & { Blocked?: never; Clear?: never; Drag?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**
  *  The document scrolled to `x`, `y` (CSS pixels); a rendered review scrolls the other side
  *  with it.
@@ -2106,30 +2117,30 @@ export type DesignMessage =
 ({ Scroll: {
 	x: number | null,
 	y: number | null,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; StepBoxes?: never; StepClicked?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Drag?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  Where the start elements of the steps the host set are, by step (REQ-232.1). */
 ({ StepBoxes: {
 	steps: StepBounds[],
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepClicked?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Drag?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepClicked?: never } | 
 /**
  *  In Play, a click on the start element of step `step` (REQ-233.2). The id is the frame's
  *  word: the interface follows it only when it names a step leaving the screen it shows.
  */
 ({ StepClicked: {
 	step: string,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Drag?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never } | 
 /**  In Play, a click on nothing that starts a step: outline the elements that do (REQ-233.2). */
-({ Missed: Record<string, never> }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+({ Missed: Record<string, never> }) & { Blocked?: never; Boxes?: never; Clear?: never; Drag?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  A well-formed message the host never acts on: a key that writes (D50). */
 ({ Dropped: {
 	name: string,
 	reason: string,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Drag?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  The envelope breaks the protocol; `name` is the message name when known. */
 ({ Rejected: {
 	name: string | null,
 	reason: string,
-} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never };
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Drag?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never };
 
 /**
  *  A checked pick: the place (checked against the revision, with what the source says about it)
@@ -2164,6 +2175,8 @@ export type DesignPick = {
 	role: string,
 	/**  The accessible name computed from markup, at most 200 characters. */
 	name: string,
+	/**  The clicked element's nearest component; its offset is a start tag of the revision. */
+	component: DesignPlaceComponent | null,
 	shift: boolean,
 	/**  The click is the second of a double-click: the text field opens (REQ-180.1). */
 	double: boolean,
@@ -2230,6 +2243,47 @@ export type DesignPlaceBox = {
 	height: number | null,
 };
 
+/**  A table cell's row and column (from 1) and the header texts of both; empty without one. */
+export type DesignPlaceCell = {
+	row: number,
+	column: number,
+	row_header: string,
+	column_header: string,
+};
+
+/**
+ *  The nearest component around a pointed element (design §6), as the probe found it in the
+ *  live page: the closest ancestor-or-self that is a meaningful unit (a table, form, list,
+ *  landmark, widget role or repeated structure) below the size cutoff, with where the element
+ *  sits in it. Reported by the frame and sent to the agent as reported, never used to decide a
+ *  write; only `offset` is checked, as a start tag of the place's revision, and it follows the
+ *  place when a changed design relocates it.
+ */
+export type DesignPlaceComponent = {
+	/**
+	 *  The start tag of the component's place: its own, or its nearest ancestor's with one when
+	 *  `reason` says it has none (made by script or added by the browser).
+	 */
+	offset: number,
+	reason: PlaceReason,
+	/**  The component's tag name in the page (lowercase). */
+	tag: string,
+	/**  Its accessible role computed from markup; empty for none. */
+	role: string,
+	/**  Its accessible name, or the text of its first heading or caption; may be empty. */
+	name: string,
+	/**  How many child elements it has (a table: its rows). */
+	children: number,
+	bounds: DesignPlaceBox,
+	/**
+	 *  The position, from 1, of the component's child that holds the element among its
+	 *  children; `None` when the element is the component itself or a table cell.
+	 */
+	item: number | null,
+	/**  The table cell the element is (or is in), when the component is its table. */
+	cell: DesignPlaceCell | null,
+};
+
 /**
  *  What the frame reported about a place when it was picked (REQ-179.5): shown and sent to the
  *  agent as reported, never used to decide a write (D50).
@@ -2243,6 +2297,12 @@ export type DesignPlaceDetails = {
 	role: string,
 	/**  The accessible name computed from markup. */
 	name: string,
+	/**
+	 *  The nearest component around an element place (a point's element included); `None` for
+	 *  a screen or an area, and for places kept before components were reported, whose details
+	 *  have no such field.
+	 */
+	component?: DesignPlaceComponent | null,
 };
 
 /**  A place the interface sends: in a draft (with its words) or the selection open in the dialog. */
@@ -4420,7 +4480,10 @@ export type PlaceBounds = {
 	styles: ComputedStyles | null,
 };
 
-/**  Why a picked element's place is where it is (REQ-179.4, D22). */
+/**
+ *  Why a picked element's place is where it is (REQ-179.4, D22); also why a component's place
+ *  is where it is ([`DesignPlaceComponent`]).
+ */
 export type PlaceReason = 
 /**  The clicked element's own start tag. */
 "Own" | 

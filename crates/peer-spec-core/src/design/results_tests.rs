@@ -140,6 +140,7 @@ impl Fixture {
                 styles: BTreeMap::new(),
                 role: "button".into(),
                 name: "Pay now".into(),
+                component: None,
             },
         };
         let expected = self
