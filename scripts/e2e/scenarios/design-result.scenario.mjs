@@ -47,7 +47,7 @@ import {
 
 export const name = "design-result";
 export const description =
-  "an agent's result in place: cooking marker, Keep, Discard, Try again (in the bar's "…" menu), a result rejected in its card, restart, Keep of a changed file and of other files, the Applied chip with Undo";
+  "an agent's result in place: cooking marker, Keep, Discard, Try again (in the bar's … menu), a result rejected in its card, restart, Keep of a changed file and of other files, the Applied chip with Undo";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "design-select", "designs", "select.html");
 const ORIGINAL = readFileSync(FIXTURE, "utf8");

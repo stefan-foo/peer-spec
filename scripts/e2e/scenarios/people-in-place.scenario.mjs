@@ -43,7 +43,12 @@ export async function run(app) {
       });
       const { runId } = await requestEdit(host, specification.id, "Add a line to the bullet list.", "Host in place");
       must(readFileSync(hostFile, "utf8").includes(HOST_LINE), "The host's agent did not edit requirements.md in place.");
-      const change = await invoke(host, "agent_run_proposal", { run_id: runId });
+      // The turn change is recorded after the run completes (the core compares the folder first).
+      let change = null;
+      await host.waitUntil("the host's turn change to be recorded", async () => {
+        change = await invoke(host, "agent_run_proposal", { run_id: runId });
+        return change !== null;
+      }, { timeout: 30_000 });
       must(change?.applied_in_place === true, `The host's turn change reads ${JSON.stringify(change)}; expected a change applied in place.`);
       await guest.waitUntil("the guest to receive the host's change", async () => (await guestText()).includes(HOST_LINE), { timeout: 60_000 });
       await shots(guest, "guest-01-received-change");
@@ -67,8 +72,12 @@ export async function run(app) {
         if (run.status === "Failed") throw new Error(run.error ?? "The guest's turn failed without a diagnostic.");
         return run.status === "Completed";
       }, { timeout: 60_000 });
-      const sent = await invoke(guest, "agent_run_proposal", { run_id: runId });
-      must(sent !== null && sent.applied_in_place === false, `The guest's turn change reads ${JSON.stringify(sent)}; expected a suggestion from its copy.`);
+      let sent = null;
+      await guest.waitUntil("the guest's suggestion to be recorded", async () => {
+        sent = await invoke(guest, "agent_run_proposal", { run_id: runId });
+        return sent !== null;
+      }, { timeout: 30_000 });
+      must(sent.applied_in_place === false, `The guest's turn change reads ${JSON.stringify(sent)}; expected a suggestion from its copy.`);
       note(`the guest's suggestion is ${sent.status}`);
       await host.waitUntil("the host's file to take the guest's change", () => readFileSync(hostFile, "utf8").includes(GUEST_LINE), { timeout: 60_000 });
       await guest.waitUntil("the guest's replica to show its applied change", async () => (await guestText()).includes(GUEST_LINE), { timeout: 60_000 });
