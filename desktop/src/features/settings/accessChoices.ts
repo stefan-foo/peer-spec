@@ -1,45 +1,71 @@
 import type { IconName } from "../../components";
-import type { Access } from "../../generated/bindings";
+import type { AgentMode, SpecificationChanges } from "../../generated/bindings";
 
-/**
- * The three levels of agent access (SPEC-035 D1), in the order both menus offer them: the
- * composer's Access chip and Settings › Agent › Access. `title` is the entry's tooltip, `icon`
- * marks the level in both menus and the chip, and `short` is the chip's name when it has room.
- */
-export const accessChoices: ReadonlyArray<{
-  value: Access;
+/** One choice of the composer's Access menu and of Settings, with its icon and tooltip. */
+interface AccessOption<V extends string> {
+  value: V;
   label: string;
-  short: string;
   icon: IconName;
   title: string;
-}> = [
+}
+
+/**
+ * The modes (who answers the agent's requests outside its provider's rules), in the order the
+ * composer's Access menu and Settings › Providers offer them. Whether a provider offers a mode is
+ * the core's answer.
+ */
+export const modeChoices: ReadonlyArray<AccessOption<AgentMode>> = [
   {
-    value: "review_changes",
-    label: "Review changes",
-    short: "Review",
-    icon: "accessReview",
-    title: "The agent edits a private copy. You accept or reject its proposal.",
+    value: "ask",
+    label: "Ask",
+    icon: "approvalAsk",
+    title: "The agent asks you before it acts outside its rules.",
   },
   {
-    value: "edit_automatically",
-    label: "Edit automatically",
-    short: "Auto",
-    icon: "accessEdit",
-    title: "The agent edits your files directly. You can undo its turn.",
+    value: "auto_review",
+    label: "Auto review",
+    icon: "approvalAutoReview",
+    title: "The provider’s own reviewer decides what the agent asks.",
   },
   {
     value: "full_access",
     label: "Full access",
-    short: "Full access",
     icon: "accessFull",
-    title:
-      "As Edit automatically, and the agent may also run commands and write outside the project without asking.",
+    title: "The agent runs commands and writes outside the project without asking.",
   },
 ];
 
-/** The level `access` names, as the menus and the chip show it. */
-export function accessChoice(access: Access): (typeof accessChoices)[number] {
-  const choice = accessChoices.find((candidate) => candidate.value === access);
-  if (choice === undefined) throw new Error(`Unknown access level ${access}`);
+/**
+ * What happens to the agent's changes of a specification, in the order the Access menu and
+ * Settings › Agent offer them.
+ */
+export const specificationChangesChoices: ReadonlyArray<AccessOption<SpecificationChanges>> = [
+  {
+    value: "review",
+    label: "Review first",
+    icon: "accessReview",
+    title: "The agent edits a private copy. You accept or reject its proposal.",
+  },
+  {
+    value: "apply_directly",
+    label: "Apply directly",
+    icon: "accessEdit",
+    title: "The agent edits the specification directly. You can undo its turn.",
+  },
+];
+
+function choiceOf<V extends string>(choices: ReadonlyArray<AccessOption<V>>, value: V): AccessOption<V> {
+  const choice = choices.find((candidate) => candidate.value === value);
+  if (choice === undefined) throw new Error(`Unknown access choice ${value}`);
   return choice;
+}
+
+/** The mode `mode` names, as the menus and the chip show it. */
+export function modeChoice(mode: AgentMode): AccessOption<AgentMode> {
+  return choiceOf(modeChoices, mode);
+}
+
+/** The specification changes `value` names, as the menus show them. */
+export function specificationChangesChoice(value: SpecificationChanges): AccessOption<SpecificationChanges> {
+  return choiceOf(specificationChangesChoices, value);
 }

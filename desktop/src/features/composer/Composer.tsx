@@ -182,7 +182,7 @@ export function Composer({
             cache.subscribe(entityKeys.editing(specificationId), refresh),
             cache.subscribe(entityKeys.sharing(specificationId), refresh),
           ]),
-      // A discussion without its own access follows the seed that Settings and other discussions set.
+      // A discussion without its own mode or specification changes follows the defaults in Settings.
       cache.subscribe(entityKeys.settings("Agent"), refresh),
       ...(specificationId === null || audience !== "Shared"
         ? []

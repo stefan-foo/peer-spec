@@ -124,11 +124,11 @@ export async function expectNoOldControls(window) {
 }
 
 /**
- * Starts new discussions at Edit automatically (SPEC-035 D2): their agent edits the specification
+ * Makes discussions without their own choice apply their specification changes directly: their agent edits the specification
  * in place and each turn's change can be undone.
  */
 export async function enableAutoAccept(window) {
-  await invoke(window, "save_access_seed", { access: "edit_automatically" });
+  await invoke(window, "save_default_specification_changes", { specification_changes: "apply_directly" });
 }
 
 /**

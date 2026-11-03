@@ -24,7 +24,7 @@ import {
 
 export const name = "people-steer-full-access";
 export const description =
-  "two apps: Steer my agent with the guest's message while the host's turn cooks at Full access adds it to the follow-ups instead, and it later runs at Edit automatically";
+  "two apps: Steer my agent with the guest's message while the host's turn cooks at Full access adds it to the follow-ups instead, and it later runs in Ask";
 
 const STEER = "Also mention the design document";
 const FOLLOW_UP_ANSWER = "The follow-up was answered for Anna.";
@@ -36,7 +36,7 @@ export async function run(app) {
     const log = join(app.runDirectory, "follow-up-requests.jsonl");
 
     await part("Steer my agent with the guest's message keeps it as a follow-up of the Full access turn", async () => {
-      await invoke(host, "save_access_seed", { access: "full_access" });
+      await invoke(host, "save_provider_mode", { provider: "codex", mode: "full_access" });
       await installFakeProvider(app, HOST_ANSWER, { fileName: "provider-full", workSteps: true, releaseFile, approvals: FULL_ACCESS_APPROVALS });
       await openSharedDiscussion(session, { held: true });
       await postComment(guest, PANEL_THREAD, STEER);
@@ -56,14 +56,14 @@ export async function run(app) {
       await shots(host, "01-host-follow-up-notice");
     });
 
-    await part("the follow-up runs as the guest's request at Edit automatically once the turn ends", async () => {
+    await part("the follow-up runs as the guest's request in Ask once the turn ends", async () => {
       session.release(true);
       await transcriptShows(guest, FOLLOW_UP_ANSWER, 90_000);
       const policies = readFileSync(log, "utf8").split("\n").filter((line) => line.trim() !== "").map((line) => JSON.parse(line))
         .filter((entry) => entry.method === "thread/start" || entry.method === "thread/resume")
         .map((entry) => entry.params?.approvalPolicy ?? null);
       note(`the follow-up's thread asked for ${JSON.stringify(policies)}`);
-      must(policies.length > 0 && policies.every((policy) => policy === "on-request"), `The follow-up's turn asked Codex for ${JSON.stringify(policies)}; expected "on-request" (Edit automatically).`);
+      must(policies.length > 0 && policies.every((policy) => policy === "on-request"), `The follow-up's turn asked Codex for ${JSON.stringify(policies)}; expected "on-request" (Ask).`);
       session.release(false);
       await shots(guest, "02-guest-follow-up-answered");
     });

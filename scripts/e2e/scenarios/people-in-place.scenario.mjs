@@ -1,6 +1,6 @@
 // SPEC-035 D5 in a shared specification, two apps (a host and an Editor guest; see people-steps.mjs):
-// at Edit automatically the host's agent edits the shared specification in place, the guest receives the
-// change and then the host's Undo; the guest's agent at Edit automatically works in its own copy, and its
+// with Apply directly the host's agent edits the shared specification in place, the guest receives the
+// change and then the host's Undo; the guest's agent with Apply directly works in its own copy, and its
 // change reaches the host's files as the guest's edit (the host applies agent edits automatically).
 
 import { readFileSync } from "node:fs";
@@ -14,7 +14,7 @@ import { must, shots, showDiscussions, withPeopleSession } from "./people-steps.
 
 export const name = "people-in-place";
 export const description =
-  "two apps at Edit automatically: the host's in-place change and its Undo reach an Editor guest; the guest's agent edits its copy and the change reaches the host's files";
+  "two apps with Apply directly: the host's in-place change and its Undo reach an Editor guest; the guest's agent edits its copy and the change reaches the host's files";
 
 const BULLET = "- A bullet list item.";
 const HOST_LINE = "- A line the host's agent wrote in place.";
@@ -36,7 +36,7 @@ export async function run(app) {
       (await invoke(guest, "read_document", { specification_id: joined.id, relative_path: "requirements.md" })).source;
 
     await part("the host's in-place change and its Undo reach the guest", async () => {
-      await invoke(host, "save_access_seed", { access: "edit_automatically" });
+      await invoke(host, "save_default_specification_changes", { specification_changes: "apply_directly" });
       await installFakeProvider(app, "Added a line.\n\nAdded a line in place.", {
         fileName: "provider-in-place",
         workspaceSteps: [{ write: { path: "requirements.md", contents: original.replace(BULLET, `${BULLET}\n${HOST_LINE}`) } }],
@@ -60,12 +60,12 @@ export async function run(app) {
       await shots(guest, "guest-02-received-undo");
     });
 
-    await part("the guest's agent at Edit automatically works in its copy and its change reaches the host", async () => {
+    await part("the guest's agent with Apply directly works in its copy and its change reaches the host", async () => {
       await installFakeProvider(guestApp, "Suggested a line.\n\nSuggested a line.", {
         fileName: "guest-provider",
         workspaceSteps: [{ write: { path: "requirements.md", contents: original.replace(BULLET, `${BULLET}\n${GUEST_LINE}`) } }],
       });
-      await invoke(guest, "save_access_seed", { access: "edit_automatically" });
+      await invoke(guest, "save_default_specification_changes", { specification_changes: "apply_directly" });
       const { runId } = await beginEditRequest(guest, joined.id, "Suggest a line for the bullet list.", "Anna in place");
       await guest.waitUntil("the guest's turn to end", async () => {
         const run = await invoke(guest, "agent_run", { run_id: runId });
