@@ -340,6 +340,31 @@ pub fn overview(files: &[ProposalFile]) -> Option<ProposalOverview> {
     })
 }
 
+/// A file outside the specification that an in-place turn changed, as its turn change's card and
+/// review list it (SPEC-035 D5): a row with how it changed, without lines and without Undo.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct OutsideFile {
+    /// Relative to the repository or project root, not to the specification.
+    pub relative_path: String,
+    pub change: crate::agent::OutsideChange,
+}
+
+/// The files outside the specification that the in-place turn `run` changed, in path order; none
+/// for any other run.
+fn outside_files(run: &crate::agent::AgentRun) -> Vec<OutsideFile> {
+    run.excluded_files
+        .iter()
+        .filter_map(|file| match file.reason {
+            crate::agent::ExcludedReason::OutsideSpecification(change) => Some(OutsideFile {
+                relative_path: file.relative_path.clone(),
+                change,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
 /// One proposal as the interface shows it: the retained or current evidence plus every derived
 /// rule, from one read.
 #[derive(Clone, Debug, Serialize)]
@@ -357,6 +382,10 @@ pub struct ProposalPresentation {
     pub may_contain_rejected: Option<String>,
     /// The change card's files and counts; `None` without files.
     pub overview: Option<ProposalOverview>,
+    /// The files outside the specification that the turn of a turn change changed (SPEC-035
+    /// D5); empty for every other proposal. The card and the review list them after the files
+    /// of the proposal.
+    pub outside_files: Vec<OutsideFile>,
     /// Why auto-accept left this change for review (SPEC-020 D9): the proposal is pending and
     /// auto-accept recorded that it held it. `None` for every other proposal, including one
     /// waiting because its run did not choose auto-accept.
@@ -571,7 +600,7 @@ impl Workbench {
     ) -> Result<ProposalPresentation, WorkbenchError> {
         let detail = self.proposal_preview(proposal_id)?;
         let summary = &detail.summary;
-        let (has_following_person_message, may_contain_rejected, may_decide, held) = {
+        let (has_following_person_message, may_contain_rejected, outside, may_decide, held) = {
             let reads = self.core.reads()?;
             let placement_message = placement_message_id(summary);
             let following = crate::conversations::has_following_person_message(
@@ -579,10 +608,16 @@ impl Workbench {
                 &summary.conversation_id,
                 placement_message,
             )?;
-            let rejected = match summary.origin.run_id() {
-                Some(run_id) => crate::agent::load_run(&reads, run_id)?
-                    .and_then(|run| run.may_contain_rejected().map(str::to_owned)),
+            let run = match summary.origin.run_id() {
+                Some(run_id) => crate::agent::load_run(&reads, run_id)?,
                 None => None,
+            };
+            let rejected = run
+                .as_ref()
+                .and_then(|run| run.may_contain_rejected().map(str::to_owned));
+            let outside = match &run {
+                Some(run) if summary.applied_in_place => outside_files(run),
+                _ => Vec::new(),
             };
             let held = match summary.status {
                 ProposalStatus::Pending => held::recorded(&reads, &summary.proposal_id)?,
@@ -592,7 +627,7 @@ impl Workbench {
                 &reads,
                 &summary.specification_id,
             )?;
-            (following, rejected, may_decide, held)
+            (following, rejected, outside, may_decide, held)
         };
         let outstanding = is_outstanding(summary.status);
         let files = detail
@@ -621,6 +656,7 @@ impl Workbench {
             ),
             files,
             overview: overview(&detail.files),
+            outside_files: outside,
             held,
             detail,
             may_contain_rejected,

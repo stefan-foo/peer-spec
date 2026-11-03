@@ -16,6 +16,7 @@ import { RenderedReview, useReviewSize } from "../design/RenderedReview";
 import { SizeControl } from "../design/SizeControl";
 import { mayBeDesign, useDesignReviewScreens } from "../design/useDesignReviewScreens";
 import type { DiffLayout } from "./ChangeDiff";
+import { outsideKind } from "./changeCardModel";
 import { ChangeCounts, ChangedFileName, KindMark } from "./ChangedFile";
 import { DecisionButtons } from "./DecisionButtons";
 import { ExtensionPreview } from "./ExtensionPreview";
@@ -316,7 +317,7 @@ function ReviewContent({
           {proposalStateLabel(summary)}
         </h3>
         <span className="proposal-review-summary">
-          {pluralize(entries.length, "file")} changed
+          {pluralize(entries.length + presentation.outside_files.length, "file")} changed
           {presentation.overview !== null && (
             <ChangeCounts added={presentation.overview.added} removed={presentation.overview.removed} />
           )}
@@ -363,6 +364,21 @@ function ReviewContent({
                 </span>
               )}
             />
+            {presentation.outside_files.length > 0 && (
+              <ul
+                className="proposal-review-outside-files"
+                aria-label="Files changed outside the specification"
+              >
+                {presentation.outside_files.map((file) => (
+                  <li key={file.relative_path}>
+                    <span className="proposal-review-file-row">
+                      <ChangedFileName path={file.relative_path} />
+                      <KindMark kind={outsideKind(file.change)} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
           <div className="proposal-review-file">
             {entry !== undefined && (

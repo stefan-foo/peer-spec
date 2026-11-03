@@ -130,7 +130,7 @@ pub use usage::{
     ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,
 };
 pub use work_steps::{ConversationRunWorkSteps, RunWorkStep, RunWorkStepKind};
-pub use workspace::{ExcludedFile, ExcludedReason, WorkspaceNote};
+pub use workspace::{ExcludedFile, ExcludedReason, OutsideChange, WorkspaceNote};
 
 /// A provider, process or storage resource the agent needs is unavailable.
 pub(crate) fn unavailable(message: &str) -> WorkbenchError {
