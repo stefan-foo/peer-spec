@@ -74,6 +74,10 @@ pub(super) struct Capture {
     pub extensions: AgentExtensions,
     /// The access the run was admitted with (SPEC-035 D1), which the provider enforces.
     pub access: Access,
+    /// The turn answers another person's request ([`Manifest::another_persons_request`]): its
+    /// approval requests never take the discussion's allowed commands
+    /// (`approvals::automatic_decision`).
+    pub another_persons_request: bool,
     /// Peer Spec's own tools (`agent::tools`, SPEC-035 D7), offered to a specification
     /// discussion's turn when its worker starts it; `None` for every other turn.
     pub peer_spec_tools: Option<McpServer>,
@@ -846,6 +850,12 @@ pub(super) struct Manifest {
         skip_serializing_if = "std::ops::Not::not"
     )]
     legacy_automatic_approval: bool,
+    /// The turn answers another person's request: its triggering message is theirs, or the
+    /// owner's message posting their request (`messages.requested_by`). `access` is capped
+    /// already; the discussion's allowed commands do not apply to it either. Older captures have
+    /// none and read as the owner's own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    another_persons_request: bool,
     #[serde(default)]
     editing_generation: i64,
     #[serde(default)]
@@ -1497,10 +1507,18 @@ pub(super) fn identity(
     state: &WriterSection<'_>,
     run: &super::AgentRun,
 ) -> Result<CaptureIdentity, WorkbenchError> {
+    stored_identity(&state.store.connection, run)
+}
+
+/// [`identity`] read through `connection` (the caller's transaction or a read connection).
+pub(super) fn stored_identity(
+    connection: &rusqlite::Connection,
+    run: &super::AgentRun,
+) -> Result<CaptureIdentity, WorkbenchError> {
     if run.capture == AgentCaptureState::Pending {
-        return Ok(super::persistence::admission(&state.store.connection, &run.run_id)?.identity());
+        return Ok(super::persistence::admission(connection, &run.run_id)?.identity());
     }
-    let (manifest, digest) = state.store.connection.query_row(
+    let (manifest, digest) = connection.query_row(
         "SELECT manifest,digest FROM agent_captures WHERE run_id=?1",
         [&run.run_id],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
@@ -2017,10 +2035,17 @@ pub(super) fn freeze_prepared(
         Some(access) => access,
         None => super::persistence::settings(&state.store)?.access,
     };
-    let access = if trigger.author == Some(CapturedPerson::Owner) {
-        access
-    } else {
+    // The owner's message may post another person's request kept as a follow-up.
+    let posts_request: bool = state.store.connection.query_row(
+        "SELECT requested_by IS NOT NULL FROM messages WHERE id=?1",
+        [&trigger.id],
+        |row| row.get(0),
+    )?;
+    let another_persons_request = trigger.author != Some(CapturedPerson::Owner) || posts_request;
+    let access = if another_persons_request {
         access.for_another_persons_request()
+    } else {
+        access
     };
     Ok(FrozenInput {
         submitted_at: Some(state.store.connection.query_row(
@@ -2053,6 +2078,7 @@ pub(super) fn freeze_prepared(
             action,
             access,
             legacy_automatic_approval: false,
+            another_persons_request,
             worker_options: None,
             correction: None,
             compact_worker_context: false,
@@ -2399,6 +2425,7 @@ pub(super) fn build(
         project_directory,
         extensions: AgentExtensions::default(),
         access: manifest.access(),
+        another_persons_request: manifest.another_persons_request,
         peer_spec_tools: None,
         delivered: std::sync::OnceLock::new(),
         compacted: std::sync::atomic::AtomicBool::new(false),

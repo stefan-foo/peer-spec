@@ -5,7 +5,9 @@
 //!
 //! - review changes and edit automatically: the person, in the discussion, unless the request is
 //!   a command where no sandbox confines commands and the discussion allows such commands
-//!   ([`ALLOW_FOR_DISCUSSION`], read when each request arrives);
+//!   ([`ALLOW_FOR_DISCUSSION`], read when each request arrives). A turn answering another
+//!   person's request never takes the discussion's allowed commands, nor offers to allow them:
+//!   the owner answers each of its requests;
 //! - full access: Peer Spec allows the request at once ([`automatic_decision`]), without holding
 //!   a question or changing the run status. Questions, the provider's sandbox and its deny rules
 //!   are unchanged.
@@ -54,15 +56,18 @@ pub(in crate::agent) enum ApprovalDecision {
 /// The decision Peer Spec makes itself for an approval request that arrives now in a turn of
 /// `conversation_id` frozen with `access`: [`ApprovalDecision::Allow`] under full access, or for
 /// a request `for_discussion` may cover (a command no sandbox confines) while the discussion
-/// allows such commands; `None` when the person decides. Reads the discussion's stored choices.
+/// allows such commands, unless the turn answers `another_persons_request`; `None` when the
+/// person decides. Reads the discussion's stored choices.
 pub(in crate::agent) fn automatic_decision(
     connection: &Connection,
     conversation_id: &str,
     access: Access,
+    another_persons_request: bool,
     for_discussion: bool,
 ) -> Result<Option<ApprovalDecision>, WorkbenchError> {
     let allowed = access.is_full()
         || (for_discussion
+            && !another_persons_request
             && crate::conversations::preferences::for_conversation(connection, conversation_id)?
                 .commands_allowed);
     Ok(allowed.then_some(ApprovalDecision::Allow))
@@ -70,12 +75,15 @@ pub(in crate::agent) fn automatic_decision(
 
 /// The question request of `approval` under the provider's `request_id`, with every text bounded.
 /// `for_discussion` offers [`ALLOW_FOR_DISCUSSION`]: the request is a command no sandbox
-/// confines.
+/// confines, in a turn that does not answer `another_persons_request` (whose requests the
+/// discussion's allowed commands never cover).
 pub(in crate::agent) fn question_request(
     request_id: String,
     approval: AgentApprovalRequest,
+    another_persons_request: bool,
     for_discussion: bool,
 ) -> AgentQuestionRequest {
+    let for_discussion = for_discussion && !another_persons_request;
     let approval = bounded_request(approval);
     let question = match approval.kind {
         AgentApprovalKind::Command => "Allow this command?",
@@ -181,7 +189,7 @@ mod tests {
     /// offered label decides it.
     #[test]
     fn an_approval_is_one_allow_or_deny_question_with_bounded_texts() {
-        let approval = |for_discussion| {
+        let approval = |another_persons_request, for_discussion| {
             question_request(
                 "7".into(),
                 AgentApprovalRequest {
@@ -194,21 +202,25 @@ mod tests {
                     network_host: None,
                     reason: Some("needs network".into()),
                 },
+                another_persons_request,
                 for_discussion,
             )
         };
-        let request = approval(true);
+        let request = approval(false, true);
         assert_eq!(request.questions.len(), 1);
         let question = &request.questions[0];
         assert_eq!(question.id, QUESTION_ID);
         let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
         assert_eq!(labels, [ALLOW, ALLOW_FOR_DISCUSSION, DENY]);
-        let once: Vec<String> = approval(false).questions[0]
-            .options
-            .iter()
-            .map(|o| o.label.clone())
-            .collect();
-        assert_eq!(once, [ALLOW, DENY]);
+        // A command of another person's request is never offered for the whole discussion.
+        for (another_persons_request, for_discussion) in [(false, false), (true, true)] {
+            let once: Vec<String> = approval(another_persons_request, for_discussion).questions[0]
+                .options
+                .iter()
+                .map(|o| o.label.clone())
+                .collect();
+            assert_eq!(once, [ALLOW, DENY]);
+        }
         assert!(!question.is_other && !question.is_secret && request.is_blocking);
         let approval = request.approval.clone().unwrap();
         let command = approval.command.unwrap();
@@ -238,5 +250,31 @@ mod tests {
         ] {
             assert!(decision(&invalid).is_err(), "{invalid:?}");
         }
+    }
+
+    /// The discussion's allowed commands decide a command of the owner's own turn, never one of a
+    /// turn answering another person's request; Full access decides both.
+    #[test]
+    fn allowed_commands_never_cover_another_persons_request() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            r#"CREATE TABLE conversations(id TEXT PRIMARY KEY, composer_preferences TEXT NOT NULL);
+               INSERT INTO conversations VALUES('c',
+                   '{"to":{"kind":"chat"},"model":null,"access":null,"commands_allowed":true}');"#,
+        )
+        .unwrap();
+        let decide = |access, another_persons_request| {
+            automatic_decision(&db, "c", access, another_persons_request, true).unwrap()
+        };
+        assert_eq!(
+            decide(Access::EditAutomatically, false),
+            Some(ApprovalDecision::Allow)
+        );
+        assert_eq!(decide(Access::EditAutomatically, true), None);
+        assert_eq!(decide(Access::ReviewChanges, true), None);
+        assert_eq!(
+            decide(Access::FullAccess, true),
+            Some(ApprovalDecision::Allow)
+        );
     }
 }
