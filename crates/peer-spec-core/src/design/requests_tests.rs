@@ -322,6 +322,7 @@ fn details() -> DesignPlaceDetails {
         styles: BTreeMap::from([("color".to_owned(), "rgb(17, 24, 39)".to_owned())]),
         role: "button".into(),
         name: "Pay now".into(),
+        component: None,
     }
 }
 
@@ -1553,10 +1554,10 @@ fn a_picture_with_a_wrong_signature_or_screen_is_refused_with_nothing_written() 
             }],
             "variants",
         ),
-        // A close-up is of a point or an area (SPEC-034 D8); place 1 is an element.
+        // A close-up is of an element, point or area of the request (SPEC-034 D8); it has no place 2.
         (
             vec![CapturedPicture {
-                place: Some(1),
+                place: Some(2),
                 ..captured(png(10, 10, 0))
             }],
             "close-up",
@@ -2016,7 +2017,7 @@ fn a_point_reaches_the_agent_with_its_element_and_its_close_up() {
     assert_eq!(entry["images"][1]["place"], 1);
     assert_eq!(
         entry["images"][1]["shows"],
-        "a close-up of the numbered point or area on the screen"
+        "a close-up of the numbered place on the screen (for a pointed element, its whole component)"
     );
 }
 
@@ -2120,4 +2121,161 @@ fn a_design_discussions_option_previews_show_in_the_designs_context() {
         )),
         "{html}"
     );
+}
+
+const TABLE_SOURCE: &str = "<!doctype html>
+<html>
+<body>
+<main>
+<table class=\"plans\">
+<tr><th>Plan</th><th>Price</th></tr>
+<tr><th>Pro</th><td>€12</td></tr>
+</table>
+<section class=\"list\"></section>
+</main>
+</body>
+</html>
+";
+
+/// A component reported with a pick: `offset` of its place, why it is there, and its cell.
+fn component(offset: u64, reason: PlaceReason, tag: &str, cell: Option<DesignPlaceCell>) -> DesignPlaceComponent {
+    DesignPlaceComponent {
+        offset,
+        reason,
+        tag: tag.into(),
+        role: if tag == "table" { "table".into() } else { "list".into() },
+        name: "Plans".into(),
+        children: 2,
+        bounds: DesignPlaceBox {
+            x: 0.0,
+            y: 100.0,
+            width: 300.0,
+            height: 80.0,
+        },
+        item: cell.is_none().then_some(2),
+        cell,
+    }
+}
+
+/// Design §6: a pointed table cell reaches the agent with its table (its whole range and lines)
+/// and the cell's row, column and headers; a component the design's script made carries the
+/// range of its nearest ancestor in the file and says so.
+#[test]
+fn a_pointed_cell_reaches_the_agent_with_its_table_and_a_script_made_list_its_ancestor() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.design_file(), TABLE_SOURCE).unwrap();
+    let revision = files::digest(TABLE_SOURCE.as_bytes());
+    let at = |tag: &str| TABLE_SOURCE.find(tag).unwrap() as u64;
+    let place = |offset: u64, stand_in: Option<StandIn>, component: DesignPlaceComponent| DesignPlaceInput {
+        target: DesignPlaceTarget::Element { offset, stand_in },
+        source_revision: revision.clone(),
+        details: DesignPlaceDetails {
+            component: Some(component),
+            ..details()
+        },
+        ..fixture.element("<button", "Change the prices")
+    };
+    let cell = DesignPlaceCell {
+        row: 2,
+        column: 2,
+        row_header: "Pro".into(),
+        column_header: "Price".into(),
+    };
+    let stand_in = StandIn {
+        reason: crate::anchors::StandInReason::ScriptMade,
+        path: vec!["html".into(), "body".into(), "main".into(), "section.list".into(), "ul".into(), "li".into()],
+        text_excerpt: "Second".into(),
+    };
+    let saved = fixture.save(
+        vec![
+            place(at("<td"), None, component(at("<table"), PlaceReason::Own, "table", Some(cell))),
+            place(
+                at("<section"),
+                Some(stand_in),
+                component(at("<section"), PlaceReason::ScriptMade, "ul", None),
+            ),
+        ],
+        "",
+    );
+    let receipt = fixture
+        .send(fixture.request(&saved, None, None, DesignAction::Describe))
+        .unwrap();
+    let context = {
+        let state = fixture.app.writer().unwrap();
+        crate::design::request_context::request_context(
+            &state.store.connection,
+            &state.store.directory,
+            &receipt.message_id,
+            crate::agent::AgentActionIntent::RequestEdit,
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let table_end = (TABLE_SOURCE.find("</table>").unwrap() + "</table>".len()) as u64;
+    let places = serde_json::to_value(&context.places).unwrap();
+    assert_eq!(
+        places[0]["component"],
+        json!({
+            "tag": "table", "role": "table", "name": "Plans", "children": 2,
+            "box": {"x": 0.0, "y": 100.0, "width": 300.0, "height": 80.0},
+            "source": {"bytes": [at("<table"), table_end], "lines": [5, 8]},
+            "cell": {"row": 2, "column": 2, "row_header": "Pro", "column_header": "Price"}
+        })
+    );
+    let section_end = (TABLE_SOURCE.find("</section>").unwrap() + "</section>".len()) as u64;
+    assert_eq!(
+        places[1]["component"]["source"],
+        json!({"bytes": [at("<section"), section_end], "lines": [9, 9]})
+    );
+    assert_eq!(
+        places[1]["component"]["source_note"],
+        "The <ul> component was made by the design's script and is not in the file: source is the range of its nearest ancestor in the file, <section>."
+    );
+    assert_eq!(places[1]["component"]["item"], json!({"index": 2, "of": 2}));
+}
+
+/// A component offset that is not a start tag of the place's design is refused when it is kept.
+#[test]
+fn a_component_that_is_not_a_start_tag_is_refused() {
+    let fixture = Fixture::new();
+    let mut place = fixture.element("<button", "");
+    place.details.component = Some(component(offset_of("<main") + 1, PlaceReason::Own, "main", None));
+    let expected = fixture.stored().map(|draft| draft.revision);
+    let error = fixture
+        .app
+        .save_design_draft(fixture.specification(), DESIGN, expected, fixture.draft(vec![place], ""))
+        .unwrap_err();
+    assert!(matches!(error, WorkbenchError::InvalidInput(_)), "{error}");
+}
+
+/// A changed design moves a place's component with its element: it stays the same source
+/// ancestor of the element.
+#[test]
+fn relocation_moves_the_component_with_its_element() {
+    let fixture = Fixture::new();
+    let mut place = fixture.element("<button", "");
+    place.details.component = Some(component(offset_of("<main"), PlaceReason::Own, "main", None));
+    let saved = fixture.save(vec![place], "");
+    let changed = SOURCE.replace("<body>", "<body>\n<header>Ride</header>");
+    std::fs::write(fixture.design_file(), &changed).unwrap();
+    let revision = files::digest(changed.as_bytes());
+    let relocated = fixture
+        .app
+        .relocate_design_draft(&saved.id, saved.revision, fixture.specification(), DESIGN, &revision)
+        .unwrap();
+    assert_eq!(
+        relocated.places[0].details.component.as_ref().map(|component| component.offset),
+        Some(changed.find("<main").unwrap() as u64)
+    );
+}
+
+/// Places kept before components were reported have none and still load; a place without one
+/// stores no component field.
+#[test]
+fn a_place_stored_without_a_component_still_loads() {
+    let stored = r#"{"bounds":null,"viewport":{"width":393,"height":852,"name":null},"styles":{},"role":"","name":"","not_found":false}"#;
+    let (details, not_found) = serde_json::from_str::<StoredDetails>(stored).unwrap().split();
+    assert_eq!(details.component, None);
+    assert!(!not_found);
+    assert_eq!(serde_json::to_string(&StoredDetails::of(&details, false)).unwrap(), stored);
 }
