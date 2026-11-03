@@ -181,6 +181,62 @@ describe("expanded discussion navigation", () => {
     view.unmount();
   });
 
+  it("hides and shows the list column from the thread bar, remembers it and keeps it when a discussion is chosen", () => {
+    window.localStorage.clear();
+    state.threadOpen = true;
+    state.openDiscussion.mockReset();
+    const view = mount(h(Panel));
+    const panel = query(view.container, ".discussions-panel");
+    expect(panel.dataset.listForm).toBe("column");
+    expect(panel.dataset.listShown).toBe("true");
+    click(query(view.container, '.discussion-thread-bar [aria-label="Hide discussions"]'));
+    expect(panel.dataset.listShown).toBeUndefined();
+    expect(query(view.container, ".discussions-panel-listing").hasAttribute("inert")).toBe(true);
+    expect(view.container.querySelector('[aria-label="Hide discussions"]')).toBeNull();
+    click(query(view.container, '[aria-label="Show discussions"]'));
+    expect(panel.dataset.listShown).toBe("true");
+    click(query(view.container, '[aria-label="Hide discussions"]'));
+    click(query(view.container, '[role="listbox"] button'));
+    expect(state.openDiscussion).toHaveBeenCalledWith("thread");
+    expect(panel.dataset.listShown).toBeUndefined();
+    view.unmount();
+    const again = mount(h(Panel));
+    expect(query(again.container, ".discussions-panel").dataset.listShown).toBeUndefined();
+    window.localStorage.clear();
+    again.unmount();
+  });
+
+  it("floats the list over the thread in a narrow panel, closes it after a choice and leaves the remembered choice alone", () => {
+    window.localStorage.clear();
+    state.threadOpen = true;
+    state.openDiscussion.mockReset();
+    const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, value: 700 });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: () => void) {}
+        observe(): void {
+          this.callback();
+        }
+        disconnect(): void {}
+      },
+    );
+    const view = mount(h(Panel));
+    const panel = query(view.container, ".discussions-panel");
+    expect(panel.dataset.listForm).toBe("floating");
+    expect(panel.dataset.listShown).toBeUndefined();
+    click(query(view.container, '[aria-label="Show discussions"]'));
+    expect(panel.dataset.listShown).toBe("true");
+    click(query(view.container, '[role="listbox"] button'));
+    expect(panel.dataset.listShown).toBeUndefined();
+    expect(window.localStorage.getItem("peer-spec.discussionListHidden")).toBeNull();
+    view.unmount();
+    vi.unstubAllGlobals();
+    if (width === undefined) Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+    else Object.defineProperty(HTMLElement.prototype, "clientWidth", width);
+  });
+
   it("keeps Back beside the document and puts the panel controls in the header when no thread is open", () => {
     state.threadOpen = true;
     const beside = mount(h(Panel, { initiallyExpanded: false }));
