@@ -852,7 +852,7 @@ fn a_guests_only_me_discussion_stays_local_and_refuses_edits() {
 }
 
 /// Binds the fixture's specification as an active Editor's replica of a new session.
-fn bind_editor_replica(fixture: &ProposalFixture, app: &Workbench) -> WireUuid {
+pub(crate) fn bind_editor_replica(fixture: &ProposalFixture, app: &Workbench) -> WireUuid {
     let session = uuid();
     {
         let state = app.writer().unwrap();
@@ -893,7 +893,7 @@ fn bind_editor_replica(fixture: &ProposalFixture, app: &Workbench) -> WireUuid {
 }
 
 /// The input of the replica's one queued command for `session`.
-fn queued_input(fixture: &ProposalFixture, session: WireUuid) -> serde_json::Value {
+pub(crate) fn queued_input(fixture: &ProposalFixture, session: WireUuid) -> serde_json::Value {
     let (kind, input): (String, String) = fixture
         .database()
         .query_row(

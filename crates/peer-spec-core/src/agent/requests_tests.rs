@@ -265,6 +265,62 @@ fn a_request_waits_for_approval_and_approve_starts_the_owners_agent() {
     );
 }
 
+/// Another person's request never runs with Full access on the owner's device: the approved
+/// turn of a discussion at Full access freezes Edit automatically, while the owner's own turn
+/// there keeps Full access.
+#[test]
+fn an_approved_request_runs_at_edit_automatically_instead_of_full_access() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    app.save_access_seed(crate::agent::Access::FullAccess)
+        .unwrap();
+    let ana = ana(&app);
+    let conversation = discussion(&app, &fixture.specification_id);
+    let own = PersonId::own();
+    let message = received(
+        &app,
+        &conversation,
+        &ana,
+        "Rename the file",
+        Some((AddressedAction::Edit, &own)),
+    );
+    let frozen_access = |run_id: &str| -> String {
+        app.core
+            .reads()
+            .unwrap()
+            .query_row(
+                "SELECT json_extract(input,'$.manifest.access') FROM agent_admissions WHERE run_id=?1",
+                [run_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let AgentRequestReceipt::Acted {
+        action: SubmitAction::TurnStarted { run_id },
+    } = app.approve_agent_request(&message, 1).unwrap()
+    else {
+        panic!("approving starts a turn");
+    };
+    assert_eq!(frozen_access(&run_id), "edit_automatically");
+    await_terminal(&app, &run_id);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+
+    let own_turn = reply(&app, &conversation, "Explain it", ComposerRecipient::OwnAgent).unwrap();
+    let SubmitAction::TurnStarted { run_id } = own_turn.action else {
+        panic!("the owner's message starts a turn: {own_turn:?}");
+    };
+    assert_eq!(frozen_access(&run_id), "full_access");
+    await_terminal(&app, &run_id);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+}
+
 /// The author may correct a request until an agent answers; an approval of the version the
 /// owner read is refused once a correction replaced it, so the agent never starts on text the
 /// owner did not see. Approving the version now shown starts it on that text.
