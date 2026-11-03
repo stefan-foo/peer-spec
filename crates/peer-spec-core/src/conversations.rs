@@ -2012,6 +2012,38 @@ pub(crate) fn upgrade_to_47(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
+/// Schema 49 → 50: SPEC-035's one access level of a stored choice becomes the discussion's own
+/// mode and specification changes, in discussions, drafts and design drafts: review changes →
+/// specification changes reviewed; edit automatically → applied directly; full access → the
+/// full access mode with specification changes applied directly. In each case the mode follows
+/// its provider's default unless it was full access. `access` is removed (also when it is `null`,
+/// the discussion following the default); every other member is kept. Rows without `access` and
+/// rows that are not valid JSON are left as they are.
+pub(crate) fn upgrade_to_50(connection: &Connection) -> Result<(), WorkbenchError> {
+    for (table, column) in [
+        ("conversations", "composer_preferences"),
+        ("drafts", "composer_preferences"),
+        ("design_drafts", "preferences"),
+    ] {
+        connection.execute(
+            &format!(
+                "UPDATE {table} SET {column}=CASE json_extract({column},'$.access')
+                     WHEN 'review_changes' THEN json_set(json_remove({column},'$.access'),
+                         '$.specification_changes','review')
+                     WHEN 'edit_automatically' THEN json_set(json_remove({column},'$.access'),
+                         '$.specification_changes','apply_directly')
+                     WHEN 'full_access' THEN json_set(json_remove({column},'$.access'),
+                         '$.mode','full_access','$.specification_changes','apply_directly')
+                     ELSE json_remove({column},'$.access') END
+                 WHERE CASE WHEN json_valid({column})
+                     THEN json_type({column},'$.access') IS NOT NULL ELSE 0 END"
+            ),
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 /// The text of suggested reply `index` of the agent answer `message_id` in `conversation_id`,
 /// when that answer is still the discussion's latest message and was written by the local
 /// person's own agent (SPEC-026 D15). `None` when the reply is no longer offered.

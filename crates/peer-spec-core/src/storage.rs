@@ -274,6 +274,14 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::agent::upgrade_to_49,
         rebuilds_tables: false,
     },
+    // The mode and the specification changes are separate choices: a stored choice's one access
+    // level becomes its own mode and specification changes in discussions, drafts and design
+    // drafts; values are rewritten in place and no table is rebuilt. A schema 49 build refuses
+    // the upgraded store.
+    Upgrade {
+        apply: crate::conversations::upgrade_to_50,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

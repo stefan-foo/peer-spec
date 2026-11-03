@@ -1,8 +1,9 @@
 //! Agent schema and transitions share the workbench's single serialized SQLite writer.
 use super::{
-    Access, AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, AgentSwitches,
-    ClaudeCodeSettings, CodexSettings, ModelRef, ProviderKind, ProviderProgram, SessionSwitch,
-    SessionSwitches, capture::FrozenInput, ownership::RunLease, policy::RunContainment,
+    Access, AgentCaptureState, AgentConfiguration, AgentMode, AgentRun, AgentRunStatus,
+    AgentSwitches, ClaudeCodeSettings, CodexSettings, ModelRef, ProviderKind, ProviderProgram,
+    SessionSwitch, SessionSwitches, SpecificationChanges, capture::FrozenInput,
+    ownership::RunLease, policy::RunContainment,
     providers::codex::executable::configured_executable,
 };
 use crate::preferences::InlineChatDefaults;
@@ -158,18 +159,21 @@ pub(super) fn require_reservation(
 ///
 /// - `[provider]`: the default model (`model_provider`, `model`, `reasoning_effort`, all three
 ///   or none) and the shared switches ([`AgentSwitches`]);
-/// - `[provider.codex]`: [`CodexSettings`] (on, executable, integration switches) and `web`
-///   (SPEC-026 D6);
-/// - `[provider.claude]`: [`ClaudeCodeSettings`] and `web`;
-/// - `[provider.opencode]` (optional): its program and `web`;
-/// - `[agent]`: `access`, the [`Access`] new discussions start with (SPEC-035 D2).
+/// - `[provider.codex]`: [`CodexSettings`] (on, executable, integration switches), `web`
+///   (SPEC-026 D6) and `mode`, the provider's default [`AgentMode`];
+/// - `[provider.claude]`: [`ClaudeCodeSettings`], `web` and `mode`;
+/// - `[provider.opencode]` (optional): its program, `web` and `mode` (never auto review, which
+///   OpenCode does not offer);
+/// - `[agent]`: `specification_changes`, the default [`SpecificationChanges`] of discussions
+///   that do not choose their own.
 ///
 /// A store without the file reads as the documented defaults of a fresh store. A file that exists
 /// overrides them key by key: a missing section or key keeps the fresh store's value, and a key
 /// this build does not know (one an older or newer build wrote) is ignored; only a value that
 /// cannot be read is refused with [`WorkbenchError::InvalidInput`]. The keys SPEC-035 replaced
 /// (`approvals`, `auto_review` and Claude Code's `commands`) are ignored that way and are gone
-/// after the next save; none of them carries over into `access` (SPEC-035 D4).
+/// after the next save. SPEC-035's one `[agent] access` level is read while the file has no
+/// `specification_changes` ([`legacy_access`]) and is gone after the next save.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ProviderSettings {
     /// The default model and reasoning effort; `None` until one is saved.
@@ -185,13 +189,21 @@ pub(super) struct ProviderSettings {
     pub codex_web: bool,
     /// Whether Claude Code turns get its web search and fetch tools (`[provider.claude] web`).
     pub claude_web: bool,
-    /// The access new discussions start with (`[agent] access`).
-    pub access: Access,
+    /// Codex's default mode (`[provider.codex] mode`).
+    pub codex_mode: AgentMode,
+    /// Claude Code's default mode (`[provider.claude] mode`).
+    pub claude_mode: AgentMode,
+    /// OpenCode's default mode (`[provider.opencode] mode`); never auto review.
+    pub opencode_mode: AgentMode,
+    /// The specification changes of discussions without their own choice
+    /// (`[agent] specification_changes`).
+    pub specification_changes: SpecificationChanges,
 }
 
 impl Default for ProviderSettings {
     /// A fresh store: no default model, diagnostics off, Codex on with its integrations, Claude
-    /// Code and OpenCode off, web access on, and new discussions reviewing changes.
+    /// Code and OpenCode off, web access on, every provider asking, and specification changes
+    /// reviewed.
     fn default() -> Self {
         Self {
             default_model: None,
@@ -205,7 +217,10 @@ impl Default for ProviderSettings {
             opencode_web: true,
             codex_web: true,
             claude_web: true,
-            access: Access::ReviewChanges,
+            codex_mode: AgentMode::Ask,
+            claude_mode: AgentMode::Ask,
+            opencode_mode: AgentMode::Ask,
+            specification_changes: SpecificationChanges::Review,
         }
     }
 }
@@ -250,6 +265,48 @@ impl ProviderSettings {
             #[cfg(test)]
             ProviderKind::Fake => Err(no_program(provider)),
         }
+    }
+
+    /// `provider`'s default mode. The test provider has no section and always asks.
+    pub fn mode(&self, provider: ProviderKind) -> AgentMode {
+        match provider {
+            ProviderKind::Codex => self.codex_mode,
+            ProviderKind::ClaudeCode => self.claude_mode,
+            ProviderKind::OpenCode => self.opencode_mode,
+            #[cfg(test)]
+            ProviderKind::Fake => AgentMode::Ask,
+        }
+    }
+
+    fn mode_mut(&mut self, provider: ProviderKind) -> Result<&mut AgentMode, WorkbenchError> {
+        match provider {
+            ProviderKind::Codex => Ok(&mut self.codex_mode),
+            ProviderKind::ClaudeCode => Ok(&mut self.claude_mode),
+            ProviderKind::OpenCode => Ok(&mut self.opencode_mode),
+            #[cfg(test)]
+            ProviderKind::Fake => Err(no_program(provider)),
+        }
+    }
+
+    /// The access a turn of a discussion with `preferences` runs at on `provider`: the
+    /// discussion's mode, else the provider's default, and its specification changes, else the
+    /// default. A mode the provider does not offer (an auto review override on OpenCode) is
+    /// refused with [`WorkbenchError::InvalidInput`] naming the choice to make, never replaced.
+    pub fn access(
+        &self,
+        preferences: &crate::conversations::ComposerPreferences,
+        provider: ProviderKind,
+    ) -> Result<Access, WorkbenchError> {
+        let mode = preferences.mode.unwrap_or(self.mode(provider));
+        if let Some(reason) = provider.mode_unavailable(mode) {
+            return Err(WorkbenchError::InvalidInput(reason));
+        }
+        Ok(Access::new(
+            mode,
+            preferences
+                .specification_changes
+                .unwrap_or(self.specification_changes),
+        ))
     }
 
     /// The saved default model as a turn configuration ([`Self::configuration_for`]); `None`
@@ -423,10 +480,28 @@ pub(super) fn save_web_access(
     write_settings(store, &settings)
 }
 
-/// Atomically saves the access new discussions start with, keeping every other setting.
-pub(crate) fn save_access_seed(store: &Store, access: Access) -> Result<(), WorkbenchError> {
+/// Atomically saves `provider`'s default mode, keeping every other setting. A mode the provider
+/// does not offer is refused with [`WorkbenchError::InvalidInput`].
+pub(super) fn save_mode(
+    store: &Store,
+    provider: ProviderKind,
+    mode: AgentMode,
+) -> Result<(), WorkbenchError> {
+    if let Some(reason) = provider.mode_unavailable(mode) {
+        return Err(WorkbenchError::InvalidInput(reason));
+    }
     let mut settings = settings(store)?;
-    settings.access = access;
+    *settings.mode_mut(provider)? = mode;
+    write_settings(store, &settings)
+}
+
+/// Atomically saves the default specification changes, keeping every other setting.
+pub(super) fn save_specification_changes(
+    store: &Store,
+    specification_changes: SpecificationChanges,
+) -> Result<(), WorkbenchError> {
+    let mut settings = settings(store)?;
+    settings.specification_changes = specification_changes;
     write_settings(store, &settings)
 }
 
@@ -434,7 +509,7 @@ pub(crate) fn save_access_seed(store: &Store, access: Access) -> Result<(), Work
 const AGENT_EDITS_FILE: &str = "agent-edits.json";
 
 /// Adopts the replaced `agent-edits.json` once, when a store opens (SPEC-035 D4): a saved
-/// `"automatically_apply": true` seeds new discussions with [`Access::EditAutomatically`]; then
+/// `"automatically_apply": true` makes applying specification changes directly the default; then
 /// the file is removed, so it is read only once. Any other content seeds nothing: a file this
 /// build cannot read is reported in the diagnostics log and removed too, since nothing reads it
 /// any more. A store without the file is left as it is.
@@ -447,12 +522,12 @@ pub(crate) fn adopt_agent_edits(store: &Store) -> Result<(), WorkbenchError> {
     };
     match serde_json::from_slice::<serde_json::Value>(&bytes) {
         Ok(value) if value["automatically_apply"] == true => {
-            save_access_seed(store, Access::EditAutomatically)?;
+            save_specification_changes(store, SpecificationChanges::ApplyDirectly)?;
         }
         Ok(_) => {}
         Err(_) => crate::diagnostics_log::warning(
             "agent.settings",
-            "agent-edits.json could not be read; new discussions keep their access",
+            "agent-edits.json could not be read; the default specification changes are kept",
         ),
     }
     std::fs::remove_file(&path)?;
@@ -484,24 +559,36 @@ fn write_settings(store: &Store, settings: &ProviderSettings) -> Result<(), Work
     ));
     push_executable_path(&mut body, codex.executable_path.as_deref())?;
     body.push_str(&format!(
-        "mcp_servers_enabled = {}\nplugins_enabled = {}\nskills_enabled = {}\nweb = {}\n",
-        codex.mcp_servers_enabled, codex.plugins_enabled, codex.skills_enabled, settings.codex_web,
+        "mcp_servers_enabled = {}\nplugins_enabled = {}\nskills_enabled = {}\nweb = {}\nmode = {}\n",
+        codex.mcp_servers_enabled,
+        codex.plugins_enabled,
+        codex.skills_enabled,
+        settings.codex_web,
+        serde_json::to_string(&settings.codex_mode)?,
     ));
     body.push_str(&format!(
         "\n[{CLAUDE_SECTION}]\nenabled = {}\n",
         settings.claude.enabled
     ));
     push_executable_path(&mut body, settings.claude.executable_path.as_deref())?;
-    body.push_str(&format!("web = {}\n", settings.claude_web));
+    body.push_str(&format!(
+        "web = {}\nmode = {}\n",
+        settings.claude_web,
+        serde_json::to_string(&settings.claude_mode)?
+    ));
     body.push_str(&format!(
         "\n[{OPENCODE_SECTION}]\nenabled = {}\n",
         settings.opencode.enabled
     ));
     push_executable_path(&mut body, settings.opencode.executable_path.as_deref())?;
-    body.push_str(&format!("web = {}\n", settings.opencode_web));
     body.push_str(&format!(
-        "\n[{AGENT_SECTION}]\naccess = {}\n",
-        serde_json::to_string(&settings.access)?
+        "web = {}\nmode = {}\n",
+        settings.opencode_web,
+        serde_json::to_string(&settings.opencode_mode)?
+    ));
+    body.push_str(&format!(
+        "\n[{AGENT_SECTION}]\nspecification_changes = {}\n",
+        serde_json::to_string(&settings.specification_changes)?
     ));
     crate::storage::write_personal_settings(&store.directory, SETTINGS_FILE, body.as_bytes())
 }
@@ -562,7 +649,17 @@ impl<'a> SectionValues<'a> {
         })
     }
 
-    /// The optional JSON value `key` (a string, or an enum such as the access `"full_access"`);
+    /// The provider's `mode`, `None` when the section does not hold it; a mode `provider` does not
+    /// offer cannot be read.
+    fn mode(&mut self, provider: ProviderKind) -> Result<Option<AgentMode>, WorkbenchError> {
+        let mode = self.optional::<AgentMode>("mode")?;
+        if mode.is_some_and(|mode| provider.mode_unavailable(mode).is_some()) {
+            return Err(self.invalid("mode"));
+        }
+        Ok(mode)
+    }
+
+    /// The optional JSON value `key` (a string, or an enum such as the mode `"full_access"`);
     /// `None` when absent.
     fn optional<T: serde::de::DeserializeOwned>(
         &mut self,
@@ -662,6 +759,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         skills_enabled: codex.boolean("skills_enabled", fresh.codex.skills_enabled)?,
     };
     let codex_web = codex.boolean("web", fresh.codex_web)?;
+    let codex_mode = codex.mode(ProviderKind::Codex)?;
 
     let mut claude = SectionValues::take(&mut sections, CLAUDE_SECTION);
     let claude_settings = ClaudeCodeSettings {
@@ -669,6 +767,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         executable_path: claude.optional("executable_path")?,
     };
     let claude_web = claude.boolean("web", fresh.claude_web)?;
+    let claude_mode = claude.mode(ProviderKind::ClaudeCode)?;
 
     let mut opencode_section = SectionValues::take(&mut sections, OPENCODE_SECTION);
     let opencode = ProviderProgram {
@@ -676,9 +775,16 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         executable_path: opencode_section.optional("executable_path")?,
     };
     let opencode_web = opencode_section.boolean("web", fresh.opencode_web)?;
-    let access = SectionValues::take(&mut sections, AGENT_SECTION)
-        .optional("access")?
-        .unwrap_or(fresh.access);
+    let opencode_mode = opencode_section.mode(ProviderKind::OpenCode)?;
+    let mut agent = SectionValues::take(&mut sections, AGENT_SECTION);
+    let (specification_changes, legacy_mode) = match agent.optional("specification_changes")? {
+        Some(specification_changes) => (specification_changes, None),
+        None => match agent.optional::<LegacyAccess>("access")? {
+            Some(level) => legacy_access(level),
+            None => (fresh.specification_changes, None),
+        },
+    };
+    let mode = |saved: Option<AgentMode>| saved.or(legacy_mode).unwrap_or(AgentMode::Ask);
 
     Ok(ProviderSettings {
         default_model,
@@ -689,8 +795,36 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         opencode_web,
         codex_web,
         claude_web,
-        access,
+        codex_mode: mode(codex_mode),
+        claude_mode: mode(claude_mode),
+        opencode_mode: mode(opencode_mode),
+        specification_changes,
     })
+}
+
+/// SPEC-035's one access level (`[agent] access`), which the mode and the specification changes
+/// replaced.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LegacyAccess {
+    ReviewChanges,
+    EditAutomatically,
+    FullAccess,
+}
+
+/// The default specification changes of a file that still holds SPEC-035's `[agent] access`, and
+/// the mode it gives every provider section without its own: review changes reviews, edit
+/// automatically applies directly, and full access applies directly with every provider at full
+/// access.
+fn legacy_access(level: LegacyAccess) -> (SpecificationChanges, Option<AgentMode>) {
+    match level {
+        LegacyAccess::ReviewChanges => (SpecificationChanges::Review, None),
+        LegacyAccess::EditAutomatically => (SpecificationChanges::ApplyDirectly, None),
+        LegacyAccess::FullAccess => (
+            SpecificationChanges::ApplyDirectly,
+            Some(AgentMode::FullAccess),
+        ),
+    }
 }
 
 pub(crate) fn load(connection: &Connection, id: &str) -> Result<Option<AgentRun>, WorkbenchError> {
@@ -1096,16 +1230,24 @@ mod tests {
         );
         assert!(loaded.claude.enabled);
         assert_eq!(
-            (loaded.codex_web, loaded.access),
-            (fresh.codex_web, fresh.access)
+            (
+                loaded.codex_web,
+                loaded.specification_changes,
+                loaded.codex_mode
+            ),
+            (
+                fresh.codex_web,
+                fresh.specification_changes,
+                fresh.codex_mode
+            )
         );
         assert_eq!(parse_settings("").unwrap(), fresh);
         assert!(parse_settings("[provider.codex]\nenabled = maybe\n").is_err());
     }
 
     /// SPEC-035 D4: a file written before Access keeps loading. Its approval modes, auto review and
-    /// Claude Code commands keys are ignored (an earlier full access reads as review changes) and
-    /// gone after the next save, which writes the `[agent]` seed instead.
+    /// Claude Code commands keys are ignored (an earlier full access reads as Ask) and gone after
+    /// the next save, which writes each provider's `mode` and the `[agent]` default instead.
     #[test]
     fn earlier_approval_keys_are_ignored_and_gone_after_the_next_save() {
         let fixture = SettingsStore::new();
@@ -1114,22 +1256,148 @@ mod tests {
             [provider.claude]\nenabled = true\ncommands = true\nweb = true\napprovals = \"auto_review\"\n\n\
             [provider.opencode]\nenabled = true\nweb = true\napprovals = \"full_access\"\n";
         std::fs::write(fixture.directory.join(SETTINGS_FILE), legacy).unwrap();
+        let loaded = settings(fixture.store()).unwrap();
         assert_eq!(
-            settings(fixture.store()).unwrap().access,
-            Access::ReviewChanges
+            (
+                loaded.codex_mode,
+                loaded.claude_mode,
+                loaded.opencode_mode,
+                loaded.specification_changes
+            ),
+            (
+                AgentMode::Ask,
+                AgentMode::Ask,
+                AgentMode::Ask,
+                SpecificationChanges::Review
+            )
         );
-        save_access_seed(fixture.store(), Access::EditAutomatically).unwrap();
+        save_specification_changes(fixture.store(), SpecificationChanges::ApplyDirectly).unwrap();
         let saved = fixture.source();
         for key in ["auto_review =", "approvals =", "commands ="] {
             assert!(!saved.contains(key), "{key} in {saved}");
         }
         assert!(
-            saved.ends_with("\n[agent]\naccess = \"edit_automatically\"\n"),
+            saved.ends_with("\n[agent]\nspecification_changes = \"apply_directly\"\n"),
             "{saved}"
         );
         assert_eq!(
-            settings(fixture.store()).unwrap().access,
-            Access::EditAutomatically
+            settings(fixture.store()).unwrap().specification_changes,
+            SpecificationChanges::ApplyDirectly
+        );
+    }
+
+    /// SPEC-035's one `[agent] access` level is read while the file has no specification changes:
+    /// review changes reviews, edit automatically applies directly, and full access applies
+    /// directly with every provider section without its own mode at full access. The next save
+    /// writes the pair instead, and the old key is ignored once `specification_changes` is there.
+    #[test]
+    fn spec_035_access_becomes_the_modes_and_specification_changes_once() {
+        let file = |access: &str, opencode_mode: &str| {
+            format!(
+                "[provider]\ndebug_diagnostics = false\n\n[provider.codex]\nenabled = true\n\n[provider.opencode]\nenabled = true\n{opencode_mode}\n[agent]\naccess = \"{access}\"\n"
+            )
+        };
+        for (access, changes, mode) in [
+            (
+                "review_changes",
+                SpecificationChanges::Review,
+                AgentMode::Ask,
+            ),
+            (
+                "edit_automatically",
+                SpecificationChanges::ApplyDirectly,
+                AgentMode::Ask,
+            ),
+            (
+                "full_access",
+                SpecificationChanges::ApplyDirectly,
+                AgentMode::FullAccess,
+            ),
+        ] {
+            let loaded = parse_settings(&file(access, "")).unwrap();
+            assert_eq!(loaded.specification_changes, changes, "{access}");
+            assert_eq!(
+                (loaded.codex_mode, loaded.claude_mode, loaded.opencode_mode),
+                (mode, mode, mode),
+                "{access}"
+            );
+        }
+        // A provider's own mode stays its own.
+        let loaded = parse_settings(&file("full_access", "mode = \"ask\"\n")).unwrap();
+        assert_eq!(
+            (loaded.codex_mode, loaded.opencode_mode),
+            (AgentMode::FullAccess, AgentMode::Ask)
+        );
+
+        let fixture = SettingsStore::new();
+        std::fs::write(
+            fixture.directory.join(SETTINGS_FILE),
+            file("full_access", ""),
+        )
+        .unwrap();
+        save_web_access(fixture.store(), ProviderKind::Codex, false).unwrap();
+        let saved = fixture.source();
+        assert!(!saved.contains("access ="), "{saved}");
+        assert!(
+            saved.ends_with("\n[agent]\nspecification_changes = \"apply_directly\"\n"),
+            "{saved}"
+        );
+        assert_eq!(
+            saved.matches("mode = \"full_access\"").count(),
+            3,
+            "{saved}"
+        );
+        let ignored = format!("{saved}access = \"review_changes\"\n");
+        let loaded = parse_settings(&ignored).unwrap();
+        assert_eq!(
+            (loaded.specification_changes, loaded.claude_mode),
+            (SpecificationChanges::ApplyDirectly, AgentMode::FullAccess)
+        );
+    }
+
+    /// Each provider has its own default mode. Auto review needs the provider's reviewer: saving
+    /// it for OpenCode is refused, and a file that names it there cannot be read.
+    #[test]
+    fn provider_modes_are_saved_per_provider_and_auto_review_needs_a_reviewer() {
+        let fixture = SettingsStore::new();
+        let store = fixture.store();
+        save_mode(store, ProviderKind::Codex, AgentMode::AutoReview).unwrap();
+        save_mode(store, ProviderKind::ClaudeCode, AgentMode::FullAccess).unwrap();
+        save_mode(store, ProviderKind::OpenCode, AgentMode::FullAccess).unwrap();
+        let refused = save_mode(store, ProviderKind::OpenCode, AgentMode::AutoReview).unwrap_err();
+        assert!(
+            matches!(&refused, WorkbenchError::InvalidInput(reason)
+                if reason == "OpenCode has no automatic reviewer. Choose Ask or Full access."),
+            "{refused:?}"
+        );
+        let saved = settings(store).unwrap();
+        assert_eq!(
+            [
+                ProviderKind::Codex,
+                ProviderKind::ClaudeCode,
+                ProviderKind::OpenCode
+            ]
+            .map(|provider| saved.mode(provider)),
+            [
+                AgentMode::AutoReview,
+                AgentMode::FullAccess,
+                AgentMode::FullAccess
+            ]
+        );
+        assert!(
+            parse_settings(&fixture.source().replace(
+                "mode = \"full_access\"\n\n[agent]",
+                "mode = \"auto_review\"\n\n[agent]"
+            ))
+            .is_err()
+        );
+        assert_eq!(
+            crate::agent::ProviderModes::new(ProviderKind::OpenCode, AgentMode::Ask).offered,
+            [AgentMode::Ask, AgentMode::FullAccess]
+        );
+        assert_eq!(
+            crate::agent::ProviderModes::new(ProviderKind::ClaudeCode, AgentMode::Ask).offered,
+            [AgentMode::Ask, AgentMode::AutoReview, AgentMode::FullAccess]
         );
     }
 
@@ -1137,27 +1405,33 @@ mod tests {
     /// automatically; anything else (off, or a file that cannot be read) seeds nothing. The file
     /// is removed either way, so a later open reads nothing.
     #[test]
-    fn agent_edits_file_seeds_access_once_and_is_removed() {
+    fn agent_edits_file_sets_the_specification_changes_once_and_is_removed() {
         for (content, seeded) in [
-            (r#"{"automatically_apply":true}"#, Access::EditAutomatically),
-            (r#"{"automatically_apply":false}"#, Access::ReviewChanges),
-            ("not json", Access::ReviewChanges),
+            (
+                r#"{"automatically_apply":true}"#,
+                SpecificationChanges::ApplyDirectly,
+            ),
+            (
+                r#"{"automatically_apply":false}"#,
+                SpecificationChanges::Review,
+            ),
+            ("not json", SpecificationChanges::Review),
         ] {
             let fixture = SettingsStore::new();
             let file = fixture.directory.join(AGENT_EDITS_FILE);
             std::fs::write(&file, content).unwrap();
             adopt_agent_edits(fixture.store()).unwrap();
             assert_eq!(
-                settings(fixture.store()).unwrap().access,
+                settings(fixture.store()).unwrap().specification_changes,
                 seeded,
                 "{content}"
             );
             assert!(!file.exists(), "{content}");
-            save_access_seed(fixture.store(), Access::ReviewChanges).unwrap();
+            save_specification_changes(fixture.store(), SpecificationChanges::Review).unwrap();
             adopt_agent_edits(fixture.store()).unwrap();
             assert_eq!(
-                settings(fixture.store()).unwrap().access,
-                Access::ReviewChanges,
+                settings(fixture.store()).unwrap().specification_changes,
+                SpecificationChanges::Review,
                 "{content}"
             );
         }
@@ -1226,10 +1500,14 @@ mod tests {
         let store = fixture.store();
         assert_eq!(settings(store).unwrap(), ProviderSettings::default());
         assert_eq!(configuration(store).unwrap(), None);
-        // SPEC-026 D6: web access on for both; SPEC-035 D2: new discussions review changes.
+        // SPEC-026 D6: web access on for both; every provider asks and specification changes are
+        // reviewed.
         let fresh = ProviderSettings::default();
         assert!(fresh.codex_web && fresh.claude_web);
-        assert_eq!(fresh.access, Access::ReviewChanges);
+        assert_eq!(
+            (fresh.codex_mode, fresh.specification_changes),
+            (AgentMode::Ask, SpecificationChanges::Review)
+        );
 
         let codex = CodexSettings {
             enabled: true,
@@ -1256,7 +1534,8 @@ mod tests {
         save_default_model(store, &default_model()).unwrap();
         save_program(store, ProviderKind::ClaudeCode, &program("/fixture/claude")).unwrap();
         save_web_access(store, ProviderKind::Codex, false).unwrap();
-        save_access_seed(store, Access::EditAutomatically).unwrap();
+        save_specification_changes(store, SpecificationChanges::ApplyDirectly).unwrap();
+        save_mode(store, ProviderKind::ClaudeCode, AgentMode::AutoReview).unwrap();
         let expected = ProviderSettings {
             default_model: Some(default_model()),
             switches,
@@ -1269,17 +1548,20 @@ mod tests {
             opencode_web: true,
             codex_web: false,
             claude_web: true,
-            access: Access::EditAutomatically,
+            codex_mode: AgentMode::Ask,
+            claude_mode: AgentMode::AutoReview,
+            opencode_mode: AgentMode::Ask,
+            specification_changes: SpecificationChanges::ApplyDirectly,
         };
         assert_eq!(settings(store).unwrap(), expected);
         assert_eq!(
             fixture.source(),
             "# Peer Spec user settings. Other sections may be added without changing provider settings.\n\n\
              [provider]\nmodel_provider = \"codex\"\nmodel = \"gpt-6-astra\"\nreasoning_effort = \"high\"\ndebug_diagnostics = true\n\n\
-             [provider.codex]\nenabled = true\nexecutable_path = \"/fixture/codex\"\nmcp_servers_enabled = false\nplugins_enabled = true\nskills_enabled = false\nweb = false\n\n\
-             [provider.claude]\nenabled = true\nexecutable_path = \"/fixture/claude\"\nweb = true\n\n\
-             [provider.opencode]\nenabled = false\nweb = true\n\n\
-             [agent]\naccess = \"edit_automatically\"\n"
+             [provider.codex]\nenabled = true\nexecutable_path = \"/fixture/codex\"\nmcp_servers_enabled = false\nplugins_enabled = true\nskills_enabled = false\nweb = false\nmode = \"ask\"\n\n\
+             [provider.claude]\nenabled = true\nexecutable_path = \"/fixture/claude\"\nweb = true\nmode = \"auto_review\"\n\n\
+             [provider.opencode]\nenabled = false\nweb = true\nmode = \"ask\"\n\n\
+             [agent]\nspecification_changes = \"apply_directly\"\n"
         );
 
         // The session switches combine Codex's integrations with the shared switches, and the
@@ -1321,9 +1603,9 @@ mod tests {
         let saved = settings(store).unwrap();
         assert_eq!((saved.codex_web, saved.claude_web), (true, false));
         assert_eq!(
-            saved.access,
-            Access::EditAutomatically,
-            "saving web access keeps the access seed"
+            (saved.specification_changes, saved.claude_mode),
+            (SpecificationChanges::ApplyDirectly, AgentMode::AutoReview),
+            "saving web access keeps the defaults"
         );
         assert!(
             !fixture
@@ -1344,7 +1626,10 @@ mod tests {
         let parsed = parse_settings(valid).unwrap();
         assert_eq!(parsed.codex, CodexSettings::default());
         assert_eq!((parsed.codex_web, parsed.claude_web), (true, false));
-        assert_eq!(parsed.access, Access::FullAccess);
+        assert_eq!(
+            (parsed.specification_changes, parsed.codex_mode),
+            (SpecificationChanges::ApplyDirectly, AgentMode::FullAccess)
+        );
         assert_eq!(
             parse_settings(&valid.replace(
                 "model_provider = \"codex\"\nmodel = \"m\"\nreasoning_effort = \"high\"\n",

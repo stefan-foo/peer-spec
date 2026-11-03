@@ -310,7 +310,7 @@ mod project_write_tests {
             project_directory: None,
             extensions: &extensions,
             parent_workspace: None,
-            access: crate::agent::Access::ReviewChanges,
+            access: crate::agent::Access::REVIEW,
             peer_spec_tools: None,
         };
         let direct = SessionPlace {
@@ -473,7 +473,7 @@ mod project_write_tests {
             project_directory: Some(&project),
             extensions: &extensions,
             parent_workspace: None,
-            access: crate::agent::Access::ReviewChanges,
+            access: crate::agent::Access::REVIEW,
             peer_spec_tools: None,
         };
         let configuration = AgentConfiguration {

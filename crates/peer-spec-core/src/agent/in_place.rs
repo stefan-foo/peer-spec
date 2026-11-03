@@ -1,10 +1,10 @@
-//! In-place turns (SPEC-035 D5): at Edit automatically and Full access, a specification
-//! discussion's agent edits the real specification folder instead of a private copy, and every
-//! turn's change can be undone.
+//! In-place turns (SPEC-035 D5): when specification changes are applied directly (always at Full
+//! access), a specification discussion's agent edits the real specification folder instead of a
+//! private copy, and every turn's change can be undone.
 //!
 //! - **One at a time.** In-place turns that change the same specification run one after another
 //!   ([`InPlaceTurns`]); a waiting turn stays `Preparing` until the turn before it recorded its
-//!   change. Review changes keeps its private copies, which run side by side.
+//!   change. Turns whose changes are reviewed keep their private copies, which run side by side.
 //! - **Snapshot.** Before the turn, [`take_snapshot`] reads the working folder (the
 //!   specification folder) into the object store, bounded like Codex's ghost snapshots: files over
 //!   [`SNAPSHOT_FILE_LIMIT`] and folders holding [`CROWDED_FOLDER_FILES`] files or more are left

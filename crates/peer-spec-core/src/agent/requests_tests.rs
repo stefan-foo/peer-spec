@@ -266,15 +266,14 @@ fn a_request_waits_for_approval_and_approve_starts_the_owners_agent() {
 }
 
 /// Another person's request never runs with Full access on the owner's device: the approved
-/// turn of a discussion at Full access freezes Edit automatically, while the owner's own turn
+/// turn of a discussion at Full access freezes Ask, while the owner's own turn
 /// there keeps Full access.
 #[test]
-fn an_approved_request_runs_at_edit_automatically_instead_of_full_access() {
+fn an_approved_request_runs_in_ask_instead_of_full_access() {
     let fixture = ProposalFixture::new();
     configure(&fixture);
     let app = fixture.app();
-    app.save_access_seed(crate::agent::Access::FullAccess)
-        .unwrap();
+    app.save_default_access(crate::agent::Access::FULL).unwrap();
     let ana = ana(&app);
     let conversation = discussion(&app, &fixture.specification_id);
     let own = PersonId::own();
@@ -290,7 +289,7 @@ fn an_approved_request_runs_at_edit_automatically_instead_of_full_access() {
             .reads()
             .unwrap()
             .query_row(
-                "SELECT json_extract(input,'$.manifest.access') FROM agent_admissions WHERE run_id=?1",
+                "SELECT json_extract(input,'$.manifest.access.mode') FROM agent_admissions WHERE run_id=?1",
                 [run_id],
                 |row| row.get(0),
             )
@@ -302,7 +301,7 @@ fn an_approved_request_runs_at_edit_automatically_instead_of_full_access() {
     else {
         panic!("approving starts a turn");
     };
-    assert_eq!(frozen_access(&run_id), "edit_automatically");
+    assert_eq!(frozen_access(&run_id), "ask");
     await_terminal(&app, &run_id);
     assert!(
         app.wait_for_agents_to_stop(Duration::from_secs(10))
@@ -749,7 +748,7 @@ fn frozen(app: &Workbench, run_id: &str) -> (String, bool) {
         .reads()
         .unwrap()
         .query_row(
-            "SELECT json_extract(input,'$.manifest.access'),
+            "SELECT json_extract(input,'$.manifest.access.mode'),
                     COALESCE(json_extract(input,'$.manifest.another_persons_request'),0)
              FROM agent_admissions WHERE run_id=?1",
             [run_id],
@@ -760,14 +759,13 @@ fn frozen(app: &Workbench, run_id: &str) -> (String, bool) {
 
 /// A request approved while the owner's turn runs waits as a follow-up naming its author; when
 /// it is posted as the owner's message, its turn is still that person's request: Full access
-/// becomes Edit automatically and the discussion's allowed commands do not apply.
+/// becomes Ask and the discussion's allowed commands do not apply.
 #[test]
-fn a_request_kept_as_a_follow_up_runs_at_edit_automatically_instead_of_full_access() {
+fn a_request_kept_as_a_follow_up_runs_in_ask_instead_of_full_access() {
     let fixture = ProposalFixture::new();
     configure(&fixture);
     let app = fixture.app();
-    app.save_access_seed(crate::agent::Access::FullAccess)
-        .unwrap();
+    app.save_default_access(crate::agent::Access::FULL).unwrap();
     let ana = ana(&app);
     let turn = cooking(&app, &fixture);
     let own = PersonId::own();
@@ -797,10 +795,7 @@ fn a_request_kept_as_a_follow_up_runs_at_edit_automatically_instead_of_full_acce
     let SubmitAction::TurnStarted { run_id } = delivery.action.clone() else {
         panic!("the follow-up starts a turn: {delivery:?}");
     };
-    assert_eq!(
-        frozen(&app, &run_id),
-        ("edit_automatically".to_owned(), true)
-    );
+    assert_eq!(frozen(&app, &run_id), ("ask".to_owned(), true));
     let requested_by: Option<String> = app
         .core
         .reads()

@@ -323,7 +323,7 @@ fn full_access_allows_commands_without_asking() {
         json!({"reply":true,"id":"permission","when":[{"pointer":"/result/outcome/optionId","equals":"once"}],"steps":[{"touch":marker},{"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Status read."}}}}},{"emit":{"id":5,"result":{"stopReason":"end_turn"}}}]}),
     );
     let provider = FakeAgent::new(script);
-    provider.app.save_access_seed(Access::FullAccess).unwrap();
+    provider.app.save_default_access(Access::FULL).unwrap();
     let run = provider.ask(AgentActionIntent::Answer);
     let finished = provider.wait(&run.run_id, |run| !run.status.is_active());
     assert_eq!(
@@ -800,7 +800,7 @@ fn posted(provider: &FakeAgent, message_id: &str, text: &str) {
 fn steer_while_a_tool_call_runs_settles_with_the_turn() {
     let tool = std::env::temp_dir().join(format!("peer-acp-tool-{}", uuid::Uuid::new_v4()));
     let provider = FakeAgent::new(command_turn("Running. ", &tool));
-    provider.app.save_access_seed(Access::FullAccess).unwrap();
+    provider.app.save_default_access(Access::FULL).unwrap();
     let run_id = running_turn(&provider);
     let deadline = Instant::now() + Duration::from_secs(30);
     while !tool.exists() {
@@ -1713,7 +1713,7 @@ fn file_permissions(
         serde_json::to_vec(&json!({"version":1,"denied_reads":denied})).unwrap(),
     )
     .unwrap();
-    provider.app.save_access_seed(access).unwrap();
+    provider.app.save_default_access(access).unwrap();
     let run = provider.ask(AgentActionIntent::Answer);
     let finished = provider.wait(&run.run_id, |run| !run.status.is_active());
     assert_eq!(
@@ -1751,7 +1751,7 @@ fn full_access_reads_and_writes_anywhere_but_denied_paths() {
     std::fs::write(outside.join("plan.md"), "Plan").unwrap();
     std::fs::write(secret.join("key"), "secret").unwrap();
     let outcomes = file_permissions(
-        Access::FullAccess,
+        Access::FULL,
         &[&secret],
         &[
             ("read", "read", &outside.join("plan.md")),
@@ -1780,7 +1780,7 @@ fn a_read_outside_the_turn_is_allowed_when_reviewing_changes() {
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("plan.md"), "Plan").unwrap();
     let outcomes = file_permissions(
-        Access::ReviewChanges,
+        Access::REVIEW,
         &[],
         &[("read", "read", &outside.join("plan.md"))],
     );

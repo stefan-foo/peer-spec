@@ -85,7 +85,7 @@ pub use limits::{
 };
 pub(crate) use ownership::RunLease;
 pub(crate) use persistence::publish_run;
-pub(crate) use persistence::{adopt_agent_edits, load as load_run, recover, save_access_seed};
+pub(crate) use persistence::{adopt_agent_edits, load as load_run, recover};
 pub(crate) use persistence::{repair_default_model, saved_default_model};
 pub(crate) use policy::CONTAINMENT_POLICY_VERSION;
 pub use policy::{
@@ -966,19 +966,60 @@ impl Workbench {
         state.publish_settings_changed(SettingsArea::Agent)
     }
 
-    /// The access new discussions start with (SPEC-035 D2, `[agent] access`): review changes
-    /// until a discussion or Settings chooses another level. Reads the settings file only.
-    pub fn access_seed(&self) -> Result<Access, WorkbenchError> {
-        Ok(persistence::settings_at(self.core.directory())?.access)
+    /// `provider`'s default mode (`[provider.*] mode`, Ask until Settings chooses another) and the
+    /// modes it offers, in menu order. A discussion that does not choose its own mode follows the
+    /// default of its model's provider. Reads the settings file only.
+    pub fn provider_mode(&self, provider: ProviderKind) -> Result<ProviderModes, WorkbenchError> {
+        let mode = persistence::settings_at(self.core.directory())?.mode(provider);
+        Ok(ProviderModes::new(provider, mode))
     }
 
-    /// Saves the access new discussions start with, keeping every other setting (Settings ›
-    /// Agent › Access, the only place that can seed full access). Discussions that chose their
-    /// own level keep it. Publishes [`crate::ChangeKind::SettingsChanged`].
-    pub fn save_access_seed(&self, access: Access) -> Result<(), WorkbenchError> {
+    /// Saves `provider`'s default mode, keeping every other setting. The next turn of every
+    /// discussion that follows the default uses it; a running turn keeps its mode. A mode the
+    /// provider does not offer (auto review for OpenCode) is refused with
+    /// [`WorkbenchError::InvalidInput`]. Publishes [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_provider_mode(
+        &self,
+        provider: ProviderKind,
+        mode: AgentMode,
+    ) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
-        persistence::save_access_seed(&state.store, access)?;
+        persistence::save_mode(&state.store, provider, mode)?;
         state.publish_settings_changed(SettingsArea::Agent)
+    }
+
+    /// The specification changes of discussions that do not choose their own
+    /// (`[agent] specification_changes`): reviewed until Settings chooses otherwise. Reads the
+    /// settings file only.
+    pub fn default_specification_changes(&self) -> Result<SpecificationChanges, WorkbenchError> {
+        Ok(persistence::settings_at(self.core.directory())?.specification_changes)
+    }
+
+    /// Saves the default specification changes, keeping every other setting; discussions that
+    /// chose their own keep it. Publishes [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_default_specification_changes(
+        &self,
+        specification_changes: SpecificationChanges,
+    ) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        persistence::save_specification_changes(&state.store, specification_changes)?;
+        state.publish_settings_changed(SettingsArea::Agent)
+    }
+
+    /// Test setup: `access` as the defaults, the mode of every provider that offers it (the
+    /// test provider always asks) and the specification changes.
+    #[cfg(test)]
+    pub(crate) fn save_default_access(&self, access: Access) -> Result<(), WorkbenchError> {
+        for provider in [
+            ProviderKind::Codex,
+            ProviderKind::ClaudeCode,
+            ProviderKind::OpenCode,
+        ] {
+            if provider.mode_unavailable(access.mode()).is_none() {
+                self.save_provider_mode(provider, access.mode())?;
+            }
+        }
+        self.save_default_specification_changes(access.specification_changes())
     }
 
     /// Marks the provider's held account limits stale after its settings were saved, since they

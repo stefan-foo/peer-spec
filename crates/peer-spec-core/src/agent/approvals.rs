@@ -1,13 +1,14 @@
 //! Approval requests: an action a provider wants to take outside what its turn allows (a command
 //! outside the sandbox, a blocked network host, a write outside the private copy, a tool its rules
-//! do not allow). The discussion's access level, frozen in the run's capture (SPEC-035 D1),
-//! decides who answers:
+//! do not allow). The turn's mode, frozen in the run's capture, decides who answers:
 //!
-//! - review changes and edit automatically: the person, in the discussion, unless the request is
-//!   a command where no sandbox confines commands and the discussion allows such commands
-//!   ([`ALLOW_FOR_DISCUSSION`], read when each request arrives). A turn answering another
-//!   person's request never takes the discussion's allowed commands, nor offers to allow them:
-//!   the owner answers each of its requests;
+//! - ask: the person, in the discussion, unless the request is a command where no sandbox
+//!   confines commands and the discussion allows such commands ([`ALLOW_FOR_DISCUSSION`], read
+//!   when each request arrives). A turn answering another person's request (always in Ask) never
+//!   takes the discussion's allowed commands, nor offers to allow them: the owner answers each of
+//!   its requests;
+//! - auto review: the provider's own reviewer, so few requests reach Peer Spec; one that does is
+//!   answered as in Ask;
 //! - full access: Peer Spec allows the request at once ([`automatic_decision`]), without holding
 //!   a question or changing the run status. Questions, the provider's sandbox and its deny rules
 //!   are unchanged.
@@ -253,28 +254,65 @@ mod tests {
     }
 
     /// The discussion's allowed commands decide a command of the owner's own turn, never one of a
-    /// turn answering another person's request; Full access decides both.
+    /// turn answering another person's request; Full access decides every request, whatever the
+    /// specification changes, and auto review leaves what reaches Peer Spec to the person.
     #[test]
     fn allowed_commands_never_cover_another_persons_request() {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(
             r#"CREATE TABLE conversations(id TEXT PRIMARY KEY, composer_preferences TEXT NOT NULL);
                INSERT INTO conversations VALUES('c',
-                   '{"to":{"kind":"chat"},"model":null,"access":null,"commands_allowed":true}');"#,
+                   '{"to":{"kind":"chat"},"model":null,"mode":null,"commands_allowed":true}');"#,
         )
         .unwrap();
         let decide = |access, another_persons_request| {
             automatic_decision(&db, "c", access, another_persons_request, true).unwrap()
         };
         assert_eq!(
-            decide(Access::EditAutomatically, false),
+            decide(Access::APPLY_DIRECTLY, false),
             Some(ApprovalDecision::Allow)
         );
-        assert_eq!(decide(Access::EditAutomatically, true), None);
-        assert_eq!(decide(Access::ReviewChanges, true), None);
+        assert_eq!(decide(Access::APPLY_DIRECTLY, true), None);
+        assert_eq!(decide(Access::REVIEW, true), None);
+        assert_eq!(decide(Access::FULL, true), Some(ApprovalDecision::Allow));
+        let auto_review = Access::new(
+            crate::agent::AgentMode::AutoReview,
+            crate::agent::SpecificationChanges::Review,
+        );
+        assert_eq!(decide(auto_review, false), Some(ApprovalDecision::Allow));
+        assert_eq!(decide(auto_review, true), None);
         assert_eq!(
-            decide(Access::FullAccess, true),
+            automatic_decision(&db, "c", auto_review, false, false).unwrap(),
+            None
+        );
+        assert_eq!(
+            automatic_decision(&db, "c", Access::FULL, false, false).unwrap(),
             Some(ApprovalDecision::Allow)
         );
+    }
+
+    /// Another person's request runs in Ask: full access and auto review are capped, and the
+    /// specification changes stay. Full access always applies specification changes directly.
+    #[test]
+    fn another_persons_request_asks_and_keeps_the_specification_changes() {
+        use crate::agent::{AgentMode, SpecificationChanges};
+        assert_eq!(
+            Access::new(AgentMode::FullAccess, SpecificationChanges::Review),
+            Access::FULL
+        );
+        for (access, capped) in [
+            (Access::FULL, Access::APPLY_DIRECTLY),
+            (
+                Access::new(AgentMode::AutoReview, SpecificationChanges::Review),
+                Access::REVIEW,
+            ),
+            (
+                Access::new(AgentMode::AutoReview, SpecificationChanges::ApplyDirectly),
+                Access::APPLY_DIRECTLY,
+            ),
+            (Access::REVIEW, Access::REVIEW),
+        ] {
+            assert_eq!(access.for_another_persons_request(), capped, "{access:?}");
+        }
     }
 }

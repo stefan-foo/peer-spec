@@ -50,7 +50,8 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         preferences: ComposerPreferences {
             to,
             model: None,
-            access: None,
+            mode: None,
+            specification_changes: None,
             commands_allowed: false,
         },
         selected_mode: effective,
@@ -70,7 +71,8 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         agents: Vec::new(),
         to_unavailable: None,
         unsandboxed_claude_commands: false,
-        access_seed: Access::ReviewChanges,
+        settings: persistence::ProviderSettings::default(),
+        specification_scoped: true,
         discovered: Vec::new(),
         compact_command: CompactCommand::CompactsNow,
     }
@@ -602,7 +604,8 @@ fn composer_state_for_an_unposted_chat_applies_the_same_rules_before_the_first_p
         ComposerPreferences {
             to: OwnAgent,
             model: None,
-            access: None,
+            mode: None,
+            specification_changes: None,
             commands_allowed: false,
         },
     )
@@ -742,19 +745,102 @@ fn a_requested_stop_shows_until_the_turn_settles() {
     assert!(!settled.stop_requested);
 }
 
-/// SPEC-035 D2: a discussion without its own access follows the seed of new discussions; its own
-/// choice and the commands allowance are shown as they are.
+/// A discussion without its own mode follows the default of its model's provider, and without
+/// its own specification changes the default; its own choices are reported as overrides, full
+/// access always applies directly, and the commands allowance is shown as it is.
 #[test]
-fn the_composer_names_the_access_the_next_turn_runs_at() {
-    let mut seeded = facts(OwnAgent, ParallelSessions);
-    seeded.access_seed = Access::FullAccess;
-    let state = compose(&seeded);
-    assert_eq!(state.access, Access::FullAccess);
+fn the_composer_reports_the_mode_and_specification_changes_of_the_next_turn() {
+    let mut defaults = facts(OwnAgent, ParallelSessions);
+    defaults.settings.codex_mode = AgentMode::AutoReview;
+    defaults.settings.claude_mode = AgentMode::FullAccess;
+    let state = compose(&defaults);
+    assert_eq!(
+        (state.mode, state.mode_overridden, state.default_mode),
+        (AgentMode::AutoReview, false, AgentMode::AutoReview)
+    );
+    assert_eq!(state.auto_review_unavailable, None);
+    assert_eq!(
+        (
+            state.specification_changes,
+            state.specification_changes_overridden
+        ),
+        (Some(SpecificationChanges::Review), false)
+    );
+    assert_eq!(
+        state.default_specification_changes,
+        Some(SpecificationChanges::Review)
+    );
     assert!(!state.commands_allowed);
 
-    seeded.preferences.access = Some(Access::ReviewChanges);
-    seeded.preferences.commands_allowed = true;
-    let state = compose(&seeded);
-    assert_eq!(state.access, Access::ReviewChanges);
+    let mut chosen = defaults.clone();
+    chosen.preferences.mode = Some(AgentMode::FullAccess);
+    chosen.preferences.specification_changes = Some(SpecificationChanges::Review);
+    chosen.preferences.commands_allowed = true;
+    let state = compose(&chosen);
+    assert_eq!(
+        (state.mode, state.mode_overridden, state.default_mode),
+        (AgentMode::FullAccess, true, AgentMode::AutoReview)
+    );
+    assert_eq!(
+        (
+            state.specification_changes,
+            state.specification_changes_overridden
+        ),
+        (Some(SpecificationChanges::ApplyDirectly), true)
+    );
     assert!(state.commands_allowed);
+
+    // Outside a specification (a project's discussion, the Home composer) there are no
+    // specification changes to choose.
+    chosen.specification_scoped = false;
+    let state = compose(&chosen);
+    assert_eq!(
+        (
+            state.specification_changes,
+            state.specification_changes_overridden
+        ),
+        (None, false)
+    );
+    assert_eq!(state.default_specification_changes, None);
+    assert_eq!(state.mode, AgentMode::FullAccess);
+}
+
+/// A discussion on OpenCode is not offered auto review, follows OpenCode's own default, and its
+/// own auto review refuses the send with the choice to make instead of running in another mode.
+#[test]
+fn an_auto_review_the_provider_does_not_offer_refuses_the_send() {
+    let mut opencode = facts(OwnAgent, ParallelSessions);
+    opencode.provider = Provider::Configured {
+        configuration: configuration(),
+        readiness: vec![(ProviderKind::OpenCode, Readiness::Undiscovered)],
+    };
+    opencode.preferences.model = Some(InlineChatDefaults {
+        model: ModelRef {
+            provider: ProviderKind::OpenCode,
+            model_id: "fixture".into(),
+        },
+        reasoning_effort: "high".into(),
+    });
+    opencode.settings.codex_mode = AgentMode::AutoReview;
+    opencode.settings.opencode_mode = AgentMode::FullAccess;
+    let reason = "OpenCode has no automatic reviewer. Choose Ask or Full access.";
+    let state = compose(&opencode);
+    assert_eq!(
+        (state.mode, state.default_mode),
+        (AgentMode::FullAccess, AgentMode::FullAccess)
+    );
+    assert_eq!(state.auto_review_unavailable.as_deref(), Some(reason));
+    assert_eq!(state.send_unavailable, None);
+
+    opencode.preferences.mode = Some(AgentMode::AutoReview);
+    let state = compose(&opencode);
+    assert_eq!(
+        state.send_unavailable,
+        Some(SendUnavailableReason::ModeUnavailable {
+            detail: reason.into()
+        })
+    );
+    // A message to someone else runs nothing and is not refused for the mode.
+    opencode.preferences.to = Chat;
+    assert_eq!(compose(&opencode).send_unavailable, None);
 }
