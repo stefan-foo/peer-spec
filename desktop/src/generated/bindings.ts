@@ -8,15 +8,15 @@
  *  its admission input), so a change applies from the next turn.
  * 
  *  At every level the agent reads anywhere except the credential paths and Peer Spec's store,
- *  and Peer Spec's own and the extensions' tools never ask. Until in-place turns land (SPEC-035
- *  T4), every level edits the context's private copy:
+ *  and Peer Spec's own and the extensions' tools never ask:
  * 
- *  - [`Self::ReviewChanges`]: the copy's change becomes a proposal the person accepts or rejects;
- *  - [`Self::EditAutomatically`]: as review, and the proposal is applied when the turn ends
- *    (a held change still waits for the person);
+ *  - [`Self::ReviewChanges`]: the agent edits the context's private copy, whose change becomes a
+ *    proposal the person accepts or rejects;
+ *  - [`Self::EditAutomatically`]: the agent edits the specification's files in place, and each
+ *    turn's change is recorded for Undo (D5, `agent::in_place`);
  *  - [`Self::FullAccess`]: as edit automatically, and in addition commands and writes outside the
- *    copy run without approval cards; the denied paths and the canonical specification stay
- *    protected, and a blocked action fails with the agent told.
+ *    working folder run without approval cards; the denied paths stay protected, and a blocked
+ *    action fails with the agent told.
  */
 export type Access = "review_changes" | "edit_automatically" | "full_access";
 
@@ -4813,6 +4813,19 @@ export type ProposalSummary = {
 	 *  revert was itself reverted.
 	 */
 	reverted_by?: string | null,
+	/**
+	 *  Whether this is a **turn change** (SPEC-035 D5): the change an in-place turn's agent made
+	 *  directly in the specification's files, recorded `Accepted` when the turn ended. Sealed in
+	 *  the group digest. Undo, for the whole change or one file, reverses it
+	 *  ([`crate::Workbench::undo_turn_change`]).
+	 */
+	applied_in_place?: boolean,
+	/**
+	 *  For a turn change, the files an accepted Undo changed back (an Undo that was itself
+	 *  reverted does not count), sorted; set when the summary is loaded, never part of the
+	 *  retained evidence. Empty for any other proposal.
+	 */
+	undone_paths?: string[],
 } & ProposalOrigin;
 
 /**  Where a suggestion sits in its discussion's transcript and what its inline controls offer. */
@@ -6489,10 +6502,31 @@ export type TurnStartReason =
 /**  The turn it was to steer had ended, so it started the next one. */
 "SteeringTargetEnded";
 
+/**  The outcome of Undo on a turn change ([`Workbench::undo_turn_change`]). */
+export type TurnUndo = 
+/**  The files are back as they were before the turn: the Undo's detail, accepted. */
+{ kind: "Undone"; undo: ProposalDetail } | 
+/**
+ *  Nothing was undone: these files changed after the agent's turn. Ask Keep mine or Restore
+ *  for each, then Undo again with the choices.
+ */
+{ kind: "Changed"; files: string[] };
+
 /**  Explicit absence of a safe current attachment. */
 export type UnattachedReason = "UnverifiedFileIdentity" | "DifferentFileIdentity" | "InvalidCurrentSource" | "OriginalRangeInvalid" | "RemovedContent" | { DuplicateMatch: {
 	occurrences: number,
 } } | "ContextMismatch" | "RelocationLimit";
+
+/**
+ *  What the person chose for the files of a turn change they changed after the agent's turn
+ *  (SPEC-035 D5), when Undo asked about them.
+ */
+export type UndoChoices = {
+	/**  Files kept as they are now: left out of the Undo. */
+	keep_mine: string[],
+	/**  Files restored to their text before the turn although they changed since. */
+	restore: string[],
+};
 
 /**  How an available update reaches the installation. */
 export type UpdateMethod = 
