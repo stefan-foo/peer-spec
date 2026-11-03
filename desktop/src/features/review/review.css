@@ -214,6 +214,23 @@
   min-height: 240px;
 }
 
+/* Only files outside the specification changed: no diff pane, the dialog is as tall as its list. */
+.proposal-review-files-only {
+  --modal-width: 560px;
+  height: fit-content;
+  max-height: min(720px, calc(100vh - 2 * var(--space-6)));
+}
+
+.proposal-review-files-only .proposal-review-body {
+  flex: 0 1 auto;
+}
+
+.proposal-review-files-only .proposal-review-panes {
+  display: block;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
 .proposal-review-files {
   display: flex;
   flex-direction: column;
