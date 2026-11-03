@@ -10,7 +10,6 @@ import { ask, installFakeProvider, invoke } from "./fake-provider.mjs";
 import {
   addFixtureProject,
   openFixtureDocument,
-  openProviderDetails,
   PANEL,
   PANEL_THREAD,
   pinDiscussionsPanel,
@@ -138,7 +137,6 @@ export async function run(app) {
   await window.press("Enter");
   await window.waitForSelector(".settings-view");
   await window.clickByName("Providers", { role: "option" });
-  await openProviderDetails(window);
   await window.waitUntil("the usage limits of the selected provider", () =>
     window.evaluate(`[...document.querySelectorAll(".settings-view .provider-details .provider-detail-heading h4")].some((heading) => heading.textContent === "Usage limits")`),
   { timeout: 30_000 });

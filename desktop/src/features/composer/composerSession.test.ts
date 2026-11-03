@@ -286,6 +286,45 @@ describe("A design's selection dialog", () => {
     await settle();
     expect(session.getSnapshot().state?.send_without_text).toBe(true);
   });
+
+  it("shows the cleared draft after a send, so the posted discussion's reply field starts empty", async () => {
+    const host = fakeApi();
+    const sent = {
+      ...draft,
+      scope: "Inline" as const,
+      conversation_id: null,
+      revision: 2,
+      body: "Make the table compact",
+    };
+    host.api.readDraft = vi.fn(() =>
+      Promise.resolve({ ...sent, conversation_id: "c9", revision: 3, body: "" }),
+    );
+    const session = new ComposerSession(
+      sent,
+      { api: host.api, newId: () => "id", later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    session.attachDesign({
+      composerState: () => Promise.resolve(state),
+      submit: (request) =>
+        Promise.resolve({
+          submission_id: request.submission_id,
+          draft_id: "d1",
+          draft_revision: 3,
+          conversation_id: "c9",
+          message_id: "m9",
+          action: "None",
+        } satisfies SubmitReceipt),
+      digestContext: "0",
+    });
+    await session.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await session.submit();
+    expect(host.api.readDraft).toHaveBeenCalledWith("d1");
+    expect(session.getProjection().text).toBe("");
+    expect(session.getSnapshot().draft.revision).toBe(3);
+    expect(session.getSnapshot().failure).toBeNull();
+  });
 });
 
 describe("Continue conversation", () => {
