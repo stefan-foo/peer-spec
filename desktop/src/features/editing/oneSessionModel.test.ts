@@ -1,18 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { activity, job } from "./editingFixtures";
-import { ordinal, sessionDestination, sessionJobLabel } from "./oneSessionModel";
+import { job } from "./editingFixtures";
+import { ordinal, sessionJobLabel } from "./oneSessionModel";
 
-describe("One session destination", () => {
-  it("uses the core position including the active request, and routes by origin discussion", () => {
+describe("One session place", () => {
+  it("words the core position of a queued request and of the active one", () => {
     const running = job("edit", { state: "Running", session_position: 1 });
     const queued = job("ask", { session_position: 2 });
-    const state = activity([running, queued], { effective_mode: "SingleWorker" });
     expect(sessionJobLabel(queued)).toBe("In session · 2nd in line");
-    expect(sessionDestination(state, queued.conversation_id)).toBe("One session · 2nd in line");
-    expect(sessionDestination(state, queued.conversation_id, true)).toBe("One session · 3rd in line");
-    expect(sessionDestination(state, "new")).toBe("One session · 3rd in line");
-    expect(sessionDestination(activity([]), "new")).toBeNull();
-    expect(sessionDestination(activity([], { effective_mode: "SingleWorker" }), "new")).toBe("One session");
+    expect(sessionJobLabel(running)).toBe("In session · working");
   });
   it("words ordinals correctly across teens", () => {
     expect([1, 2, 3, 4, 11, 12, 13, 21].map(ordinal)).toEqual([

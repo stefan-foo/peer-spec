@@ -2,22 +2,22 @@ import type { ReactElement, ReactNode } from "react";
 
 import { Button, Icon } from "../../components";
 import type { ProposalPresentation } from "../../generated/bindings";
-import { acceptAllLabel, canOfferRevert, decisionHelp, isDecided, needsRefresh } from "./reviewModel";
+import { canOfferRevert, decisionHelp, isDecided, needsRefresh } from "./reviewModel";
 import { RevertButton } from "./RevertButton";
 import type { DiscussionReview } from "./reviewStore";
 
 /**
- * Where the decision buttons sit: `inline` under a suggestion in the transcript (one row of small
- * controls: the prominent Accept, Reject, Refresh only while the core says the preview is not
- * current, then the caller's `children` pushed to the right) or `footer` in the full review's
- * footer (regular controls in a row with the footer's other buttons, Refresh always).
+ * Where the decision buttons sit: `card` in the header of a change card (small controls: the
+ * prominent Accept, Reject, Refresh only while the core says the preview is not current, then the
+ * caller's `children`) or `toolbar` in the review page's toolbar (regular controls for the whole
+ * change: Reject all, Refresh, the prominent Accept all, then the caller's `children`).
  */
-export type DecisionLayout = "inline" | "footer";
+export type DecisionLayout = "card" | "toolbar";
 
 /**
- * Reject, Refresh and the prominent Accept all of one suggestion, each enabled only as the core's
+ * Reject, Refresh and the prominent Accept of one suggestion, each enabled only as the core's
  * decisions for the displayed evidence say; the core revalidates every decision it receives. An
- * accepted suggestion offers Revert instead (SPEC-016 REQ-107.3), enabled as the core's
+ * applied suggestion offers Undo instead (SPEC-016 REQ-107.3), enabled as the core's
  * revertibility says.
  */
 export function DecisionButtons({
@@ -33,27 +33,30 @@ export function DecisionButtons({
   busy: boolean;
   acceptUnavailable: string | null;
   layout: DecisionLayout;
-  /** Quiet controls that end the `inline` row; ignored in the `footer`. */
+  /** Quiet controls that end the row. */
   children?: ReactNode;
 }): ReactElement {
   const { decisions } = presentation;
   const { summary } = presentation.detail;
   const id = summary.proposal_id;
-  const inline = layout === "inline";
+  const card = layout === "card";
+  const size = card ? "small" : "regular";
   if (isDecided(presentation)) {
-    const revert = canOfferRevert(summary) ? (
-      <RevertButton summary={summary} review={review} busy={busy} size={inline ? "small" : "regular"} />
-    ) : null;
-    if (!inline) return revert ?? <></>;
     return (
       <div className="proposal-decisions">
-        {revert}
-        <span className="proposal-decisions-spacer" />
-        {children !== undefined && <span className="proposal-decisions-end">{children}</span>}
+        {canOfferRevert(summary) && (
+          <RevertButton
+            summary={summary}
+            review={review}
+            busy={busy}
+            size={size}
+            label={card ? "Undo" : "Undo all"}
+          />
+        )}
+        {children}
       </div>
     );
   }
-  const size = inline ? "small" : "regular";
   const refresh = (
     <Button
       size={size}
@@ -75,11 +78,11 @@ export function DecisionButtons({
         void review.decide(presentation, { kind: "reject" });
       }}
     >
-      {!inline && <Icon name="close" size={14} />}
-      Reject
+      {!card && <Icon name="close" size={14} />}
+      {card ? "Reject" : "Reject all"}
     </Button>
   );
-  const acceptAll = (
+  const accept = (
     <Button
       size={size}
       variant="prominent"
@@ -95,27 +98,26 @@ export function DecisionButtons({
         void review.decide(presentation, { kind: "acceptAll" });
       }}
     >
-      {!inline && <Icon name="check" size={14} />}
-      {inline ? "Accept" : acceptAllLabel(presentation.detail)}
+      {!card && <Icon name="check" size={14} />}
+      {card ? "Accept" : "Accept all"}
     </Button>
   );
-  if (!inline) {
-    return (
-      <>
-        {reject}
-        {refresh}
-        {acceptAll}
-      </>
-    );
-  }
   return (
     <div className="proposal-decisions">
-      {acceptAll}
-      {reject}
-      {needsRefresh(presentation) && refresh}
-      <span className="proposal-decisions-spacer" />
-      {/* The caller's controls stay together at the end, wrapping as one group in a narrow card. */}
-      {children !== undefined && <span className="proposal-decisions-end">{children}</span>}
+      {card ? (
+        <>
+          {accept}
+          {reject}
+          {needsRefresh(presentation) && refresh}
+        </>
+      ) : (
+        <>
+          {reject}
+          {refresh}
+          {accept}
+        </>
+      )}
+      {children}
     </div>
   );
 }

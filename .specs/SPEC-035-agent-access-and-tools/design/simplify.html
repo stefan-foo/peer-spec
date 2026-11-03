@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simplification proposals</title>
+<style>
+/* Tokens mirror desktop/src/theme/tokens.css. */
+:root{
+  --paper:#ffffff; --chrome:#f5f6f8; --raised:#ffffff; --hover:rgba(20,30,50,.05);
+  --line:#e2e4e9; --text:#1c1e22; --text-2:#565b64; --text-3:#656a74;
+  --accent:#0b62d6; --accent-on:#ffffff; --accent-soft:#e6effc;
+  --attention:#a55a00; --attention-soft:#fbf0dc; --good:#17663a; --good-soft:#e4f3ea;
+  --code:#eef0f3; --shadow:0 0 0 .5px rgba(0,0,0,.12),0 8px 24px rgba(0,0,0,.16);
+  --font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
+  --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --paper:#1b1c1f; --chrome:#222327; --raised:#2b2d32; --hover:rgba(255,255,255,.06);
+  --line:#33353b; --text:#e7e8eb; --text-2:#a9adb5; --text-3:#979ca5;
+  --accent:#4a9bff; --accent-on:#08162b; --accent-soft:#1f3350;
+  --attention:#f0a845; --attention-soft:#3a2f1a; --good:#86dca8; --good-soft:#1b3326;
+  --code:#2a2c31; --shadow:0 0 0 .5px rgba(0,0,0,.6),0 8px 24px rgba(0,0,0,.45); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --paper:#1b1c1f; --chrome:#222327; --raised:#2b2d32; --hover:rgba(255,255,255,.06);
+  --line:#33353b; --text:#e7e8eb; --text-2:#a9adb5; --text-3:#979ca5;
+  --accent:#4a9bff; --accent-on:#08162b; --accent-soft:#1f3350;
+  --attention:#f0a845; --attention-soft:#3a2f1a; --good:#86dca8; --good-soft:#1b3326;
+  --code:#2a2c31; --shadow:0 0 0 .5px rgba(0,0,0,.6),0 8px 24px rgba(0,0,0,.45); color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--chrome);color:var(--text);font-family:var(--font);font-size:15px;line-height:1.55;padding:0 16px 80px}
+.wrap{max-width:1120px;margin:0 auto}
+header{padding-block:32px 4px}
+h1{font-size:26px;line-height:1.2;margin:0 0 8px}
+h2{font-size:19px;margin:0 0 4px}
+h3{font-size:14px;margin:0 0 6px}
+p{margin:0 0 10px;max-width:72ch}
+.lede{color:var(--text-2)}
+nav{position:sticky;top:0;z-index:5;background:var(--chrome);border-bottom:1px solid var(--line);margin-inline:-16px;padding:8px 16px;display:flex;gap:2px;flex-wrap:wrap}
+nav a{color:var(--text-2);text-decoration:none;padding:3px 9px;border-radius:6px;font-size:13px}
+nav a:hover{background:var(--hover);color:var(--text)}
+section{padding-block:26px 4px;border-top:1px solid var(--line);margin-top:22px}
+.eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3);font-weight:600}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;margin-top:12px}
+.opt{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0}
+.opt.rec{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent)}
+.opt .tag{display:inline-block;font-size:11px;font-weight:700;color:var(--accent);margin-left:6px}
+.opt ul{margin:6px 0 0;padding-left:18px;font-size:13.5px;color:var(--text-2)}
+.opt li{margin-bottom:3px}
+code{font-family:var(--mono);font-size:.86em;background:var(--code);padding:1px 5px;border-radius:4px}
+table{border-collapse:collapse;width:100%;font-size:13.5px;margin-top:10px;background:var(--paper);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--text-2);background:var(--chrome)}
+.scroll{overflow-x:auto}
+/* Mocks at the app's compact density */
+.mock{font-size:12.5px;line-height:1.45;background:var(--paper);border:1px solid var(--line);border-radius:8px;margin-top:10px;overflow:hidden}
+.mock .row{display:flex;align-items:center;gap:8px;padding:5px 10px;color:var(--text-2);flex-wrap:wrap}
+.mock .row + .row{border-top:1px solid var(--line)}
+.mock .who{font-weight:600;color:var(--text);padding:8px 10px 0}
+.mock .ans{padding:2px 10px 8px;color:var(--text)}
+.mock .chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:6px;padding:1px 8px;background:var(--raised);color:var(--text)}
+.mock .field{flex:1;min-width:120px;color:var(--text-3)}
+.mock .send{border-radius:50%;width:22px;height:22px;background:var(--accent);color:var(--accent-on);display:grid;place-items:center;font-size:12px}
+.mock .thumb{width:44px;height:28px;border-radius:4px;background:linear-gradient(135deg,#2c3e3a,#4c6b63);border:1px solid var(--line);flex:none}
+.mock .verb{color:var(--text-3)}
+.menu{background:var(--raised);box-shadow:var(--shadow);border-radius:8px;padding:4px;width:min(100%,250px);margin:8px 10px 10px auto;font-size:12.5px}
+.menu .it{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:5px;color:var(--text)}
+.menu .it.on{background:var(--accent);color:var(--accent-on)}
+.menu .ck{width:12px;flex:none}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
+.pane{display:flex;align-items:center;gap:10px;padding:10px 12px}
+.pane .lbl{flex:1;color:var(--text)}
+.popup{border:1px solid var(--line);border-radius:6px;padding:2px 8px;background:var(--raised);color:var(--text)}
+.y{color:var(--good);font-weight:600}.k{color:var(--text-3)}.c{color:var(--attention);font-weight:600}td:first-child{white-space:nowrap;font-weight:600}</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="eyebrow">SPEC-035 · simplification · 2026-11-03</div>
+  <h1>Simplify the app</h1>
+  <p class="lede">Two read-only passes over the app looked for controls and text that repeat, explain themselves, or sit in the foreground without being used. Each row shows a recommendation:</p>
+  <ul class="lede">
+    <li><span class="y">Do it</span>: build it.</li>
+    <li><span class="k">Keep</span>: leave the app as it is, because the change would remove a feature you may use.</li>
+    <li><span class="c">Your call</span>: it changes how you work, so you decide.</li>
+  </ul>
+  <p class="lede">Reply with "all recommended" and any changes, for example <code>N5 do it, A3 keep</code>.</p>
+</header>
+<nav><a href="#access">Access</a><a href="#nav">Navigation and pages</a><a href="#agent">Agent, composer and Settings</a></nav>
+
+<section id="access">
+  <div class="eyebrow">Access · final design</div>
+  <h2>One choice replaces approvals and automatic acceptance</h2>
+  <p>Your "manual" idea is the first level. Settings › Providers no longer has Approvals or the Claude commands switch. The Discussions menu no longer has Auto-accept edits. Approval cards no longer have "Allow all".</p>
+  <div class="mock">
+    <div class="row"><span class="field">Message</span><span class="chip">Review changes ▾</span><span class="chip">Opus 5.5 ▾</span><span class="send">↑</span></div>
+    <div class="menu">
+      <div class="it on"><span class="ck">✓</span>Review changes</div>
+      <div class="it"><span class="ck"></span>Edit automatically</div>
+      <div class="it"><span class="ck"></span>Full access</div>
+      <hr><div class="it"><span class="ck">✓</span>Commands allowed</div>
+    </div>
+  </div>
+  <div class="scroll"><table>
+    <tr><th></th><th>Review changes</th><th>Edit automatically</th><th>Full access</th></tr>
+    <tr><td>Edits</td><td>Made in a copy; you accept or reject them</td><td colspan="2">Made directly in your files. The change card has Changes (a diff) and Undo, and Version history keeps every version.</td></tr>
+    <tr><td>Reads</td><td colspan="3">Anywhere except your credential folders</td></tr>
+    <tr><td>Writes outside the project</td><td>Asks</td><td>Asks</td><td>Allowed</td></tr>
+    <tr><td>Commands</td><td colspan="2">Run where sandboxed; elsewhere asks, with "Allow for this discussion"</td><td>Run</td></tr>
+  </table></div>
+  <p style="margin-top:10px">Changing the level, model or reasoning mid-discussion takes effect from the next turn. It never discards the agent's context, so its prompt cache is kept. The one exception is turning Full access on or off: the agent's working folder changes, so Peer Spec starts a fresh agent context and passes it the discussion, much like a compaction. Extensions work at every level: their tools write where the agent's edits go, and at Full access Peer Spec checks their files after the turn.</p>
+  <div class="scroll"><table>
+    <tr><th>#</th><th>Question</th><th>Recommended</th></tr>
+    <tr><td>X1</td><td>How "Edit automatically" (your 99% case) works. Every tool checked edits files in place: Claude Code, Cursor, Cline, T3 Code, Aider, OpenCode and Codex. They make it safe with a snapshot before each turn and a way to undo it afterwards. None of them copies first and accepts afterwards.</td><td><span class="y">In place, with Undo</span>. The details are below the table. The other option keeps today's copy, applied when the turn ends.</td></tr>
+  </table></div>
+  <p style="margin-top:10px">How X1 works:</p>
+  <ul class="lede">
+    <li>Before each turn, Peer Spec keeps the files the agent may change, in its own store, so this works without Git. After the turn it compares them, which also catches changes made by commands.</li>
+    <li>Each turn gets one change card, which is the card you see today after an automatic acceptance. Changes shows the diff and lets you undo a single file. Undo reverses the whole turn. A file you edited yourself since the turn is left alone, and Peer Spec asks you about it.</li>
+    <li>Nothing is held for you any more, not even deletions or renames: Undo covers them. The extension checks run after the turn, and any problem they find starts an automatic fix.</li>
+    <li>Agents that edit the same specification automatically take turns. Running several at once stays possible with Review changes, which gives each agent its own copy.</li>
+  </ul>
+</section>
+
+<section id="nav">
+  <div class="eyebrow">Navigation and pages</div>
+  <h2>Navigation, pages, toolbars and menus</h2>
+  <div class="scroll"><table>
+    <tr><th>#</th><th>Today</th><th>Proposed</th><th>Rec.</th></tr>
+    <tr><td>N1</td><td>Home shows "0 need you · 0 working" under its title</td><td>Remove the count line; the title bar already shows it. "Nothing needs your attention" stays.</td><td class="y">Do it</td></tr>
+    <tr><td>N2</td><td>The start composer reads 'Tell the agent what you need, e.g. "Draft a spec for…"'</td><td>A short placeholder: "Message"</td><td class="y">Do it</td></tr>
+    <tr><td>N3</td><td>The document bar shows Read | Source and "100%", and the "…" menu repeats both</td><td>Keep them in the "…" menu and on their shortcuts only; remove the disabled "Zoom" row</td><td class="y">Do it</td></tr>
+    <tr><td>N4</td><td>A "…" app menu at the top left (Settings, Git branches, Add project, Quit), all of which exist elsewhere</td><td>Remove it</td><td class="y">Do it</td></tr>
+    <tr><td>N5</td><td>The navigator can switch to a Files tree</td><td>Remove it; document tabs and the Documents list cover the same files</td><td class="k">Keep</td></tr>
+    <tr><td>N6</td><td>The navigator header has collapse-all, search, + and pin</td><td>Move collapse-all into the "Projects ▾" menu; remove the "N specifications" count under search</td><td class="y">Do it</td></tr>
+    <tr><td>N7</td><td>Pin buttons on the navigator and the Discussions panel</td><td>Remove them; the panels float on their own when the window is narrow</td><td class="c">Your call</td></tr>
+    <tr><td>N8</td><td>The specification name in the title bar opens a switcher</td><td>Make it a plain label and switch with the navigator or Ctrl+K</td><td class="k">Keep</td></tr>
+    <tr><td>N9</td><td>A "Share ▾" split button; the sharing dialog has explanation lines</td><td>One share button that opens one dialog; remove the explanation lines</td><td class="y">Do it</td></tr>
+    <tr><td>N10</td><td>The project page shows its folder path and a "No specifications" line</td><td>Show the path as a tooltip; show nothing for an empty list</td><td class="y">Do it</td></tr>
+    <tr><td>N11</td><td>Captions in dialogs: archive, new specification, version history, locations, and the "Scripts are off…" bar</td><td>Remove them; keep the Trust… button and a single line stating the consequence on destructive confirmations</td><td class="y">Do it</td></tr>
+    <tr><td>N12</td><td>Reader placeholders "Select a specification to read it", and an unused project branch</td><td>Remove them</td><td class="y">Do it</td></tr>
+    <tr><td>N13</td><td>The Discussions panel shows three filter pop-ups (Open, All places, Last activity)</td><td>One filter menu</td><td class="y">Do it</td></tr>
+  </table></div>
+</section>
+
+<section id="agent">
+  <div class="eyebrow">Agent, composer and Settings</div>
+  <h2>Agent controls, composer and Settings</h2>
+  <div class="scroll"><table>
+    <tr><th>#</th><th>Today</th><th>Proposed</th><th>Rec.</th></tr>
+    <tr><td>A1</td><td>The composer placeholder explains keys ("Enter to queue a follow-up · Ctrl+Enter to steer…")</td><td>"Message", or "Note" when only people read it; the keys stay in Send's tooltip</td><td class="y">Do it</td></tr>
+    <tr><td>A2</td><td>"One session · 2nd in line" label in the composer row</td><td>Remove it; the strip above already shows the queue</td><td class="y">Do it</td></tr>
+    <tr><td>A3</td><td>Settings › Agent: Auto-accept, Conflict handling (three merge policies), "Agent mode for new specifications"</td><td>Auto-accept becomes Access. Conflict handling is removed: a change that overlaps another always comes to you for review, and the merge policies go. New specifications start in the mode you last used.</td><td class="y">Do it (you chose)</td></tr>
+    <tr><td>A4</td><td>Three agent modes (Parallel, Sequential, One session), each with a description, offered in two places</td><td>Offer them in one place (the Discussions "⋯" menu), without descriptions</td><td class="y">Do it</td></tr>
+    <tr><td>A5</td><td>Every Settings section has a subtitle ("How agent changes are approved and applied.")</td><td>Remove them all</td><td class="y">Do it</td></tr>
+    <tr><td>A6</td><td>Coaching lines: "Refresh models to choose a model.", "The providers have not been checked yet.", protection captions</td><td>Remove them; check providers when Settings opens; keep error notices</td><td class="y">Do it</td></tr>
+    <tr><td>A7</td><td>Paragraph-long ⓘ popovers on most rows</td><td>Keep them only on risky rows (web access, MCP or plugins outside the sandbox)</td><td class="y">Do it</td></tr>
+    <tr><td>A8</td><td>Each provider shows program, models source, cost, limits, options, a protection matrix and "Checked 10:51"</td><td>Name, state, sign-in and an on/off switch; program, protection and integrations under "Details"</td><td class="y">Do it</td></tr>
+    <tr><td>A9</td><td>The Models page has an "Updated…" caption, a table header, and a large visibility matrix inline</td><td>Keep the three default rows; open the matrix with "Manage models…"; remove the caption and header</td><td class="y">Do it</td></tr>
+    <tr><td>A10</td><td>The Prompts page has "Preview sample"</td><td>Remove the preview</td><td class="y">Do it</td></tr>
+    <tr><td>A11</td><td>A failed run shows four buttons; "The agent is working" repeats "Cooking…"; the status popover says "Nothing needs your attention"</td><td>Retry and Dismiss; "Start new session" only when the context is refused; "Open settings" only for a setup problem; remove the repeated line and the empty text</td><td class="y">Do it</td></tr>
+    <tr><td>A12</td><td>"… switched to your agent" notice; a separate "Steer my agent" row on another person's request</td><td>Switch silently; fold steering into the request's own actions</td><td class="y">Do it</td></tr>
+  </table></div>
+</section>
+</div>
+</body>
+</html>

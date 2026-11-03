@@ -124,11 +124,6 @@
   font-size: var(--font-size-body);
 }
 
-/* A page that belongs to the section above it (Prompts under Agent). */
-.settings-nav-row[data-nested] {
-  padding-inline-start: var(--space-4);
-}
-
 /* Section rows are single lines, 28 px tall. */
 .settings-nav .ps-list-row {
   display: flex;
@@ -225,7 +220,7 @@
 }
 
 /*
- * A section: the heading, one muted line, then its content. Rows sit flush under each other (their
+ * A section: the heading, then its content. Rows sit flush under each other (their
  * hairlines separate them); every other block of a section is set off from what is above it.
  */
 .settings-section {
@@ -233,7 +228,7 @@
   flex-direction: column;
 }
 
-.settings-section > :not(.settings-section-header, .settings-section-description, .settings-row, :empty) {
+.settings-section > :not(.settings-section-header, .settings-row, :empty) {
   margin-top: var(--space-4);
 }
 
@@ -248,13 +243,6 @@
   margin: 0;
   font-size: var(--font-size-title3);
   font-weight: var(--font-weight-semibold);
-}
-
-.settings-section-description {
-  margin: var(--space-1) 0 var(--space-3);
-  font-size: var(--font-size-caption);
-  line-height: 16px;
-  color: var(--color-text-secondary);
 }
 
 .settings-text,
@@ -513,40 +501,6 @@
   max-height: none;
   margin-top: var(--space-2);
   overflow-y: visible;
-}
-
-/* The footer of a page with a text draft. */
-.settings-footer {
-  display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-6);
-  border-top: 1px solid var(--color-separator);
-}
-
-.settings-footer-bar {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-}
-
-.settings-footer-state {
-  display: flex;
-  flex: 1 1 auto;
-  gap: var(--space-3);
-  align-items: center;
-  font-size: var(--font-size-callout);
-  color: var(--color-text-secondary);
-}
-
-.settings-dirty-dot {
-  display: inline-block;
-  flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
-  background: var(--color-accent);
-  border-radius: var(--radius-round);
 }
 
 /* A short state tag after a row's label, such as "Not sandboxed" (D19). */
@@ -823,11 +777,6 @@
 }
 
 @media (forced-colors: active) {
-  .settings-dirty-dot {
-    background: Highlight;
-    forced-color-adjust: none;
-  }
-
   .settings-spinner {
     border-color: GrayText;
     border-top-color: ButtonText;
@@ -979,6 +928,16 @@
   gap: var(--space-3);
   align-items: flex-start;
   padding-block: var(--space-2) var(--space-3);
+}
+
+/* The Manage models sheet: the grouped tables scroll inside it. */
+.manage-models-dialog {
+  --modal-width: 640px;
+}
+
+.manage-models-dialog .settings-model-groups {
+  max-height: min(56vh, 520px);
+  overflow-y: auto;
 }
 
 .settings-model-table {
@@ -1173,4 +1132,27 @@
   flex-direction: column;
   gap: var(--space-2);
   overflow-wrap: anywhere;
+}
+
+/* The Instructions field of Settings > Agent: free text, as wide as the page, resizable in height only. */
+.settings-instructions {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  padding: var(--space-2-5);
+  font: inherit;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  color: var(--color-text);
+  resize: vertical;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow-inset);
+}
+
+.settings-instructions:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
 }

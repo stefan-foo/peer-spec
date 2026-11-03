@@ -6,7 +6,7 @@
 //!   the design protocol with the frame's sandbox and policy. A document is the renderer's page
 //!   (`renderer/hosts/tauri.html`) given the core's markup without discussion markers, in the
 //!   light appearance, as paper is.
-//! - **PDF.** The window is off-screen and never focused, like the look-again capture window. The
+//! - **PDF.** The window is off-screen and never focused, like the capture window of the agent's look tool. The
 //!   PDF is A4 with the page's backgrounds, and a page's own `@page` size wins
 //!   ([`pdf_parameters`]). The window is closed after the export, whatever its outcome.
 //! - **Print.** The window is an ordinary one titled after the file: the engine's print dialog is

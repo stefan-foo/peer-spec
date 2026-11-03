@@ -106,11 +106,7 @@ fn change_notices_have_a_pinned_shape() {
         },
         json!({"DiscussionGroupChanged": {"project_id": null, "specification_id": "s"}}),
     );
-    pinned(
-        ChangeKind::LookAgainRequested { run_id: "r".into() },
-        json!({"LookAgainRequested": {"run_id": "r"}}),
-    );
-    // Peer Spec's own messages (SPEC-024 look-again) name the app as their author.
+    // Peer Spec's own messages name the app as their author.
     pinned(Actor::PeerSpec, json!("PeerSpec"));
 }
 
@@ -620,12 +616,12 @@ fn skills_and_composer_choices_cross_the_boundary() {
     let mut extra = skill;
     extra["extra"] = json!(1);
     assert!(serde_json::from_value::<crate::agent::skills::AgentSkill>(extra).is_err());
-    // The composer's recipient is tagged by its snake_case kind, and an absent edit approval is an
-    // explicit null.
+    // The composer's recipient is tagged by its snake_case kind, an absent access is an explicit null,
+    // and the commands allowance is always present.
     let preferences = crate::conversations::ComposerPreferences::default();
     assert_eq!(
         serde_json::to_value(&preferences).unwrap(),
-        json!({"to": {"kind": "chat"}, "model": null, "automatically_apply_edits": null})
+        json!({"to": {"kind": "chat"}, "model": null, "access": null, "commands_allowed": false})
     );
     assert_eq!(
         serde_json::from_value::<crate::conversations::ComposerPreferences>(

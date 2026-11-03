@@ -1,7 +1,6 @@
 //! Codex agent-message items and their phases (`commentary`, `final_answer`): the streamed
 //! preview and the one completed final answer, which decodes into the neutral
-//! [`FinalOutput`](crate::agent::output::FinalOutput): plain Markdown, or a reconciliation turn's
-//! JSON (SPEC-026 D1).
+//! [`FinalOutput`](crate::agent::output::FinalOutput): plain Markdown (SPEC-026 D1).
 use crate::WorkbenchError;
 use crate::agent::output::{ANSWER_LIMIT, FINAL_LIMIT, FinalOutput, preview};
 use crate::agent::unavailable;
@@ -156,18 +155,13 @@ impl OutputStream {
     }
 
     /// Call only for the matching successfully completed turn, after request/turn validation.
-    pub fn finish_for(&self, reconciliation: bool) -> Result<FinalOutput, WorkbenchError> {
+    pub fn finish(&self) -> Result<FinalOutput, WorkbenchError> {
         let id=self.final_id.as_ref().ok_or_else(||unavailable("The provider completed without an explicit final_answer item. Unknown-phase content remains provisional."))?;
         let item = self
             .items
             .get(id)
             .ok_or_else(|| unavailable("The final provider item is unavailable."))?;
-        FinalOutput::parse(&item.text, reconciliation)
-    }
-
-    #[cfg(test)]
-    pub fn finish(&self) -> Result<FinalOutput, WorkbenchError> {
-        self.finish_for(false)
+        FinalOutput::parse(&item.text)
     }
 }
 
@@ -181,10 +175,10 @@ mod tests {
     #[test]
     fn the_partial_answer_leaves_completed_commentary_to_the_steps() {
         let mut stream = OutputStream::default();
-        let item = |id: &str, phase: &str, text: &str| {
-            json!({"id":id,"type":"agentMessage","phase":phase,"text":text})
-        };
-        stream.completed(&item("c1", "commentary", "Reading.")).unwrap();
+        let item = |id: &str, phase: &str, text: &str| json!({"id":id,"type":"agentMessage","phase":phase,"text":text});
+        stream
+            .completed(&item("c1", "commentary", "Reading."))
+            .unwrap();
         assert_eq!(stream.partial(), "");
         stream.started(&item("c2", "commentary", "")).unwrap();
         stream.delta("c2", "Now the room").unwrap();

@@ -105,7 +105,7 @@ applied in part. A suggestion that adds or changes an agent instruction file (`A
 `CLAUDE.md` and their local overrides, in any folder) or anything in `.agents`, `.claude`, `.codex`
 or `.opencode` is refused whole: the host's own agents would load it as trusted instructions.
 With **Apply agent edits automatically** off it waits in the host's review. Only
-the host reverts an applied suggestion; a joined specification offers no Revert. Both sides need
+the host reverts an applied suggestion; a joined specification offers no Undo. Both sides need
 this version of Peer Spec.
 
 **Same workspace for everyone's agents.** The specification files are the host's, so they are the same
@@ -223,8 +223,8 @@ wire`; `pwsh scripts/test-core.ps1 -p peer-spec-core --test baseline_store`; in 
 ## Join requests, joining and presence (desktop)
 
 **Join requests.** While requests are pending the Share button takes the accent tint and shows its
-icon and the number of people asking, in place of the word Share; its tooltip reads `‹Name› is asking to join` (or `‹Name› and n others`). The main part of the
-split button opens the people popover, which lists the requests, the people with their role and
+icon and the number of people asking, in place of the word Share; its tooltip reads `‹Name› is asking to join` (or `‹Name› and n others`). The
+button (the only Share control: no arrow and no menu; Join with link… is the Join command) opens the people popover, which lists the requests, the people with their role and
 open file, and **Copy invite link**. A Secured request shows its code in the popover, and
 **Admit** is enabled once that code is on screen. Each request raises one toast, with **Review**
 (opens the popover) and **Close**; it leaves with the request or after 12 seconds. While the
@@ -232,7 +232,7 @@ window is not focused, a new request requests taskbar attention. A specification
 viewing gets a dot on its navigator row, and Home lists the request under **Needs you**.
 
 **Joining.** The Join dialog lists nearby shares first, then the invite link, then **Your name**;
-it searches for nearby shares only while it is open. Nearby lists on Home, in the Share menu and in
+it searches for nearby shares only while it is open. Nearby lists on Home and in
 the Join dialog exclude sessions hosted by this installation, including paused or ended sessions
 still advertised nearby. A pasted own invitation is refused before any join starts: open the local
 specification instead. Ownership uses the stored session or the invitation's host key, never a

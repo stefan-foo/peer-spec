@@ -34,7 +34,7 @@ fn write(workspace: &std::path::Path, path: &str, text: &str) {
 }
 
 fn complete(app: &Workbench, run: &AgentRun, text: &str) {
-    crate::agent::output::FinalOutput::parse(text, false)
+    crate::agent::output::FinalOutput::parse(text)
         .unwrap()
         .commit(&app.core, run)
         .unwrap();

@@ -57,9 +57,8 @@ export function SuggestionNotices({
 }
 
 /**
- * An outstanding or accepted suggestion is a change card (SPEC-018 REQ-120, SPEC-020 D8): every
- * changed file with its counts, expandable, and Accept, Reject and Open in review (Revert once
- * accepted). A card that needs a decision never folds; an accepted one folds to one line once a
+ * An outstanding or accepted suggestion is a change card (SPEC-018 REQ-120, SPEC-035 D8): its
+ * changed files with their counts, and Accept, Reject and Review (Undo once accepted). A card that needs a decision never folds; an accepted one folds to one line once a
  * person has written after it, and a click unfolds it again. A rejected suggestion stays a one-line
  * record. Review happens in the review dialog. Whether the person may decide comes from the core
  * (`ProposalPresentation.may_decide`).
@@ -74,7 +73,8 @@ export function SuggestionCard({
   view: ReviewView;
   review: DiscussionReview;
   resolution: SuggestionResolution | null;
-  onFullReview: (proposalId: string) => void;
+  /** Opens the review of the suggestion, on `path` when a file was chosen. */
+  onFullReview: (proposalId: string, path: string | null) => void;
 }): ReactElement {
   const id = row.proposal_id;
   const presentation = view.presentations.get(id);
@@ -122,8 +122,8 @@ export function SuggestionCard({
           review={review}
           busy={view.deciding !== null}
           acceptUnavailable={view.acceptUnavailable.get(id) ?? null}
-          onOpenInReview={() => {
-            onFullReview(id);
+          onOpenInReview={(path) => {
+            onFullReview(id, path);
           }}
           fold={fold}
         />
@@ -136,7 +136,7 @@ export function SuggestionCard({
           <Button
             variant="borderless"
             onClick={() => {
-              onFullReview(id);
+              onFullReview(id, null);
             }}
           >
             Review exact source

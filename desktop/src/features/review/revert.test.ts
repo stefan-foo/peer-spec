@@ -24,19 +24,19 @@ describe("Revert wording", () => {
       ["Revertible", null],
       [
         { Changed: { files: ["design.md", "tasks.md"] } },
-        "Can’t revert: design.md, tasks.md changed after this was applied",
+        "Can’t undo: design.md, tasks.md changed after this was applied",
       ],
-      ["MissingEvidence", "Can’t revert: the saved copy of the earlier text is missing"],
-      ["NotApplied", "Nothing to revert: no file was changed"],
-      ["NotAvailableHere", "Only the host can revert"],
-      ["Unsettled", "Can’t revert yet: this change is still being applied or needs recovery"],
+      ["MissingEvidence", "Can’t undo: the saved copy of the earlier text is missing"],
+      ["NotApplied", "Nothing to undo: no file was changed"],
+      ["NotAvailableHere", "Only the host can undo"],
+      ["Unsettled", "Can’t undo yet: this change is still being applied or needs recovery"],
     ];
     for (const [state, reason] of states) expect(revertibilityReason(state)).toBe(reason);
   });
 
-  it("marks a reverted suggestion and offers Revert only for an accepted one that is not reverted", () => {
+  it("marks a reverted suggestion and offers Undo only for an accepted one that is not reverted", () => {
     expect(proposalStateLabel({ status: "Accepted", reverted_by: null })).toBe("Accepted");
-    expect(proposalStateLabel({ status: "Accepted", reverted_by: "p2" })).toBe("Reverted");
+    expect(proposalStateLabel({ status: "Accepted", reverted_by: "p2" })).toBe("Undone");
     expect(proposalStateLabel({ status: "Pending" })).toBe("Pending");
     expect(canOfferRevert(accepted())).toBe(true);
     expect(canOfferRevert(accepted("p2"))).toBe(false);
@@ -54,6 +54,7 @@ function reviewWith(revertibility: Revertibility, revert = vi.fn<ReviewApi["reve
     decide: () => Promise.resolve(presentation.detail),
     revertibility: asked,
     revert,
+    undo: () => Promise.reject(new Error("Undo is not used by this test.")),
   };
   const cache = new EntityCache();
   return { review: new ReviewStore(cache, api).of("c1"), revert, asked, cache };
@@ -67,10 +68,10 @@ async function settle(): Promise<void> {
 
 describe("the Revert button", () => {
   it.each<[Revertibility, string]>([
-    [{ Changed: { files: ["design.md"] } }, "Can’t revert: design.md changed after this was applied"],
-    ["MissingEvidence", "Can’t revert: the saved copy of the earlier text is missing"],
-    ["NotApplied", "Nothing to revert: no file was changed"],
-    ["NotAvailableHere", "Only the host can revert"],
+    [{ Changed: { files: ["design.md"] } }, "Can’t undo: design.md changed after this was applied"],
+    ["MissingEvidence", "Can’t undo: the saved copy of the earlier text is missing"],
+    ["NotApplied", "Nothing to undo: no file was changed"],
+    ["NotAvailableHere", "Only the host can undo"],
   ])("is disabled with the core's reason for %j", async (state, reason) => {
     const { review, revert } = reviewWith(state);
     const view = mount(h(RevertButton, { summary: accepted(), review, busy: false }));
@@ -90,7 +91,7 @@ describe("the Revert button", () => {
     await settle();
     const button = query(view.container, "button");
     expect(button).toHaveProperty("disabled", false);
-    expect(button.textContent.trim()).toBe("Revert");
+    expect(button.textContent.trim()).toBe("Undo");
     click(button);
     await settle();
     expect(revert).toHaveBeenCalledExactlyOnceWith("p1");
@@ -131,7 +132,7 @@ describe("a discussion's Revert", () => {
       kind: "workbench",
       failure: {
         code: "conflict",
-        message: "Can’t revert: design.md changed after this was applied",
+        message: "Can’t undo: design.md changed after this was applied",
         store_refusal: null,
       },
     });
@@ -147,7 +148,7 @@ describe("a discussion's Revert", () => {
     expect(review.getSnapshot().deciding).toBeNull();
   });
 
-  it("reads the suggestion again after a revert, so it reads Reverted", async () => {
+  it("reads the suggestion again after a revert, so it reads Undone", async () => {
     const presentation = reviewPresentation();
     const accepted = {
       ...presentation,
@@ -171,6 +172,7 @@ describe("a discussion's Revert", () => {
         current = reverted;
         return Promise.resolve(reverted.detail);
       },
+      undo: () => Promise.reject(new Error("Undo is not used by this test.")),
     };
     const review = new DiscussionReview("c1", new EntityCache(), api);
     review.want("p1");
@@ -183,7 +185,7 @@ describe("a discussion's Revert", () => {
       proposalStateLabel(
         review.getSnapshot().presentations.get("p1")?.detail.summary ?? accepted.detail.summary,
       ),
-    ).toBe("Reverted");
+    ).toBe("Undone");
   });
 });
 
@@ -206,6 +208,7 @@ describe("an applied change's card", () => {
       decide: () => Promise.resolve(current.detail),
       revertibility: () => Promise.resolve("Revertible"),
       revert: () => Promise.resolve(current.detail),
+      undo: () => Promise.reject(new Error("Undo is not used by this test.")),
     };
     const cache = new EntityCache();
     const review = new DiscussionReview("c1", cache, api);
@@ -240,5 +243,36 @@ describe("an applied change's card", () => {
     });
     expect(read.mock.calls.length).toBe(reads);
     release();
+  });
+});
+
+describe("Undo of a change the agent made in place", () => {
+  it("asks Keep mine or Restore for files edited since the turn, then sends the choice", async () => {
+    const presentation = reviewPresentation();
+    const undo = vi.fn<ReviewApi["undo"]>((_id, _paths, choices) =>
+      Promise.resolve(
+        choices.keep_mine.length === 0 && choices.restore.length === 0
+          ? { kind: "Changed" as const, files: ["design.md"] }
+          : { kind: "Undone" as const, undo: presentation.detail },
+      ),
+    );
+    const api: ReviewApi = {
+      list: () => Promise.resolve([reviewRow(presentation)]),
+      latest: () => Promise.resolve(null),
+      presentation: () => Promise.resolve(presentation),
+      decide: () => Promise.resolve(presentation.detail),
+      revertibility: () => Promise.resolve("Revertible"),
+      revert: () => Promise.reject(new Error("Revert is not used by this test.")),
+      undo,
+    };
+    const review = new DiscussionReview("c1", new EntityCache(), api);
+    const asker = Symbol("card");
+
+    expect(await review.undo("p1", [], asker)).toBe(false);
+    expect(review.getSnapshot().undoQuestion).toMatchObject({ proposalId: "p1", files: ["design.md"], asker });
+
+    expect(await review.answerUndo("keepMine")).toBe(true);
+    expect(undo).toHaveBeenLastCalledWith("p1", [], { keep_mine: ["design.md"], restore: [] });
+    expect(review.getSnapshot().undoQuestion).toBeNull();
   });
 });

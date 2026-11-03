@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPEC-035 proposals</title>
+<style>
+/* Tokens mirror desktop/src/theme/tokens.css. */
+:root{
+  --paper:#ffffff; --chrome:#f5f6f8; --raised:#ffffff; --hover:rgba(20,30,50,.05);
+  --line:#e2e4e9; --text:#1c1e22; --text-2:#565b64; --text-3:#656a74;
+  --accent:#0b62d6; --accent-on:#ffffff; --accent-soft:#e6effc;
+  --attention:#a55a00; --attention-soft:#fbf0dc; --good:#17663a; --good-soft:#e4f3ea;
+  --code:#eef0f3; --shadow:0 0 0 .5px rgba(0,0,0,.12),0 8px 24px rgba(0,0,0,.16);
+  --font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
+  --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --paper:#1b1c1f; --chrome:#222327; --raised:#2b2d32; --hover:rgba(255,255,255,.06);
+  --line:#33353b; --text:#e7e8eb; --text-2:#a9adb5; --text-3:#979ca5;
+  --accent:#4a9bff; --accent-on:#08162b; --accent-soft:#1f3350;
+  --attention:#f0a845; --attention-soft:#3a2f1a; --good:#86dca8; --good-soft:#1b3326;
+  --code:#2a2c31; --shadow:0 0 0 .5px rgba(0,0,0,.6),0 8px 24px rgba(0,0,0,.45); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --paper:#1b1c1f; --chrome:#222327; --raised:#2b2d32; --hover:rgba(255,255,255,.06);
+  --line:#33353b; --text:#e7e8eb; --text-2:#a9adb5; --text-3:#979ca5;
+  --accent:#4a9bff; --accent-on:#08162b; --accent-soft:#1f3350;
+  --attention:#f0a845; --attention-soft:#3a2f1a; --good:#86dca8; --good-soft:#1b3326;
+  --code:#2a2c31; --shadow:0 0 0 .5px rgba(0,0,0,.6),0 8px 24px rgba(0,0,0,.45); color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--chrome);color:var(--text);font-family:var(--font);font-size:15px;line-height:1.55;padding:0 16px 80px}
+.wrap{max-width:1120px;margin:0 auto}
+header{padding-block:32px 4px}
+h1{font-size:26px;line-height:1.2;margin:0 0 8px}
+h2{font-size:19px;margin:0 0 4px}
+h3{font-size:14px;margin:0 0 6px}
+p{margin:0 0 10px;max-width:72ch}
+.lede{color:var(--text-2)}
+nav{position:sticky;top:0;z-index:5;background:var(--chrome);border-bottom:1px solid var(--line);margin-inline:-16px;padding:8px 16px;display:flex;gap:2px;flex-wrap:wrap}
+nav a{color:var(--text-2);text-decoration:none;padding:3px 9px;border-radius:6px;font-size:13px}
+nav a:hover{background:var(--hover);color:var(--text)}
+section{padding-block:26px 4px;border-top:1px solid var(--line);margin-top:22px}
+.eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3);font-weight:600}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;margin-top:12px}
+.opt{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0}
+.opt.rec{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent)}
+.opt .tag{display:inline-block;font-size:11px;font-weight:700;color:var(--accent);margin-left:6px}
+.opt ul{margin:6px 0 0;padding-left:18px;font-size:13.5px;color:var(--text-2)}
+.opt li{margin-bottom:3px}
+code{font-family:var(--mono);font-size:.86em;background:var(--code);padding:1px 5px;border-radius:4px}
+table{border-collapse:collapse;width:100%;font-size:13.5px;margin-top:10px;background:var(--paper);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--text-2);background:var(--chrome)}
+.scroll{overflow-x:auto}
+/* Mocks at the app's compact density */
+.mock{font-size:12.5px;line-height:1.45;background:var(--paper);border:1px solid var(--line);border-radius:8px;margin-top:10px;overflow:hidden}
+.mock .row{display:flex;align-items:center;gap:8px;padding:5px 10px;color:var(--text-2);flex-wrap:wrap}
+.mock .row + .row{border-top:1px solid var(--line)}
+.mock .who{font-weight:600;color:var(--text);padding:8px 10px 0}
+.mock .ans{padding:2px 10px 8px;color:var(--text)}
+.mock .chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:6px;padding:1px 8px;background:var(--raised);color:var(--text)}
+.mock .field{flex:1;min-width:120px;color:var(--text-3)}
+.mock .send{border-radius:50%;width:22px;height:22px;background:var(--accent);color:var(--accent-on);display:grid;place-items:center;font-size:12px}
+.mock .thumb{width:44px;height:28px;border-radius:4px;background:linear-gradient(135deg,#2c3e3a,#4c6b63);border:1px solid var(--line);flex:none}
+.mock .verb{color:var(--text-3)}
+.menu{background:var(--raised);box-shadow:var(--shadow);border-radius:8px;padding:4px;width:min(100%,250px);margin:8px 10px 10px auto;font-size:12.5px}
+.menu .it{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:5px;color:var(--text)}
+.menu .it.on{background:var(--accent);color:var(--accent-on)}
+.menu .ck{width:12px;flex:none}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
+.pane{display:flex;align-items:center;gap:10px;padding:10px 12px}
+.pane .lbl{flex:1;color:var(--text)}
+.popup{border:1px solid var(--line);border-radius:6px;padding:2px 8px;background:var(--raised);color:var(--text)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="eyebrow">SPEC-035 · proposals · 2026-11-02</div>
+  <h1>Agent access and tools: decisions</h1>
+  <p class="lede">This page covers the two topics you raised: giving agents more freedom, and letting them use Peer Spec's tools (such as looking at a design) natively. The recommended option for each question is outlined in blue. Reply with your picks, for example <code>Q1 A, Q2 A…</code>. Only what you approve gets built.</p>
+</header>
+<nav>
+  <a href="#q1">Q1 Access levels</a><a href="#q2">Q2 One rule</a><a href="#q3">Q3 Commands</a>
+  <a href="#q4">Q4 Your current setting</a><a href="#q5">Q5 Tools</a><a href="#sum">Summary</a>
+</nav>
+
+<section id="q1">
+  <div class="eyebrow">Access</div>
+  <h2>Q1 · How much an agent may do</h2>
+  <p>Today four controls overlap: an approval mode (Ask, Auto review, Full access) for each provider, automatic acceptance of edits in three places, a commands switch that only Claude Code has, and reading outside the project, which depends on the provider. Even "Full access" still edits the private copy.</p>
+  <div class="opts">
+    <div class="opt rec"><h3>A · One "Access" choice with three levels <span class="tag">Recommended</span></h3>
+      <ul>
+        <li><b>Review changes</b> (default): the agent edits its private copy. You accept or reject its proposal.</li>
+        <li><b>Apply changes</b>: the same copy, but its changes apply at once. Deletions, renames and very large changes still wait for you, as with automatic acceptance today.</li>
+        <li><b>Full access</b>: the agent edits the real files directly, inside or outside the specification, with no copy and no approval cards. Every change is still kept in Version history, so Revert works.</li>
+        <li>At every level the agent can read anywhere except your credential folders. Web access stays a separate switch.</li>
+        <li>The provider settings for approval mode, Auto review and the Claude Code commands switch are removed.</li>
+      </ul>
+      <div class="mock">
+        <div class="row"><span class="field">Ask the agent…</span><span class="chip">Opus 5.5 ▾</span><span class="chip">Review changes ▾</span><span class="send">↑</span></div>
+        <div class="menu">
+          <div class="it on"><span class="ck">✓</span>Review changes</div>
+          <div class="it"><span class="ck"></span>Apply changes</div>
+          <div class="it"><span class="ck"></span>Full access</div>
+        </div>
+      </div>
+    </div>
+    <div class="opt"><h3>B · Two levels</h3>
+      <ul><li><b>Review changes</b> and <b>Full access</b> only.</li>
+      <li>This is simpler, but you lose "apply at once and keep the safety net". That is today's automatic acceptance, which you use for designs.</li></ul></div>
+    <div class="opt"><h3>C · Full access still uses the copy</h3>
+      <ul><li>The same three levels, but Full access applies changes from the copy at once, without approval cards, and the agent can also write outside the project.</li>
+      <li>It is safer for unfinished turns, but slower, and the agent sees a copy instead of your real project while it works.</li></ul></div>
+  </div>
+</section>
+
+<section id="q2">
+  <div class="eyebrow">Access</div>
+  <h2>Q2 · One rule for model, reasoning and access</h2>
+  <p>Today each choice follows a different rule. The model and reasoning level are per discussion, but a new discussion always starts from Settings. Approvals change the whole provider. Automatic acceptance falls back from the discussion to the specification to the app.</p>
+  <p>Other harnesses agree on two things:</p>
+  <ul class="lede">
+    <li>A change applies to that session only.</li>
+    <li>New sessions remember the model and reasoning you last picked: Claude Code, T3 Code, OpenCode, and Cursor's "Last used".</li>
+  </ul>
+  <p>They are more careful with access. Codex keeps full access to the session it was turned on in. Claude Code remembers the mode but not "bypass", and T3 Code uses an explicit default for new threads.</p>
+  <div class="opts">
+    <div class="opt rec"><h3>A · Per discussion; new discussions start with your last choice <span class="tag">Recommended</span></h3>
+      <ul><li>Model, reasoning and access are set from chips in the composer and belong to that discussion. Changing them never affects another open discussion.</li>
+      <li>What you last picked becomes the starting value of the next new discussion. Settings › Agent shows that same value, and you can change it there too.</li>
+      <li>There is one exception: Full access picked in a discussion stays in that discussion, and the next one starts at the level you had before. To start every discussion at Full access, choose it in Settings.</li>
+      <li>There is nothing per provider or per specification.</li></ul>
+      <div class="mock"><div class="pane"><span class="lbl">Access</span><span class="popup">Apply changes ▾</span></div></div></div>
+    <div class="opt"><h3>B · Fixed defaults from Settings</h3>
+      <ul><li>Each discussion keeps its own choices. Every new discussion starts from Settings, whatever you picked last, as the model does today.</li>
+      <li>This is predictable, but you set the same model or level again in each new discussion.</li></ul></div>
+    <div class="opt"><h3>C · Last choice for everything</h3>
+      <ul><li>The same as A, including Full access.</li>
+      <li>This is simpler to explain, but one Full access discussion quietly makes every later one Full access.</li></ul></div>
+  </div>
+</section>
+
+<section id="q3">
+  <div class="eyebrow">Access</div>
+  <h2>Q3 · Commands where no sandbox exists</h2>
+  <p>Codex, and Claude Code on macOS, run commands inside a sandbox that cannot touch your real files. Claude Code on Windows and OpenCode have no such sandbox. Today Claude Code on Windows runs commands without asking when its commands switch is on. This question is about the Review changes and Apply changes levels; Full access never asks.</p>
+  <div class="opts">
+    <div class="opt rec"><h3>A · Ask before each command <span class="tag">Recommended</span></h3>
+      <ul><li>A command could change your real files and skip review, so the agent asks first, as Claude Code itself does by default.</li>
+      <li>If you choose "Allow for this discussion", it stops asking. Full access never asks.</li></ul></div>
+    <div class="opt"><h3>B · Run without asking</h3>
+      <ul><li>This trusts your own laptop, as Peer Spec does elsewhere. There are fewer interruptions.</li>
+      <li>A command can change your real files without review.</li></ul></div>
+  </div>
+</section>
+
+<section id="q4">
+  <div class="eyebrow">Access</div>
+  <h2>Q4 · What happens to your current "Full access"</h2>
+  <p>Today's Full access means "allow every card and read anywhere". The new Full access edits your real files directly, which is a bigger step.</p>
+  <div class="opts">
+    <div class="opt rec"><h3>A · It becomes "Review changes" <span class="tag">Recommended</span></h3>
+      <ul><li>No agent edits your real files until you choose Full access yourself.</li>
+      <li>Automatic acceptance that is turned on today becomes "Apply changes".</li></ul></div>
+    <div class="opt"><h3>B · It becomes the new "Full access"</h3>
+      <ul><li>This keeps today's sense of "no interruptions", but agents will write directly from your first turn after the update.</li></ul></div>
+  </div>
+</section>
+
+<section id="q5">
+  <div class="eyebrow">Tools · replaces SPEC-034 T5</div>
+  <h2>Q5 · How agents get Peer Spec's tools</h2>
+  <p>Today, after every design change, Peer Spec takes a picture, posts it as "How it looks" and starts a second agent turn. You chose to let the agent ask for a picture itself (SPEC-034 P3). The agent needs a tool for that, and it can use the same path for later tools.</p>
+  <div class="opts">
+    <div class="opt rec"><h3>A · One Peer Spec tool server for every agent <span class="tag">Recommended</span></h3>
+      <ul><li>Peer Spec serves its tools on this computer only, through the standard tool-server (MCP) settings that Codex, Claude Code and OpenCode already support. Figma's desktop app does the same.</li>
+      <li>The first tool is "Look at the design". The answer shows a "Viewed an image" row with a small thumbnail that you can click.</li>
+      <li>Extension tools stay as they are.</li>
+      <li>The automatic picture, the "How it looks" message, the second turn and the look-again switch are removed.</li>
+      <li>Before building, three short checks confirm that each agent accepts the server and sees the image.</li></ul>
+      <div class="mock"><div class="who">Agent</div>
+        <div class="row"><span class="verb">Viewed an image</span><span class="thumb"></span><span>Home · 1280 × 800</span></div>
+        <div class="ans">The header now fits on one line.</div></div></div>
+    <div class="opt"><h3>B · A native mechanism for each provider</h3>
+      <ul><li>Codex dynamic tools, Claude's in-process tools, and a separate bridge for OpenCode.</li>
+      <li>That is three different paths to build and debug. Codex dynamic tools are also lost when a thread resumes.</li></ul></div>
+  </div>
+</section>
+
+<section id="sum">
+  <div class="eyebrow">Summary</div>
+  <h2>Recommended</h2>
+  <div class="scroll"><table>
+    <tr><th>Question</th><th>Recommended</th></tr>
+    <tr><td>Q1 Access levels</td><td>A · Review changes / Apply changes / Full access (direct edits, kept in Version history)</td></tr>
+    <tr><td>Q2 One rule for model, reasoning and access</td><td>A · per discussion; new discussions start with your last choice (Full access only from Settings)</td></tr>
+    <tr><td>Q3 Commands without a sandbox</td><td>A · ask, with "Allow for this discussion"</td></tr>
+    <tr><td>Q4 Your current Full access</td><td>A · becomes Review changes</td></tr>
+    <tr><td>Q5 Tools</td><td>A · one Peer Spec tool server, starting with "Look at the design"</td></tr>
+  </table></div>
+  <p class="lede" style="margin-top:12px">Background: <code>evidence/access-model-memo.md</code>, <code>evidence/tools-architecture-memo.md</code>.</p>
+</section>
+</div>
+</body>
+</html>

@@ -38,10 +38,8 @@ fn assert_retained_queue_authority(db: &rusqlite::Connection, id: &str, original
         "repository",
         "action",
         "submitted_instruction",
-        "automatically_apply_edits",
-        "conflict_policy",
+        "access",
         "selected_refinement_proposal_id",
-        "reconciliation",
     ] {
         assert_eq!(
             executed["manifest"][field], original["manifest"][field],
@@ -76,6 +74,7 @@ fn scn_251_killed_applying_owner_releases_dispatcher_lease_without_replay() {
             &directory,
             &run_id,
             frozen,
+            None,
             None,
             &Cancellation::new(),
             &|| Ok(()),
@@ -768,7 +767,7 @@ fn scheduling_dispatch_captures_predecessor_saved_source_and_waits_for_full_revi
         &run,
         &[("README.md", "# First saved result\r\nCafé 🚀\r\n")],
     );
-    let output = output::FinalOutput::parse("Proposed first change", false).unwrap();
+    let output = output::FinalOutput::parse("Proposed first change").unwrap();
     output::commit(&app.core, &run, &output).unwrap();
     assert!(
         app.dispatch_editing_head(&fixture.specification_id)
@@ -910,44 +909,41 @@ fn scheduling_waiting_receipts_survive_cleanup_and_read_only_restarts() {
     );
 }
 
+/// SPEC-035 D6: an automatic change whose affected file the person edited meanwhile, even to the
+/// same text or beside the change, goes to review; nothing is merged and no file changes.
 #[test]
-fn scheduling_clean_merge_preserves_current_changes_and_identical_results_make_no_revision() {
-    for identical in [false, true] {
+fn an_edited_affected_file_leaves_an_automatic_change_for_review() {
+    for (edited, text) in [
+        ("identical", "# Revised\r\nCafé 🚀\r\n"),
+        (
+            "beside",
+            "# Original\r\nCafé 🚀\r\nIndependent addition\r\n",
+        ),
+        ("overlapping", "# Competing title\r\nCafé 🚀\r\n"),
+    ] {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let proposal = fixture.propose(&app);
-        if identical {
-            std::fs::write(
-                fixture.root.join("spec/README.md"),
-                "# Revised\r\nCafé 🚀\r\n",
-            )
-            .unwrap();
-            std::fs::write(fixture.root.join("spec/rules.yaml"), "enabled: true\n").unwrap();
-        } else {
-            std::fs::write(
-                fixture.root.join("spec/README.md"),
-                "# Original\r\nCafé 🚀\r\nIndependent addition\r\n",
-            )
-            .unwrap();
-        }
-        let satisfied = crate::review::apply_agent_proposal_with_policy(
-            &app.core,
-            &proposal.summary.proposal_id,
-            None,
-            ConflictPolicy::CleanMerge,
-        )
-        .unwrap();
-        assert_eq!(
-            satisfied == crate::review::AutomaticApplication::AlreadySatisfied,
-            identical
+        std::fs::write(fixture.root.join("spec/README.md"), text).unwrap();
+        let outcome =
+            crate::review::apply_agent_proposal(&app.core, &proposal.summary.proposal_id, None)
+                .unwrap();
+        assert!(
+            matches!(
+                outcome,
+                crate::review::AutomaticApplication::LeftForReview(_)
+            ),
+            "{edited}: {outcome:?}"
         );
         assert_eq!(
             std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
-            if identical {
-                "# Revised\r\nCafé 🚀\r\n"
-            } else {
-                "# Revised\r\nCafé 🚀\r\nIndependent addition\r\n"
-            }
+            text,
+            "{edited}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+            "enabled: false\n",
+            "{edited}"
         );
         assert_eq!(
             fixture
@@ -955,14 +951,8 @@ fn scheduling_clean_merge_preserves_current_changes_and_identical_results_make_n
                 .query_row("SELECT COUNT(*) FROM source_operations", [], |r| r
                     .get::<_, i64>(0))
                 .unwrap(),
-            if identical { 0 } else { 1 }
-        );
-        assert_eq!(
-            app.read_proposal(&proposal.summary.proposal_id)
-                .unwrap()
-                .summary
-                .status,
-            crate::review::ProposalStatus::Accepted
+            0,
+            "{edited}"
         );
     }
 }
@@ -984,12 +974,8 @@ fn automatic_application_reports_a_filesystem_fault_apart_from_an_edit_conflict(
         1,
         move || platform::set_access_mode(&locked, AccessMode::OWNER_READ_EXECUTE).unwrap(),
     );
-    let outcome = crate::review::apply_agent_proposal_with_policy(
-        &app.core,
-        &proposal.summary.proposal_id,
-        None,
-        ConflictPolicy::CleanMerge,
-    );
+    let outcome =
+        crate::review::apply_agent_proposal(&app.core, &proposal.summary.proposal_id, None);
     platform::set_access_mode(&specification, AccessMode::OWNER_ONLY_DIRECTORY).unwrap();
     assert!(fault.fired());
     assert!(
@@ -1003,45 +989,6 @@ fn automatic_application_reports_a_filesystem_fault_apart_from_an_edit_conflict(
         std::fs::read_to_string(specification.join("README.md")).unwrap(),
         "# Original\r\nCafé 🚀\r\n",
         "no file changed"
-    );
-}
-
-#[test]
-fn scheduling_only_bounded_correspondence_failures_authorize_reconciliation() {
-    let fixture = ProposalFixture::new();
-    let app = fixture.app();
-    let proposal = fixture.propose(&app);
-    std::fs::write(
-        fixture.root.join("spec/README.md"),
-        "# Competing title\r\nCafé 🚀\r\n",
-    )
-    .unwrap();
-    assert!(
-        crate::review::permits_agent_reconciliation(&app.core, &proposal.summary.proposal_id)
-            .unwrap()
-    );
-    assert!(
-        crate::review::apply_agent_proposal_with_policy(
-            &app.core,
-            &proposal.summary.proposal_id,
-            None,
-            ConflictPolicy::CleanMerge
-        )
-        .is_err()
-    );
-    assert_eq!(
-        std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
-        "enabled: false\n"
-    );
-    std::fs::write(fixture.root.join("spec/README.md"), [0xff, 0x00]).unwrap();
-    assert!(
-        !crate::review::permits_agent_reconciliation(&app.core, &proposal.summary.proposal_id)
-            .unwrap()
-    );
-    std::fs::remove_file(fixture.root.join("spec/README.md")).unwrap();
-    assert!(
-        !crate::review::permits_agent_reconciliation(&app.core, &proposal.summary.proposal_id)
-            .unwrap()
     );
 }
 
@@ -1123,122 +1070,6 @@ fn scheduling_worker_context_rotates_only_for_a_provider_or_an_unusable_context(
 }
 
 #[test]
-fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() {
-    let fixture = ProposalFixture::new();
-    let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
-    app.save_editing_options(EditingOptions {
-        conflict_policy: ConflictPolicy::ReconcileOverlap,
-        ..EditingOptions::default()
-    })
-    .unwrap();
-    app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
-        automatically_apply: true,
-    })
-    .unwrap();
-    let job = enqueue(&app, &fixture.conversation_id, None);
-    unpause_without_dispatch(&app, &fixture.specification_id);
-    app.dispatch_editing_head(&fixture.specification_id)
-        .unwrap();
-    let mut run = action_tests::await_terminal(&app, &job.run_id);
-    app.stop_all_agents().unwrap();
-    run.status = AgentRunStatus::Running;
-    persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
-    edit_workspace(
-        &app,
-        &run,
-        &[("README.md", "# Requested title\r\nCafé 🚀\r\n")],
-    );
-    std::fs::write(
-        fixture.root.join("spec/README.md"),
-        "# Competing title\r\nCafé 🚀\r\n",
-    )
-    .unwrap();
-    let output = output::FinalOutput::parse("Original proposal", false).unwrap();
-    output::commit(&app.core, &run, &output).unwrap();
-    assert_eq!(
-        app.agent_run(&run.run_id).unwrap().status,
-        AgentRunStatus::Failed
-    );
-    super::super::reconciliation::execute(&app.core, &run, &Cancellation::new()).unwrap();
-    super::super::reconciliation::execute(&app.core, &run, &Cancellation::new()).unwrap();
-    let db = fixture.database();
-    assert_eq!(
-        db.query_row(
-            "SELECT COUNT(*) FROM agent_reconciliation_requests",
-            [],
-            |r| r.get::<_, i64>(0)
-        )
-        .unwrap(),
-        1
-    );
-    let replacement: String = db
-        .query_row(
-            "SELECT run_id FROM agent_reconciliation_requests",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let original_proposal: String = db
-        .query_row(
-            "SELECT proposal_id FROM agent_reconciliation_requests",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(
-        Some(original_proposal),
-        app.agent_run_proposal(&run.run_id)
-            .unwrap()
-            .map(|proposal| proposal.proposal_id)
-    );
-    let mut child = app.agent_run(&replacement).unwrap();
-    assert_ne!(child.context_id, run.context_id);
-    assert_eq!(
-        captured_digest(&fixture, &replacement, "README.md"),
-        crate::files::digest("# Competing title\r\nCafé 🚀\r\n".as_bytes())
-    );
-    let manifest: String = db
-        .query_row(
-            "SELECT manifest FROM agent_captures WHERE run_id=?1",
-            [&replacement],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
-    assert_eq!(
-        manifest["reconciliation"]["eligible_paths"],
-        serde_json::json!(["README.md"])
-    );
-    assert_eq!(manifest["conflict_policy"], "CleanMerge");
-    child.status = AgentRunStatus::Running;
-    persistence::save(&app.writer().unwrap().store.connection, &child).unwrap();
-    // A derived entry outside the original proposal's files expands its scope.
-    let workspace = edit_workspace(&app, &child, &[("rules.yaml", "enabled: true\n")]);
-    let expanded=output::FinalOutput::parse(&serde_json::json!({"answer": "Invalid expansion", "reconciliation_decision": "Compatible", "proposal": {"rationale": "Expands scope"}}).to_string(), true).unwrap();
-    assert!(matches!(
-        output::commit(&app.core, &child, &expanded),
-        Err(crate::WorkbenchError::Conflict(_))
-    ));
-    std::fs::write(workspace.join("rules.yaml"), "enabled: false\n").unwrap();
-    assert_eq!(
-        std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
-        "enabled: false\n"
-    );
-    let clarify=output::FinalOutput::parse(&serde_json::json!({"answer": "Which title must remain?", "proposal": null, "reconciliation_decision": "NeedsClarification"}).to_string(), true).unwrap();
-    output::commit(&app.core, &child, &clarify).unwrap();
-    let view = app.editing_activity(&fixture.specification_id).unwrap();
-    let job = view.jobs.iter().find(|j| j.job_id == run.run_id).unwrap();
-    assert_eq!(
-        settlement(&app.writer().unwrap(), job).unwrap(),
-        EditingJobState::NeedsClarification
-    );
-    assert_eq!(
-        std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
-        "# Competing title\r\nCafé 🚀\r\n"
-    );
-}
-
-#[test]
 fn scheduling_partial_review_and_rejection_retain_saved_subset_and_block_dependents() {
     let fixture = ProposalFixture::new();
     let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
@@ -1252,7 +1083,7 @@ fn scheduling_partial_review_and_rejection_retain_saved_subset_and_block_depende
     run.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
     fixture.edit_workspace(&app, &run);
-    let output = output::FinalOutput::parse("Review both files", false).unwrap();
+    let output = output::FinalOutput::parse("Review both files").unwrap();
     output::commit(&app.core, &run, &output).unwrap();
     app.dispatch_editing_head(&fixture.specification_id)
         .unwrap();
@@ -1334,11 +1165,10 @@ fn scheduling_final_source_admission_refuses_cancellation_and_obsolete_generatio
     let db = fixture.database();
     db.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,cancel_requested) VALUES(?1,?2,?3,'cancelled-owner',1)",params![fixture.run_id,fixture.conversation_id,fixture.specification_id]).unwrap();
     assert!(
-        crate::review::apply_agent_proposal_with_policy(
+        crate::review::apply_agent_proposal(
             &app.core,
             &proposal.summary.proposal_id,
-            Some(&fixture.run_id),
-            ConflictPolicy::CleanMerge
+            Some(&fixture.run_id)
         )
         .is_err()
     );
@@ -1346,11 +1176,10 @@ fn scheduling_final_source_admission_refuses_cancellation_and_obsolete_generatio
     db.execute("UPDATE editing_specs SET generation=generation+1", [])
         .unwrap();
     assert!(
-        crate::review::apply_agent_proposal_with_policy(
+        crate::review::apply_agent_proposal(
             &app.core,
             &proposal.summary.proposal_id,
-            Some(&fixture.run_id),
-            ConflictPolicy::CleanMerge
+            Some(&fixture.run_id)
         )
         .is_err()
     );
@@ -1388,10 +1217,8 @@ fn scheduling_session_update_preserves_order_history_dependencies_and_latest_aut
             &fixture.conversation_id,
             "Update this waiting session in place",
         );
-        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
-            automatically_apply: true,
-        })
-        .unwrap();
+        app.save_access_seed(crate::agent::Access::EditAutomatically)
+            .unwrap();
         let revision = app
             .editing_queue_revision(&fixture.specification_id)
             .unwrap();
@@ -1452,7 +1279,7 @@ fn scheduling_session_update_preserves_order_history_dependencies_and_latest_aut
             AgentRunStatus::Stopped
         );
         let frozen = persistence::admission(&db, &latest.run_id).unwrap();
-        assert!(frozen.identity().automatically_apply_edits);
+        assert!(frozen.identity().applies_edits_automatically());
         assert_eq!(
             frozen.instruction().unwrap(),
             "Update this waiting session in place"
@@ -1534,8 +1361,7 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
         output::commit(
             &app.core,
             &ask,
-            &output::FinalOutput::parse("Ask answer: cancellation keeps verified history", false)
-                .unwrap(),
+            &output::FinalOutput::parse("Ask answer: cancellation keeps verified history").unwrap(),
         )
         .unwrap();
         let job = enqueue(&app, &fixture.conversation_id, None);
@@ -1552,10 +1378,8 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
             &fixture.conversation_id,
             "Comment: keep the original title",
         );
-        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
-            automatically_apply: true,
-        })
-        .unwrap();
+        app.save_access_seed(crate::agent::Access::EditAutomatically)
+            .unwrap();
         let version = app
             .read_conversation(&fixture.conversation_id)
             .unwrap()
@@ -1581,7 +1405,7 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
             dispatched.captured_message_version,
             job.captured_message_version
         );
-        assert_eq!(manifest["automatically_apply_edits"], false);
+        assert_eq!(manifest["access"], "review_changes");
         // The capture record names messages by version; their text is in the admission input,
         // which dispatch refreshed with the later messages.
         let admitted = admitted_text(&db, &job.run_id);
@@ -1602,6 +1426,7 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
                 notes: Vec::new(),
                 base: Vec::new(),
             }),
+            None,
             &Cancellation::new(),
             &|| Ok(()),
         )
@@ -2896,7 +2721,7 @@ fn complete_job(app: &Workbench, job: &AgentRun, files: &[(&str, &str)]) {
     run.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
     edit_workspace(app, &run, files);
-    let output = output::FinalOutput::parse("Revised", false).unwrap();
+    let output = output::FinalOutput::parse("Revised").unwrap();
     output::commit(&app.core, &run, &output).unwrap();
 }
 
@@ -3201,8 +3026,14 @@ fn take_back_refuses_a_settled_request_and_a_shared_discussion_without_changes()
     assert_eq!(bodies(&app, &failed_chat), ["Failed request"]);
     assert_eq!(bodies(&app, &shared_chat), ["Shared request"]);
     let after = app.editing_activity(&fixture.specification_id).unwrap();
-    assert_eq!(job_of(&after, &failed.run_id).state, EditingJobState::Failed);
-    assert_eq!(job_of(&after, &shared.run_id).state, EditingJobState::Queued);
+    assert_eq!(
+        job_of(&after, &failed.run_id).state,
+        EditingJobState::Failed
+    );
+    assert_eq!(
+        job_of(&after, &shared.run_id).state,
+        EditingJobState::Queued
+    );
     assert_eq!(after.revision, before.revision);
 }
 

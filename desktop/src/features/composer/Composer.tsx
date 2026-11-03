@@ -29,7 +29,6 @@ import { useAgentRun } from "../agent/useRunData";
 import { WorkerRunArea } from "../agent/WorkerRunArea";
 import { isActiveStatus, isDismissibleFailure } from "../agent/runPresentation";
 import { useSpecificationEditing } from "../editing/useEditing";
-import { sessionDestination } from "../editing/oneSessionModel";
 import { useAgentModels } from "./AgentModels";
 import { selectedModel } from "./selectedModel";
 import { runAppCommand } from "../../app/appCommands";
@@ -59,7 +58,7 @@ import {
   toggleAnswerOnly,
   toggleChat,
 } from "./agentAddressing";
-import { ownAgent, ownerOf, recipientChoices, recipientName, recipientUnavailableText } from "./recipient";
+import { ownAgent, ownerOf, recipientChoices, recipientName } from "./recipient";
 import { ToChip } from "./ToChip";
 import { type CompletionItem, addressingSource, commandSource, extensionCommandItems } from "./completion";
 import { useAddressablePeople } from "./addressablePeople";
@@ -67,8 +66,8 @@ import { ComposerAttachments } from "./ComposerAttachments";
 import { ExcerptReplyChips } from "./ExcerptReplyChips";
 import { draftOwner } from "./composerSession";
 import { chooseCompact, compactUnavailableText, isCompactCommand } from "./compactCommand";
-import { ComposerApprovals } from "./ComposerApprovals";
-import { ComposerOptions, type LookAgainOption } from "./ComposerOptions";
+import { AccessChip } from "./AccessChip";
+import { ComposerOptions } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
 import { SkillInput } from "./SkillInput";
@@ -79,7 +78,7 @@ import { useTypingReport } from "./useTypingReport";
 
 import "./composer.css";
 
-/** The keys the composer names in its placeholder and tooltips, as this platform spells them. */
+/** The keys the composer names in its tooltips, as this platform spells them. */
 const enterKey = keyLabel("enter", currentPlatform);
 const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
 const lineBreakShortcut = shiftedKeyLabel("enter", currentPlatform);
@@ -110,7 +109,6 @@ export function Composer({
   suggestedPrompt = null,
   suggestions,
   leading,
-  lookAgain,
 }: {
   draft: Draft;
   presentation: ComposerPresentation;
@@ -128,8 +126,6 @@ export function Composer({
   suggestions?: ReadonlyArray<string>;
   /** A control at the start of the control row (Home: the project the discussion starts in). */
   leading?: ReactNode;
-  /** The look-again switch of a design request to your own agent, in the model menu (D14). */
-  lookAgain?: LookAgainOption;
 }) {
   const owner = draftOwner(draft);
   // A project discussion has no specification and so no editing state (SPEC-014 project discussions).
@@ -145,10 +141,6 @@ export function Composer({
   const newestReceipt = receiptJobOf(editing.activity, conversationId);
   // A request that changed nothing has nothing to report or retry.
   const receiptJob = newestReceipt?.state === "NoChanges" && !newestReceipt.can_retry ? null : newestReceipt;
-  const destination =
-    snapshot.to.kind !== "own_agent"
-      ? null
-      : sessionDestination(editing.activity, conversationId, hasContent(snapshot));
   const worker = editing.activity?.jobs.find(
     (job) =>
       job.mode === "SingleWorker" && job.conversation_id === conversationId && isActiveStatus(job.run.status),
@@ -196,6 +188,8 @@ export function Composer({
             cache.subscribe(entityKeys.editing(specificationId), refresh),
             cache.subscribe(entityKeys.sharing(specificationId), refresh),
           ]),
+      // A discussion without its own access follows the seed that Settings and other discussions set.
+      cache.subscribe(entityKeys.settings("Agent"), refresh),
       ...(specificationId === null || audience !== "Shared"
         ? []
         : [cache.subscribe(entityKeys.presence(specificationId), refresh)]),
@@ -569,11 +563,6 @@ export function Composer({
         onStopAsk={followUps.stopAsk}
         onRemove={followUps.remove}
       />
-      {snapshot.toNotice !== null && (
-        <p className="composer-to-notice" role="status">
-          {`${recipientUnavailableText(snapshot.toNotice)} · switched to your agent`}
-        </p>
-      )}
       {/* The field and its controls share one frame. */}
       <div
         className="composer-box"
@@ -612,13 +601,7 @@ export function Composer({
             label="Message"
             suggestedPrompt={snapshot.to.kind === "own_agent" && !running ? suggestedPrompt : null}
             suggestions={suggestions}
-            placeholder={
-              placeholder ??
-              placeholderFor(snapshot, toName, advice.resume, {
-                enter: enterKey,
-                steer: steerUnavailable === null ? steerShortcut : null,
-              })
-            }
+            placeholder={placeholder ?? placeholderFor(snapshot)}
             catalog={(operationId) => discoverSkills(operationId, owner, chosen?.provider ?? null)}
             catalogKey={chosen?.provider ?? ""}
             focusRequest={focusRequest + returnedFocus}
@@ -696,8 +679,6 @@ export function Composer({
               picker.current?.click();
             }}
           />
-          {/* The approval mode belongs to the chosen model's provider, whether or not the model is a choice. */}
-          {showsAgentControls && <ComposerApprovals provider={chosen?.provider ?? null} />}
           {/* The controls at the end wrap below the others as one group when the panel is narrow. */}
           <span className="composer-controls-end">
             {refining && (
@@ -727,11 +708,6 @@ export function Composer({
                 }}
               />
             )}
-            {destination !== null && (
-              <span className="composer-session-destination" role="status" title={destination}>
-                {destination}
-              </span>
-            )}
             {conversationId !== null && showsAgentControls && (
               <ContextMeter
                 conversationId={conversationId}
@@ -739,7 +715,8 @@ export function Composer({
                 fallbackProvider={selectedProvider}
               />
             )}
-            {showsAgentControls && <ComposerOptions session={session} lookAgain={lookAgain} />}
+            {showsAgentControls && <AccessChip session={session} />}
+            {showsAgentControls && <ComposerOptions session={session} />}
             {/* To and Send are one pill: the recipient on the neutral part, Send on the accent part. */}
             <span className="composer-send-pill" data-joined={starting ? undefined : true}>
               {!starting && (

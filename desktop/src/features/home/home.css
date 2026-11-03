@@ -33,23 +33,10 @@
   min-width: 0;
 }
 
-/* The project's folder under its name. */
-.home-path {
-  margin: var(--space-1) 0 0;
-  font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
-}
-
 .home-title {
   margin: 0;
   font-size: var(--font-size-title);
   font-weight: var(--font-weight-semibold);
-}
-
-/* "2 need you · 2 working" under the title (prototype `.pg .sub`). */
-.home-subtitle {
-  margin: 2px 0 0;
-  color: var(--color-text-secondary);
 }
 
 /* The start composer: the discussion composer as a card (prototype `.startc`), its project the first control of its row. */

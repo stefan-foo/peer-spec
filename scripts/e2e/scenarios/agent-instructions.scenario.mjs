@@ -1,6 +1,8 @@
-// Instructions sent (SPEC-020 T2/T3, REQ-132): Settings > Prompts (the three templates) and the run
-// line's "Instructions sent" button after one scripted turn (closed, opened, an untrusted entry opened);
-// a second turn in the same discussion shows its instructions as unchanged (SPEC-026 D4, SCN-419).
+// Instructions sent (SPEC-020 T2/T3, REQ-132, SPEC-035 D11): Settings > Agent (the Access pop-up and
+// the Instructions field, which saves when it loses focus) and the run line's "Instructions sent"
+// button after one scripted turn (closed, opened, an untrusted entry opened); a second turn in the
+// same discussion shows its instructions as unchanged (SPEC-026 D4, SCN-419); a third turn sends the
+// saved instructions ahead of the message, and its Prompt part shows them.
 // Each state is captured at the default window size and at 900 px.
 
 import { randomUUID } from "node:crypto";
@@ -18,7 +20,7 @@ import {
 
 export const name = "agent-instructions";
 export const description =
-  "Settings > Prompts names the three templates; a scripted turn's run line has an Instructions sent button that opens its parts (an untrusted entry opened); the next turn's instructions read as unchanged; screenshots at the default size and at 900 px";
+  "Settings > Agent has the Access pop-up and an Instructions field that saves on blur; a scripted turn's run line has an Instructions sent button that opens its parts (an untrusted entry opened); the next turn's instructions read as unchanged; a later turn's Prompt part starts with the saved instructions; screenshots at the default size and at 900 px";
 
 const QUESTION = "Question about instructions";
 const VIEW = ".settings-view";
@@ -91,20 +93,30 @@ async function checkControls(window, scope, description) {
   if (pointers.length > 0) console.log(`    ${description}: hand cursor on ${JSON.stringify(pointers)}`);
 }
 
-async function checkSettingsPrompts(window) {
+const SAVED_INSTRUCTIONS = "Answer in German.";
+
+async function checkSettingsAgent(window) {
   await openSettings(window);
-  await window.clickByName("Prompts", { role: "option" });
-  await window.waitForSelector(`${VIEW} .settings-code-editor`, { timeout: 30_000 });
-  const labels = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${VIEW} [role=tablist] [role=tab], ${VIEW} [role=radiogroup] [role=radio], ${VIEW} .segmented button`)})].map((entry) => entry.textContent.trim())`);
-  console.log(`    action labels: ${JSON.stringify(labels)}`);
-  for (const expected of ["/ask messages", "Messages to your agent", "Steer"]) {
-    if (!(await window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}).innerText.includes(${JSON.stringify(expected)})`))) {
-      throw new StepFailure(`The prompts page lacks the label ${JSON.stringify(expected)}.`);
+  await window.clickByName("Agent", { role: "option" });
+  const field = `${VIEW} textarea[aria-label="Instructions"]`;
+  await window.waitForSelector(field, { timeout: 30_000 });
+  const access = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${VIEW} select[aria-label="Access"] option`)})].map((entry) => entry.textContent.trim())`);
+  if (JSON.stringify(access) !== JSON.stringify(["Review changes", "Edit automatically", "Full access"])) {
+    throw new StepFailure(`The Access pop-up offers ${JSON.stringify(access)}.`);
+  }
+  for (const gone of ["Agent mode for new specifications", "Comment prompts"]) {
+    if (await window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}).innerText.includes(${JSON.stringify(gone)})`)) {
+      throw new StepFailure(`The Agent page still shows ${JSON.stringify(gone)}.`);
     }
   }
+  // The field saves when it loses focus: no Save button, no draft to discard.
+  await window.click(field);
+  await window.type(SAVED_INSTRUCTIONS);
+  await window.press("Tab");
+  await window.waitUntil("the instructions to be saved", async () => (await invoke(window, "agent_instructions")) === SAVED_INSTRUCTIONS, { timeout: 15_000 });
   await atBothSizes(window, async (suffix) => {
-    await window.screenshot(`04-prompts${suffix}`);
-    await checkControls(window, VIEW, `Prompts${suffix}`);
+    await window.screenshot(`04-agent${suffix}`);
+    await checkControls(window, VIEW, `Agent${suffix}`);
   });
 }
 
@@ -185,6 +197,27 @@ async function checkInstructionsSent(window, specificationId) {
   await window.waitUntil("the sheet to close", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null`));
 }
 
+/** A third turn sends the saved instructions ahead of the message (SPEC-035 D11); the Prompt part shows them. */
+async function checkInstructionsInPrompt(window, conversationId, answers) {
+  await askAgain(window, conversationId, "A third question");
+  await window.waitUntil("the third answer to arrive", async () => (await answers()) === 3, { timeout: 60_000 });
+  const CONTROL = `article.is-agent ${INSTRUCTIONS_BUTTON}`;
+  await window.waitUntil("a third Instructions sent control", () =>
+    window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelectorAll(${JSON.stringify(CONTROL)}).length === 3`),
+  { timeout: 30_000 });
+  await window.evaluateInFrame(TRANSCRIPT_FRAME, `[...document.querySelectorAll(${JSON.stringify(CONTROL)})].at(-1).click()`);
+  await window.waitForSelector(`${DIALOG} [role=region][aria-label="Instructions sent"]`);
+  await setPart(window, `${DIALOG} .agent-input-parts`, "Prompt", true);
+  const prompt = await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}).innerText`);
+  const [instructionsAt, messageAt] = [prompt.indexOf(SAVED_INSTRUCTIONS), prompt.indexOf("A third question")];
+  if (instructionsAt < 0 || messageAt < instructionsAt) {
+    throw new StepFailure(`The turn's Prompt part does not hold the saved instructions ahead of the message: ${JSON.stringify(prompt.slice(0, 400))}`);
+  }
+  await window.screenshot("12-run-input-with-instructions");
+  await window.press("Escape");
+  await window.waitUntil("the sheet to close", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null`));
+}
+
 /** Asks the discussion's own agent `body` again, in the same discussion. */
 async function askAgain(window, conversationId, body) {
   let draft = await invoke(window, "start_reply_draft", { conversation_id: conversationId, draft_id: randomUUID() });
@@ -212,6 +245,7 @@ export async function run(app) {
   await askAgain(window, turn.conversation_id, "A second question");
   await window.waitUntil("the second answer to arrive", async () => (await answers()) === 2, { timeout: 60_000 });
 
-  await checkSettingsPrompts(window);
+  await checkSettingsAgent(window);
   await checkInstructionsSent(window, specification.id);
+  await checkInstructionsInPrompt(window, turn.conversation_id, answers);
 }

@@ -42,6 +42,10 @@
 //!
 //! Steps: `{"respond": <result>}`, `{"error": <error>}`, `{"emit": <frame>}`, `{"sleep_ms": n}`,
 //! `{"wait_file": "<path>"}`, `{"touch": "<path>"}`, `{"write": {"path": ..., "contents": ...}}` (creating the file's folders),
+//! `{"mcp_call": {"server": "<name>", "tool": "<tool>", "arguments": {...}}}` (calls the tool on the
+//! streamable HTTP MCP server the spawn's `-c` overrides name for `<name>`, with its bearer token,
+//! and puts the JSON-RPC `result`, or `{"isError": true, "error": …}`, at `/mcp_result` of the
+//! frame for the following steps; the call waits up to 60 s),
 //! `{"delete": "<file or folder>"}`, `{"rename": {"from": ..., "to": ...}}` (creating the target's folders),
 //! `{"read": true}` (consume one line, recorded in `requests`; with `{"read": "frame"}` the line
 //! becomes the frame of the following steps), `{"exit": code}`,
@@ -54,7 +58,8 @@
 //! Templates: in `respond`, `error`, `emit`, `write`, `delete`, `rename` and `touch`, a string that is exactly
 //! `${<pointer>}` becomes the JSON value at that pointer of the frame being handled (`${/id}` is its
 //! id); `${<pointer>}` inside a longer string is replaced by the value's text. `${cwd}` names the
-//! fake's working directory for provider-neutral workspace editing fixtures.
+//! fake's working directory for provider-neutral workspace editing fixtures. `${pid}` is the fake's process id, which tells
+//! the threads of two fake processes apart when their working directory is the same.
 
 use serde_json::{Value, json};
 use std::fs::OpenOptions;
@@ -85,6 +90,7 @@ fn main() {
         return;
     }
     let mut server = Server {
+        arguments: arguments.clone(),
         log: path_of(&script, "log"),
         requests: path_of(&script, "requests"),
         stdout: std::io::stdout(),
@@ -186,6 +192,8 @@ fn holds(condition: &Value, frame: &Value) -> bool {
 }
 
 struct Server {
+    /// The spawn's arguments, where `mcp_call` finds a server's url and token.
+    arguments: Vec<String>,
     log: Option<PathBuf>,
     requests: Option<PathBuf>,
     stdout: std::io::Stdout,
@@ -379,9 +387,78 @@ impl Server {
                 }});
                 self.emit(&response);
             }
+            "mcp_call" => {
+                let argument = expand(argument, frame);
+                let server = argument["server"].as_str().unwrap_or("peerspec");
+                let result = mcp_call(
+                    &self.arguments,
+                    server,
+                    &argument["tool"],
+                    &argument["arguments"],
+                );
+                frame["mcp_result"] = result;
+            }
             "stall" => self.idle(None),
             _ => fail(&format!("unknown step {action}")),
         }
+    }
+}
+
+/// The JSON string that follows `key` in `text`, as Codex's `-c` TOML inline tables write it.
+fn toml_string_after(text: &str, key: &str) -> Option<String> {
+    let start = text.find(key)? + key.len();
+    serde_json::Deserializer::from_str(&text[start..])
+        .into_iter::<String>()
+        .next()?
+        .ok()
+}
+
+/// Calls `tool` with `arguments` on the HTTP MCP server named `server` in the spawn's overrides
+/// (`mcp_servers.<server>={url=…,http_headers={Authorization=…}}` or inside `mcp_servers={…}`).
+fn mcp_call(spawn_arguments: &[String], server: &str, tool: &Value, arguments: &Value) -> Value {
+    use std::io::Read;
+    let table = format!("{server}={{url=");
+    let Some(entry) = spawn_arguments.iter().find_map(|argument| {
+        argument
+            .find(&table)
+            .map(|index| &argument[index + server.len() + 1..])
+    }) else {
+        fail("mcp_call: the spawn names no such HTTP MCP server");
+    };
+    let url = toml_string_after(entry, "url=").unwrap_or_else(|| fail("mcp_call: no url"));
+    let authorization =
+        toml_string_after(entry, "Authorization=").unwrap_or_else(|| fail("mcp_call: no token"));
+    let address = url
+        .strip_prefix("http://")
+        .and_then(|rest| rest.split_once('/'))
+        .map(|(address, _)| address.to_owned())
+        .unwrap_or_else(|| fail("mcp_call: not an http url"));
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": tool, "arguments": arguments}})
+    .to_string();
+    let mut stream =
+        std::net::TcpStream::connect(&address).unwrap_or_else(|_| fail("mcp_call: cannot connect"));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: {authorization}\r\n\
+         Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream
+        .write_all(request.as_bytes())
+        .unwrap_or_else(|_| fail("mcp_call: cannot send"));
+    let mut answer = String::new();
+    stream
+        .read_to_string(&mut answer)
+        .unwrap_or_else(|_| fail("mcp_call: no answer"));
+    let message = answer
+        .split_once("\r\n\r\n")
+        .and_then(|(_, body)| serde_json::from_str::<Value>(body).ok())
+        .unwrap_or(Value::Null);
+    match message.get("result") {
+        Some(result) => result.clone(),
+        None => json!({"isError": true, "error": message}),
     }
 }
 
@@ -475,6 +552,9 @@ fn expand(template: &Value, frame: &Value) -> Value {
 }
 
 fn template_value(pointer: &str, frame: &Value) -> Option<Value> {
+    if pointer == "pid" {
+        return Some(json!(std::process::id()));
+    }
     if pointer == "cwd" {
         return Some(json!(
             std::env::current_dir().expect("fake provider has a working directory")

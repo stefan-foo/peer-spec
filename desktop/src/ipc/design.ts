@@ -5,7 +5,6 @@ import type {
   DesignDraft,
   DesignDraftInput,
   DesignEdit,
-  DesignLookAgainPreference,
   DesignMessage,
   DesignPictureClip,
   DesignPlaceTarget,
@@ -27,19 +26,6 @@ import { call } from "./host";
 /** Saves the visible design as PNG through the native file dialog; cancellation writes nothing. */
 export function exportDesignPicture(viewId: string, clip: DesignPictureClip): Promise<void> {
   return call("export_design_picture", { view_id: viewId, clip });
-}
-
-/**
- * `design_look_again`: whether a new design request looks again at the agent's result, the person's
- * default on this device (on until turned off, SPEC-024 REQ-185.5).
- */
-export function designLookAgain(): Promise<DesignLookAgainPreference> {
-  return call("design_look_again");
-}
-
-/** `save_design_look_again`: saves that default when the tray's or the dialog's switch changes. */
-export function saveDesignLookAgain(preference: DesignLookAgainPreference): Promise<void> {
-  return call("save_design_look_again", { preference });
 }
 
 /**

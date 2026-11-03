@@ -37,10 +37,8 @@ pub(super) struct PreviewFailure {
 pub(super) enum FailureCause {
     /// The current files, retained objects or resource bounds do not allow this application.
     Source,
-    /// The relocated change no longer matches its lines; an opted-in agent may reconcile it.
-    ReconcilableOverlap,
     /// An active extension's validator refused a proposed file (SPEC-031 §4). The proposal is
-    /// not conflicted; it waits for review and is never reconciled.
+    /// not conflicted; it waits for review.
     Validator,
 }
 impl From<WorkbenchError> for PreviewFailure {
@@ -77,13 +75,13 @@ type Validated<'a> = (&'a ActiveProgram, &'a str, Result<Checked, Refusal>);
 /// (`None` for a new file). Deny by default: a validator cannot check text that is not UTF-8.
 fn claim<'a>(
     validated: &mut Vec<Validated<'a>>,
-    claims: Option<&'a Claims>,
+    claims: &'a Claims,
     relative: &'a str,
     base: Option<String>,
     proposed: Vec<u8>,
     digest: &str,
 ) {
-    let Some(validator) = claims.and_then(|claims| claims.validator(relative)) else {
+    let Some(validator) = claims.validator(relative) else {
         return;
     };
     let checked = String::from_utf8(proposed)
@@ -101,6 +99,67 @@ fn claim<'a>(
     validated.push((validator, relative, checked));
 }
 
+/// What the validators say about a turn change an agent made in place (SPEC-035): every
+/// `Modified` or `Added` file that is not undone, checked as [`prepare_checked`] checks a pending
+/// proposal's, with the turn's before and after text from the object store. Returns every
+/// refusal and the model changes in entry order; the change stays applied either way.
+///
+/// Reads object files and runs validators; the caller holds no lock.
+pub(super) fn validate_turn_change(
+    core: &CoreState,
+    proposal: &Proposal,
+) -> Result<(Vec<Refusal>, Vec<ModelChange>), WorkbenchError> {
+    let claims = core.plugin_claims()?;
+    let directory = core.objects().directory();
+    let mut validated = Vec::new();
+    for entry in &proposal.entries {
+        if proposal.summary.undone_paths.contains(&entry.relative_path) {
+            continue;
+        }
+        let Some(after) = entry.after_digest.as_deref() else {
+            continue;
+        };
+        if claims.validator(&entry.relative_path).is_none() {
+            continue;
+        }
+        let base = match entry.before_digest.as_deref() {
+            Some(before) => {
+                String::from_utf8(persistence::object(directory, before)?).ok()
+            }
+            None => None,
+        };
+        claim(
+            &mut validated,
+            &claims,
+            &entry.relative_path,
+            base,
+            persistence::object(directory, after)?,
+            after,
+        );
+    }
+    let mut refusals = Vec::new();
+    let mut model_changes = Vec::new();
+    for (validator, relative_path, checked) in validated {
+        match checked {
+            Ok(checked) => {
+                let Validation { verdict, changes } = core.validate_proposed(
+                    validator,
+                    relative_path,
+                    checked.base.as_deref(),
+                    &checked.proposed,
+                    &checked.digest,
+                );
+                model_changes.extend(changes);
+                if let Verdict::Refused(refusal) = verdict {
+                    refusals.push(refusal);
+                }
+            }
+            Err(refusal) => refusals.push(refusal),
+        }
+    }
+    Ok((refusals, model_changes))
+}
+
 /// `previous` is the proposal's latest source operation, read by the caller.
 ///
 /// After the affected files are checked, each `Modified` or `Added` file whose name an active
@@ -114,32 +173,9 @@ pub(super) fn prepare_checked(
     proposal: &Proposal,
     root_path: &str,
 ) -> Result<PreparedPreview, PreviewFailure> {
-    prepare(core, previous, proposal, root_path, true)
-}
-
-/// [`prepare_checked`] without the validators, for answers that cannot depend on them: whether
-/// the current files allow the application, or how they conflict with it.
-pub(super) fn prepare_source(
-    core: &CoreState,
-    previous: Option<SourceOperation>,
-    proposal: &Proposal,
-    root_path: &str,
-) -> Result<PreparedPreview, PreviewFailure> {
-    prepare(core, previous, proposal, root_path, false)
-}
-
-/// [`prepare_checked`], running the validators only when `validate` is set.
-fn prepare(
-    core: &CoreState,
-    previous: Option<SourceOperation>,
-    proposal: &Proposal,
-    root_path: &str,
-    validate: bool,
-) -> Result<PreparedPreview, PreviewFailure> {
     let objects = core.objects();
     let directory = objects.directory();
-    let claims = validate.then(|| core.plugin_claims()).transpose()?;
-    let claims = claims.as_deref();
+    let claims = core.plugin_claims()?;
     // Each validated file in entry order.
     let mut validated: Vec<Validated<'_>> = Vec::new();
     let remaining = previous
@@ -164,7 +200,7 @@ fn prepare(
                 let added = persistence::object(directory, added_digest)?;
                 claim(
                     &mut validated,
-                    claims,
+                    &claims,
                     &replacement.relative_path,
                     None,
                     added,
@@ -206,11 +242,7 @@ fn prepare(
                     "{}: {}",
                     replacement.relative_path, error.message
                 )),
-                cause: if error.eligible {
-                    FailureCause::ReconcilableOverlap
-                } else {
-                    FailureCause::Source
-                },
+                cause: FailureCause::Source,
                 refusals: Vec::new(),
                 model_changes: Vec::new(),
             })?;
@@ -228,7 +260,7 @@ fn prepare(
         });
         claim(
             &mut validated,
-            claims,
+            &claims,
             &replacement.relative_path,
             Some(current_source),
             after.into_bytes(),
@@ -293,8 +325,7 @@ fn prepare(
 }
 
 /// A `Deleted` entry's target as review saw it: its current bytes and identity must be those the
-/// proposal recorded. A changed target is a conflict under every policy and never relocated, so
-/// it is not eligible for reconciliation either (SPEC-016 REQ-104.1).
+/// proposal recorded. A changed target is a conflict and never relocated (SPEC-016 REQ-104.1).
 fn unchanged_deleted_target(
     root: &File,
     proposal: &Proposal,
@@ -552,6 +583,29 @@ pub(super) fn detail(
     root_path: &str,
 ) -> Result<ProposalDetail, WorkbenchError> {
     let directory = core.objects().directory();
+    if proposal.summary.applied_in_place {
+        let live = proposal.summary.reverted_by.is_none();
+        let checked = if live {
+            Some(validate_turn_change(core, &proposal)?)
+        } else {
+            None
+        };
+        let run_id = proposal.summary.origin.run_id().map(str::to_owned);
+        let mut detail = persistence::detail(directory, proposal, records)?;
+        if let Some((refusals, model_changes)) = checked {
+            if let Some(first) = refusals.first() {
+                // A validator's message is written for people as it stands (SPEC-031 §4).
+                detail.acceptance_diagnostic =
+                    Some(format!("Problems found in this change: {}", first.message));
+                detail.exhausted_fix_attempts = match run_id {
+                    Some(run_id) => crate::agent::exhausted_fix_attempts(&*core.reads()?, &run_id)?,
+                    None => None,
+                };
+            }
+            detail.model_changes = model_changes;
+        }
+        return Ok(detail);
+    }
     if !matches!(
         proposal.summary.status,
         ProposalStatus::Pending | ProposalStatus::Conflicted

@@ -354,7 +354,6 @@ pub(super) fn design_note(message: WireUuid, attachment: WireUuid) -> DesignNote
             viewport_width: 393,
             viewport_height: 852,
             size_name: None,
-            look_again: true,
             blocked: Vec::new(),
             places: vec![WireDesignPlace {
                 number: 1,

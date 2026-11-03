@@ -1,0 +1,433 @@
+//! Peer Spec's own tools for agents (SPEC-035 D7): one MCP server over streamable HTTP on the
+//! loopback interface, which every provider gets through its standard MCP configuration under the
+//! name [`SERVER_NAME`] (`extensions::McpServer` with `McpTransport::Http`). Extension servers stay
+//! stdio servers of their own.
+//!
+//! - **The listener** is bound once per opened workbench, on `127.0.0.1` at a port the system
+//!   picks, when the first turn that offers the tools is prepared ([`PeerSpecTools::offer`]);
+//!   never by a view. It is a minimal HTTP/1.1 server ([`http`]): `POST /mcp` with one JSON-RPC
+//!   message answers `application/json`, or 202 for a notification or response; `GET` and
+//!   `DELETE` answer 405. A request with an `Origin` that is not a loopback address is refused.
+//!   One thread accepts; each connection is served by a thread of its own, at most
+//!   [`MAXIMUM_CONNECTIONS`] at once, and closed after its answer.
+//! - **Tokens.** Each agent context gets one bearer token for the workbench's life, the lifetime
+//!   of its providers' MCP configuration: Claude Code keeps its process across turns, because its
+//!   launch arguments do not change. A request without a known token is refused (401).
+//! - **Attribution.** A token leads to its context, and the context to its single live turn
+//!   ([`PeerSpecTools::hold`], held by the run's worker while its provider runs): the turn's run,
+//!   specification and working folder. A tool call while no turn or more than one turn of the
+//!   context runs is a tool error.
+//! - **Methods:** `initialize`, `ping`, `tools/list` and `tools/call`; any other request is a
+//!   JSON-RPC "method not found" error. The tools never ask for approval: each provider's
+//!   configuration allows the server (SPEC-035 D1).
+//!
+//! Ownership: [`PeerSpecTools`] is part of [`CoreState`]; the threads hold it weakly and
+//! [`PeerSpecTools::close`] (the workbench's drop) stops and joins them, after the pending looks
+//! were ended (`design::look::Looks::close`).
+//!
+//! Dependency direction: `agent` turns and compaction call [`PeerSpecTools::offer`] and
+//! [`PeerSpecTools::hold`]; the tools call into `design::look`.
+
+mod http;
+
+use super::extensions::{McpServer, McpTransport};
+use crate::execution::recover_lock;
+use crate::{Cancellation, CoreState, WorkbenchError};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::Write;
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+/// The MCP server name of Peer Spec's own tools in every provider's configuration.
+pub(crate) const SERVER_NAME: &str = "peerspec";
+/// The tool that renders a design screen for the agent (`design::look`).
+pub(crate) const LOOK_TOOL: &str = "look_at_design";
+/// [`LOOK_TOOL`] as Claude Code names it (`mcp__<server>__<tool>`).
+pub(crate) const CLAUDE_LOOK_TOOL: &str = "mcp__peerspec__look_at_design";
+/// [`LOOK_TOOL`] as OpenCode names it over ACP (`<server>_<tool>`, probe `mcp-probes.md`).
+pub(crate) const ACP_LOOK_TOOL: &str = "peerspec_look_at_design";
+/// Most connections served at once; a further one is answered 503 at once.
+const MAXIMUM_CONNECTIONS: usize = 16;
+/// The protocol versions the server speaks, newest first; an `initialize` that asks for another
+/// gets the second (the version every installed provider was probed with).
+const PROTOCOL_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+/// How long a close waits to wake the accepting thread.
+const WAKE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The turn that holds an agent context now: what a tool call of its provider acts for.
+#[derive(Clone, Debug)]
+pub(crate) struct LiveTurn {
+    pub run_id: String,
+    pub specification_id: String,
+    /// The folder the turn's agent works in: its private copy of the specification folder, or the
+    /// specification folder itself for an in-place turn.
+    pub folder: PathBuf,
+    /// The design request's viewport the turn acts on, if any: the default size of a look.
+    pub viewport: Option<(u32, u32)>,
+    pub cancellation: Cancellation,
+}
+
+/// Peer Spec's tool server of one workbench: see the module documentation.
+#[derive(Default)]
+pub(crate) struct PeerSpecTools {
+    state: Mutex<ToolsState>,
+}
+
+#[derive(Default)]
+struct ToolsState {
+    listener: Option<Listening>,
+    closed: bool,
+    /// Bearer token → agent context.
+    tokens: HashMap<String, String>,
+    /// Agent context → its bearer token.
+    contexts: HashMap<String, String>,
+    /// Agent context → the turns that hold it now (normally one).
+    live: HashMap<String, Vec<LiveTurn>>,
+}
+
+/// The bound listener and its threads.
+struct Listening {
+    url: String,
+    address: SocketAddr,
+    stop: Arc<AtomicBool>,
+    accepting: Option<JoinHandle<()>>,
+    connections: Arc<Mutex<Vec<JoinHandle<()>>>>,
+}
+
+/// A turn's hold on its context's tool calls; dropping it ends them for the turn.
+pub(crate) struct TurnHold<'a> {
+    tools: &'a PeerSpecTools,
+    context_id: String,
+    run_id: String,
+}
+
+impl Drop for TurnHold<'_> {
+    fn drop(&mut self) {
+        let mut state = recover_lock(&self.tools.state);
+        if let Some(turns) = state.live.get_mut(&self.context_id) {
+            turns.retain(|turn| turn.run_id != self.run_id);
+            if turns.is_empty() {
+                state.live.remove(&self.context_id);
+            }
+        }
+    }
+}
+
+impl PeerSpecTools {
+    /// The tool server entry of a session of `context_id`, with the context's token (minted at
+    /// its first offer). Binds the listener at the first offer of the workbench.
+    ///
+    /// Errors: `Unavailable` when the workbench is closing or no loopback port can be bound.
+    pub(in crate::agent) fn offer(
+        &self,
+        core: &Arc<CoreState>,
+        context_id: &str,
+    ) -> Result<McpServer, WorkbenchError> {
+        let mut state = recover_lock(&self.state);
+        if state.closed {
+            return Err(WorkbenchError::Unavailable(
+                "Peer Spec is closing, so no agent turn can start.".into(),
+            ));
+        }
+        if state.listener.is_none() {
+            state.listener = Some(listen(Arc::downgrade(core))?);
+        }
+        let token = match state.contexts.get(context_id) {
+            Some(token) => token.clone(),
+            None => {
+                let token = format!(
+                    "{}{}",
+                    uuid::Uuid::new_v4().simple(),
+                    uuid::Uuid::new_v4().simple()
+                );
+                state.contexts.insert(context_id.to_owned(), token.clone());
+                state.tokens.insert(token.clone(), context_id.to_owned());
+                token
+            }
+        };
+        let url = state
+            .listener
+            .as_ref()
+            .expect("the listener was bound above")
+            .url
+            .clone();
+        Ok(McpServer {
+            name: SERVER_NAME.into(),
+            transport: McpTransport::Http { url, token },
+        })
+    }
+
+    /// Makes `turn` the live turn of `context_id` until the returned hold drops.
+    pub(crate) fn hold(&self, context_id: &str, turn: LiveTurn) -> TurnHold<'_> {
+        let run_id = turn.run_id.clone();
+        recover_lock(&self.state)
+            .live
+            .entry(context_id.to_owned())
+            .or_default()
+            .push(turn);
+        TurnHold {
+            tools: self,
+            context_id: context_id.to_owned(),
+            run_id,
+        }
+    }
+
+    /// Stops the listener and joins its threads; no tool is offered afterwards. A connection
+    /// waiting for a look ends once the looks were closed (`Looks::close`), which the caller does
+    /// first. Idempotent.
+    pub(crate) fn close(&self) {
+        let listening = {
+            let mut state = recover_lock(&self.state);
+            state.closed = true;
+            state.listener.take()
+        };
+        let Some(mut listening) = listening else {
+            return;
+        };
+        listening.stop.store(true, Ordering::Release);
+        // Wakes the accepting thread, which sees the stop before it serves anything.
+        let _ = TcpStream::connect_timeout(&listening.address, WAKE_TIMEOUT);
+        let current = std::thread::current().id();
+        let mut threads: Vec<JoinHandle<()>> =
+            recover_lock(&listening.connections).drain(..).collect();
+        threads.extend(listening.accepting.take());
+        for thread in threads {
+            // The last holder of the core may drop it on a connection's own thread.
+            if thread.thread().id() != current {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    /// Whether `token` belongs to an agent context.
+    fn knows(&self, token: &str) -> bool {
+        recover_lock(&self.state).tokens.contains_key(token)
+    }
+
+    /// The single live turn of the context of `token`. Errors: the tool error for the agent.
+    fn live_turn(&self, token: &str) -> Result<LiveTurn, &'static str> {
+        let state = recover_lock(&self.state);
+        let turns = state
+            .tokens
+            .get(token)
+            .and_then(|context| state.live.get(context))
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        match turns {
+            [turn] => Ok(turn.clone()),
+            [] => Err("Peer Spec's tools answer only while one of your turns is running."),
+            _ => Err(
+                "More than one turn of this agent is running, so Peer Spec cannot tell which one asks.",
+            ),
+        }
+    }
+}
+
+impl Drop for PeerSpecTools {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// Binds the loopback listener and starts its accepting thread.
+fn listen(core: Weak<CoreState>) -> Result<Listening, WorkbenchError> {
+    let unavailable = |error: std::io::Error| {
+        WorkbenchError::Unavailable(format!(
+            "Peer Spec could not offer its tools to the agent ({error}). No agent turn was started."
+        ))
+    };
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(unavailable)?;
+    let address = listener.local_addr().map_err(unavailable)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let connections = Arc::new(Mutex::new(Vec::new()));
+    let accepting = std::thread::Builder::new()
+        .name("peer-tools-accept".into())
+        .spawn({
+            let (stop, connections) = (stop.clone(), connections.clone());
+            move || accept(listener, &core, &stop, &connections)
+        })
+        .map_err(unavailable)?;
+    Ok(Listening {
+        url: format!("http://{address}/mcp"),
+        address,
+        stop,
+        accepting: Some(accepting),
+        connections,
+    })
+}
+
+/// Accepts connections until stopped, each served on a thread of its own.
+fn accept(
+    listener: TcpListener,
+    core: &Weak<CoreState>,
+    stop: &AtomicBool,
+    connections: &Mutex<Vec<JoinHandle<()>>>,
+) {
+    for stream in listener.incoming() {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(mut stream) = stream else {
+            continue;
+        };
+        let mut threads = recover_lock(connections);
+        threads.retain(|thread| !thread.is_finished());
+        if threads.len() >= MAXIMUM_CONNECTIONS {
+            drop(threads);
+            let _ = http::respond(&mut stream, &http::Response::status(503, "Busy"));
+            continue;
+        }
+        let core = core.clone();
+        match std::thread::Builder::new()
+            .name("peer-tools-connection".into())
+            .spawn(move || serve(stream, &core))
+        {
+            Ok(thread) => threads.push(thread),
+            Err(error) => crate::diagnostics_log::warning(
+                "agent.tools",
+                format_args!("a tool connection was not served ({})", error.kind()),
+            ),
+        }
+    }
+}
+
+/// Reads one request from `stream`, answers it and closes the connection.
+fn serve(mut stream: TcpStream, core: &Weak<CoreState>) {
+    let response = match http::read(&mut stream) {
+        Ok(request) => match core.upgrade() {
+            Some(core) => answer(&core, &request),
+            None => http::Response::status(503, "Peer Spec is closing"),
+        },
+        Err(response) => response,
+    };
+    if let Err(error) = http::respond(&mut stream, &response).and_then(|()| stream.flush()) {
+        crate::diagnostics_log::warning(
+            "agent.tools",
+            format_args!("a tool answer was not delivered ({})", error.kind()),
+        );
+    }
+}
+
+/// The HTTP answer to `request`.
+fn answer(core: &CoreState, request: &http::Request) -> http::Response {
+    if request.path != "/mcp" {
+        return http::Response::status(404, "Not Found");
+    }
+    if request.method != "POST" {
+        return http::Response::status(405, "Method Not Allowed").header("Allow", "POST");
+    }
+    if request
+        .header("origin")
+        .is_some_and(|origin| !http::is_loopback_origin(origin))
+    {
+        return http::Response::status(403, "Forbidden");
+    }
+    let tools = core.peer_spec_tools();
+    let Some(token) = request
+        .header("authorization")
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|token| tools.knows(token))
+    else {
+        return http::Response::status(401, "Unauthorized").header("WWW-Authenticate", "Bearer");
+    };
+    let message: Value = match serde_json::from_slice(&request.body) {
+        Ok(message) => message,
+        Err(_) => return http::Response::json(&error(Value::Null, -32700, "Parse error")),
+    };
+    match dispatch(core, token, &message) {
+        Some(reply) => http::Response::json(&reply),
+        None => http::Response::status(202, "Accepted"),
+    }
+}
+
+/// The JSON-RPC reply to `message` from the context of `token`; `None` for a notification or a
+/// response, which are accepted without a reply.
+fn dispatch(core: &CoreState, token: &str, message: &Value) -> Option<Value> {
+    let Some(object) = message.as_object() else {
+        return Some(error(Value::Null, -32600, "Invalid Request"));
+    };
+    let Some(id) = object.get("id").filter(|id| !id.is_null()).cloned() else {
+        return None;
+    };
+    if object.contains_key("result") || object.contains_key("error") {
+        return None;
+    }
+    let params = &message["params"];
+    let result = match message["method"].as_str() {
+        Some("initialize") => {
+            let asked = params["protocolVersion"].as_str();
+            let version = PROTOCOL_VERSIONS
+                .into_iter()
+                .find(|version| Some(*version) == asked)
+                .unwrap_or(PROTOCOL_VERSIONS[1]);
+            json!({
+                "protocolVersion": version,
+                "capabilities": {"tools": {"listChanged": false}},
+                "serverInfo": {"name": SERVER_NAME, "title": "Peer Spec", "version": env!("CARGO_PKG_VERSION")},
+            })
+        }
+        Some("ping") => json!({}),
+        Some("tools/list") => json!({"tools": [look_tool()]}),
+        Some("tools/call") => match params["name"].as_str() {
+            Some(LOOK_TOOL) => call_look(core, token, &params["arguments"]),
+            _ => return Some(error(id, -32602, "Unknown tool")),
+        },
+        _ => return Some(error(id, -32601, "Method not found")),
+    };
+    Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+/// The `tools/list` entry of [`LOOK_TOOL`]. Its description is the agent's guidance on when to
+/// look.
+fn look_tool() -> Value {
+    use crate::design::look::{MAXIMUM_LOOK_EDGE, MINIMUM_LOOK_EDGE};
+    json!({
+        "name": LOOK_TOOL,
+        "title": "Look at a design",
+        "description": "Shows a design screen of the specification you are working on as your working folder has it now, and returns a picture of it. Call it when you need to see how a screen looks, for example after changing its layout or styles; a change of words alone does not need it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "screen": {"type": "string", "description": "The design's path relative to the specification folder, for example designs/checkout.html."},
+                "width": {"type": "integer", "minimum": MINIMUM_LOOK_EDGE, "maximum": MAXIMUM_LOOK_EDGE, "description": "The window width in CSS pixels. Defaults to the size the person asked about, otherwise 1280."},
+                "height": {"type": "integer", "minimum": MINIMUM_LOOK_EDGE, "maximum": MAXIMUM_LOOK_EDGE, "description": "The window height in CSS pixels. Defaults to the size the person asked about, otherwise 10/16 of the width."},
+            },
+            "required": ["screen"],
+            "additionalProperties": false,
+        },
+        "annotations": {"readOnlyHint": true, "openWorldHint": false},
+    })
+}
+
+/// The `tools/call` result of a look of the live turn of `token`: the picture and "‹screen› at
+/// W × H", or a tool error.
+fn call_look(core: &CoreState, token: &str, arguments: &Value) -> Value {
+    let seen = core
+        .peer_spec_tools()
+        .live_turn(token)
+        .map_err(str::to_owned)
+        .and_then(|turn| crate::design::look::look_at_design(core, &turn, arguments));
+    match seen {
+        Ok(seen) => json!({"content": [
+            {"type": "image", "mimeType": seen.media_type,
+             "data": crate::base64::encode(&seen.bytes, crate::base64::STANDARD, true)},
+            {"type": "text", "text": format!("{} at {} × {}", seen.screen_path, seen.width, seen.height)},
+        ]}),
+        Err(message) => json!({"content": [{"type": "text", "text": message}], "isError": true}),
+    }
+}
+
+/// A JSON-RPC error reply.
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+#[cfg(test)]
+#[path = "tools_tests.rs"]
+pub(crate) mod tests;

@@ -1,6 +1,6 @@
 // Sharing a specification from the host's side (SPEC-009 revision 2026-10-10, WP-D; SPEC-018
-// REQ-112.1): Collaboration on, the Share split button and its arrow's menu (Nearby, Join with link…,
-// Share this specification…), the Share dialog before and after the first share, the invite link and
+// REQ-112.1, SPEC-035 N9): Collaboration on, the one Share button, the Share dialog before and after the
+// first share, the invite link and
 // the title bar's avatar row. A second computer is not needed: nobody joins here (see share-join).
 
 import { StepFailure } from "../window.mjs";
@@ -16,7 +16,7 @@ import {
 
 export const name = "share";
 export const description =
-  "enable Collaboration, open the Share split button's menu, open the Share dialog of a specification, share it, copy the invite link and check the title bar's avatar row at four widths";
+  "enable Collaboration, open the Share dialog from the one Share button of a specification, share it, copy the invite link and check the title bar's avatar row at four widths";
 
 /** Emulates a window of `width` x `height` CSS pixels. */
 async function viewport(window, width, height) {
@@ -36,20 +36,11 @@ export async function run(app) {
   await window.waitForName("Share", { role: "button" });
   await window.screenshot("01-share-button");
 
-  // The arrow of the split button: the shares nearby (searched while it is open), then joining by
-  // link and sharing this specification. Share this specification… opens the Share dialog.
-  await window.clickByName("More sharing options", { role: "button" });
-  const menu = await window.waitUntil("the sharing menu", () =>
-    window.evaluate(`(() => {
-      const items = [...document.querySelectorAll("[role=menu] [role=menuitem]")].map((item) => item.textContent);
-      return items.length === 0 ? null : items;
-    })()`),
-  );
-  if (!menu.some((item) => item.startsWith("Join with link…")) || !menu.some((item) => item.startsWith("Share this specification…"))) {
-    throw new StepFailure(`The sharing menu lists ${JSON.stringify(menu)}.`);
+  // Share is one button with no arrow (SPEC-035 N9): it opens the Share dialog.
+  if (await window.evaluate(`document.querySelector('button[aria-label="More sharing options"]') !== null`)) {
+    throw new StepFailure("The Share button still has a sharing menu.");
   }
-  await window.screenshot("01b-sharing-menu");
-  await window.clickByName("Share this specification…", { role: "menuitem" });
+  await window.clickByName("Share", { role: "button" });
   await window.waitForName(shareDialogName(FIXTURE_SPECIFICATION), { role: "dialog" });
   await window.press("Escape");
   await window.waitUntil("the Share dialog to close", () => window.evaluate(`document.querySelector("dialog.share-dialog") === null`));

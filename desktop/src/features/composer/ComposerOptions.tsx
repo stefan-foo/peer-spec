@@ -14,15 +14,6 @@ import type { ComposerSession } from "./composerSession";
 import { useComposerSnapshot } from "./ComposerSessions";
 import { selectedModel } from "./selectedModel";
 
-/** A design request's look-again switch (SPEC-024 REQ-185.5): `on` is `null` until it is known. */
-export interface LookAgainOption {
-  on: boolean | null;
-  onChange: (on: boolean) => void;
-}
-
-/** The look-again entry's text: what it does. */
-const lookAgainEntry = "Look again at the result";
-
 /**
  * The model and reasoning effort of this message as a text chip, and the menu behind it
  * (`conversations-review.md` §6.2, SPEC-015 prototype `.mmenu`). The menu lists, under a "Model"
@@ -32,21 +23,12 @@ const lookAgainEntry = "Look again at the result";
  * carries no footnote. The menu keeps its width and height while the choice changes: Reasoning is
  * there for models that offer it (a lone level is shown selected and quiet) and invisible copies of
  * every level set reserve the room of the largest (SPEC-021 D5). Choosing a model or level saves the
- * discussion's own selection and leaves the Settings defaults alone. The approval mode of the model's
- * provider is its own chip in the composer row (`ComposerApprovals`), a provider setting and not a
- * choice of this message. The launch discovers the models (SPEC-014 D12); until a
+ * discussion's own selection and leaves the Settings defaults alone. The launch discovers the models (SPEC-014 D12); until a
  * discovery settled with models the menu offers to load them. Discovery never happens because a
  * composer rendered. The composer shows it only when the message goes to an agent. One model at one
- * level is plain text without a menu. A design request to your own agent adds its look-again
- * switch at the end (`lookAgain`), which keeps the menu even for one model at one level.
+ * level is plain text without a menu.
  */
-export function ComposerOptions({
-  session,
-  lookAgain,
-}: {
-  session: ComposerSession;
-  lookAgain?: LookAgainOption | undefined;
-}): ReactElement {
+export function ComposerOptions({ session }: { session: ComposerSession }): ReactElement {
   const snapshot = useComposerSnapshot(session);
   const models = useAgentModels();
   const [open, setOpen] = useState(false);
@@ -190,27 +172,11 @@ export function ComposerOptions({
       },
     });
   }
-  // The look-again pass follows your own agent's edits only (D14).
-  const offersLookAgain = lookAgain !== undefined && snapshot.to.kind === "own_agent";
-  if (offersLookAgain) {
-    actions.push({
-      id: "look-again",
-      label: lookAgainEntry,
-      separated: true,
-      checked: lookAgain.on === true,
-      checkKind: "checkbox",
-      keepOpen: true,
-      disabled: lookAgain.on === null,
-      onSelect: () => {
-        lookAgain.onChange(lookAgain.on !== true);
-      },
-    });
-  }
   // A separator only divides two groups, so the first entry never has one.
   const [first, ...rest] = actions;
   const menu: MenuAction[] = first === undefined ? [] : [{ ...first, separated: false }, ...rest];
 
-  if (onlyModel && onlyEffort && !models.discovering && !offersLookAgain) {
+  if (onlyModel && onlyEffort && !models.discovering) {
     return (
       <span className="composer-options">
         <span

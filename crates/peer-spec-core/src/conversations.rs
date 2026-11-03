@@ -1696,12 +1696,14 @@ pub(super) const PERSON_JOIN: &str = "JOIN people p ON p.id=v.person_id LEFT JOI
 
 /// What renders the messages of one read: the reader of agent and person tokens on this device,
 /// the specification references resolve against (`spec_references`) and the options the person
-/// chose from agent answers of the discussion, by answer (SPEC-034 D10). Built once per read,
-/// never kept across reads.
+/// chose from agent answers of the discussion, by answer (SPEC-034 D10), and the design context
+/// the previews of those answers show in (SPEC-035 T13). Built once per read, never kept across
+/// reads.
 pub(super) struct MessageReaders {
     tokens: crate::peer_tokens::PeerTokenReader,
     references: crate::spec_references::MessageReferences,
     option_choices: std::collections::HashMap<String, Vec<u32>>,
+    option_previews: Option<crate::design::option_previews::OptionPreviewContext>,
 }
 
 /// Maps [`MESSAGE_COLUMNS`], rendering the body's tokens and references for `readers`.
@@ -1727,6 +1729,7 @@ fn message_row(
             &readers.tokens,
             &readers.references,
             readers.option_choices.get(&id).map(Vec::as_slice),
+            readers.option_previews.as_ref(),
         );
         Ok(Message {
             id,
@@ -1809,7 +1812,8 @@ fn message_row(
 
 impl Workbench {
     /// The readers of the messages of `conversation` read now on `connection`, with the options
-    /// the person chose from its answers.
+    /// the person chose from its answers and, in a design discussion with options, the design
+    /// context of their previews.
     pub(super) fn message_readers(
         &self,
         connection: &Connection,
@@ -1817,6 +1821,7 @@ impl Workbench {
     ) -> Result<MessageReaders, WorkbenchError> {
         Ok(MessageReaders {
             option_choices: crate::agent::submission::option_choices(connection, &conversation.id)?,
+            option_previews: self.option_preview_context(connection, &conversation.id)?,
             ..self.readers_for(connection, conversation.specification_id.as_deref())?
         })
     }
@@ -1834,6 +1839,7 @@ impl Workbench {
                 specification_id,
             ),
             option_choices: std::collections::HashMap::new(),
+            option_previews: None,
         })
     }
 
@@ -1846,11 +1852,13 @@ impl Workbench {
     ) -> Result<String, WorkbenchError> {
         let reads = self.core.reads()?;
         let readers = self.readers_for(&reads, specification_id)?;
-        // A running turn's answer has no choice yet.
+        // A running turn's answer has no choice yet, and its previews show without the design's
+        // context, which is read once the answer is posted.
         Ok(crate::reader::render_discussion_message(
             markdown,
             &readers.tokens,
             &readers.references,
+            None,
             None,
         ))
     }
@@ -1959,6 +1967,43 @@ pub(crate) fn upgrade_to_40(connection: &Connection) -> Result<(), WorkbenchErro
                      THEN json_type(composer_preferences,'$.to') IS NULL
                           AND json_type(composer_preferences,'$.mode')='text'
                           AND json_extract(composer_preferences,'$.mode') IN ('comment','agent','ask')
+                     ELSE 0 END"
+            ),
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+/// Schema 46 → 47 (SPEC-035 D4): automatic edit approval becomes the discussion's access. A
+/// stored choice's own `automatically_apply_edits` (`true` → Edit automatically, `false` →
+/// Review changes) wins; without one, its specification's own approval
+/// (`editing_specs.automatically_apply_edits`, dropped right after by the scheduling step) is
+/// carried over; with neither the discussion follows the `[agent] access` seed. The old member is
+/// removed and every other member is kept; a rewritten discussion's change version advances.
+/// Rows that already hold `access` and rows that are not valid JSON are left as they are.
+/// `commands_allowed` is not written: a stored choice without it reads as not allowed.
+pub(crate) fn upgrade_to_47(connection: &Connection) -> Result<(), WorkbenchError> {
+    for table in ["conversations", "drafts"] {
+        let access = format!(
+            "CASE json_type(composer_preferences,'$.automatically_apply_edits')
+                 WHEN 'true' THEN 'edit_automatically'
+                 WHEN 'false' THEN 'review_changes'
+                 ELSE (SELECT CASE s.automatically_apply_edits
+                           WHEN 1 THEN 'edit_automatically' WHEN 0 THEN 'review_changes' END
+                       FROM editing_specs s WHERE s.specification_id={table}.specification_id)
+             END"
+        );
+        connection.execute(
+            &format!(
+                "UPDATE {table} SET composer_preferences=CASE WHEN ({access}) IS NULL
+                     THEN json_remove(composer_preferences,'$.automatically_apply_edits')
+                     ELSE json_set(json_remove(composer_preferences,'$.automatically_apply_edits'),
+                         '$.access',({access})) END
+                 WHERE CASE WHEN json_valid(composer_preferences)
+                     THEN json_type(composer_preferences,'$.access') IS NULL
+                          AND (json_type(composer_preferences,'$.automatically_apply_edits') IS NOT NULL
+                               OR ({access}) IS NOT NULL)
                      ELSE 0 END"
             ),
             [],
@@ -2149,34 +2194,6 @@ pub(crate) fn post_attached_message(
     let message = crate::attachments::Holder::Message(message_id);
     crate::attachments::copy(connection, from, message, None)?;
     excerpt_replies::copy(connection, from, message)
-}
-
-/// Posts a message of Peer Spec itself ([`Actor::PeerSpec`], SPEC-024 REQ-185.6) inside the
-/// caller's transaction: what the look-again pass saw, or why it could not look. It is recorded
-/// for this device's person (the look-again pass runs where the agent made the edit), is never
-/// editable and does not reopen a resolved discussion. The caller attaches its pictures.
-pub(crate) fn post_peer_spec_message(
-    connection: &Connection,
-    conversation_id: &str,
-    message_id: &str,
-    body: &str,
-) -> Result<(), WorkbenchError> {
-    valid_id(message_id)?;
-    let conversation = required_conversation(connection, conversation_id)?;
-    valid_text(&conversation.title, body, true)?;
-    record_posted_message(
-        connection,
-        &conversation,
-        &NewMessage {
-            id: message_id,
-            body,
-            author: &Actor::PeerSpec,
-            person: &PersonId::own(),
-            recorded_at: RecordedAt::Now,
-            sync: MessageSync::Committed,
-            replies_to: None,
-        },
-    )
 }
 
 /// Posts the own person's message; `attached` says it also carries attachments, which lets its

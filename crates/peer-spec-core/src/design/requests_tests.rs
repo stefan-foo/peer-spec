@@ -121,7 +121,6 @@ impl Fixture {
             preferences: ComposerPreferences::default(),
             visibility: DiscussionVisibility::Everyone,
             viewport: viewport(),
-            look_again: true,
             places,
         }
     }
@@ -2042,4 +2041,83 @@ fn a_point_outside_its_screen_is_refused() {
             "{error}"
         );
     }
+}
+
+/// SPEC-035 T13: once an answer in a design discussion offers options with previews, the
+/// transcript carries the context they show in: the design's current styles (inline and linked),
+/// its classes and the size of the request's place; no script of the design. A discussion
+/// without options reads no design.
+#[test]
+fn a_design_discussions_option_previews_show_in_the_designs_context() {
+    let fixture = Fixture::new();
+    let current = fixture.element("<button", "");
+    let dialog = fixture.dialog(&current, "Redesign this button");
+    let saved = fixture.save(Vec::new(), "");
+    let receipt = fixture
+        .send(fixture.request(&saved, Some(&dialog), Some(current), DesignAction::Describe))
+        .unwrap();
+    let conversation = receipt.conversation_id.clone();
+    let context = |fixture: &Fixture| {
+        let state = fixture.app.writer().unwrap();
+        fixture
+            .app
+            .option_preview_context(&state.store.connection, &conversation)
+            .unwrap()
+    };
+    assert_eq!(context(&fixture), None, "no options yet");
+
+    std::fs::write(
+        fixture.design_file(),
+        "<html><head><style>.pay { border-radius: 99px; }</style>\
+         <link rel=\"stylesheet\" href=\"theme.css\"><script>window.secret = 1;</script></head>\
+         <body class=\"dark\"><button class=\"pay\">Pay now</button></body></html>",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.project.join("specs/checkout/designs/theme.css"),
+        ":root { --accent: #0a84ff; }",
+    )
+    .unwrap();
+    let answer = uuid::Uuid::new_v4().to_string();
+    {
+        let state = fixture.app.writer().unwrap();
+        crate::conversations::append_agent_message(
+            &state.store.connection,
+            &conversation,
+            &answer,
+            "Two directions:\n\n```peer-spec-options\n{\"options\": [\
+             {\"title\": \"Pill\", \"preview\": \"<button class=\\\"pay\\\">Pay</button>\"},\
+             {\"title\": \"Square\"}]}\n```\n",
+            "codex:fixture",
+            &receipt.message_id,
+            &[],
+        )
+        .unwrap();
+    }
+    let context = context(&fixture).expect("the design's context");
+    let json: serde_json::Value = serde_json::from_str(context.json()).unwrap();
+    assert_eq!(
+        json,
+        json!({
+            "styles": ".pay { border-radius: 99px; }\n:root { --accent: #0a84ff; }",
+            "bodyClass": "dark",
+            "width": 108,
+            "height": 64,
+        })
+    );
+    let html = fixture
+        .app
+        .list_messages(&conversation, 0)
+        .unwrap()
+        .into_iter()
+        .find(|message| message.id == answer)
+        .unwrap()
+        .html;
+    assert!(
+        html.contains(&format!(
+            "data-ps-option-context=\"{}\"",
+            context.encoded()
+        )),
+        "{html}"
+    );
 }

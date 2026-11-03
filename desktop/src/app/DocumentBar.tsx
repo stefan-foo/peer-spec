@@ -1,41 +1,34 @@
 import { type ReactNode, useCallback } from "react";
 
-import { SegmentedControl } from "../components";
 import { DesignButton } from "../features/design/DesignButton";
 import { useSharedCopy } from "../features/collaboration/useSharing";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
 import { useReaderControls } from "../features/reader/ReaderControls";
-import { type ReaderMode, zoomLabel } from "../features/reader/readerState";
 import { SpecificationFileStrip } from "./FileStrip";
 import { useSpecificationDocuments } from "./useSpecificationDocuments";
 import { ViewMenu } from "./ViewMenu";
 
 import "./DocumentBar.css";
 
-const presentationSegments = [
-  { value: "read", label: "Read" },
-  { value: "source", label: "Source" },
-] as const satisfies readonly { value: ReaderMode; label: string }[];
-
 interface DocumentBarProps {
   /** The selected project or specification; the bar is drawn only for a specification. */
   selected: SelectedEntry | null;
   /** Shows a file of the selected specification (a document tab or a Documents entry). */
   onSelect: (selection: CatalogSelection) => void;
-  /** The comment control (the pointer-mode control of the reader), drawn before Read | Source. */
+  /** The comment control (the pointer-mode control of the reader), drawn before the View menu. */
   commentControl?: ReactNode;
 }
 
 /**
  * The bar under the title bar while a specification is open (REQ-088.3), one row that never wraps:
  * on the left the document tabs with the Documents pop-up, which lists every document of the
- * specification (the navigator shows no document rows); on the right the comment control, Read |
- * Source (for a design the Design button replaces the comment control), the zoom value and the View menu (which holds the zoom steps and Find). A local copy of a
- * joined specification in the checkout on its host's code is marked Read only after the tabs, with
- * the reason as its tooltip (the core refuses its edits). The presentation
- * tools are drawn only while a document is shown. Narrow content columns drop the zoom value first
- * and then shorten the tab labels (DocumentBar.css, FileStrip.css).
+ * specification (the navigator shows no document rows); on the right the comment control (for a
+ * design the Design button replaces it) and the View menu, which holds Read and Source, the zoom
+ * steps with the current zoom and Find. A local copy of a joined specification in the checkout on
+ * its host's code is marked Read only after the tabs (the core refuses its edits). The tools are
+ * drawn only while a document is shown. Narrow content columns shorten the tab labels
+ * (FileStrip.css).
  */
 export function DocumentBar({ selected, onSelect, commentControl }: DocumentBarProps) {
   const reader = useReaderControls();
@@ -80,21 +73,6 @@ export function DocumentBar({ selected, onSelect, commentControl }: DocumentBarP
         <div className="document-bar-tools">
           {/* A design has the Design button where a Markdown document has the pointer control (REQ-174.1). */}
           {reader.document.kind === "Design" ? <DesignButton /> : commentControl}
-          <SegmentedControl
-            label="Presentation"
-            size="small"
-            segments={presentationSegments}
-            value={reader.mode}
-            disabled={!reader.canSwitchMode}
-            onChange={reader.setMode}
-          />
-          {/* The magnification as a quiet value (prototype `.zoom`); Ctrl+ and Ctrl− and the View menu change it.
-              A canvas shows its own zoom in its bar. */}
-          {!reader.zoomOverridden && (
-            <span className="document-bar-zoom" title="Zoom">
-              {zoomLabel(reader.zoom)}
-            </span>
-          )}
           <ViewMenu selected={selected} />
         </div>
       )}

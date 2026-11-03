@@ -228,7 +228,7 @@ fn a_project_ask_retains_the_repository_context_with_no_captured_source() {
         manifest["project"]["roots"],
         serde_json::json!([".specs", "specs"])
     );
-    assert_eq!(manifest["automatically_apply_edits"], false);
+    assert_eq!(manifest["access"], "review_changes");
     assert_eq!(
         reserved_project.as_deref(),
         Some(fixture.project_id.as_str())
@@ -662,14 +662,6 @@ fn project_skills_are_discovered_at_the_repository_root_and_mentions_validate() 
         "{:?}",
         catalog.diagnostics
     );
-    // Refinement settings with the project selected list the same catalog.
-    assert_eq!(
-        app.discover_refinement_skills(Some(&fixture.owner()), &Cancellation::new())
-            .unwrap()
-            .skills
-            .len(),
-        2
-    );
     let body = format!("Use {} for this.", catalog.skills[0].mention);
     let codex = Some(crate::agent::ProviderKind::Codex);
     assert_eq!(
@@ -714,7 +706,8 @@ fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repositor
     let preferences = ComposerPreferences {
         to: ComposerRecipient::OwnAgent,
         model: None,
-        automatically_apply_edits: None,
+        access: None,
+        commands_allowed: false,
     };
     app.save_composer_preferences(&draft.id, preferences)
         .unwrap();
@@ -756,11 +749,8 @@ fn direct_project_turns_edit_create_and_delete_without_creation_review() {
     fixture.configure_fake();
     let app = fixture.app();
     let project = fixture.base.join("repo/product");
-    app.save_agent_prompt_templates(prompts::AgentPromptTemplates {
-        request_edit: "Project: {{specification_path}}\n{{comment}}".into(),
-        ..Default::default()
-    })
-    .unwrap();
+    app.save_agent_instructions("Use British spelling.".into())
+        .unwrap();
     std::fs::create_dir_all(project.join("obsolete/nested")).unwrap();
     std::fs::write(project.join("obsolete/nested/file.txt"), "old").unwrap();
     std::fs::write(fixture.base.join("repo/outside.md"), "outside").unwrap();
@@ -839,10 +829,7 @@ fn direct_project_turns_edit_create_and_delete_without_creation_review() {
         manifest["rendered_prompt"]
             .as_str()
             .unwrap()
-            .starts_with(&format!(
-                "Project: {}\n",
-                crate::platform::canonicalize(&project).unwrap().display()
-            ))
+            .starts_with("Use British spelling.\n\n")
     );
     assert!(
         !fixture

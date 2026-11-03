@@ -392,7 +392,7 @@ impl Workbench {
             })?;
             let prepared = match steering::unavailable_reason(&reads, &target)? {
                 Some(reason) => Err(reason),
-                None => Ok(PreparedSteering::prepare(&self.core, &target)?),
+                None => Ok(PreparedSteering::prepare(&self.core)?),
             };
             (conversation_id, text, target, prepared)
         };

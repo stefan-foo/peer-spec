@@ -406,7 +406,8 @@ fn a_suggested_reply_is_sent_once_and_refused_once_stale() {
                 },
                 reasoning_effort: "low".into(),
             }),
-            automatically_apply_edits: None,
+            access: None,
+            commands_allowed: false,
         },
     )
     .unwrap();
@@ -519,7 +520,10 @@ fn an_option_choice_is_sent_once_and_marked_on_the_cards() {
         .unwrap();
     let posted = app.latest_human_message(&conversation).unwrap().unwrap();
     assert_eq!(posted.id, receipt.message_id);
-    assert_eq!(posted.body, "- Option 1 — Solid\n- Option 3 — Text");
+    assert_eq!(
+        posted.body,
+        "- Option 1 — Solid\n\n  ```html\n  <button>Send</button>\n  ```\n- Option 3 — Text"
+    );
     let after = cards(&app);
     assert!(after.contains("peer-options is-answered"), "{after}");
     assert_eq!(after.matches("is-chosen").count(), 2, "{after}");

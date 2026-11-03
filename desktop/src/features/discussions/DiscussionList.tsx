@@ -35,7 +35,7 @@ import {
   sideChatParentOf,
   sideChatPlace,
 } from "./discussionsViewModel";
-import { FilterMenu } from "./FilterMenu";
+import { FilterMenu, filterGroup } from "./FilterMenu";
 import { OneSessionStrip } from "./OneSessionStrip";
 import { rowAgentStatus } from "./rowAgentStatus";
 import { type DiscussionList as LoadedList, useDiscussionList } from "./useDiscussionList";
@@ -62,7 +62,7 @@ const orderOptions: ReadonlyArray<{ value: DiscussionOrder; label: string }> = (
 
 /**
  * The list of the Discussions panel (SPEC-015 REQ-089.1): the start field of a specification-wide
- * discussion, the status and place filters, then every discussion of the specification, inline and
+ * discussion with the one filter menu (status, place and order), then every discussion of the specification, inline and
  * specification-wide, in one list: "Needs you" (the core's `NeedsAttention` pages), "Open" (the
  * core's `Open` pages without those) and "Resolved" when the status filter includes it. The core
  * decides membership and order; the list only removes a discussion an earlier group already holds
@@ -224,30 +224,35 @@ export function DiscussionList({
         >
           <span>New discussion…</span>
         </button>
+        <FilterMenu
+          groups={[
+            filterGroup<ListShows>({
+              label: "Show",
+              options: listShowsOptions,
+              value: showResolved ? "withResolved" : "open",
+              initial: "open",
+              onChange: (value) => {
+                discussions.setShowResolved(value === "withResolved");
+              },
+            }),
+            filterGroup<PlaceFilter>({
+              label: "Place",
+              options: placeOptions,
+              value: place,
+              initial: "all",
+              onChange: onPlaceChange,
+            }),
+            filterGroup<DiscussionOrder>({
+              label: "Order",
+              options: orderOptions,
+              value: order,
+              initial: "activity",
+              onChange: onOrderChange,
+            }),
+          ]}
+        />
       </div>
       <OneSessionStrip editing={editing} summaries={summaries} />
-      <div className="discussion-list-filters">
-        <FilterMenu<ListShows>
-          label="Status"
-          options={listShowsOptions}
-          value={showResolved ? "withResolved" : "open"}
-          onChange={(value) => {
-            discussions.setShowResolved(value === "withResolved");
-          }}
-        />
-        <FilterMenu<PlaceFilter>
-          label="Place"
-          options={placeOptions}
-          value={place}
-          onChange={onPlaceChange}
-        />
-        <FilterMenu<DiscussionOrder>
-          label="Order"
-          options={orderOptions}
-          value={order}
-          onChange={onOrderChange}
-        />
-      </div>
       {creationFailure !== null && (
         <div className="discussion-list-notice">
           <InlineNotice onDismiss={discussions.dismissCreationFailure}>{creationFailure}</InlineNotice>

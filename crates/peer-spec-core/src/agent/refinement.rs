@@ -1,4 +1,5 @@
-//! Global prompt-refinement preferences and isolated, cancellable draft transformations.
+//! Global prompt-refinement preferences (the refiner's model) and isolated, cancellable draft
+//! transformations with the refiner's built-in instructions.
 //! Refinement never posts messages or borrows a discussion's provider continuity.
 
 use super::{
@@ -17,21 +18,25 @@ use std::path::Path;
 
 const FILE_NAME: &str = "prompt-refinement.json";
 pub(super) const TEXT_LIMIT: usize = 64 * 1024;
+// Earlier files also held the instructions (up to `TEXT_LIMIT`, JSON-escaped), which are read to migrate.
 const FILE_LIMIT: u64 = (TEXT_LIMIT * 6 + 4096) as u64;
+/// The wording that turns a draft into a refined prompt. It is not editable (SPEC-035 D11).
+pub(super) const INSTRUCTIONS: &str = "Rewrite my draft as a clear, precise prompt. Preserve my intent, facts, constraints and language. Improve structure and remove ambiguity without inventing requirements. Keep it concise.";
+/// The version of the saved file; version 2 also held editable instructions.
+const FILE_VERSION: u32 = 3;
 
-/// Personal instructions can contain the same pinned skill mentions as the message composer.
-/// Inherited models resolve from the current app Discussions defaults at run admission.
+/// The refiner's model. Inherited models resolve from the current app Discussions defaults at run
+/// admission.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PromptRefinementSettings {
-    pub instructions: String,
     pub model: ModelDefault,
 }
 
 impl Default for PromptRefinementSettings {
     fn default() -> Self {
         Self {
-            instructions: "Rewrite my draft as a clear, precise prompt. Preserve my intent, facts, constraints and language. Improve structure and remove ambiguity without inventing requirements. Keep it concise.".into(),
             model: ModelDefault::Inherit,
         }
     }
@@ -46,8 +51,6 @@ struct SettingsFile {
 
 impl PromptRefinementSettings {
     fn validate(&self) -> Result<(), WorkbenchError> {
-        validate_text(&self.instructions, "Refinement instructions")?;
-        super::prompts::render_optional_comment(&self.instructions, "", "", "")?;
         self.model.validate()?;
         if let ModelDefault::Explicit { selection: model } = &self.model {
             if model.model.model_id.len() > 256 || model.reasoning_effort.len() > 64 {
@@ -126,12 +129,11 @@ impl Workbench {
         validate_text(draft, "Draft")?;
         // Refinement starts a provider in the project; an untrusted one refuses it first (D39).
         crate::projects::require_trusted_owner(&*self.core.reads()?, owner)?;
-        // Capture settings together, then resolve the repository with no writer held.
-        let (settings, configuration, repository, directory) = {
-            let (settings, configuration) = self.prepare_refinement()?;
+        // Capture the model and switches together, then resolve the repository with no writer held.
+        let (configuration, repository, directory) = {
+            let (_, configuration) = self.prepare_refinement()?;
             let repository = RepositoryContext::resolve_owner(&self.core, owner)?;
             (
-                settings,
                 configuration,
                 repository,
                 self.core
@@ -150,7 +152,6 @@ impl Workbench {
             &super::policy::ContainmentPolicy::current(self.core.directory())?,
             &repository,
             &crate::platform::canonicalize(&directory)?,
-            &settings.instructions,
             draft,
             web,
             cancellation,
@@ -181,7 +182,7 @@ pub(crate) fn settings_bytes(
     settings: PromptRefinementSettings,
 ) -> Result<Vec<u8>, WorkbenchError> {
     Ok(serde_json::to_vec_pretty(&SettingsFile {
-        version: 2,
+        version: FILE_VERSION,
         settings,
     })?)
 }
@@ -217,57 +218,66 @@ pub(crate) fn load_stored(
     };
     let mut saved: serde_json::Value = serde_json::from_slice(&bytes).map_err(invalid)?;
     providers::legacy_model(&mut saved, "/settings/model/model");
+    /// Version 1 held the instructions and an optional explicit model.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct LegacySettings {
+    struct LegacySettingsV1 {
+        #[allow(dead_code)]
         instructions: String,
         #[serde(deserialize_with = "crate::wire::required_option")]
         model: Option<InlineChatDefaults>,
     }
+    /// Version 2 held the instructions and the model choice.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct LegacyFile {
-        version: u32,
-        settings: LegacySettings,
+    struct LegacySettingsV2 {
+        #[allow(dead_code)]
+        instructions: String,
+        model: ModelDefault,
     }
     #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Stored {
-        Current(SettingsFile),
-        Legacy(LegacyFile),
+    #[serde(deny_unknown_fields)]
+    struct LegacyFile<Settings> {
+        #[allow(dead_code)]
+        version: u32,
+        settings: Settings,
     }
-    let (saved, upgrade) = match serde_json::from_value::<Stored>(saved).map_err(invalid)? {
-        Stored::Current(file) => (file, false),
-        Stored::Legacy(file) if file.version == 1 => (
-            SettingsFile {
-                version: 2,
-                settings: PromptRefinementSettings {
-                    instructions: file.settings.instructions,
-                    model: file
-                        .settings
-                        .model
-                        .map_or(ModelDefault::Inherit, |selection| ModelDefault::Explicit {
-                            selection,
-                        }),
+    // The editable instructions are gone (SPEC-035 D11); an earlier file keeps its model.
+    let (settings, upgrade) = match saved.get("version").and_then(serde_json::Value::as_u64) {
+        Some(1) => {
+            let file: LegacyFile<LegacySettingsV1> =
+                serde_json::from_value(saved).map_err(invalid)?;
+            let model = file
+                .settings
+                .model
+                .map_or(ModelDefault::Inherit, |selection| ModelDefault::Explicit {
+                    selection,
+                });
+            (PromptRefinementSettings { model }, true)
+        }
+        Some(2) => {
+            let file: LegacyFile<LegacySettingsV2> =
+                serde_json::from_value(saved).map_err(invalid)?;
+            (
+                PromptRefinementSettings {
+                    model: file.settings.model,
                 },
-            },
-            true,
-        ),
-        Stored::Legacy(file) => {
+                true,
+            )
+        }
+        Some(version) if version == u64::from(FILE_VERSION) => {
+            let file: SettingsFile = serde_json::from_value(saved).map_err(invalid)?;
+            (file.settings, false)
+        }
+        version => {
             return Err(WorkbenchError::InvalidInput(format!(
                 "Unsupported refinement settings version {}.",
-                file.version
+                version.map_or_else(|| "(none)".into(), |version| version.to_string())
             )));
         }
     };
-    if saved.version != 2 {
-        return Err(WorkbenchError::InvalidInput(format!(
-            "Unsupported refinement settings version {}.",
-            saved.version
-        )));
-    }
-    saved.settings.validate()?;
-    Ok((saved.settings, upgrade))
+    settings.validate()?;
+    Ok((settings, upgrade))
 }
 
 pub(super) fn validate_text(text: &str, label: &str) -> Result<(), WorkbenchError> {

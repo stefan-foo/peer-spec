@@ -349,7 +349,7 @@ impl Workbench {
             };
             let steering = target
                 .map(|target| {
-                    PreparedSteering::prepare(&self.core, &target)
+                    PreparedSteering::prepare(&self.core)
                         .map(|prepared| (target, prepared))
                 })
                 .transpose()?;
@@ -641,7 +641,7 @@ impl Workbench {
             };
             let steering = target
                 .as_deref()
-                .map(|target| PreparedSteering::prepare(&self.core, target))
+                .map(|_| PreparedSteering::prepare(&self.core))
                 .transpose()?;
             let turn = self.prepare_follow_up_turn(&owner, &follow_up);
             let state = self.writer()?;
@@ -954,7 +954,7 @@ impl Workbench {
     }
 
     /// Whether the discussion has its own turn that follow-ups wait for, other than `except`: a
-    /// pending look-again check, a run of the discussion's turn ([`super::DISCUSSION_TURN`]) in
+    /// run of the discussion's turn ([`super::DISCUSSION_TURN`]) in
     /// progress, or the worker of one that has not settled the follow-ups yet. Lock order: the caller holds the writer; the
     /// lifecycle map is taken last and released before reading which worker runs count.
     fn has_turn(
@@ -963,12 +963,6 @@ impl Workbench {
         conversation_id: &str,
         except: Option<&str>,
     ) -> Result<bool, WorkbenchError> {
-        // A pending look-again check of any run of the discussion holds it like its turn: the
-        // check's end (its look-again turn's end, or the settlement after a skip) delivers them
-        // (SPEC-024 §10).
-        if crate::design::look_again::pending_in_conversation(connection, conversation_id)? {
-            return Ok(true);
-        }
         let running: bool = connection.query_row(
             &format!(
                 "SELECT EXISTS(SELECT 1 FROM agent_runs r WHERE r.conversation_id=?1 AND r.id IS NOT ?2

@@ -12,7 +12,7 @@ import "../projects/projects.css";
  * last had activity, how many of its discussions need the person and how many have changes to
  * review, from the same counts the navigator's marks come from (a specification without a mark
  * has none, so those cells are empty). A spinner after the name says an agent is working in it.
- * Choosing a row shows the specification. A project without any says so in one quiet line.
+ * Choosing a row shows the specification. A project without any shows nothing.
  */
 export function SpecificationList({
   specifications,
@@ -25,12 +25,7 @@ export function SpecificationList({
   onOpen: (specificationId: string) => void;
 }) {
   const now = useMinuteClock();
-  if (specifications.length === 0)
-    return (
-      <HomeSection title="Specifications" bare>
-        <p className="home-empty">No specifications</p>
-      </HomeSection>
-    );
+  if (specifications.length === 0) return null;
   return (
     <HomeSection title="Specifications" count={specifications.length} bare>
       <table className="home-table">

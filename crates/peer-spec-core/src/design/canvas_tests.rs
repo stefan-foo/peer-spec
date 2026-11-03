@@ -472,7 +472,6 @@ fn a_canvas_request_freezes_the_canvas_map() {
         blocked_requests: Vec::new(),
         pictures: Vec::new(),
         missing_pictures: Vec::new(),
-        look_again: false,
         project: false,
     };
     let mut on_canvas = context(Some("app.canvas"));
@@ -533,7 +532,6 @@ fn only_requests_that_may_change_their_canvas_get_the_canvas_format() {
             blocked_requests: Vec::new(),
             pictures: Vec::new(),
             missing_pictures: Vec::new(),
-            look_again: false,
             project: false,
         };
         let guide = context.guide();

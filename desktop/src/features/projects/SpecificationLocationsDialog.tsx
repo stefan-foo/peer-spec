@@ -296,9 +296,6 @@ export function SpecificationLocationsDialog({
               />
             </li>
           ))}
-          {rows.length === 0 && (
-            <li className="location-empty">Automatic discovery is off. Add a location to turn it on.</li>
-          )}
         </ul>
         <div>
           <Button

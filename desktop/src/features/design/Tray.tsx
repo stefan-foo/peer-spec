@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { Button, Icon, IconButton, InlineNotice, ModalDialog, Switch } from "../../components";
+import { Button, Icon, IconButton, InlineNotice, ModalDialog } from "../../components";
 import type { ComposerRecipient, DesignDraft, DesignPlace, SubmitReceipt } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { KeptPlacesSend } from "./KeptPlacesSend";
@@ -46,16 +46,11 @@ function chipTitle(place: DesignPlace): string {
   return place.words.trim() === "" ? chipLabel(place) : place.words;
 }
 
-/** The look-again switch's name: what it does, for the tooltip and assistive technology. */
-export const lookAgainLabel = "Look again at the result";
-
 /**
  * The tray of kept places (SPEC-024 REQ-178.2, design §14): at the bottom of the design while the
  * request holds places. It lists them as numbered chips, each removable (a place the design no
  * longer has reads "Not found" and blocks Send until it is removed), takes a note for the whole
  * request, and sends the places together (Describe; the core posts an empty request as Polish, D32).
- * For your own agent it has the look-again switch (REQ-185.5, D14): on, Peer Spec shows the agent a
- * picture of its result once and lets it fix what it sees.
  * Clear discards the request after the person confirms. A send names a retry
  * identity that it keeps while its outcome is unknown, so a second click cannot post twice.
  */
@@ -182,18 +177,6 @@ export function Tray({
           }}
         />
         {notShown > 0 && <span className="design-tray-caption">{`${String(notShown)} not shown at this size`}</span>}
-        {draft.preferences.to.kind === "own_agent" && (
-          <span className="design-tray-look-again" title={lookAgainLabel}>
-            <span aria-hidden="true">Look again</span>
-            <Switch
-              label={lookAgainLabel}
-              checked={draft.look_again}
-              onChange={(on) => {
-                void controls.setLookAgain(on);
-              }}
-            />
-          </span>
-        )}
         <Button
           variant="borderless"
           size="small"

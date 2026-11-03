@@ -11,18 +11,14 @@
 //! `desktop/src/ipc/` are written by hand, because tauri-specta, which would generate them, has no
 //! release for Tauri 3.
 
-use peer_spec_core::agent::prompts::{AgentPromptSettings, AgentPromptTemplates};
 use peer_spec_core::agent::refinement::PromptRefinementSettings;
-use peer_spec_core::agent::scheduling::{
-    ConflictPolicy, EditingActivity, EditingMode, EditingOptions,
-};
+use peer_spec_core::agent::scheduling::{EditingActivity, EditingMode, EditingOptions};
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
-    AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
-    AgentSetup, ClaudeCodeCommands, ComposerState, ConversationRunWorkSteps, FollowUpAsked,
-    FollowUpDelivery, FollowUpList, FollowUpReceipt, FollowUpRequest, ProviderProgram, RunWorkStep,
-    RunWorkStepKind, SessionSwitch, SessionSwitches, SubmitReceipt, SubmitRequest,
-    SuggestedReplyReceipt,
+    AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun, AgentSetup,
+    ComposerState, ConversationRunWorkSteps, FollowUpAsked, FollowUpDelivery, FollowUpList,
+    FollowUpReceipt, FollowUpRequest, ProviderProgram, RunWorkStep, RunWorkStepKind, SessionSwitch,
+    SessionSwitches, SubmitReceipt, SubmitRequest, SuggestedReplyReceipt,
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
@@ -38,8 +34,8 @@ use peer_spec_core::discussions::{DiscussionAnchor, SpecificationDiscussionAncho
 use peer_spec_core::extension_commands::{ExtensionCommand, LocatedExtensionCommand};
 use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken};
 use peer_spec_core::preferences::{
-    AgentEditPreferences, DefaultModels, DesignLookAgainPreference, DocumentReading,
-    InlineChatDefaults, ModelDefault, ModelPickerState, PresentationPreferences, ReadingHistory,
+    DefaultModels, DocumentReading, InlineChatDefaults, ModelDefault, ModelPickerState,
+    PresentationPreferences, ReadingHistory,
 };
 use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::FrameMessage;
@@ -48,7 +44,7 @@ use peer_spec_core::repository::{
 };
 use peer_spec_core::review::{
     OutstandingProposals, ProposalDetail, ProposalPresentation, ProposalSummary, Revertibility,
-    SourceRecoveryAction,
+    SourceRecoveryAction, TurnUndo, UndoChoices,
 };
 use peer_spec_core::skill_mentions::LocatedSkillMention;
 use peer_spec_core::spec_references::{
@@ -108,7 +104,6 @@ fn types() -> Types {
         .register::<AddProjectResult>()
         .register::<ProjectTrust>()
         .register::<PresentationPreferences>()
-        .register::<DesignLookAgainPreference>()
         .register::<UpdateStatus>()
         .register::<InstallOutcome>()
         .register::<ReadingHistory>()
@@ -151,6 +146,8 @@ fn types() -> Types {
         .register::<PluginPackagePreview>()
         .register::<InstalledPlugin>()
         .register::<PluginViewer>()
+        .register::<peer_spec_core::ReviewSide>()
+        .register::<peer_spec_core::ReviewViewers>()
         .register::<StorageUsage>()
         .register::<StorageUsageRow>()
         .register::<StorageCategory>()
@@ -221,9 +218,7 @@ fn types() -> Types {
         .register::<peer_spec_core::agent::LimitsRefresh>()
         .register::<peer_spec_core::agent::ProviderKind>()
         .register::<ProviderProgram>()
-        .register::<ClaudeCodeCommands>()
-        .register::<peer_spec_core::agent::ApprovalMode>()
-        .register::<peer_spec_core::agent::ProviderApprovals>()
+        .register::<peer_spec_core::agent::Access>()
         .register::<peer_spec_core::conversations::AgentTalkPolicy>()
         .register::<peer_spec_core::conversations::AgentTalkSettings>()
         .register::<InlineChatDefaults>()
@@ -237,12 +232,8 @@ fn types() -> Types {
         .register::<LocatedSpecReference>()
         .register::<ReferenceCandidate>()
         .register::<SpecReferenceKind>()
-        .register::<AgentPromptTemplates>()
-        .register::<AgentPromptSettings>()
         .register::<peer_spec_core::agent::instructions::AgentRunInput>()
         .register::<PromptRefinementSettings>()
-        .register::<AgentEditPreferences>()
-        .register::<ConflictPolicy>()
         .register::<EditingOptions>()
         .register::<AgentRun>()
         .register::<peer_spec_core::agent::CompactionOutcome>()
@@ -264,6 +255,8 @@ fn types() -> Types {
         .register::<RecoveryBlocker>()
         .register::<SourceRecoveryAction>()
         .register::<Revertibility>()
+        .register::<TurnUndo>()
+        .register::<UndoChoices>()
 }
 
 /// The generated `bindings.ts`.

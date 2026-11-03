@@ -146,7 +146,7 @@ export const PEOPLE_POPOVER = ".people-popover";
 /** The Share button as the host sees it: its state and badge. */
 export const shareButton = (window) =>
   window.evaluate(`(() => {
-    const button = document.querySelector(".share-split > button");
+    const button = document.querySelector('.toolbar-group-sharing > button[aria-label^="Share"]');
     return button === null ? null : { state: button.dataset.state ?? null, badge: button.querySelector(".share-badge")?.textContent ?? null };
   })()`);
 
@@ -186,7 +186,7 @@ export async function requestJoin(guest, link) {
 /** Opens the host's people popover from its Share button (which asks while someone waits). */
 export async function openPeoplePopover(host) {
   if (await host.evaluate(`document.querySelector(${JSON.stringify(PEOPLE_POPOVER)}) !== null`)) return;
-  await host.click(".share-split > button");
+  await host.click('.toolbar-group-sharing > button[aria-label^="Share"]');
   await host.waitForSelector(`${PEOPLE_POPOVER} .share-request`, { timeout: 20_000 });
 }
 

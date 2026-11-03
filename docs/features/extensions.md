@@ -18,11 +18,20 @@ An installed extension starts on. It appears as one row with its name, version, 
 
 A file whose name ends with a suffix an enabled extension opens is listed in the Documents pop-up like any other file and is shown in the extension's viewer. The viewer is a page in a sandboxed frame with no access to Peer Spec: it receives the saved text of the file and whether Peer Spec is light or dark, and is sent the text again when the file changes. It cannot edit or save the file, read other files, use the network, or touch the Peer Spec window; its scripts and styles come only from its own package. While a viewer shows a file, in-document find and the source view are not used for it. Markdown and image files are always shown by Peer Spec itself.
 
+## Preview in the review page
+
+When an agent changes a file an extension draws, the review page offers **Preview** for it, next to **Changes**, **Before** and **After**: the extension's own viewer draws the file's before and after side by side (one side for an added or deleted file). Each viewer runs in review mode: it receives that version's text, cannot save, edit or ask your agent anything, and its requests go to the extension's program with that version's text. They are answered only for the request methods the extension lists as `preview_methods` in its `[[contributes.viewers]]` entry (all read-only); any other request, such as starting a render or changing the extension's settings, gets an error. A viewer that makes requests and lists none has no Preview; a viewer without requests always has one. The review page still starts at **Changes**; the program runs only when you choose Preview. See [Preview of extension files](agent-and-proposals.md#preview-of-extension-files-desktop).
+
 ## Programs and checks
 
 A program extension's program runs only when its viewer asks it something about the file shown or when a proposal changes one of the files it checks; never just to draw a view. Each run gets the file's saved text, an empty folder that is removed afterwards and 10 seconds. A program that fails, answers something else or takes too long is reported as "<name> did not answer".
 
-When a suggestion changes a file an enabled program extension checks, the extension checks the proposed text first. Any error it reports, or no answer, blocks Accept and automatic acceptance with the reason, for example **Cannot apply this suggestion: The extension found 3 problems in sample.hello.json. Line 12: …** The suggestion stays pending; warnings alone do not block. The answer for the same text is kept until the app quits.
+Peer Spec checks the file after your agent's change and reports errors; at **Review changes** errors block acceptance. When an agent changes a file an enabled program extension checks:
+
+- At **Edit automatically** and **Full access** the change is already in the file. After the turn the extension checks the changed files, and the change shows the first error, for example **Problems found in this change: The extension found 3 problems in sample.hello.json. Line 12: …** **Undo** takes the change back.
+- At **Review changes** the extension checks the proposed text first. Any error it reports, or no answer, blocks Accept with the reason, for example **Cannot apply this suggestion: The extension found 3 problems in sample.hello.json. Line 12: …** The suggestion stays pending.
+
+Warnings alone never count. The answer for the same text is kept until the app quits.
 
 Extensions are part of the app's personal settings: they apply to every project and are not shared with collaborators.
 
