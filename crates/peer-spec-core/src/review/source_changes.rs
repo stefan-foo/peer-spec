@@ -354,23 +354,17 @@ pub(super) fn apply(
     }
     // Beside a running in-place turn of the specification, its snapshot takes these files' new
     // text, so the turn's change is only the agent's (SPEC-035 D5).
-    let written: Vec<_> = proposal
-        .entries
-        .iter()
-        .map(|entry| crate::agent::in_place::WrittenFile {
-            relative_path: &entry.relative_path,
-            before_digest: entry.before_digest.as_deref(),
-        })
-        .collect();
+    let written = written_files(&proposal.entries, false);
     core.in_place_turns().write_beside_turn(
         &proposal.summary.specification_id,
         &written,
         core.objects(),
         || {
             admit(core, preview, root_path, &operation)?;
-            let applied = apply_prepared(journal, proposal, &root, root_path, &operation)
-                .and_then(|()| {
-                    journal.with_store(|store| finalize(store, proposal, &mut operation, None, None))
+            let applied =
+                apply_prepared(journal, proposal, &root, root_path, &operation).and_then(|()| {
+                    journal
+                        .with_store(|store| finalize(store, proposal, &mut operation, None, None))
                 });
             match applied {
                 Ok(()) => {
@@ -390,6 +384,29 @@ pub(super) fn apply(
             }
         },
     )
+}
+
+/// The files an application of `entries` writes, as a running in-place turn's snapshot takes them
+/// ([`crate::agent::in_place::InPlaceTurns::write_beside_turn`]): each replaces its before side,
+/// or, when `recovering` an interrupted application, whichever side the file holds now.
+fn written_files(
+    entries: &[Entry],
+    recovering: bool,
+) -> Vec<crate::agent::in_place::WrittenFile<'_>> {
+    entries
+        .iter()
+        .map(|entry| crate::agent::in_place::WrittenFile {
+            relative_path: &entry.relative_path,
+            replaces: if recovering {
+                vec![
+                    entry.before_digest.as_deref(),
+                    entry.after_digest.as_deref(),
+                ]
+            } else {
+                vec![entry.before_digest.as_deref()]
+            },
+        })
+        .collect()
 }
 
 /// The admission transaction: revalidates the discussion, checkout, run authority, reservation
@@ -1852,29 +1869,35 @@ pub(super) fn resolve(
         (operation, proposal)
     };
     let journal = Journal::Shared(core);
-    // Abandon settled above.
-    let result = if action == SourceRecoveryAction::Complete {
-        complete(journal, &proposal, &mut operation)
-    } else {
-        revert(journal, &mut operation)
-    };
     let specification_id = operation.specification_id.clone();
-    match result {
-        Ok(()) => {
-            publish_outcome(core, &proposal, &operation)?;
-            Ok(specification_id)
-        }
-        Err(error) => match settle_failure(
-            core,
-            &proposal,
-            &mut operation,
-            error,
-            BlockedError::Primary,
-        )? {
-            Application::Applied => Ok(specification_id),
-            Application::Failed(error) => Err(error),
-        },
-    }
+    // Beside a running in-place turn the recovered files are not the agent's (SPEC-035 D5).
+    let entries = operation.application.entries.clone();
+    let written = written_files(&entries, true);
+    core.in_place_turns()
+        .write_beside_turn(&specification_id, &written, core.objects(), || {
+            // Abandon settled above.
+            let result = if action == SourceRecoveryAction::Complete {
+                complete(journal, &proposal, &mut operation)
+            } else {
+                revert(journal, &mut operation)
+            };
+            match result {
+                Ok(()) => {
+                    publish_outcome(core, &proposal, &operation)?;
+                    Ok(specification_id.clone())
+                }
+                Err(error) => match settle_failure(
+                    core,
+                    &proposal,
+                    &mut operation,
+                    error,
+                    BlockedError::Primary,
+                )? {
+                    Application::Applied => Ok(specification_id.clone()),
+                    Application::Failed(error) => Err(error),
+                },
+            }
+        })
 }
 
 /// One file Complete still has to change.
