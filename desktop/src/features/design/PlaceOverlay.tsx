@@ -1,5 +1,24 @@
-import type { PlaceBounds } from "../../generated/bindings";
-import { type DrawnBox, type FramePoint, drawnBox } from "./designSelection";
+import type { DesignPlaceComponent, PlaceBounds } from "../../generated/bindings";
+import { type DrawnBox, type FramePoint, componentLabel, drawnBox } from "./designSelection";
+
+/** The label of a component's outline sits inside its box when there is no room above it. */
+const componentLabelHeight = 18;
+
+/**
+ * What the pointer is over (design §6): the element, outlined, and its nearest component, dashed
+ * with a label ("table · Plans", "ul · 5 items"), in the frame's CSS pixels.
+ */
+export interface HoverMark {
+  element: DrawnBox;
+  component: { box: DrawnBox; label: string } | null;
+}
+
+/** The hover of an element's box and its component, or `null` without a box. */
+export function hoverMarkOf(element: DrawnBox | null, component: DesignPlaceComponent | null): HoverMark | null {
+  if (element === null) return null;
+  const box = component === null ? null : drawnBox(component.bounds);
+  return { element, component: component === null || box === null ? null : { box, label: componentLabel(component) } };
+}
 
 /**
  * Where a mark is: on an element, by the start tag of the element in the revision shown (its box is
@@ -66,18 +85,32 @@ export function PlaceOverlay({
   marks,
   reports,
   hover,
+  drawing = null,
   scale,
 }: {
   marks: readonly PlaceMark[];
   reports: PlaceReports;
-  /** The element under the pointer, in the frame's CSS pixels. */
-  hover: DrawnBox | null;
+  /** The element under the pointer and its component, in the frame's CSS pixels. */
+  hover: HoverMark | null;
+  /** The area being dragged with Point, in the frame's CSS pixels. */
+  drawing?: DrawnBox | null;
   /** The frame's scale: the boxes are in the frame's CSS pixels. */
   scale: number;
 }) {
   return (
     <div className="design-overlay">
-      {hover !== null && <div className="design-mark" data-kind="hover" style={placed(hover, scale)} />}
+      {hover !== null && hover.component !== null && (
+        <div className="design-mark" data-kind="component" style={placed(hover.component.box, scale)}>
+          <span
+            className="design-component-label"
+            data-inside={hover.component.box.y * scale < componentLabelHeight || undefined}
+          >
+            {hover.component.label}
+          </span>
+        </div>
+      )}
+      {hover !== null && <div className="design-mark" data-kind="hover" style={placed(hover.element, scale)} />}
+      {drawing !== null && <div className="design-mark" data-kind="drawing" data-area style={placed(drawing, scale)} />}
       {marks.map((mark) => {
         const box = boxOf(mark, reports);
         if (box === null) return null;

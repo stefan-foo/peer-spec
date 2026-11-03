@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 
 import { Button, Icon, type MenuAction, MenuPopup } from "../../components";
-import { type BarTool, BarToolGroup } from "../design/BarToolGroup";
+import { type BarTool, BarToolGroup, canvasTools } from "../design/BarToolGroup";
 import { type DesignSize, deviceGroups, deviceSize } from "../design/designSizes";
 import { SizeControl } from "../design/SizeControl";
 import type { DesignScreen } from "./canvasModel";
@@ -23,7 +23,7 @@ export function CanvasToolButtons({
       activeTool={activeTool}
       onToggleTool={onToggleTool}
       interact={false}
-      pointing={{ label: "Area", shortcut: "R" }}
+      tools={canvasTools}
     />
   );
 }
