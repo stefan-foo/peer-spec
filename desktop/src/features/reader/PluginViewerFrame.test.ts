@@ -7,6 +7,8 @@ import { PluginViewerFrame } from "./PluginViewerFrame";
 
 vi.mock("../../theme/useResolvedTheme", () => ({ useResolvedTheme: () => "light" }));
 const ipc = vi.hoisted(() => ({
+  pluginRequest: vi.fn<(...request: unknown[]) => Promise<unknown>>(),
+  pluginReviewRequest: vi.fn<(...request: unknown[]) => Promise<unknown>>(),
   pluginPreferences: vi.fn<(pluginId: string) => Promise<string | null>>(() => Promise.resolve(null)),
   savePluginPreferences: vi.fn<(pluginId: string, preferences: string) => Promise<null>>(() =>
     Promise.resolve(null),
@@ -14,7 +16,8 @@ const ipc = vi.hoisted(() => ({
 }));
 vi.mock("../../ipc/plugins", () => ({
   pluginViewerUrl: () => "about:blank",
-  pluginRequest: vi.fn(),
+  pluginRequest: ipc.pluginRequest,
+  pluginReviewRequest: ipc.pluginReviewRequest,
   pluginPreferences: ipc.pluginPreferences,
   savePluginPreferences: ipc.savePluginPreferences,
 }));
@@ -252,4 +255,52 @@ it("keeps view states per document for the session and saves preferences for the
   view.rerender(h(PluginViewerFrame, props));
   expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ document, viewState: { zoom: 3 } }), "*");
   view.unmount();
+});
+
+it("answers a review-mode viewer from its side of the change and keeps no view state", async () => {
+  ipc.pluginReviewRequest.mockResolvedValueOnce({ drawn: "after" });
+  const props = { specificationId: "spec-review", viewer, title: "Order", document };
+  const view = mount(h(PluginViewerFrame, { ...props, review: { proposalId: "p1", side: "after" } }));
+  const frame = query(view.container, "iframe") as HTMLIFrameElement;
+  const target = frame.contentWindow;
+  if (target === null) throw new Error("The viewer has no window.");
+  const reply = vi.spyOn(target, "postMessage");
+  const post = (data: unknown): void => {
+    window.dispatchEvent(new MessageEvent("message", { source: target, data }));
+  };
+  await act(async () => {
+    post({ type: "peer-spec/request", id: "q1", method: "analyze", params: { depth: 1 } });
+    await Promise.resolve();
+  });
+  expect(ipc.pluginReviewRequest).toHaveBeenCalledWith(
+    "p1",
+    "event-demo",
+    document.path,
+    "after",
+    "analyze",
+    { depth: 1 },
+  );
+  expect(ipc.pluginRequest).not.toHaveBeenCalled();
+  expect(reply).toHaveBeenCalledWith(
+    { type: "peer-spec/response", id: "q1", result: { drawn: "after" } },
+    "*",
+  );
+
+  // What the viewer saves for a side is dropped, so no document later opens with it.
+  act(() => {
+    post({ type: "peer-spec/view-state", path: document.path, state: { zoom: 9 } });
+  });
+  view.unmount();
+  const reader = mount(h(PluginViewerFrame, props));
+  const readerFrame = query(reader.container, "iframe") as HTMLIFrameElement;
+  const readerTarget = readerFrame.contentWindow;
+  if (readerTarget === null) throw new Error("The viewer has no window.");
+  const loaded = vi.spyOn(readerTarget, "postMessage");
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", { source: readerTarget, data: { type: "peer-spec/ready" } }),
+    );
+  });
+  expect(loaded).toHaveBeenLastCalledWith(expect.objectContaining({ viewState: null }), "*");
+  reader.unmount();
 });

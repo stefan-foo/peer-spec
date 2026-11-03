@@ -29,7 +29,10 @@ const SUFFIX_PATTERN = /^\.[a-z0-9._-]+$/;
 const CONTROL_CHARACTER = /\p{Cc}/u;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const TOP_LEVEL_KEYS = ["schema_version", "id", "name", "version", "publisher", "description", "kind"];
-const VIEWER_KEYS = ["suffix", "entry", "requests"];
+const VIEWER_KEYS = ["suffix", "entry", "requests", "preview_methods"];
+// As the core: valid request methods, at most 16, none twice.
+const METHOD_PATTERN = /^[a-z][a-z0-9_.-]{0,63}$/;
+const MAX_PREVIEW_METHODS = 16;
 const VALIDATOR_KEYS = ["suffix"];
 const AGENT_NOTE_KEYS = ["text"];
 const MAX_AGENT_NOTE_CHARACTERS = 1000;
@@ -50,7 +53,7 @@ class PackageError extends Error {
 // plugin.toml: the subset the manifest uses.
 
 /**
- * Parses top-level `key = "string"` / `key = 123` / `key = true` pairs, `[[contributes.<point>]]` array-of-tables
+ * Parses top-level `key = "string"` / `key = 123` / `key = true` / `key = ["a", "b"]` (a one-line array of strings) pairs, `[[contributes.<point>]]` array-of-tables
  * headers and the `[program]` and `[contributes.<point>]` table headers. Comments (`#`) and blank lines are skipped.
  * Anything else is refused with its line number. Returns `{ top, tables }` where `tables` is a list of
  * `{ name, array, line, values }`: `name` is the header (`program` or `contributes.<point>`), `array` whether it was
@@ -116,6 +119,14 @@ export function parseManifest(text) {
 
 function parseValue(rest, lineNumber, problems) {
   const text = rest.trim();
+  if (text.startsWith("[")) {
+    const array = /^\[((?:\s*"[^"\\]*"\s*(?:,\s*"[^"\\]*"\s*)*)?)\]\s*(#.*)?$/.exec(text);
+    if (!array) {
+      problems.push(`plugin.toml line ${lineNumber}: an array must be written on one line as ["a", "b"], with plain strings`);
+      return undefined;
+    }
+    return [...array[1].matchAll(/"([^"]*)"/g)].map((item) => item[1]);
+  }
   if (text.startsWith('"')) {
     let result = "";
     for (let i = 1; i < text.length; i++) {
@@ -330,6 +341,22 @@ export function validateManifest(parsed, packagePaths) {
     if (table.values.has("requests") && typeof table.values.get("requests") !== "boolean") {
       problems.push(`"requests" in [[contributes.viewers]] (line ${table.line}) must be true or false`);
     }
+    const previewMethods = table.values.get("preview_methods") ?? [];
+    if (!Array.isArray(previewMethods)) {
+      problems.push(`"preview_methods" in [[contributes.viewers]] (line ${table.line}) must be an array of strings`);
+    } else if (previewMethods.length > 0 && table.values.get("requests") !== true) {
+      problems.push(`"preview_methods" in [[contributes.viewers]] (line ${table.line}) needs requests = true`);
+    } else if (previewMethods.length > MAX_PREVIEW_METHODS) {
+      problems.push(`"preview_methods" in [[contributes.viewers]] (line ${table.line}) names more than ${MAX_PREVIEW_METHODS} methods`);
+    } else {
+      previewMethods.forEach((method, index) => {
+        if (!METHOD_PATTERN.test(method)) {
+          problems.push(`preview method "${method}" is not valid: use 1 to 64 lowercase letters, digits, dots, hyphens and underscores, starting with a letter`);
+        } else if (previewMethods.indexOf(method) !== index) {
+          problems.push(`preview method "${method}" is named twice`);
+        }
+      });
+    }
     if (!SUFFIX_PATTERN.test(suffix) || suffix.length > MAX_SUFFIX_LENGTH || suffix.endsWith(".")) {
       problems.push(
         `suffix "${suffix}" must start with ".", use only lowercase letters, digits, ".", "-" and "_", ` +
@@ -345,7 +372,12 @@ export function validateManifest(parsed, packagePaths) {
     if (badPath) problems.push(`entry "${entry}" ${badPath}`);
     else if (!entry.toLowerCase().endsWith(".html")) problems.push(`entry "${entry}" must be an .html file`);
     else if (!packagePaths.includes(entry)) problems.push(`entry "${entry}" does not exist in the package`);
-    viewers.push({ suffix, entry, requests: table.values.get("requests") === true });
+    viewers.push({
+      suffix,
+      entry,
+      requests: table.values.get("requests") === true,
+      previewMethods: Array.isArray(previewMethods) ? previewMethods : [],
+    });
   }
   if (!isProgram && viewers.length === 0 && problems.length === 0) {
     problems.push('a "view" extension needs at least one [[contributes.viewers]] table');
