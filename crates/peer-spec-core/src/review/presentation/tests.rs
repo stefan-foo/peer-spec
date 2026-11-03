@@ -25,6 +25,8 @@ fn summary(status: ProposalStatus, operation: Option<SourceOperationStatus>) -> 
         diagnostic: None,
         after_message_id: Some("answer".into()),
         reverted_by: None,
+        applied_in_place: false,
+        undone_paths: Vec::new(),
     }
 }
 

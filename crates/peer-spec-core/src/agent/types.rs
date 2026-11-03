@@ -157,15 +157,15 @@ pub struct ClaudeCodeSettings {
 /// its admission input), so a change applies from the next turn.
 ///
 /// At every level the agent reads anywhere except the credential paths and Peer Spec's store,
-/// and Peer Spec's own and the extensions' tools never ask. Until in-place turns land (SPEC-035
-/// T4), every level edits the context's private copy:
+/// and Peer Spec's own and the extensions' tools never ask:
 ///
-/// - [`Self::ReviewChanges`]: the copy's change becomes a proposal the person accepts or rejects;
-/// - [`Self::EditAutomatically`]: as review, and the proposal is applied when the turn ends
-///   (a held change still waits for the person);
+/// - [`Self::ReviewChanges`]: the agent edits the context's private copy, whose change becomes a
+///   proposal the person accepts or rejects;
+/// - [`Self::EditAutomatically`]: the agent edits the specification's files in place, and each
+///   turn's change is recorded for Undo (D5, `agent::in_place`);
 /// - [`Self::FullAccess`]: as edit automatically, and in addition commands and writes outside the
-///   copy run without approval cards; the denied paths and the canonical specification stay
-///   protected, and a blocked action fails with the agent told.
+///   working folder run without approval cards; the denied paths stay protected, and a blocked
+///   action fails with the agent told.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -177,8 +177,10 @@ pub enum Access {
 }
 
 impl Access {
-    /// Whether a Request edit turn's change is applied when the turn ends, without review.
-    pub fn applies_edits_automatically(self) -> bool {
+    /// Whether the agent edits the real files (D5): every level but review changes. Two kinds of
+    /// turn still edit a copy at these levels: a specification's editing worker, whose change is
+    /// applied when the turn ends, and design variations, which wait for Keep this.
+    pub fn edits_in_place(self) -> bool {
         !matches!(self, Self::ReviewChanges)
     }
 

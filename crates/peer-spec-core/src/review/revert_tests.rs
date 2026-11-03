@@ -363,7 +363,7 @@ fn a_second_revert_returns_the_waiting_inverse() {
     let proposal = fixture.propose(&app);
     accept(&fixture, &app, &proposal);
     let records = RevertRecords::read(&fixture.database(), &proposal.summary.proposal_id).unwrap();
-    let (_, inverse) = plan(&app.core, &proposal.summary.proposal_id).unwrap();
+    let (_, inverse) = plan(&app.core, &proposal.summary.proposal_id, &Selection::default()).unwrap();
     let waiting = {
         let state = app.writer().unwrap();
         publish_inverse(&state.store.connection, &records, inverse.ok().unwrap()).unwrap()
@@ -376,7 +376,7 @@ fn a_second_revert_returns_the_waiting_inverse() {
     assert_eq!(again.summary.status, ProposalStatus::Pending);
     assert_eq!(proposal_count(&fixture), count);
     let records = RevertRecords::read(&fixture.database(), &proposal.summary.proposal_id).unwrap();
-    let (_, inverse) = plan(&app.core, &proposal.summary.proposal_id).unwrap();
+    let (_, inverse) = plan(&app.core, &proposal.summary.proposal_id, &Selection::default()).unwrap();
     let state = app.writer().unwrap();
     assert!(matches!(
         publish_inverse(&state.store.connection, &records, inverse.ok().unwrap()),

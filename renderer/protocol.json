@@ -502,6 +502,7 @@
     "maximumInlineSlotHeight": 10000,
     "maximumInlineSlotMarkupCharacters": 1000000,
     "maximumInlineSlots": 128,
+    "maximumOptionContextBytes": 65536,
     "maximumOptionPreviewBytes": 16384,
     "maximumOptions": 4,
     "maximumPersonColor": 7,
@@ -1315,6 +1316,7 @@
     },
     "options": {
       "attribute": "data-ps-options",
+      "contextAttribute": "data-ps-option-context",
       "optionAttribute": "data-ps-option",
       "previewAttribute": "data-ps-option-preview"
     },

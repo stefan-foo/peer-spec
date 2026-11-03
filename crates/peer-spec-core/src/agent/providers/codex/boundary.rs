@@ -121,7 +121,12 @@ impl Boundary {
         if security_request(&self.requested)? == security_request(requested)? {
             return Ok(false);
         }
-        if without_extension_tools(&self.requested)? == without_extension_tools(requested)? {
+        if without_extension_tools(&self.requested)? == without_extension_tools(requested)?
+            // Between a private copy and editing in place the working folder changes (SPEC-035
+            // D5).
+            || continuity::writes_directly(&self.requested)
+                != continuity::writes_directly(requested)
+        {
             return Ok(true);
         }
         self.verify_requested(requested)?;

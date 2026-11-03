@@ -282,6 +282,10 @@ struct OutputContext {
     action: super::AgentAction,
     #[serde(default)]
     project: Option<super::capture::ProjectCapture>,
+    /// Present for an in-place turn (SPEC-035 D5), whose change is recorded after the turn
+    /// (`in_place`), never derived from a copy.
+    #[serde(default)]
+    in_place: Option<serde::de::IgnoredAny>,
 }
 
 /// The verified output context of `run`'s capture.
@@ -315,6 +319,7 @@ fn derive_turn(core: &CoreState, run: &AgentRun) -> Result<Option<TurnDerivation
     let context = output_context(core, run)?;
     let record = super::workspace::load(&*core.reads()?, &run.context_id)?;
     if context.action.intent != super::AgentActionIntent::RequestEdit
+        || context.in_place.is_some()
         || context
             .project
             .as_ref()
@@ -420,8 +425,10 @@ pub(super) fn commit(
         }
         let derived = derived?;
         let identity = super::capture::identity(&state, &saved)?;
-        // The change of a reply with no text waits for review; it is never applied at once.
-        let applies_automatically = identity.applies_edits_automatically() && !output.fails();
+        // The change of a reply with no text waits for review; it is never applied at once. Only
+        // a turn that worked in a copy has a change to apply (an in-place turn's is on disk).
+        let applies_automatically =
+            identity.applies_edits_automatically() && !output.fails() && derived.is_some();
         let mut completed = run.clone();
         completed.status = AgentRunStatus::Completed;
         completed.provisional_text = output.answer().to_owned();

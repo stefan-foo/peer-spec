@@ -306,6 +306,7 @@ macro_rules! application_commands {
             review::reject_proposal,
             review::proposal_revertibility,
             review::revert_proposal,
+            review::undo_turn_change,
             recovery::recovery_blockers,
             recovery::resolve_source_operation,
             recovery::discard_creation,
