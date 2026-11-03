@@ -165,8 +165,11 @@ export async function run(app) {
         }, { timeout: 60_000 });
         const message = (await invoke(host, "message_page", { conversation_id: summary.id, after: 0 })).messages[0];
         must(JSON.stringify(message).includes(REQUEST_WORDS), `The host's first message does not hold the guest's words: ${JSON.stringify(message)}.`);
-        must(message.design_pictures.length === 1 && "Attached" in message.design_pictures[0].content,
-          `The host's message pictures are ${JSON.stringify(message.design_pictures)}; expected the guest's one picture.`);
+        // The screen picture and the place's close-up (a point carries its component's close-up).
+        const screen = message.design_pictures.find((picture) => picture.place === null);
+        const closeUp = message.design_pictures.find((picture) => picture.place === 1);
+        must(message.design_pictures.length === 2 && screen !== undefined && closeUp !== undefined && message.design_pictures.every((picture) => "Attached" in picture.content),
+          `The host's message pictures are ${JSON.stringify(message.design_pictures)}; expected the guest's screen picture and its place's close-up.`);
         const attachment = message.attachments.find((item) => item.id === message.design_pictures[0].content.Attached.attachment_id);
         must(attachment !== undefined && attachment.width !== null, `The picture's attachment on the host is ${JSON.stringify(attachment)}.`);
         note(`host received ${attachment.name} ${String(attachment.width)} x ${String(attachment.height)} ${attachment.media_type}`);
