@@ -20,6 +20,7 @@ export type AppCommand =
   | "toggle_sidebar"
   | "toggle_discussions_panel"
   | "expand_thread"
+  | "toggle_discussion_list"
   | "switch_specification"
   | "show_repositories"
   | "show_notifications"
@@ -54,6 +55,7 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   toggle_sidebar: { key: "b" },
   toggle_discussions_panel: { key: "d", shift: true },
   expand_thread: { key: "enter", shift: true },
+  toggle_discussion_list: { key: "b", alt: true },
   switch_specification: { key: "p" },
   show_repositories: { key: "b", shift: true },
   // View menu accelerators, kept in sync with `menu.rs`.
@@ -92,6 +94,7 @@ export const appCommandLabels: Readonly<Record<AppCommand, string>> = {
   search_projects: "Search projects and specifications",
   toggle_sidebar: "Toggle navigator",
   expand_thread: "Expand thread",
+  toggle_discussion_list: "Show or hide discussion list",
   toggle_discussions_panel: "Show or hide discussions",
   switch_specification: "Switch specification…",
   show_repositories: "Git branches and worktrees…",

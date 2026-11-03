@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 
-import { Button } from "../../components";
+import { Button, Progress } from "../../components";
 import { progressFigure, progressPhase } from "./repositoryModel";
 import type { RepositoryOperation } from "./useRepositoryOperation";
 
@@ -28,11 +28,11 @@ export function OperationControls({
     <>
       <span className="repository-operation">
         {running !== null && (
-          <progress
+          <Progress
             className="repository-progress"
-            aria-label={running.label}
-            max={total ?? undefined}
-            value={total === null ? undefined : progress?.completed}
+            label={running.label}
+            value={progress?.completed ?? null}
+            total={total}
           />
         )}
         <span className="repository-operation-text">

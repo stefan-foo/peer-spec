@@ -337,7 +337,7 @@ impl Workbench {
             }
         }
         let data_directory = store.directory.clone();
-        Ok(Self {
+        let workbench = Self {
             core: Arc::new(CoreState::new(
                 store,
                 catalog,
@@ -347,7 +347,11 @@ impl Workbench {
             agents: Arc::new(agent::AgentRuntime::default()),
             scheduling: agent::scheduling::SchedulingRuntime::default(),
             data_directory,
-        })
+        };
+        // In-place turns that ended without their turn change (the app stopped first) get it now,
+        // after the source operations above were recovered (SPEC-035 D5).
+        agent::record_unsettled_in_place(&workbench.core);
+        Ok(workbench)
     }
     /// Enters the serialized writer for one short section; see [`CoreState::writer`].
     pub(crate) fn writer(&self) -> Result<WriterSection<'_>, WorkbenchError> {

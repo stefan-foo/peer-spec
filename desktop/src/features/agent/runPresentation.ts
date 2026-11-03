@@ -16,7 +16,7 @@ import type {
  * The words the interface uses for the core's run states and records (`agent.md` §5,
  * `conversations-review.md` §6, §8). Which state a run is in, what the matrix says and which label
  * is the weakest are the core's answers; this file only names them and decides which of them show
- * a spinner, which are still live, and what a completed result is called.
+ * as working, which are still live, and what a completed result is called.
  */
 
 /** Whether the run's provider turn is in progress (the core's `AgentRunStatus::is_active`). */

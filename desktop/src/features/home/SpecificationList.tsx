@@ -11,7 +11,7 @@ import "../projects/projects.css";
  * A project page's specifications (REQ-096.2) as a table in the catalog's order: the name, when it
  * last had activity, how many of its discussions need the person and how many have changes to
  * review, from the same counts the navigator's marks come from (a specification without a mark
- * has none, so those cells are empty). A spinner after the name says an agent is working in it.
+ * has none, so those cells are empty). A pulsing dot after the name says an agent is working in it.
  * Choosing a row shows the specification. A project without any shows nothing.
  */
 export function SpecificationList({
@@ -64,7 +64,7 @@ export function SpecificationList({
                   </button>
                   {mark !== undefined && mark.working > 0 && (
                     <span
-                      className="tree-spinner home-table-working"
+                      className="ps-pulse-dot home-table-working"
                       role="img"
                       aria-label={`Agent working in ${pluralize(mark.working, "discussion")}`}
                     />

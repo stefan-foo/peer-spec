@@ -632,6 +632,8 @@ impl Workbench {
             self.require_no_agent_for_specifications(&specifications, &state.store)?;
             for id in &specifications {
                 crate::review::require_no_reservation(&state.store.connection, id)?;
+                // An in-place turn's folder changes only through its turn or beside it.
+                self.core.in_place_turns().require_free(id)?;
             }
             for id in &affected {
                 crate::creation::require_no_creation_in_progress(&state.store, id)?;
@@ -1544,6 +1546,43 @@ fn checked_out_names(reflog: &str) -> impl Iterator<Item = &str> {
             .into_iter()
             .flatten()
     })
+}
+
+/// The files of the Git working tree whose root is the canonical `root`, tracked and untracked
+/// but not ignored (`git ls-files -z --cached --others --exclude-standard`), root-relative and
+/// `/`-joined, each once; `None` when `root` is not the root of a Git working tree. Reads only,
+/// within the inspection limits (output size and time); runs no hook or driver.
+///
+/// Errors: `Unavailable` without a usable Git, Git's failures and limits, a path that is not
+/// UTF-8 (`InvalidEncoding`), cancellation.
+pub(crate) fn working_tree_files(
+    data_directory: &Path,
+    root: &Path,
+    cancellation: &Cancellation,
+) -> Result<Option<Vec<String>>, WorkbenchError> {
+    if enclosing_root(root)?.as_deref() != Some(root) {
+        return Ok(None);
+    }
+    let git = Git::open(data_directory)?;
+    let listing = git.at(root, GitAccess::Inspection, cancellation)?.text(
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+        cancellation,
+    )?;
+    let mut paths: Vec<String> = listing
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect();
+    // An unmerged path is listed once per stage.
+    paths.sort_unstable();
+    paths.dedup();
+    Ok(Some(paths))
 }
 
 /// The nearest ancestor of the canonical `directory` (itself included) holding a `.git` directory

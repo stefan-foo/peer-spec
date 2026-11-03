@@ -43,7 +43,8 @@
 //! Steps: `{"respond": <result>}`, `{"error": <error>}`, `{"emit": <frame>}`, `{"sleep_ms": n}`,
 //! `{"wait_file": "<path>"}`, `{"touch": "<path>"}`, `{"write": {"path": ..., "contents": ...}}` (creating the file's folders),
 //! `{"mcp_call": {"server": "<name>", "tool": "<tool>", "arguments": {...}}}` (calls the tool on the
-//! streamable HTTP MCP server the spawn's `-c` overrides name for `<name>`, with its bearer token,
+//! streamable HTTP MCP server the spawn's `-c` overrides name for `<name>`, with its bearer token
+//! (read from the environment variable the overrides name),
 //! and puts the JSON-RPC `result`, or `{"isError": true, "error": …}`, at `/mcp_result` of the
 //! frame for the following steps; the call waits up to 60 s),
 //! `{"delete": "<file or folder>"}`, `{"rename": {"from": ..., "to": ...}}` (creating the target's folders),
@@ -414,7 +415,8 @@ fn toml_string_after(text: &str, key: &str) -> Option<String> {
 }
 
 /// Calls `tool` with `arguments` on the HTTP MCP server named `server` in the spawn's overrides
-/// (`mcp_servers.<server>={url=…,http_headers={Authorization=…}}` or inside `mcp_servers={…}`).
+/// (`mcp_servers.<server>={url=…,bearer_token_env_var=…}` or inside `mcp_servers={…}`), with the
+/// bearer token read from the named environment variable, as Codex reads it.
 fn mcp_call(spawn_arguments: &[String], server: &str, tool: &Value, arguments: &Value) -> Value {
     use std::io::Read;
     let table = format!("{server}={{url=");
@@ -426,8 +428,12 @@ fn mcp_call(spawn_arguments: &[String], server: &str, tool: &Value, arguments: &
         fail("mcp_call: the spawn names no such HTTP MCP server");
     };
     let url = toml_string_after(entry, "url=").unwrap_or_else(|| fail("mcp_call: no url"));
-    let authorization =
-        toml_string_after(entry, "Authorization=").unwrap_or_else(|| fail("mcp_call: no token"));
+    let variable = toml_string_after(entry, "bearer_token_env_var=")
+        .unwrap_or_else(|| fail("mcp_call: no token variable"));
+    let authorization = format!(
+        "Bearer {}",
+        std::env::var(&variable).unwrap_or_else(|_| fail("mcp_call: the token variable is not set"))
+    );
     let address = url
         .strip_prefix("http://")
         .and_then(|rest| rest.split_once('/'))

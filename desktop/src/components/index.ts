@@ -3,7 +3,11 @@ export { Button, IconButton, type ButtonProps, type ControlSize } from "./Button
 export { Icon, type IconName } from "./icons/Icon";
 export { InfoButton } from "./InfoButton";
 export { InlineNotice } from "./InlineNotice";
+export { LoadingBar } from "./LoadingBar";
 export { LoadingStatus } from "./LoadingStatus";
+export { Progress } from "./Progress";
+export { PulseDot } from "./PulseDot";
+export { WorkingText } from "./WorkingText";
 export { formatBytes } from "./formatBytes";
 export { pluralize } from "./pluralize";
 export { nextIndexForKey } from "./indexNavigation";

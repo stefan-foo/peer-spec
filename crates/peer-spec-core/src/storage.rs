@@ -266,6 +266,14 @@ const UPGRADES: &[Upgrade] = &[
         apply: upgrade_to_48,
         rebuilds_tables: false,
     },
+    // Requests of other people kept as follow-ups: a nullable `requested_by` column of
+    // `discussion_follow_ups` and of `messages` naming whose request the owner's agent takes;
+    // every existing row reads as the owner's own. None is rebuilt. A schema 48 build refuses
+    // the upgraded store.
+    Upgrade {
+        apply: crate::agent::upgrade_to_49,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

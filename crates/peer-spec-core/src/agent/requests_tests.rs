@@ -265,6 +265,62 @@ fn a_request_waits_for_approval_and_approve_starts_the_owners_agent() {
     );
 }
 
+/// Another person's request never runs with Full access on the owner's device: the approved
+/// turn of a discussion at Full access freezes Edit automatically, while the owner's own turn
+/// there keeps Full access.
+#[test]
+fn an_approved_request_runs_at_edit_automatically_instead_of_full_access() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    app.save_access_seed(crate::agent::Access::FullAccess)
+        .unwrap();
+    let ana = ana(&app);
+    let conversation = discussion(&app, &fixture.specification_id);
+    let own = PersonId::own();
+    let message = received(
+        &app,
+        &conversation,
+        &ana,
+        "Rename the file",
+        Some((AddressedAction::Edit, &own)),
+    );
+    let frozen_access = |run_id: &str| -> String {
+        app.core
+            .reads()
+            .unwrap()
+            .query_row(
+                "SELECT json_extract(input,'$.manifest.access') FROM agent_admissions WHERE run_id=?1",
+                [run_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let AgentRequestReceipt::Acted {
+        action: SubmitAction::TurnStarted { run_id },
+    } = app.approve_agent_request(&message, 1).unwrap()
+    else {
+        panic!("approving starts a turn");
+    };
+    assert_eq!(frozen_access(&run_id), "edit_automatically");
+    await_terminal(&app, &run_id);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+
+    let own_turn = reply(&app, &conversation, "Explain it", ComposerRecipient::OwnAgent).unwrap();
+    let SubmitAction::TurnStarted { run_id } = own_turn.action else {
+        panic!("the owner's message starts a turn: {own_turn:?}");
+    };
+    assert_eq!(frozen_access(&run_id), "full_access");
+    await_terminal(&app, &run_id);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+}
+
 /// The author may correct a request until an agent answers; an approval of the version the
 /// owner read is refused once a correction replaced it, so the agent never starts on text the
 /// owner did not see. Approving the version now shown starts it on that text.
@@ -659,5 +715,136 @@ fn a_request_that_could_not_start_without_asking_is_not_started_again() {
     assert!(
         app.wait_for_agents_to_stop(Duration::from_secs(10))
             .unwrap()
+    );
+}
+
+/// Gives the fixture's run a capture frozen with Full access, as a turn the owner started there.
+fn at_full_access(app: &Workbench, run_id: &str) {
+    let state = app.writer().unwrap();
+    let db = &state.store.connection;
+    let manifest: String = db
+        .query_row(
+            "SELECT manifest FROM agent_captures WHERE run_id=?1",
+            [run_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["access"] = serde_json::json!("full_access");
+    let manifest = manifest.to_string();
+    let digest = crate::files::digest(manifest.as_bytes());
+    db.execute(
+        "UPDATE agent_captures SET manifest=?2,digest=?3 WHERE run_id=?1",
+        rusqlite::params![run_id, manifest, digest],
+    )
+    .unwrap();
+    let mut run = persistence::load(db, run_id).unwrap().unwrap();
+    run.capture = crate::agent::AgentCaptureState::Ready { digest };
+    persistence::save(db, &run).unwrap();
+}
+
+/// The access and the request flag the run's admission froze.
+fn frozen(app: &Workbench, run_id: &str) -> (String, bool) {
+    app.core
+        .reads()
+        .unwrap()
+        .query_row(
+            "SELECT json_extract(input,'$.manifest.access'),
+                    COALESCE(json_extract(input,'$.manifest.another_persons_request'),0)
+             FROM agent_admissions WHERE run_id=?1",
+            [run_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+}
+
+/// A request approved while the owner's turn runs waits as a follow-up naming its author; when
+/// it is posted as the owner's message, its turn is still that person's request: Full access
+/// becomes Edit automatically and the discussion's allowed commands do not apply.
+#[test]
+fn a_request_kept_as_a_follow_up_runs_at_edit_automatically_instead_of_full_access() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    app.save_access_seed(crate::agent::Access::FullAccess)
+        .unwrap();
+    let ana = ana(&app);
+    let turn = cooking(&app, &fixture);
+    let own = PersonId::own();
+    let message = received(
+        &app,
+        &fixture.conversation_id,
+        &ana,
+        "Rename the file",
+        Some((AddressedAction::Edit, &own)),
+    );
+    let AgentRequestReceipt::AddedToFollowUps { follow_up_id } =
+        app.approve_agent_request(&message, 1).unwrap()
+    else {
+        panic!("the request waits for the running turn");
+    };
+    assert_eq!(
+        follow_ups::requested_by(&app.core.reads().unwrap(), &follow_up_id).unwrap(),
+        Some(ana.as_str().to_owned())
+    );
+    // The owner's turn ends; the follow-up is sent as a turn of its own.
+    let mut run = app.agent_run(&fixture.run_id).unwrap();
+    run.status = AgentRunStatus::Completed;
+    persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+    drop(turn);
+    let version = app.list_follow_ups(&fixture.conversation_id).unwrap().follow_ups[0].version;
+    let delivery = app.send_follow_up_now(&follow_up_id, version).unwrap();
+    let SubmitAction::TurnStarted { run_id } = delivery.action.clone() else {
+        panic!("the follow-up starts a turn: {delivery:?}");
+    };
+    assert_eq!(
+        frozen(&app, &run_id),
+        ("edit_automatically".to_owned(), true)
+    );
+    let requested_by: Option<String> = app
+        .core
+        .reads()
+        .unwrap()
+        .query_row(
+            "SELECT requested_by FROM messages WHERE id=?1",
+            [&delivery.message_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(requested_by.as_deref(), Some(ana.as_str()));
+    await_terminal(&app, &run_id);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+}
+
+/// "Steer my agent" never hands another person's message to a turn running with Full access
+/// (its access is frozen): the message waits as a follow-up naming its author, and no steer is
+/// recorded.
+#[test]
+fn steering_a_full_access_turn_keeps_the_message_as_a_follow_up() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let ana = ana(&app);
+    let _turn = cooking(&app, &fixture);
+    at_full_access(&app, &fixture.run_id);
+    let message = received(&app, &fixture.conversation_id, &ana, "Also check 51", None);
+    let result = app.steer_agent_with_message(&message).unwrap();
+    let SteerWithMessage::AddedToFollowUps {
+        reason,
+        follow_up_id,
+    } = result
+    else {
+        panic!("a Full access turn keeps the message: {result:?}");
+    };
+    assert_eq!(reason, steering::FULL_ACCESS_REFUSAL);
+    assert_eq!(
+        follow_ups::requested_by(&app.core.reads().unwrap(), &follow_up_id).unwrap(),
+        Some(ana.as_str().to_owned())
+    );
+    assert_eq!(
+        request_state(&app, &fixture.conversation_id, &message),
+        None
     );
 }

@@ -11,7 +11,7 @@ import {
 
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
-import { Button, Icon, IconButton, InlineNotice, useFocusAfterBusy } from "../../components";
+import { Button, Icon, IconButton, InlineNotice, WorkingText, useFocusAfterBusy } from "../../components";
 import type { Draft, FollowUp, SubmitReceipt } from "../../generated/bindings";
 import {
   discoverSkills,
@@ -107,7 +107,6 @@ export function Composer({
   focusRequest = 0,
   placeholder,
   suggestedPrompt = null,
-  suggestions,
   leading,
 }: {
   draft: Draft;
@@ -119,11 +118,6 @@ export function Composer({
   placeholder?: string;
   /** The latest own-agent answer's first suggested reply, accepted into an empty draft with Tab. */
   suggestedPrompt?: string | null;
-  /**
-   * Starts shown in the empty input as placeholder-style lines that a click puts in the input to
-   * finish (the design selection's starters, SPEC-034 D13); none by default.
-   */
-  suggestions?: ReadonlyArray<string>;
   /** A control at the start of the control row (Home: the project the discussion starts in). */
   leading?: ReactNode;
 }) {
@@ -600,7 +594,6 @@ export function Composer({
             readOnly={busy}
             label="Message"
             suggestedPrompt={snapshot.to.kind === "own_agent" && !running ? suggestedPrompt : null}
-            suggestions={suggestions}
             placeholder={placeholder ?? placeholderFor(snapshot)}
             catalog={(operationId) => discoverSkills(operationId, owner, chosen?.provider ?? null)}
             catalogKey={chosen?.provider ?? ""}
@@ -683,7 +676,9 @@ export function Composer({
           <span className="composer-controls-end">
             {refining && (
               <>
-                <span className="composer-progress" role="status" aria-label="Refining prompt" />
+                <span className="composer-refining" role="status">
+                  <WorkingText>Refining…</WorkingText>
+                </span>
                 <IconButton
                   size="small"
                   variant="borderless"

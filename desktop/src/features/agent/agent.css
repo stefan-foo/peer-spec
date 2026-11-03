@@ -25,7 +25,7 @@
   gap: var(--space-2-5);
 }
 
-/* The status line: a spinner while the turn is active, the state and model. */
+/* The status line: shimmering text while the turn is active, the state and model. */
 .agent-run-line {
   display: flex;
   flex-wrap: wrap;

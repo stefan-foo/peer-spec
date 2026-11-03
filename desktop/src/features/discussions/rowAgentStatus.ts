@@ -11,7 +11,7 @@ import { ordinal } from "../editing/oneSessionModel";
 
 /**
  * How a status is marked at the start of the row: a dot when it needs the person (`attention`,
- * `review`, `error`), a spinner while an agent works (`working`), a ring while a request waits
+ * `review`, `error`), a pulsing dot while an agent works (`working`), a ring while a request waits
  * (`queued`).
  */
 export type RowAgentStatusTone = "attention" | "review" | "working" | "error" | "queued";

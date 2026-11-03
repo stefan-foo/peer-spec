@@ -2,6 +2,7 @@ import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useLayo
 
 import { useAppCommand } from "../../app/appCommands";
 import { inTextField } from "../../app/textFields";
+import { usePageExport } from "../../app/usePageExport";
 import { Button, InlineNotice } from "../../components";
 import type {
   DesignLink,
@@ -17,6 +18,7 @@ import {
 } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
 import { setProjectTrust } from "../../ipc/projects";
+import { exportDesignPdf, printDesign } from "../../ipc/pages";
 import { openExternalLink } from "../../ipc/references";
 import {
   useDiscussionActions,
@@ -121,6 +123,7 @@ export function DesignSurface({
     openProperties,
     closeProperties,
     ownChanges,
+    registerExport,
     openInBrowserFailure,
     dismissOpenInBrowserFailure,
   } = useDesignMode();
@@ -549,14 +552,6 @@ export function DesignSurface({
       accounting={accounting}
       edits={editing.bar}
       tweaksAnchor={editing.tweaks.anchor}
-      exportPicture={{
-        disabled: view === null || exporting,
-        unavailable: exporting ? "Exporting the design" : null,
-        onClick: () => {
-          void exportPicture();
-        },
-      }}
-      viewId={view?.view_id ?? null}
       applied={
         results.applied !== null && (
           <AppliedChip
@@ -617,6 +612,51 @@ export function DesignSurface({
       setExporting(false);
     }
   };
+  // The Design menu of the document bar offers PNG…, PDF… and Print… of the shown design.
+  const viewId = view?.view_id ?? null;
+  const page = usePageExport(
+    viewId === null ? null : () => exportDesignPdf(viewId),
+    viewId === null ? null : () => printDesign(viewId),
+    "Couldn’t export the design",
+  );
+  const exportNow = useRef({ png: exportPicture, pdf: page.pdf.onSelect, print: page.print.onSelect });
+  useLayoutEffect(() => {
+    exportNow.current = { png: exportPicture, pdf: page.pdf.onSelect, print: page.print.onSelect };
+  });
+  const pngDisabled = view === null || exporting;
+  const pngReason = exporting ? "Exporting the design" : null;
+  const { pdf: pdfExport, print: printExport } = page;
+  useEffect(() => {
+    registerExport({
+      png: {
+        disabled: pngDisabled,
+        unavailable: pngReason,
+        onSelect: () => {
+          void exportNow.current.png();
+        },
+      },
+      pdf: {
+        disabled: pdfExport.disabled,
+        unavailable: pdfExport.unavailable,
+        onSelect: () => {
+          exportNow.current.pdf();
+        },
+      },
+      print: {
+        disabled: printExport.disabled,
+        unavailable: printExport.unavailable,
+        onSelect: () => {
+          exportNow.current.print();
+        },
+      },
+    });
+  }, [registerExport, pngDisabled, pngReason, pdfExport.disabled, pdfExport.unavailable, printExport.disabled, printExport.unavailable]);
+  useEffect(
+    () => () => {
+      registerExport(null);
+    },
+    [registerExport],
+  );
   const placement = useStagePlacement(frameBox, stage, [
     layout?.width,
     layout?.height,
@@ -672,15 +712,18 @@ export function DesignSurface({
           onRestore={versions.restore}
         />
       )}
-      {scriptsOff && (
-        <div className="design-note" role="status">
-          {trust === "Untrusted" && (
-            <Button size="small" onClick={trustProject}>
-              Trust…
-            </Button>
-          )}
+      {scriptsOff && trust === "Untrusted" && (
+        <div className="design-note">
+          <Button
+            size="small"
+            title="Scripts in this design are off until you trust the project"
+            onClick={trustProject}
+          >
+            Trust project…
+          </Button>
         </div>
       )}
+      {page.failureDialog}
       {trustFailure !== null && (
         <InlineNotice
           title="Couldn’t trust the project"

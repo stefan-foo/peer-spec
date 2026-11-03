@@ -58,7 +58,7 @@ export async function run(app) {
   await window.waitUntil("the / list to close", () => window.evaluate(`document.querySelector(${JSON.stringify(ROW)}) === null`));
   await window.press("Enter");
   await window.waitUntil("the composer to say Compacting…", async () => (await runLine(window)) === "Compacting…", { timeout: 30_000 });
-  const spinner = await window.evaluate(`document.querySelector(${JSON.stringify(`${COMPOSER} .agent-run-line .composer-progress`)}) !== null`);
+  const spinner = await window.evaluate(`document.querySelector(${JSON.stringify(`${COMPOSER} .agent-run-line .ps-working-text`)}) !== null`);
   if (!spinner) throw new StepFailure("The Compacting… line has no spinner.");
   await window.screenshot("02-compacting");
 

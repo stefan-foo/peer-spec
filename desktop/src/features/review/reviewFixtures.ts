@@ -97,6 +97,7 @@ export function reviewPresentation(
             added: files.length,
             removed: files.length,
           },
+    outside_files: [],
     held: null,
     may_decide: true,
     files: files.map((file) => ({

@@ -1,7 +1,7 @@
 // SPEC-024 T5.6 (REQ-229, SCN-552, SCN-553, SCN-574, SCN-577, SCN-582, SCN-584, SCN-585, SCN-587 cooking): an
 // agent's result in place. A design request to your agent shows a "Cooking" marker at its place and the row
 // reads Cooking while the turn runs; its result then shows on the screen with the changed element outlined and
-// Keep, Discard, Try again and Changes, the row reads Ready, and Undo is off with "Keep or discard the result
+// Keep and Discard (Try again and Changes are in the bar's "…" menu), the row reads Ready, and Undo is off with "Keep or discard the result
 // first" (SCN-574). Keep writes the file (SCN-552); Discard leaves it (row "· Discarded"); Try again rejects the
 // result, shows the marker again and starts exactly one turn on the same request without a new message, whose
 // proposal shows as a new result (SCN-585). A newer result rejected in its change card leaves the screen and the
@@ -31,6 +31,7 @@ import {
 } from "./fixture-project.mjs";
 import {
   DESIGN_BAR,
+  chooseMenuEntry,
   DESIGN_FRAME,
   DIALOG,
   DIALOG_FIELD,
@@ -46,7 +47,7 @@ import {
 
 export const name = "design-result";
 export const description =
-  "an agent's result in place: cooking marker, Keep, Discard, Try again, a result rejected in its card, restart, Keep of a changed file and of other files, the Applied chip with Undo";
+  "an agent's result in place: cooking marker, Keep, Discard, Try again (in the bar's … menu), a result rejected in its card, restart, Keep of a changed file and of other files, the Applied chip with Undo";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "design-select", "designs", "select.html");
 const ORIGINAL = readFileSync(FIXTURE, "utf8");
@@ -125,13 +126,13 @@ const centreOf = (window, selector) =>
 /** The design's outlines of the agent's changes. */
 const outlines = (window) => window.evaluate(`document.querySelectorAll('.design-mark[data-kind="added"]').length`);
 
-/** Waits for the result bar of a pending result with its four decisions. */
+/** Waits for the result bar of a pending result: Keep, Discard and the "…" menu with Try again and Changes. */
 async function waitForResult(window, description) {
   return window.waitUntil(description, async () => {
     const bar = await shownBar(window);
     if (bar === null || bar.label !== "Your agent’s result") return null;
     const labels = bar.buttons.map((button) => button.label);
-    return ["Discard", "Try again", "Changes"].every((label) => labels.includes(label)) && labels.some((label) => label.startsWith("Keep")) ? bar : null;
+    return ["Discard", "More result actions"].every((label) => labels.includes(label)) && labels.some((label) => label.startsWith("Keep")) ? bar : null;
   }, { timeout: 60_000 });
 }
 
@@ -144,6 +145,28 @@ async function clickBar(window, label) {
       button.click();
       return true;
     })()`), { timeout: 20_000 });
+}
+
+/** Opens the result bar's "…" menu. */
+async function openBarMenu(window) {
+  await window.click(`${BAR} button[aria-label="More result actions"]`);
+  await window.waitForSelector('[role="menu"]');
+}
+
+/** Chooses `label` (Try again, Changes) in the result bar's "…" menu. */
+async function chooseBarMenuEntry(window, label) {
+  await openBarMenu(window);
+  await chooseMenuEntry(window, label);
+}
+
+/** The "n more results" heading of the bar's "…" menu, or null when the screen has no older result (or no bar). */
+async function moreResultsHeading(window) {
+  if ((await shownBar(window)) === null) return null;
+  await openBarMenu(window);
+  const heading = await window.evaluate(`document.querySelector('[role="menu"] .ps-menu-header')?.textContent ?? null`);
+  await window.press("Escape");
+  await window.waitUntil("the result menu to close", () => window.evaluate(`document.querySelector('[role="menu"]') === null`));
+  return heading;
 }
 
 /** The status and place lines of the panel's rows, newest activity first. */
@@ -292,7 +315,7 @@ export async function run(app) {
   const messagesBefore = (await messagesOf(window, thirdId)).filter((message) => message.author === "LocalHuman").length;
   const turnsBefore = turnStarts(requests);
   rmSync(release);
-  await clickBar(window, "Try again");
+  await chooseBarMenuEntry(window, "Try again");
   await waitForMarker(window);
   check((await shownBar(window)) === null, "The rejected result's bar stays after Try again.");
   // The frame reloads the saved file a moment after the marker appears.
@@ -310,11 +333,10 @@ export async function run(app) {
   // SCN-582: a newer result rejected in its change card leaves the screen; the older one shows again.
   await request(window, "#total", "Paragraph", "Make the total bold");
   await window.waitUntil("the newer result with the older one in its menu", async () => {
-    const bar = await shownBar(window);
-    return bar?.buttons.some((button) => button.label === "1 more result") ?? false;
+    return (await moreResultsHeading(window)) === "1 more result";
   }, { timeout: 60_000 });
   await window.screenshot("04-two-results");
-  await clickBar(window, "Changes");
+  await chooseBarMenuEntry(window, "Changes");
   await window.waitForSelector(CARD, { timeout: 20_000 });
   await window.waitUntil("Reject on the card", () =>
     window.evaluate(`(() => {
@@ -324,8 +346,7 @@ export async function run(app) {
       return true;
     })()`), { timeout: 20_000 });
   await window.waitUntil("the older result to show again alone", async () => {
-    const bar = await shownBar(window);
-    return bar !== null && !bar.buttons.some((button) => button.label === "1 more result");
+    return (await shownBar(window)) !== null && (await moreResultsHeading(window)) === null;
   }, { timeout: 30_000 });
   check(read() === ORIGINAL, "Rejecting in the card changed the file.");
   await waitForRow(window, "Make the total bold", "the rejected row to read Discarded", (row) => row.place?.endsWith("· Discarded") ?? false);

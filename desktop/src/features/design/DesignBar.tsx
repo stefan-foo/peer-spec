@@ -1,17 +1,17 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 import { commandShortcutLabel } from "../../app/appCommands";
-import { usePageExport } from "../../app/usePageExport";
-import { Button, Icon, IconButton, type MenuItemAction, MenuButton } from "../../components";
+import { Icon, IconButton, MenuButton } from "../../components";
 import type { DesignViewAccounting } from "../../generated/bindings";
-import { exportDesignPdf, printDesign } from "../../ipc/pages";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
+import { type BarTool, BarToolGroup } from "./BarToolGroup";
 import { BlockedPopover, BlockedRequests, blockedLabel } from "./BlockedRequests";
+import { useDesignMode } from "./DesignMode";
+import { exportSubmenu } from "./designExportMenu";
 import type { DesignSize } from "./designSizes";
 import { SizeControl } from "./SizeControl";
 
-/** The tools of the design bar that act on the design under the pointer (REQ-178.1). */
-export type BarTool = "select" | "area";
+export type { BarTool } from "./BarToolGroup";
 
 /** The design bar folds its controls into a menu below this width, in CSS pixels. */
 const compactBarBelow = 560;
@@ -36,13 +36,15 @@ export interface BarEdits {
 }
 
 /**
- * The design bar (SPEC-024 REQ-178.1, D66): Select and pointing (a point or an area, SPEC-034 D8)
- * at its start (only who may start discussions has them, REQ-178.5), then Tweaks, Undo and Redo,
- * the Applied chip while the agent's applied edits can be reverted (`applied`, SPEC-034 D6), and,
- * at its end, the size control, the Export menu (PNG…, PDF… and Print…, SPEC-034 D9), full screen
- * and the blocked-requests shield. A bar too narrow for every control folds the blocked requests and full screen into a
- * menu and drops a device's name, so nothing is clipped. In full screen the same controls float
- * over the design (`floating`) and never fold.
+ * The design bar (SPEC-024 REQ-178.1, D66): the tools Interact, Select and pointing (a point or an
+ * area, SPEC-034 D8) as one group at its start (only who may start discussions has them,
+ * REQ-178.5), a separator, then Tweaks, Undo and Redo, the Applied chip while the agent's applied
+ * edits can be reverted (`applied`, SPEC-034 D6), and, at its end, the size control, full screen
+ * and the blocked-requests shield (drawn only while something was blocked). Export is in the Design
+ * menu of the document bar, which full screen hides; there the floating bar's "…" menu offers the
+ * same Export submenu. A bar too narrow for every control folds the blocked requests and full
+ * screen into a menu, so nothing is clipped. In full screen the same controls float over the
+ * design (`floating`) and never fold.
  */
 export function DesignBar({
   floating,
@@ -58,8 +60,6 @@ export function DesignBar({
   accounting,
   edits,
   tweaksAnchor,
-  exportPicture,
-  viewId,
   applied,
 }: {
   floating: boolean;
@@ -79,9 +79,6 @@ export function DesignBar({
   edits: BarEdits;
   /** Where the Tweaks popover is anchored: around the Tweaks button. */
   tweaksAnchor: RefObject<HTMLSpanElement | null>;
-  exportPicture: BarAction;
-  /** The shown design's view, which PDF… and Print… render; `null` while none is shown. */
-  viewId: string | null;
   /** The Applied chip, or `null` when nothing applied can be reverted. */
   applied: ReactNode;
 }) {
@@ -89,33 +86,8 @@ export function DesignBar({
   const moreAnchor = useRef<HTMLSpanElement>(null);
   const [width, setWidth] = useState<number | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
-  const page = usePageExport(
-    viewId === null ? null : () => exportDesignPdf(viewId),
-    viewId === null ? null : () => printDesign(viewId),
-    "Couldn’t export the design",
-  );
-  const exportActions: MenuItemAction[] = [
-    {
-      label: "PNG…",
-      disabled: exportPicture.disabled,
-      title: exportPicture.unavailable ?? undefined,
-      onSelect: exportPicture.onClick,
-    },
-    {
-      label: "PDF…",
-      disabled: page.pdf.disabled,
-      title: page.pdf.unavailable ?? undefined,
-      onSelect: page.pdf.onSelect,
-    },
-    {
-      label: "Print…",
-      disabled: page.print.disabled,
-      title: page.print.unavailable ?? undefined,
-      onSelect: page.print.onSelect,
-    },
-  ];
   const [blockedOpen, setBlockedOpen] = useState(false);
+  const { designExport } = useDesignMode();
   useLayoutEffect(() => {
     const element = bar.current;
     if (floating || element === null) return;
@@ -137,44 +109,15 @@ export function DesignBar({
   const tools = (
     <>
       {canComment && (
-        <Button
-          size="small"
-          variant="borderless"
-          aria-pressed={activeTool === null}
-          onClick={() => {
-            if (activeTool !== null) onToggleTool(activeTool);
-          }}
-        >
-          Interact
-        </Button>
-      )}
-      {canComment && (
-        <IconButton
-          size="small"
-          label="Select"
-          shortcut="V"
-          icon={<Icon name="select" size={14} />}
-          aria-pressed={activeTool === "select" && !toolsDisabled}
-          disabled={toolsDisabled}
-          unavailable={toolsDisabled ? versionViewedReason : null}
-          onClick={() => {
-            onToggleTool("select");
-          }}
-        />
-      )}
-      {canComment && (
-        <IconButton
-          size="small"
-          label="Point or area"
-          shortcut="A"
-          icon={<Icon name="area" size={14} />}
-          aria-pressed={activeTool === "area" && !toolsDisabled}
-          disabled={toolsDisabled}
-          unavailable={toolsDisabled ? versionViewedReason : null}
-          onClick={() => {
-            onToggleTool("area");
-          }}
-        />
+        <>
+          <BarToolGroup
+            activeTool={activeTool}
+            onToggleTool={onToggleTool}
+            unavailable={toolsDisabled ? versionViewedReason : null}
+            pointing={{ label: "Point or area", shortcut: "A" }}
+          />
+          <span className="design-bar-separator" role="separator" aria-orientation="vertical" />
+        </>
       )}
       <span ref={tweaksAnchor} className="design-bar-anchor">
         <IconButton
@@ -225,7 +168,6 @@ export function DesignBar({
           open={moreOpen}
           onOpenChange={setMoreOpen}
           actions={[
-            { label: "Export", submenu: exportActions },
             ...(accounting !== null && hasBlocked
               ? [
                   {
@@ -257,14 +199,6 @@ export function DesignBar({
   ) : (
     <>
       <SizeControl size={size} scale={scale} onChange={onSizeChange} />
-      <MenuButton
-        label="Export"
-        icon={<Icon name="export" size={14} />}
-        size="small"
-        open={exportOpen}
-        onOpenChange={setExportOpen}
-        actions={exportActions}
-      />
       <IconButton
         size="small"
         label={fullScreenLabel}
@@ -281,7 +215,17 @@ export function DesignBar({
       <div className="design-floating-bar">
         {tools}
         {controls}
-        {page.failureDialog}
+        {designExport !== null && (
+          <MenuButton
+            label="More design controls"
+            icon={<Icon name="more" size={14} />}
+            variant="toolbar"
+            size="small"
+            open={moreOpen}
+            onOpenChange={setMoreOpen}
+            actions={[exportSubmenu(designExport)]}
+          />
+        )}
       </div>
     );
   }
@@ -289,7 +233,6 @@ export function DesignBar({
     <div ref={bar} className="design-bar">
       {tools}
       <div className="design-bar-end">{controls}</div>
-      {page.failureDialog}
     </div>
   );
 }

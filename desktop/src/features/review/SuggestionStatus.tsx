@@ -22,7 +22,7 @@ export function SuggestionUnavailable({
   busy: boolean;
   size: ControlSize;
 }): ReactElement {
-  if (readFailure === null) return <LoadingStatus>Loading suggestion…</LoadingStatus>;
+  if (readFailure === null) return <LoadingStatus bar>Loading suggestion…</LoadingStatus>;
   return (
     <>
       <InlineNotice>{readFailure}</InlineNotice>

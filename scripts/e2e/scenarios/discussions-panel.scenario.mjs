@@ -1,10 +1,12 @@
 // The Discussions panel and the window's regions (SPEC-015 DD-01, REQ-086, REQ-089): the document
-// stays beside an open thread (SCN-296), Expand discussion gives the thread the document area, with the list beside it, Escape
+// stays beside an open thread (SCN-296), Expand discussion gives the thread the document area as a centred reading column, with the list
+// in a column at its right end that the thread's bar hides and shows (a narrow window floats it over the thread), Escape
 // returns to the list there with the thread's row focused, the navigator unpins only while
 // the window is too narrow and returns when it widens (SCN-297), and the panel floats in a narrow
 // window. In One session mode the list shows the session strip (REQ-099.4–5).
 
 import { StepFailure } from "../window.mjs";
+import { invoke } from "./fake-provider.mjs";
 import {
   addFixtureProject,
   openFixtureDocument,
@@ -79,7 +81,7 @@ export async function run(app) {
     if (beside.content < 560) throw new StepFailure(`The document is ${String(beside.content)} px wide beside the thread; expected at least 560.`);
     await window.screenshot("01-thread-beside-document");
 
-    // Expand discussion: the thread takes the document area, which is inert, with the list beside it.
+    // Expand discussion: the thread takes the document area, which is inert, with the list at its right end.
     await window.clickByName("Expand discussion", { role: "button" });
     await window.waitUntil("the thread to expand", async () => (await regions(window)).expanded);
     await settled(window);
@@ -99,20 +101,81 @@ export async function run(app) {
       return {
         list: list.width,
         thread: thread.width,
-        adjacent: Math.abs(list.right - thread.left) <= 1,
+        adjacent: Math.abs(thread.right - list.left) <= 2,
+        listAtEnd: Math.abs(document.querySelector(${JSON.stringify(PANEL)}).getBoundingClientRect().right - list.right) <= 1,
         listVisible: getComputedStyle(document.querySelector(${JSON.stringify(PANEL_LIST)})).visibility === "visible",
         back: bar.querySelector('button[aria-label="Back to list"]') !== null,
         controls: [...bar.querySelectorAll(".panel-controls button")].map((button) => button.getAttribute("aria-label")),
       };
     })()`);
-    if (!columns.listVisible || !columns.adjacent || columns.list < 240 || columns.thread < columns.list) {
-      throw new StepFailure(`The expanded thread has a ${String(columns.list)} px list and a ${String(columns.thread)} px thread (adjacent: ${String(columns.adjacent)}, list visible: ${String(columns.listVisible)}); expected the list beside it.`);
+    if (!columns.listVisible || !columns.adjacent || !columns.listAtEnd || columns.list < 240 || columns.thread < columns.list) {
+      throw new StepFailure(`The expanded thread has a ${String(columns.list)} px list and a ${String(columns.thread)} px thread (adjacent: ${String(columns.adjacent)}, list at the end: ${String(columns.listAtEnd)}, list visible: ${String(columns.listVisible)}); expected the list at its right end.`);
     }
     if (columns.back) throw new StepFailure("The expanded thread offers Back although the list is beside it.");
-    if (!columns.controls.includes("Collapse discussion") || columns.controls.some((control) => /pin/i.test(control))) {
+    if (!columns.controls.includes("Collapse discussion") || !columns.controls.includes("Hide discussions") || columns.controls.some((control) => /pin/i.test(control))) {
       throw new StepFailure(`The expanded thread's panel controls are ${JSON.stringify(columns.controls)}.`);
     }
     await window.screenshot("02-thread-expanded");
+
+    // The list column keeps its place at wider and narrower sizes, in both appearances.
+    const appearance = (theme) => window.evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+    const theme = await window.evaluate(`document.documentElement.dataset.theme`);
+    await viewport(window, 1400, 800);
+    await settled(window);
+    await appearance("light");
+    await window.screenshot("02a-list-right-1400-light");
+    await appearance("dark");
+    await window.screenshot("02b-list-right-1400-dark");
+    await viewport(window, 1000, 800);
+    await settled(window);
+    await window.screenshot("02c-list-right-1000-dark");
+    await appearance("light");
+    await window.screenshot("02d-list-right-1000-light");
+    await appearance(theme);
+
+    // The sidebar button in the thread's bar hides the list: the thread has the panel and the choice is remembered.
+    await viewport(window, 1200, 800);
+    await settled(window);
+    const listShown = () => window.evaluate(`document.querySelector(${JSON.stringify(PANEL_LIST)}).closest(".discussions-panel-listing").getBoundingClientRect().width > 0 && getComputedStyle(document.querySelector(${JSON.stringify(PANEL_LIST)})).visibility === "visible"`);
+    await window.clickByName("Hide discussions", { role: "button" });
+    await window.waitForName("Show discussions", { role: "button" });
+    if (await listShown()) throw new StepFailure("Hide discussions left the list visible.");
+    const hidden = await window.evaluate(`(() => {
+      const thread = document.querySelector(${JSON.stringify(PANEL_THREAD)}).getBoundingClientRect();
+      const panel = document.querySelector(${JSON.stringify(PANEL)}).getBoundingClientRect();
+      return { thread: thread.width, panel: panel.width };
+    })()`);
+    const savedHidden = () => invoke(window, "presentation_preferences").then((saved) => saved.discussion_list_hidden);
+    await window.waitUntil("the hidden list to be saved in the core", async () => (await savedHidden()) === true);
+    if (Math.abs(hidden.thread - hidden.panel) > 1) throw new StepFailure(`With the list hidden the thread is ${String(hidden.thread)} px of the ${String(hidden.panel)} px panel.`);
+    await window.screenshot("02e-list-hidden");
+    await window.clickByName("Show discussions", { role: "button" });
+    await window.waitForName("Hide discussions", { role: "button" });
+    if (!(await listShown())) throw new StepFailure("Show discussions left the list hidden.");
+    await window.waitUntil("the shown list to be saved in the core", async () => (await savedHidden()) === false);
+
+    // A narrow window closes the list until it is asked for and floats it over the thread; choosing a discussion closes it
+    // again and leaves the remembered choice (shown) alone.
+    await viewport(window, 800, 700);
+    await settled(window);
+    await window.waitForName("Show discussions", { role: "button" });
+    if (await listShown()) throw new StepFailure("A narrow window shows the list before it is asked for.");
+    await window.clickByName("Show discussions", { role: "button" });
+    await window.waitUntil("the floating list", listShown);
+    const floating = await window.evaluate(`(() => {
+      const listing = document.querySelector(${JSON.stringify(PANEL_LIST)}).closest(".discussions-panel-listing").getBoundingClientRect();
+      const bar = document.querySelector(${JSON.stringify(PANEL_THREAD)} + " .discussion-thread-bar").getBoundingClientRect();
+      const thread = document.querySelector(${JSON.stringify(PANEL_THREAD)}).getBoundingClientRect();
+      return { overBar: listing.top < bar.bottom, overThread: listing.left < thread.right && listing.right <= thread.right, width: listing.width };
+    })()`);
+    if (floating.overBar || !floating.overThread) throw new StepFailure(`The floating list is ${JSON.stringify(floating)}; expected it over the thread, below its bar.`);
+    await window.screenshot("02f-list-floating-narrow");
+    await window.click(`${PANEL_LIST} [role="option"]`);
+    await window.waitUntil("the floating list to close after a choice", async () => !(await listShown()));
+    if (await savedHidden()) throw new StepFailure("The narrow window's list changed the saved choice.");
+    await viewport(window, 1200, 800);
+    await settled(window);
+    if (!(await listShown())) throw new StepFailure("The list did not return in a wide window.");
 
     // Escape returns to the list, still over the document area, with the thread's row focused.
     await window.press("Escape");

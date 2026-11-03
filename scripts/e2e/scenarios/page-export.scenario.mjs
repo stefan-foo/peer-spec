@@ -1,4 +1,4 @@
-// SPEC-034 D9, pages as PDF and on paper: the design bar's Export menu holds PNG…, PDF… and Print…;
+// SPEC-034 D9, pages as PDF and on paper: the Export submenu of the Design menu holds PNG…, PDF… and Print…, also from the floating bar's "…" menu in full screen;
 // PDF… saves the whole page of a tall design as an A4 PDF of several pages; Print… opens the engine's
 // print dialog over a window that shows the design alone, and that window closes once the dialog is
 // cancelled. A Markdown document's "…" menu has Export as PDF… and Print… the same way. The Save
@@ -10,11 +10,11 @@ import { join } from "node:path";
 import { REPOSITORY } from "../app.mjs";
 import { StepFailure } from "../window.mjs";
 import { addFixtureProject, FIXTURE_SPECIFICATION, openFixtureDocument } from "./fixture-project.mjs";
-import { chooseMenuEntry, DESIGN_BAR, enterDesignMode, installDesignFixture, openDesign } from "./design-steps.mjs";
+import { chooseMenuEntry, DESIGN_BAR, DESIGN_BUTTON, enterDesignMode, installDesignFixture, openDesign } from "./design-steps.mjs";
 
 export const name = "page-export";
 export const description =
-  "the design bar's Export menu saves a tall design as a multi-page A4 PDF and prints it alone; a document exports and prints from its … menu";
+  "the Design menu's Export submenu saves a tall design as a multi-page A4 PDF and prints it alone; a document exports and prints from its … menu";
 
 const OUTPUT = join(REPOSITORY, ".build", "e2e", name);
 /** Where the app writes an exported PDF instead of asking with the Save dialog. */
@@ -37,6 +37,14 @@ ${Array.from({ length: 12 }, (_, index) => `<section><h2>Part ${index + 1}</h2><
 const check = (condition, message) => {
   if (!condition) throw new StepFailure(message);
 };
+
+/** Opens the Design menu and its Export submenu, which the document bar holds (the design bar has no Export). */
+async function openExportMenu(window) {
+  await window.click(`${DESIGN_BUTTON} button[aria-label="More design actions"]`);
+  await window.waitForSelector('[role="menu"]');
+  await chooseMenuEntry(window, "Export");
+  await window.waitUntil("the Export submenu", () => window.evaluate(`document.querySelectorAll('[role="menu"]').length === 2`));
+}
 
 export async function launchEnvironment() {
   return { PEER_SPEC_DEBUG_EXPORT_PATH: EXPORT_PATH };
@@ -111,14 +119,12 @@ export async function run(app) {
   writeFileSync(join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, TALL), TALL_SOURCE);
   await addFixtureProject(app);
 
-  // The design bar's Export menu.
+  // The Design menu's Export submenu; the design bar itself has no Export.
   await openDesign(window, TALL);
   await enterDesignMode(window);
-  const exportButton = `${DESIGN_BAR} button[aria-label="Export"]`;
-  await window.waitForSelector(exportButton);
-  await window.click(exportButton);
-  await window.waitForSelector('[role="menu"]');
-  const entries = await window.evaluate(`[...document.querySelectorAll('[role="menu"] .ps-menu-item')].map((item) => ({ label: item.querySelector(".ps-menu-label")?.textContent, disabled: item.disabled }))`);
+  check(await window.evaluate(`document.querySelector(${JSON.stringify(`${DESIGN_BAR} button[aria-label="Export"]`)}) === null`), "The design bar still has an Export button.");
+  await openExportMenu(window);
+  const entries = await window.evaluate(`[...[...document.querySelectorAll('[role="menu"]')].at(-1).querySelectorAll(".ps-menu-item")].map((item) => ({ label: item.querySelector(".ps-menu-label")?.textContent, disabled: item.disabled }))`);
   check(
     JSON.stringify(entries.map((entry) => entry.label)) === JSON.stringify(["PNG…", "PDF…", "Print…"]) && entries.every((entry) => !entry.disabled),
     `The Export menu holds ${JSON.stringify(entries)}; expected PNG…, PDF… and Print…, all available.`,
@@ -132,11 +138,30 @@ export async function run(app) {
   check(design.a4, "The design's PDF pages are not A4.");
 
   // Print…: the dialog over a window of the design alone, closed with the dialog.
-  await window.click(exportButton);
-  await window.waitForSelector('[role="menu"]');
+  await openExportMenu(window);
   await chooseMenuEntry(window, "Print…");
   await printAndCancel(app, /^http:\/\/peerspec-design\.localhost\/[0-9a-f]{32}\/.*tall\.html$/, "02-design-print-dialog");
   await window.screenshot("03-after-design-print");
+
+  // Full screen hides the document bar: the floating bar's "…" menu offers the same Export submenu.
+  await window.click(`${DESIGN_BAR} button[aria-label="Full screen"]`);
+  await window.waitForSelector(".design-floating-bar");
+  check(await window.evaluate(`document.querySelector('.design-floating-bar button[aria-label="Export"]') === null`), "The floating bar has a standalone Export button.");
+  await window.click('.design-floating-bar button[aria-label="More design controls"]');
+  await window.waitForSelector('[role="menu"]');
+  await chooseMenuEntry(window, "Export");
+  await window.waitUntil("the Export submenu", () => window.evaluate(`document.querySelectorAll('[role="menu"]').length === 2`));
+  const fullScreenEntries = await window.evaluate(`[...[...document.querySelectorAll('[role="menu"]')].at(-1).querySelectorAll(".ps-menu-item")].map((item) => ({ label: item.querySelector(".ps-menu-label")?.textContent, disabled: item.disabled }))`);
+  check(
+    JSON.stringify(fullScreenEntries.map((entry) => entry.label)) === JSON.stringify(["PNG…", "PDF…", "Print…"]) && fullScreenEntries.every((entry) => !entry.disabled),
+    `In full screen the Export menu holds ${JSON.stringify(fullScreenEntries)}; expected PNG…, PDF… and Print…, all available.`,
+  );
+  await window.screenshot("03b-full-screen-export-menu");
+  await window.press("Escape");
+  await window.press("Escape");
+  await window.waitUntil("the menus to close", () => window.evaluate(`document.querySelector('[role="menu"]') === null`));
+  await window.click('.design-floating-bar button[aria-label="Exit full screen"]');
+  await window.waitForSelector(DESIGN_BAR);
 
   // A Markdown document's … menu.
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");

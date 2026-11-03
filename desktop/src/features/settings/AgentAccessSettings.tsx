@@ -1,11 +1,11 @@
 import { type ReactElement, useEffect, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
-import { Button, InlineNotice, PopUpButton } from "../../components";
+import { Button, Icon, InlineNotice, PopUpButton } from "../../components";
 import type { Access } from "../../generated/bindings";
 import { accessSeed, saveAccessSeed } from "../../ipc/agentSettings";
 import { describeFailure, hasHost } from "../../ipc/host";
-import { accessChoices } from "./accessChoices";
+import { accessChoice, accessChoices } from "./accessChoices";
 import { useSavedChoice } from "./savedChoice";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -58,13 +58,16 @@ export function AgentAccessSettings(): ReactElement {
       )}
       {seed.value !== null && (
         <SettingsRow label="Access" status={seed.status} onRetry={seed.retry}>
-          <PopUpButton<Access>
-            label="Access"
-            options={accessChoices}
-            value={seed.value}
-            disabled={seed.busy}
-            onChange={seed.choose}
-          />
+          <span className="settings-access-choice">
+            <Icon name={accessChoice(seed.value).icon} size={14} />
+            <PopUpButton<Access>
+              label="Access"
+              options={accessChoices}
+              value={seed.value}
+              disabled={seed.busy}
+              onChange={seed.choose}
+            />
+          </span>
         </SettingsRow>
       )}
     </SettingsSection>
