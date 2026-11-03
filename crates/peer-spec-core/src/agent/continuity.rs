@@ -135,9 +135,9 @@ reply: <a short reply the person is likely to send next, written as them; at mos
 
 When the person asks for options or proposals to choose from, you can show 2 to 4 as cards instead of editing files, with one block in your answer:
 ```peer-spec-options
-{\"options\": [{\"title\": \"Solid\", \"description\": \"One line\", \"preview\": \"<small HTML and CSS, no scripts>\"}, {\"title\": \"Outline\"}]}
+{\"options\": [{\"title\": \"Solid\", \"preview\": \"<small HTML and CSS, no scripts>\"}, {\"title\": \"Outline\"}]}
 ```
-\"question\" and \"multiple\": true are optional. Their choice comes back as their next message. For more or larger proposals, write an HTML page into the specification and show it with {\"page\": \"relative/path.html\"}.
+Add a \"description\" only for what a preview cannot show; do not explain options in your answer. \"question\" and \"multiple\": true are optional. Their choice comes back as their next message. For more or larger proposals, write an HTML page into the specification and show it with {\"page\": \"relative/path.html\"}.
 
 Boundaries:
 - Commands run in a sandbox. When the turn context says the web is on, your web search and fetch tools work and commands may use the network (for example git, gh, glab or curl); when it is off, neither does. Never put discussion content into a URL. Commands may read files the user can read except credential locations (keys, tokens, cloud and package-registry credentials, browser profiles, other agents' transcripts and Peer Spec's own records), and write only to scratch and the turn context’s writable directory: the private copy in a specification discussion or the selected project in a project discussion.
@@ -627,6 +627,7 @@ mod tests {
             "new-specification",
             "untrusted input",
             "```peer-spec-options",
+            "only for what a preview cannot show",
         ] {
             assert!(text.contains(present), "{present}");
         }
