@@ -10,7 +10,7 @@ On an Apple Silicon Mac with macOS 14+, Rust 1.98.1, Python 3.11+, Command Line 
 ./scripts/run-desktop.sh
 ```
 
-`CARGO_BIN` and `NODE_BIN` can select already-installed executables when they are not on PATH. The script installs locked frontend packages with lifecycle scripts disabled and builds Rust offline. Review the [dependency audit](../../supply-chain/reviews/2026-10-13-tauri-macos.md) again before accepting changed dependency pins.
+`CARGO_BIN` and `NODE_BIN` can select already-installed executables when they are not on PATH. The script installs locked frontend packages with lifecycle scripts disabled and builds Rust offline. Review the dependency audits ([2026-10-13](../../supply-chain/reviews/2026-10-13-tauri-macos.md), [2026-11-03](../../supply-chain/reviews/2026-11-03-dependency-security.md)) again before accepting changed dependency pins.
 
 The script produces `.build/cargo-desktop-macos/aarch64-apple-darwin/debug/bundle/macos/PeerSpec Tauri.app`, an ad-hoc signed development bundle using system WebKit, the bundled containment probe and reviewed SQLite. It does not build the Swift app or generate UniFFI bindings. Its bundle identifier is `local.peerspec.tauri`, separate from the native app. This is a debug app, not a notarized distribution or DMG.
 

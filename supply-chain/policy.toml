@@ -74,7 +74,7 @@ reason = "Reached only through cef-dll-sys's build-dependency download-cef; neve
 approval = "user, D34, 2026-10-05"
 
 [[build-only-license-exception]]
-crate = "webpki-roots@1.0.9"
+crate = "webpki-roots@1.0.10"
 license = "CDLA-Permissive-2.0"
 reason = "Reached only through cef-dll-sys's build-dependency download-cef; never shipped."
 approval = "user, D34, 2026-10-05"
@@ -163,7 +163,7 @@ bundled-file-patterns = ["WebKit.framework", "JavaScriptCore.framework"]
 [[binary-distribution]]
 name = "Chromium Embedded Framework (CEF), minimal distribution"
 targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
-version = "152.0.6+g708dc14+chromium-152.0.7977.83"
+version = "154.0.34+g14c5a08+chromium-154.0.8037.98"
 license = "BSD-3-Clause"
 notice-files = ["LICENSE.txt", "CREDITS.html"]
 source = "https://cef-builds.spotifycdn.com (CEF project builds)"
@@ -214,7 +214,7 @@ license-keys = ["mermaid"]
 
 [[renderer-component]]
 name = "dompurify"
-version = "3.4.15"
+version = "3.4.17"
 license = "Apache-2.0 OR MPL-2.0"
 license-keys = ["dompurify"]
 
@@ -297,11 +297,11 @@ evidence = "The archives have no licence file; Cargo.toml declares MIT. The cano
 
 [[license-text-fallback]]
 crates = [
-    "cef@152.3.0+152.0.6", "cef-dll-sys@152.3.0+152.0.6", "defmt-parser@1.0.0", "dispatch2@0.3.1",
+    "cef@154.5.0+154.0.34", "cef-dll-sys@154.5.0+154.0.34", "defmt-parser@1.0.0", "dispatch2@0.3.1",
     "fxhash@0.2.1", "mac@0.1.1", "match_token@0.1.0", "objc2-app-kit@0.3.2",
     "objc2-core-foundation@0.3.2", "objc2-core-graphics@0.3.2", "objc2-exception-helper@0.1.1",
     "objc2-io-surface@0.3.2", "objc2-javascript-core@0.3.2", "objc2-quartz-core@0.3.2",
-    "objc2-security@0.3.2", "objc2-web-kit@0.3.2", "tauri-runtime-cef@3.0.0-alpha.5",
+    "objc2-security@0.3.2", "objc2-web-kit@0.3.2", "tauri-runtime-cef@3.0.0-alpha.6",
     "unicode-casefold@0.2.0",
 ]
 licenses = ["MIT", "Apache-2.0"]

@@ -77,7 +77,7 @@ def archive_entry(record: dict, target: str) -> dict:
 def versioned_location(record: dict, out: Path) -> Path:
     """`<CEF_PATH>/<CEF version>`, the directory cef-dll-sys resolves from its own crate version.
 
-    cef-dll-sys names it after the build metadata of its version (`152.3.0+152.0.6` -> `152.0.6`),
+    cef-dll-sys names it after the build metadata of its version (`154.5.0+154.0.34` -> `154.0.34`),
     which is also the leading part of the CEF version.
     """
     short = record["cef_dll_sys_version"].split("+", 1)[1]
