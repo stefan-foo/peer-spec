@@ -2201,8 +2201,15 @@ fn prepare_run(
                 .in_place_turns()
                 .acquire(&root.specification_id, &checkpoint)?;
             let path = crate::platform::canonicalize(&root.path)?;
+            let outside = in_place::Outside::before_turn(
+                frozen
+                    .repository_root()
+                    .and_then(|repository| in_place::OutsideScope::of(repository, &path)),
+                state.directory(),
+                &cancellation,
+            )?;
             let (baseline, snapshot) =
-                hold.snapshot_and_track(root, state.objects(), &cancellation)?;
+                hold.snapshot_and_track(root, outside, state.objects(), &cancellation)?;
             in_place_turn = Some((hold, baseline));
             Some(capture::InPlaceTurnStart { path, snapshot })
         } else {

@@ -1145,6 +1145,14 @@ impl FrozenInput {
             .map(|project| project.pending_creation.as_ref())
     }
 
+    /// The canonical root of the repository (or project) the admission resolved, if any.
+    pub(super) fn repository_root(&self) -> Option<&std::path::Path> {
+        self.manifest
+            .repository
+            .as_ref()
+            .map(|repository| repository.root.as_path())
+    }
+
     /// The live specification `specification_id` as this admission froze it: the folder its
     /// workspace copies, refused by identity if it was replaced since (SPEC-016 DD-02).
     pub(super) fn specification_root(
@@ -1563,7 +1571,8 @@ pub(super) fn in_place_baseline(
     else {
         return Ok(None);
     };
-    let root = super::persistence::admission(connection, run_id)?.specification_root(&specification_id);
+    let root =
+        super::persistence::admission(connection, run_id)?.specification_root(&specification_id);
     let files = manifest
         .sources
         .into_iter()
