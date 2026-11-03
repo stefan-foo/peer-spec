@@ -955,11 +955,11 @@ fn extension_tool_changes_preserve_other_codex_security_checks() {
     let mut with_tools = switch_off.clone();
     policy::add_mcp_servers(
         &mut with_tools,
-        &[crate::agent::extensions::McpServer {
-            name: "peerspec-flow".into(),
-            command: "/extensions/flow/event-demo".into(),
-            args: vec!["mcp".into(), "--root".into(), "/copy".into()],
-        }],
+        &[crate::agent::extensions::McpServer::stdio(
+            "peerspec-flow".into(),
+            "/extensions/flow/event-demo".into(),
+            vec!["mcp".into(), "--root".into(), "/copy".into()],
+        )],
         false,
     )
     .unwrap();

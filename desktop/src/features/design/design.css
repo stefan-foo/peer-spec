@@ -554,17 +554,6 @@ button.design-badge {
   white-space: nowrap;
 }
 
-/* The look-again switch with its short label (your agent only). */
-.design-tray-look-again {
-  display: inline-flex;
-  flex: none;
-  gap: var(--space-2);
-  align-items: center;
-  font-size: var(--font-size-callout);
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-}
-
 @media (forced-colors: active) {
   .design-popover,
   .design-floating-bar,

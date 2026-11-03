@@ -3,6 +3,7 @@
 //! Neutral continuity (`agent::continuity`) stores it opaquely with the context's provider.
 use super::policy;
 use crate::WorkbenchError;
+use crate::agent::extensions::McpTransport;
 use crate::agent::{
     AgentConfiguration,
     capture::SessionPlace,
@@ -87,8 +88,12 @@ pub(in crate::agent) fn requested(
         requested["extension_mcp_servers"] = json!(
             servers
                 .iter()
-                .map(|server| {
-                    json!({"name":server.name,"command":server.command,"args":server.args})
+                .map(|server| match &server.transport {
+                    McpTransport::Stdio { command, args } => {
+                        json!({"name":server.name,"command":command,"args":args})
+                    }
+                    // The port and token change with every opened workbench; the server does not.
+                    McpTransport::Http { .. } => json!({"name":server.name,"transport":"http"}),
                 })
                 .collect::<Vec<_>>()
         );
@@ -306,6 +311,7 @@ mod project_write_tests {
             extensions: &extensions,
             parent_workspace: None,
             access: crate::agent::Access::ReviewChanges,
+            peer_spec_tools: None,
         };
         let direct = SessionPlace {
             project_directory: Some(&project),
@@ -468,6 +474,7 @@ mod project_write_tests {
             extensions: &extensions,
             parent_workspace: None,
             access: crate::agent::Access::ReviewChanges,
+            peer_spec_tools: None,
         };
         let configuration = AgentConfiguration {
             executable_path: "/fixture".into(),

@@ -116,7 +116,7 @@ body {
 .discussion-message header > .discussion-message-meta ~ .discussion-addressed { margin-left: 0; }
 .discussion-message.is-agent header { flex-wrap: wrap; margin-bottom: 2px; }
 .discussion-message.is-agent header strong { font-size: 13px; }
-/* SPEC-024 REQ-185.6: Peer Spec's own messages (the look-again pass) read quieter than an agent's answer. */
+/* SPEC-024 REQ-185.6: Peer Spec's own messages (the former look-again pass, kept in history) read quieter than an agent's answer. */
 .discussion-message.is-app header strong { font-weight: 500; color: color-mix(in srgb, CanvasText 62%, Canvas); }
 .discussion-message.is-app .discussion-message-body { color: color-mix(in srgb, CanvasText 78%, Canvas); }
 .discussion-message.is-person header strong { color: var(--person, CanvasText); }
@@ -281,6 +281,19 @@ body {
 .discussion-work-steps .work-verb { flex: none; min-width: 58px; }
 .discussion-work-steps li code { padding: 0; font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; background: none; color: inherit; }
 .discussion-work-steps small { font-size: 11.5px; }
+/* A look at a design (SPEC-035 D7): "Viewed an image" and the picture's thumbnail, its aspect inside 120 x 90 as the
+   markup sized it; the renderer makes the thumbnail a button that opens the full picture. */
+.discussion-work-steps li.work-look { align-items: flex-start; }
+.work-look-image {
+  display: block; box-sizing: border-box; margin: 2px 0; padding: 0; overflow: hidden; cursor: default; color: inherit; font-family: inherit;
+  border: 1px solid color-mix(in srgb, CanvasText 12%, transparent); border-radius: 6px;
+  background: color-mix(in srgb, CanvasText 7%, Canvas);
+}
+.work-look-image img { display: block; margin: 0; }
+.work-look-image:hover img { filter: brightness(0.94); }
+.work-look-image:focus-visible { outline: 2px solid LinkText; outline-offset: 2px; }
+.work-look-image.is-failed { width: 120px; height: 90px; }
+.work-look-image.is-failed img { display: none; }
 .discussion-work-steps .work-response { flex-basis: 100%; margin-left: 64px; }
 .discussion-work-steps .work-response pre { padding: 8px; margin-block: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The failed state of your agent's turn: "Failed" and the error in the error colour, no icon; the renderer's

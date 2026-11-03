@@ -9,7 +9,7 @@
 //! ```text
 //! claude -p --input-format stream-json --output-format stream-json --verbose
 //!   --include-partial-messages --permission-mode default --restricted --strict-mcp-config
-//!   [--mcp-config <the extensions' MCP servers>]
+//!   [--mcp-config <Peer Spec's and the extensions' MCP servers>]
 //!   --model <id> --effort <level> --tools <the turn's tools>
 //!   --permission-prompt-tool stdio
 //!   --add-dir <repository root> --add-dir <turn context folder> --add-dir <scratch>
@@ -45,9 +45,11 @@
 //! is allowed by the turn unless it targets a protected folder (`turn`), so the canonical files
 //! still change only through reviewed acceptance;
 //! `--strict-mcp-config` starts no MCP server besides those of `--mcp-config`, which is passed only
-//! when an active extension gives agents tools (SPEC-031 §5): `{"mcpServers": {...}}` with one stdio
-//! server `peerspec-<id>` per such extension, whose tools the settings allow
-//! (`mcp__peerspec-<id>__*`). Without one, no `--mcp-config` is passed and no MCP server starts.
+//! when the turn has agent tools: `{"mcpServers": {...}}` with Peer Spec's own HTTP server
+//! `peerspec` for a specification turn (SPEC-035 D7, its context's bearer token in `headers`) and
+//! one stdio server `peerspec-<id>` per active extension that gives agents tools (SPEC-031 §5),
+//! whose tools the settings allow (`mcp__<name>__*`). Without any, no `--mcp-config` is passed and
+//! no MCP server starts.
 //! Managed settings still apply; what they add shows in `system/init` and refuses the turn
 //! (`stream::verify_init`).
 //!
@@ -61,7 +63,7 @@
 //! `--no-session-persistence` (resuming depends on Claude Code's own session),
 //! `--fallback-model`. No authentication or configuration-location variable is set or removed
 //! (REQ-064.5).
-use crate::agent::extensions::McpServer;
+use crate::agent::extensions::{McpServer, McpTransport};
 use crate::agent::policy::ContainmentPolicy;
 use crate::agent::providers::EditingMeans;
 use crate::platform::{self, CommandSandbox};
@@ -463,15 +465,24 @@ impl Invocation<'_> {
     }
 }
 
-/// The inline `--mcp-config` of `servers`: one stdio server per extension, named as given.
+/// The inline `--mcp-config` of `servers`, named as given: a stdio server per extension and an
+/// `http` server with its bearer token for Peer Spec's own tools (SPEC-035 D7, probe
+/// `mcp-probes.md`).
 fn mcp_config(servers: &[McpServer]) -> Value {
     let servers: serde_json::Map<String, Value> = servers
         .iter()
         .map(|server| {
-            (
-                server.name.clone(),
-                json!({"type": "stdio", "command": server.command, "args": server.args}),
-            )
+            let entry = match &server.transport {
+                McpTransport::Stdio { command, args } => {
+                    json!({"type": "stdio", "command": command, "args": args})
+                }
+                McpTransport::Http { url, token } => json!({
+                    "type": "http",
+                    "url": url,
+                    "headers": {"Authorization": format!("Bearer {token}")},
+                }),
+            };
+            (server.name.clone(), entry)
         })
         .collect();
     json!({ "mcpServers": servers })
@@ -1103,15 +1114,15 @@ mod tests {
     }
 
     fn extension_server() -> McpServer {
-        McpServer {
-            name: "peerspec-flow".into(),
-            command: "/extensions/flow/event-demo".into(),
-            args: vec![
+        McpServer::stdio(
+            "peerspec-flow".into(),
+            "/extensions/flow/event-demo".into(),
+            vec![
                 "mcp".into(),
                 "--root".into(),
                 "/data/agent-workspaces/c/specification".into(),
             ],
-        }
+        )
     }
 
     /// The argv of an edit-tools turn with the extensions' `mcp_servers`.
