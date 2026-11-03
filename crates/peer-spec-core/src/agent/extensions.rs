@@ -32,16 +32,38 @@ pub(in crate::agent) struct AgentExtensions {
     command_tools: bool,
 }
 
-/// One extension's MCP server as a provider starts it over stdio: `command` with `args`, no extra
-/// environment.
+/// One MCP server a provider session gets: an extension's program over stdio, or Peer Spec's own
+/// tools over streamable HTTP on the loopback interface (`agent::tools`, SPEC-035 D7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::agent) struct McpServer {
-    /// `peerspec-<extension id>`; providers prefix its tools with it.
+    /// `peerspec-<extension id>` for an extension, `peerspec` for Peer Spec's own tools;
+    /// providers prefix the server's tools with it.
     pub name: String,
-    /// The absolute path of the extension's installed program.
-    pub command: String,
-    /// `["mcp", "--root", <the session's working directory>]`.
-    pub args: Vec<String>,
+    pub transport: McpTransport,
+}
+
+/// How a provider reaches an [`McpServer`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::agent) enum McpTransport {
+    /// The provider starts `command` with `args`, no extra environment.
+    Stdio {
+        /// The absolute path of the extension's installed program.
+        command: String,
+        /// `["mcp", "--root", <the session's working directory>]`.
+        args: Vec<String>,
+    },
+    /// The provider posts JSON-RPC to `url` with `Authorization: Bearer <token>`.
+    Http { url: String, token: String },
+}
+
+impl McpServer {
+    /// An extension's stdio server.
+    pub(in crate::agent) fn stdio(name: String, command: String, args: Vec<String>) -> Self {
+        Self {
+            name,
+            transport: McpTransport::Stdio { command, args },
+        }
+    }
 }
 
 impl AgentExtensions {
@@ -164,11 +186,11 @@ impl AgentExtensions {
         self.tools
             .iter()
             .map(|(id, program)| {
-                Ok(McpServer {
-                    name: format!("{SERVER_PREFIX}{id}"),
-                    command: unicode(program)?,
-                    args: vec!["mcp".into(), "--root".into(), unicode(root)?],
-                })
+                Ok(McpServer::stdio(
+                    format!("{SERVER_PREFIX}{id}"),
+                    unicode(program)?,
+                    vec!["mcp".into(), "--root".into(), unicode(root)?],
+                ))
             })
             .collect()
     }
@@ -317,16 +339,16 @@ mod tests {
         assert_eq!(
             both.servers(Path::new("/copy")).unwrap(),
             vec![
-                McpServer {
-                    name: "peerspec-a-flow".into(),
-                    command: program_path("a-flow"),
-                    args: vec!["mcp".into(), "--root".into(), "/copy".into()],
-                },
-                McpServer {
-                    name: "peerspec-c-tools".into(),
-                    command: program_path("c-tools"),
-                    args: vec!["mcp".into(), "--root".into(), "/copy".into()],
-                },
+                McpServer::stdio(
+                    "peerspec-a-flow".into(),
+                    program_path("a-flow"),
+                    vec!["mcp".into(), "--root".into(), "/copy".into()],
+                ),
+                McpServer::stdio(
+                    "peerspec-c-tools".into(),
+                    program_path("c-tools"),
+                    vec!["mcp".into(), "--root".into(), "/copy".into()],
+                ),
             ]
         );
     }

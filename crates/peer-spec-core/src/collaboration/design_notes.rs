@@ -46,8 +46,8 @@ pub const MAX_DESIGN_NOTES: usize = 1;
 /// Most pictures one shared message lists (`design_pictures.ordinal`): a message's attachment
 /// limit. This is deliberately more than a person's request may capture
 /// ([`design::MAXIMUM_PICTURES`], which a guest's upload and the host's recording enforce): the
-/// notes also carry the host's look-again messages, whose variation result has pictures of three
-/// screens in three alternatives each.
+/// notes also carry the host's look-again messages stored before that pass was removed (SPEC-035
+/// D6), whose variation result has pictures of three screens in three alternatives each.
 const MAXIMUM_PICTURES: usize = attachments::MAX_ATTACHMENTS;
 /// Most blocked requests one request lists (REQ-173.5).
 const MAXIMUM_BLOCKED: usize = 50;
@@ -187,7 +187,6 @@ pub struct WireDesignRequest {
         deserialize_with = "strict_json::present"
     )]
     pub size_name: Option<String>,
-    pub look_again: bool,
     pub blocked: Vec<WireBlocked>,
     pub places: Vec<WireDesignPlace>,
     pub pictures: Vec<WireDesignPicture>,
@@ -336,12 +335,11 @@ pub(crate) fn request_of(
         u32,
         Option<String>,
         String,
-        bool,
     );
     let row: Option<Row> = connection
         .query_row(
             "SELECT relative_path,canvas_path,action,action_detail,viewport_width,viewport_height,
-                    size_name,blocked,look_again
+                    size_name,blocked
              FROM design_requests WHERE message_id=?1",
             [message_id],
             |row| {
@@ -354,7 +352,6 @@ pub(crate) fn request_of(
                     row.get(5)?,
                     row.get(6)?,
                     row.get(7)?,
-                    row.get(8)?,
                 ))
             },
         )
@@ -368,7 +365,6 @@ pub(crate) fn request_of(
         viewport_height,
         size_name,
         blocked,
-        look_again,
     )) = row
     else {
         return Ok(None);
@@ -472,7 +468,6 @@ pub(crate) fn request_of(
         viewport_width,
         viewport_height,
         size_name,
-        look_again,
         blocked: blocked
             .into_iter()
             .map(|entry| WireBlocked {
@@ -607,8 +602,8 @@ pub(crate) fn record(
     let mut ordinals = Vec::with_capacity(request.pictures.len());
     let mut named: HashSet<WireUuid> = HashSet::new();
     for picture in &request.pictures {
-        // A look-again picture names its screen without a place: it is held to the same path
-        // rules as a place's screen.
+        // A look-again picture (stored before that pass was removed) names its screen without a
+        // place: it is held to the same path rules as a place's screen.
         if SpecPath::parse(&picture.screen_path).is_err()
             || !matches!(
                 files::kind(&picture.screen_path),
@@ -658,8 +653,8 @@ pub(crate) fn record(
     forget_message(connection, message_id)?;
     connection.execute(
         "INSERT INTO design_requests(message_id,relative_path,canvas_path,action,action_detail,
-             viewport_width,viewport_height,size_name,blocked,loaded_paths,look_again)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'[]',?10)",
+             viewport_width,viewport_height,size_name,blocked,loaded_paths)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'[]')",
         params![
             message_id,
             request.relative_path,
@@ -680,7 +675,6 @@ pub(crate) fn record(
                     })
                     .collect::<Vec<_>>()
             )?,
-            request.look_again,
         ],
     )?;
     for (place, (evidence_digest, details)) in request.places.iter().zip(places) {

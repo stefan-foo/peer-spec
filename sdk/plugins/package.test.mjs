@@ -31,3 +31,28 @@ test("command identity, instructions and unknown fields are checked before packa
   assert.throws(() => validate(viewer + command.replace('instructions = "Inspect the requested model and validate changes."', 'instructions = ""')), /non-empty string/);
   assert.throws(() => validate(viewer + command + 'unknown = "value"\n'), /unknown key/);
 });
+
+const program =
+  viewer.replace('kind = "view"', 'kind = "program"') +
+  '[program]\nwindows-x86_64 = "flow.exe"\nmacos-aarch64 = "flow"\nlinux-x86_64 = "flow"\n';
+const validateProgram = (text) => validateManifest(parseManifest(text), ["viewer.html", "flow.exe", "flow"]);
+const withPreview = (methods) =>
+  program.replace('entry = "viewer.html"\n', `entry = "viewer.html"\nrequests = true\npreview_methods = ${methods}\n`);
+
+test("preview methods are read as a one-line array of valid, distinct request methods", () => {
+  assert.deepEqual(validateProgram(withPreview('["analyze", "simulate"]')).viewers[0].previewMethods, ["analyze", "simulate"]);
+  assert.deepEqual(validateProgram(withPreview("[]")).viewers[0].previewMethods, []);
+  assert.deepEqual(validateProgram(program).viewers[0].previewMethods, []);
+  assert.throws(() => validateProgram(withPreview('["Analyze"]')), /"Analyze" is not valid/);
+  assert.throws(() => validateProgram(withPreview('["analyze", "analyze"]')), /named twice/);
+  assert.throws(() => validateProgram(withPreview('"analyze"')), /must be an array of strings/);
+  assert.throws(() => parseManifest(withPreview('["a",\n"b"]')), /array must be written on one line/);
+  assert.throws(
+    () => validateProgram(withPreview(`[${Array.from({ length: 17 }, (_, i) => `"m${i}"`).join(", ")}]`)),
+    /more than 16/,
+  );
+  assert.throws(
+    () => validateProgram(program.replace('entry = "viewer.html"\n', 'entry = "viewer.html"\npreview_methods = ["analyze"]\n')),
+    /needs requests = true/,
+  );
+});

@@ -1,11 +1,12 @@
-//! Results in place (SPEC-024 T5.6, REQ-229): results listed per screen, the look-again pass
-//! first, other files and files changed since, own changes refused while a result is on screen,
+//! Results in place (SPEC-024 T5.6, REQ-229): results listed per screen, other files and files changed since, own changes refused while a result is on screen,
 //! Try again, the requests' states, and variation results with Keep this (SPEC-024 T5.7,
 //! REQ-230). Runs use the test-only fake provider, whose answer is a JSON edit script of the
 //! agent's copy.
 use super::*;
 use crate::ProjectTrust;
-use crate::agent::{AgentActionIntent, AgentAnswer, AgentRun, AgentRunStatus, ModelRef, ProviderKind};
+use crate::agent::{
+    AgentActionIntent, AgentAnswer, AgentRun, AgentRunStatus, ModelRef, ProviderKind,
+};
 use crate::conversations::{
     ComposerPreferences, ComposerRecipient, DiscussionFilter, DiscussionSort, DiscussionVisibility,
 };
@@ -103,21 +104,20 @@ impl Fixture {
 
     /// Sends a design request with one place on the design's button; no agent runs yet.
     /// Returns the discussion and the request message.
-    fn send_request(&self, look_again: bool) -> (String, String) {
-        self.send_request_as(DesignAction::Describe, look_again)
+    fn send_request(&self) -> (String, String) {
+        self.send_request_as(DesignAction::Describe)
     }
 
     /// [`Self::send_request`] as `action`.
-    fn send_request_as(&self, action: DesignAction, look_again: bool) -> (String, String) {
-        self.send_request_with(action, look_again, None)
+    fn send_request_as(&self, action: DesignAction) -> (String, String) {
+        self.send_request_with(action, None)
     }
 
     /// [`Self::send_request_as`] with the composer's auto-accept choice.
     fn send_request_with(
         &self,
         action: DesignAction,
-        look_again: bool,
-        automatically_apply_edits: Option<bool>,
+        access: Option<crate::agent::Access>,
     ) -> (String, String) {
         let place = DesignPlaceInput {
             target: DesignPlaceTarget::Element {
@@ -156,12 +156,11 @@ impl Fixture {
                 DesignDraftInput {
                     body: String::new(),
                     preferences: ComposerPreferences {
-                        automatically_apply_edits,
+                        access,
                         ..ComposerPreferences::default()
                     },
                     visibility: DiscussionVisibility::Everyone,
                     viewport: viewport(),
-                    look_again,
                     places: vec![place],
                 },
             )
@@ -192,30 +191,23 @@ impl Fixture {
     }
 
     /// A design request whose turn ran to its end with the edit `script`.
-    fn requested_turn(&self, look_again: bool, script: Value) -> (String, String, AgentRun) {
-        self.requested_turn_as(DesignAction::Describe, look_again, script)
+    fn requested_turn(&self, script: Value) -> (String, String, AgentRun) {
+        self.requested_turn_as(DesignAction::Describe, script)
     }
 
     /// [`Self::requested_turn`] as `action`.
-    fn requested_turn_as(
-        &self,
-        action: DesignAction,
-        look_again: bool,
-        script: Value,
-    ) -> (String, String, AgentRun) {
-        self.requested_turn_with(action, look_again, None, script)
+    fn requested_turn_as(&self, action: DesignAction, script: Value) -> (String, String, AgentRun) {
+        self.requested_turn_with(action, None, script)
     }
 
     /// [`Self::requested_turn_as`] with the composer's auto-accept choice.
     fn requested_turn_with(
         &self,
         action: DesignAction,
-        look_again: bool,
-        automatically_apply_edits: Option<bool>,
+        access: Option<crate::agent::Access>,
         script: Value,
     ) -> (String, String, AgentRun) {
-        let (conversation_id, message_id) =
-            self.send_request_with(action, look_again, automatically_apply_edits);
+        let (conversation_id, message_id) = self.send_request_with(action, access);
         let run = self
             .app
             .begin_agent_action(
@@ -269,21 +261,20 @@ impl Fixture {
         proposal_id: &str,
         variant: Option<u8>,
     ) -> Result<crate::DesignView, WorkbenchError> {
-        self.app
-            .register_design_view(
-                WINDOW,
-                ORIGIN,
-                DesignViewRequest {
-                    specification_id: self.specification_id.clone(),
-                    relative_path: DESIGN.into(),
-                    source: DesignViewSource::ProposalAfter {
-                        proposal_id: proposal_id.into(),
-                        variant,
-                    },
-                    replaces: None,
+        self.app.register_design_view(
+            WINDOW,
+            ORIGIN,
+            DesignViewRequest {
+                specification_id: self.specification_id.clone(),
+                relative_path: DESIGN.into(),
+                source: DesignViewSource::ProposalAfter {
+                    proposal_id: proposal_id.into(),
+                    variant,
                 },
-                &Cancellation::new(),
-            )
+                replaces: None,
+            },
+            &Cancellation::new(),
+        )
     }
 
     /// The served copy of the registered view `view`.
@@ -357,7 +348,10 @@ fn blue() -> String {
 /// The fake's edit script that makes the design's button blue, with more files when given.
 fn edit(more: &[(&str, &str)]) -> Value {
     let mut writes = vec![json!({"path": DESIGN, "text": blue()})];
-    writes.extend(more.iter().map(|(path, text)| json!({"path": path, "text": text})));
+    writes.extend(
+        more.iter()
+            .map(|(path, text)| json!({"path": path, "text": text})),
+    );
     json!({ "write": writes })
 }
 
@@ -374,7 +368,9 @@ fn await_run(app: &Workbench, run_id: &str, ready: impl Fn(&AgentRun) -> bool) -
 }
 
 fn await_question(app: &Workbench, run_id: &str) -> AgentRun {
-    await_run(app, run_id, |run| run.status == AgentRunStatus::WaitingForAnswers)
+    await_run(app, run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    })
 }
 
 /// Answers the fake's question of the waiting `run` with `reply` and waits for its end and for
@@ -399,7 +395,10 @@ fn answer(app: &Workbench, run: AgentRun, reply: Value) -> AgentRun {
         .unwrap();
     let ended = await_run(app, &run.run_id, |run| !run.status.is_active());
     assert_eq!(ended.status, AgentRunStatus::Completed, "{:?}", ended.error);
-    assert!(app.wait_for_agents_to_stop(Duration::from_secs(20)).unwrap());
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(20))
+            .unwrap()
+    );
     ended
 }
 
@@ -407,7 +406,7 @@ fn answer(app: &Workbench, run: AgentRun, reply: Value) -> AgentRun {
 fn a_pending_result_is_listed_on_the_screen_it_changes_with_its_other_files() {
     let fixture = Fixture::new();
     let (conversation_id, message_id, _) =
-        fixture.requested_turn(false, edit(&[("README.md", "# Checkout\nRevised\n")]));
+        fixture.requested_turn(edit(&[("README.md", "# Checkout\nRevised\n")]));
 
     let shown = fixture.results(DESIGN);
     assert_eq!(shown.results.len(), 1);
@@ -423,7 +422,10 @@ fn a_pending_result_is_listed_on_the_screen_it_changes_with_its_other_files() {
     assert_eq!(result.changed_elements, vec![button]);
     assert!(shown.applied.is_none());
     assert!(shown.cooking.is_empty());
-    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Ready));
+    assert_eq!(
+        fixture.state(&conversation_id),
+        Some(DesignRequestState::Ready)
+    );
 
     // The other screen shows no result, and only designs show results.
     assert!(fixture.results(OTHER).results.is_empty());
@@ -436,33 +438,9 @@ fn a_pending_result_is_listed_on_the_screen_it_changes_with_its_other_files() {
 }
 
 #[test]
-fn a_result_waits_for_its_look_again_check() {
-    let fixture = Fixture::new();
-    let (conversation_id, _, run) = fixture.requested_turn(true, edit(&[]));
-    assert!(fixture.app.look_again_check(&run.run_id).unwrap().is_some());
-
-    let waiting = fixture.results(DESIGN);
-    assert!(waiting.results.is_empty(), "the pass comes first");
-    assert_eq!(waiting.cooking.len(), 1);
-    assert_eq!(waiting.cooking[0].conversation_id, conversation_id);
-    let button = SOURCE.find("<button").unwrap() as u32;
-    assert_eq!(waiting.cooking[0].place, ResultPlace::Element { offset: button });
-    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Cooking));
-
-    fixture
-        .app
-        .skip_look_again(&run.run_id, "No window could render it")
-        .unwrap();
-    let shown = fixture.results(DESIGN);
-    assert_eq!(shown.results.len(), 1);
-    assert!(shown.cooking.is_empty());
-    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Ready));
-}
-
-#[test]
 fn an_own_change_is_refused_while_the_result_is_on_screen() {
     let fixture = Fixture::new();
-    fixture.requested_turn(false, edit(&[]));
+    fixture.requested_turn(edit(&[]));
     let result = fixture.results(DESIGN).results.remove(0);
 
     let view = fixture.show_after(&result.summary.proposal_id);
@@ -483,31 +461,46 @@ fn an_own_change_is_refused_while_the_result_is_on_screen() {
 #[test]
 fn a_place_can_be_kept_on_a_shown_result() {
     let fixture = Fixture::new();
-    fixture.requested_turn(false, edit(&[]));
+    fixture.requested_turn(edit(&[]));
     let after = files::digest(blue().as_bytes());
     let snapshot = fixture
         .app
-        .design_snapshot_at(&fixture.specification_id, DESIGN, &after, &Cancellation::new())
+        .design_snapshot_at(
+            &fixture.specification_id,
+            DESIGN,
+            &after,
+            &Cancellation::new(),
+        )
         .unwrap();
     snapshot.require_revision(&after).unwrap();
     // Any other revision is the saved design's, which the caller checks.
     let saved = fixture
         .app
-        .design_snapshot_at(&fixture.specification_id, DESIGN, &"0".repeat(64), &Cancellation::new())
+        .design_snapshot_at(
+            &fixture.specification_id,
+            DESIGN,
+            &"0".repeat(64),
+            &Cancellation::new(),
+        )
         .unwrap();
-    saved.require_revision(&files::digest(SOURCE.as_bytes())).unwrap();
+    saved
+        .require_revision(&files::digest(SOURCE.as_bytes()))
+        .unwrap();
 }
 
 #[test]
 fn try_again_rejects_the_result_and_starts_one_turn_on_the_same_request() {
     let fixture = Fixture::new();
-    let (conversation_id, message_id, first) = fixture.requested_turn(false, edit(&[]));
+    let (conversation_id, message_id, first) = fixture.requested_turn(edit(&[]));
     let result = fixture.results(DESIGN).results.remove(0);
     let messages = fixture.message_count(&conversation_id);
 
     fixture.app.retry_design_request(&message_id).unwrap();
 
-    let rejected = fixture.app.read_proposal(&result.summary.proposal_id).unwrap();
+    let rejected = fixture
+        .app
+        .read_proposal(&result.summary.proposal_id)
+        .unwrap();
     assert_eq!(rejected.summary.status, ProposalStatus::Rejected);
     let runs = fixture.app.list_agent_runs(&conversation_id).unwrap();
     assert_eq!(runs.len(), 2, "exactly one more turn");
@@ -517,11 +510,22 @@ fn try_again_rejects_the_result_and_starts_one_turn_on_the_same_request() {
         .unwrap();
     assert_eq!(again.context_id, first.context_id, "the same agent context");
     assert_eq!(
-        fixture.app.agent_action(&again.run_id).unwrap().trigger_message_id,
+        fixture
+            .app
+            .agent_action(&again.run_id)
+            .unwrap()
+            .trigger_message_id,
         message_id
     );
-    assert_eq!(fixture.message_count(&conversation_id), messages, "no new message");
-    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Cooking));
+    assert_eq!(
+        fixture.message_count(&conversation_id),
+        messages,
+        "no new message"
+    );
+    assert_eq!(
+        fixture.state(&conversation_id),
+        Some(DesignRequestState::Cooking)
+    );
     assert!(fixture.results(DESIGN).results.is_empty());
 
     // Refused while the turn runs.
@@ -538,8 +542,14 @@ fn try_again_rejects_the_result_and_starts_one_turn_on_the_same_request() {
     );
     let next = fixture.results(DESIGN);
     assert_eq!(next.results.len(), 1);
-    assert_ne!(next.results[0].summary.proposal_id, result.summary.proposal_id);
-    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Ready));
+    assert_ne!(
+        next.results[0].summary.proposal_id,
+        result.summary.proposal_id
+    );
+    assert_eq!(
+        fixture.state(&conversation_id),
+        Some(DesignRequestState::Ready)
+    );
 }
 
 /// A Try again whose turn the admission refuses (here: the project is no longer trusted) leaves
@@ -547,7 +557,7 @@ fn try_again_rejects_the_result_and_starts_one_turn_on_the_same_request() {
 #[test]
 fn a_refused_try_again_keeps_the_result() {
     let fixture = Fixture::new();
-    let (conversation_id, message_id, _) = fixture.requested_turn(false, edit(&[]));
+    let (conversation_id, message_id, _) = fixture.requested_turn(edit(&[]));
     let result = fixture.results(DESIGN).results.remove(0);
     let project_id = crate::specification(&fixture.app.core.catalog(), &fixture.specification_id)
         .unwrap()
@@ -570,29 +580,17 @@ fn a_refused_try_again_keeps_the_result() {
             .status,
         ProposalStatus::Pending
     );
-    assert_eq!(fixture.app.list_agent_runs(&conversation_id).unwrap().len(), 1);
+    assert_eq!(
+        fixture.app.list_agent_runs(&conversation_id).unwrap().len(),
+        1
+    );
     assert_eq!(fixture.results(DESIGN).results.len(), 1);
 }
 
 #[test]
-fn try_again_is_refused_while_a_turn_runs_or_a_check_is_pending() {
+fn try_again_is_refused_while_a_turn_runs() {
     let fixture = Fixture::new();
-    let (conversation_id, message_id, run) = fixture.requested_turn(true, edit(&[]));
-    assert!(matches!(
-        fixture.app.retry_design_request(&message_id),
-        Err(WorkbenchError::Conflict(_))
-    ));
-    let proposal = fixture
-        .app
-        .agent_run_proposal(&run.run_id)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        fixture.app.read_proposal(&proposal.proposal_id).unwrap().summary.status,
-        ProposalStatus::Pending,
-        "a refusal rejects nothing"
-    );
-    fixture.app.skip_look_again(&run.run_id, "Busy").unwrap();
+    let (conversation_id, message_id, _) = fixture.requested_turn(edit(&[]));
 
     // A follow-up turn of the discussion running.
     let follow_up = fixture
@@ -618,7 +616,7 @@ fn try_again_is_refused_while_a_turn_runs_or_a_check_is_pending() {
     answer(&fixture.app, follow_up, json!({"write": []}));
 
     // A request without a result has nothing to try again.
-    let (_, other_message) = fixture.send_request(false);
+    let (_, other_message) = fixture.send_request();
     assert!(matches!(
         fixture.app.retry_design_request(&other_message),
         Err(WorkbenchError::NotFound(_))
@@ -628,7 +626,7 @@ fn try_again_is_refused_while_a_turn_runs_or_a_check_is_pending() {
 #[test]
 fn a_decided_result_leaves_the_screen_with_its_state() {
     let fixture = Fixture::new();
-    let (conversation_id, _, _) = fixture.requested_turn(false, edit(&[]));
+    let (conversation_id, _, _) = fixture.requested_turn(edit(&[]));
     let result = fixture.results(DESIGN).results.remove(0);
     fixture
         .app
@@ -639,7 +637,10 @@ fn a_decided_result_leaves_the_screen_with_its_state() {
         )
         .unwrap();
     assert!(fixture.results(DESIGN).results.is_empty());
-    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Discarded));
+    assert_eq!(
+        fixture.state(&conversation_id),
+        Some(DesignRequestState::Discarded)
+    );
 }
 
 /// The agent's three alternatives of the button (REQ-230.2).
@@ -652,7 +653,10 @@ fn varied() -> String {
 
 fn write_design(text: &str, more: &[(&str, &str)]) -> Value {
     let mut writes = vec![json!({"path": DESIGN, "text": text})];
-    writes.extend(more.iter().map(|(path, text)| json!({"path": path, "text": text})));
+    writes.extend(
+        more.iter()
+            .map(|(path, text)| json!({"path": path, "text": text})),
+    );
     json!({ "write": writes })
 }
 
@@ -662,11 +666,13 @@ fn write_design(text: &str, more: &[(&str, &str)]) -> Value {
 fn keep_this_accepts_only_the_chosen_alternative_without_another_turn() {
     let fixture = Fixture::new();
     let (conversation_id, _, first) =
-        fixture.requested_turn_as(DesignAction::Variations, false, write_design(&varied(), &[]));
+        fixture.requested_turn_as(DesignAction::Variations, write_design(&varied(), &[]));
     let result = fixture.results(DESIGN).results.remove(0);
     assert_eq!(result.variation, ResultVariation::Variations);
 
-    let view = fixture.show_variant(&result.summary.proposal_id, Some(2)).unwrap();
+    let view = fixture
+        .show_variant(&result.summary.proposal_id, Some(2))
+        .unwrap();
     let served = fixture.served(&view);
     assert!(served.contains(">Pay securely</button>"));
     assert!(!served.contains(">Buy now<") && !served.contains(">Pay</button>"));
@@ -682,7 +688,10 @@ fn keep_this_accepts_only_the_chosen_alternative_without_another_turn() {
         panic!("a one-file result is kept at once: {kept:?}");
     };
     let expected = SOURCE.replace(">Pay now<", ">Pay securely<");
-    assert_eq!(std::fs::read_to_string(fixture.design_file()).unwrap(), expected);
+    assert_eq!(
+        std::fs::read_to_string(fixture.design_file()).unwrap(),
+        expected
+    );
     let accepted = fixture.app.read_proposal(&proposal_id).unwrap();
     assert_eq!(accepted.summary.status, ProposalStatus::Accepted);
     assert_eq!(
@@ -694,10 +703,20 @@ fn keep_this_accepts_only_the_chosen_alternative_without_another_turn() {
         1,
         "no agent turn"
     );
-    assert_eq!(fixture.message_count(&conversation_id), messages, "no message");
-    assert_eq!(fixture.app.agent_run(&first.run_id).unwrap().status, AgentRunStatus::Completed);
+    assert_eq!(
+        fixture.message_count(&conversation_id),
+        messages,
+        "no message"
+    );
+    assert_eq!(
+        fixture.app.agent_run(&first.run_id).unwrap().status,
+        AgentRunStatus::Completed
+    );
     assert!(fixture.results(DESIGN).results.is_empty());
-    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Kept));
+    assert_eq!(
+        fixture.state(&conversation_id),
+        Some(DesignRequestState::Kept)
+    );
 }
 
 /// Keep this is refused while a turn of the discussion runs, for a stale version and for a
@@ -706,33 +725,52 @@ fn keep_this_accepts_only_the_chosen_alternative_without_another_turn() {
 fn keep_this_is_refused_while_the_agent_cooks() {
     let fixture = Fixture::new();
     let (conversation_id, message_id, _) =
-        fixture.requested_turn_as(DesignAction::Variations, false, write_design(&varied(), &[]));
+        fixture.requested_turn_as(DesignAction::Variations, write_design(&varied(), &[]));
     let result = fixture.results(DESIGN).results.remove(0);
     let keep = |digest: &str, variant| {
         fixture
             .app
             .keep_design_variation(&result.summary.proposal_id, digest, variant)
     };
-    assert!(matches!(keep(&result.summary.group_digest, 4), Err(WorkbenchError::InvalidInput(_))));
-    assert!(matches!(keep(&"0".repeat(64), 1), Err(WorkbenchError::Conflict(_))));
+    assert!(matches!(
+        keep(&result.summary.group_digest, 4),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        keep(&"0".repeat(64), 1),
+        Err(WorkbenchError::Conflict(_))
+    ));
 
     let follow_up = fixture
         .app
         .begin_agent_action(
             &conversation_id,
             &id(),
-            fixture.app.read_conversation(&conversation_id).unwrap().message_version,
+            fixture
+                .app
+                .read_conversation(&conversation_id)
+                .unwrap()
+                .message_version,
             &message_id,
             AgentActionIntent::RequestEdit,
             None,
         )
         .unwrap();
     let follow_up = await_question(&fixture.app, &follow_up.run_id);
-    assert!(matches!(keep(&result.summary.group_digest, 1), Err(WorkbenchError::Conflict(_))));
+    assert!(matches!(
+        keep(&result.summary.group_digest, 1),
+        Err(WorkbenchError::Conflict(_))
+    ));
     answer(&fixture.app, follow_up, json!({"write": []}));
 
-    assert_eq!(std::fs::read_to_string(fixture.design_file()).unwrap(), SOURCE);
-    let still = fixture.app.read_proposal(&result.summary.proposal_id).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(fixture.design_file()).unwrap(),
+        SOURCE
+    );
+    let still = fixture
+        .app
+        .read_proposal(&result.summary.proposal_id)
+        .unwrap();
     assert_eq!(still.summary.status, ProposalStatus::Pending);
     // Once the turn ended the same result can be kept.
     assert!(matches!(
@@ -748,7 +786,6 @@ fn keep_this_with_other_files_leaves_the_revision_for_review() {
     let fixture = Fixture::new();
     fixture.requested_turn_as(
         DesignAction::Variations,
-        false,
         write_design(&varied(), &[("README.md", "# Checkout\nRevised\n")]),
     );
     let result = fixture.results(DESIGN).results.remove(0);
@@ -759,7 +796,10 @@ fn keep_this_with_other_files_leaves_the_revision_for_review() {
     let KeptVariation::Review { proposal_id } = kept else {
         panic!("a result with other files is reviewed first: {kept:?}");
     };
-    assert_eq!(std::fs::read_to_string(fixture.design_file()).unwrap(), SOURCE);
+    assert_eq!(
+        std::fs::read_to_string(fixture.design_file()).unwrap(),
+        SOURCE
+    );
     let shown = fixture.results(DESIGN).results.remove(0);
     assert_eq!(shown.summary.proposal_id, proposal_id);
     assert_eq!(shown.variation, ResultVariation::Ordinary);
@@ -776,24 +816,38 @@ fn a_variation_result_is_not_accepted_whole() {
     let fixture = Fixture::new();
     fixture.requested_turn_as(
         DesignAction::Variations,
-        false,
-        write_design(&varied(), &[("README.md", "# Checkout
+        write_design(
+            &varied(),
+            &[(
+                "README.md",
+                "# Checkout
 Revised
-")]),
+",
+            )],
+        ),
     );
     let result = fixture.results(DESIGN).results.remove(0);
     let summary = &result.summary;
-    let refused =
-        fixture
-            .app
-            .accept_proposal(&summary.proposal_id, &summary.group_digest, &summary.base_revision);
+    let refused = fixture.app.accept_proposal(
+        &summary.proposal_id,
+        &summary.group_digest,
+        &summary.base_revision,
+    );
     assert!(
         matches!(&refused, Err(WorkbenchError::Conflict(message)) if message.starts_with(CHOOSE_ONE_ALTERNATIVE)),
         "{refused:?}"
     );
-    assert_eq!(std::fs::read_to_string(fixture.design_file()).unwrap(), SOURCE);
     assert_eq!(
-        fixture.app.read_proposal(&summary.proposal_id).unwrap().summary.status,
+        std::fs::read_to_string(fixture.design_file()).unwrap(),
+        SOURCE
+    );
+    assert_eq!(
+        fixture
+            .app
+            .read_proposal(&summary.proposal_id)
+            .unwrap()
+            .summary
+            .status,
         ProposalStatus::Pending
     );
 
@@ -807,7 +861,11 @@ Revised
     let revision = fixture.app.read_proposal(&proposal_id).unwrap().summary;
     fixture
         .app
-        .accept_proposal(&proposal_id, &revision.group_digest, &revision.base_revision)
+        .accept_proposal(
+            &proposal_id,
+            &revision.group_digest,
+            &revision.base_revision,
+        )
         .unwrap();
     assert_eq!(
         std::fs::read_to_string(fixture.design_file()).unwrap(),
@@ -820,22 +878,37 @@ Revised
 #[test]
 fn auto_accept_leaves_variations_for_keep_this() {
     let fixture = Fixture::new();
-    fixture.requested_turn_with(DesignAction::Describe, false, Some(true), edit(&[]));
-    assert_eq!(std::fs::read_to_string(fixture.design_file()).unwrap(), blue());
+    fixture.requested_turn_with(
+        DesignAction::Describe,
+        Some(crate::agent::Access::EditAutomatically),
+        edit(&[]),
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.design_file()).unwrap(),
+        blue()
+    );
 
     let fixture = Fixture::new();
     let (conversation_id, _, run) = fixture.requested_turn_with(
         DesignAction::Variations,
-        false,
-        Some(true),
+        Some(crate::agent::Access::EditAutomatically),
         write_design(&varied(), &[]),
     );
-    assert_eq!(fixture.app.agent_run(&run.run_id).unwrap().status, AgentRunStatus::Completed);
-    assert_eq!(std::fs::read_to_string(fixture.design_file()).unwrap(), SOURCE);
+    assert_eq!(
+        fixture.app.agent_run(&run.run_id).unwrap().status,
+        AgentRunStatus::Completed
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.design_file()).unwrap(),
+        SOURCE
+    );
     let result = fixture.results(DESIGN).results.remove(0);
     assert_eq!(result.variation, ResultVariation::Variations);
     assert_eq!(result.summary.status, ProposalStatus::Pending);
-    assert_eq!(fixture.state(&conversation_id), Some(DesignRequestState::Ready));
+    assert_eq!(
+        fixture.state(&conversation_id),
+        Some(DesignRequestState::Ready)
+    );
 }
 
 /// SCN-555: a Variations request whose result has no variation markup is an ordinary result that
@@ -843,7 +916,7 @@ fn auto_accept_leaves_variations_for_keep_this() {
 #[test]
 fn a_variations_result_without_markup_is_ordinary() {
     let fixture = Fixture::new();
-    fixture.requested_turn_as(DesignAction::Variations, false, edit(&[]));
+    fixture.requested_turn_as(DesignAction::Variations, edit(&[]));
     let result = fixture.results(DESIGN).results.remove(0);
     assert_eq!(result.variation, ResultVariation::NoVariationsFound);
     assert!(matches!(
@@ -851,9 +924,11 @@ fn a_variations_result_without_markup_is_ordinary() {
         Err(WorkbenchError::InvalidInput(_))
     ));
     assert!(matches!(
-        fixture
-            .app
-            .keep_design_variation(&result.summary.proposal_id, &result.summary.group_digest, 1),
+        fixture.app.keep_design_variation(
+            &result.summary.proposal_id,
+            &result.summary.group_digest,
+            1
+        ),
         Err(WorkbenchError::InvalidInput(_))
     ));
 }
@@ -879,17 +954,18 @@ fn a_canvas_lists_results_that_change_its_screens_or_the_canvas_with_its_after_s
     const PAUSED: &str = "designs/paused.html";
     let fixture = Fixture::new();
     let saved = canvas_of(&[("checkout", DESIGN, 0)]);
-    std::fs::write(fixture.root.join("project/specs/checkout").join(CANVAS), &saved).unwrap();
+    std::fs::write(
+        fixture.root.join("project/specs/checkout").join(CANVAS),
+        &saved,
+    )
+    .unwrap();
     let after = canvas_of(&[("checkout", DESIGN, 0), ("paused", PAUSED, 473)]);
     let paused = SOURCE.replace("Checkout", "Paused");
-    let (_, message_id, _) = fixture.requested_turn(
-        false,
-        edit(&[
-            (PAUSED, &paused),
-            (CANVAS, &after),
-            ("README.md", "# Checkout\nRevised\n"),
-        ]),
-    );
+    let (_, message_id, _) = fixture.requested_turn(edit(&[
+        (PAUSED, &paused),
+        (CANVAS, &after),
+        ("README.md", "# Checkout\nRevised\n"),
+    ]));
 
     let shown = fixture.results(CANVAS);
     assert_eq!(shown.results.len(), 1);
@@ -944,19 +1020,23 @@ fn a_canvas_result_of_its_screens_alone_has_no_after_canvas() {
     )
     .unwrap();
     // A result that changes only checkout.html, which this canvas does not show.
-    let (conversation_id, _, _) = fixture.requested_turn(false, edit(&[]));
+    let (conversation_id, _, _) = fixture.requested_turn(edit(&[]));
     assert!(fixture.results(CANVAS).results.is_empty());
     let summary = fixture.results(DESIGN).results[0].summary.clone();
     fixture
         .app
-        .reject_proposal(&summary.proposal_id, &summary.group_digest, &summary.base_revision)
+        .reject_proposal(
+            &summary.proposal_id,
+            &summary.group_digest,
+            &summary.base_revision,
+        )
         .unwrap();
     assert_eq!(
         fixture.state(&conversation_id),
         Some(DesignRequestState::Discarded)
     );
 
-    fixture.requested_turn(false, json!({ "write": [{"path": OTHER, "text": blue()}] }));
+    fixture.requested_turn(json!({ "write": [{"path": OTHER, "text": blue()}] }));
     let shown = fixture.results(CANVAS);
     assert_eq!(shown.results.len(), 1);
     let on_canvas = shown.results[0].canvas.as_ref().unwrap();
@@ -980,11 +1060,18 @@ fn a_canvas_result_of_a_shared_stylesheet_marks_the_screens_loading_it() {
     let specification = fixture.root.join("project/specs/checkout");
     let screen = "<!doctype html><html><head><link rel=\"stylesheet\" href=\"tokens.css\"></head><body><p>Receipt</p></body></html>";
     std::fs::write(specification.join(OTHER), screen).unwrap();
-    std::fs::write(specification.join("designs/tokens.css"), ":root { --accent: red; }
-").unwrap();
-    std::fs::write(specification.join(CANVAS), canvas_of(&[("receipt", OTHER, 0)])).unwrap();
+    std::fs::write(
+        specification.join("designs/tokens.css"),
+        ":root { --accent: red; }
+",
+    )
+    .unwrap();
+    std::fs::write(
+        specification.join(CANVAS),
+        canvas_of(&[("receipt", OTHER, 0)]),
+    )
+    .unwrap();
     fixture.requested_turn(
-        false,
         json!({ "write": [{"path": "designs/tokens.css", "text": ":root { --accent: blue; }
 "}] }),
     );
@@ -1014,8 +1101,11 @@ fn an_agent_canvas_that_does_not_parse_is_reviewed_first() {
         canvas_of(&[("checkout", DESIGN, 0)]),
     )
     .unwrap();
-    fixture.requested_turn(false, edit(&[(CANVAS, "{ \"nodes\": [
-")]));
+    fixture.requested_turn(edit(&[(
+        CANVAS,
+        "{ \"nodes\": [
+",
+    )]));
 
     let result = fixture.results(CANVAS).results.remove(0);
     let on_canvas = result.canvas.as_ref().unwrap();

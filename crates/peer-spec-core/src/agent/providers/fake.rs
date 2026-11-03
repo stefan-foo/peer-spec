@@ -108,7 +108,7 @@ fn start_side_chat_context(
         InputSupport::Supported,
     )?;
     let context = capture.additional_context(EditingMeans::EditTools, None)?;
-    instructions::record_effective_input(capture, &capture.turn_prompt()?, &context, None)
+    instructions::record_effective_input(capture, &capture.turn_prompt()?, &context)
 }
 
 /// The fake's only model.
@@ -159,6 +159,19 @@ pub(in crate::agent) fn turn(
         start_side_chat_context(state, run, capture)?;
     }
     let request_edit = manifest["action"]["intent"] == "RequestEdit";
+    // An in-place specification turn (SPEC-035) edits the specification folder itself.
+    if let Some(folder) = capture.project_directory.as_deref()
+        && manifest["in_place"].is_object()
+    {
+        if request_edit {
+            let default = json!({"write": [{"path": manifest["sources"][0]["relative_path"], "text": "Fake revision\n"}]});
+            edit_folder(folder, &reply, default)?;
+        }
+        return match answer(&reply) {
+            Some(text) => FinalOutput::parse(&text),
+            None => FinalOutput::parse(&format!("Fake answer for {reply}")),
+        };
+    }
     if let Some(folder) = capture
         .project_directory
         .as_deref()
@@ -181,7 +194,6 @@ pub(in crate::agent) fn turn(
             answer(&reply)
                 .as_deref()
                 .unwrap_or("Creation ready for review."),
-            false,
         );
     }
     if request_edit {
@@ -190,8 +202,8 @@ pub(in crate::agent) fn turn(
         edit_folder(&root, &reply, default)?;
     }
     match answer(&reply) {
-        Some(text) => FinalOutput::parse(&text, false),
-        None => FinalOutput::parse(&format!("Fake answer for {reply}"), false),
+        Some(text) => FinalOutput::parse(&text),
+        None => FinalOutput::parse(&format!("Fake answer for {reply}")),
     }
 }
 

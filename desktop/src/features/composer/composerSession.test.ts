@@ -18,7 +18,7 @@ import { editProjectionAt } from "./mentionProjection";
 import { chat, ownAgent, personAgent } from "./recipient";
 
 const draft: Draft = {
-  composer_preferences: { to: ownAgent, model: null, automatically_apply_edits: null },
+  composer_preferences: { to: ownAgent, model: null, access: null, commands_allowed: false },
   scope: "Global",
   visibility: "Everyone",
   id: "d1",
@@ -48,6 +48,8 @@ const state: ComposerState = {
   ask: null,
   turn_answers_only: false,
   unsandboxed_commands: false,
+  access: "review_changes",
+  commands_allowed: false,
   to_notice: null,
   to_unavailable: null,
   agents: [],
@@ -556,6 +558,56 @@ describe("diagram repair composer", () => {
   });
 });
 
+describe("the Access chip", () => {
+  /** A posted discussion whose core says it runs at `state.access`; records every saved choice. */
+  async function accessSession(answer: ComposerState = state) {
+    const host = fakeApi();
+    const preferences: ComposerPreferences[] = [];
+    // The core stores what a save says, so its next answer describes it.
+    let stored = answer;
+    host.api.saveComposerPreferences = (_id, chosen) => {
+      preferences.push(chosen);
+      stored = { ...stored, commands_allowed: chosen.commands_allowed ?? false };
+      return Promise.resolve(null);
+    };
+    host.api.composerStateForDraft = () => Promise.resolve(stored);
+    let counter = 0;
+    const session = new ComposerSession(
+      draft,
+      { api: host.api, newId: () => `id-${String((counter += 1))}`, later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    await session.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { session, preferences };
+  }
+
+  it("shows the access the core says the next turn runs at until the discussion chooses its own, and saves the choice", async () => {
+    const { session, preferences } = await accessSession({ ...state, access: "edit_automatically" });
+    expect(session.getSnapshot().access).toBeNull();
+    expect(session.getSnapshot().knownAccess).toBe("edit_automatically");
+    session.setAccess("full_access");
+    expect(session.getSnapshot().access).toBe("full_access");
+    await session.save();
+    expect(preferences.at(-1)).toMatchObject({ access: "full_access", commands_allowed: false });
+  });
+
+  it("takes the commands allowance from the core's answer and can only turn it off", async () => {
+    const { session, preferences } = await accessSession({ ...state, commands_allowed: true });
+    expect(session.getSnapshot().commandsAllowed).toBe(true);
+    // An allowance an approval card set is stored already: nothing is saved to learn about it.
+    await session.save();
+    expect(preferences).toEqual([]);
+    session.turnOffCommandsAllowed();
+    expect(session.getSnapshot().commandsAllowed).toBe(false);
+    await session.save();
+    expect(preferences.at(-1)).toMatchObject({ commands_allowed: false });
+    // The state read that follows the save describes the stored choice: the allowance stays off.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(session.getSnapshot().commandsAllowed).toBe(false);
+  });
+});
+
 describe("the To chip", () => {
   /** A posted discussion with no turn running; records each submission and saved choice, and clears the draft after a send. */
   async function postingSession(start: Draft = draft) {
@@ -706,10 +758,10 @@ describe("the To chip", () => {
     expect(session.getProjection()).toEqual({ text: "look", mentions: [] });
     session.setTo(chat);
     await session.save();
-    expect(preferences.at(-1)).toEqual({ to: chat, model: null, automatically_apply_edits: null });
+    expect(preferences.at(-1)).toEqual({ to: chat, model: null, access: null, commands_allowed: false });
   });
 
-  it("takes your agent when the core moved To from an unreachable person's agent, with a notice until the next action (D10)", async () => {
+  it("takes your agent silently when the core moved To from an unreachable person's agent (D10, SPEC-035 A12)", async () => {
     const { session, host, preferences } = await postingSession({
       ...draft,
       composer_preferences: { to: personAgent(jana), model: null },
@@ -718,11 +770,9 @@ describe("the To chip", () => {
     host.api.composerStateForDraft = () => Promise.resolve({ ...state, to: ownAgent, to_notice: notice });
     session.requestState();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(session.getSnapshot()).toMatchObject({ to: ownAgent, toNotice: notice });
+    expect(session.getSnapshot().to).toEqual(ownAgent);
     await session.save();
     expect(preferences.at(-1)).toMatchObject({ to: ownAgent });
-    session.setTo(chat);
-    expect(session.getSnapshot().toNotice).toBeNull();
   });
 });
 

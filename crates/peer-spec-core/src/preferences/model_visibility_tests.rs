@@ -306,7 +306,7 @@ fn inheritance_resolves_current_discussions_explicit_choices_stay_and_unset_requ
             &std::fs::read(fixture.root.join("prompt-refinement.json")).unwrap(),
         )
         .unwrap();
-        assert_eq!(stored["version"], 2);
+        assert_eq!(stored["version"], 3);
     }
     std::fs::write(
         fixture.root.join("diagram-repair-defaults.json"),

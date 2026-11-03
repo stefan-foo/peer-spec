@@ -589,7 +589,6 @@ fn inbox_query_plan_uses_indexes_over_three_hundred_discussions() {
     assert!(plan.contains("agent_runs_conversation"));
     assert!(plan.contains("messages_conversation"));
     assert!(plan.contains("editing_jobs_conversation_state"));
-    assert!(plan.contains("editing_jobs_reconciliation_run"));
     assert!(
         !plan.lines().any(|line| line == "SCAN j"),
         "worker ownership must not scan every job per discussion"

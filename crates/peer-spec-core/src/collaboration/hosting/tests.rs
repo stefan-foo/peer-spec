@@ -1832,7 +1832,6 @@ impl Fixture {
                     preferences: ComposerPreferences::default(),
                     visibility: DiscussionVisibility::Everyone,
                     viewport,
-                    look_again: true,
                     places: vec![place],
                 },
             )

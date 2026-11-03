@@ -13,6 +13,7 @@ fn facts(intent: AgentActionIntent, means: EditingMeans) -> TurnFacts<'static> {
         auto_accept: None,
         copy: Some(Path::new("/copy")),
         project_directory: None,
+        in_place: None,
         paths: true,
         specification: Some(Path::new("/repository/spec")),
         repository: Path::new("/repository"),
@@ -180,7 +181,7 @@ fn a_run_records_its_effective_input() {
     let context = capture
         .additional_context(EditingMeans::ConfinedCommands, None)
         .unwrap();
-    record_effective_input(&capture, "The question", &context, None).unwrap();
+    record_effective_input(&capture, "The question", &context).unwrap();
     let input = app.agent_run_input(&fixture.run_id).unwrap().unwrap();
     assert_eq!(
         input.instructions_delivery,
@@ -269,7 +270,7 @@ fn changed_instructions_reach_a_running_context_once() {
         let context = capture
             .additional_context(EditingMeans::ConfinedCommands, None)
             .unwrap();
-        record_effective_input(&capture, "The question", &context, None).unwrap();
+        record_effective_input(&capture, "The question", &context).unwrap();
         let recorded: AgentRunInput = serde_json::from_slice(
             &std::fs::read(
                 capture

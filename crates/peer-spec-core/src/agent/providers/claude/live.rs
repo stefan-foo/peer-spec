@@ -103,7 +103,6 @@ impl<'a> SessionLaunch<'a> {
             grant: Grant::for_turn(
                 place.writable_directory(),
                 &folder.scratch,
-                settings.claude_commands,
                 [
                     place
                         .project_directory
@@ -114,7 +113,7 @@ impl<'a> SessionLaunch<'a> {
                 ],
             ),
             web: settings.claude_web,
-            permission_mode: PermissionMode::for_turn(settings.claude_approvals),
+            permission_mode: PermissionMode::Default,
             mcp_servers,
             parent_workspace: place.parent_workspace,
         };

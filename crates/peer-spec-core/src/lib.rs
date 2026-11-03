@@ -76,19 +76,9 @@ pub use design::canvas::{
 };
 pub use design::custom_properties::{CustomProperty, CustomPropertyKind, TokenSource};
 pub use design::edit::{DesignEdit, DesignEditElement, StyleProperty};
-pub use design::look_again::{LOOK_AGAIN_TIMEOUT, LookAgainCheck, LookAgainScreen};
+pub use design::look::{LOOK_TIMEOUT, LookedPicture, PendingLook};
 pub use design::pictures::{CanvasPicture, PICTURE_CACHE_LIMIT, ScreenPictureKey};
 pub use design::request_context::PictureRole;
-pub use design::review::{DesignReviewScreen, DesignReviewViews};
-pub use design::results::{
-    AppliedResult, CanvasResult, CanvasResultScreen, CookingRequest, DesignRequestState,
-    DesignResult, DesignResults, ResultPlace,
-};
-pub use design::source_map::ChangedElements;
-pub use design::variations::{KeptVariation, ResultVariation};
-pub use design::system::{
-    CanvasComponents, ComponentUsage, DesignComponent, DesignSystem, UsedScreen,
-};
 pub use design::requests::{
     CaptureResult, CapturedPicture, DesignAction, DesignDraft, DesignDraftInput,
     DesignPictureContent, DesignPlace, DesignPlaceBox, DesignPlaceDetails, DesignPlaceInput,
@@ -96,10 +86,20 @@ pub use design::requests::{
     MAXIMUM_PICTURE_EDGE, MAXIMUM_PICTURES, MessageDesignPicture, ScreenOnCanvas, ShownDesignPlace,
     ShownDesignRequest,
 };
+pub use design::results::{
+    AppliedResult, CanvasResult, CanvasResultScreen, CookingRequest, DesignRequestState,
+    DesignResult, DesignResults, ResultPlace,
+};
+pub use design::review::{DesignReviewScreen, DesignReviewViews};
+pub use design::source_map::ChangedElements;
+pub use design::system::{
+    CanvasComponents, ComponentUsage, DesignComponent, DesignSystem, UsedScreen,
+};
+pub use design::variations::{KeptVariation, ResultVariation};
 pub use design::views::{
     BlockedKind, BlockedReason, BlockedRequest, DesignBody, DesignRefusal, DesignRefusalStatus,
-    DesignServed, DesignView, DesignViewAccounting, DesignViewCopy, DesignViewRequest, DesignViewSource,
-    HistorySide, ReplacedView, design_content_security_policy,
+    DesignServed, DesignView, DesignViewAccounting, DesignViewCopy, DesignViewRequest,
+    DesignViewSource, HistorySide, ReplacedView, design_content_security_policy,
 };
 pub use diagnostics::{DiagnosticsExport, HostDiagnosticFacts};
 pub use diagnostics_log::{LogLevel, record_application_event};
@@ -109,7 +109,10 @@ pub use instrumentation::HistogramSnapshot;
 pub use local_history::{HistoryKind, HistoryScope, OldestVersion, VersionEntry, VersionHistory};
 pub use operations::OperationId;
 pub use own_changes::{OwnChangeKind, OwnChangeReceipt};
-pub use plugins::{InstalledPlugin, PluginAsset, PluginPackagePreview, PluginViewer};
+pub use plugins::{
+    InstalledPlugin, PluginAsset, PluginPackagePreview, PluginViewer, ReviewSide, ReviewViewerFile,
+    ReviewViewers,
+};
 pub use recovery::{RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -144,8 +147,11 @@ impl Drop for Workbench {
         }
         self.core.collaboration.close();
         self.agents.begin_closing(&self.core);
+        // A tool call waiting for a look ends at once, so no run worker waits for the host.
+        self.core.design_looks().close();
         self.scheduling.shut_down();
         self.agents.stop_and_join_workers();
+        self.core.peer_spec_tools().close();
         self.core.claude_processes().close();
         self.core.opencode_servers().close();
     }
@@ -260,10 +266,13 @@ impl Workbench {
         // First, so the warnings recovery reports are logged in this directory. The core state
         // keeps the hold; a failed open releases it here.
         let log = diagnostics_log::attach(&store.directory);
+        // The replaced app-wide auto-accept file seeds Access once (SPEC-035 D4).
+        agent::adopt_agent_edits(&store)?;
+        // The replaced prompt templates become the instructions once (SPEC-035 D11).
+        agent::prompts::adopt_legacy_templates(&store)?;
         let runs = agent::recover(&store)?.failures;
         // Follow-ups are never sent automatically after a restart; the person sends them again.
         agent::hold_follow_ups_after_restart(&store.connection)?;
-        design::look_again::skip_after_restart(&store.connection)?;
         // Shared-specification replicas reconnect only when the person asks.
         collaboration::replica::pause_after_restart(&store.connection)?;
         let mut operations: Vec<_> = review::recover(&store)?

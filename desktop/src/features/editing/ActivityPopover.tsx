@@ -4,7 +4,6 @@ import { useAppCommand } from "../../app/appCommands";
 import {
   Button,
   Icon,
-  InfoButton,
   InlineNotice,
   LoadingStatus,
   useFocusAfterBusy,
@@ -14,10 +13,8 @@ import type { EditingJob } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { conversationSnapshot } from "../../ipc/discussions";
 import { useDiscussionActions, useDiscussionScope } from "../discussions/DiscussionsContext";
-import { ActivityOptions } from "./ActivityOptions";
-import { AgentModeNote, AgentModePicker, EditingFailures } from "./AgentModePicker";
+import { EditingFailures } from "./EditingFailures";
 import { useActivityPresenter } from "./ActivityPresenter";
-import { agentModeInfo, modeDescription, modeName } from "./editingModel";
 import { JobDetail } from "./JobDetail";
 import { EditingPausedNotice } from "./QueuePausedNotice";
 import { RequestList } from "./RequestList";
@@ -52,7 +49,6 @@ function ActivityDialog({
   const popover = useRef<HTMLDialogElement>(null);
   const detail = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  const [optionsOpen, setOptionsOpen] = useState(false);
   const [revising, setRevising] = useState(false);
   const [navigationFailure, setNavigationFailure] = useState<string | null>(null);
   const focused = useRef(false);
@@ -62,10 +58,10 @@ function ActivityDialog({
   const close = useCallback(() => {
     presenter?.close();
   }, [presenter]);
-  // A press outside closes Edit history, unless its settings or a revised request hold a draft.
+  // A press outside closes Edit history, unless a revised request holds a draft.
   const dialogHandlers = useModalDialog(popover, {
     onCancel: close,
-    dismissOnOutsidePress: !optionsOpen && !revising,
+    dismissOnOutsidePress: !revising,
   });
 
   // The list takes focus once the requests are shown, so the keyboard reaches them at once.
@@ -137,13 +133,7 @@ function ActivityDialog({
         </>
       ) : (
         <>
-          <ActivityHeader
-            editing={editing}
-            titleId={titleId}
-            onOpenOptions={() => {
-              setOptionsOpen(true);
-            }}
-          />
+          <ActivityHeader editing={editing} titleId={titleId} />
           <EditingPausedNotice editing={editing} onShowRequest={(jobId) => presenter?.select(jobId)} />
           <hr className="activity-rule" />
           {activity.jobs.length === 0 ? (
@@ -196,14 +186,6 @@ function ActivityDialog({
               </InlineNotice>
             )}
           </div>
-          {optionsOpen && (
-            <ActivityOptions
-              editing={editing}
-              onClose={() => {
-                setOptionsOpen(false);
-              }}
-            />
-          )}
         </>
       )}
     </dialog>
@@ -213,11 +195,9 @@ function ActivityDialog({
 function ActivityHeader({
   editing,
   titleId,
-  onOpenOptions,
 }: {
   editing: EditingState;
   titleId: string;
-  onOpenOptions: () => void;
 }): ReactElement | null {
   const { activity, actions, busy } = editing;
   if (activity === null) return null;
@@ -229,17 +209,8 @@ function ActivityHeader({
         <h2 id={titleId} className="activity-title">
           Edit history
         </h2>
-        <p className="activity-caption">{modeDescription(activity.effective_mode)}</p>
-        {activity.mode_change_pending && (
-          <p className="activity-caption">{`Next mode: ${modeName(activity.selected_mode)} · Finishing existing work`}</p>
-        )}
       </div>
       <div className="activity-header-controls">
-        <div className="activity-mode">
-          <span>Agent mode</span>
-          <AgentModePicker editing={editing} size="small" />
-          <InfoButton title={agentModeInfo.title} details={agentModeInfo.details} />
-        </div>
         <div className="activity-header-buttons">
           {ordered && !activity.paused && (
             <Button
@@ -253,17 +224,7 @@ function ActivityHeader({
               Pause
             </Button>
           )}
-          <Button
-            size="small"
-            aria-haspopup="dialog"
-            title="Options for this specification"
-            onClick={onOpenOptions}
-          >
-            <Icon name="settings" size={12} />
-            Options
-          </Button>
         </div>
-        <AgentModeNote editing={editing} />
       </div>
     </div>
   );

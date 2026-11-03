@@ -1,8 +1,7 @@
 //! Codex's approval requests (app-server v2 `ServerRequest`, codex-cli 0.160): what each one asks
 //! the person (`agent::approvals`) and its answer in that method's own response shape. A thread
-//! asks only with the `user` reviewer (`policy::Approvals::Person`, the ask and full access modes;
-//! under full access Peer Spec allows at once); with Codex's `auto_review` reviewer it decides
-//! itself.
+//! asks only with the `user` reviewer (`policy::Approvals::Person`, review changes and edit
+//! automatically); a turn with full access asks no one.
 //!
 //! | Method | Asks about | Allow | Deny |
 //! |---|---|---|---|

@@ -27,18 +27,12 @@ const widthSaveDelayMilliseconds = 400;
 /** The saved layout fields this window uses. */
 type SavedLayout = Pick<
   LayoutPreferences,
-  | "navigator_pinned"
-  | "navigator_width"
-  | "inline_chat_rail_docked"
-  | "inline_chat_rail_expanded"
-  | "discussions_panel_width"
+  "navigator_width" | "inline_chat_rail_expanded" | "discussions_panel_width"
 >;
 
 /** The core's defaults (`preferences.rs`), used outside the host and when the saved file can't be read. */
 const defaultLayout: SavedLayout = {
-  navigator_pinned: true,
   navigator_width: navigatorWidth.default,
-  inline_chat_rail_docked: true,
   inline_chat_rail_expanded: true,
   discussions_panel_width: panelWidth.default,
 };
@@ -65,14 +59,10 @@ export interface LayoutRegions {
 export interface WorkspaceLayout {
   /** The side regions this window's width allows; `null` until the saved layout was read. */
   effective: EffectiveLayout | null;
-  /** The navigator is shown: pinned and open, or opened over the content. */
+  /** The navigator is shown: beside the document and open, or opened over the content. */
   navigatorVisible: boolean;
-  /** The saved choice: the navigator is pinned. */
-  navigatorPinned: boolean;
   /** The Discussions panel is open (saved). */
   panelOpen: boolean;
-  /** The saved choice: the panel is pinned. */
-  panelPinned: boolean;
   /** The open thread takes the document area (REQ-086.4). */
   expanded: boolean;
   /** The window shows a specification, so it has a panel. */
@@ -83,15 +73,13 @@ export interface WorkspaceLayout {
   /** The window's width, which the dividers limit their drags with. */
   windowWidth: number;
   toggleNavigator: () => void;
-  /** Opens an unpinned navigator over the content (the edge hover). */
+  /** Opens a navigator that floats over the content, in a narrow window (the edge hover). */
   peekNavigator: () => void;
-  /** Closes an unpinned navigator that is open over the content. */
+  /** Closes a navigator that is open over the content. */
   closeNavigatorPeek: () => void;
-  setNavigatorPinned: (pinned: boolean) => void;
   togglePanel: () => void;
   openPanel: () => void;
   closePanel: () => void;
-  setPanelPinned: (pinned: boolean) => void;
   toggleExpanded: () => void;
   setExpanded: (expanded: boolean) => void;
   /** Takes a width a divider settled on: shown at once, saved after a pause. */
@@ -101,9 +89,9 @@ export interface WorkspaceLayout {
 
 /**
  * Holds the window's layout (SPEC-015 DD-01, REQ-086): the saved choices of the presentation
- * preferences (pins, widths, whether the panel is open), this window's own state (the pinned
- * navigator shown or hidden, the unpinned navigator open over the content, the expanded thread),
- * and what the window's width allows of them (`effectiveLayout`, which never saves). Each choice
+ * preferences (widths, whether the panel is open), this window's own state (the navigator beside
+ * the document shown or hidden, the navigator open over the content, the expanded thread), and what
+ * the window's width allows of them: beside the document or, in a narrow window, over it (`effectiveLayout`, which never saves). Each choice
  * the person makes is shown at once and saved; widths are saved once a drag or a run of key
  * presses settles. A change the person asked for moves the regions with FLIP (`panelMotion`);
  * a window resize never animates. Focus on a toggle stays on the toggle of the same kind when the
@@ -151,14 +139,11 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
   );
 
   const navigatorChoice: SideRegionChoice | null =
-    saved === null
-      ? null
-      : { pinned: saved.navigator_pinned, open: navigatorShown, width: saved.navigator_width };
+    saved === null ? null : { open: navigatorShown, width: saved.navigator_width };
   const panelChoice: SideRegionChoice | null =
     saved === null
       ? null
       : {
-          pinned: saved.inline_chat_rail_docked,
           open: saved.inline_chat_rail_expanded && panelAvailable,
           width: saved.discussions_panel_width,
         };
@@ -168,7 +153,7 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
       : effectiveLayout(width, navigatorChoice, panelChoice);
   const navigatorPinnedNow = effective?.navigator.pinned ?? true;
   const navigatorVisible = navigatorPinnedNow ? navigatorShown : peek;
-  // An overlay closes when the navigator is pinned again, so it is not open behind the column.
+  // An overlay closes when the navigator fits beside the document again, so it is not open behind the column.
   if (navigatorPinnedNow && peek) setPeek(false);
   if (!panelAvailable && expanded) setExpandedState(false);
 
@@ -219,16 +204,6 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
     move();
     setPeek(false);
   }, [move]);
-  const setNavigatorPinned = useCallback(
-    (pinned: boolean) => {
-      move();
-      setSaved((existing) => (existing === null ? existing : { ...existing, navigator_pinned: pinned }));
-      setNavigatorShown(true);
-      setPeek(false);
-      save({ navigator_pinned: pinned });
-    },
-    [move, save],
-  );
 
   const setPanelOpen = useCallback(
     (open: boolean) => {
@@ -249,18 +224,6 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
   const closePanel = useCallback(() => {
     setPanelOpen(false);
   }, [setPanelOpen]);
-  const setPanelPinned = useCallback(
-    (pinned: boolean) => {
-      move();
-      setSaved((existing) =>
-        existing === null
-          ? existing
-          : { ...existing, inline_chat_rail_docked: pinned, inline_chat_rail_expanded: true },
-      );
-      save({ inline_chat_rail_docked: pinned, inline_chat_rail_expanded: true });
-    },
-    [move, save],
-  );
   const setExpanded = useCallback(
     (next: boolean) => {
       if (next === expanded) return;
@@ -308,9 +271,7 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
   return {
     effective,
     navigatorVisible,
-    navigatorPinned: saved?.navigator_pinned ?? true,
     panelOpen: (saved?.inline_chat_rail_expanded ?? false) && panelAvailable,
-    panelPinned: saved?.inline_chat_rail_docked ?? true,
     expanded,
     panelAvailable,
     failure,
@@ -319,11 +280,9 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
     toggleNavigator,
     peekNavigator,
     closeNavigatorPeek,
-    setNavigatorPinned,
     togglePanel,
     openPanel,
     closePanel,
-    setPanelPinned,
     toggleExpanded,
     setExpanded,
     commitNavigatorWidth,

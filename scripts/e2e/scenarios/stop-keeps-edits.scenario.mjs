@@ -78,14 +78,14 @@ export async function run(app) {
     throw new StepFailure(`The stopped turn does not read as one muted line with its partial answer: ${JSON.stringify(transcript)}.`);
   }
   const composer = await window.evaluate(`(() => ({
-    files: [...document.querySelectorAll(${JSON.stringify(`${PANEL_THREAD} .change-card .change-card-path`)})].map((path) => path.textContent),
+    files: [...document.querySelectorAll(${JSON.stringify(`${PANEL_THREAD} .change-card .changed-file-name`)})].map((name) => name.dataset.path),
     title: document.querySelector(${JSON.stringify(`${PANEL_THREAD} .change-card .change-card-title`)})?.textContent ?? "",
     retry: [...document.querySelectorAll(${JSON.stringify(`${COMPOSER} button`)})].some((button) => button.textContent.trim() === "Retry"),
     provisional: document.querySelector(${JSON.stringify(`${COMPOSER} .agent-run-provisional`)}) !== null,
     alerts: [...document.querySelectorAll(${JSON.stringify(`${COMPOSER} [role=alert]`)})].map((alert) => alert.textContent.trim()),
     stop: document.querySelector(${JSON.stringify(STOP)}) !== null,
   }))()`);
-  if (!composer.title.includes("stopped-notes.md") && !composer.files.includes("stopped-notes.md")) {
+  if (!composer.files.includes("stopped-notes.md")) {
     throw new StepFailure(`The stopped turn's change card reads ${JSON.stringify(composer)}.`);
   }
   if (composer.retry || composer.provisional || composer.alerts.length > 0 || composer.stop) {

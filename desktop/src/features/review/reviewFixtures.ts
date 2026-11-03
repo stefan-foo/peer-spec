@@ -7,9 +7,10 @@ import type {
 import type { ReviewApi } from "./reviewStore";
 
 /** The revert half of a test fake's review API, for tests that never revert. */
-export const noRevert: Pick<ReviewApi, "revertibility" | "revert"> = {
+export const noRevert: Pick<ReviewApi, "revertibility" | "revert" | "undo"> = {
   revertibility: () => Promise.resolve("NotApplied"),
   revert: () => Promise.reject(new Error("Revert is not used by this test.")),
+  undo: () => Promise.reject(new Error("Undo is not used by this test.")),
 };
 
 /** Core-shaped evidence for review UI tests; no provider, placement or decisions are simulated in production. */

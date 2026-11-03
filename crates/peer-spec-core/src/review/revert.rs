@@ -18,7 +18,8 @@
 //! publication and acceptance.
 use super::{persistence, types::*, *};
 use crate::journal::{StepKind, Steps};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Whether an applied proposal can be reverted now (SPEC-016 A5); interfaces show the reason a
@@ -72,8 +73,85 @@ impl Workbench {
         &self,
         proposal_id: &str,
     ) -> Result<Revertibility, WorkbenchError> {
-        let (_, plan) = plan(&self.core, proposal_id)?;
+        let (_, plan) = plan(&self.core, proposal_id, &Selection::default())?;
         Ok(plan.err().unwrap_or(Revertibility::Revertible))
+    }
+
+    /// Undoes a turn change (SPEC-035 D5): the files `paths` names (every file not undone yet
+    /// when empty) go back to their text before the agent's turn, through an inverse `Revert`
+    /// proposal accepted by the normal, journaled acceptance path, which records the Undo in local
+    /// history. A file whose current text is no longer the agent's is not overwritten: unless
+    /// `choices` decides it (Keep mine leaves it out, Restore overwrites it), nothing is undone and
+    /// [`TurnUndo::Changed`] names every such file, so the interface can ask. No in-place turn of
+    /// the specification may run meanwhile.
+    ///
+    /// Errors: `InvalidInput` for a proposal that is no turn change or a path it does not change;
+    /// `Conflict` while an in-place turn of the specification runs, while an earlier Undo of it
+    /// still waits, or with the reason of [`Revertibility`] (nothing left to undo, a missing
+    /// retained text, a guest's replica); acceptance's errors.
+    pub fn undo_turn_change(
+        &self,
+        proposal_id: &str,
+        paths: &[String],
+        choices: &UndoChoices,
+    ) -> Result<TurnUndo, WorkbenchError> {
+        let specification_id = {
+            let reads = self.core.reads()?;
+            let proposal = persistence::load(&reads, proposal_id)?;
+            if !proposal.summary.applied_in_place {
+                return Err(WorkbenchError::InvalidInput(
+                    "Only a change your agent made in place can be undone here.".into(),
+                ));
+            }
+            if let Some(unknown) = paths.iter().find(|path| {
+                !proposal
+                    .entries
+                    .iter()
+                    .any(|entry| &entry.relative_path == *path)
+            }) {
+                return Err(WorkbenchError::InvalidInput(format!(
+                    "{unknown} is not part of this change."
+                )));
+            }
+            if waiting_inverse(&reads, proposal_id)?.is_some() {
+                return Err(WorkbenchError::Conflict(
+                    "An earlier Undo of this change is still waiting. Look at it in the discussion."
+                        .into(),
+                ));
+            }
+            proposal.summary.specification_id
+        };
+        // No in-place turn writes the files while they are checked and restored.
+        let _hold = self.core.in_place_turns().hold_now(&specification_id)?;
+        let selection = Selection {
+            paths: paths.iter().cloned().collect(),
+            keep_mine: choices.keep_mine.iter().cloned().collect(),
+            restore: choices.restore.iter().cloned().collect(),
+        };
+        let (records, plan) = plan(&self.core, proposal_id, &selection)?;
+        let inverse = match plan {
+            Ok(inverse) => inverse,
+            Err(Revertibility::Changed { files }) => return Ok(TurnUndo::Changed { files }),
+            Err(refusal) => {
+                return Err(WorkbenchError::Conflict(
+                    refusal.reason().unwrap_or_default(),
+                ));
+            }
+        };
+        let summary = {
+            let state = self.writer()?;
+            let summary = publish_inverse(&state.store.connection, &records, inverse)?;
+            publish_decision(&state, &summary.specification_id)?;
+            summary
+        };
+        let undo = self.accept_review(
+            &summary.proposal_id,
+            &summary.group_digest,
+            &summary.base_revision,
+            None,
+            None,
+        )?;
+        Ok(TurnUndo::Undone { undo })
     }
 
     /// Reverts an applied proposal (REQ-103): publishes its inverse as a pending proposal of the
@@ -86,11 +164,25 @@ impl Workbench {
     /// changes), or when the proposal's operations changed meanwhile. A failure after the inverse
     /// was published leaves it pending and visible with its recovery state, like any acceptance.
     pub fn revert_proposal(&self, proposal_id: &str) -> Result<ProposalDetail, WorkbenchError> {
+        // A turn change is undone as a whole, never overwriting a file changed since (D5).
+        if persistence::load(&*self.core.reads()?, proposal_id)?
+            .summary
+            .applied_in_place
+        {
+            return match self.undo_turn_change(proposal_id, &[], &UndoChoices::default())? {
+                TurnUndo::Undone { undo } => Ok(undo),
+                TurnUndo::Changed { files } => Err(WorkbenchError::Conflict(
+                    Revertibility::Changed { files }
+                        .reason()
+                        .unwrap_or_default(),
+                )),
+            };
+        }
         let waiting = waiting_inverse(&*self.core.reads()?, proposal_id)?;
         if let Some(inverse) = waiting {
             return self.preview_proposal(&inverse);
         }
-        let (records, plan) = plan(&self.core, proposal_id)?;
+        let (records, plan) = plan(&self.core, proposal_id, &Selection::default())?;
         let inverse =
             plan.map_err(|refusal| WorkbenchError::Conflict(refusal.reason().unwrap_or_default()))?;
         let summary = {
@@ -107,6 +199,39 @@ impl Workbench {
             None,
         )
     }
+}
+
+/// What the person chose for the files of a turn change they changed after the agent's turn
+/// (SPEC-035 D5), when Undo asked about them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct UndoChoices {
+    /// Files kept as they are now: left out of the Undo.
+    pub keep_mine: Vec<String>,
+    /// Files restored to their text before the turn although they changed since.
+    pub restore: Vec<String>,
+}
+
+/// The outcome of Undo on a turn change ([`Workbench::undo_turn_change`]).
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind")]
+pub enum TurnUndo {
+    /// The files are back as they were before the turn: the Undo's detail, accepted.
+    Undone { undo: ProposalDetail },
+    /// Nothing was undone: these files changed after the agent's turn. Ask Keep mine or Restore
+    /// for each, then Undo again with the choices.
+    Changed { files: Vec<String> },
+}
+
+/// Which files of a turn change an Undo covers and what was chosen for files changed since; the
+/// default covers every file and decides none.
+#[derive(Default)]
+struct Selection {
+    /// Empty for every file not undone yet.
+    paths: HashSet<String>,
+    keep_mine: HashSet<String>,
+    restore: HashSet<String>,
 }
 
 /// The database inputs of a revert, read before any file is opened.
@@ -159,10 +284,11 @@ struct Composed {
     after: Option<Written>,
 }
 
-/// The bytes and identity an operation left at a path.
+/// The bytes and identity an operation left at a path. A turn change's agent wrote the bytes
+/// itself, so only they are known (`identity` is `None`).
 struct Written {
     digest: String,
-    identity: String,
+    identity: Option<String>,
 }
 
 /// The inverse proposal's base inventory and entries, both sorted by path.
@@ -171,20 +297,62 @@ struct Inverse {
     entries: Vec<Entry>,
 }
 
-/// Reads the records, composes the applied operations per path and checks every target.
+/// Reads the records, composes the applied operations (or a turn change's entries) per path and
+/// checks every target.
 fn plan(
     core: &CoreState,
     proposal_id: &str,
+    selection: &Selection,
 ) -> Result<(RevertRecords, Result<Inverse, Revertibility>), WorkbenchError> {
     let records = RevertRecords::read(&*core.reads()?, proposal_id)?;
-    let composed = match compose(&records)? {
+    let composed = if records.proposal.summary.applied_in_place {
+        compose_turn_change(&records, selection)
+    } else {
+        compose(&records)?
+    };
+    let composed = match composed {
         Ok(composed) => composed,
         Err(refusal) => return Ok((records, Err(refusal))),
     };
     let row = crate::specification(&core.catalog(), &records.proposal.summary.specification_id)?;
     let root = files::open_root(Path::new(&row.path), Some(&records.root_identity))?;
-    let inverse = check(&composed, &root, core.objects().directory())?;
+    let inverse = check(&composed, &root, core.objects(), &selection.restore)?;
     Ok((records, inverse))
+}
+
+/// Composes a turn change's entries (SPEC-035 D5): its agent wrote them in place, so each entry
+/// is one file's before and after. Files already undone, files the person keeps and, with a
+/// selection of paths, files outside it are left out.
+fn compose_turn_change(
+    records: &RevertRecords,
+    selection: &Selection,
+) -> Result<Vec<Composed>, Revertibility> {
+    if records.replica {
+        return Err(Revertibility::NotAvailableHere);
+    }
+    let summary = &records.proposal.summary;
+    let composed: Vec<Composed> = records
+        .proposal
+        .entries
+        .iter()
+        .filter(|entry| {
+            !summary.undone_paths.contains(&entry.relative_path)
+                && !selection.keep_mine.contains(&entry.relative_path)
+                && (selection.paths.is_empty() || selection.paths.contains(&entry.relative_path))
+        })
+        .map(|entry| Composed {
+            relative_path: entry.relative_path.clone(),
+            before: entry.before_digest.clone(),
+            after: entry.after_digest.clone().map(|digest| Written {
+                digest,
+                identity: None,
+            }),
+        })
+        .collect();
+    if composed.is_empty() {
+        return Err(Revertibility::NotApplied);
+    }
+    Ok(composed)
 }
 
 /// Composes the `Applied` operations per path in operation order (A5): the first operation's
@@ -224,7 +392,7 @@ fn compose(
                     };
                     Some(Written {
                         digest: entry.after()?.to_owned(),
-                        identity,
+                        identity: Some(identity),
                     })
                 }
             };
@@ -252,10 +420,15 @@ fn compose(
 /// A deleted target that opens the file its case-only rename partner wrote (a case-insensitive
 /// folder) counts as absent. Changed targets are reported before missing objects, which only the
 /// files the inverse changes need; a composition that changed nothing in sum is `NotApplied`.
+///
+/// A file in `restore` (a turn change's file the person chose to restore although it changed
+/// since, SPEC-035 D5) is not compared: its inverse goes from whatever it holds now to its
+/// earlier text.
 fn check(
     composed: &[Composed],
     root: &std::fs::File,
-    objects: &Path,
+    objects: &crate::storage::ObjectStore,
+    restore: &HashSet<String>,
 ) -> Result<Result<Inverse, Revertibility>, WorkbenchError> {
     let mut changed = Vec::new();
     let mut missing = false;
@@ -263,6 +436,51 @@ fn check(
     let mut entries = Vec::new();
     for file in composed {
         let path = SpecPath::parse(&file.relative_path)?;
+        if restore.contains(&file.relative_path) {
+            let current = match files::read_verified_file_with_cancellation(
+                root,
+                &path,
+                files::TEXT_LIMIT,
+                &Cancellation::new(),
+            ) {
+                Ok(current) => Some(current),
+                Err(WorkbenchError::NotFound(_)) => None,
+                // Too large to read back, so too large to retain and to restore: it stays as it is.
+                Err(WorkbenchError::Limit(_) | WorkbenchError::InvalidInput(_)) => {
+                    changed.push(file.relative_path.clone());
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let now = current.as_ref().map(|current| files::digest(&current.bytes));
+            let kind = match (&file.before, &now) {
+                (Some(before), Some(now)) if before != now => EntryKind::Modified,
+                (None, Some(_)) => EntryKind::Deleted,
+                (Some(_), None) => EntryKind::Added,
+                // Already as it was before the turn.
+                _ => continue,
+            };
+            if let Some(digest) = &file.before {
+                missing |= !crate::storage::object_path(objects.directory(), digest)?.is_file();
+            }
+            if let Some(current) = current {
+                // The current text is the inverse's before side, so it must be retained too.
+                objects.install(&files::digest(&current.bytes), &current.bytes)?;
+                inventory.push(SourceEntry {
+                    relative_path: file.relative_path.clone(),
+                    digest: files::digest(&current.bytes),
+                    identity: current.identity,
+                    size: current.bytes.len(),
+                });
+            }
+            entries.push(Entry {
+                relative_path: file.relative_path.clone(),
+                kind,
+                before_digest: now,
+                after_digest: file.before.clone(),
+            });
+            continue;
+        }
         let current = match &file.after {
             Some(written) => match files::read_verified_file_with_cancellation(
                 root,
@@ -272,7 +490,10 @@ fn check(
             ) {
                 Ok(current)
                     if files::digest(&current.bytes) == written.digest
-                        && current.identity == written.identity =>
+                        && written
+                            .identity
+                            .as_ref()
+                            .is_none_or(|identity| &current.identity == identity) =>
                 {
                     Some(current)
                 }
@@ -310,7 +531,7 @@ fn check(
             _ => continue,
         };
         for digest in file.before.iter().chain(&written) {
-            missing |= !crate::storage::object_path(objects, digest)?.is_file();
+            missing |= !crate::storage::object_path(objects.directory(), digest)?.is_file();
         }
         if let Some(current) = current {
             inventory.push(SourceEntry {
@@ -351,6 +572,7 @@ fn case_partner(composed: &[Composed], file: &Composed, path: &SpecPath) -> Opti
             && SpecPath::parse(&other.relative_path)
                 .is_ok_and(|other| other.same_entry(path, crate::platform::NameCase::Insensitive)))
         .then(|| written.identity.clone())
+        .flatten()
     })
 }
 
@@ -426,6 +648,8 @@ fn publish_inverse(
                 diagnostic: None,
                 after_message_id: last_message(&transaction, &reverted.conversation_id)?,
                 reverted_by: None,
+                applied_in_place: false,
+                undone_paths: Vec::new(),
             },
             root_identity: records.root_identity.clone(),
             inventory: inverse.inventory,

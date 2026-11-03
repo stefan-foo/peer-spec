@@ -37,6 +37,9 @@ pub enum RunWorkStepKind {
     /// A message the agent wrote before its last one in the turn; the detail is its text
     /// (SPEC-034 D5). Only the turn's last message is posted as the answer.
     Commentary,
+    /// A look at a design through Peer Spec's own tools (`look_at_design`, SPEC-035 D7); the label
+    /// is the screen the agent named, and the picture it got is joined when the steps are read.
+    ViewedImage,
     Truncated,
     /// What Peer Spec observed about the turn itself, such as a provider refusing a feature it
     /// asked for; the label is the notice.
@@ -68,6 +71,11 @@ pub struct RunWorkStep {
     /// other kind reads `None`.
     #[serde(default)]
     pub html: Option<String>,
+    /// The picture a [`RunWorkStepKind::ViewedImage`] step's look returned, joined from the
+    /// run's evidence when the steps are read (`design::look::attach_pictures`); never stored,
+    /// and `None` for a look that failed and for every other kind.
+    #[serde(default)]
+    pub picture: Option<crate::design::look::LookedPicture>,
 }
 
 impl RunWorkStep {
@@ -170,28 +178,26 @@ impl Workbench {
                 row.get::<_, String>(3)?,
             ))
         })?;
-        rows.map(|row| {
-            let (run_id, status, steps, reasoning_effort) = row?;
-            let status = serde_json::from_value(serde_json::Value::String(status))?;
-            let steps = steps
-                .map(|value| serde_json::from_str::<Vec<RecordedStep>>(&value))
-                .transpose()?
-                .map(|steps| {
-                    steps
-                        .into_iter()
-                        .map(|record| record.step.presented())
-                        .collect()
-                });
-            Ok(ConversationRunWorkSteps {
-                question_answers: super::questions::posted_answers(&reads, &run_id)?,
-                steered_messages: super::steering::delivered_messages(&reads, &run_id)?,
-                run_id,
-                status,
-                steps,
-                reasoning_effort,
+        let rows = rows.collect::<Result<Vec<_>, _>>()?;
+        let run_ids: Vec<&str> = rows.iter().map(|(run_id, ..)| run_id.as_str()).collect();
+        let mut pictures = crate::design::look::run_pictures(&reads, &run_ids)?;
+        rows.into_iter()
+            .map(|(run_id, status, steps, reasoning_effort)| {
+                let status = serde_json::from_value(serde_json::Value::String(status))?;
+                let steps = steps
+                    .map(|value| serde_json::from_str::<Vec<RecordedStep>>(&value))
+                    .transpose()?
+                    .map(|steps| presented(steps, pictures.remove(&run_id)));
+                Ok(ConversationRunWorkSteps {
+                    question_answers: super::questions::posted_answers(&reads, &run_id)?,
+                    steered_messages: super::steering::delivered_messages(&reads, &run_id)?,
+                    run_id,
+                    status,
+                    steps,
+                    reasoning_effort,
+                })
             })
-        })
-        .collect()
+            .collect()
     }
 
     /// Reads retained work evidence without starting a provider. None means no work capture was
@@ -199,16 +205,28 @@ impl Workbench {
     pub fn run_work_steps(&self, run_id: &str) -> Result<Option<Vec<RunWorkStep>>, WorkbenchError> {
         crate::conversations::valid_id(run_id)?;
         let reads = self.core.reads()?;
-        Ok(
-            load(&reads, run_id)?
-                .map(|steps| {
-                    steps
-                        .into_iter()
-                        .map(|record| record.step.presented())
-                        .collect()
-                }),
-        )
+        let Some(steps) = load(&reads, run_id)? else {
+            return Ok(None);
+        };
+        let mut pictures = crate::design::look::run_pictures(&reads, &[run_id])?;
+        Ok(Some(presented(steps, pictures.remove(run_id))))
     }
+}
+
+/// A run's recorded steps as a reader gets them ([`RunWorkStep::presented`]), with the pictures
+/// its agent looked at joined to its look steps.
+fn presented(
+    steps: Vec<RecordedStep>,
+    pictures: Option<Vec<crate::design::look::LookedPicture>>,
+) -> Vec<RunWorkStep> {
+    let mut steps: Vec<RunWorkStep> = steps
+        .into_iter()
+        .map(|record| record.step.presented())
+        .collect();
+    if let Some(pictures) = pictures {
+        crate::design::look::attach_pictures(&mut steps, pictures);
+    }
+    steps
 }
 
 /// Starts evidence capture once the adapter starts a provider turn, without inventing a step.
@@ -332,6 +350,7 @@ impl TurnWorkSteps {
                     started_at: None,
                     ended_at: None,
                     html: None,
+                    picture: None,
                 };
                 // The update moves into the step: a commentary detail is the whole message.
                 let id = update.id.clone();
@@ -355,6 +374,7 @@ impl TurnWorkSteps {
                         started_at: None,
                         ended_at: None,
                         html: None,
+                        picture: None,
                     },
                 });
                 self.dirty = true;
@@ -389,6 +409,7 @@ impl TurnWorkSteps {
                     started_at: None,
                     ended_at: None,
                     html: None,
+                    picture: None,
                 },
             });
             self.dirty = true;

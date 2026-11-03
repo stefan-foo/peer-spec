@@ -1,9 +1,15 @@
 import { type ReactElement, useEffect, useRef, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
-import type { DocumentSelection, PluginViewer } from "../../generated/bindings";
+import type { DocumentSelection, PluginViewer, ReviewSide } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
-import { pluginPreferences, pluginRequest, pluginViewerUrl, savePluginPreferences } from "../../ipc/plugins";
+import {
+  pluginPreferences,
+  pluginRequest,
+  pluginReviewRequest,
+  pluginViewerUrl,
+  savePluginPreferences,
+} from "../../ipc/plugins";
 import { useResolvedTheme } from "../../theme/useResolvedTheme";
 import {
   isViewerReady,
@@ -23,6 +29,12 @@ import {
 } from "./pluginViewerMessages";
 import { savedViewState, saveViewState } from "./viewerViewStates";
 
+/** One side of a change in a proposal, which a viewer in review mode draws read-only. */
+export interface ReviewTarget {
+  proposalId: string;
+  side: ReviewSide;
+}
+
 /** Props of {@link PluginViewerFrame}. */
 export interface PluginViewerFrameProps {
   /** The specification the document belongs to, for the viewer's requests. */
@@ -30,6 +42,13 @@ export interface PluginViewerFrameProps {
   viewer: PluginViewer;
   title: string;
   document: ViewerDocument;
+  /**
+   * Review mode: `document` is one side of a change, not a file on disk. Requests go to the core
+   * for that side of the proposal, which answers only what the extension allows in a preview;
+   * the viewer's view state is neither kept nor restored, and it can neither reference nor
+   * refine, because no source action is passed.
+   */
+  review?: ReviewTarget;
   /** Enables agent pointing only while the reader permits source actions. */
   pointerMode?: "own_agent" | null;
   /** Handles mode shortcuts from the sandbox; the reader retains mode ownership. */
@@ -56,7 +75,8 @@ export interface PluginViewerFrameProps {
  * kept across restarts; every load carries the latest copy as `preferences`. The frame reads them
  * when it mounts and whenever the extension settings change; a load sent before the read arrives
  * carries `null`, and a read that brings other preferences than the frame's copy sends a new load.
- * Only the frame's own window is heard. The frame stays mounted while the document changes, so the
+ * In review mode ({@link PluginViewerFrameProps.review}) requests are answered from a side of a
+ * change and nothing is kept for later. Only the frame's own window is heard. The frame stays mounted while the document changes, so the
  * viewer keeps its state; the caller keys it by extension and entry.
  */
 export function PluginViewerFrame({
@@ -64,6 +84,7 @@ export function PluginViewerFrame({
   viewer,
   title,
   document,
+  review,
   pointerMode = null,
   onPointerModeRequest,
   onReference,
@@ -89,6 +110,7 @@ export function PluginViewerFrame({
     specificationId,
     viewer,
     document,
+    review,
     onReference,
     onRefine,
     onPointerModeRequest,
@@ -98,11 +120,12 @@ export function PluginViewerFrame({
       specificationId,
       viewer,
       document,
+      review,
       onReference,
       onRefine,
       onPointerModeRequest,
     };
-  }, [specificationId, viewer, document, onReference, onRefine, onPointerModeRequest]);
+  }, [specificationId, viewer, document, review, onReference, onRefine, onPointerModeRequest]);
 
   useEffect(() => {
     let active = true;
@@ -139,6 +162,8 @@ export function PluginViewerFrame({
       const target = requestTarget.current;
       const viewState = readViewerViewState(event.data);
       if (viewState !== null) {
+        // A side of a change is not a document to come back to.
+        if (target.review !== undefined) return;
         // Under the message's path: a viewer may save for the previous document after a switch.
         saveViewState(target.viewer.plugin_id, target.specificationId, viewState.path, viewState.state);
         return;
@@ -215,13 +240,23 @@ export function PluginViewerFrame({
         return;
       }
       inFlight += 1;
-      pluginRequest(
-        target.specificationId,
-        target.viewer.plugin_id,
-        target.document.path,
-        target.document.revision,
-        read.method,
-        read.params,
+      (target.review === undefined
+        ? pluginRequest(
+            target.specificationId,
+            target.viewer.plugin_id,
+            target.document.path,
+            target.document.revision,
+            read.method,
+            read.params,
+          )
+        : pluginReviewRequest(
+            target.review.proposalId,
+            target.viewer.plugin_id,
+            target.document.path,
+            target.review.side,
+            read.method,
+            read.params,
+          )
       )
         .then(
           (result) => {
@@ -257,7 +292,9 @@ export function PluginViewerFrame({
         { reference: canReference, refine: canRefine },
         canRefine ? pointerMode : null,
         // Read at send time, not a dependency: saving a view state must not send a load.
-        savedViewState(target.viewer.plugin_id, target.specificationId, path),
+        target.review === undefined
+          ? savedViewState(target.viewer.plugin_id, target.specificationId, path)
+          : null,
         preferences.current.value,
       ),
       "*",

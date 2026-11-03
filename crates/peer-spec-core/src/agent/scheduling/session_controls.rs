@@ -14,7 +14,7 @@ pub(super) fn settle_stops(state: &WriterSection<'_>, spec: &str) -> Result<bool
         &state.store.connection,
         rusqlite::TransactionBehavior::Immediate,
     )?;
-    let jobs: Vec<(String, String, bool)> = tx.prepare("SELECT id,COALESCE(reconciliation_run_id,id),session_stop_until<=julianday('now') FROM editing_jobs WHERE specification_id=?1 AND session_stop_until IS NOT NULL")?.query_map([spec], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<Result<_,_>>()?;
+    let jobs: Vec<(String, String, bool)> = tx.prepare("SELECT id,id,session_stop_until<=julianday('now') FROM editing_jobs WHERE specification_id=?1 AND session_stop_until IS NOT NULL")?.query_map([spec], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<Result<_,_>>()?;
     let source_busy: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM source_reservations WHERE specification_id=?1)",
         [spec],

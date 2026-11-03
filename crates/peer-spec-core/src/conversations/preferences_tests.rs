@@ -23,7 +23,7 @@ fn the_recipient_is_stored_by_kind_and_round_trips() {
         let stored = serde_json::to_value(&preferences).unwrap();
         assert_eq!(
             stored,
-            serde_json::json!({"to": kind, "model": null, "automatically_apply_edits": null})
+            serde_json::json!({"to": kind, "model": null, "access": null, "commands_allowed": false})
         );
         assert_eq!(
             serde_json::from_value::<ComposerPreferences>(stored).unwrap(),
@@ -61,6 +61,61 @@ fn another_persons_agent_must_name_another_person() {
             Err(WorkbenchError::InvalidInput(_))
         ));
     }
+}
+
+/// SPEC-035 D2: a discussion's newly chosen access also seeds new discussions, except full
+/// access, which the discussion keeps without seeding; allowing its commands sets only its flag.
+#[test]
+fn a_chosen_access_seeds_new_discussions_except_full_access() {
+    let fixture = crate::review::test_support::ProposalFixture::new();
+    let app = fixture.app();
+    let draft = app
+        .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let choose = |access: Access| {
+        app.save_composer_preferences(
+            &draft.id,
+            ComposerPreferences {
+                to: ComposerRecipient::OwnAgent,
+                access: Some(access),
+                ..ComposerPreferences::default()
+            },
+        )
+        .unwrap();
+    };
+    let discussion = || {
+        for_conversation(
+            &app.writer().unwrap().store.connection,
+            &fixture.conversation_id,
+        )
+        .unwrap()
+    };
+    choose(Access::EditAutomatically);
+    assert_eq!(app.access_seed().unwrap(), Access::EditAutomatically);
+    choose(Access::FullAccess);
+    assert_eq!(discussion().access, Some(Access::FullAccess));
+    assert_eq!(app.access_seed().unwrap(), Access::EditAutomatically);
+    assert!(!discussion().commands_allowed);
+    // Only an approval card turns the allowance on; a save may keep it or turn it off.
+    assert!(matches!(
+        app.save_composer_preferences(
+            &draft.id,
+            ComposerPreferences {
+                to: ComposerRecipient::OwnAgent,
+                access: Some(Access::FullAccess),
+                commands_allowed: true,
+                ..ComposerPreferences::default()
+            },
+        ),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    allow_commands(
+        &app.writer().unwrap().store.connection,
+        &fixture.conversation_id,
+    )
+    .unwrap();
+    assert!(discussion().commands_allowed);
+    assert_eq!(discussion().access, Some(Access::FullAccess));
 }
 
 /// A reply draft's row stores its choices in the current encoding, not the column default: the

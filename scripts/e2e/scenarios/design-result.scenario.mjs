@@ -9,8 +9,8 @@
 // refreshed change ("Keep the refreshed change") and keeps both edits (SCN-577, the change made outside the app
 // because direct edits are off while a result shows); a result that also changes `requirements.md` opens "Keep
 // the design and 1 more file" first (SCN-553). With auto-accept on the design bar shows an "Applied" chip and no
-// result bar; its popover "Applied by your agent" has Revert and Changes, the change is outlined while it is open,
-// and Revert restores the file (SCN-584, SPEC-034 D6). Look-again is off throughout. Needs fake-codex.
+// result bar; its popover "Applied by your agent" has Undo and Changes, the change is outlined while it is open,
+// and Undo restores the file (SCN-584, SPEC-034 D6). Needs fake-codex.
 
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -46,7 +46,7 @@ import {
 
 export const name = "design-result";
 export const description =
-  "an agent's result in place: cooking marker, Keep, Discard, Try again, a result rejected in its card, restart, Keep of a changed file and of other files, the Applied chip with Revert";
+  "an agent's result in place: cooking marker, Keep, Discard, Try again, a result rejected in its card, restart, Keep of a changed file and of other files, the Applied chip with Undo";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "design-select", "designs", "select.html");
 const ORIGINAL = readFileSync(FIXTURE, "utf8");
@@ -232,7 +232,6 @@ export async function run(app) {
   const requests = join(app.runDirectory, "codex-requests.jsonl");
   const release = join(app.runDirectory, "release-turn");
   await installFakeProvider(app, "Made the pay button blue.", { requests, releaseFile: release, workspaceSteps: [{ write: { path: SELECT, contents: CHANGED } }] });
-  await invoke(window, "save_design_look_again", { preference: { look_again: false } });
   await invoke(window, "discover_agent", { operation_id: randomUUID() });
   const specification = await fixtureSpecification(window);
   await openSelect(window);
@@ -339,7 +338,6 @@ export async function run(app) {
     fileName: "provider-two",
     workspaceSteps: [{ write: { path: SELECT, contents: CHANGED } }, { write: { path: "requirements.md", contents: requirementsAfter } }],
   });
-  await invoke(window, "save_design_look_again", { preference: { look_again: false } });
 
   // SCN-582: the pending result survives a restart and its bar shows again when its screen opens.
   await app.restart();
@@ -377,10 +375,10 @@ export async function run(app) {
   writeFileSync(requirementsFile, requirements);
   await reset();
 
-  // SCN-584, SPEC-034 D6: with auto-accept on, the design bar shows the Applied chip and no bar floats over the
-  // design; its popover offers Revert and Changes and outlines the change; Revert restores the file.
-  const activity = await invoke(window, "editing_activity", { specification_id: specification.id });
-  await invoke(window, "save_specification_automatic_edit_approval", { specification_id: specification.id, value: true, revision: activity.revision });
+  // SCN-584, SPEC-034 D6, SPEC-035 D5: at Edit automatically the agent edits in place, the design bar shows the
+  // Applied chip and no bar floats over the design; its popover offers Undo and Changes and outlines the change;
+  // Undo (of the turn change) restores the file.
+  await invoke(window, "save_access_seed", { access: "edit_automatically" });
   await request(window, "#back", "Button “Back”", "Make pay blue for me");
   await window.waitUntil("the Applied chip", async () => (await appliedChip(window)) !== null, { timeout: 60_000 });
   check(read() === CHANGED, "Auto-accept did not apply the design.");
@@ -389,21 +387,21 @@ export async function run(app) {
   await openApplied(window);
   check((await outlines(window)) > 0, "The applied change is not outlined while the popover is open.");
   const applied = await appliedChip(window);
-  check(applied.inside && applied.buttons.includes("Revert") && applied.buttons.includes("Changes"), `The Applied popover reads ${JSON.stringify(applied)}.`);
+  check(applied.inside && applied.buttons.includes("Undo") && applied.buttons.includes("Changes"), `The Applied popover reads ${JSON.stringify(applied)}.`);
   await shotsAtSizes(window, "08-applied", () => openApplied(window));
   await openApplied(window);
-  await window.evaluate(`[...document.querySelectorAll('.design-popover[aria-label="Applied by your agent"] button')].find((button) => button.textContent.trim() === "Revert")?.click()`);
+  await window.evaluate(`[...document.querySelectorAll('.design-popover[aria-label="Applied by your agent"] button')].find((button) => button.textContent.trim() === "Undo")?.click()`);
   await window.waitUntil("the design to be reverted", () => read() === ORIGINAL, { timeout: 30_000 });
   await window.waitUntil("the Applied chip to go", async () => (await appliedChip(window)) === null, { timeout: 30_000 });
   writeFileSync(requirementsFile, requirements);
   await window.screenshot("09-reverted");
 }
 
-/** Accepts the open full review with its footer's Accept. */
+/** Accepts the open review with its toolbar's Accept all. */
 async function acceptInDialog(window) {
   await window.waitUntil("Accept in the full review", () =>
     window.evaluate(`(() => {
-      const button = [...document.querySelectorAll("dialog[open] .proposal-review-footer button")].find((candidate) => candidate.textContent.trim().startsWith("Accept") && !candidate.disabled);
+      const button = [...document.querySelectorAll("dialog[open] .proposal-review-toolbar button")].find((candidate) => candidate.textContent.trim().startsWith("Accept") && !candidate.disabled);
       if (button === undefined) return false;
       button.click();
       return true;
@@ -416,7 +414,7 @@ async function closeDialog(window) {
     window.evaluate(`(() => {
       const dialog = document.querySelector("dialog[open]");
       if (dialog === null) return true;
-      [...dialog.querySelectorAll(".proposal-review-footer button")].find((button) => button.textContent.trim() === "Close" && !button.disabled)?.click();
+      [...dialog.querySelectorAll(".proposal-review-toolbar button")].find((button) => button.textContent.trim() === "Close" && !button.disabled)?.click();
       return false;
     })()`), { timeout: 20_000 });
 }

@@ -3,15 +3,19 @@
 //! Neutral continuity (`agent::continuity`) stores it opaquely with the context's provider.
 use super::policy;
 use crate::WorkbenchError;
+use crate::agent::extensions::McpTransport;
 use crate::agent::{
-    AgentConfiguration, capture::SessionPlace, continuity::refused, policy::ContainmentPolicy,
+    AgentConfiguration,
+    capture::SessionPlace,
+    continuity::{self, refused},
+    policy::ContainmentPolicy,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
 
-/// The `-c` overrides that follow each turn's auto review setting: neither recorded in nor
-/// compared with the boundary, so changing auto review keeps the context.
+/// The `-c` overrides that follow each turn's access: neither recorded in nor compared with the
+/// boundary; full access is recorded by its own key instead (`continuity::FULL_ACCESS`).
 const PER_TURN_OVERRIDES: [&str; 2] = ["approval_policy", "approvals_reviewer"];
 /// The network of the recorded permission profile. A turn's network follows its web setting, so
 /// the boundary records it as off and changing web access keeps the context.
@@ -38,7 +42,8 @@ pub(in crate::agent) struct Boundary {
 /// `/peer-scratch` and `/peer-workspace`; the workspace's real path is the recorded `cwd`. The
 /// per-turn settings are not part of it either: the profile's network is recorded as
 /// [`RECORDED_NETWORK`] and the [`PER_TURN_OVERRIDES`] are left out; each turn sets and verifies
-/// them itself.
+/// them itself. Full access is recorded ([`continuity::mark_access`]): turning it on or off
+/// replaces the context ([`Boundary::needs_replacement`]).
 pub(in crate::agent) fn requested(
     configuration: &AgentConfiguration,
     place: &SessionPlace<'_>,
@@ -77,13 +82,18 @@ pub(in crate::agent) fn requested(
     if let Some(project) = place.project_directory {
         requested["project_write_directory"] = json!(project);
     }
+    continuity::mark_access(&mut requested, place.access);
     let servers = place.mcp_servers()?;
     if !servers.is_empty() {
         requested["extension_mcp_servers"] = json!(
             servers
                 .iter()
-                .map(|server| {
-                    json!({"name":server.name,"command":server.command,"args":server.args})
+                .map(|server| match &server.transport {
+                    McpTransport::Stdio { command, args } => {
+                        json!({"name":server.name,"command":command,"args":args})
+                    }
+                    // The port and token change with every opened workbench; the server does not.
+                    McpTransport::Http { .. } => json!({"name":server.name,"transport":"http"}),
                 })
                 .collect::<Vec<_>>()
         );
@@ -93,8 +103,8 @@ pub(in crate::agent) fn requested(
 
 impl Boundary {
     /// The effective boundary the provider reported: the model provider, the permission profile
-    /// and the environment. The approvals reviewer is not part of it: it follows each turn's auto
-    /// review setting, which [`policy::verify_thread`] checks.
+    /// and the environment. The approval policy is not part of it: it follows each turn's access,
+    /// which [`policy::verify_thread`] checks.
     pub fn effective_boundary(&self) -> &Value {
         &self.effective
     }
@@ -109,13 +119,19 @@ impl Boundary {
         ))
     }
 
-    /// Whether only the app-supplied extension tools changed. A replacement session may replay
-    /// the discussion in that case; every other security setting still requires an explicit reset.
-    pub fn extension_tools_changed(&self, requested: &Value) -> Result<bool, WorkbenchError> {
+    /// Whether only the app-supplied extension tools or full access changed. A replacement
+    /// session replays the discussion in that case; every other security setting still requires
+    /// an explicit reset.
+    pub fn needs_replacement(&self, requested: &Value) -> Result<bool, WorkbenchError> {
         if security_request(&self.requested)? == security_request(requested)? {
             return Ok(false);
         }
-        if without_extension_tools(&self.requested)? == without_extension_tools(requested)? {
+        if without_extension_tools(&self.requested)? == without_extension_tools(requested)?
+            // Between a private copy and editing in place the working folder changes (SPEC-035
+            // D5).
+            || continuity::writes_directly(&self.requested)
+                != continuity::writes_directly(requested)
+        {
             return Ok(true);
         }
         self.verify_requested(requested)?;
@@ -216,11 +232,16 @@ fn security_request(value: &Value) -> Result<Value, WorkbenchError> {
     Ok(value)
 }
 
-/// Removes only extension overrides explicitly recorded by this app. User MCP configuration,
-/// integration switches and the rest of the containment boundary remain comparable. Old records
-/// without extension identities are kept intact rather than guessing which servers they held.
+/// Removes only extension overrides explicitly recorded by this app, and full access. User MCP
+/// configuration, integration switches and the rest of the containment boundary remain
+/// comparable. Old records without extension identities are kept intact rather than guessing
+/// which servers they held.
 fn without_extension_tools(requested: &Value) -> Result<Value, WorkbenchError> {
     let mut value = security_request(requested)?;
+    value
+        .as_object_mut()
+        .ok_or_else(refused)?
+        .remove(continuity::FULL_ACCESS);
     let servers = requested
         .get("extension_mcp_servers")
         .cloned()
@@ -289,6 +310,8 @@ mod project_write_tests {
             project_directory: None,
             extensions: &extensions,
             parent_workspace: None,
+            access: crate::agent::Access::ReviewChanges,
+            peer_spec_tools: None,
         };
         let direct = SessionPlace {
             project_directory: Some(&project),
@@ -450,6 +473,8 @@ mod project_write_tests {
             project_directory: Some(&project),
             extensions: &extensions,
             parent_workspace: None,
+            access: crate::agent::Access::ReviewChanges,
+            peer_spec_tools: None,
         };
         let configuration = AgentConfiguration {
             executable_path: "/fixture".into(),

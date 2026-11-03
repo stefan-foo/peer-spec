@@ -2,8 +2,7 @@
 //! design request, shown on the screens it changes.
 //!
 //! A result is not stored: it is the current outstanding proposal of a design-request discussion
-//! whose entries change the screen, while no look-again check of that discussion is pending and
-//! no look-again turn runs (the pass comes first, REQ-229.1). [`Workbench::design_results`] lists
+//! whose entries change the screen. [`Workbench::design_results`] lists
 //! them per screen with the elements to outline and where the result bar goes; the interface
 //! shows the newest one through a `ProposalAfter` view and decides it with the existing accept
 //! and reject commands. [`Workbench::retry_design_request`] rejects the result and starts one
@@ -13,8 +12,8 @@
 //! While a result shows (D51), own changes of its file are refused ([`shows_result`], called by
 //! `own_changes`), and a place may be kept on the result's after side ([`Workbench::design_snapshot_at`]).
 //!
-//! Depends on `review` (proposals, retained objects, rejection), `agent` (the app turn that
-//! [`super::look_again`] uses too), [`super::requests`] (stored requests and places),
+//! Depends on `review` (proposals, retained objects, rejection), `agent` (the app turn),
+//! [`super::requests`] (stored requests and places),
 //! [`super::views`] (which proposals are on screen) and [`super::source_map`]; nothing in
 //! `review` or `agent` depends on it.
 use super::canvas::CanvasContent;
@@ -38,14 +37,13 @@ const STILL_COOKING: &str = "Your agent is still cooking. Try again when it’s 
 /// Most accepted proposals looked at for the screen's "Applied by your agent" bar.
 const APPLIED_CANDIDATES: usize = 8;
 
-/// What a design request's row in the Discussions panel says (REQ-229.4), derived from its runs,
-/// look-again checks and the newest proposal of its discussion; never stored.
+/// What a design request's row in the Discussions panel says (REQ-229.4), derived from its runs
+/// and the newest proposal of its discussion; never stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DesignRequestState {
-    /// A turn of the discussion's context runs or waits in its queue, or its look-again pass is
-    /// pending.
+    /// A turn of the discussion's context runs or waits in its queue.
     Cooking,
     /// Its newest proposal waits for a decision: the result shows on the design.
     Ready,
@@ -72,9 +70,7 @@ static COOKING: LazyLock<String> = LazyLock::new(|| {
     use crate::agent::{ACTIVE_RUN, scheduling::WORKING_JOB};
     format!(
         "(EXISTS(SELECT 1 FROM agent_runs r WHERE r.conversation_id=c.id AND {ACTIVE_RUN})
-          OR EXISTS(SELECT 1 FROM editing_jobs j WHERE j.conversation_id=c.id AND {WORKING_JOB})
-          OR EXISTS(SELECT 1 FROM design_checks dc JOIN messages dm ON dm.id=dc.message_id
-                    WHERE dm.conversation_id=c.id AND dc.kind='Check' AND dc.state='Pending'))"
+          OR EXISTS(SELECT 1 FROM editing_jobs j WHERE j.conversation_id=c.id AND {WORKING_JOB}))"
     )
 });
 
@@ -90,19 +86,6 @@ pub(crate) static LISTING_STATE: LazyLock<String> = LazyLock::new(|| {
                     FROM proposals sp WHERE sp.conversation_id=c.id AND sp.origin<>'revert'
                     ORDER BY sp.ordinal DESC LIMIT 1) END AS design_state",
         cooking = *COOKING
-    )
-});
-
-/// SQL predicate: the look-again pass of discussion `p.conversation_id` comes first (a pending
-/// check, or a look-again turn that runs).
-static LOOKING: LazyLock<String> = LazyLock::new(|| {
-    use crate::agent::ACTIVE_RUN;
-    format!(
-        "EXISTS(SELECT 1 FROM design_checks dc JOIN messages dm ON dm.id=dc.message_id
-                WHERE dm.conversation_id=p.conversation_id
-                AND ((dc.kind='Check' AND dc.state='Pending')
-                     OR (dc.kind='Turn' AND EXISTS(SELECT 1 FROM agent_runs r
-                                                    WHERE r.id=dc.run_id AND {ACTIVE_RUN}))))"
     )
 });
 
@@ -227,9 +210,7 @@ fn candidates(connection: &Connection, specification_id: &str) -> Result<Vec<Can
          JOIN design_requests dr ON dr.message_id={FIRST_REQUEST}
          WHERE p.specification_id=?1 AND {CURRENT_OUTSTANDING_PROPOSAL}
          AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=p.conversation_id)
-         AND NOT {looking}
-         ORDER BY p.ordinal DESC",
-        looking = *LOOKING
+         ORDER BY p.ordinal DESC"
     ))?;
     let rows = query
         .query_map([specification_id], |row| {
@@ -654,12 +635,11 @@ impl Workbench {
     /// one turn of the same agent context acting on that request message again, through the run
     /// start `act` uses, with the model of the turn that made the result. The rejection and the
     /// turn's admission share one writer transaction: a refused admission rolls the rejection
-    /// back, so the result stays shown. Posts no message; the request's look-again switch applies
-    /// to the new turn's result as to the first.
+    /// back, so the result stays shown. Posts no message.
     ///
     /// Errors: `NotFound` when `message_id` is not a design request or its discussion has no
     /// current result; `Conflict` while a turn of the discussion's context runs or waits
-    /// ("still cooking"), while its look-again check is pending, for a result that is not this
+    /// ("still cooking"), for a result that is not this
     /// device's agent's; every refusal of the rejection and of the turn's admission.
     pub fn retry_design_request(&self, message_id: &str) -> Result<(), WorkbenchError> {
         crate::conversations::valid_id(message_id)?;
@@ -854,16 +834,13 @@ fn changed_since(
 }
 
 /// Refuses a decision on a result of discussion `conversation_id` that its agent is still cooking,
-/// as Try again and Keep this do: a deleted discussion (its refusal), a pending look-again check
-/// ("looking") and a turn that runs or waits ("still cooking", `Conflict`).
+/// as Try again and Keep this do: a deleted discussion (its refusal) and a turn that runs or waits
+/// ("still cooking", `Conflict`).
 pub(super) fn require_settled(
     connection: &Connection,
     conversation_id: &str,
 ) -> Result<(), WorkbenchError> {
     crate::conversations::deletion::require_live(connection, conversation_id)?;
-    if super::look_again::pending_in_conversation(connection, conversation_id)? {
-        return Err(super::look_again::looking());
-    }
     let cooking: bool = connection.query_row(
         &format!("SELECT {cooking} FROM conversations c WHERE c.id=?1", cooking = *COOKING),
         [conversation_id],

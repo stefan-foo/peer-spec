@@ -153,12 +153,51 @@ export async function showDiscussionsPanel(window) {
 }
 
 /**
- * Pins the shown Discussions panel beside the document (a new data directory starts with it
- * floating) and waits until it is a column.
+ * Waits until the shown Discussions panel is a column beside the document. The panel has no pin:
+ * it sits beside the document whenever the window is wide enough (SPEC-035 N7), which the default
+ * 1200 px window is.
  */
 export async function pinDiscussionsPanel(window) {
-  if ((await panelState(window)) === "overlay") await window.clickByName("Pin panel", { role: "button" });
-  await window.waitUntil("the Discussions panel to be pinned", async () => (await panelState(window)) === "column");
+  await window.waitUntil("the Discussions panel to be beside the document", async () => (await panelState(window)) === "column");
+}
+
+/** The document bar's View menu button: where Read and Source are chosen (SPEC-035 N3). */
+export const VIEW_BUTTON = '.document-bar button[aria-label="View"]';
+
+/** Opens the View menu, runs `read` on its entries (label and checked state) in the page, and closes it. */
+async function inViewMenu(window, read) {
+  await window.click(VIEW_BUTTON);
+  await window.waitForSelector(".ps-menu");
+  const result = await window.evaluate(read);
+  return result;
+}
+
+/** Chooses Read or Source in the View menu. */
+export async function setReadingMode(window, mode) {
+  await inViewMenu(
+    window,
+    `[...document.querySelectorAll(".ps-menu-item")].find((item) => item.querySelector(".ps-menu-label")?.textContent === ${JSON.stringify(mode)})?.click()`,
+  );
+  await window.waitUntil("the View menu to close", () => window.evaluate(`document.querySelector(".ps-menu") === null`));
+}
+
+/** The reading mode the View menu checks: "Read", "Source" or `null`. */
+export async function readingMode(window) {
+  const checked = await inViewMenu(
+    window,
+    `[...document.querySelectorAll(".ps-menu-item")].find((item) => item.getAttribute("aria-checked") === "true")?.querySelector(".ps-menu-label")?.textContent ?? null`,
+  );
+  await window.press("Escape");
+  await window.waitUntil("the View menu to close", () => window.evaluate(`document.querySelector(".ps-menu") === null`));
+  return checked;
+}
+
+/** Opens the Details disclosure of the selected provider on Settings > Providers (program, models, cost, limits, options, protection). */
+export async function openProviderDetails(window) {
+  const details = ".settings-view .provider-details details.provider-more";
+  await window.waitForSelector(`${details} > summary`);
+  if (!(await window.evaluate(`document.querySelector(${JSON.stringify(details)}).open`))) await window.click(`${details} > summary`);
+  await window.waitUntil("the provider's Details to open", () => window.evaluate(`document.querySelector(${JSON.stringify(details)}).open`));
 }
 
 /** Returns the panel to its list when it shows a thread. */

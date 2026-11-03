@@ -75,8 +75,11 @@ const finishSteps = (finalText, thread = "${/params/threadId}") => [
   { emit: { method: "turn/completed", params: { threadId: thread, turn: { id: "fixture-turn", status: "completed" } } } },
 ];
 
-/** The approval policy and reviewer a discussion turn requests unless approvals are Auto review. */
+/** The approval policy and reviewer a discussion turn requests unless its access is Full access. */
 const PERSON_APPROVALS = { policy: "on-request", reviewer: "user" };
+
+/** What a discussion turn at Full access requests: nothing asks the person, and no reviewer is set (SPEC-035 D1). */
+export const FULL_ACCESS_APPROVALS = { policy: "never" };
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
 function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null, accountRules = [], approval = null, approvals, requests = null, localImages = false, answers = [], fork = null }) {
@@ -141,7 +144,7 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
       // Steer now: the fake takes every steered message into its turn (it answers once the turn's
       // own steps ran, so a held turn shows the message as sending until it is released).
       { method: "turn/steer", steps: [{ respond: { turnId: "fixture-turn" } }] },
-      { method: "thread/start", steps: [...threadSteps, { respond: boundary("fixture-thread ${/id} ${/params/cwd}") }] },
+      { method: "thread/start", steps: [...threadSteps, { respond: boundary("fixture-thread ${/id} ${pid} ${/params/cwd}") }] },
       { method: "thread/resume", steps: [...threadSteps, { respond: boundary("${/params/threadId}") }] },
       // A side chat's fork of its parent's thread (SPEC-033): a thread of its own, or, while the scenario's
       // `rejectFile` exists, Codex's refusal, which gives the side chat the transcript start.
@@ -213,7 +216,8 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * `command` with network access to `host` and hold until the answer: Allow finishes the turn with
  * `allowedText`, Deny with `deniedText` (`finalText` is then not used). `approvals` (`{ policy, reviewer }`)
  * is the approval policy and reviewer every thread reports, which the core verifies against what it
- * requested: by default what a discussion turn requests unless approvals are Auto review.
+ * requested: by default what a discussion turn requests unless its access is Full access
+ * (`FULL_ACCESS_APPROVALS`).
  * `requests` is a file that gets every line the fake received (a `turn/start` carries its input items in `params.input`),
  * `localImages` makes the schema advertise the `localImage` turn input, and a model may list its `inputModalities`
  * (`["text", "image"]`; without them the core does not know whether it reads images).

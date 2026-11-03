@@ -71,8 +71,9 @@ export interface ProvidersPageProps {
  * provider only, so it is discovered without a restart. Check again reads one provider; the window
  * regaining focus reads the program and sign-in of the providers whose sign-in happens outside Peer
  * Spec (a command in a terminal) again, once per focus, keeping their models. A provider Peer Spec can sign in gets Sign in, Cancel and Sign out; the
- * program opens its own browser flow and the page adopts the status the core returns. Rendering starts nothing beyond the limits of the selected provider
- * when it is on.
+ * program opens its own browser flow and the page adopts the status the core returns. Opening the
+ * page checks the providers once when no check exists yet; beyond that, rendering starts nothing
+ * but the limits of the selected provider when it is on.
  */
 export function ProvidersPage({ request }: ProvidersPageProps): ReactElement {
   const models = useAgentModels();
@@ -92,6 +93,15 @@ export function ProvidersPage({ request }: ProvidersPageProps): ReactElement {
   const [saving, setSaving] = useState<ProviderKind | null>(null);
   const [saveFailure, setSaveFailure] = useState<string | null>(null);
   const { query, titleMatches } = useContext(SettingsSearchContext);
+
+  // Opening the page checks the providers when nothing was checked yet (SPEC-035 A6); a failed
+  // check leaves Check providers to try again. The launch's discovery counts as checked.
+  const checkedOnOpen = useRef(false);
+  useEffect(() => {
+    if (providers !== undefined || discovering || checkedOnOpen.current) return;
+    checkedOnOpen.current = true;
+    discover();
+  }, [providers, discovering, discover]);
 
   // The window regaining focus reads the sign-in of the providers that sign in elsewhere again, once per focus.
   const latest = useRef({ providers, refresh: checks.refresh });
@@ -149,11 +159,6 @@ export function ProvidersPage({ request }: ProvidersPageProps): ReactElement {
           {refusal.message}
         </InlineNotice>
       )}
-      {providers !== undefined && providers.every((status) => !status.enabled) && (
-        <InlineNotice severity="warning" title="No provider is on">
-          Reading and discussions work, but no agent can answer or propose changes. Turn on a provider below.
-        </InlineNotice>
-      )}
       {readFailure !== null && <InlineNotice>{readFailure}</InlineNotice>}
       {saveFailure !== null && <InlineNotice>{saveFailure}</InlineNotice>}
       {providers === undefined ? (
@@ -161,7 +166,6 @@ export function ProvidersPage({ request }: ProvidersPageProps): ReactElement {
           <LoadingStatus>Checking providers…</LoadingStatus>
         ) : (
           <div className="provider-unchecked">
-            <span className="settings-secondary">The providers have not been checked yet.</span>
             <Button onClick={discover}>Check providers</Button>
           </div>
         )

@@ -111,7 +111,7 @@
   color: var(--color-text-tertiary);
 }
 
-/* The quiet note of a design that runs no scripts. */
+/* The quiet bar of a design that runs no scripts, with its Trust… button. */
 .design-note {
   display: flex;
   flex: 0 0 auto;
@@ -551,17 +551,6 @@ button.design-badge {
   flex: none;
   font-size: var(--font-size-callout);
   color: var(--color-text-tertiary);
-  white-space: nowrap;
-}
-
-/* The look-again switch with its short label (your agent only). */
-.design-tray-look-again {
-  display: inline-flex;
-  flex: none;
-  gap: var(--space-2);
-  align-items: center;
-  font-size: var(--font-size-callout);
-  color: var(--color-text-secondary);
   white-space: nowrap;
 }
 

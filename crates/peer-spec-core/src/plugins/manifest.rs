@@ -43,7 +43,9 @@ const CONTRIBUTION_POINTS: [&str; 5] = [
     "commands",
 ];
 const COMMAND_KEYS: [&str; 3] = ["name", "description", "instructions"];
-const VIEWER_KEYS: [&str; 3] = ["suffix", "entry", "requests"];
+const VIEWER_KEYS: [&str; 4] = ["suffix", "entry", "requests", "preview_methods"];
+/// The most methods a viewer may name in `preview_methods`.
+const PREVIEW_METHOD_LIMIT: usize = 16;
 const VALIDATOR_KEYS: [&str; 1] = ["suffix"];
 /// `[contributes.agent_tools]` is an empty table.
 const AGENT_TOOL_KEYS: [&str; 0] = [];
@@ -106,13 +108,18 @@ pub(crate) struct CommandContribution {
 /// package's `entry` page.
 ///
 /// Invariant: `suffix` starts with `.`, is lowercase and is not built in; `entry` is a normalized
-/// package-relative path ending in `.html`; `requests` is true only in a program extension.
+/// package-relative path ending in `.html`; `requests` is true only in a program extension;
+/// `preview_methods` is empty unless `requests` is true, has at most 16 methods and no repeats.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ViewerContribution {
     pub suffix: String,
     pub entry: String,
     /// Whether the viewer may ask its program through the app (`peer-spec/request`).
     pub requests: bool,
+    /// The request methods the viewer may ask while it draws one side of a change on the review
+    /// page. Each only reads the document it is sent. Empty means a viewer that makes requests
+    /// has no preview there.
+    pub preview_methods: Vec<String>,
 }
 
 /// The `[program]` table: one package-relative program path per system it supports.
@@ -174,6 +181,8 @@ struct RawViewer {
     entry: String,
     #[serde(default)]
     requests: bool,
+    #[serde(default)]
+    preview_methods: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -293,10 +302,12 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
                 viewer.suffix
             )));
         }
+        let preview_methods = require_preview_methods(&viewer)?;
         viewers.push(ViewerContribution {
             suffix: viewer.suffix,
             entry: require_entry(&viewer.entry)?,
             requests: viewer.requests,
+            preview_methods,
         });
     }
     let mut validators: Vec<String> = Vec::new();
@@ -359,6 +370,34 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
         agent_note,
         commands,
     })
+}
+
+/// Checks the `preview_methods` of `viewer`: only with `requests = true`, at most
+/// [`PREVIEW_METHOD_LIMIT`], each a valid request method and none twice.
+fn require_preview_methods(viewer: &RawViewer) -> Result<Vec<String>, WorkbenchError> {
+    let methods = &viewer.preview_methods;
+    if !methods.is_empty() && !viewer.requests {
+        return Err(invalid(&format!(
+            "`preview_methods` of the viewer {} needs `requests = true`.",
+            viewer.suffix
+        )));
+    }
+    if methods.len() > PREVIEW_METHOD_LIMIT {
+        return Err(invalid(&format!(
+            "`preview_methods` of the viewer {} names more than {PREVIEW_METHOD_LIMIT} methods.",
+            viewer.suffix
+        )));
+    }
+    for (index, method) in methods.iter().enumerate() {
+        super::require_method(method)?;
+        if methods[..index].contains(method) {
+            return Err(invalid(&format!(
+                "`preview_methods` of the viewer {} names `{method}` twice.",
+                viewer.suffix
+            )));
+        }
+    }
+    Ok(methods.clone())
 }
 
 /// The first key of `raw` that only a program extension may have, as the manifest names it.

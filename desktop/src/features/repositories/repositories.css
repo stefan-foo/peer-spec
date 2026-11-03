@@ -1,4 +1,4 @@
-/* Repository footer, project-row badge and the Git browser (compact, narrow sheet). */
+/* The sidebar's Git control, and the Git popover: the one surface for branches and worktrees. */
 
 .sidebar-footer-icon {
   display: inline-flex;
@@ -16,50 +16,9 @@
   border-radius: var(--radius-round);
 }
 
-.repository-dialog {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  /* Keep the branch route and worktree paths readable in a compact sheet. */
-  --modal-width: 520px;
-}
-
-.repository-dialog .modal-dialog-title {
-  margin-bottom: 0;
-}
-
-.repository-heading {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.repository-project {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding-block: var(--clip-bleed);
-  margin-block: calc(-1 * var(--clip-bleed));
-  overflow: hidden;
-  color: var(--color-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .repository-caption {
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
-}
-
-.repository-caption[data-changes="true"] {
-  color: var(--color-warning);
-}
-
-.repository-path {
-  padding-block: var(--clip-bleed);
-  margin-block: calc(-1 * var(--clip-bleed));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* A path that ellipsizes at its start, keeping the folder name visible. */
@@ -73,57 +32,138 @@
   white-space: nowrap;
 }
 
-/* The row's trailing state ("Current", "In worktree"): never wraps or shrinks. */
-.repository-row-status {
-  flex: 0 0 auto;
-  max-width: 45%;
-  overflow: hidden;
-  font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.repository-current {
+/* The popover opens above the footer control: native popover sizing, one list height so the
+   search field does not move while the results change, shrinking with a short window. */
+.repository-popover {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-3-5);
-  background: var(--color-field);
-  border: 0.5px solid var(--color-field-border);
-  border-radius: var(--radius-large);
+  gap: var(--space-3);
+  width: min(360px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  margin: 0;
+  padding: var(--space-3);
+  overflow: hidden;
+  color: var(--text);
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-popover);
+  box-shadow: var(--elevation-popover);
+  font-size: var(--font-size-callout);
 }
 
-.repository-current-head {
+.repository-popover > * {
+  flex: none;
+}
+
+.repository-header {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding-inline-start: var(--space-2);
+}
+
+.repository-header-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 .repository-current-name {
-  padding-block: var(--clip-bleed);
-  margin-block: calc(-1 * var(--clip-bleed));
-  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  min-width: 0;
+  font-size: var(--font-size-body);
   font-weight: var(--font-weight-semibold);
-  text-overflow: ellipsis;
+}
+
+.repository-meta {
+  position: relative;
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
   white-space: nowrap;
 }
 
-.repository-list {
+.repository-meta > * {
+  flex: none;
+}
+
+.repository-meta > .repository-meta-upstream {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A name that loses its middle, not its end (MiddleTruncatedName). */
+.repository-name {
+  position: relative;
   display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  white-space: nowrap;
+}
+
+.repository-name-head {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.repository-name-tail {
+  flex: none;
+}
+
+.repository-name mark {
+  color: inherit;
+  background: var(--surface-selected);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* The list under the search field. */
+.repository-popover > .repository-list {
+  display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  height: 240px;
+  height: 320px;
+  min-height: 96px;
   overflow: hidden;
   border: 0.5px solid var(--color-field-border);
   border-radius: var(--radius-medium);
 }
 
-.repository-list > .ps-list {
+.repository-row-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.repository-row-list > .ps-list {
   flex: 1 1 auto;
 }
 
 /* Worktree rows are two lines; a tighter inset keeps a list of many worktrees readable. */
-.repository-list .ps-list-row {
+.repository-row-list .ps-list-row {
   padding-block: var(--space-2);
+}
+
+.repository-empty {
+  color: var(--color-text-secondary);
 }
 
 .repository-row {
@@ -140,71 +180,134 @@
   min-width: 0;
 }
 
-.repository-row-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding-block: var(--clip-bleed);
-  margin-block: calc(-1 * var(--clip-bleed));
+/* The row's trailing state ("3 specifications", "Locked"); the "..." of the hovered row replaces it. */
+.repository-row-trailing {
+  display: grid;
+  flex: none;
+  align-items: center;
+  justify-items: end;
+  margin-inline-start: auto;
+  margin-block: calc(-1 * var(--space-1));
+}
+
+.repository-row-trailing > * {
+  grid-area: 1 / 1;
+}
+
+.repository-row-status {
+  max-width: 130px;
   overflow: hidden;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.repository-preview {
+.repository-row-trailing > .ps-button {
+  visibility: hidden;
+}
+
+.ps-list-row:hover .repository-row-trailing > .ps-button {
+  visibility: visible;
+}
+
+.ps-list-row:hover .repository-row-status {
+  visibility: hidden;
+}
+
+/* A typed name that no branch has yet: the last line of the list. */
+.repository-create-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2-5);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--size-row-height);
+  padding-inline: calc(var(--space-3) + var(--space-3-5));
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  border-top: 0.5px solid var(--color-separator);
+  cursor: default;
+}
+
+.repository-create-row > svg,
+.repository-create-row > span:not(.repository-name) {
+  flex: none;
+}
+
+.repository-create-row:hover:not(:disabled) {
+  background: var(--color-borderless-hover);
+}
+
+.repository-create-row:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.repository-create-row:disabled {
+  color: var(--color-text-disabled);
+}
+
+.repository-reading {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+/* New branch: in place of the list. */
+.repository-new-branch {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-3);
 }
 
-.repository-preview-list {
-  max-height: 64px;
-  margin: 0;
-  padding: 0 0 0 var(--space-4);
-  overflow: auto;
-  font-size: var(--font-size-callout);
+.repository-new-branch-source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
 }
 
-.repository-spacer {
+.repository-new-branch-source > span {
+  flex: none;
+  color: var(--color-text-secondary);
+}
+
+/* The footer row: New branch and New worktree, or the running command with its progress and Cancel. */
+.repository-actions {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.repository-actions-buttons {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.repository-actions-buttons[hidden] {
+  display: none;
+}
+
+.repository-actions-buttons[data-end] {
+  margin-inline-start: auto;
+}
+
+.repository-actions > .repository-operation {
   flex: 1 1 auto;
 }
 
-/* The buttons under a list: the selection's name, then its commands. */
-.repository-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
+.repository-actions > .ps-button {
+  margin-inline-start: var(--space-3);
 }
 
-/* In a narrow window the commands wrap under each other instead of overflowing the sheet. */
-.repository-dialog .dialog-actions,
+/* In a narrow window the worktree sheet's commands wrap under each other instead of overflowing it. */
 .worktree-checkout-dialog .dialog-actions {
   flex-wrap: wrap;
-}
-
-.repository-selection {
-  /* Takes the room the buttons leave and ellipsizes; wraps to its own line only below 6em. */
-  flex: 1 1 0;
-  min-width: 6em;
-  padding-block: var(--clip-bleed);
-  margin-block: calc(-1 * var(--clip-bleed));
-  overflow: hidden;
-  font-weight: var(--font-weight-semibold);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.repository-new-branch > summary {
-  cursor: default;
-  font-size: var(--font-size-callout);
-}
-
-.repository-new-branch-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-  padding-top: var(--space-2);
 }
 
 /* Text fields of the Git dialogs: the native rounded-border field, 22 px, like the search field. */
@@ -353,79 +456,6 @@
   user-select: text;
 }
 
-/* The footer entry keeps the same command owner when expanded into the Git dialog. */
-.repository-popover {
-  position: fixed;
-  inset: auto;
-  box-sizing: border-box;
-  width: min(360px, calc(100vw - 16px));
-  max-height: calc(100vh - 16px);
-  margin: 0;
-  padding: var(--space-3);
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  color: var(--text);
-  background: var(--surface-raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-popover);
-  box-shadow: var(--elevation-popover);
-  font-size: var(--font-size-callout);
-}
-.repository-route,
-.repository-route-meta {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-.repository-route-names {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  overflow-wrap: anywhere;
-}
-.repository-route-meta {
-  color: var(--text-2);
-  font-size: var(--font-size-caption);
-}
-.repository-dialog .repository-heading,
-.repository-popover .repository-heading {
-  min-width: 0;
-}
-.repository-branch-list,
-.repository-worktree-list {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  height: 100%;
-}
-.repository-branch-list > .ps-list,
-.repository-worktree-list > .ps-list {
-  flex: 1 1 auto;
-}
-.repository-popover .repository-list {
-  height: 180px;
-  flex: 0 0 auto;
-}
-.repository-row mark {
-  color: inherit;
-  background: var(--surface-selected);
-  font-weight: var(--font-weight-semibold);
-}
-.repository-new-branch {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-.repository-create-branch > .ps-button {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  white-space: normal;
-  text-align: start;
-}
 .repository-blocked-files {
   max-height: 180px;
   overflow: auto;

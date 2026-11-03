@@ -7,6 +7,15 @@ fn cards(json: &str) -> String {
 }
 
 fn render(body: &str, chosen: Option<&[u32]>) -> String {
+    render_in(body, chosen, None)
+}
+
+/// `body` rendered as a discussion message whose option previews show in `previews`.
+fn render_in(
+    body: &str,
+    chosen: Option<&[u32]>,
+    previews: Option<&OptionPreviewContext>,
+) -> String {
     let connection = rusqlite::Connection::open_in_memory().unwrap();
     connection
         .execute_batch("CREATE TABLE people(id TEXT, label TEXT, is_self INTEGER, pin TEXT);")
@@ -18,6 +27,7 @@ fn render(body: &str, chosen: Option<&[u32]>) -> String {
         &tokens,
         &MessageReferences::without_specification(),
         chosen,
+        previews,
     )
 }
 
@@ -203,11 +213,60 @@ fn the_choice_names_its_options_in_order() {
     };
     let choice = several.choose(&[2, 0]).unwrap();
     assert_eq!(choice.chosen, [0, 2]);
-    assert_eq!(choice.text, "- Option 1 — Solid\n- Option 3 — <Text>");
+    assert_eq!(
+        choice.text,
+        "- Option 1 — Solid\n\n  ```html\n  <style>b{color:red}</style><b>Send</b>\n  ```\n- Option 3 — <Text>"
+    );
     let Ok(page) = parse(r#"{"page": "a.html"}"#) else {
         panic!()
     };
     assert!(page.choose(&[0]).is_err());
+}
+
+/// SPEC-035 T13: choosing an option with a preview sends its HTML with it, in one fenced block
+/// that no backticks in the HTML can end.
+#[test]
+fn a_chosen_preview_is_sent_as_its_html() {
+    let Ok(block) = parse(THREE) else { panic!() };
+    assert_eq!(
+        block.choose(&[0]).unwrap().text,
+        "Option 1 — Solid\n\n```html\n<style>b{color:red}</style><b>Send</b>\n```"
+    );
+    let Ok(ticks) = parse(
+        r#"{"options": [{"title": "Code", "preview": "<code>````x</code>\n"}, {"title": "B"}]}"#,
+    ) else {
+        panic!()
+    };
+    let text = ticks.choose(&[0]).unwrap().text;
+    assert_eq!(text, "Option 1 — Code\n\n`````html\n<code>````x</code>\n`````");
+    let html = render(&text, None);
+    assert_eq!(html.matches("<pre").count(), 1, "{html}");
+    assert!(html.contains("&lt;code&gt;````x&lt;/code&gt;"), "{html}");
+}
+
+/// SPEC-035 T13: in a design discussion a cards block with a preview carries the design context
+/// its previews show in; a block without previews, and any block outside a design discussion,
+/// does not.
+#[test]
+fn cards_with_previews_carry_the_design_context() {
+    let design = "<html class=\"theme\"><head><style>:root{--accent:#0a84ff}</style></head><body></body></html>";
+    let map = crate::design::source_map::SourceMap::parse(design).unwrap();
+    let context = OptionPreviewContext::compose(&map, 120, 40, |_| Ok(None)).unwrap();
+    let attribute = format!("data-ps-option-context=\"{}\"", context.encoded());
+    let shown = render_in(&cards(THREE), None, Some(&context));
+    assert!(
+        shown.contains(&format!(
+            "<div class=\"peer-options\" data-ps-options=\"single\" {attribute}>"
+        )),
+        "{shown}"
+    );
+    assert!(!render(&cards(THREE), None).contains("data-ps-option-context"));
+    let plain = render_in(
+        &cards(r#"{"options": [{"title": "A"}, {"title": "B"}]}"#),
+        None,
+        Some(&context),
+    );
+    assert!(!plain.contains("data-ps-option-context"), "{plain}");
 }
 
 #[test]

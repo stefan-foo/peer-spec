@@ -1,5 +1,6 @@
 import { type Addressed, addressEdit, answersOnly, chooseCommand, withoutAsk } from "./agentAddressing";
 import type {
+  Access,
   AgentActionIntent,
   AgentChoice,
   AgentRun,
@@ -23,7 +24,6 @@ import type {
   Message,
   PersonAgent,
   ProviderKind,
-  RecipientUnavailable,
   ScreenOnCanvas,
   SubmitReceipt,
   SubmitRequest,
@@ -266,17 +266,21 @@ export interface ComposerSnapshot {
   /** The canvas and node of Add ▸ New screen… (REQ-237.2), whose proposal adds the screen's node too. */
   screenCanvas: ScreenOnCanvas | null;
   /**
-   * Why the core moved To from another person's agent to your agent (D10, `to_notice`), shown
-   * quietly by the composer until the next action.
-   */
-  toNotice: RecipientUnavailable | null;
-  /**
    * The other people's agents the core last offered (`agents`), with why one cannot take a
    * message. They do not depend on the choices, so they stay shown while a changed choice is read.
    */
   agents: ReadonlyArray<PersonAgent>;
   /** The discussion’s own model choice; `null` follows the Settings defaults. */
   model: InlineChatDefaults | null;
+  /** The discussion’s own access choice; `null` follows the seed of new discussions (SPEC-035 D2). */
+  access: Access | null;
+  /** The access the core last said the next turn runs at; `null` until it has said. */
+  knownAccess: Access | null;
+  /**
+   * The discussion allows commands where no sandbox confines them (“Allow for this discussion”).
+   * Only an approval card turns it on; the composer can only turn it off.
+   */
+  commandsAllowed: boolean;
   /** The core's answer for the choices shown now; `null` while unknown (not yet read, or a choice just changed). */
   state: ComposerState | null;
   /** Why the core's answer could not be read. */
@@ -351,7 +355,8 @@ function preferencesKey(preferences: ComposerPreferences): string {
     preferences.model?.model.provider ?? null,
     preferences.model?.model.model_id ?? null,
     preferences.model?.reasoning_effort ?? null,
-    preferences.automatically_apply_edits,
+    preferences.access ?? null,
+    preferences.commands_allowed ?? false,
   ]);
 }
 
@@ -380,6 +385,8 @@ export class ComposerSession {
   private frozen: FrozenSubmission | null = null;
   private submitting = false;
   private stateRead: { promise: Promise<void>; again: boolean } | null = null;
+  /** Turning the allowance off is unsaved: a state read before the save must not turn it back on. */
+  private allowanceTurnedOff = false;
   private stateChoices: string | null = null;
   private state: ComposerState | null = null;
   /** The newest comment of a person as last read, with the discussion revision it was read at. */
@@ -427,9 +434,11 @@ export class ComposerSession {
       answerOnly:
         draft.composer_preferences.to.kind !== "chat" && answersOnly({ text: draft.body, mentions: [] }),
       screenCanvas: null,
-      toNotice: null,
       agents: [],
       model: draft.composer_preferences.model,
+      access: draft.composer_preferences.access ?? null,
+      knownAccess: null,
+      commandsAllowed: draft.composer_preferences.commands_allowed ?? false,
       state: null,
       stateFailure: null,
       activeRunId: null,
@@ -574,7 +583,6 @@ export class ComposerSession {
   /** Chooses who the next message goes to; the choice is saved with the discussion and stays until changed. */
   setTo(to: ComposerRecipient): void {
     if (this.current.posting || this.current.submissionPending) return;
-    if (this.current.toNotice !== null) this.patch({ toNotice: null });
     if (sameRecipient(to, this.current.to)) return;
     // Chat has no `/ask`.
     if (to.kind === "chat" && this.current.answerOnly)
@@ -623,6 +631,8 @@ export class ComposerSession {
         draft: changed,
         to: changed.composer_preferences.to,
         model: changed.composer_preferences.model,
+        access: changed.composer_preferences.access ?? null,
+        commandsAllowed: changed.composer_preferences.commands_allowed ?? false,
         failure: null,
       });
       this.patch({ unsaved: this.hasUnsaved() });
@@ -636,6 +646,26 @@ export class ComposerSession {
   setModel(model: InlineChatDefaults): void {
     if (this.current.posting) return;
     this.patch({ model });
+    this.scheduleSave();
+    this.requestState();
+  }
+
+  /**
+   * Chooses the access of this discussion’s next turns (SPEC-035 D2). It belongs to the discussion;
+   * the core makes it the seed of new discussions unless it is full access.
+   */
+  setAccess(access: Access): void {
+    if (this.current.posting) return;
+    this.patch({ access });
+    this.scheduleSave();
+    this.requestState();
+  }
+
+  /** Turns the discussion’s commands allowance off; only an approval card can turn it on. */
+  turnOffCommandsAllowed(): void {
+    if (this.current.posting || !this.current.commandsAllowed) return;
+    this.allowanceTurnedOff = true;
+    this.patch({ commandsAllowed: false });
     this.scheduleSave();
     this.requestState();
   }
@@ -668,12 +698,12 @@ export class ComposerSession {
   // --- saving -------------------------------------------------------------------------------
 
   private preferences(): ComposerPreferences {
-    // The edit approval is not chosen here; the saved value is kept as it is.
-    const approval = this.savedPreferences.automatically_apply_edits;
     return {
+      ...this.savedPreferences,
       to: this.current.to,
       model: this.current.model,
-      ...(approval === undefined ? {} : { automatically_apply_edits: approval }),
+      access: this.current.access,
+      commands_allowed: this.current.commandsAllowed,
     };
   }
 
@@ -731,6 +761,7 @@ export class ComposerSession {
         try {
           await api.saveComposerPreferences(this.draftId, preferences);
           this.savedPreferences = preferences;
+          this.allowanceTurnedOff = false;
           this.patch({ saveFailure: null, unsaved: this.hasUnsaved() });
           this.requestState();
         } catch (error: unknown) {
@@ -959,7 +990,7 @@ export class ComposerSession {
 
   private async readState(): Promise<void> {
     const { api } = this.deps;
-    const choices = preferencesKey(this.savedPreferences);
+    const saved = this.savedPreferences;
     const conversationId = this.current.draft.conversation_id;
     const { design } = this;
     try {
@@ -984,8 +1015,16 @@ export class ComposerSession {
         latestHuman = this.humanRead.message;
       }
       this.state = state;
-      this.stateChoices = choices;
+      // The allowance changes in the core when an approval card is answered, so the answer
+      // describes the stored choices with the allowance it states.
+      this.stateChoices = preferencesKey({ ...saved, commands_allowed: state.commands_allowed });
+      // A turn-off still waiting to be saved is the person’s newer word.
+      if (!this.allowanceTurnedOff && state.commands_allowed !== this.current.commandsAllowed) {
+        this.savedPreferences = { ...this.savedPreferences, commands_allowed: state.commands_allowed };
+        this.patch({ commandsAllowed: state.commands_allowed });
+      }
       this.patch({
+        knownAccess: state.access,
         stateFailure: null,
         agents: state.agents,
         activeRunId: discussion?.active_run_id ?? null,
@@ -1008,15 +1047,13 @@ export class ComposerSession {
 
   /**
    * The core answered an empty composer whose saved To is out of reach with your agent (D10): To
-   * moves there, saved like any choice, and the reason shows until the next action. Only an answer
+   * moves there, saved like any choice, without a notice (SPEC-035 A12). Only an answer
    * for the saved choices and text counts, so text typed meanwhile keeps To.
    */
   private adoptMovedRecipient(state: ComposerState): void {
-    const notice = state.to_notice;
-    if (notice === null || this.current.state !== state || this.hasUnsaved()) return;
+    if (state.to_notice === null || this.current.state !== state || this.hasUnsaved()) return;
     if (sameRecipient(state.to, this.current.to)) return;
     this.setTo(state.to);
-    this.patch({ toNotice: notice });
   }
 
   // --- sending ------------------------------------------------------------------------------
@@ -1038,7 +1075,6 @@ export class ComposerSession {
       posting: true,
       failure: null,
       steerRefusal: null,
-      toNotice: null,
       refinement: { kind: "idle" },
     });
     try {

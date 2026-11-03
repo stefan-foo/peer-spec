@@ -5,7 +5,7 @@
 //! form and web access (SPEC-026 D5, D6, SCN-421, SCN-422).
 use super::models::TESTED_VERSION;
 use crate::agent::{
-    AgentActionIntent, AgentChoice, AgentConfiguration, AgentModel, AgentRun, AgentRunStatus,
+    AgentActionIntent, AgentChoice, AgentModel, AgentRun, AgentRunStatus,
     AgentSteeringStatus, ClaudeCodeSettings, ContextState, Enforcement, FollowUpHoldReason,
     FollowUpReceipt, FollowUpRequest, FollowUpState, InstallState, LimitStatus, LimitsRefresh,
     LimitsSource, LimitsState, ModelRef, ModelSource, ProviderKind, RunWorkStepKind, SignInState,
@@ -88,9 +88,6 @@ impl Claude {
             reasoning_effort: "low".into(),
         })
         .unwrap();
-        // The tests here expect Bash in a workspace on every OS; the default is the platform's
-        // (SPEC-026 D9, `persistence` tests).
-        app.save_claude_code_commands(true).unwrap();
         Self {
             app,
             fixture,
@@ -340,48 +337,6 @@ fn bound_session(claude: &Claude, run: &AgentRun) -> Option<String> {
         .flatten()
 }
 
-/// Runs one Claude Code turn of `run` directly, with the run holding `workspace`, as the run's
-/// thread would once its preparation holds the workspace (T8). Returns the turn's result.
-fn turn_in_workspace(
-    claude: &Claude,
-    run: &mut AgentRun,
-    workspace: &Path,
-) -> Result<crate::agent::output::FinalOutput, crate::WorkbenchError> {
-    let configuration = AgentConfiguration {
-        executable_path: crate::test_support::absolute("/missing/peer-spec-claude-tests-codex"),
-        model: claude_model(),
-        reasoning_effort: "low".into(),
-        mcp_servers_enabled: true,
-        plugins_enabled: true,
-        skills_enabled: true,
-        debug_diagnostics: false,
-    };
-    let mut capture = crate::agent::capture::prepare(
-        &claude.app.writer().unwrap(),
-        &run.conversation_id,
-        run.captured_message_version,
-        &run.run_id,
-        &configuration,
-    )
-    .unwrap();
-    capture.workspace = Some(workspace.to_owned());
-    let cancellation = Cancellation::new();
-    let stop = crate::agent::stop::StopCheckpoint::for_run(
-        claude.app.core.clone(),
-        &run.run_id,
-        &cancellation,
-    );
-    let (_commands, receiver) = std::sync::mpsc::channel();
-    super::turn::turn(
-        &claude.app.core,
-        run,
-        &configuration,
-        &capture,
-        &stop,
-        &receiver,
-    )
-}
-
 /// The text of the last user message the fake received.
 fn last_user_text(claude: &Claude) -> String {
     lines(&claude.requests)
@@ -394,98 +349,6 @@ fn last_user_text(claude: &Claude) -> String {
         .to_owned()
 }
 
-/// SPEC-016 DD-08, SCN-309, and the commands setting as changed 2026-10-14: a turn in a workspace
-/// starts there with Edit and Write and, with the setting off, no Bash (a Request edit turn is
-/// then told it cannot delete or rename: `capture` tests), and the fake's edits land in the
-/// workspace. Turning the setting on applies from the next turn, which resumes the same session
-/// with Bash; its matrix never labels unconfined commands as contained.
-#[test]
-fn deletion_is_unavailable_without_commands() {
-    let claude = Claude::new(json!({"edits": {"write": [{"path": "added.md", "text": "New\n"}]}}));
-    claude.app.save_claude_code_commands(false).unwrap();
-    assert!(!claude.app.claude_code_commands().unwrap().enabled);
-    let workspace = claude.fixture.root.join("workspace");
-    std::fs::create_dir_all(&workspace).unwrap();
-    let mut run = claude.app.agent_run(&claude.fixture.run_id).unwrap();
-    run.requested_model = claude_model();
-    claude
-        .app
-        .writer()
-        .unwrap()
-        .store
-        .connection
-        .execute(
-            "INSERT INTO agent_contexts(conversation_id,context_id) VALUES(?1,?2)",
-            rusqlite::params![run.conversation_id, run.context_id],
-        )
-        .unwrap();
-    turn_in_workspace(&claude, &mut run, &workspace).unwrap();
-    let invocation = &claude.invocations()[0];
-    assert_eq!(
-        std::fs::canonicalize(invocation["cwd"].as_str().unwrap()).unwrap(),
-        std::fs::canonicalize(&workspace).unwrap()
-    );
-    let first = argv(invocation);
-    assert_eq!(
-        after(&first, "--tools"),
-        Some("Read,Grep,Glob,Edit,Write,AskUserQuestion,WebSearch,WebFetch")
-    );
-    assert_eq!(
-        std::fs::read_to_string(workspace.join("added.md")).unwrap(),
-        "New\n"
-    );
-    let text = last_user_text(&claude);
-    assert!(
-        text.contains(&format!("Copy: {}", workspace.display())),
-        "{text}"
-    );
-    let containment = claude
-        .app
-        .agent_run_containment(&run.run_id)
-        .unwrap()
-        .unwrap();
-    assert!(
-        containment
-            .properties
-            .iter()
-            .all(|row| row.tool_class != crate::agent::ToolClass::ShellCommands)
-    );
-    let session = after(&first, "--session-id").unwrap().to_owned();
-
-    claude.app.save_claude_code_commands(true).unwrap();
-    let mut next = follow_up(&claude, &run);
-    turn_in_workspace(&claude, &mut next, &workspace).unwrap();
-    let second = argv(&claude.invocations()[1]);
-    assert_eq!(after(&second, "--resume"), Some(session.as_str()));
-    assert_eq!(
-        after(&second, "--tools"),
-        Some("Read,Grep,Glob,Edit,Write,Bash,AskUserQuestion,WebSearch,WebFetch")
-    );
-    let sandboxed = claude.app.claude_code_commands().unwrap().sandboxed;
-    let containment = claude
-        .app
-        .agent_run_containment(&next.run_id)
-        .unwrap()
-        .unwrap();
-    let commands: Vec<Enforcement> = containment
-        .properties
-        .iter()
-        .filter(|row| row.tool_class == crate::agent::ToolClass::ShellCommands)
-        .map(|row| row.enforcement)
-        .collect();
-    // Web access is on (the default), so commands have the network and no such row is claimed.
-    assert_eq!(commands.len(), 2, "denied reads, workspace writes");
-    let expected = if sandboxed {
-        Enforcement::Unverified
-    } else {
-        Enforcement::NotSandboxed
-    };
-    assert!(
-        commands.iter().all(|label| *label == expected),
-        "{commands:?}"
-    );
-}
-
 /// A message that starts with a slash reaches Claude Code as the person's words, never as the
 /// start of the prompt, where Claude Code would take it for one of its own commands.
 #[test]
@@ -493,7 +356,10 @@ fn a_slash_message_reaches_claude_as_the_persons_words() {
     let claude = Claude::new(json!({}));
     let app = &claude.app;
     let draft = app
-        .start_reply_draft(&claude.fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .start_reply_draft(
+            &claude.fixture.conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, &draft.title, "/ask why x")
@@ -505,39 +371,6 @@ fn a_slash_message_reaches_claude_as_the_persons_words() {
     let text = last_user_text(&claude);
     assert!(!text.trim_start().starts_with('/'), "{text}");
     assert!(text.contains("/ask why x"), "{text}");
-}
-
-/// A new run of the fixture's discussion after a new message, stored as the fixture's run is.
-fn follow_up(claude: &Claude, previous: &AgentRun) -> AgentRun {
-    let app = &claude.app;
-    let draft = app
-        .start_reply_draft(&previous.conversation_id, &uuid::Uuid::new_v4().to_string())
-        .unwrap();
-    let draft = app
-        .save_draft(&draft.id, draft.revision, &draft.title, "Follow-up")
-        .unwrap();
-    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
-        .unwrap();
-    let mut run = previous.clone();
-    run.run_id = uuid::Uuid::new_v4().to_string();
-    run.captured_message_version = app
-        .read_conversation(&run.conversation_id)
-        .unwrap()
-        .message_version;
-    app.writer()
-        .unwrap()
-        .store
-        .connection
-        .execute(
-            "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
-            rusqlite::params![
-                run.run_id,
-                run.conversation_id,
-                serde_json::to_string(&run).unwrap()
-            ],
-        )
-        .unwrap();
-    run
 }
 
 /// Claude Code's skills are the packages of its skill folders, listed without Codex (turned off
@@ -926,7 +759,7 @@ fn real_claude_commands_write_only_the_workspace() {
         denied_reads: Vec::new(),
     };
     let session = Session::New(uuid::Uuid::new_v4().to_string());
-    let grant = Grant::for_turn(Some(&workspace), &scratch, true, [&repository, &capture]);
+    let grant = Grant::for_turn(Some(&workspace), &scratch, [&repository, &capture]);
     let mut child = Invocation {
         executable: &executable,
         model: MODEL,
@@ -1625,13 +1458,13 @@ fn claude_permission_requests_wait_for_the_person_and_other_requests_are_denied(
 }
 
 /// Under full access a permission request returns at once as `allow` with the input unchanged:
-/// no approval is held, the turn launches in `default` mode as under ask with every file system
-/// root added for reading, an edit outside the writable folders is still refused, and other
-/// control requests are still denied.
+/// no approval is held, the turn launches in `default` mode with every file system root added
+/// for reading, an edit of a protected folder (here Peer Spec's data folder) is still refused,
+/// and other control requests are still denied.
 #[test]
 fn claude_full_access_allows_permission_requests_without_holding_them() {
     let claude = Claude::new(json!({}));
-    let outside = claude.fixture.root.join("outside.md");
+    let outside = claude.app.data_directory().join("outside.md");
     claude.rescript(json!({"requests_before_ask": [
         {"subtype": "can_use_tool", "tool_name": "Bash",
             "input": {"command": "glab mr view 7"}, "tool_use_id": "toolu_bash"},
@@ -1641,10 +1474,7 @@ fn claude_full_access_allows_permission_requests_without_holding_them() {
     ]}));
     claude
         .app
-        .save_provider_approval_mode(
-            crate::agent::ProviderKind::ClaudeCode,
-            crate::agent::ApprovalMode::FullAccess,
-        )
+        .save_access_seed(crate::agent::Access::FullAccess)
         .unwrap();
     let run = claude.finished(AgentActionIntent::Answer);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
@@ -1992,9 +1822,9 @@ fn eventually(mut condition: impl FnMut() -> bool) -> bool {
     true
 }
 
-/// SPEC-026 D10, REQ-152, SCN-427: turning commands off changes the grant, so the next turn
-/// restarts the process with `--resume` for the same session; a changed model is switched in
-/// place with `set_model` and confirmed by that turn's `system/init`, without a restart.
+/// SPEC-026 D10, REQ-152, SCN-427: turning web access off changes the turn's tools, so the next
+/// turn restarts the process with `--resume` for the same session; a changed model is switched
+/// in place with `set_model` and confirmed by that turn's `system/init`, without a restart.
 #[test]
 fn scn_427_a_grant_change_restarts_with_resume_and_a_model_change_switches_in_place() {
     let claude = Claude::new(json!({}));
@@ -2004,7 +1834,10 @@ fn scn_427_a_grant_change_restarts_with_resume_and_a_model_change_switches_in_pl
         .unwrap()
         .to_owned();
 
-    claude.app.save_claude_code_commands(false).unwrap();
+    claude
+        .app
+        .save_provider_web_access(ProviderKind::ClaudeCode, false)
+        .unwrap();
     let second = claude.finished(AgentActionIntent::Answer);
     assert_eq!(
         second.status,
@@ -2016,11 +1849,11 @@ fn scn_427_a_grant_change_restarts_with_resume_and_a_model_change_switches_in_pl
     assert_eq!(
         invocations.len(),
         2,
-        "the grant change restarted the process"
+        "the tools change restarted the process"
     );
     let restarted = argv(&invocations[1]);
     assert_eq!(after(&restarted, "--resume"), Some(session.as_str()));
-    assert!(!after(&restarted, "--tools").unwrap().contains("Bash"));
+    assert!(!after(&restarted, "--tools").unwrap().contains("WebFetch"));
     assert!(crate::platform::fixtures::process_is_gone(
         invocations[0]["pid"].as_u64().unwrap() as u32
     ));
@@ -2456,14 +2289,15 @@ fn a_design_picture_is_a_base64_image_block_once() {
 }
 
 /// Direct project file callbacks are checked before Full access can approve them. The process
-/// writes its selected project directly, while an outside file callback is denied without asking.
+/// writes its selected project directly, while a callback for a protected file (Peer Spec's data
+/// folder) is denied without asking.
 #[test]
 fn direct_project_file_hook_enforces_the_boundary_under_full_access() {
     let claude = Claude::new(json!({}));
     let project = claude.fixture.root.join("project");
     std::fs::create_dir(&project).unwrap();
     let project = crate::platform::canonicalize(&project).unwrap();
-    let outside = claude.fixture.root.join("outside.md");
+    let outside = claude.app.data_directory().join("outside.md");
     std::fs::write(&outside, "Keep outside unchanged").unwrap();
     let id = claude
         .app
@@ -2485,10 +2319,7 @@ fn direct_project_file_hook_enforces_the_boundary_under_full_access() {
     }));
     claude
         .app
-        .save_provider_approval_mode(
-            ProviderKind::ClaudeCode,
-            crate::agent::ApprovalMode::FullAccess,
-        )
+        .save_access_seed(crate::agent::Access::FullAccess)
         .unwrap();
     let draft = claude
         .app

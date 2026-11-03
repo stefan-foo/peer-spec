@@ -463,7 +463,12 @@ impl Workbench {
         let stop = StopCheckpoint::from(cancellation);
         let repository = RepositoryContext::resolve_owner(&self.core, &owner)?;
         let data = self.core.directory();
+        // A context bound to write its folder directly: a project's, or a specification's whose
+        // turns edit in place (SPEC-035 D5).
+        let direct_project = target.boundary["project_write_directory"].is_string()
+            || target.boundary["requested"]["project_write_directory"].is_string();
         let workspace = match &owner {
+            DiscussionOwner::Specification { .. } if direct_project => None,
             DiscussionOwner::Specification { .. } => {
                 let path = workspace::working_directory(data, &target.context_id)?;
                 if !path.is_dir() {
@@ -472,13 +477,18 @@ impl Workbench {
                     ));
                 }
                 // The spelling the context's turns recorded (`Preparation::working_directory`).
-                Some(workspace::session_working_directory(data, &target.context_id)?)
+                Some(workspace::session_working_directory(
+                    data,
+                    &target.context_id,
+                )?)
             }
             DiscussionOwner::Project { .. } => None,
         };
-        let direct_project = target.boundary["project_write_directory"].is_string()
-            || target.boundary["requested"]["project_write_directory"].is_string();
         let project_directory = match &owner {
+            DiscussionOwner::Specification { specification_id } if direct_project => {
+                let path = crate::specification(&self.core.catalog(), specification_id)?.path;
+                Some(crate::platform::canonicalize(std::path::Path::new(&path))?)
+            }
             DiscussionOwner::Project { project_id } if direct_project => {
                 let (path, identity): (String, String) = self.core.reads()?.query_row(
                     "SELECT path,identity FROM projects WHERE id=?1 AND opened=1",
@@ -505,6 +515,16 @@ impl Workbench {
         // Compact resumes only compatible tools. A changed set needs a normal turn first,
         // which can restart the provider and replay the captured discussion.
         let extensions = capture::extensions_for_conversation(&self.core, conversation_id)?;
+        // A specification discussion's context has Peer Spec's own tools in every session, so
+        // its compaction keeps the same servers (and Claude Code keeps its process).
+        let peer_spec_tools = match &owner {
+            DiscussionOwner::Specification { .. } => Some(
+                self.core
+                    .peer_spec_tools()
+                    .offer(&self.core, &target.context_id)?,
+            ),
+            DiscussionOwner::Project { .. } => None,
+        };
         let place = SessionPlace {
             repository: &repository,
             capture: &capture,
@@ -514,6 +534,8 @@ impl Workbench {
             project_directory: project_directory.as_deref(),
             extensions: &extensions,
             parent_workspace: None,
+            access: super::continuity::bound_access(&target.boundary),
+            peer_spec_tools: peer_spec_tools.as_ref(),
         };
         let outcome = match provider {
             ProviderKind::Codex => {

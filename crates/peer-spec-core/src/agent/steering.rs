@@ -22,7 +22,6 @@ use super::{
     AgentRun, AgentRunStatus, AgentSteering, AgentSteeringStatus, Capability, ProviderKind,
     persistence,
 };
-use crate::conversations::DiscussionOwner;
 use crate::{CoreState, Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::time::{Duration, Instant};
@@ -106,7 +105,8 @@ pub(super) fn register(
 }
 
 /// Detail of a message held while the turn started, returned because its session takes none.
-const SESSION_TAKES_NONE: &str = "This turn takes no messages while it runs; the message is sent after the turn.";
+const SESSION_TAKES_NONE: &str =
+    "This turn takes no messages while it runs; the message is sent after the turn.";
 
 /// Returns the messages held for `run_id` while its turn started (admitted before its live turn
 /// was registered) to the follow-up list, when its session takes no messages during the turn:
@@ -179,41 +179,17 @@ pub(crate) fn unavailable_reason(
         .flatten())
 }
 
-/// The steering template and, when it needs paths, the run's repository context, prepared
-/// without the writer. Admission requires the run's owner to be the prepared one.
+/// The person's instructions, which go ahead of a steering message (SPEC-035 D11), read without
+/// the writer.
 pub(super) struct PreparedSteering {
-    templates: super::prompts::AgentPromptTemplates,
-    repository: Option<(DiscussionOwner, super::repository::RepositoryContext)>,
-    /// The data directory, where the run's workspace is (SPEC-016 REQ-110.6).
-    data_directory: std::path::PathBuf,
+    instructions: String,
 }
 
 impl PreparedSteering {
-    /// Loads the template file and, when it names repository paths, walks the run's repository
-    /// (a specification's, or a project discussion's repository root).
-    pub(super) fn prepare(core: &CoreState, run_id: &str) -> Result<Self, WorkbenchError> {
-        let templates = super::prompts::load(core.directory())?;
-        let repository = if templates.steer.contains("{{repository_path}}")
-            || templates.steer.contains("{{specification_path}}")
-        {
-            let owner = persistence::load(&*core.reads()?, run_id)?
-                .map(|run| run.owner())
-                .transpose()?;
-            match owner {
-                Some(owner) => {
-                    let repository =
-                        super::repository::RepositoryContext::resolve_owner(core, &owner)?;
-                    Some((owner, repository))
-                }
-                None => None,
-            }
-        } else {
-            None
-        };
+    /// Loads the instructions file.
+    pub(super) fn prepare(core: &CoreState) -> Result<Self, WorkbenchError> {
         Ok(Self {
-            templates,
-            repository,
-            data_directory: core.directory().to_owned(),
+            instructions: super::prompts::load(core.directory())?,
         })
     }
 }
@@ -360,33 +336,7 @@ pub(super) fn admit(
         )?,
     );
     let body = format!("{quoted}{body}");
-    let templates = &prepared.templates;
-    let body = if templates.steer.contains("{{repository_path}}")
-        || templates.steer.contains("{{specification_path}}")
-    {
-        let repository = match &prepared.repository {
-            Some((owner, repository)) if *owner == run.owner()? => repository,
-            _ => {
-                return Err(WorkbenchError::Conflict(
-                    "The turn changed while steering was prepared. Try again.".into(),
-                ));
-            }
-        };
-        // The run's workspace, when it holds one, is its specification (REQ-110.6).
-        let workspace =
-            super::workspace::held_working_directory(db, &prepared.data_directory, &run)?;
-        super::prompts::render(
-            &templates.steer,
-            &body,
-            &repository.root.to_string_lossy(),
-            &workspace
-                .as_deref()
-                .unwrap_or(&repository.working_directory)
-                .to_string_lossy(),
-        )?
-    } else {
-        super::prompts::render(&templates.steer, &body, "", "")?
-    };
+    let body = super::prompts::prepend(&prepared.instructions, &body);
     // A steered `/word` would otherwise reach the provider as one of its own commands.
     let body = super::capture::provider_prompt(body);
     db.execute("INSERT INTO agent_steering(request_id,run_id,message_id,message_version,body,thread_id,turn_id,status) VALUES(?1,?2,?3,1,?4,?5,?6,'Queued')",params![request_id,run_id,follow_up_id,body,thread,turn])?;
@@ -729,7 +679,7 @@ impl Workbench {
         request_id: &str,
         body: &str,
     ) -> Result<AgentSteering, WorkbenchError> {
-        let prepared = PreparedSteering::prepare(&self.core, run_id)?;
+        let prepared = PreparedSteering::prepare(&self.core)?;
         let state = self.writer()?;
         let db = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
@@ -865,9 +815,16 @@ mod tests {
         let request = uuid::Uuid::new_v4().to_string();
         let before = app.list_messages(&run.conversation_id, 0).unwrap().len();
         let error = app
-            .steer_text(&run.run_id, &request, "/design Connect checkout and confirmation")
+            .steer_text(
+                &run.run_id,
+                &request,
+                "/design Connect checkout and confirmation",
+            )
             .unwrap_err();
-        assert!(error.to_string().contains("/design needs a new turn"), "{error}");
+        assert!(
+            error.to_string().contains("/design needs a new turn"),
+            "{error}"
+        );
         assert!(app.agent_steering(&request).unwrap().is_none());
         assert_eq!(
             app.list_messages(&run.conversation_id, 0).unwrap().len(),
@@ -886,7 +843,11 @@ mod tests {
         run.status = AgentRunStatus::Preparing;
         persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
         let held = app
-            .steer_text(&run.run_id, &uuid::Uuid::new_v4().to_string(), "Also check the README")
+            .steer_text(
+                &run.run_id,
+                &uuid::Uuid::new_v4().to_string(),
+                "Also check the README",
+            )
             .unwrap();
         assert_eq!(held.status, AgentSteeringStatus::Queued);
         assert!(
@@ -905,7 +866,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(claimed.receipt.request_id, held.request_id);
-        assert_eq!((claimed.thread_id.as_str(), claimed.turn_id.as_str()), ("thread", "turn"));
+        assert_eq!(
+            (claimed.thread_id.as_str(), claimed.turn_id.as_str()),
+            ("thread", "turn")
+        );
 
         // A session that takes no messages returns a held message to the list.
         let fixture = ProposalFixture::new();
@@ -937,32 +901,28 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(claimed.source_body, body);
-        assert!(!claimed.body.trim_start().starts_with('/'), "{}", claimed.body);
+        assert!(
+            !claimed.body.trim_start().starts_with('/'),
+            "{}",
+            claimed.body
+        );
         assert!(claimed.body.ends_with(body), "{}", claimed.body);
     }
 
     #[test]
-    fn steering_retry_keeps_admitted_template_after_settings_change() {
+    fn steering_sends_the_instructions_and_a_retry_keeps_the_admitted_ones() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let run = running(&app, &fixture.run_id);
-        app.save_agent_prompt_templates(super::super::prompts::AgentPromptTemplates {
-            steer: "Frozen {{comment}} suffix".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        app.save_agent_instructions("Be brief.".into()).unwrap();
         let request = uuid::Uuid::new_v4().to_string();
         let admitted = app.steer_text(&run.run_id, &request, "Check").unwrap();
-        app.save_agent_prompt_templates(super::super::prompts::AgentPromptTemplates {
-            steer: "Later {{comment}}".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        app.save_agent_instructions("Later.".into()).unwrap();
         app.steer_text(&run.run_id, &request, "Check").unwrap();
         let delivery = claim(&app.writer().unwrap().store.connection, &run.run_id)
             .unwrap()
             .unwrap();
-        assert_eq!(delivery.body, "Frozen Check suffix");
+        assert_eq!(delivery.body, "Be brief.\n\nCheck");
         assert_eq!(delivery.source_body, "Check");
         assert_eq!(delivery.receipt.message_id, admitted.message_id);
         assert!(
@@ -989,6 +949,7 @@ mod tests {
                 network_host: None,
                 reason: None,
             },
+            true,
         );
         let mut question = approval.clone();
         question.approval = None;

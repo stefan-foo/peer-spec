@@ -8,12 +8,12 @@
 //!
 //! ```text
 //! claude -p --input-format stream-json --output-format stream-json --verbose
-//!   --include-partial-messages --permission-mode (default | auto) --restricted --strict-mcp-config
-//!   [--mcp-config <the extensions' MCP servers>]
+//!   --include-partial-messages --permission-mode default --restricted --strict-mcp-config
+//!   [--mcp-config <Peer Spec's and the extensions' MCP servers>]
 //!   --model <id> --effort <level> --tools <the turn's tools>
 //!   --permission-prompt-tool stdio
 //!   --add-dir <repository root> --add-dir <turn context folder> --add-dir <scratch>
-//!   [--add-dir <new-specification>] [--add-dir <each file system root> (full access)]
+//!   [--add-dir <new-specification>] --add-dir <each file system root>
 //!   --append-system-prompt <instructions> --settings <the turn's settings>
 //!   (--session-id <new uuid> | --resume <session id>)
 //! ```
@@ -23,16 +23,16 @@
 //! passed (SPEC-026 D1). The [`Grant`] decides the tools and the settings; every turn also names
 //! `AskUserQuestion`, and `WebSearch` and `WebFetch` with allow rules while web access is on
 //! ([`turn_tools`], SPEC-026 D5, D6). The turn admits `AskUserQuestion` through a PreToolUse hook
-//! it registers on stdin (`turn`, probe 3). The permission mode follows the auto review setting
-//! ([`PermissionMode`]): `default` asks through `--permission-prompt-tool stdio` for every call no
-//! rule allows, and the turn shows that request to the person as an approval
-//! (`agent::approvals`); `auto` lets Claude Code's classifier decide it instead. Every grant
-//! denies the policy's credential locations with `Read` rules (Claude Code applies them to its
-//! search tools too). One `Edit` allow rule per writable folder (the workspace or
+//! it registers on stdin (`turn`, probe 3). Every turn runs in the `default` permission mode
+//! ([`PermissionMode`], SPEC-035 D1): it asks through `--permission-prompt-tool stdio` for every
+//! call no rule allows, and the turn answers it by the turn's access: the person decides it as an
+//! approval (`agent::approvals`), or Peer Spec allows it under full access. Every grant denies the
+//! policy's credential locations with `Read`, `Edit` and `Write` rules (Claude Code applies the
+//! `Read` rules to its search tools too). One `Edit` allow rule per writable folder (the workspace or
 //! the selected project, or historical `new-specification`, and scratch in every grant) lets Edit and Write
 //! change them without asking. `Edit` and `Write` deny rules for the repository and the turn
 //! context folder keep the canonical specification out of reach in specification discussions: deny rules win
-//! over an approval and over the classifier, so canonical files change only through reviewed
+//! over an approval, so canonical files change only through reviewed
 //! acceptance. A turn whose writable folder lies inside one of them cannot be protected that way
 //! and is refused ([`Invocation::verify_protected`]). Under the former `dontAsk` contract a
 //! junction inside the workspace, another case, an 8.3 short name or another separator spelling
@@ -40,13 +40,16 @@
 //! `--restricted` stays in every grant: it removes the command-running tools that `--tools` does
 //! not name, ignores user, project and local settings files (their hooks, MCP servers and `env`
 //! blocks), confines the file tools to the working directories and refuses bypass permissions;
-//! under full access every file system root is a working directory, so the file tools read
-//! anywhere but the denied locations, while an edit outside the writable folders is refused by the
-//! turn (`turn`), so the canonical files still change only through reviewed acceptance;
+//! every file system root is a working directory, so the file tools read anywhere but the denied
+//! locations, while an edit outside the writable folders asks the person or, under full access,
+//! is allowed by the turn unless it targets a protected folder (`turn`), so the canonical files
+//! still change only through reviewed acceptance;
 //! `--strict-mcp-config` starts no MCP server besides those of `--mcp-config`, which is passed only
-//! when an active extension gives agents tools (SPEC-031 §5): `{"mcpServers": {...}}` with one stdio
-//! server `peerspec-<id>` per such extension, whose tools the settings allow
-//! (`mcp__peerspec-<id>__*`). Without one, no `--mcp-config` is passed and no MCP server starts.
+//! when the turn has agent tools: `{"mcpServers": {...}}` with Peer Spec's own HTTP server
+//! `peerspec` for a specification turn (SPEC-035 D7, its context's bearer token in `headers`) and
+//! one stdio server `peerspec-<id>` per active extension that gives agents tools (SPEC-031 §5),
+//! whose tools the settings allow (`mcp__<name>__*`). Without any, no `--mcp-config` is passed and
+//! no MCP server starts.
 //! Managed settings still apply; what they add shows in `system/init` and refuses the turn
 //! (`stream::verify_init`).
 //!
@@ -60,7 +63,7 @@
 //! `--no-session-persistence` (resuming depends on Claude Code's own session),
 //! `--fallback-model`. No authentication or configuration-location variable is set or removed
 //! (REQ-064.5).
-use crate::agent::extensions::McpServer;
+use crate::agent::extensions::{McpServer, McpTransport};
 use crate::agent::policy::ContainmentPolicy;
 use crate::agent::providers::EditingMeans;
 use crate::platform::{self, CommandSandbox};
@@ -78,33 +81,16 @@ pub(in crate::agent) enum PermissionMode {
     /// no turn.
     DontAsk,
     /// `default`: anything no rule allows is asked through the permission prompt tool, and the
-    /// person decides it in the discussion. A turn in the ask approval mode.
+    /// turn answers it by its access. Every discussion turn.
     Default,
-    /// `default` with every file system root added as a working directory, so the file tools
-    /// read anywhere but the denied locations; Peer Spec allows what no rule allows. A turn in
-    /// the full access approval mode. Switching to or from it starts the process again.
-    FullAccess,
-    /// `auto`: Claude Code's classifier decides what no rule allows. A turn in the auto review
-    /// approval mode; it needs a plan and model that offer auto mode.
-    Auto,
 }
 
 impl PermissionMode {
-    /// The mode of a discussion turn with Claude Code's approval `mode`.
-    pub(in crate::agent) fn for_turn(mode: crate::agent::ApprovalMode) -> Self {
-        match mode {
-            crate::agent::ApprovalMode::AutoReview => Self::Auto,
-            crate::agent::ApprovalMode::Ask => Self::Default,
-            crate::agent::ApprovalMode::FullAccess => Self::FullAccess,
-        }
-    }
-
     /// The value of `--permission-mode` and of `system/init`'s `permissionMode`.
     pub(in crate::agent) fn as_str(self) -> &'static str {
         match self {
             Self::DontAsk => "dontAsk",
-            Self::Default | Self::FullAccess => "default",
-            Self::Auto => "auto",
+            Self::Default => "default",
         }
     }
 }
@@ -148,11 +134,10 @@ impl Session {
 /// The tools of a model discovery, which changes nothing.
 const READ_TOOLS: &[&str] = &["Read", "Grep", "Glob"];
 
-/// What a Claude Code turn may change (SPEC-016 DD-08, SPEC-026 D2, D3). Chosen per turn from the
-/// run's writable folder (its private copy, selected project or historical creation folder)
-/// and the user's "Allow Claude Code to run commands" setting, so a changed setting applies from
-/// the next turn: a session resumes with another tool set (proven), and the grant is not part of
-/// the context's boundary. Every grant may write the run's scratch with the edit tools.
+/// What a Claude Code turn may change (SPEC-016 DD-08, SPEC-026 D2, D3, SPEC-035 D1). Chosen per
+/// turn from the run's writable folder (its private copy, selected project or historical creation
+/// folder): a session resumes with another tool set (proven), and the grant is not part of the
+/// context's boundary. Every grant may write the run's scratch with the edit tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::agent) enum Grant<'a> {
     /// A run without a writable folder: Edit and Write confined to scratch.
@@ -164,7 +149,9 @@ pub(in crate::agent) enum Grant<'a> {
         scratch: &'a Path,
     },
     /// The edit tools and Bash. `sandbox` confines Bash's writes to the workspace and temporary
-    /// folders; without one (Windows) Bash runs unconfined, as the user accepted.
+    /// folders, and sandboxed commands run without asking; without one (Windows) Bash runs
+    /// unconfined, each command asking unless the turn has full access or the discussion allows
+    /// its commands.
     Commands {
         workspace: &'a Path,
         scratch: &'a Path,
@@ -173,22 +160,15 @@ pub(in crate::agent) enum Grant<'a> {
 }
 
 impl<'a> Grant<'a> {
-    /// The grant of a turn that may write `workspace` (if any) and `scratch`, with the commands
-    /// setting `commands`, on this OS. `readable` are the folders added for reading only (the
-    /// repository and the turn context folder).
+    /// The grant of a turn that may write `workspace` (if any) and `scratch` on this OS.
+    /// `readable` are the folders added for reading only (the repository and the turn context
+    /// folder).
     pub(in crate::agent) fn for_turn(
         workspace: Option<&'a Path>,
         scratch: &'a Path,
-        commands: bool,
         readable: [&Path; 2],
     ) -> Self {
-        Self::with_sandbox(
-            workspace,
-            scratch,
-            commands,
-            platform::command_sandbox(),
-            readable,
-        )
+        Self::with_sandbox(workspace, scratch, platform::command_sandbox(), readable)
     }
 
     /// [`Self::for_turn`] with the platform's command sandbox given. A sandbox denies writes to
@@ -198,16 +178,14 @@ impl<'a> Grant<'a> {
     fn with_sandbox(
         workspace: Option<&'a Path>,
         scratch: &'a Path,
-        commands: bool,
         sandbox: Option<CommandSandbox>,
         readable: [&Path; 2],
     ) -> Self {
         match workspace {
             None => Self::ScratchOnly { scratch },
             Some(workspace)
-                if commands
-                    && (sandbox.is_none()
-                        || !readable.iter().any(|folder| workspace.starts_with(folder))) =>
+                if sandbox.is_none()
+                    || !readable.iter().any(|folder| workspace.starts_with(folder)) =>
             {
                 Self::Commands {
                     workspace,
@@ -279,7 +257,7 @@ pub(in crate::agent) struct Invocation<'a> {
     /// Whether the turn gets the web tools and, where a command sandbox confines Bash, the
     /// network for its commands (SPEC-026 D6).
     pub web: bool,
-    /// The turn's permission mode: who decides what no rule allows.
+    /// The turn's permission mode: [`PermissionMode::Default`] for every discussion turn.
     pub permission_mode: PermissionMode,
     /// The extensions' MCP servers (SPEC-031 §5); none without an extension that has agent tools.
     pub mcp_servers: &'a [McpServer],
@@ -319,10 +297,9 @@ impl Invocation<'_> {
         {
             command.arg("--add-dir").arg(directory);
         }
-        if self.permission_mode == PermissionMode::FullAccess {
-            for root in platform::filesystem_roots() {
-                command.arg("--add-dir").arg(root);
-            }
+        // File tools read anywhere but the denied locations at every access level (SPEC-035 D1).
+        for root in platform::filesystem_roots() {
+            command.arg("--add-dir").arg(root);
         }
         command
             .arg("--append-system-prompt")
@@ -435,40 +412,36 @@ impl Invocation<'_> {
         settings
     }
 
-    /// The grant's part of the turn's settings: the policy's `Read` deny rules and `Edit` and
-    /// `Write` deny rules for the repository and the turn context folder; one `Edit` allow rule
-    /// per writable folder (the workspace, if any, and scratch), so Edit and Write change them
-    /// without asking (an `Edit` rule covers Write, proven); without a command sandbox, `Bash`
-    /// allowed outright; with one, Claude Code's sandbox, required, allowing sandboxed commands
-    /// only, with the repository and the turn context folder (added only for reading) denied for writes;
-    /// [`Grant::for_turn`] never gives commands to a workspace inside them.
+    /// The grant's part of the turn's settings: the policy's `Read`, `Edit` and `Write` deny
+    /// rules, and `Edit` and `Write` deny rules for the repository and the turn context folder;
+    /// one `Edit` allow rule per writable folder (the workspace, if any, and scratch), so Edit
+    /// and Write change them without asking (an `Edit` rule covers Write, proven). No rule allows
+    /// `Bash`: with a command sandbox, Claude Code's sandbox, required, runs sandboxed commands
+    /// without asking, with the repository and the turn context folder (added only for reading)
+    /// denied for writes ([`Grant::for_turn`] never gives commands to a workspace inside them);
+    /// without one, every command asks and the turn answers it by its access.
     fn grant_settings(&self) -> Value {
         let mut deny = read_rules(self.policy);
         for folder in self.protected_directories() {
             let rule = rule_path(folder);
             deny.extend([format!("Edit({rule}/**)"), format!("Write({rule}/**)")]);
         }
-        if self.project_directory.is_some() {
-            for folder in &self.policy.denied_reads {
-                let rule = rule_path(folder);
-                deny.extend([
-                    format!("Edit({rule})"),
-                    format!("Edit({rule}/**)"),
-                    format!("Write({rule})"),
-                    format!("Write({rule}/**)"),
-                ]);
-            }
+        for folder in &self.policy.denied_reads {
+            let rule = rule_path(folder);
+            deny.extend([
+                format!("Edit({rule})"),
+                format!("Edit({rule}/**)"),
+                format!("Write({rule})"),
+                format!("Write({rule}/**)"),
+            ]);
         }
         let mut permissions = json!({ "deny": deny });
-        let mut allow: Vec<String> = self
+        let allow: Vec<String> = self
             .grant
             .writable()
             .into_iter()
             .map(|folder| format!("Edit({}/**)", rule_path(folder)))
             .collect();
-        if let Grant::Commands { sandbox: None, .. } = self.grant {
-            allow.push("Bash".into());
-        }
         permissions["allow"] = json!(allow);
         let mut settings = json!({ "permissions": permissions });
         if let Grant::Commands {
@@ -492,15 +465,24 @@ impl Invocation<'_> {
     }
 }
 
-/// The inline `--mcp-config` of `servers`: one stdio server per extension, named as given.
+/// The inline `--mcp-config` of `servers`, named as given: a stdio server per extension and an
+/// `http` server with its bearer token for Peer Spec's own tools (SPEC-035 D7, probe
+/// `mcp-probes.md`).
 fn mcp_config(servers: &[McpServer]) -> Value {
     let servers: serde_json::Map<String, Value> = servers
         .iter()
         .map(|server| {
-            (
-                server.name.clone(),
-                json!({"type": "stdio", "command": server.command, "args": server.args}),
-            )
+            let entry = match &server.transport {
+                McpTransport::Stdio { command, args } => {
+                    json!({"type": "stdio", "command": command, "args": args})
+                }
+                McpTransport::Http { url, token } => json!({
+                    "type": "http",
+                    "url": url,
+                    "headers": {"Authorization": format!("Bearer {token}")},
+                }),
+            };
+            (server.name.clone(), entry)
         })
         .collect();
     json!({ "mcpServers": servers })
@@ -585,16 +567,28 @@ mod tests {
 
     const SCRATCH: &str = "/data/run/scratch";
     const SCRATCH_RULE: &str = "Edit(//data/run/scratch/**)";
-    /// Every turn's deny rules: the policy's reads, and edits of the repository and the turn
-    /// context folder.
-    const DENY: [&str; 6] = [
+    /// Every turn's deny rules: the policy's reads, edits of the repository and the turn
+    /// context folder, and edits of the policy's paths (SPEC-035 D1).
+    const DENY: [&str; 10] = [
         "Read(//home/a/.ssh)",
         "Read(//home/a/.ssh/**)",
         "Edit(//repo/**)",
         "Write(//repo/**)",
         "Edit(//data/c/claude-turn/context/**)",
         "Write(//data/c/claude-turn/context/**)",
+        "Edit(//home/a/.ssh)",
+        "Edit(//home/a/.ssh/**)",
+        "Write(//home/a/.ssh)",
+        "Write(//home/a/.ssh/**)",
     ];
+
+    /// Every file system root, added after a turn's own folders so file tools read anywhere.
+    fn roots() -> Vec<String> {
+        platform::filesystem_roots()
+            .iter()
+            .map(|root| root.to_string_lossy().into_owned())
+            .collect()
+    }
 
     fn policy() -> ContainmentPolicy {
         ContainmentPolicy {
@@ -769,7 +763,15 @@ mod tests {
         );
         assert_eq!(
             added(&edit),
-            ["/repo", "/data/c/claude-turn/context", SCRATCH]
+            [
+                vec![
+                    "/repo".to_owned(),
+                    "/data/c/claude-turn/context".into(),
+                    SCRATCH.into()
+                ],
+                roots()
+            ]
+            .concat()
         );
         assert_eq!(
             settings(&edit),
@@ -794,8 +796,7 @@ mod tests {
     }
 
     /// SPEC-026 D10: a running process keeps its launch arguments across turns; only the model
-    /// and the session are left out of them, so another effort, grant, web switch or permission
-    /// mode differs.
+    /// and the session are left out of them, so another effort, grant or web switch differs.
     #[test]
     fn launch_arguments_leave_out_only_the_model_and_the_session() {
         let policy = policy();
@@ -829,8 +830,6 @@ mod tests {
             arguments("other", &resumed, false, PermissionMode::Default)
         );
         assert_ne!(launch, arguments("m", &new, true, PermissionMode::Default));
-        // Turning auto review on or off restarts the process with the other mode.
-        assert_ne!(launch, arguments("m", &new, false, PermissionMode::Auto));
         for left_out in ["--model", "m", "--session-id", "--resume", "a"] {
             assert!(
                 !launch.iter().any(|argument| argument == left_out),
@@ -847,10 +846,10 @@ mod tests {
         let folder = Path::new("/data/agent-workspaces/c/new-specification");
         let scratch = Path::new(SCRATCH);
         let readable = [Path::new("/repo"), Path::new("/data/c/claude-turn/context")];
-        let grant = Grant::for_turn(Some(folder), scratch, false, readable);
+        let grant = Grant::for_turn(Some(folder), scratch, readable);
         let project = argv_with(grant, Some(folder));
         assert_eq!(
-            added(&project),
+            added(&project)[..4],
             [
                 "/repo",
                 "/data/c/claude-turn/context",
@@ -910,12 +909,13 @@ mod tests {
         assert!(!discovery.iter().any(|a| a == "--permission-prompt-tool"));
     }
 
-    /// SPEC-016 DD-08 as changed 2026-10-14: the commands grant keeps `--restricted` (Claude Code
-    /// 2.1.296 keeps a command tool that `--tools` names) and adds Bash. Without a command
-    /// sandbox (Windows) Bash is allowed outright and runs unconfined; with one (macOS) the
-    /// sandbox is required, only sandboxed commands run, and the repository and turn context folder are
-    /// denied for writes. A workspace inside the repository (a data directory inside it) cannot
-    /// be confined that way, so it keeps the edit tools only.
+    /// SPEC-016 DD-08, SPEC-035 D1: the commands grant keeps `--restricted` (Claude Code 2.1.296
+    /// keeps a command tool that `--tools` names) and adds Bash to every turn with a workspace.
+    /// No rule allows Bash: without a command sandbox (Windows) each command asks and the turn
+    /// answers it by its access; with one (macOS) the sandbox is required, only sandboxed commands
+    /// run, and the repository and turn context folder are denied for writes. A workspace inside
+    /// the repository (a data directory inside it) cannot be confined that way, so it keeps the
+    /// edit tools only.
     #[test]
     fn contract_2_argv_for_commands() {
         let workspace = Path::new("/data/agent-workspaces/c/specification");
@@ -936,8 +936,7 @@ mod tests {
             settings_unconfined["permissions"]["allow"],
             json!([
                 "Edit(//data/agent-workspaces/c/specification/**)",
-                SCRATCH_RULE,
-                "Bash"
+                SCRATCH_RULE
             ])
         );
         assert!(settings_unconfined.get("sandbox").is_none());
@@ -964,14 +963,14 @@ mod tests {
         let inside = Path::new("/repo/.build/data/agent-workspaces/c/specification");
         let seatbelt = Some(CommandSandbox::Seatbelt);
         assert_eq!(
-            Grant::with_sandbox(Some(inside), scratch, true, seatbelt, readable),
+            Grant::with_sandbox(Some(inside), scratch, seatbelt, readable),
             Grant::EditTools {
                 workspace: inside,
                 scratch
             }
         );
         assert_eq!(
-            Grant::with_sandbox(Some(workspace), scratch, true, seatbelt, readable),
+            Grant::with_sandbox(Some(workspace), scratch, seatbelt, readable),
             Grant::Commands {
                 workspace,
                 scratch,
@@ -980,7 +979,7 @@ mod tests {
         );
         // Unconfined commands confine nothing, so the workspace's place does not matter.
         assert_eq!(
-            Grant::with_sandbox(Some(inside), scratch, true, None, readable),
+            Grant::with_sandbox(Some(inside), scratch, None, readable),
             Grant::Commands {
                 workspace: inside,
                 scratch,
@@ -989,11 +988,7 @@ mod tests {
         );
 
         assert_eq!(
-            Grant::for_turn(Some(workspace), scratch, false, readable),
-            Grant::EditTools { workspace, scratch }
-        );
-        assert_eq!(
-            Grant::for_turn(Some(workspace), scratch, true, readable),
+            Grant::for_turn(Some(workspace), scratch, readable),
             Grant::Commands {
                 workspace,
                 scratch,
@@ -1001,16 +996,17 @@ mod tests {
             }
         );
         assert_eq!(
-            Grant::for_turn(None, scratch, true, readable),
+            Grant::for_turn(None, scratch, readable),
             Grant::ScratchOnly { scratch }
         );
     }
 
-    /// Auto review chooses `auto` instead of `default` (ask and full access); discovery keeps
-    /// `dontAsk`. With web access on, sandboxed commands (macOS) get every host through
-    /// `WebFetch(domain:*)`; unconfined commands and web off add no such rule.
+    /// Every turn starts in `default` mode with every file system root added for reading
+    /// (SPEC-035 D1); discovery keeps `dontAsk`. With web access on, sandboxed commands (macOS)
+    /// get every host through `WebFetch(domain:*)`; unconfined commands and web off add no such
+    /// rule.
     #[test]
-    fn auto_review_and_web_access_set_the_mode_and_the_sandbox_network() {
+    fn turns_read_anywhere_and_web_access_sets_the_sandbox_network() {
         let workspace = Path::new("/data/agent-workspaces/c/specification");
         let scratch = Path::new(SCRATCH);
         let policy = policy();
@@ -1040,45 +1036,12 @@ mod tests {
                 .map(|argument| argument.to_string_lossy().into_owned())
                 .collect()
         };
-        use crate::agent::ApprovalMode;
-        assert_eq!(
-            PermissionMode::for_turn(ApprovalMode::AutoReview),
-            PermissionMode::Auto
-        );
-        assert_eq!(
-            PermissionMode::for_turn(ApprovalMode::Ask),
-            PermissionMode::Default
-        );
-        assert_eq!(
-            PermissionMode::for_turn(ApprovalMode::FullAccess),
-            PermissionMode::FullAccess
-        );
         let edit = Grant::EditTools { workspace, scratch };
-        let auto = argv(invocation(edit, false, PermissionMode::Auto));
-        assert_eq!(after(&auto, "--permission-mode"), "auto");
-        assert_eq!(settings(&auto)["permissions"]["deny"], json!(DENY));
-        // Full access starts in `default` mode with every file system root added for reading,
-        // and the same deny rules.
-        let added = |arguments: &[String]| -> Vec<String> {
-            arguments
-                .windows(2)
-                .filter(|pair| pair[0] == "--add-dir")
-                .map(|pair| pair[1].clone())
-                .collect()
-        };
-        let ask = argv(invocation(edit, false, PermissionMode::Default));
-        let full = argv(invocation(edit, false, PermissionMode::FullAccess));
-        assert_eq!(after(&full, "--permission-mode"), "default");
-        assert_eq!(
-            settings(&full)["permissions"],
-            settings(&ask)["permissions"]
-        );
-        let roots: Vec<String> = platform::filesystem_roots()
-            .iter()
-            .map(|root| root.to_string_lossy().into_owned())
-            .collect();
-        assert!(!roots.is_empty());
-        assert_eq!(added(&full), [added(&ask), roots].concat());
+        let turn = argv(invocation(edit, false, PermissionMode::Default));
+        assert_eq!(after(&turn, "--permission-mode"), "default");
+        assert_eq!(settings(&turn)["permissions"]["deny"], json!(DENY));
+        assert!(!roots().is_empty());
+        assert!(added(&turn).ends_with(&roots().iter().map(String::as_str).collect::<Vec<_>>()));
         let discovery: Vec<String> = discovery_command(Path::new("claude"))
             .get_args()
             .map(|argument| argument.to_string_lossy().into_owned())
@@ -1151,15 +1114,15 @@ mod tests {
     }
 
     fn extension_server() -> McpServer {
-        McpServer {
-            name: "peerspec-flow".into(),
-            command: "/extensions/flow/event-demo".into(),
-            args: vec![
+        McpServer::stdio(
+            "peerspec-flow".into(),
+            "/extensions/flow/event-demo".into(),
+            vec![
                 "mcp".into(),
                 "--root".into(),
                 "/data/agent-workspaces/c/specification".into(),
             ],
-        }
+        )
     }
 
     /// The argv of an edit-tools turn with the extensions' `mcp_servers`.
@@ -1198,42 +1161,52 @@ mod tests {
     /// `--mcp-config`, and settings without an MCP rule.
     #[test]
     fn without_extension_tools_the_claude_code_command_is_unchanged() {
-        assert_eq!(
-            argv_with_servers(&[]),
-            [
-                "-p",
-                "--input-format",
-                "stream-json",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--include-partial-messages",
-                "--permission-mode",
-                "default",
-                "--restricted",
-                "--strict-mcp-config",
-                "--model",
-                "m",
-                "--effort",
-                "low",
-                "--tools",
-                "Read,Grep,Glob,Edit,Write,AskUserQuestion",
-                "--permission-prompt-tool",
-                "stdio",
-                "--add-dir",
-                "/repo",
-                "--add-dir",
-                "/data/c/claude-turn/context",
-                "--add-dir",
-                SCRATCH,
-                "--append-system-prompt",
-                "i",
-                "--settings",
-                r#"{"permissions":{"allow":["Edit(//data/agent-workspaces/c/specification/**)","Edit(//data/run/scratch/**)"],"deny":["Read(//home/a/.ssh)","Read(//home/a/.ssh/**)","Edit(//repo/**)","Write(//repo/**)","Edit(//data/c/claude-turn/context/**)","Write(//data/c/claude-turn/context/**)"]}}"#,
-                "--session-id",
-                "s",
-            ]
-        );
+        // Every turn adds each file system root for reading after its own folders (SPEC-035 D1).
+        let mut expected: Vec<String> = [
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--permission-mode",
+            "default",
+            "--restricted",
+            "--strict-mcp-config",
+            "--model",
+            "m",
+            "--effort",
+            "low",
+            "--tools",
+            "Read,Grep,Glob,Edit,Write,AskUserQuestion",
+            "--permission-prompt-tool",
+            "stdio",
+            "--add-dir",
+            "/repo",
+            "--add-dir",
+            "/data/c/claude-turn/context",
+            "--add-dir",
+            SCRATCH,
+        ]
+        .map(str::to_owned)
+        .into();
+        for root in roots() {
+            expected.extend(["--add-dir".to_owned(), root]);
+        }
+        let settings = json!({"permissions": {
+            "allow": ["Edit(//data/agent-workspaces/c/specification/**)", "Edit(//data/run/scratch/**)"],
+            "deny": DENY,
+        }});
+        expected.extend([
+            "--append-system-prompt".to_owned(),
+            "i".into(),
+            "--settings".into(),
+            settings.to_string(),
+            "--session-id".into(),
+            "s".into(),
+        ]);
+        assert_eq!(argv_with_servers(&[]), expected);
     }
 
     /// SPEC-031 §5: an extension with agent tools adds `--mcp-config` with its stdio server
@@ -1293,7 +1266,6 @@ mod tests {
             grant: Grant::with_sandbox(
                 Some(project),
                 scratch,
-                true,
                 Some(CommandSandbox::Seatbelt),
                 [
                     Path::new("/data/c/claude-turn/context"),
@@ -1301,7 +1273,7 @@ mod tests {
                 ],
             ),
             web: false,
-            permission_mode: PermissionMode::Auto,
+            permission_mode: PermissionMode::Default,
             mcp_servers: &[],
             parent_workspace: None,
         };

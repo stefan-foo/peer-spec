@@ -409,7 +409,7 @@ pub async fn design_results(
 
 /// Try again on a shown result (REQ-229.7): rejects the current proposal of design request
 /// `message_id` and starts one more turn of the same agent context on that request; posts no
-/// message. Refused while the agent is still cooking or a look-again check is pending.
+/// message. Refused while the agent is still cooking.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn retry_design_request(
     launched: State<'_, LaunchedWorkbench>,
@@ -425,7 +425,7 @@ pub async fn retry_design_request(
 /// Keep this on a variation result (REQ-230.4, D36): rewrites the agent's copy to alternative
 /// `variant` (1–3), re-derives the proposal and accepts it, or leaves it for the change card when
 /// it also changes other files or a file changed since. Starts no agent turn. Refused while the
-/// agent is still cooking or a look-again check is pending.
+/// agent is still cooking.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn keep_design_variation(
     launched: State<'_, LaunchedWorkbench>,

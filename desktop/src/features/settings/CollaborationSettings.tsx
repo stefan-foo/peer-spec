@@ -95,7 +95,7 @@ export function CollaborationSettings(): ReactElement {
   const writeFailure = commandFailure ?? (retryChoice === null ? null : stateFailure);
 
   return (
-    <SettingsSection title="Collaboration" description="Share specifications with people on your network.">
+    <SettingsSection title="Collaboration">
       <SettingsRow
         label="Enable collaboration"
         tag={state === null ? "Unavailable" : phaseTag(state.phase)}

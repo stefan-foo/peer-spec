@@ -65,14 +65,14 @@ async function checkFullPage(window) {
 
 async function checkSearch(window) {
   await window.click(SEARCH);
-  await window.type("conflict");
+  await window.type("talk");
   await window.waitUntil("the section list to show only Agent", async () => JSON.stringify(await sectionTitles(window)) === '["Agent"]');
   // The Agent page reads its saved choices first; its rows appear once they are loaded.
   const rowLabels = () =>
     window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${VIEW} .settings-row-label`)})].map((label) => label.textContent)`);
   await window.waitUntil("the matching rows to load", async () => (await rowLabels()).length > 0);
   const rows = await rowLabels();
-  if (rows.length === 0 || rows.some((label) => !label.toLowerCase().includes("conflict"))) {
+  if (rows.length === 0 || rows.some((label) => !label.toLowerCase().includes("talk"))) {
     throw new StepFailure(`The search left rows that do not match: ${JSON.stringify(rows)}.`);
   }
   // The Agent page has no Providers, Models or Protection card; a card of another page never shows.
@@ -83,7 +83,7 @@ async function checkSearch(window) {
   await window.screenshot("02-search");
   // Escape clears the search first and keeps Settings open.
   await window.press("Escape");
-  await window.waitUntil("the search to clear", async () => (await sectionTitles(window)).length === 8);
+  await window.waitUntil("the search to clear", async () => (await sectionTitles(window)).length === 7);
   if (!(await window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}) !== null`))) {
     throw new StepFailure("Escape closed Settings instead of clearing the search.");
   }
@@ -118,7 +118,8 @@ async function hideModels(window) {
     window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${VIEW} button`)})].some((button) => button.textContent === "Refresh models" && !button.disabled)`),
   { timeout: 60_000 });
   await window.clickByName("Refresh models", { role: "button" });
-  // The Models table is always shown: a show toggle per model and a chip per reasoning level.
+  // Manage models… opens the table: a show toggle per model and a chip per reasoning level.
+  await window.clickByName("Manage models…", { role: "button" });
   const toggle = (label) =>
     window.evaluate(`(() => {
       const button = document.querySelector('[aria-label="Models shown in pickers"] button[aria-label=${JSON.stringify(`Show ${label}`)}]');
@@ -151,6 +152,8 @@ async function hideModels(window) {
   })`);
   if (!locked.model || !locked.level) throw new StepFailure(`The last shown choices are not disabled: ${JSON.stringify(locked)}.`);
   await window.screenshot("04-models");
+  await window.clickByName("Done", { role: "button" });
+  await window.waitUntil("the Manage models sheet to close", () => window.evaluate(`document.querySelector("dialog.manage-models-dialog") === null`));
 }
 
 export async function run(app) {
@@ -178,7 +181,7 @@ export async function run(app) {
     throw new StepFailure("Workspace commands changed the mounted workspace behind Settings.");
   }
   const titles = await sectionTitles(window);
-  if (JSON.stringify(titles) !== JSON.stringify(["General", "Providers", "Models", "Agent", "Prompts", "Extensions", "Storage and diagnostics", "About"])) {
+  if (JSON.stringify(titles) !== JSON.stringify(["General", "Providers", "Models", "Agent", "Extensions", "Storage and diagnostics", "About"])) {
     throw new StepFailure(`The sections are ${JSON.stringify(titles)}.`);
   }
   await window.screenshot("01-settings");

@@ -250,6 +250,22 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::design::requests::upgrade_to_46,
         rebuilds_tables: true,
     },
+    // Agent access (SPEC-035 D4, D6): stored automatic edit approval becomes the discussion's
+    // access, and the per-specification approval, conflict handling and agent reconciliation are
+    // dropped; columns and a table are dropped, none is rebuilt. A schema 46 build refuses the
+    // upgraded store.
+    Upgrade {
+        apply: upgrade_to_47,
+        rebuilds_tables: false,
+    },
+    // The look-again pass is removed (SPEC-035 D6, D7): `design_checks` and the `look_again`
+    // columns of design drafts and requests are dropped; the other values of their rows are kept
+    // and none is rebuilt. The pictures agents look at through Peer Spec's tools get their new
+    // table (`agent_looks`). A schema 47 build refuses the upgraded store.
+    Upgrade {
+        apply: upgrade_to_48,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
@@ -639,6 +655,20 @@ fn upgrade_to_45(connection: &Connection) -> Result<(), WorkbenchError> {
     connection.execute_batch(crate::conversations::excerpt_replies::SCHEMA)?;
     connection.execute_batch(crate::conversations::side_chats::SCHEMA)?;
     Ok(())
+}
+
+/// Schema 47 → 48 (SPEC-035 D6, D7): the look-again state goes, the agents' looks come.
+fn upgrade_to_48(connection: &Connection) -> Result<(), WorkbenchError> {
+    crate::design::requests::upgrade_to_48(connection)?;
+    connection.execute_batch(crate::design::look::SCHEMA)?;
+    Ok(())
+}
+
+/// Schema 46 → 47 (SPEC-035 D4): the discussions' access first, from the approval columns the
+/// scheduling step then drops.
+fn upgrade_to_47(connection: &Connection) -> Result<(), WorkbenchError> {
+    crate::conversations::upgrade_to_47(connection)?;
+    crate::agent::scheduling::upgrade_to_47(connection)
 }
 
 /// Schema 12 → 13 (SPEC-008 D42): a discussion's follow-ups, their change versions and queue

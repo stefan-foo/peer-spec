@@ -9,14 +9,8 @@ import { ownAgent } from "../composer/recipient";
 import { useHome } from "./HomeState";
 import { chooseProjectReason, chosenProject, projectMenuActions } from "./startComposerModel";
 
-/** The prompt of the empty start field on Home: two examples of what the agent can do (prototype). */
-const homePlaceholder =
-  'Tell the agent what you need, e.g. "Draft a spec for cash-out limits" or "Remove an obsolete folder"';
-
-/** The prompt of a project page's field. */
-function projectPlaceholder(label: string): string {
-  return `Tell the agent what you need in ${label}, e.g. "Draft a spec for usage limits"`;
-}
+/** The prompt of the empty start field, on Home and on a project page. */
+const startPlaceholder = "Message";
 
 /**
  * The start composer of Home and a project page (SPEC-014 D11, SPEC-015 D6, REQ-076.3–076.5): the
@@ -69,7 +63,7 @@ export function StartComposer({
     );
   }
   if (project === null) {
-    return <UnboundComposer selector={selector} placeholder={homePlaceholder} />;
+    return <UnboundComposer selector={selector} placeholder={startPlaceholder} />;
   }
   if (start === undefined) {
     return (
@@ -94,7 +88,7 @@ export function StartComposer({
       key={start.draft.id}
       draft={start.draft}
       selector={selector}
-      placeholder={onChooseProject === undefined ? projectPlaceholder(project.label) : homePlaceholder}
+      placeholder={startPlaceholder}
       onPosted={(receipt) => {
         startDrafts.posted(project.id, start.draft.id);
         onPosted(project.id, receipt);
@@ -225,7 +219,6 @@ function ProjectSelector({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={project === null ? "Choose project" : `Project: ${project.label}`}
-        title={project === null ? "Choose the project this discussion starts in" : project.path}
         onClick={() => {
           setOpen((shown) => !shown);
         }}

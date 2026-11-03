@@ -73,7 +73,7 @@ fn only_the_variations_instruction_writes_variation_markup() {
         assert!(guide.contains("Write no data-ps- attribute"), "{action:?}");
     }
     assert!(!project_design_guide().text().contains("data-ps-variants"));
-    let canvas = canvas_variations_guide(false).text();
+    let canvas = canvas_variations_guide().text();
     assert!(!canvas.contains("data-ps-variants"));
     for expected in [
         "-v1, -v2 and -v3",
@@ -88,31 +88,10 @@ fn only_the_variations_instruction_writes_variation_markup() {
     }
 }
 
-/// A look-again turn of Variations keeps the alternatives it wrote instead of wrapping them
-/// again, which would leave no valid markup; other look-again turns are not told so.
-#[test]
-fn a_variations_look_again_keeps_its_one_wrapper() {
-    let again = look_again_guide(DesignAction::Variations);
-    let request = design_guide(DesignAction::Variations);
-    assert_eq!(again.rules, request.rules);
-    assert!(again.instruction.starts_with(&request.instruction));
-    assert!(again.instruction.contains("never wrap them again"));
-    assert!(
-        !look_again_guide(DesignAction::Describe)
-            .instruction
-            .contains("never wrap them again")
-    );
-    assert!(
-        !canvas_variations_guide(true)
-            .instruction
-            .contains("never wrap them again")
-    );
-}
-
 /// A context keeps a guide's rules between design turns: every request on places has the same
-/// rules, look-again turns included, and every `/design` turn (in a specification or a project
-/// chat) has its own with the flow it follows. What differs between requests (the action, the
-/// look-again pass) is the instruction, which each turn states.
+/// rules, and every `/design` turn (in a specification or a project chat) has its own with the
+/// flow it follows. What differs between requests (the action) is the instruction, which each
+/// turn states.
 #[test]
 fn requests_share_their_rules_and_differ_in_their_instruction() {
     for action in [
@@ -126,19 +105,10 @@ fn requests_share_their_rules_and_differ_in_their_instruction() {
         DesignAction::CheckSizes,
     ] {
         let request = design_guide(action);
-        let again = look_again_guide(action);
-        for guide in [&request, &again] {
-            assert_eq!(guide.rules, GUIDE, "{action:?}");
-            assert!(guide.instruction.starts_with("This request: "), "{action:?}");
-        }
-        assert!(!request.text().contains(LOOK_AGAIN), "{action:?}");
-        assert!(again.instruction.contains(LOOK_AGAIN), "{action:?}");
+        assert_eq!(request.rules, GUIDE, "{action:?}");
+        assert!(request.instruction.starts_with("This request: "), "{action:?}");
     }
-    for look_again in [false, true] {
-        let guide = canvas_variations_guide(look_again);
-        assert_eq!(guide.rules, GUIDE);
-        assert_eq!(guide.instruction.contains(LOOK_AGAIN), look_again);
-    }
+    assert_eq!(canvas_variations_guide().rules, GUIDE);
     let screen = design_guide(DesignAction::NewScreen);
     assert_eq!(screen.rules, project_design_guide().rules);
     assert!(screen.rules.contains(DESIGN_COMMAND_FLOW));
@@ -209,4 +179,20 @@ fn the_project_design_guide_creates_the_specification_its_designs_belong_to() {
         assert!(guide.contains(expected), "{expected}");
     }
     assert_ne!(guide, design_guide(DesignAction::NewScreen).text());
+}
+
+/// SPEC-035 T13: a request on places may answer an open-ended request with options whose previews
+/// Peer Spec shows in the design's context, edits a precise one directly, and applies the chosen
+/// option when it comes back.
+#[test]
+fn an_open_ended_request_may_be_answered_with_options_in_the_designs_context() {
+    let guide = design_guide(DesignAction::Describe).text();
+    for expected in [
+        "options block of 2 to 4 directions instead of editing",
+        "when they are precise (\"make it blue\"), edit",
+        "with the design's stylesheets at the place's size",
+        "then apply it at the place",
+    ] {
+        assert!(guide.contains(expected), "{expected}");
+    }
 }

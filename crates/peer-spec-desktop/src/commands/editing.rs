@@ -1,41 +1,14 @@
-//! The app-wide defaults for agent edits: the approval default (`agent-edits.json`) and the
-//! `EditingOptions` the specifications use unless they override them (table `editing_defaults`).
-//! The core owns both formats and their validation; these commands only forward its calls on the
-//! matching execution lane. A save replaces the whole value, so the interface reads the
-//! current value, changes one field and saves the result.
+//! The app-wide `EditingOptions` the specifications use unless they override them (table
+//! `editing_defaults`). The core owns the format and its validation; these commands only forward
+//! its calls on the matching execution lane. A save replaces the whole value, so the interface
+//! reads the current value, changes one field and saves the result.
 
 use peer_spec_core::agent::scheduling::EditingOptions;
-use peer_spec_core::preferences::AgentEditPreferences;
 use peer_spec_core::{Lane, WorkbenchFailure};
 use tauri::State;
 
 use super::{submit, workbench};
 use crate::state::LaunchedWorkbench;
-
-/// The saved approval default for agent edits; explicit review when none is saved.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn agent_edit_preferences(
-    launched: State<'_, LaunchedWorkbench>,
-) -> Result<AgentEditPreferences, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| {
-        workbench.agent_edit_preferences()
-    })
-    .await
-}
-
-/// Replaces the approval default for requests made from now on.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn save_agent_edit_preferences(
-    launched: State<'_, LaunchedWorkbench>,
-    preferences: AgentEditPreferences,
-) -> Result<(), WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Mutation, move |_| {
-        workbench.save_agent_edit_preferences(preferences)
-    })
-    .await
-}
 
 /// The app defaults for how specifications run agent edits.
 #[tauri::command(rename_all = "snake_case")]
@@ -62,11 +35,12 @@ pub async fn save_editing_options(
 
 #[cfg(test)]
 mod tests {
-    use peer_spec_core::agent::scheduling::{ConflictPolicy, EditingMode, EditingOptions};
+    use peer_spec_core::agent::scheduling::{EditingMode, EditingOptions};
     use serde_json::json;
 
     /// The interface sends the app defaults as JSON in the core's wire format (D28): enums by
-    /// their variant names, an absent worker as `null`, and no field dropped silently.
+    /// their variant names and an absent worker as `null`. A conflict policy saved before
+    /// SPEC-035 is no longer read.
     #[test]
     fn editing_options_use_the_core_wire_format() {
         let options: EditingOptions = serde_json::from_value(json!({
@@ -76,11 +50,10 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(options.default_mode, EditingMode::SingleWorker);
-        assert_eq!(options.conflict_policy, ConflictPolicy::CleanMerge);
         assert_eq!(options.idle_context_minutes, Some(60));
         assert!(
             serde_json::from_value::<EditingOptions>(json!({
-                "default_mode": "SingleWorker", "conflict_policy": "clean_merge",
+                "default_mode": "single_worker",
                 "fresh_context": false, "worker_model": null, "worker_reasoning": null
             }))
             .is_err()
