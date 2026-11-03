@@ -409,27 +409,11 @@
   white-space: nowrap;
 }
 
-.composer-progress {
-  display: inline-block;
+/* Prompt refinement runs: its word shimmers beside the Cancel button. */
+.composer-refining {
   flex: 0 0 auto;
-  width: 11px;
-  height: 11px;
-  border: 1.5px solid var(--color-text-tertiary);
-  border-top-color: var(--color-text-secondary);
-  border-radius: var(--radius-round);
-  animation: composer-spin 0.8s linear infinite;
-}
-
-@keyframes composer-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .composer-progress {
-    animation: none;
-  }
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
 }
 
 /*

@@ -134,7 +134,7 @@ async function hideModels(window) {
   await window.waitUntil("Borealis to be hidden", () =>
     window.evaluate(`document.querySelector('[aria-label="Models shown in pickers"] button[aria-label="Show Borealis"]').getAttribute("aria-pressed") === "false"`),
   );
-  await window.waitUntil("the write to finish", () => window.evaluate(`!document.querySelector(${JSON.stringify(`${VIEW} .settings-spinner`)})`));
+  await window.waitUntil("the write to finish", () => window.evaluate(`!document.querySelector(${JSON.stringify(`${VIEW} .settings-row-saving`)})`));
   await window.evaluate(`(() => {
     const group = document.querySelector('[aria-label="Astra reasoning levels"]');
     const button = [...group.querySelectorAll("button")].find((button) => button.textContent === "High");

@@ -31,7 +31,7 @@ export interface SavedChoice<T> {
 
 /**
  * The save rule for choice controls (switch, pop-up, segmented): a change is written at once, the
- * row shows a spinner while it is written and "Saved" for {@link savedStatusMilliseconds}, and a
+ * row shows "Saving…" while it is written and "Saved" for {@link savedStatusMilliseconds}, and a
  * failed write puts the stored value back and keeps the failure and a Retry for the row. The row is
  * disabled only while its own write is in flight, so writes to one value are serialized.
  *

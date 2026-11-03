@@ -45,13 +45,8 @@ export function ProviderLimits({ provider }: { provider: ProviderKind }): ReactE
                 ? "Refreshing limits"
                 : "Refresh limits"
           }
-          icon={
-            state.refreshing ? (
-              <span className="usage-spinner" aria-hidden="true" />
-            ) : (
-              <Icon name="refresh" size={14} />
-            )
-          }
+          icon={<Icon name="refresh" size={14} />}
+          data-busy={state.refreshing || undefined}
           disabled={!model.canRefresh || state.refreshing}
           onClick={state.refresh}
         />

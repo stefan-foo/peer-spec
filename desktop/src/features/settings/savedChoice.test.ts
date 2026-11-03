@@ -66,7 +66,7 @@ describe("a choice row that saves on change", () => {
     expect(write).toHaveBeenCalledExactlyOnceWith("wrap");
     expect(checkedLabel(view.container)).toBe("Wrap");
     expect(query(view.container, "[role=radiogroup]").getAttribute("aria-disabled")).toBe("true");
-    expect(view.container.querySelector(".settings-spinner")).not.toBeNull();
+    expect(query(view.container, "[aria-live=polite]").textContent).toBe("Saving…");
 
     await act(async () => {
       finish();

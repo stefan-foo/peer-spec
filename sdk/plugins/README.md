@@ -237,7 +237,7 @@ actions do not require program requests or grant the frame access to the parent 
 
 ### peer-spec.css
 
-`peer-spec.css` gives a viewer the Peer Spec look: the design tokens as `--ps-` custom properties (colors, type, spacing, radii) for light and dark, plus minimal base styles for the body, headings, links, code, buttons and fields, a `.ps-card` surface, `.ps-muted` text and a focus ring. Copy it into your package next to the viewer `.html` and load it before your own stylesheet: `<link rel="stylesheet" href="peer-spec.css">`. It follows the appearance that `viewer.js` sets on `<html>` (`data-appearance="light" | "dark"`); light applies until the first load message. The values mirror the app's tokens as of this SDK version and do not update by themselves; copy the file again when the SDK changes. See `examples/plugins/hello-viewer`.
+`peer-spec.css` gives a viewer the Peer Spec look: the design tokens as `--ps-` custom properties (colors, type, spacing, radii) for light and dark, plus minimal base styles for the body, headings, links, code, buttons and fields, a `.ps-card` surface, `.ps-muted` text, a focus ring and the app's loading forms (`.ps-loading-bar`, `.ps-loading-text`, `.ps-bar`, `.ps-working-text`, `.ps-pulse-dot`; no script needed, still under Reduce Motion). Copy it into your package next to the viewer `.html` and load it before your own stylesheet: `<link rel="stylesheet" href="peer-spec.css">`. It follows the appearance that `viewer.js` sets on `<html>` (`data-appearance="light" | "dark"`); light applies until the first load message. The values mirror the app's tokens as of this SDK version and do not update by themselves; copy the file again when the SDK changes. See `examples/plugins/hello-viewer`.
 
 ## Theming
 

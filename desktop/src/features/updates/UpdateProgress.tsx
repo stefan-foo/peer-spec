@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 
+import { Progress } from "../../components";
 import type { UpdateState } from "../../generated/bindings";
 
 /**
@@ -9,11 +10,11 @@ import type { UpdateState } from "../../generated/bindings";
 export function UpdateProgress({ state }: { state: UpdateState }): ReactElement | null {
   if (state.kind !== "downloading") return null;
   return (
-    <progress
+    <Progress
       className="update-progress"
-      aria-label="Download progress"
-      max={state.total ?? undefined}
-      value={state.total === null ? undefined : state.downloaded}
+      label="Download progress"
+      value={state.downloaded}
+      total={state.total}
     />
   );
 }

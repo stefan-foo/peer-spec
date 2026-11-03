@@ -163,7 +163,7 @@ export function ProvidersPage({ request }: ProvidersPageProps): ReactElement {
       {saveFailure !== null && <InlineNotice>{saveFailure}</InlineNotice>}
       {providers === undefined ? (
         discovering ? (
-          <LoadingStatus>Checking providers…</LoadingStatus>
+          <LoadingStatus bar>Checking providers…</LoadingStatus>
         ) : (
           <div className="provider-unchecked">
             <Button onClick={discover}>Check providers</Button>
