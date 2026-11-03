@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
-import { act, createElement as h, useState } from "react";
+import { createElement as h, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { click, fire, mount, pressKey, query, queryOf } from "../../components/mountForTest";
 import { SettingsView } from "./SettingsView";
-import { useDraft } from "./drafts";
 import { MenuButton } from "../../components";
 
 vi.mock("./GeneralSettings", () => ({ GeneralSettings: () => h(SettingsMenu) }));
@@ -17,7 +16,6 @@ vi.mock("./ProvidersPage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./ProvidersPage")>()),
   ProvidersPage: () => null,
 }));
-vi.mock("./PromptsSettings", () => ({ PromptsSettings: () => h(DraftPage) }));
 vi.mock("./ExtensionsSettings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./ExtensionsSettings")>()),
   ExtensionsSettings: () => null,
@@ -35,24 +33,6 @@ function SettingsMenu() {
     open,
     onOpenChange: setOpen,
     actions: [{ label: "Example action", onSelect: vi.fn() }],
-  });
-}
-
-function DraftPage() {
-  const [text, setText] = useState("stored");
-  useDraft("prompts", {
-    dirty: text !== "stored",
-    save: () => Promise.resolve(false),
-    revert: () => {
-      setText("stored");
-    },
-  });
-  return h("input", {
-    "aria-label": "Prompt draft",
-    value: text,
-    onChange: (event) => {
-      setText(event.currentTarget.value);
-    },
   });
 }
 
@@ -92,7 +72,7 @@ const sectionTitles = (): (string | null)[] =>
   [...document.querySelectorAll('[role="option"]')].map((entry) => entry.textContent);
 
 describe("full-window Settings", () => {
-  it("lists General, Providers, Models, Agent with Prompts under it, Extensions, Storage and diagnostics, About", () => {
+  it("lists General, Providers, Models, Agent, Extensions, Storage and diagnostics, About", () => {
     const view = mount(h(Harness));
     click(query(view.container, "button"));
     expect(sectionTitles()).toEqual([
@@ -100,12 +80,10 @@ describe("full-window Settings", () => {
       "Providers",
       "Models",
       "Agent",
-      "Prompts",
       "Extensions",
       "Storage and diagnostics",
       "About",
     ]);
-    expect(query(document.body, ".settings-nav-row[data-nested]").textContent).toBe("Prompts");
     view.unmount();
   });
 
@@ -141,12 +119,12 @@ describe("full-window Settings", () => {
     for (const models of ["Default models", "Discussions", "Diagram repair", "Refresh models"]) {
       expect(found(models)).toEqual(["Models"]);
     }
-    for (const agent of ["Agent mode for new specifications", "Let others talk to my agent"]) {
+    for (const agent of ["Edit automatically", "Full access", "Instructions", "Let others talk to my agent"]) {
       expect(found(agent)).toEqual(["Agent"]);
     }
-    // The refiner's model is a default model; its instructions are a prompt.
-    expect(found("Prompt refiner")).toEqual(["Models", "Prompts"]);
-    expect(found("Comment prompts")).toEqual(["Prompts"]);
+    // The refiner has a model only; the default agent mode is chosen per specification.
+    expect(found("Prompt refiner")).toEqual(["Models"]);
+    expect(found("Agent mode for new specifications")).toEqual([]);
     expect(found("Debug diagnostics")).toEqual(["Storage and diagnostics"]);
     expect(found("Safety")).toEqual([]);
     view.unmount();
@@ -180,35 +158,6 @@ describe("full-window Settings", () => {
     expect(document.querySelector(".settings-view")).not.toBeNull();
     pressKey(search, "Escape");
     expect(document.querySelector(".settings-view")).toBeNull();
-    view.unmount();
-  });
-
-  it("keeps a dirty draft through a search with no results and reveals it when Save fails", async () => {
-    const view = mount(h(Harness));
-    click(query(view.container, "button"));
-    const prompts = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
-      (option) => option.textContent === "Prompts",
-    );
-    if (prompts === undefined) throw new Error("No Prompts section");
-    click(prompts);
-    const draft = queryOf(document.body, 'input[aria-label="Prompt draft"]', HTMLInputElement);
-    enterText(draft, "Unsent prompt");
-    const search = queryOf(document.body, 'input[aria-label="Search settings"]', HTMLInputElement);
-    enterText(search, "no matching setting");
-    expect(query(document.body, '[role="status"]').textContent).toContain("No settings match");
-    expect(queryOf(document.body, 'input[aria-label="Prompt draft"]', HTMLInputElement)).toBe(draft);
-    click(query(document.body, 'button[aria-label="Back"]'));
-    const dialog = query(document.body, "dialog[open]");
-    const save = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Save");
-    if (save === undefined) throw new Error("No Save button");
-    await act(async () => {
-      save.click();
-      await Promise.resolve();
-    });
-    expect(search.value).toBe("");
-    expect(query(document.body, "h2").textContent).toBe("Prompts");
-    expect(draft.closest("[hidden]")).toBeNull();
-    expect(draft.value).toBe("Unsent prompt");
     view.unmount();
   });
 

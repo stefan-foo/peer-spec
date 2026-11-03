@@ -1,30 +1,6 @@
 use super::*;
 
 #[test]
-fn draft_is_inserted_once_at_the_placeholder_or_appended() {
-    use super::super::prompts::render_optional_comment;
-    let draft = "Keep literal {{comment}} and {{unknown}} in this draft.";
-    assert_eq!(
-        render_optional_comment("Rewrite concisely.", draft, "/repo", "/spec").unwrap(),
-        format!("Rewrite concisely.\n\n{draft}")
-    );
-    assert_eq!(
-        render_optional_comment("Before\n{{comment}}\nAfter", draft, "/repo", "/spec").unwrap(),
-        format!("Before\n{draft}\nAfter")
-    );
-    assert_eq!(
-        render_optional_comment("In {{repository_path}}", draft, "/repo", "/spec").unwrap(),
-        format!("In /repo\n\n{draft}")
-    );
-    for template in ["{{comment}} {{comment}}", "{{unknown}}", "{{comment", "}}"] {
-        assert!(
-            render_optional_comment(template, draft, "", "").is_err(),
-            "{template}"
-        );
-    }
-}
-
-#[test]
 fn global_settings_round_trip_without_changing_chat_defaults_and_reject_corruption() {
     let root = std::env::temp_dir().join(format!("peer-refinement-{}", uuid::Uuid::new_v4()));
     let app = Workbench::new(root.to_str().unwrap()).unwrap();
@@ -33,7 +9,6 @@ fn global_settings_round_trip_without_changing_chat_defaults_and_reject_corrupti
         PromptRefinementSettings::default()
     );
     let settings = PromptRefinementSettings {
-        instructions: "Preserve intent. Use concise technical English.".into(),
         model: ModelDefault::Explicit {
             selection: InlineChatDefaults {
                 model: crate::agent::ModelRef::codex("refinement-model"),
@@ -45,20 +20,6 @@ fn global_settings_round_trip_without_changing_chat_defaults_and_reject_corrupti
         .unwrap();
     assert_eq!(app.prompt_refinement_settings().unwrap(), settings);
     assert!(app.inline_chat_defaults().unwrap().is_none());
-    let before = std::fs::read(root.join(FILE_NAME)).unwrap();
-    let mut invalid = settings.clone();
-    invalid.instructions = " ".into();
-    assert!(app.save_prompt_refinement_settings(invalid).is_err());
-    assert_eq!(std::fs::read(root.join(FILE_NAME)).unwrap(), before);
-    let mut invalid = settings.clone();
-    invalid.instructions = "{{comment}} and {{comment}}".into();
-    assert!(app.save_prompt_refinement_settings(invalid).is_err());
-    assert_eq!(std::fs::read(root.join(FILE_NAME)).unwrap(), before);
-    let mut with_placeholder = settings;
-    with_placeholder.instructions = "Rewrite {{comment}} concisely.".into();
-    app.save_prompt_refinement_settings(with_placeholder.clone())
-        .unwrap();
-    assert_eq!(app.prompt_refinement_settings().unwrap(), with_placeholder);
     std::fs::write(
         root.join(FILE_NAME),
         r#"{"version":2,"settings":{"instructions":"Rewrite","model":null}}"#,
@@ -106,8 +67,6 @@ fn bounds_and_cancellation_fail_before_provider_execution() {
         .contains("cancelled")
     );
     assert!(!root.join("prompt-refinements").exists());
-    assert!(app.discover_refinement_skills(None, &cancelled).is_err());
-    assert!(!root.join("skill-discovery").exists());
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -189,7 +148,6 @@ fn admission_captures_the_effective_choice_without_requiring_a_provider_default(
     assert_eq!(next.reasoning_effort, second.reasoning_effort);
     assert_eq!(captured.model, first.model);
     let explicit = PromptRefinementSettings {
-        instructions: "Keep these instructions.".into(),
         model: ModelDefault::Explicit {
             selection: first.clone(),
         },
@@ -249,7 +207,6 @@ fn run_admission_refuses_unsupported_inheritance_and_disabled_explicit_provider_
     )
     .unwrap();
     app.save_prompt_refinement_settings(PromptRefinementSettings {
-        instructions: "Rewrite.".into(),
         model: ModelDefault::Explicit {
             selection: InlineChatDefaults {
                 model: crate::agent::ModelRef::codex("explicit"),
@@ -282,6 +239,8 @@ fn malformed_legacy_settings_are_typed_errors_and_never_replaced() {
         r#"{"version":2,"settings":{"instructions":"Rewrite.","model":null}}"#,
         r#"{"version":2,"settings":{"instructions":"Rewrite.","model":{"kind":"inherit","selection":null}}}"#,
         r#"{"version":3,"settings":{"instructions":"Rewrite.","model":{"kind":"inherit"}}}"#,
+        r#"{"version":4,"settings":{"model":{"kind":"inherit"}}}"#,
+        r#"{"settings":{"model":{"kind":"inherit"}}}"#,
     ] {
         std::fs::write(&path, invalid).unwrap();
         assert!(matches!(
@@ -289,6 +248,39 @@ fn malformed_legacy_settings_are_typed_errors_and_never_replaced() {
             Err(WorkbenchError::InvalidInput(_))
         ));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+    }
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// SPEC-035 D11: the editable instructions are gone; an earlier file keeps its model, loses its
+/// instructions and is rewritten as the current version when it is read.
+#[test]
+fn earlier_files_keep_their_model_and_lose_their_instructions() {
+    let root = std::env::temp_dir().join(format!("peer-refinement-{}", uuid::Uuid::new_v4()));
+    let app = Workbench::new(root.to_str().unwrap()).unwrap();
+    let path = root.join(FILE_NAME);
+    let explicit = PromptRefinementSettings {
+        model: ModelDefault::Explicit {
+            selection: InlineChatDefaults {
+                model: crate::agent::ModelRef::codex("refiner"),
+                reasoning_effort: "low".into(),
+            },
+        },
+    };
+    let model = serde_json::to_value(&explicit.model).unwrap();
+    for earlier in [
+        serde_json::json!({"version":2,"settings":{"instructions":"Rewrite it.","model":model}}),
+        serde_json::json!({"version":1,"settings":{"instructions":"Rewrite it.","model":
+            {"model":{"provider":"codex","model_id":"refiner"},"reasoning_effort":"low"}}}),
+    ] {
+        std::fs::write(&path, earlier.to_string()).unwrap();
+        assert_eq!(app.prompt_refinement_settings().unwrap(), explicit);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["version"], 3);
+        assert!(saved["settings"].get("instructions").is_none());
+        assert_eq!(app.prompt_refinement_settings().unwrap(), explicit);
     }
     drop(app);
     std::fs::remove_dir_all(root).unwrap();

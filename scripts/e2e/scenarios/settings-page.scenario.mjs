@@ -181,7 +181,7 @@ export async function run(app) {
     throw new StepFailure("Workspace commands changed the mounted workspace behind Settings.");
   }
   const titles = await sectionTitles(window);
-  if (JSON.stringify(titles) !== JSON.stringify(["General", "Providers", "Models", "Agent", "Prompts", "Extensions", "Storage and diagnostics", "About"])) {
+  if (JSON.stringify(titles) !== JSON.stringify(["General", "Providers", "Models", "Agent", "Extensions", "Storage and diagnostics", "About"])) {
     throw new StepFailure(`The sections are ${JSON.stringify(titles)}.`);
   }
   await window.screenshot("01-settings");

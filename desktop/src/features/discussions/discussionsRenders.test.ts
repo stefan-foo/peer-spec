@@ -153,6 +153,8 @@ const composerState: ComposerState = {
   ask: null,
   turn_answers_only: false,
   unsandboxed_commands: false,
+  access: "review_changes",
+  commands_allowed: false,
   to_notice: null,
   to_unavailable: null,
   attachments_unavailable: null,
