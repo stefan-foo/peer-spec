@@ -24,6 +24,7 @@ merged into it again once its validation finishes.
 | T7 | Add-on notes and scenarios | D10 | with T4 and T5 | pending |
 | T10 | Instructions in place of prompt templates (core and Settings) | D11 | with T5 | pending |
 | T9 | Git branches in one popover (no separate dialog) | user request 2026-11-03 | ui-git | done (typecheck only) |
+| T13 | Inline design recommendations: option previews rendered in the design's context; choosing one applies it | D12 | design-options | in progress |
 | T8 | Validation, docs, review, merge | all | main session | pending |
 
 ## Hand-offs between lanes
