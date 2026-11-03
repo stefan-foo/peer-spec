@@ -1474,7 +1474,7 @@ fn claude_full_access_allows_permission_requests_without_holding_them() {
     ]}));
     claude
         .app
-        .save_access_seed(crate::agent::Access::FullAccess)
+        .save_default_access(crate::agent::Access::FULL)
         .unwrap();
     let run = claude.finished(AgentActionIntent::Answer);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
@@ -2319,7 +2319,7 @@ fn direct_project_file_hook_enforces_the_boundary_under_full_access() {
     }));
     claude
         .app
-        .save_access_seed(crate::agent::Access::FullAccess)
+        .save_default_access(crate::agent::Access::FULL)
         .unwrap();
     let draft = claude
         .app

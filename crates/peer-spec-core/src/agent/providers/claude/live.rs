@@ -63,7 +63,7 @@ pub(in crate::agent) struct LaunchIdentity {
 }
 
 /// What a context's Claude Code session at a [`SessionPlace`] is started with: the invocation
-/// (the grant of the place's writable folder, the Settings' web access and approvals) and the
+/// (the grant of the place's writable folder, the Settings' web access and the turn's mode) and the
 /// identity a reused process must match. Built the same for a turn and for Compact now.
 pub(in crate::agent) struct SessionLaunch<'a> {
     pub invocation: Invocation<'a>,
@@ -113,7 +113,7 @@ impl<'a> SessionLaunch<'a> {
                 ],
             ),
             web: settings.claude_web,
-            permission_mode: PermissionMode::Default,
+            permission_mode: PermissionMode::for_turn(place.access),
             mcp_servers,
             parent_workspace: place.parent_workspace,
         };

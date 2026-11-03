@@ -49,9 +49,9 @@
 //! (`require_editing_admission`), so a stale state can enable a send that is then refused with
 //! the matching typed error, never the other way round.
 use super::{
-    Access, AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, CompactCommand,
-    CompactUnavailableReason, InputSupport, ModelRef, ProviderKind, choice, compaction,
-    persistence,
+    Access, AgentConfiguration, AgentMode, AgentModel, ClaudeCodeSettings, CodexSettings,
+    CompactCommand, CompactUnavailableReason, InputSupport, ModelRef, ProviderKind,
+    SpecificationChanges, choice, compaction, persistence,
     providers::codex::executable,
     repository::RepositoryContext,
     requests::{PersonAgent, RecipientUnavailable, agent_unavailable},
@@ -86,6 +86,10 @@ pub struct ComposerSelection {
     pub reasoning_effort: String,
 }
 
+/// Why the specification changes cannot be chosen at full access
+/// ([`ComposerState::specification_changes_locked`]).
+const FULL_ACCESS_APPLIES_DIRECTLY: &str = "Full access applies changes directly";
+
 /// Why the composer cannot send now. Interfaces map each reason to text and, where it applies, to
 /// the action that resolves it; none is a transient interface state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -103,6 +107,9 @@ pub enum SendUnavailableReason {
     /// The model does not support the selected reasoning effort. `model` is the provider's model
     /// identifier.
     EffortUnsupported { model: String, effort: String },
+    /// The discussion's own mode is one its model's provider does not offer (auto review on
+    /// OpenCode); `detail` names the choice to make. The admission refuses it the same way.
+    ModeUnavailable { detail: String },
     /// The specification's selected editing mode is not effective yet and this discussion has no
     /// waiting request to update; finish or resolve existing editing work first. Ask remains
     /// available.
@@ -135,9 +142,26 @@ pub struct ComposerState {
     pub waiting_job_id: Option<String>,
     /// The choice the next submission would use; absent while no provider is configured.
     pub selection: Option<ComposerSelection>,
-    /// The access the next turn runs at (SPEC-035 D2): the discussion's own choice, else the seed
-    /// of new discussions.
-    pub access: Access,
+    /// The mode the next turn runs in: the discussion's own ([`Self::mode_overridden`]), else the
+    /// default of the selected model's provider (Ask while no provider is selected).
+    pub mode: AgentMode,
+    /// The discussion chose its own mode; "Use default" resets it.
+    pub mode_overridden: bool,
+    /// Why the selected model's provider does not offer auto review, or `None` when it does or no
+    /// provider is selected.
+    pub auto_review_unavailable: Option<String>,
+    /// What the next turn does with its changes of the specification: the discussion's own
+    /// choice, else the default, and always applied directly at full access. `None` where no
+    /// specification is involved (a project's discussion and the Home composer), whose turns
+    /// change their project directly.
+    pub specification_changes: Option<SpecificationChanges>,
+    /// The discussion chose its own specification changes; "Use default" resets it. Always
+    /// `false` where [`Self::specification_changes`] is `None`.
+    pub specification_changes_overridden: bool,
+    /// Why the specification changes cannot be chosen now (the mode is full access, which
+    /// applies them directly); `None` when they can, or where [`Self::specification_changes`] is
+    /// `None`.
+    pub specification_changes_locked: Option<String>,
     /// The discussion allows commands where no sandbox confines them, which the Access menu
     /// shows as a checked row ([`ComposerPreferences::commands_allowed`]).
     pub commands_allowed: bool,
@@ -234,8 +258,12 @@ pub(super) enum Provider {
 #[derive(Clone, Debug)]
 pub(super) struct ComposerFacts {
     pub preferences: ComposerPreferences,
-    /// The access new discussions start with, which a discussion without its own choice follows.
-    pub access_seed: Access,
+    /// The saved provider settings, whose defaults a discussion without its own mode or
+    /// specification changes follows.
+    pub settings: persistence::ProviderSettings,
+    /// The discussion belongs to a specification, the only place specification changes mean
+    /// anything.
+    pub specification_scoped: bool,
     pub selected_mode: EditingMode,
     pub effective_mode: EditingMode,
     pub worker_override: Option<(ModelRef, String)>,
@@ -314,6 +342,22 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     // editing mode (SPEC-016 D22, DD-13a): it waits for the turn or steers it, so it needs no new
     // admission now; its delivery is admitted, and refused with the reason, when the turn ends.
     let follows_turn = facts.turn_run_id.is_some();
+    let selected_provider = selection.as_ref().map(|selection| selection.model.provider);
+    // The access the next turn's admission resolves; without a selected provider (nothing can be
+    // sent) the mode is the discussion's own or Ask.
+    let access = match selected_provider {
+        Some(provider) => facts.settings.resolved(&facts.preferences, provider),
+        None => Access::new(
+            facts.preferences.mode.unwrap_or(AgentMode::Ask),
+            facts
+                .preferences
+                .specification_changes
+                .unwrap_or(facts.settings.specification_changes),
+        ),
+    };
+    let specification_changes = facts
+        .specification_scoped
+        .then(|| access.specification_changes());
     let send_unavailable = if !agent || follows_turn {
         None
     } else if agent
@@ -325,7 +369,11 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
             selected_mode: facts.selected_mode,
         })
     } else {
-        provider_reason(&facts.provider, selection.as_ref())
+        provider_reason(&facts.provider, selection.as_ref()).or_else(|| {
+            selected_provider
+                .and_then(|provider| provider.mode_unavailable(access.mode()))
+                .map(|detail| SendUnavailableReason::ModeUnavailable { detail })
+        })
     };
     let image_input = selection
         .as_ref()
@@ -365,7 +413,15 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
                     _ => false,
                 }),
         selection,
-        access: facts.preferences.access.unwrap_or(facts.access_seed),
+        mode: access.mode(),
+        mode_overridden: facts.preferences.mode.is_some(),
+        auto_review_unavailable: selected_provider
+            .and_then(|provider| provider.mode_unavailable(AgentMode::AutoReview)),
+        specification_changes,
+        specification_changes_overridden: specification_changes.is_some()
+            && facts.preferences.specification_changes.is_some(),
+        specification_changes_locked: (specification_changes.is_some() && access.is_full())
+            .then(|| FULL_ACCESS_APPLIES_DIRECTLY.to_owned()),
         commands_allowed: facts.preferences.commands_allowed,
     }
 }
@@ -791,8 +847,9 @@ impl Workbench {
             draft_empty: rows.draft_empty,
             agents,
             to_unavailable,
+            specification_scoped: matches!(rows.owner, DiscussionOwner::Specification { .. }),
             preferences: rows.preferences,
-            access_seed: settings.access,
+            settings,
             selected_mode: rows.selected_mode,
             effective_mode: rows.effective_mode,
             worker_override: rows.worker_override,

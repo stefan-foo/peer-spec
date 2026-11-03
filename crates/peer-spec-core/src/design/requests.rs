@@ -19,6 +19,7 @@
 //! Depends on `storage`, `anchors`, `conversations`, `discussions` and the views' accounting;
 //! `agent` calls [`request_context`](super::request_context) for the turn context.
 use super::views::{BlockedReason, DesignViewAccounting};
+use crate::design_protocol::PlaceReason;
 use crate::agent::{AgentChoice, SubmitReceipt};
 use crate::anchors::{
     AnchorKind, DesignPoint, ElementPlace, ElementScope, Region, SourceAnchor, StandIn,
@@ -431,19 +432,92 @@ pub struct DesignPlaceDetails {
     pub role: String,
     /// The accessible name computed from markup.
     pub name: String,
+    /// The nearest component around an element place (a point's element included); `None` for
+    /// a screen or an area, and for places kept before components were reported, whose details
+    /// have no such field.
+    #[serde(default)]
+    pub component: Option<DesignPlaceComponent>,
+}
+
+/// The nearest component around a pointed element (design §6), as the probe found it in the
+/// live page: the closest ancestor-or-self that is a meaningful unit (a table, form, list,
+/// landmark, widget role or repeated structure) below the size cutoff, with where the element
+/// sits in it. Reported by the frame and sent to the agent as reported, never used to decide a
+/// write; only `offset` is checked, as a start tag of the place's revision, and it follows the
+/// place when a changed design relocates it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DesignPlaceComponent {
+    /// The start tag of the component's place: its own, or its nearest ancestor's with one when
+    /// `reason` says it has none (made by script or added by the browser).
+    pub offset: u64,
+    pub reason: PlaceReason,
+    /// The component's tag name in the page (lowercase).
+    pub tag: String,
+    /// Its accessible role computed from markup; empty for none.
+    pub role: String,
+    /// Its accessible name, or the text of its first heading or caption; may be empty.
+    pub name: String,
+    /// How many child elements it has (a table: its rows).
+    pub children: u32,
+    pub bounds: DesignPlaceBox,
+    /// The position, from 1, of the component's child that holds the element among its
+    /// children; `None` when the element is the component itself or a table cell.
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<u32>))]
+    pub item: Option<u32>,
+    /// The table cell the element is (or is in), when the component is its table.
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<DesignPlaceCell>))]
+    pub cell: Option<DesignPlaceCell>,
+}
+
+/// A table cell's row and column (from 1) and the header texts of both; empty without one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DesignPlaceCell {
+    pub row: u32,
+    pub column: u32,
+    pub row_header: String,
+    pub column_header: String,
+}
+
+impl DesignPlaceComponent {
+    fn validate(&self) -> Result<(), WorkbenchError> {
+        validate_box(&self.bounds)?;
+        bounded_text("A component's tag", &self.tag)?;
+        bounded_text("A component's role", &self.role)?;
+        bounded_text("A component's name", &self.name)?;
+        if let Some(cell) = &self.cell {
+            bounded_text("A row header", &cell.row_header)?;
+            bounded_text("A column header", &cell.column_header)?;
+        }
+        Ok(())
+    }
+}
+
+fn validate_box(bounds: &DesignPlaceBox) -> Result<(), WorkbenchError> {
+    if [bounds.x, bounds.y, bounds.width, bounds.height]
+        .iter()
+        .all(|value| value.is_finite())
+    {
+        return Ok(());
+    }
+    Err(WorkbenchError::InvalidInput(
+        "A place's box has a coordinate that is not a number.".into(),
+    ))
 }
 
 impl DesignPlaceDetails {
     fn validate(&self) -> Result<(), WorkbenchError> {
         self.viewport.validate()?;
-        if let Some(bounds) = &self.bounds
-            && ![bounds.x, bounds.y, bounds.width, bounds.height]
-                .iter()
-                .all(|value| value.is_finite())
-        {
-            return Err(WorkbenchError::InvalidInput(
-                "A place's box has a coordinate that is not a number.".into(),
-            ));
+        if let Some(bounds) = &self.bounds {
+            validate_box(bounds)?;
+        }
+        if let Some(component) = &self.component {
+            component.validate()?;
         }
         if self.styles.len() > MAXIMUM_STYLES {
             return Err(WorkbenchError::Limit(format!(
@@ -468,6 +542,9 @@ struct StoredDetails {
     styles: BTreeMap<String, String>,
     role: String,
     name: String,
+    /// Absent in places stored before components were reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    component: Option<DesignPlaceComponent>,
     not_found: bool,
 }
 
@@ -479,6 +556,7 @@ impl StoredDetails {
             styles: details.styles.clone(),
             role: details.role.clone(),
             name: details.name.clone(),
+            component: details.component.clone(),
             not_found,
         }
     }
@@ -491,6 +569,7 @@ impl StoredDetails {
                 styles: self.styles,
                 role: self.role,
                 name: self.name,
+                component: self.component,
             },
             self.not_found,
         )
@@ -657,7 +736,8 @@ pub struct CapturedPicture {
     pub screen_path: String,
     /// The variant shown (1–3) for a Variations request; `None` for every other action.
     pub variant: Option<u8>,
-    /// The number of the point or area this picture is a close-up of (SPEC-034 D8); `None` for
+    /// The number of the element, point or area this picture is a close-up of (SPEC-034 D8);
+    /// `None` for
     /// the picture of the whole screen.
     pub place: Option<u8>,
     pub result: CaptureResult,
@@ -746,7 +826,8 @@ enum PreparedContent {
 
 /// Checks the pictures of a request whose places are `places` (REQ-183): at most
 /// [`MAXIMUM_PICTURES`], each of a screen a place is on, once per screen, variant and close-up, a
-/// variant only for Variations, a close-up only of a point or area on that screen (SPEC-034 D8),
+/// variant only for Variations, a close-up only of an element, point or area on that screen
+/// (SPEC-034 D8; an element's close-up shows its component),
 /// a failure with a reason, and each image through
 /// [`crate::attachments::inspect`] as a PNG or JPEG of at most [`MAXIMUM_PICTURE_EDGE`] pixels a
 /// side, named `screen-‹n›.png` (or `.jpg`) by its order. Errors: `Limit` for too many pictures,
@@ -793,14 +874,12 @@ fn prepare_pictures(
             let shown = places.iter().any(|place| {
                 place.number == number
                     && place.screen_path == screen_path
-                    && matches!(
-                        place.target,
-                        DesignPlaceTarget::Point { .. } | DesignPlaceTarget::Area { .. }
-                    )
+                    && !matches!(place.target, DesignPlaceTarget::Screen)
             });
             if !shown || picture.variant.is_some() {
                 return Err(WorkbenchError::InvalidInput(
-                    "A close-up is of a point or area of the request on its screen.".into(),
+                    "A close-up is of an element, point or area of the request on its screen."
+                        .into(),
                 ));
             }
         }
@@ -1246,6 +1325,83 @@ fn full_draft(connection: &Connection, row: DraftRow) -> Result<DesignDraft, Wor
     })
 }
 
+/// The source map of the design `bytes`; a design that is not UTF-8 or cannot be mapped is
+/// refused with `refusal` (the person's input, or a retained revision that needs recovery).
+pub(super) fn parse_map(
+    bytes: &[u8],
+    refusal: fn(String) -> WorkbenchError,
+) -> Result<super::source_map::SourceMap<'_>, WorkbenchError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| refusal("A design is not UTF-8.".into()))?;
+    super::source_map::SourceMap::parse(text).map_err(|error| refusal(error.to_string()))
+}
+
+/// Checks that a component's offset is a start tag of its place's design `source`, as the view
+/// checked it when the frame reported it.
+fn check_component_offset(source: &[u8], offset: u64) -> Result<(), WorkbenchError> {
+    let map = parse_map(source, WorkbenchError::InvalidInput)?;
+    usize::try_from(offset)
+        .ok()
+        .and_then(|offset| map.element_at(offset))
+        .map(|_| ())
+        .ok_or_else(|| {
+            WorkbenchError::InvalidInput(
+                "A place's component is not a start tag of its design.".into(),
+            )
+        })
+}
+
+/// Where the component at `component` in `before` is in `after`, for a place whose element moved
+/// from `before_element` to `after_element`: as many source parents above the element as before.
+/// `None` when the component did not hold the element in `before` or the element has fewer
+/// ancestors in `after`. Errors: a design that is not UTF-8 or cannot be mapped.
+fn relocated_component(
+    before: &[u8],
+    after: &[u8],
+    before_element: u64,
+    after_element: u64,
+    component: u64,
+) -> Result<Option<u64>, WorkbenchError> {
+    use super::source_map::SourceMap;
+    let (before, after) = (
+        parse_map(before, WorkbenchError::RecoveryRequired)?,
+        parse_map(after, WorkbenchError::RecoveryRequired)?,
+    );
+    let element_at = |map: &SourceMap<'_>, offset: u64| {
+        usize::try_from(offset)
+            .ok()
+            .and_then(|offset| map.element_at(offset))
+            .map(super::source_map::SourceElement::id)
+    };
+    let (Some(mut from), Some(mut to)) = (
+        element_at(&before, before_element),
+        element_at(&after, after_element),
+    ) else {
+        return Ok(None);
+    };
+    let mut levels = 0_usize;
+    loop {
+        let Some(element) = before.element(from) else {
+            return Ok(None);
+        };
+        if element.offset() as u64 == component {
+            break;
+        }
+        let Some(parent) = element.parent() else {
+            return Ok(None);
+        };
+        from = parent;
+        levels += 1;
+    }
+    for _ in 0..levels {
+        let Some(parent) = after.element(to).and_then(super::source_map::SourceElement::parent)
+        else {
+            return Ok(None);
+        };
+        to = parent;
+    }
+    Ok(after.element(to).map(|element| element.offset() as u64))
+}
+
 fn stale_design_draft() -> WorkbenchError {
     WorkbenchError::Conflict("The design draft changed. Reload it and try again.".into())
 }
@@ -1559,6 +1715,21 @@ impl Workbench {
             )?;
             match checked.resolve_current(&snapshot, Some(&source)) {
                 crate::anchors::AnchorResolution::Attached(attachment) => {
+                    if let Some(component) = &mut place.details.component {
+                        let before = place.anchor.range().start();
+                        match relocated_component(
+                            &source,
+                            snapshot.source(),
+                            before,
+                            attachment.range().start(),
+                            component.offset,
+                        )? {
+                            Some(offset) => component.offset = offset,
+                            // The component no longer holds the element as it did: the place
+                            // keeps its element without it.
+                            None => place.details.component = None,
+                        }
+                    }
                     let target = match &place.target {
                         DesignPlaceTarget::Element { stand_in, .. } => DesignPlaceTarget::Element {
                             offset: attachment.range().start(),
@@ -1941,6 +2112,9 @@ impl Workbench {
             .target
             .capture(snapshot)
             .map_err(crate::anchor_error)?;
+        if let Some(component) = &place.details.component {
+            check_component_offset(snapshot.source(), component.offset)?;
+        }
         if !*installed {
             self.core
                 .objects()

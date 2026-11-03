@@ -23,7 +23,8 @@ fn the_recipient_is_stored_by_kind_and_round_trips() {
         let stored = serde_json::to_value(&preferences).unwrap();
         assert_eq!(
             stored,
-            serde_json::json!({"to": kind, "model": null, "access": null, "commands_allowed": false})
+            serde_json::json!({"to": kind, "model": null, "mode": null,
+                "specification_changes": null, "commands_allowed": false})
         );
         assert_eq!(
             serde_json::from_value::<ComposerPreferences>(stored).unwrap(),
@@ -63,21 +64,22 @@ fn another_persons_agent_must_name_another_person() {
     }
 }
 
-/// SPEC-035 D2: a discussion's newly chosen access also seeds new discussions, except full
-/// access, which the discussion keeps without seeding; allowing its commands sets only its flag.
+/// A discussion's own mode and specification changes stay its own: the Settings defaults new
+/// discussions follow are unchanged. Allowing its commands sets only its flag.
 #[test]
-fn a_chosen_access_seeds_new_discussions_except_full_access() {
+fn chosen_mode_and_specification_changes_stay_the_discussions_own() {
     let fixture = crate::review::test_support::ProposalFixture::new();
     let app = fixture.app();
     let draft = app
         .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
         .unwrap();
-    let choose = |access: Access| {
+    let choose = |mode: AgentMode, changes: SpecificationChanges| {
         app.save_composer_preferences(
             &draft.id,
             ComposerPreferences {
                 to: ComposerRecipient::OwnAgent,
-                access: Some(access),
+                mode: Some(mode),
+                specification_changes: Some(changes),
                 ..ComposerPreferences::default()
             },
         )
@@ -90,11 +92,24 @@ fn a_chosen_access_seeds_new_discussions_except_full_access() {
         )
         .unwrap()
     };
-    choose(Access::EditAutomatically);
-    assert_eq!(app.access_seed().unwrap(), Access::EditAutomatically);
-    choose(Access::FullAccess);
-    assert_eq!(discussion().access, Some(Access::FullAccess));
-    assert_eq!(app.access_seed().unwrap(), Access::EditAutomatically);
+    let defaults = || {
+        (
+            app.provider_mode(crate::agent::ProviderKind::Codex)
+                .unwrap()
+                .mode,
+            app.default_specification_changes().unwrap(),
+        )
+    };
+    choose(AgentMode::AutoReview, SpecificationChanges::ApplyDirectly);
+    choose(AgentMode::FullAccess, SpecificationChanges::ApplyDirectly);
+    assert_eq!(
+        (discussion().mode, discussion().specification_changes),
+        (
+            Some(AgentMode::FullAccess),
+            Some(SpecificationChanges::ApplyDirectly)
+        )
+    );
+    assert_eq!(defaults(), (AgentMode::Ask, SpecificationChanges::Review));
     assert!(!discussion().commands_allowed);
     // Only an approval card turns the allowance on; a save may keep it or turn it off.
     assert!(matches!(
@@ -102,7 +117,7 @@ fn a_chosen_access_seeds_new_discussions_except_full_access() {
             &draft.id,
             ComposerPreferences {
                 to: ComposerRecipient::OwnAgent,
-                access: Some(Access::FullAccess),
+                mode: Some(AgentMode::FullAccess),
                 commands_allowed: true,
                 ..ComposerPreferences::default()
             },
@@ -115,7 +130,7 @@ fn a_chosen_access_seeds_new_discussions_except_full_access() {
     )
     .unwrap();
     assert!(discussion().commands_allowed);
-    assert_eq!(discussion().access, Some(Access::FullAccess));
+    assert_eq!(discussion().mode, Some(AgentMode::FullAccess));
 }
 
 /// A reply draft's row stores its choices in the current encoding, not the column default: the

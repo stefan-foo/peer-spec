@@ -1042,12 +1042,16 @@ fn places_named_by_the_frame_must_be_start_tags_of_the_revision() {
                          { "tag": clicked, "id": "", "classes": "" }],
                 "text": "Pay", "content": "Pay", "bounds": bounds, "styles": styles,
                 "role": "paragraph", "name": "", "shift": true, "double": false,
+                "component": null,
             }),
         )
     };
 
     assert_eq!(
-        check("hover", json!({ "offset": paragraph, "bounds": bounds })),
+        check(
+            "hover",
+            json!({ "offset": paragraph, "bounds": bounds, "component": null })
+        ),
         DesignMessage::Hover {
             offset: Some(paragraph),
             bounds: Some(DesignBounds {
@@ -1056,13 +1060,18 @@ fn places_named_by_the_frame_must_be_start_tags_of_the_revision() {
                 width: 100.0,
                 height: 20.0,
             }),
+            component: None,
         }
     );
     assert_eq!(
-        check("hover", json!({ "offset": null, "bounds": null })),
+        check(
+            "hover",
+            json!({ "offset": null, "bounds": null, "component": null })
+        ),
         DesignMessage::Hover {
             offset: None,
             bounds: None,
+            component: None,
         }
     );
     // Inside a tag, in text and past the end are no places.
@@ -1070,7 +1079,7 @@ fn places_named_by_the_frame_must_be_start_tags_of_the_revision() {
         assert_eq!(
             rejected(check(
                 "hover",
-                json!({ "offset": offset, "bounds": bounds })
+                json!({ "offset": offset, "bounds": bounds, "component": null })
             )),
             format!("{offset} is not a start tag of the design on screen")
         );
@@ -1110,6 +1119,42 @@ fn places_named_by_the_frame_must_be_start_tags_of_the_revision() {
         pick(body, "browserAdded", "div"),
         DesignMessage::Rejected { .. }
     ));
+    // A component the frame reports names a start tag of the revision as well.
+    let component = |offset: u32| {
+        json!({ "offset": offset, "reason": "own", "tag": "body", "role": "", "name": "",
+                "children": 1, "bounds": bounds, "item": 1, "cell": null })
+    };
+    assert_eq!(
+        rejected(check(
+            "hover",
+            json!({ "offset": paragraph, "bounds": bounds, "component": component(body + 1) })
+        )),
+        format!("{} is not a start tag of the design on screen", body + 1)
+    );
+    let DesignMessage::Hover {
+        component: Some(hovered),
+        ..
+    } = check(
+        "hover",
+        json!({ "offset": paragraph, "bounds": bounds, "component": component(body) }),
+    )
+    else {
+        panic!("a hover with its component is accepted");
+    };
+    assert_eq!(hovered.offset, u64::from(body));
+    assert_eq!(
+        rejected(check(
+            "pick",
+            json!({
+                "offset": paragraph, "reason": "own",
+                "path": [{ "tag": "p", "id": "", "classes": "" }],
+                "text": "Pay", "content": "Pay", "bounds": bounds, "styles": styles,
+                "role": "paragraph", "name": "", "shift": false, "double": false,
+                "component": component(body + 1),
+            }),
+        )),
+        format!("{} is not a start tag of the design on screen", body + 1)
+    );
 
     assert_eq!(
         check("clear", json!({ "shift": false })),

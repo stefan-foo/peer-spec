@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 
 import type { ProviderKind } from "../../generated/bindings";
 import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
+import { ProviderModeRow, modeSearchTerms } from "./ProviderModeRow";
 import { WebAccessRow, webAccessLabel } from "./WebAccessRow";
 import { DetailRow } from "./DetailRow";
 
@@ -35,21 +36,31 @@ function CodexOptions(): ReactElement {
       <IntegrationSwitchRow label="Plugins" field="plugins_enabled" info={pluginsInfo} runsOutsideSandbox />
       <IntegrationSwitchRow label="Skills" field="skills_enabled" />
       <WebAccessRow provider="codex" />
+      <ProviderModeRow provider="codex" />
     </>
   );
 }
 
-/** Claude Code's own options: whether its turns may use the web (SPEC-026 D6). Its commands follow the discussion's access (SPEC-035 D1). */
+/** Claude Code's own options: whether its turns may use the web (SPEC-026 D6) and its default mode. */
 function ClaudeCodeOptions(): ReactElement {
-  return <WebAccessRow provider="claude" />;
+  return (
+    <>
+      <WebAccessRow provider="claude" />
+      <ProviderModeRow provider="claude" />
+    </>
+  );
 }
 
-/** OpenCode has no command sandbox; its commands ask the person unless the discussion has full access or allows them. */
+/**
+ * OpenCode has no command sandbox; its commands ask the person unless the turn has full access or
+ * the discussion allows them. It has no reviewer, so its modes are Ask and Full access.
+ */
 function OpenCodeOptions(): ReactElement {
   return (
     <>
       <DetailRow label="Commands" value={<span className="settings-tag">Not sandboxed</span>} />
       <WebAccessRow provider="opencode" />
+      <ProviderModeRow provider="opencode" />
     </>
   );
 }
@@ -65,15 +76,15 @@ interface ProviderOptionsDefinition {
 const options: Readonly<Record<ProviderKind, ProviderOptionsDefinition>> = {
   codex: {
     content: CodexOptions,
-    searchTerms: ["MCP servers", "Plugins", "Skills", webAccessLabel],
+    searchTerms: ["MCP servers", "Plugins", "Skills", webAccessLabel, ...modeSearchTerms],
   },
   claude: {
     content: ClaudeCodeOptions,
-    searchTerms: [webAccessLabel],
+    searchTerms: [webAccessLabel, ...modeSearchTerms],
   },
   opencode: {
     content: OpenCodeOptions,
-    searchTerms: ["Commands", "Not sandboxed", webAccessLabel],
+    searchTerms: ["Commands", "Not sandboxed", webAccessLabel, ...modeSearchTerms],
   },
 };
 

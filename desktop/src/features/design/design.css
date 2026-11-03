@@ -337,6 +337,35 @@
   border: 1px solid var(--color-accent);
 }
 
+/* The nearest component of the element under the pointer (design §6), with its tag and name. */
+.design-mark[data-kind="component"] {
+  border: 1px dashed var(--color-accent);
+}
+
+.design-component-label {
+  position: absolute;
+  bottom: 100%;
+  left: -1px;
+  max-width: 240px;
+  padding: 1px var(--space-2);
+  margin-bottom: 2px;
+  overflow: hidden;
+  font-size: var(--font-size-mini);
+  line-height: 14px;
+  color: var(--color-accent-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--color-accent);
+  border-radius: 3px;
+}
+
+.design-component-label[data-inside] {
+  top: 2px;
+  bottom: auto;
+  left: 2px;
+  margin-bottom: 0;
+}
+
 .design-mark[data-kind="selection"] {
   background: color-mix(in srgb, var(--color-accent) 10%, transparent);
   border: 2px solid var(--color-accent);
@@ -370,7 +399,7 @@
   box-shadow: 0 1px 3px rgb(0 0 0 / 30%);
 }
 
-/* The pointing tool's layer takes the pointer above the frame (AreaLayer); the overlay's badges stay above it. */
+/* A canvas's Area layer takes the pointer above the screens (AreaLayer); the overlay's badges stay above it. */
 .design-area-layer {
   position: absolute;
   inset: 0;
