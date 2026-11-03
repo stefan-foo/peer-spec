@@ -1,4 +1,4 @@
-// SPEC-034 D9, pages as PDF and on paper: the Export submenu of the Design menu holds PNG…, PDF… and Print…;
+// SPEC-034 D9, pages as PDF and on paper: the Export submenu of the Design menu holds PNG…, PDF… and Print…, also from the floating bar's "…" menu in full screen;
 // PDF… saves the whole page of a tall design as an A4 PDF of several pages; Print… opens the engine's
 // print dialog over a window that shows the design alone, and that window closes once the dialog is
 // cancelled. A Markdown document's "…" menu has Export as PDF… and Print… the same way. The Save
@@ -142,6 +142,26 @@ export async function run(app) {
   await chooseMenuEntry(window, "Print…");
   await printAndCancel(app, /^http:\/\/peerspec-design\.localhost\/[0-9a-f]{32}\/.*tall\.html$/, "02-design-print-dialog");
   await window.screenshot("03-after-design-print");
+
+  // Full screen hides the document bar: the floating bar's "…" menu offers the same Export submenu.
+  await window.click(`${DESIGN_BAR} button[aria-label="Full screen"]`);
+  await window.waitForSelector(".design-floating-bar");
+  check(await window.evaluate(`document.querySelector('.design-floating-bar button[aria-label="Export"]') === null`), "The floating bar has a standalone Export button.");
+  await window.click('.design-floating-bar button[aria-label="More design controls"]');
+  await window.waitForSelector('[role="menu"]');
+  await chooseMenuEntry(window, "Export");
+  await window.waitUntil("the Export submenu", () => window.evaluate(`document.querySelectorAll('[role="menu"]').length === 2`));
+  const fullScreenEntries = await window.evaluate(`[...[...document.querySelectorAll('[role="menu"]')].at(-1).querySelectorAll(".ps-menu-item")].map((item) => ({ label: item.querySelector(".ps-menu-label")?.textContent, disabled: item.disabled }))`);
+  check(
+    JSON.stringify(fullScreenEntries.map((entry) => entry.label)) === JSON.stringify(["PNG…", "PDF…", "Print…"]) && fullScreenEntries.every((entry) => !entry.disabled),
+    `In full screen the Export menu holds ${JSON.stringify(fullScreenEntries)}; expected PNG…, PDF… and Print…, all available.`,
+  );
+  await window.screenshot("03b-full-screen-export-menu");
+  await window.press("Escape");
+  await window.press("Escape");
+  await window.waitUntil("the menus to close", () => window.evaluate(`document.querySelector('[role="menu"]') === null`));
+  await window.click('.design-floating-bar button[aria-label="Exit full screen"]');
+  await window.waitForSelector(DESIGN_BAR);
 
   // A Markdown document's … menu.
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
