@@ -1,17 +1,12 @@
 import { useState } from "react";
 
 import { commandShortcutLabel } from "../../app/appCommands";
-import type { PageExportAction } from "../../app/usePageExport";
-import { Button, Icon, type MenuItemAction, MenuButton } from "../../components";
+import { Button, Icon, MenuButton } from "../../components";
 import { useDiscussionScope } from "../discussions/DiscussionsContext";
 import { useDesignMode } from "./DesignMode";
+import { exportSubmenu } from "./designExportMenu";
 
 import "./design.css";
-
-/** An Export entry: disabled with the reason as its tooltip while it cannot run. */
-function exportEntry(label: string, action: PageExportAction): MenuItemAction {
-  return { label, disabled: action.disabled, title: action.unavailable ?? undefined, onSelect: action.onSelect };
-}
 
 /**
  * The split button in the pointer control's slot of the document bar while a design is open
@@ -48,18 +43,7 @@ export function DesignButton() {
         onOpenChange={setMenuOpen}
         actions={[
           { label: "Open in browser", onSelect: openInBrowser },
-          ...(designExport === null
-            ? []
-            : [
-                {
-                  label: "Export",
-                  submenu: [
-                    exportEntry("PNG…", designExport.png),
-                    exportEntry("PDF…", designExport.pdf),
-                    exportEntry("Print…", designExport.print),
-                  ],
-                },
-              ]),
+          ...(designExport === null ? [] : [exportSubmenu(designExport)]),
           ...(historyAvailable
             ? [
                 {
