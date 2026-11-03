@@ -1,6 +1,6 @@
 // SPEC-024 T2.5 (SCN-470, 471, 472, 475 with a restart, 548; REQ-178, REQ-179): in design mode a click on a
 // design element opens its request ("Button “Pay” · select.html", the To control readable, the
-// field focused, three starters shown inside the empty field that only fill it) with a "…" menu for the other actions, Another place keeps the place in the tray,
+// field focused and the placeholder "Comment") with a "…" menu for the other actions (Select parent and Select child included), Another place keeps the place in the tray,
 // Shift-click keeps the open selection and selects the next, removing a place renumbers the rest, an
 // element made by the design's script selects its nearest source element and says so, a place hidden at
 // another size reads "1 not shown at this size", Ctrl+J hides and shows the tray, Esc closes the dialog
@@ -25,6 +25,8 @@ import {
   TRAY,
   chooseMenuEntry,
   chooseSelectionMenuEntry,
+  dialogPlaceholder,
+  selectionMenuEntries,
   dialogState,
   enterDesignMode,
   inDesign,
@@ -38,7 +40,7 @@ import {
 
 export const name = "design-select";
 export const description =
-  "the request opens with the selection, parent/child controls and the \"…\" menu, closing the selection keeps its draft, Another place and Shift-click keep places in the tray, script-made elements select their source element, places follow the size, Ctrl+J and Esc, and the draft survives Done, another document and a restart; a forged pick from a design script selects nothing while a real click still selects";
+  "the request opens with the selection and the \"…\" menu (Select parent and Select child included), closing the selection keeps its draft, Another place and Shift-click keep places in the tray, script-made elements select their source element, places follow the size, Ctrl+J and Esc, and the draft survives Done, another document and a restart; a forged pick from a design script selects nothing while a real click still selects";
 
 const FORGED = "designs/forged.html";
 
@@ -83,9 +85,12 @@ export async function run(app) {
   await pickElement(window, "#pay", "the dialog to open", () => dialogOpen(window));
   await openDesignRequest(window);
   check(await window.evaluate(`![...document.querySelectorAll(${JSON.stringify(`${DIALOG} button`)})].some((button) => button.textContent.includes("Discuss"))`), "The selection still offers a Discuss action.");
-  await window.click(`${DIALOG} button[aria-label="Select parent"]`);
+  const menuLabels = (await selectionMenuEntries(window)).map((entry) => entry.label);
+  check(menuLabels.includes("Select parent") && menuLabels.includes("Select child"), `The selection menu holds ${JSON.stringify(menuLabels)}; expected Select parent and Select child.`);
+  check(await window.evaluate(`document.querySelector(${JSON.stringify(`${DIALOG} button[aria-label="Select parent"]`)}) === null`), "The header still has a Select parent button.");
+  await chooseSelectionMenuEntry(window, "Select parent");
   await window.waitUntil("the parent div to be selected", async () => (await dialogState(window))?.quote.startsWith("Div") ?? false);
-  await window.click(`${DIALOG} button[aria-label="Select child"]`);
+  await chooseSelectionMenuEntry(window, "Select child");
   await window.waitUntil("the parent's first child to be selected", async () => (await dialogState(window))?.quote.startsWith("Paragraph “Total") ?? false);
   await window.press("Escape");
   await window.waitUntil("the selection to close", () => dialogClosed(window));
@@ -97,49 +102,20 @@ export async function run(app) {
   await window.waitUntil("the dialog's field to have the focus", async () => (await dialogState(window)).focused, { timeout: 3_000 }).catch(async () => {
     throw new StepFailure(`The dialog's field does not have the focus after the pick: ${await window.evaluate(`[document.activeElement?.outerHTML.slice(0, 60), document.querySelector(".design-selection-dialog textarea")?.outerHTML.slice(0, 260), document.hasFocus()].join(" / ")`)}.`);
   });
-  check(dialog.starters.length === 3, `The dialog offers ${String(dialog.starters.length)} starters.`);
+  check((await dialogPlaceholder(window)) === "Comment", `The placeholder reads ${JSON.stringify(await dialogPlaceholder(window))}.`);
+  check(await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)} + " [role=option]") === null`), "The dialog still offers starters.");
   check(await window.evaluate(`document.querySelector('.design-mark[data-kind="selection"]') !== null`), "The selection is not outlined.");
   const fieldRect = await window.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(DIALOG)}).getBoundingClientRect(); return { left: r.left, right: r.right }; })()`);
   check(fieldRect.right <= (await window.evaluate("innerWidth")), "The dialog leaves the window.");
 
-  // SPEC-034 D13: the starters are placeholder-style lines inside the empty field, not a row below it.
-  const inField = await window.evaluate(`(() => {
-    const field = document.querySelector(${JSON.stringify(DIALOG)} + " textarea").getBoundingClientRect();
-    const options = [...document.querySelectorAll(${JSON.stringify(DIALOG)} + " [role=option]")].map((option) => option.getBoundingClientRect());
-    const colour = getComputedStyle(document.querySelector(${JSON.stringify(DIALOG)} + " [role=option]")).color;
-    return {
-      inside: options.every((rect) => rect.top >= field.top - 0.5 && rect.bottom <= field.bottom + 0.5 && rect.left >= field.left - 0.5 && rect.right <= field.right + 0.5),
-      below: document.querySelector(".design-starters") !== null,
-      colour,
-    };
-  })()`);
-  check(inField.inside, "The starters are not inside the field.");
-  check(!inField.below, "A starter row is still drawn below the field.");
-  check(inField.colour !== "rgba(0, 0, 0, 0)", `The starters have no colour: ${inField.colour}.`);
-  await window.screenshot("02-starters-in-field");
+  await window.screenshot("02-placeholder");
 
-  // SCN-548: a starter fills the field with the caret at its end and sends nothing.
-  await window.clickByName("Make it the main action", { role: "option" });
-  await window.waitUntil("the starter in the field", async () => (await dialogState(window)).value === "Make it the main action ");
+  // The words typed in the field stay until the request is sent; closing the selection keeps them.
+  await typeInDialog(window, "Make it the main action ");
   dialog = await dialogState(window);
-  check(dialog.starters.length === 0, "The starters stay after the field holds text.");
-  check(dialog.focused, "The field lost the focus when a starter was chosen.");
-  check(await window.evaluate(`(() => { const field = document.querySelector(${JSON.stringify(DIALOG)} + " textarea"); return field.selectionStart === field.value.length && field.selectionEnd === field.value.length; })()`), "The caret is not at the end of the chosen starter.");
-  check(await dialogOpen(window), "Choosing a starter closed the dialog.");
-  await window.screenshot("03-starter");
-
-  // Clearing the field shows the starters again; Down and Enter choose one from the keyboard.
-  for (let index = 0; index < "Make it the main action ".length; index += 1) await window.press("Backspace");
-  await window.waitUntil("the starters to return", async () => (await dialogState(window)).starters.length === 3);
-  await window.press("ArrowDown");
-  await window.press("ArrowDown");
-  await window.press("Enter");
-  await window.waitUntil("the second starter in the field", async () => (await dialogState(window)).value === "Make it less prominent ");
-  check(await dialogOpen(window), "Choosing a starter with the keyboard sent the request.");
-  for (let index = 0; index < "Make it less prominent ".length; index += 1) await window.press("Backspace");
-  await window.waitUntil("the starters to return", async () => (await dialogState(window)).starters.length === 3);
-  await window.clickByName("Make it the main action", { role: "option" });
-  await window.waitUntil("the starter in the field", async () => (await dialogState(window)).value === "Make it the main action ");
+  check(dialog.focused, "The field lost the focus while typing.");
+  check(await dialogOpen(window), "Typing closed the dialog.");
+  await window.screenshot("03-words");
   await window.click(`${DIALOG} button[aria-label="Clear selection"]`);
   await window.waitUntil("the selection to close", () => dialogClosed(window));
   await pickElement(window, "#pay", "the dialog on Pay again", () => dialogOpen(window));

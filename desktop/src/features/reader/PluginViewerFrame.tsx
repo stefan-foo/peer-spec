@@ -1,6 +1,7 @@
 import { type ReactElement, useEffect, useRef, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
+import { Button, InlineNotice, LoadingStatus } from "../../components";
 import type { DocumentSelection, PluginViewer, ReviewSide } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import {
@@ -28,6 +29,9 @@ import {
   viewerResultResponse,
 } from "./pluginViewerMessages";
 import { savedViewState, saveViewState } from "./viewerViewStates";
+
+/** How long a viewer may take to say `peer-spec/ready` before the frame offers Retry, in milliseconds. */
+export const viewerStartTimeoutMilliseconds = 15_000;
 
 /** One side of a change in a proposal, which a viewer in review mode draws read-only. */
 export interface ReviewTarget {
@@ -77,7 +81,9 @@ export interface PluginViewerFrameProps {
  * carries `null`, and a read that brings other preferences than the frame's copy sends a new load.
  * In review mode ({@link PluginViewerFrameProps.review}) requests are answered from a side of a
  * change and nothing is kept for later. Only the frame's own window is heard. The frame stays mounted while the document changes, so the
- * viewer keeps its state; the caller keys it by extension and entry.
+ * viewer keeps its state; the caller keys it by extension and entry. Until the frame says ready it
+ * is covered by a loading line; a frame silent for {@link viewerStartTimeoutMilliseconds} is
+ * covered by a failure line with Retry, which loads the viewer again.
  */
 export function PluginViewerFrame({
   specificationId,
@@ -94,6 +100,9 @@ export function PluginViewerFrame({
   const appearance = useResolvedTheme();
   // Counts the ready signals, so a frame that reloads is answered again.
   const [readySignals, setReadySignals] = useState(0);
+  // Grows when the person retries a viewer that never said ready; it remounts the frame.
+  const [attempt, setAttempt] = useState(0);
+  const [silent, setSilent] = useState(false);
   // The extension's saved preferences as far as this frame knows: the core's text and its value.
   const preferences = useRef<{ text: string | null; value: ViewerPreferences | null }>({
     text: null,
@@ -311,15 +320,54 @@ export function PluginViewerFrame({
     pointerMode,
   ]);
 
+  // A viewer that has not said ready by the timeout is reported once; its ready signal still wins.
+  useEffect(() => {
+    if (readySignals > 0) return;
+    const timer = window.setTimeout(() => {
+      setSilent(true);
+    }, viewerStartTimeoutMilliseconds);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [readySignals, attempt]);
+  const starting = readySignals === 0;
+
   return (
-    <iframe
-      ref={frameRef}
-      className="plugin-viewer-frame"
-      style={{ colorScheme: appearance }}
-      aria-label={title}
-      src={pluginViewerUrl(viewer)}
-      sandbox="allow-scripts"
-      referrerPolicy="no-referrer"
-    />
+    <div className="plugin-viewer">
+      <iframe
+        key={attempt}
+        ref={frameRef}
+        className="plugin-viewer-frame"
+        style={{ colorScheme: appearance }}
+        aria-label={title}
+        src={pluginViewerUrl(viewer)}
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+      />
+      {starting && (
+        <div className="plugin-viewer-status">
+          {silent ? (
+            <InlineNotice
+              severity="warning"
+              action={
+                <Button
+                  size="small"
+                  onClick={() => {
+                    setSilent(false);
+                    setAttempt((count) => count + 1);
+                  }}
+                >
+                  Retry
+                </Button>
+              }
+            >
+              {`${viewer.plugin_name} didn’t start`}
+            </InlineNotice>
+          ) : (
+            <LoadingStatus>Loading viewer…</LoadingStatus>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

@@ -1,4 +1,4 @@
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useRef, useState } from "react";
 
 import { commandShortcutLabel } from "../../app/appCommands";
 import { Icon, IconButton, type MenuAction, MenuButton, MenuPopup } from "../../components";
@@ -31,9 +31,6 @@ export interface CanvasBarAdd {
   existing: CanvasAddItem;
 }
 
-/** The canvas bar drops its Fit button (Fit stays in the zoom menu) below this width, in CSS pixels. */
-const compactBarBelow = 360;
-
 /** Zoom levels the zoom menu offers besides Fit. */
 const zoomPresets = [0.25, 0.5, 1, 2] as const;
 
@@ -44,8 +41,8 @@ const zoomPresets = [0.25, 0.5, 1, 2] as const;
  * Play (P; disabled with its reason) and, when the canvas shows the design system, Tweaks of its
  * tokens (REQ-180.5), then Undo and Redo of the canvas's own changes and a menu with Version
  * history… (REQ-239.2, REQ-240; not on a guest's device) at its start, and at its end zoom out,
- * the zoom level (a menu with Fit and preset levels), zoom in and Fit. A narrow bar leaves Fit to
- * the zoom menu, so nothing is clipped.
+ * the zoom level (a menu with Fit and preset levels) and zoom in. Sections shows only while the
+ * canvas has sections.
  */
 export function CanvasBar({
   tools,
@@ -81,27 +78,11 @@ export function CanvasBar({
   /** Select and Area, or `null` for who may not start discussions. */
   tools: { activeTool: BarTool | null; onToggleTool: (tool: BarTool) => void } | null;
 }) {
-  const bar = useRef<HTMLDivElement>(null);
   const sectionsButton = useRef<HTMLButtonElement>(null);
   const zoomButton = useRef<HTMLButtonElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
-  const [width, setWidth] = useState<number | null>(null);
   const [menu, setMenu] = useState<"add" | "sections" | "zoom" | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
-  useLayoutEffect(() => {
-    const element = bar.current;
-    if (element === null) return;
-    const measure = () => {
-      setWidth(element.getBoundingClientRect().width);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
-  const compact = width !== null && width < compactBarBelow;
   const close = () => {
     setMenu(null);
   };
@@ -123,7 +104,6 @@ export function CanvasBar({
       },
     })),
   ];
-  const noSections = sections.length === 0;
   const addEntry = (label: string, item: CanvasAddItem, separated = false): MenuAction => ({
     label,
     disabled: item.unavailable !== null,
@@ -138,7 +118,7 @@ export function CanvasBar({
   ];
 
   return (
-    <div ref={bar} className="design-bar canvas-bar">
+    <div className="design-bar canvas-bar">
       {tools !== null && (
         <CanvasToolButtons activeTool={tools.activeTool} onToggleTool={tools.onToggleTool} />
       )}
@@ -155,21 +135,21 @@ export function CanvasBar({
         <span>Add</span>
         <Icon name="menu" size={12} />
       </button>
-      <button
-        ref={sectionsButton}
-        type="button"
-        className="design-bar-text-button"
-        aria-haspopup="menu"
-        aria-expanded={menu === "sections"}
-        disabled={noSections}
-        title={noSections ? "This canvas has no sections" : undefined}
-        onClick={() => {
-          setMenu((open) => (open === "sections" ? null : "sections"));
-        }}
-      >
-        <span>Sections</span>
-        <Icon name="menu" size={12} />
-      </button>
+      {sections.length > 0 && (
+        <button
+          ref={sectionsButton}
+          type="button"
+          className="design-bar-text-button"
+          aria-haspopup="menu"
+          aria-expanded={menu === "sections"}
+          onClick={() => {
+            setMenu((open) => (open === "sections" ? null : "sections"));
+          }}
+        >
+          <span>Sections</span>
+          <Icon name="menu" size={12} />
+        </button>
+      )}
       <button
         type="button"
         className="design-bar-text-button"
@@ -266,11 +246,6 @@ export function CanvasBar({
             onZoomStep(1);
           }}
         />
-        {!compact && (
-          <button type="button" className="design-bar-text-button" title="Fit (Shift+1)" onClick={onFit}>
-            Fit
-          </button>
-        )}
       </div>
       {menu === "add" && (
         <MenuPopup
@@ -285,7 +260,7 @@ export function CanvasBar({
           }}
         />
       )}
-      {menu === "sections" && (
+      {menu === "sections" && sections.length > 0 && (
         <MenuPopup
           label="Sections"
           actions={sectionActions}

@@ -3,7 +3,7 @@ import { act, createElement as h } from "react";
 import { expect, it, vi } from "vitest";
 
 import { mount, query } from "../../components/mountForTest";
-import { PluginViewerFrame } from "./PluginViewerFrame";
+import { PluginViewerFrame, viewerStartTimeoutMilliseconds } from "./PluginViewerFrame";
 
 vi.mock("../../theme/useResolvedTheme", () => ({ useResolvedTheme: () => "light" }));
 const ipc = vi.hoisted(() => ({
@@ -303,4 +303,36 @@ it("answers a review-mode viewer from its side of the change and keeps no view s
   });
   expect(loaded).toHaveBeenLastCalledWith(expect.objectContaining({ viewState: null }), "*");
   reader.unmount();
+});
+
+it("covers a viewer that never says ready with a failure line and Retry, and drops the cover once it does", async () => {
+  vi.useFakeTimers();
+  try {
+    const view = mount(h(PluginViewerFrame, { specificationId: "s1", viewer, title: "Order", document }));
+    const frame = query(view.container, "iframe") as HTMLIFrameElement;
+    expect(view.container.querySelector(".plugin-viewer-status")).not.toBeNull();
+    expect(view.container.textContent).not.toContain("didn’t start");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(viewerStartTimeoutMilliseconds);
+    });
+    expect(view.container.textContent).toContain("Event demo didn’t start");
+    const retry = Array.from(view.container.querySelectorAll("button")).find((button) => button.textContent === "Retry");
+    if (retry === undefined) throw new Error("The failure line has no Retry.");
+    act(() => {
+      retry.click();
+    });
+    // Retry loads the viewer again: a new frame, covered by the loading line.
+    const reloaded = query(view.container, "iframe") as HTMLIFrameElement;
+    expect(reloaded).not.toBe(frame);
+    expect(view.container.textContent).not.toContain("didn’t start");
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", { source: reloaded.contentWindow, data: { type: "peer-spec/ready" } }),
+      );
+    });
+    expect(view.container.querySelector(".plugin-viewer-status")).toBeNull();
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
 });
