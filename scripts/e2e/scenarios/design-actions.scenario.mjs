@@ -1,5 +1,5 @@
 // SPEC-024 T5.8 (REQ-179.8, REQ-181.1, D37): the selection dialog's "…" menu. On a selected button it lists Variations, Another place, Add states, Fill
-// with realistic content, Check at other sizes, Style, Text and Remove (Link to screen… is offered on a canvas only); the menu and the dialog fit inside the
+// with realistic content, Check at other sizes, Style, Text, Remove, Select parent and Select child (Link to screen… is offered on a canvas only); the menu and the dialog fit inside the
 // window light and dark at 1400 and 900 px. Add states sent with the field empty posts "Add the empty, loading and
 // error states" and its turn (fake-codex) carries the design request and the action's guide; Fill with realistic
 // content sends the field's words after its wording; Check at other sizes names the sizes in its guide. On a single
@@ -21,7 +21,7 @@ export const description =
   "the selection dialog's \"…\" menu: Add states, Fill with realistic content and Check at other sizes send with their wording and guide, Link to screen is not offered off a canvas, Remove; menu fit at 1400 and 900 px";
 
 const MENU = '[role="menu"][aria-label="More selection actions"]';
-const MENU_ENTRIES = ["Variations", "Another place", "Add states", "Fill with realistic content", "Check at other sizes", "Style", "Text", "Remove"];
+const MENU_ENTRIES = ["Variations", "Another place", "Add states", "Fill with realistic content", "Check at other sizes", "Style", "Text", "Remove", "Select parent", "Select child"];
 
 const check = (condition, message) => {
   if (!condition) throw new StepFailure(message);
