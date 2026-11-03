@@ -217,6 +217,11 @@ impl Continuation {
         if previous == requested {
             return Ok(self);
         }
+        // Between a private copy and editing in place (SPEC-035 D5) the working folder changes,
+        // so the session is replaced and the discussion replayed.
+        if writes_directly(previous) != writes_directly(requested) {
+            return Ok(Self::new_context());
+        }
         let without_replaceable = |boundary: &Value| -> Result<Value, WorkbenchError> {
             let mut boundary = boundary.clone();
             let object = boundary.as_object_mut().ok_or_else(refused)?;
@@ -229,6 +234,15 @@ impl Continuation {
         }
         Ok(Self::new_context())
     }
+}
+
+/// Whether `boundary` was bound to change its folder directly, a project discussion's selected
+/// project or an in-place specification turn's folder (SPEC-035 D5), rather than a private copy:
+/// it names a `project_write_directory`, at the top or, for a Codex record, in its `requested`
+/// part.
+pub(in crate::agent) fn writes_directly(boundary: &Value) -> bool {
+    boundary["project_write_directory"].is_string()
+        || boundary["requested"]["project_write_directory"].is_string()
 }
 
 /// The boundary key of a context bound under full access (SPEC-035 D2). Turning full access on

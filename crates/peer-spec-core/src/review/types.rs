@@ -95,6 +95,17 @@ pub struct ProposalSummary {
     /// revert was itself reverted.
     #[serde(default)]
     pub reverted_by: Option<String>,
+    /// Whether this is a **turn change** (SPEC-035 D5): the change an in-place turn's agent made
+    /// directly in the specification's files, recorded `Accepted` when the turn ended. Sealed in
+    /// the group digest. Undo, for the whole change or one file, reverses it
+    /// ([`crate::Workbench::undo_turn_change`]).
+    #[serde(default)]
+    pub applied_in_place: bool,
+    /// For a turn change, the files an accepted Undo changed back (an Undo that was itself
+    /// reverted does not count), sorted; set when the summary is loaded, never part of the
+    /// retained evidence. Empty for any other proposal.
+    #[serde(default)]
+    pub undone_paths: Vec<String>,
 }
 
 /// Where an immutable proposal came from (SPEC-009 design, "Persistence and compatibility").

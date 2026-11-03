@@ -1265,7 +1265,7 @@ pub(crate) fn derive(
 /// `Added` `adrs/x.md`) or a folder by a file (the reverse): both sides of each, sorted. A
 /// proposal cannot install either; installation, verification and recovery address a path as
 /// one kind of entry throughout.
-fn file_folder_swaps(entries: &[Entry]) -> std::collections::BTreeSet<String> {
+pub(crate) fn file_folder_swaps(entries: &[Entry]) -> std::collections::BTreeSet<String> {
     let paths: HashMap<&str, EntryKind> = entries
         .iter()
         .map(|entry| (entry.relative_path.as_str(), entry.kind))

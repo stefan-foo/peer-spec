@@ -13,6 +13,7 @@ fn facts(intent: AgentActionIntent, means: EditingMeans) -> TurnFacts<'static> {
         auto_accept: None,
         copy: Some(Path::new("/copy")),
         project_directory: None,
+        in_place: None,
         paths: true,
         specification: Some(Path::new("/repository/spec")),
         repository: Path::new("/repository"),

@@ -7,6 +7,8 @@ import type {
   ProposalPresentation,
   ProposalRow,
   Revertibility,
+  TurnUndo,
+  UndoChoices,
 } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import {
@@ -18,6 +20,7 @@ import {
   proposalRevertibility,
   rejectProposal,
   revertProposal,
+  undoTurnChange,
 } from "../../ipc/review";
 import {
   type Decision,
@@ -39,6 +42,7 @@ export interface ReviewApi {
   decide: (request: DecisionRequest) => Promise<ProposalDetail>;
   revertibility: (proposalId: string) => Promise<Revertibility>;
   revert: (proposalId: string) => Promise<ProposalDetail>;
+  undo: (proposalId: string, paths: readonly string[], choices: UndoChoices) => Promise<TurnUndo>;
 }
 
 const hostApi: ReviewApi = {
@@ -47,6 +51,7 @@ const hostApi: ReviewApi = {
   presentation: proposalPresentation,
   revertibility: proposalRevertibility,
   revert: revertProposal,
+  undo: undoTurnChange,
   decide: (request) => {
     switch (request.kind) {
       case "acceptAll":
@@ -85,7 +90,25 @@ export interface ReviewView {
    * suggestion's Revert asks the core again when it changes, since an edit may make it stale.
    */
   fileGeneration: number;
+  /**
+   * Undo of a change the agent made in place stopped because the person edited these files since
+   * the turn: the view that asked (`asker`) shows Keep mine / Restore for them.
+   */
+  undoQuestion: UndoQuestion | null;
 }
+
+/** An Undo waiting for the person's Keep mine / Restore choice (SPEC-035 D5). */
+export interface UndoQuestion {
+  proposalId: string;
+  /** The files the Undo covers; empty for every file not undone yet. */
+  paths: readonly string[];
+  /** The files the person changed after the turn. */
+  files: readonly string[];
+  /** The view that asked, so only it shows the question. */
+  asker: symbol;
+}
+
+const noChoices: UndoChoices = { keep_mine: [], restore: [] };
 
 const emptyView: ReviewView = {
   rows: [],
@@ -97,6 +120,7 @@ const emptyView: ReviewView = {
   failure: null,
   acceptUnavailable: new Map(),
   fileGeneration: 0,
+  undoQuestion: null,
 };
 
 /**
@@ -466,6 +490,54 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
     if (reverted) await this.readPresentation(proposalId, true);
     void this.refresh();
     return reverted;
+  }
+
+  /**
+   * Undoes a change the agent made in place (SPEC-035 D5): the files `paths` names, or every file
+   * not undone yet. When the person edited some of them since the turn, nothing is undone and the
+   * view `asker` asks Keep mine or Restore ({@link answerUndo}). Returns true when the Undo took
+   * effect; a refusal shows the core's reason as the change's failure.
+   */
+  async undo(
+    proposalId: string,
+    paths: readonly string[],
+    asker: symbol,
+    choices: UndoChoices = noChoices,
+  ): Promise<boolean> {
+    if (this.view.deciding !== null) return false;
+    this.set({ deciding: proposalId, failure: null, undoQuestion: null });
+    let undone = false;
+    try {
+      const outcome = await this.api.undo(proposalId, paths, choices);
+      if (outcome.kind === "Changed")
+        this.set({ undoQuestion: { proposalId, paths, files: outcome.files, asker } });
+      else undone = true;
+    } catch (error: unknown) {
+      this.set({ failure: { proposalId, message: describeFailure(error) } });
+    } finally {
+      this.set({ deciding: null });
+    }
+    if (undone) await this.readPresentation(proposalId, true);
+    void this.refresh();
+    return undone;
+  }
+
+  /** Answers the waiting Undo question: keep the person's edits, or restore the earlier text. */
+  answerUndo(choice: "keepMine" | "restore"): Promise<boolean> {
+    const question = this.view.undoQuestion;
+    if (question === null) return Promise.resolve(false);
+    const files = [...question.files];
+    return this.undo(
+      question.proposalId,
+      question.paths,
+      question.asker,
+      choice === "keepMine" ? { keep_mine: files, restore: [] } : { keep_mine: [], restore: files },
+    );
+  }
+
+  /** Cancels the waiting Undo question; nothing is undone. */
+  dismissUndoQuestion(): void {
+    this.set({ undoQuestion: null });
   }
 
   /** Dismisses the shown failure. */

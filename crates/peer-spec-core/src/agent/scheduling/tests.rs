@@ -75,6 +75,7 @@ fn scn_251_killed_applying_owner_releases_dispatcher_lease_without_replay() {
             &run_id,
             frozen,
             None,
+            None,
             &Cancellation::new(),
             &|| Ok(()),
         )
@@ -1425,6 +1426,7 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
                 notes: Vec::new(),
                 base: Vec::new(),
             }),
+            None,
             &Cancellation::new(),
             &|| Ok(()),
         )
