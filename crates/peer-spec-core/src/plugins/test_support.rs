@@ -51,11 +51,18 @@ pub(crate) fn install_program(
     name: &str,
     suffix: &str,
 ) -> PathBuf {
-    let path = package_with(
-        folder,
-        &program_manifest(id, name, suffix),
-        Some(&program_entry(id)),
-    );
+    install_manifest(app, folder, id, &program_manifest(id, name, suffix))
+}
+
+/// Installs the program extension `id` whose manifest is `manifest` (a [`program_manifest`] with
+/// changes), with its package written to `folder`, and returns the installed program's path.
+pub(crate) fn install_manifest(
+    app: &Workbench,
+    folder: &Path,
+    id: &str,
+    manifest: &str,
+) -> PathBuf {
+    let path = package_with(folder, manifest, Some(&program_entry(id)));
     let preview = app.inspect_plugin_package(&path).unwrap();
     let installed = app.install_plugin(&path, &preview.checksum).unwrap();
     assert!(installed.enabled, "{installed:?}");

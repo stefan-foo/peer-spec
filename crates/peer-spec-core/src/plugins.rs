@@ -12,7 +12,8 @@
 //!
 //! Submodules: `manifest` (the `plugin.toml` rules), `package` (zip checks, limits and
 //! extraction), `registry` (`plugins.json` and installed folders), `preferences` (the preferences
-//! viewers save, `plugin-preferences.json`), `program` (one-shot program requests) and
+//! viewers save, `plugin-preferences.json`), `program` (one-shot program requests),
+//! `review_preview` (a viewer drawing one side of a changed file on the review page) and
 //! `validation` (the review gate and its cache). Depends on `files` for
 //! handle-relative reads, on `bounded_process` for programs and on the writer section for
 //! registry writes and their change notices.
@@ -33,6 +34,7 @@ mod package;
 mod preferences;
 mod program;
 mod registry;
+mod review_preview;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod validation;
@@ -40,6 +42,7 @@ mod validation;
 #[cfg(test)]
 pub(crate) use validation::Finding;
 pub(crate) use validation::{Findings, Refusal, Validation, ValidationCache, Verdict};
+pub use review_preview::{ReviewSide, ReviewViewerFile, ReviewViewers};
 pub use validation::{ModelChange, ModelChangeKind};
 
 /// The problem of a program extension whose package has no program for this computer.
@@ -150,7 +153,8 @@ pub struct PluginAsset {
 /// A value read from the registry and installed folders at one moment. [`ClaimsCache`] keeps the
 /// latest one until a registry change replaces it.
 pub(crate) struct Claims {
-    viewers: Vec<(String, PluginViewer)>,
+    /// `(suffix, viewer, preview methods)` of each viewer, longest suffix first.
+    viewers: Vec<(String, PluginViewer, Vec<String>)>,
     /// `(suffix, extension id)` of each validator.
     validators: Vec<(String, String)>,
     active: Vec<String>,
@@ -168,7 +172,7 @@ impl Claims {
                 .filter(Evaluated::active)
                 .filter_map(|evaluated| Some((evaluated.entry, evaluated.manifest.ok()?)))
                 .collect();
-        let mut viewers: Vec<(String, PluginViewer)> = active
+        let mut viewers: Vec<(String, PluginViewer, Vec<String>)> = active
             .iter()
             .flat_map(|(_, manifest)| {
                 manifest.viewers.iter().map(|viewer| {
@@ -180,11 +184,12 @@ impl Claims {
                             entry: viewer.entry.clone(),
                             requests: viewer.requests,
                         },
+                        viewer.preview_methods.clone(),
                     )
                 })
             })
             .collect();
-        viewers.sort_by(|(left, _), (right, _)| longest_first(left, right));
+        viewers.sort_by(|(left, ..), (right, ..)| longest_first(left, right));
         let mut validators: Vec<(String, String)> = active
             .iter()
             .flat_map(|(_, manifest)| {
@@ -243,14 +248,26 @@ impl Claims {
     /// The viewer claiming `relative`'s file name (case-insensitively; the longest claimed suffix
     /// wins), if any.
     pub(crate) fn viewer(&self, relative: &str) -> Option<&PluginViewer> {
+        self.claim(relative).map(|(viewer, _)| viewer)
+    }
+
+    /// The viewer claiming `relative` and the request methods it may ask in a preview of one side
+    /// of a change, if the review page can draw `relative` with it: a viewer that makes no
+    /// requests always can, one that does only when it names preview methods.
+    pub(crate) fn previewer(&self, relative: &str) -> Option<(&PluginViewer, &[String])> {
+        self.claim(relative)
+            .filter(|(viewer, methods)| !viewer.requests || !methods.is_empty())
+    }
+
+    fn claim(&self, relative: &str) -> Option<(&PluginViewer, &[String])> {
         if self.viewers.is_empty() {
             return None;
         }
         let name = relative.rsplit('/').next()?.to_lowercase();
         self.viewers
             .iter()
-            .find(|(suffix, _)| name.ends_with(suffix.as_str()))
-            .map(|(_, viewer)| viewer)
+            .find(|(suffix, ..)| name.ends_with(suffix.as_str()))
+            .map(|(_, viewer, methods)| (viewer, methods.as_slice()))
     }
 
     /// The program extension that validates `relative`'s file name (case-insensitively; the
@@ -833,13 +850,7 @@ impl Workbench {
         params: &serde_json::Value,
         cancellation: &Cancellation,
     ) -> Result<serde_json::Value, WorkbenchError> {
-        require_method(method)?;
-        if serde_json::to_vec(params)?.len() > REQUEST_PARAMS_LIMIT {
-            return Err(WorkbenchError::Limit(format!(
-                "The request parameters are larger than {} MiB.",
-                REQUEST_PARAMS_LIMIT / 1024 / 1024
-            )));
-        }
+        require_request(method, params)?;
         let document =
             self.read_document_with_cancellation(specification_id, path, cancellation)?;
         let viewer = document
@@ -887,6 +898,19 @@ impl Workbench {
 
 /// The largest `params` of a viewer request, as JSON bytes.
 const REQUEST_PARAMS_LIMIT: usize = 1024 * 1024;
+
+/// Refuses a viewer request with a method that is not valid or `params` over
+/// [`REQUEST_PARAMS_LIMIT`].
+fn require_request(method: &str, params: &serde_json::Value) -> Result<(), WorkbenchError> {
+    require_method(method)?;
+    if serde_json::to_vec(params)?.len() > REQUEST_PARAMS_LIMIT {
+        return Err(WorkbenchError::Limit(format!(
+            "The request parameters are larger than {} MiB.",
+            REQUEST_PARAMS_LIMIT / 1024 / 1024
+        )));
+    }
+    Ok(())
+}
 
 /// Refuses a viewer request method outside `^[a-z][a-z0-9_.-]{0,63}$`.
 fn require_method(method: &str) -> Result<(), WorkbenchError> {

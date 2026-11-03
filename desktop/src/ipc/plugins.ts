@@ -1,6 +1,12 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 
-import type { InstalledPlugin, PluginPackagePreview, PluginViewer } from "../generated/bindings";
+import type {
+  InstalledPlugin,
+  PluginPackagePreview,
+  PluginViewer,
+  ReviewSide,
+  ReviewViewers,
+} from "../generated/bindings";
 import { call } from "./host";
 
 /**
@@ -74,6 +80,38 @@ export function pluginRequest(
     plugin_id: pluginId,
     path,
     revision,
+    method,
+    params,
+  });
+}
+
+/**
+ * `review_viewers`: the files of proposal `proposalId` that an extension's viewer can draw on the
+ * review page, each with its entry kind and viewer. Reads the proposal's record, no file.
+ */
+export function reviewViewers(proposalId: string): Promise<ReviewViewers> {
+  return call("review_viewers", { proposal_id: proposalId });
+}
+
+/**
+ * `plugin_review_request`: asks the program of extension `pluginId` to answer `method` with
+ * `params` for its viewer of the `side` of `path` in proposal `proposalId`. The core reads that
+ * side's retained text and answers only the methods the extension names for previews; anything
+ * else is refused.
+ */
+export function pluginReviewRequest(
+  proposalId: string,
+  pluginId: string,
+  path: string,
+  side: ReviewSide,
+  method: string,
+  params: unknown,
+): Promise<unknown> {
+  return call("plugin_review_request", {
+    proposal_id: proposalId,
+    plugin_id: pluginId,
+    path,
+    side,
     method,
     params,
   });
