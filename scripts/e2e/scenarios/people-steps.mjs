@@ -294,6 +294,24 @@ export async function changeCard(window) {
   return (await window.evaluate(read)) ?? (await window.evaluateInFrame(THREAD_FRAME, read).catch(() => null));
 }
 
+/**
+ * The guest asks the host's agent `text` in the open shared discussion (`@` > "Alex's agent") and
+ * the host approves it from the request card under the question.
+ */
+export async function approvedRequest({ host, guest }, text) {
+  await clearComposer(guest);
+  await guest.type("@");
+  await guest.waitUntil("the @ list", async () => ((await popupOptions(guest)).length > 0 ? true : null));
+  await choosePopupOption(guest, "Alex's agent");
+  await guest.type(` ${text}`);
+  await waitForRecipientName(guest, "Alex's agent");
+  await guest.press("Enter");
+  await requestStatus(guest, "Waiting for Alex to approve");
+  await requestCard(host, "decide");
+  await clickButton(host, `${REQUEST_CARD}[data-kind="decide"]`, "Approve");
+  await requestStatus(guest, "Alex approved");
+}
+
 /** Waits until `window`'s transcript holds the host agent's answer `count` times. */
 export const waitForAnswers = (window, count) =>
   window.waitUntil(`${String(count)} answers of the host's agent`, async () => (await transcriptCount(window, HOST_ANSWER)) >= count, { timeout: 90_000 });

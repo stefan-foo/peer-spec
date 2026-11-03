@@ -115,14 +115,15 @@ pub(crate) fn upgrade_to_13(connection: &Connection) -> Result<(), WorkbenchErro
 /// (`messages.requested_by`), so the turn it starts is capped as that person's request
 /// (`Access::for_another_persons_request`). Nullable columns only; every existing row is kept and
 /// reads as the owner's own: the stored text names no person, and a waiting follow-up is held at
-/// the restart an upgrade needs, so only the owner sends it. A schema 48 build refuses the
-/// upgraded store as newer.
+/// the restart an upgrade needs, so only the owner sends it. In-place runs that had ended are
+/// marked settled (`in_place::SETTLED_KEY`), so their turn change is never recorded again. A
+/// schema 48 build refuses the upgraded store as newer.
 pub(crate) fn upgrade_to_49(connection: &Connection) -> Result<(), WorkbenchError> {
     connection.execute_batch(
         "ALTER TABLE discussion_follow_ups ADD COLUMN requested_by TEXT REFERENCES people(id);
          ALTER TABLE messages ADD COLUMN requested_by TEXT REFERENCES people(id);",
     )?;
-    Ok(())
+    super::in_place::settle_ended_runs(connection)
 }
 
 /// The person whose request the follow-up `follow_up_id` keeps; `None` for the owner's own.
@@ -1393,6 +1394,9 @@ fn version(connection: &Connection, conversation_id: &str) -> Result<i64, Workbe
         .unwrap_or(0))
 }
 
+/// The index of the column after [`columns`]: [`load_one`]'s position.
+const POSITION_COLUMN: usize = 11;
+
 /// The stored columns of a follow-up `f`, whether a steering request is sending it and whether it
 /// was written to the provider.
 fn columns() -> String {
@@ -1514,7 +1518,8 @@ fn load_one(connection: &Connection, follow_up_id: &str) -> Result<FollowUp, Wor
                 columns()
             ),
             [follow_up_id],
-            |row| Ok((read_row(row)?, row.get::<_, i64>(10)?)),
+            // The position follows the stored columns (`columns`, read by `read_row`).
+            |row| Ok((read_row(row)?, row.get::<_, i64>(POSITION_COLUMN)?)),
         )
         .optional()?
         .ok_or_else(|| {

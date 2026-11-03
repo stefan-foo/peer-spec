@@ -76,7 +76,7 @@ pub(crate) use follow_ups::{
     WAITING_FOLLOW_UP, hold_after_restart as hold_follow_ups_after_restart, publish_follow_ups,
     upgrade_to_13, upgrade_to_49,
 };
-pub(crate) use in_place::record_interrupted as record_interrupted_in_place;
+pub(crate) use in_place::record_unsettled as record_unsettled_in_place;
 pub(crate) use limits::ProviderLimitsStore;
 pub use limits::{
     LIMITS_FRESH_FOR, LimitBucket, LimitStatus, LimitWindow, LimitWindowSlot, LimitsFailure,

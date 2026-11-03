@@ -1120,3 +1120,20 @@ fn queue_draft(app: &Workbench, draft: &Draft) -> String {
         .unwrap(),
     )
 }
+
+/// One follow-up read on its own has its place in the list, as the list shows it.
+#[test]
+fn one_follow_up_is_read_with_its_place_in_the_list() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    let _turn = running(&app, &fixture);
+    let ids: Vec<String> = ["First", "Second", "Third"]
+        .into_iter()
+        .map(|text| queue(&app, &fixture, text, FollowUpMode::Agent))
+        .collect();
+    let reads = app.core.reads().unwrap();
+    for (position, id) in (1..).zip(&ids) {
+        assert_eq!(load_one(&reads, id).unwrap().position, position, "{id}");
+    }
+}
