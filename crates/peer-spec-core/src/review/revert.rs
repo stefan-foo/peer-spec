@@ -445,6 +445,11 @@ fn check(
             ) {
                 Ok(current) => Some(current),
                 Err(WorkbenchError::NotFound(_)) => None,
+                // Too large to read back, so too large to retain and to restore: it stays as it is.
+                Err(WorkbenchError::Limit(_) | WorkbenchError::InvalidInput(_)) => {
+                    changed.push(file.relative_path.clone());
+                    continue;
+                }
                 Err(error) => return Err(error),
             };
             let now = current.as_ref().map(|current| files::digest(&current.bytes));

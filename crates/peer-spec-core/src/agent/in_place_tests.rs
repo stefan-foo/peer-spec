@@ -313,3 +313,45 @@ fn a_turn_that_changes_nothing_records_no_change() {
     assert_eq!(run.status, AgentRunStatus::Completed, "{run:?}");
     assert!(app.agent_run_proposal(&run.run_id).unwrap().is_none());
 }
+
+#[test]
+fn a_turn_whose_change_cannot_be_recorded_says_so_on_its_run() {
+    let (fixture, app) = in_place_setup();
+    let run = edit_turn(&app, &fixture, &[("rules.yaml", "enabled: true\n")]);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{run:?}");
+    assert_eq!(run.error, None);
+
+    // The snapshot belongs to another folder than the one compared: the folder's identity changed.
+    let other = fixture.root.join("other");
+    write(&other.join("a.md"), "a\n");
+    let snapshot =
+        take_snapshot(&root_of(&other), app.core.objects(), &Cancellation::new()).unwrap();
+    let root = root_of(&fixture.root.join("spec"));
+    assert!(record(&app.core, &run.run_id, &root, &snapshot).is_err());
+    record_or_flag(&app.core, &run.run_id, &root, &snapshot);
+
+    let run = app.agent_run(&run.run_id).unwrap();
+    assert_eq!(run.status, AgentRunStatus::Completed);
+    assert_eq!(run.error.as_deref(), Some(UNRECORDED));
+}
+
+#[test]
+fn restoring_a_file_that_grew_too_large_to_read_asks_again_instead_of_failing() {
+    let (fixture, app) = in_place_setup();
+    let run = edit_turn(&app, &fixture, &[("README.md", "# Agent\n")]);
+    let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+    let big = vec![b'x'; files::TEXT_LIMIT as usize + 1];
+    std::fs::write(fixture.root.join("spec/README.md"), &big).unwrap();
+    let restore = UndoChoices {
+        keep_mine: Vec::new(),
+        restore: vec!["README.md".into()],
+    };
+    match app
+        .undo_turn_change(&change.proposal_id, &[], &restore)
+        .unwrap()
+    {
+        TurnUndo::Changed { files } => assert_eq!(files, ["README.md"]),
+        other => panic!("expected the question, got {other:?}"),
+    }
+    assert_eq!(std::fs::read(fixture.root.join("spec/README.md")).unwrap(), big);
+}

@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactElement, useEffect, useState, useSyncExternalStore } from "react";
 
 import { Button, Icon } from "../../components";
 import type { ProposalSummary, Revertibility } from "../../generated/bindings";
@@ -73,7 +73,7 @@ export function RevertButton({
   // In place, files edited since the turn are asked about instead of blocking Undo.
   const asks = inPlace && held?.kind === "answer" && typeof held.revertibility === "object";
   const enabled = held?.kind === "answer" && (reason === null || asks);
-  const asker = useRef(Symbol("undo")).current;
+  const [asker] = useState(() => Symbol("undo"));
   return (
     <>
       <Button
