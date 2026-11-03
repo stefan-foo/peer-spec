@@ -99,32 +99,70 @@
 }
 
 /*
- * An expanded browser with a thread open shows the list as a column beside it: the header (title,
- * menu) over the list, the thread's own bar (with the panel controls) over the
- * thread. The thread starts where the list column ends, so nothing is hidden or inert.
+ * An expanded browser with a thread open: the thread is the centred reading column over the panel and
+ * the list a column at its end, where the panel normally is: the header (title, menu) over the list,
+ * the thread's own bar (with the panel controls and the toggle that hides the column) over the thread.
+ * A hidden column leaves the thread the whole panel; in a narrow panel the list floats over the thread
+ * below its bar, as the panel itself floats over the document.
  */
 .discussions-panel {
   --discussions-list-column: clamp(260px, 32%, 360px);
 }
 
-.discussions-panel[data-list-beside] .discussions-panel-header {
+.discussions-panel-listing {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.discussions-panel[data-list-beside] .discussions-panel-listing {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: var(--z-lifted);
   box-sizing: border-box;
   width: var(--discussions-list-column);
+  background: var(--surface-chrome);
+  border-inline-start: 1px solid var(--color-separator);
+}
+
+.discussions-panel[data-list-beside]:not([data-list-shown]) .discussions-panel-listing {
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.discussions-panel[data-list-beside] .discussions-panel-header {
   padding-inline: var(--space-4) var(--space-2-5);
-  border-right: 1px solid var(--color-separator);
-  visibility: visible;
+  visibility: inherit;
 }
 
 .discussions-panel[data-list-beside] .discussions-panel-list {
-  flex: 0 0 var(--discussions-list-column);
-  width: var(--discussions-list-column);
+  width: 100%;
   max-width: none;
   margin-inline: 0;
-  border-right: 1px solid var(--color-separator);
 }
 
-.discussions-panel[data-list-beside] .discussions-panel-thread {
-  inset-inline-start: var(--discussions-list-column);
+.discussions-panel[data-list-beside][data-list-form="column"][data-list-shown] .discussions-panel-thread {
+  inset-inline-end: var(--discussions-list-column);
+}
+
+.discussions-panel[data-list-beside][data-list-form="floating"] .discussions-panel-listing {
+  inset-block: calc(var(--size-document-bar-height) + var(--space-2)) var(--space-2);
+  inset-inline-end: var(--space-2);
+  width: min(var(--discussions-list-column), calc(100% - 2 * var(--space-2)));
+  overflow: hidden;
+  background: var(--color-popover);
+  border-inline-start: 0;
+  border-radius: var(--radius-popover);
+  box-shadow: var(--elevation-panel);
+}
+
+@media (forced-colors: active) {
+  .discussions-panel[data-list-beside][data-list-form="floating"] .discussions-panel-listing {
+    border: 1px solid CanvasText;
+  }
 }
 
 /* The thread lies over the whole panel, its own bar over the header. */
@@ -461,7 +499,7 @@
   --discussion-status-tint: var(--color-error);
 }
 
-/* The mark, centred on the title line: a dot needs you, a spinner works, a ring waits. */
+/* The mark, centred on the title line: a dot needs you, a pulsing dot works, a ring waits. */
 .discussion-row-mark {
   box-sizing: border-box;
   grid-row: 1;
@@ -479,12 +517,7 @@
 }
 
 .discussion-row-mark[data-tone="working"] {
-  width: 10px;
-  height: 10px;
-  border: 1.5px solid color-mix(in srgb, var(--discussion-status-tint) 30%, transparent);
-  border-top-color: var(--discussion-status-tint);
-  border-radius: var(--radius-round);
-  animation: discussion-row-spin 0.9s linear infinite;
+  --pulse-dot-color: var(--discussion-status-tint);
 }
 
 .discussion-row-mark[data-tone="queued"] {
@@ -492,20 +525,6 @@
   height: 9px;
   border: 1.5px solid var(--color-text-tertiary);
   border-radius: var(--radius-round);
-}
-
-@keyframes discussion-row-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .discussion-row-mark[data-tone="working"] {
-    border-color: var(--discussion-status-tint);
-    border-right-color: transparent;
-    animation: none;
-  }
 }
 
 .discussion-row-place {
@@ -1032,25 +1051,7 @@ button.discussion-passage:focus-visible {
   white-space: nowrap;
 }
 
-/* A spinner while the session works. */
-.one-session-spinner {
-  flex: none;
-  width: 10px;
-  height: 10px;
-  border: 1.4px solid color-mix(in srgb, currentcolor 35%, transparent);
-  border-top-color: currentcolor;
-  border-radius: var(--radius-round);
-  animation: one-session-spin 0.8s linear infinite;
-}
-
-@keyframes one-session-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .one-session-spinner {
-    animation: none;
-  }
+/* A pulsing dot while the session works. */
+.one-session-strip {
+  --pulse-dot-color: currentcolor;
 }

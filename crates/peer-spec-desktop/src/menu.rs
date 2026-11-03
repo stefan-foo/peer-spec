@@ -31,6 +31,7 @@ const SEARCH_PROJECTS: &str = "search_projects";
 const TOGGLE_SIDEBAR: &str = "toggle_sidebar";
 const TOGGLE_DISCUSSIONS_PANEL: &str = "toggle_discussions_panel";
 const EXPAND_THREAD: &str = "expand_thread";
+const TOGGLE_DISCUSSION_LIST: &str = "toggle_discussion_list";
 const SWITCH_SPECIFICATION: &str = "switch_specification";
 const SHOW_REPOSITORIES: &str = "show_repositories";
 const OPEN_PALETTE: &str = "open_palette";
@@ -146,6 +147,13 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         "Expand thread",
         true,
         Some("CmdOrCtrl+Shift+Enter"),
+    )?;
+    let discussion_list = MenuItem::with_id(
+        app,
+        TOGGLE_DISCUSSION_LIST,
+        "Show or hide discussion list",
+        true,
+        Some("CmdOrCtrl+Alt+B"),
     )?;
     let repositories = MenuItem::with_id(
         app,
@@ -299,6 +307,7 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &switch_specification,
             &discussions,
             &expand_thread,
+            &discussion_list,
             &repositories,
             &agent_work,
             &edit_history,

@@ -11,12 +11,15 @@ export interface PanelChrome {
   floating: boolean;
   onExpandedChange: (expanded: boolean) => void;
   onClose: () => void;
+  /** The expanded browser's discussion list at the end of the panel, which the open thread's bar can hide or show. */
+  list?: { shown: boolean; onToggle: () => void } | undefined;
 }
 
 /**
  * The controls of the panel itself, at the right end of a bar and set off from the actions on what
  * the bar shows by a divider: Expand (Collapse when the browser is expanded; its icon says
- * which, so it is no toggle button) and, while the panel floats, Close. The list's header and an
+ * which, so it is no toggle button), the discussion list's toggle while the expanded browser has the list
+ * beside the thread, and, while the panel floats, Close. The list's header and an
  * open thread's bar show the same controls in the same order, `subject` naming what Expand grows.
  */
 export function PanelControls({
@@ -42,6 +45,16 @@ export function PanelControls({
           panel.onExpandedChange(!panel.expanded);
         }}
       />
+      {panel.list !== undefined && (
+        <IconButton
+          variant="borderless"
+          size="small"
+          label={`${panel.list.shown ? "Hide" : "Show"} discussions`}
+          shortcut={commandShortcutLabel("toggle_discussion_list")}
+          icon={<Icon name="panel" filled={panel.list.shown} />}
+          onClick={panel.list.onToggle}
+        />
+      )}
       {panel.floating && (
         <IconButton
           variant="borderless"
