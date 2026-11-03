@@ -3154,7 +3154,13 @@ export type ExcludedReason =
  *  A file in a project discussion's `new-specification` folder outside the one
  *  `<root>/<folder>` the creation was read from (SPEC-026 D2).
  */
-"OutsideCreationFolder";
+"OutsideCreationFolder" | 
+/**
+ *  A file of the project outside the specification folder that changed during an in-place
+ *  turn (SPEC-035 D5), by the agent or anything else; its path is relative to the repository
+ *  or project root. Listed only: the turn change and its Undo cover the specification folder.
+ */
+"OutsideSpecification";
 
 /**  A selectable command of an enabled extension; `source` is its persisted Markdown identity. */
 export type ExtensionCommand = {

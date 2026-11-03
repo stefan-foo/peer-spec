@@ -22,11 +22,16 @@
 //!   (an accepted suggestion, a guest's edit, the person's own change) go through
 //!   [`InPlaceTurns::write_beside_turn`], which reads each written file again into the turn's
 //!   snapshot ([`TurnBaseline`]), so they are never credited to the agent and its Undo keeps them.
+//! - **Outside the specification.** The project's other files (the Git working tree without
+//!   ignored files, or a non-Git project's folder) are stamped by size and modification time before
+//!   the turn ([`Outside`]); a file that changed by the end is listed on the run as
+//!   [`ExcludedReason::OutsideSpecification`], without Undo. Past [`OUTSIDE_FILE_LIMIT`] files, or
+//!   when the listing fails, the run says they were not checked.
 //! - **Joined specifications** never edit in place: they are their host's (`FrozenInput::edits_in_place`).
 //!
 //! Dependency direction: uses `files` (walks and verified reads), the object store, `workspace`
-//! (the specification root and the shared derivation rules) and `review` (the turn change record);
-//! `agent`'s run preparation calls it.
+//! (the specification root and the shared derivation rules), `repository` (the Git working tree's
+//! files) and `review` (the turn change record); `agent`'s run preparation calls it.
 use super::workspace::{
     ExcludedFile, ExcludedReason, PROPOSAL_ENTRY_LIMIT, PROPOSAL_TEXT_LIMIT, SpecificationRoot,
     file_folder_swaps,
@@ -38,10 +43,11 @@ use crate::spec_path::SpecPath;
 use crate::storage::ObjectStore;
 use crate::{Cancellation, CoreState, WorkbenchError};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Files larger than this are left out of a snapshot (Codex's ghost snapshot bound).
 pub(crate) const SNAPSHOT_FILE_LIMIT: u64 = 10 * 1024 * 1024;
@@ -50,6 +56,8 @@ pub(crate) const SNAPSHOT_FILE_LIMIT: u64 = 10 * 1024 * 1024;
 pub(crate) const CROWDED_FOLDER_FILES: usize = 200;
 /// How often a turn waiting for another in-place turn of its specification checks for a stop.
 const WAIT_CHECK: Duration = Duration::from_millis(250);
+/// The most files [`Outside`] stamps; a larger project is not checked.
+pub(crate) const OUTSIDE_FILE_LIMIT: usize = 20_000;
 
 /// Why a path was left out of a turn's snapshot; a change below it is not recorded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +129,8 @@ pub(crate) struct TurnBaseline {
     /// A write beside the turn could not be kept apart from the agent's change (its file could
     /// not be stored): the turn change may include it, and the run says so.
     incomplete: AtomicBool,
+    /// The project's files outside the specification folder before the turn.
+    outside: Outside,
 }
 
 /// One specification held by an in-place turn (or an Undo), released when dropped.
@@ -147,6 +157,7 @@ impl InPlaceHold<'_> {
     pub(crate) fn snapshot_and_track(
         &self,
         root: SpecificationRoot,
+        outside: Outside,
         objects: &ObjectStore,
         cancellation: &Cancellation,
     ) -> Result<(Arc<TurnBaseline>, Snapshot), WorkbenchError> {
@@ -161,6 +172,7 @@ impl InPlaceHold<'_> {
             root,
             generation: AtomicU64::new(0),
             incomplete: AtomicBool::new(false),
+            outside,
         });
         let mut snapshot = crate::execution::recover_lock(&baseline.snapshot);
         self.name(baseline.clone());
@@ -232,7 +244,10 @@ impl InPlaceTurns {
     /// Holds `specification_id` when no in-place turn holds it now.
     ///
     /// Errors: `Conflict` while an in-place turn of the specification runs.
-    pub(crate) fn hold_now(&self, specification_id: &str) -> Result<InPlaceHold<'_>, WorkbenchError> {
+    pub(crate) fn hold_now(
+        &self,
+        specification_id: &str,
+    ) -> Result<InPlaceHold<'_>, WorkbenchError> {
         let mut held = crate::execution::recover_lock(&self.held);
         if held.contains_key(specification_id) {
             return Err(WorkbenchError::Conflict(
@@ -546,6 +561,204 @@ pub(crate) fn take_snapshot(
     })
 }
 
+/// A file's stamp outside the specification: a change of either counts as a change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    size: u64,
+    modified: Option<SystemTime>,
+}
+
+/// Where an in-place turn's project lies around its specification folder: the repository root
+/// (or a non-Git project's folder), canonical, and the specification folder's path below it.
+pub(crate) struct OutsideScope {
+    root: PathBuf,
+    specification: String,
+}
+
+impl OutsideScope {
+    /// The scope of the specification folder `specification` (canonical) in the turn's
+    /// repository or project root `root`; `None` when the folder is the root or not below it, so
+    /// nothing of the project lies outside it.
+    pub(crate) fn of(root: &Path, specification: &Path) -> Option<Self> {
+        let relative = specification.strip_prefix(root).ok()?;
+        let names: Vec<&str> = relative
+            .components()
+            .map(|component| component.as_os_str().to_str())
+            .collect::<Option<_>>()?;
+        (!names.is_empty()).then(|| Self {
+            root: root.to_owned(),
+            specification: names.join("/"),
+        })
+    }
+}
+
+/// The project's files outside an in-place turn's specification folder, stamped before the turn
+/// (SPEC-035 D5, see the module documentation). A Git project lists its working tree without
+/// ignored files; any other project is walked with the source rules' skipped names. Peer Spec's
+/// data folder, files over [`SNAPSHOT_FILE_LIMIT`] and folders directly holding
+/// [`CROWDED_FOLDER_FILES`] files or more are left out, like the snapshot's.
+pub(crate) enum Outside {
+    /// Nothing of the project lies outside the specification folder.
+    Nothing,
+    /// Not checked: more than [`OUTSIDE_FILE_LIMIT`] files, a listing that failed, or a turn
+    /// recorded after a restart (its stamps are not kept).
+    Unchecked,
+    Stamped {
+        scope: OutsideScope,
+        files: BTreeMap<String, FileStamp>,
+        left_out: HashSet<String>,
+    },
+}
+
+impl Outside {
+    /// Stamps `scope`'s files before a turn (`None`: nothing lies outside). A listing that fails
+    /// or exceeds the bound is [`Outside::Unchecked`], logged.
+    pub(crate) fn before_turn(
+        scope: Option<OutsideScope>,
+        data_directory: &Path,
+        cancellation: &Cancellation,
+    ) -> Result<Self, WorkbenchError> {
+        let Some(scope) = scope else {
+            return Ok(Self::Nothing);
+        };
+        match stamp_outside(&scope, data_directory, cancellation) {
+            Ok(Some((files, left_out))) => Ok(Self::Stamped {
+                scope,
+                files,
+                left_out,
+            }),
+            Ok(None) => Ok(Self::Unchecked),
+            Err(error @ WorkbenchError::Cancelled(_)) => Err(error),
+            Err(error) => {
+                crate::diagnostics_log::warning(
+                    "agent.in_place",
+                    format_args!(
+                        "files outside the specification were not stamped ({}).",
+                        error.code()
+                    ),
+                );
+                Ok(Self::Unchecked)
+            }
+        }
+    }
+
+    /// The root-relative paths of the files that changed (written, added or removed) since the
+    /// stamps, sorted; `None` when they cannot be checked (see [`Outside::Unchecked`]). A file
+    /// left out before or now is not compared.
+    fn changed(&self, data_directory: &Path) -> Option<Vec<String>> {
+        let (scope, before, before_left_out) = match self {
+            Self::Nothing => return Some(Vec::new()),
+            Self::Unchecked => return None,
+            Self::Stamped {
+                scope,
+                files,
+                left_out,
+            } => (scope, files, left_out),
+        };
+        let (after, after_left_out) =
+            match stamp_outside(scope, data_directory, &Cancellation::new()) {
+                Ok(Some(stamped)) => stamped,
+                Ok(None) => return None,
+                Err(error) => {
+                    crate::diagnostics_log::warning(
+                        "agent.in_place",
+                        format_args!(
+                            "files outside the specification were not compared ({}).",
+                            error.code()
+                        ),
+                    );
+                    return None;
+                }
+            };
+        let left_out: HashSet<String> = before_left_out.union(&after_left_out).cloned().collect();
+        let paths: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+        Some(
+            paths
+                .into_iter()
+                .filter(|path| !below_any(path, &left_out) && before.get(*path) != after.get(*path))
+                .cloned()
+                .collect(),
+        )
+    }
+}
+
+/// The stamps of `scope`'s files and the paths left out (see [`Outside`]); `None` past
+/// [`OUTSIDE_FILE_LIMIT`].
+///
+/// Errors: the Git listing's, the walk's (its own entry and depth limits included), cancellation.
+fn stamp_outside(
+    scope: &OutsideScope,
+    data_directory: &Path,
+    cancellation: &Cancellation,
+) -> Result<Option<(BTreeMap<String, FileStamp>, HashSet<String>)>, WorkbenchError> {
+    let mut inside = HashSet::from([scope.specification.clone()]);
+    // Peer Spec's own records change during every turn.
+    inside.extend(
+        crate::platform::canonicalize(data_directory)
+            .ok()
+            .and_then(|data| OutsideScope::of(&scope.root, &data))
+            .map(|data| data.specification),
+    );
+    let outside = |path: &str| !below_any(path, &inside);
+    let mut found: Vec<(String, FileStamp)> = Vec::new();
+    let mut add = |path: String, metadata: &std::fs::Metadata| -> bool {
+        found.push((
+            path,
+            FileStamp {
+                size: metadata.len(),
+                modified: metadata.modified().ok(),
+            },
+        ));
+        found.len() <= OUTSIDE_FILE_LIMIT
+    };
+    match crate::repository::working_tree_files(data_directory, &scope.root, cancellation)? {
+        Some(paths) => {
+            for path in paths.into_iter().filter(|path| outside(path)) {
+                cancellation.check()?;
+                // A tracked file removed from the working tree, or a submodule, has no stamp.
+                let Ok(metadata) = std::fs::symlink_metadata(scope.root.join(&path)) else {
+                    continue;
+                };
+                if metadata.is_file() && !add(path, &metadata) {
+                    return Ok(None);
+                }
+            }
+        }
+        None => {
+            let folder = files::open_root(&scope.root, None)?;
+            let walk = files::derivation_walk(&folder, cancellation)?;
+            for file in &walk.files {
+                let path = file.relative.as_str();
+                if outside(path) && !add(path.to_owned(), &file.metadata) {
+                    return Ok(None);
+                }
+            }
+        }
+    }
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for (path, _) in &found {
+        *counts
+            .entry(path.rsplit_once('/').map_or("", |(folder, _)| folder))
+            .or_default() += 1;
+    }
+    let mut left_out: HashSet<String> = counts
+        .into_iter()
+        .filter(|(_, count)| *count >= CROWDED_FOLDER_FILES)
+        .map(|(folder, _)| folder.to_owned())
+        .collect();
+    left_out.extend(
+        found
+            .iter()
+            .filter(|(_, stamp)| stamp.size > SNAPSHOT_FILE_LIMIT)
+            .map(|(path, _)| path.clone()),
+    );
+    let files = found
+        .into_iter()
+        .filter(|(path, _)| !below_any(path, &left_out))
+        .collect();
+    Ok(Some((files, left_out)))
+}
+
 /// What a turn changed in its folder, compared with its snapshot.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct TurnDiff {
@@ -602,8 +815,7 @@ pub(crate) fn compare(
         let size = file.metadata.len();
         let earlier = before.get(path).copied();
         if size > SNAPSHOT_FILE_LIMIT {
-            diff.excluded
-                .push(excluded(path, ExcludedReason::TooLarge));
+            diff.excluded.push(excluded(path, ExcludedReason::TooLarge));
             continue;
         }
         let bytes = match files::read_verified_with_cancellation(
@@ -629,8 +841,7 @@ pub(crate) fn compare(
             continue;
         }
         if size > files::TEXT_LIMIT || !was_recordable {
-            diff.excluded
-                .push(excluded(path, ExcludedReason::TooLarge));
+            diff.excluded.push(excluded(path, ExcludedReason::TooLarge));
             continue;
         }
         if std::str::from_utf8(&bytes).is_err() || bytes.contains(&0) {
@@ -779,12 +990,23 @@ pub(super) fn record(
         let snapshot = crate::execution::recover_lock(&baseline.snapshot);
         (snapshot.clone(), baseline.generation.load(Ordering::SeqCst))
     };
+    let outside = baseline.outside.changed(core.directory());
     let mut diff = compare(root, &taken, core.objects())?;
     let snapshot = crate::execution::recover_lock(&baseline.snapshot);
     if baseline.generation.load(Ordering::SeqCst) != generation {
         diff = compare(root, &snapshot, core.objects())?;
     }
-    if diff.entries.is_empty() && diff.excluded.is_empty() {
+    let outside_unchecked = outside.is_none();
+    diff.excluded.extend(
+        outside
+            .into_iter()
+            .flatten()
+            .map(|relative_path| ExcludedFile {
+                relative_path,
+                reason: ExcludedReason::OutsideSpecification,
+            }),
+    );
+    if diff.entries.is_empty() && diff.excluded.is_empty() && !outside_unchecked {
         let state = core.writer()?;
         mark_settled(&state.store.connection, run_id)?;
         return Ok(None);
@@ -836,6 +1058,12 @@ pub(super) fn record(
             run.error = Some(INCOMPLETE.to_owned());
         }
     }
+    if outside_unchecked {
+        run.error = Some(match run.error.take() {
+            Some(error) => format!("{error} {OUTSIDE_UNCHECKED}"),
+            None => OUTSIDE_UNCHECKED.to_owned(),
+        });
+    }
     run.excluded_files.extend(diff.excluded);
     persistence::save(&transaction, &run)?;
     mark_settled(&transaction, run_id)?;
@@ -877,12 +1105,18 @@ pub(super) fn record_or_flag(core: &CoreState, run_id: &str, baseline: &TurnBase
     };
     crate::diagnostics_log::warning(
         "agent.in_place",
-        format_args!("the change of an in-place turn was not recorded ({}).", error.code()),
+        format_args!(
+            "the change of an in-place turn was not recorded ({}).",
+            error.code()
+        ),
     );
     if let Err(error) = flag_unrecorded(core, run_id) {
         crate::diagnostics_log::warning(
             "agent.in_place",
-            format_args!("the unrecorded turn was not flagged on its run ({}).", error.code()),
+            format_args!(
+                "the unrecorded turn was not flagged on its run ({}).",
+                error.code()
+            ),
         );
     }
 }
@@ -904,7 +1138,10 @@ pub(crate) fn record_unsettled(core: &CoreState) {
         Err(error) => {
             crate::diagnostics_log::warning(
                 "agent.in_place",
-                format_args!("unsettled in-place turns could not be listed ({}).", error.code()),
+                format_args!(
+                    "unsettled in-place turns could not be listed ({}).",
+                    error.code()
+                ),
             );
             return;
         }
@@ -927,6 +1164,8 @@ pub(crate) fn record_unsettled(core: &CoreState) {
                     snapshot: Mutex::new(snapshot),
                     generation: AtomicU64::new(0),
                     incomplete: AtomicBool::new(false),
+                    // The stamps taken before the turn were not kept across the restart.
+                    outside: Outside::Unchecked,
                 });
                 // Peer Spec's own writes meanwhile are kept apart as beside a running turn.
                 hold.name(baseline.clone());
@@ -982,7 +1221,11 @@ fn unsettled_runs(
 /// Gives the interrupted run `run_id` a result receipt naming its turn change `proposal_id`, so
 /// the run shows it; its digest says it was interrupted, so a late result for the run is refused
 /// as a different one.
-fn name_in_receipt(core: &CoreState, run_id: &str, proposal_id: &str) -> Result<(), WorkbenchError> {
+fn name_in_receipt(
+    core: &CoreState,
+    run_id: &str,
+    proposal_id: &str,
+) -> Result<(), WorkbenchError> {
     let state = core.writer()?;
     state.store.connection.execute(
         "INSERT OR IGNORE INTO agent_result_receipts(run_id,digest,proposal_id) VALUES(?1,?2,?3)",
@@ -1010,4 +1253,5 @@ fn flag_unrecorded(core: &CoreState, run_id: &str) -> Result<(), WorkbenchError>
 
 const INCOMPLETE: &str = "The agent’s turn change may include a change Peer Spec wrote while the turn ran; check it before you undo it.";
 
+const OUTSIDE_UNCHECKED: &str = "Changes outside the specification were not checked.";
 const UNRECORDED: &str = "The agent’s changes could not be recorded, so they cannot be undone here; use Version history.";
