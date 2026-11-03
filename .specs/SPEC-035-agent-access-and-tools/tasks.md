@@ -69,3 +69,4 @@ handling goes ahead.
     `an_option_choice_is_sent_once`, `a_design_discussions_option_previews_show_in_the_designs_context`,
     `an_open_ended_request_may_be_answered_with_options`, `peer_tokens` and `reader::`.
   - Run e2e `design-options` (new) and `options`; check screenshots `01`–`04` of both.
+
