@@ -274,26 +274,24 @@ pub(in crate::agent) fn spawn_overrides(switches: &SessionSwitches) -> Vec<(Stri
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::agent) enum Approvals {
     /// `approval_policy = "never"`: nothing escalates and a blocked action fails. Processes that
-    /// run no discussion turn (discovery, the probe) and prompt refinement, which has no one to
-    /// ask.
+    /// run no discussion turn (discovery, the probe), prompt refinement, which has no one to ask,
+    /// and a turn with full access, which asks no one.
     Never,
     /// `on-request` with the `user` reviewer: each escalation reaches Peer Spec, where the person
     /// decides it in the discussion (`agent::approvals`).
     Person,
-    /// `on-request` with the `auto_review` reviewer: Codex's reviewer subagent decides each
-    /// escalation (the provider's auto review approval mode).
-    AutoReview,
 }
 
 impl Approvals {
-    /// The approvals of a discussion turn with Codex's approval `mode`. Full access launches as
-    /// ask: each escalation reaches Peer Spec, which allows it (`agent::approvals`).
-    pub(in crate::agent) fn for_turn(mode: crate::agent::ApprovalMode) -> Self {
-        match mode {
-            crate::agent::ApprovalMode::AutoReview => Self::AutoReview,
-            crate::agent::ApprovalMode::Ask | crate::agent::ApprovalMode::FullAccess => {
-                Self::Person
-            }
+    /// The approvals of a discussion turn with `access` (SPEC-035 D1). Review changes and edit
+    /// automatically ask the person; full access asks no one, within the same permission profile
+    /// (Codex's Windows sandbox refuses a profile that writes the file system root around
+    /// narrower entries, probed with codex-cli 0.160.0), so an action the profile blocks fails.
+    pub(in crate::agent) fn for_turn(access: crate::agent::Access) -> Self {
+        if access.is_full() {
+            Self::Never
+        } else {
+            Self::Person
         }
     }
 
@@ -301,7 +299,7 @@ impl Approvals {
     fn policy(self) -> &'static str {
         match self {
             Self::Never => "never",
-            Self::Person | Self::AutoReview => "on-request",
+            Self::Person => "on-request",
         }
     }
 
@@ -311,7 +309,6 @@ impl Approvals {
         match self {
             Self::Never => None,
             Self::Person => Some("user"),
-            Self::AutoReview => Some("auto_review"),
         }
     }
 
@@ -1200,16 +1197,13 @@ mod tests {
             value(base_overrides(Approvals::Never), "approvals_reviewer"),
             None
         );
+        // SPEC-035 D1: review changes and edit automatically ask the person; full access asks
+        // no one.
+        use crate::agent::Access;
+        assert_eq!(Approvals::for_turn(Access::FullAccess), Approvals::Never);
         for (approvals, reviewer) in [
-            (Approvals::for_turn(crate::agent::ApprovalMode::Ask), "user"),
-            (
-                Approvals::for_turn(crate::agent::ApprovalMode::FullAccess),
-                "user",
-            ),
-            (
-                Approvals::for_turn(crate::agent::ApprovalMode::AutoReview),
-                "auto_review",
-            ),
+            (Approvals::for_turn(Access::ReviewChanges), "user"),
+            (Approvals::for_turn(Access::EditAutomatically), "user"),
         ] {
             assert_eq!(
                 value(base_overrides(approvals), "approval_policy").as_deref(),
@@ -1241,10 +1235,8 @@ mod tests {
         let verify =
             |value: &Value, approvals| verify_thread(value, &configuration, cwd, approvals);
         verify(&thread("on-request", "user"), Approvals::Person).unwrap();
-        verify(&thread("on-request", "auto_review"), Approvals::AutoReview).unwrap();
         verify(&thread("never", "user"), Approvals::Never).unwrap();
         for (value, approvals) in [
-            (thread("on-request", "user"), Approvals::AutoReview),
             (thread("on-request", "auto_review"), Approvals::Person),
             (thread("never", "user"), Approvals::Person),
             (thread("on-request", "user"), Approvals::Never),

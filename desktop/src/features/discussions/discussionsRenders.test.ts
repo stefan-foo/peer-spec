@@ -44,7 +44,7 @@ const summary = (id: string, title: string): DiscussionSummary => ({
 });
 
 const replyDraft = (id: string, conversationId: string): Draft => ({
-  composer_preferences: { to: { kind: "own_agent" }, model: null, automatically_apply_edits: null },
+  composer_preferences: { to: { kind: "own_agent" }, model: null, access: null, commands_allowed: false },
   scope: "Global",
   visibility: "Everyone",
   id,

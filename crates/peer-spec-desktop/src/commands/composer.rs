@@ -711,7 +711,8 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(preferences.to, ComposerRecipient::OwnAgent);
-        assert_eq!(preferences.automatically_apply_edits, None);
+        assert_eq!(preferences.access, None);
+        assert!(!preferences.commands_allowed);
         assert!(
             serde_json::from_value::<ComposerPreferences>(
                 json!({"to": {"kind": "OwnAgent"}, "model": null})

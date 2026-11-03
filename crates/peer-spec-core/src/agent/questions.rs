@@ -3,8 +3,7 @@
 use super::AgentAnswerDelivery;
 use super::{
     AgentAnswer, AgentChoice, AgentQuestionAnswer, AgentQuestionDraft, AgentQuestionRequest,
-    AgentRun, ApprovalMode, PostedQuestionAnswers, TurnPreparation, approvals, capture,
-    persistence, runner,
+    AgentRun, PostedQuestionAnswers, TurnPreparation, approvals, capture, persistence, runner,
     submission::{Effect, started_or_queued},
 };
 use crate::{Workbench, WorkbenchError};
@@ -382,7 +381,6 @@ fn pending_continuation(
             json_each(captured.input,'$.manifest.messages') input_message
             WHERE r.conversation_id=m.conversation_id AND trigger.actor='local-human'
             AND json_extract(captured.input,'$.manifest.correction') IS NULL
-            AND json_extract(captured.input,'$.manifest.reconciliation') IS NULL
             AND json_extract(input_message.value,'$.id')=m.id
             AND json_extract(input_message.value,'$.version')>=m.version)
         ORDER BY m.ordinal",
@@ -608,8 +606,8 @@ impl Workbench {
     /// Equal retries acknowledge the admitted payload without duplicating messages or runs.
     /// An asynchronous answer steers its live turn, or atomically posts and admits the next turn
     /// with the originating run's intent and model. Admission failure retains the unanswered form.
-    /// An Allow all answer a live turn takes also saves the run's provider as full access, once
-    /// the answer is admitted (`approvals::ALLOW_ALL`).
+    /// An "Allow for this discussion" answer a live turn takes also allows the discussion's
+    /// unconfined commands, in the answer's transaction (`approvals::ALLOW_FOR_DISCUSSION`).
     pub fn answer_agent_questions(
         &self,
         run_id: &str,
@@ -710,6 +708,12 @@ impl Workbench {
         }
         let live = worker.is_some();
         drop(active);
+        // Only an answer a live turn takes changes the discussion: the request it allows is
+        // still waiting, and later ones of this turn read the flag when they arrive.
+        let allows_commands = live && approvals::allows_for_discussion(&draft.request, &answers);
+        if allows_commands {
+            crate::conversations::preferences::allow_commands(&transaction, &run.conversation_id)?;
+        }
         let effect = if !live && let Some(message_id) = message_id {
             let conversation =
                 crate::conversations::required_conversation(&transaction, &run.conversation_id)?;
@@ -736,24 +740,8 @@ impl Workbench {
         };
         transaction.commit()?;
         persistence::publish_run(&state, run_id)?;
-        if live && approvals::switches_to_full_access(&draft.request, &answers) {
-            // Only an answer a live turn takes switches the provider. A failed save leaves the
-            // mode unchanged; the admitted answer still allows this one request, so the command
-            // succeeds.
-            match persistence::save_approval_mode(
-                &state.store,
-                run.requested_model.provider,
-                ApprovalMode::FullAccess,
-            ) {
-                Ok(()) => state.publish_settings_changed(crate::SettingsArea::Agent)?,
-                Err(error) => crate::diagnostics_log::warning(
-                    "agent.questions",
-                    format_args!(
-                        "the full access approval mode was not saved ({})",
-                        error.code()
-                    ),
-                ),
-            }
+        if allows_commands {
+            crate::conversations::publish_changed(&state, &run.conversation_id)?;
         }
         self.apply_effect(state, effect)
     }

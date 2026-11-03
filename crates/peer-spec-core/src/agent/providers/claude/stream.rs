@@ -454,15 +454,15 @@ impl Stream {
             Some("content_block_start") => {
                 if event["content_block"]["type"] == "text" {
                     self.text_count += 1;
-                    self.text_blocks
-                        .insert(index, self.text_count.to_string());
+                    self.text_blocks.insert(index, self.text_count.to_string());
                 }
                 Ok((false, Vec::new()))
             }
             Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
-                let (Some(key), Some(chunk)) =
-                    (self.text_blocks.get(&index), event["delta"]["text"].as_str())
-                else {
+                let (Some(key), Some(chunk)) = (
+                    self.text_blocks.get(&index),
+                    event["delta"]["text"].as_str(),
+                ) else {
                     return Ok((false, Vec::new()));
                 };
                 // Text past the bound is neither previewed nor commentary; the `result` line
@@ -605,14 +605,6 @@ pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init
     }
     let mode = value["permissionMode"].as_str();
     if mode != Some(expected.permission_mode.as_str()) {
-        // Claude Code starts in another mode when auto mode is not available to the account,
-        // model or organization.
-        if expected.permission_mode == PermissionMode::Auto {
-            return Err(unavailable(&format!(
-                "Claude Code's auto mode is not available here: Claude Code started in {} mode instead. Turn off Auto review in Settings > Providers to let the person decide Claude Code's requests. The turn was refused; no answer was published.",
-                mode.unwrap_or("another")
-            )));
-        }
         return refuse("its permission mode is not the one Peer Spec passed".into());
     }
     let tools: Vec<&str> = value["tools"]
@@ -851,27 +843,14 @@ mod tests {
         assert!(error.contains("extra tools StructuredOutput"), "{error}");
     }
 
-    /// The session must report the mode the turn passed. Asking for `auto` and getting another
-    /// mode means auto mode is not available, which refuses the turn naming the setting to turn
-    /// off.
+    /// The session must report the mode the turn passed.
     #[test]
     fn init_expects_the_chosen_permission_mode() {
-        let auto = Expected {
-            permission_mode: PermissionMode::Auto,
-            ..expected()
-        };
         let mut report = init();
         report["permissionMode"] = json!("auto");
-        verify_init(&report, &auto).unwrap();
         assert!(verify_init(&report, &expected()).is_err());
         report["permissionMode"] = json!("default");
         verify_init(&report, &expected()).unwrap();
-        let error = verify_init(&report, &auto).unwrap_err().to_string();
-        assert!(
-            error.contains("auto mode is not available")
-                && error.contains("Turn off Auto review in Settings > Providers"),
-            "{error}"
-        );
         report["permissionMode"] = json!("dontAsk");
         let error = verify_init(&report, &expected()).unwrap_err().to_string();
         assert!(error.contains("permission mode"), "{error}");
@@ -1044,18 +1023,34 @@ mod tests {
     #[test]
     fn earlier_text_blocks_become_commentary_and_the_last_does_not() {
         let mut stream = Stream::default();
-        let event = |event: Value| json!({"type":"stream_event","parent_tool_use_id":null,"event":event});
+        let event =
+            |event: Value| json!({"type":"stream_event","parent_tool_use_id":null,"event":event});
         let block = |stream: &mut Stream, text: &str, steps: usize| {
-            let start = event(json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}));
-            assert_eq!(stream.line(&start, &expected(), steps).unwrap(), Line::Other);
-            let delta = event(json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}));
+            let start = event(
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+            );
+            assert_eq!(
+                stream.line(&start, &expected(), steps).unwrap(),
+                Line::Other
+            );
+            let delta = event(
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}),
+            );
             stream.line(&delta, &expected(), steps).unwrap()
         };
-        assert_eq!(block(&mut stream, "Now check the variant.", 0), Line::Preview(Vec::new()));
+        assert_eq!(
+            block(&mut stream, "Now check the variant.", 0),
+            Line::Preview(Vec::new())
+        );
         // A thinking block between the messages is its own reasoning step, recorded before the
         // next message begins.
-        let thinking = event(json!({"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":""}}));
-        assert!(matches!(stream.line(&thinking, &expected(), 0).unwrap(), Line::WorkSteps(_)));
+        let thinking = event(
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":""}}),
+        );
+        assert!(matches!(
+            stream.line(&thinking, &expected(), 0).unwrap(),
+            Line::WorkSteps(_)
+        ));
         assert_eq!(block(&mut stream, "  ", 1), Line::Other);
         let Line::Preview(steps) = block(&mut stream, "I refined the stock shelf.", 1) else {
             panic!("the last message changes the preview");
@@ -1067,8 +1062,13 @@ mod tests {
         assert_eq!(step.detail.as_deref(), Some("Now check the variant."));
         assert!(step.started && step.ended);
         assert_eq!(stream.preview(), "I refined the stock shelf.");
-        let more = event(json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":" Done."}}));
-        assert_eq!(stream.line(&more, &expected(), 2).unwrap(), Line::Preview(Vec::new()));
+        let more = event(
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":" Done."}}),
+        );
+        assert_eq!(
+            stream.line(&more, &expected(), 2).unwrap(),
+            Line::Preview(Vec::new())
+        );
     }
 
     /// A failed turn keeps Claude Code's own explanation on one line, and never as output.
@@ -1136,7 +1136,8 @@ mod tests {
             stream
                 .line(
                     &json!({"type":"rate_limit_event","rate_limit_info":{"other":1}}),
-                    &expected(), 0
+                    &expected(),
+                    0
                 )
                 .unwrap(),
             Line::Other
@@ -1345,6 +1346,7 @@ mod tests {
                 None,
                 &policy,
                 servers,
+                crate::agent::Access::ReviewChanges,
             )
         };
         let without = boundary(&[]);

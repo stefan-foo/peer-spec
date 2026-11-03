@@ -472,7 +472,10 @@ impl Workbench {
                     ));
                 }
                 // The spelling the context's turns recorded (`Preparation::working_directory`).
-                Some(workspace::session_working_directory(data, &target.context_id)?)
+                Some(workspace::session_working_directory(
+                    data,
+                    &target.context_id,
+                )?)
             }
             DiscussionOwner::Project { .. } => None,
         };
@@ -514,6 +517,7 @@ impl Workbench {
             project_directory: project_directory.as_deref(),
             extensions: &extensions,
             parent_workspace: None,
+            access: super::continuity::bound_access(&target.boundary),
         };
         let outcome = match provider {
             ProviderKind::Codex => {

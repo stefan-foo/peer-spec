@@ -1,5 +1,6 @@
 //! Composer choices belong to a discussion independently of its message/draft versions.
 use super::{conflict, deletion, load_draft, required_conversation, required_draft};
+use crate::agent::Access;
 use crate::{Workbench, WorkbenchError, preferences::InlineChatDefaults};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -25,17 +26,25 @@ pub enum ComposerRecipient {
     PersonAgent { person_id: String },
 }
 
-/// Durable discussion choices. An absent model uses the saved provider defaults until selected.
-/// `to` is required in the stored JSON: a missing or unknown recipient makes the stored value
-/// unreadable (a typed error), never a silent default.
+/// Durable discussion choices (SPEC-035 D2): they belong to the discussion, and changing them
+/// never affects another one. An absent model uses the saved discussion defaults, and an absent
+/// access the `[agent] access` seed, until one is chosen. `to` is required in the stored JSON: a
+/// missing or unknown recipient makes the stored value unreadable (a typed error), never a silent
+/// default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ComposerPreferences {
     pub to: ComposerRecipient,
     pub model: Option<InlineChatDefaults>,
-    /// None follows app settings; an explicit choice survives changes to those defaults.
+    /// The discussion's access; `None` follows the seed, read when each turn is admitted.
     #[serde(default)]
-    pub automatically_apply_edits: Option<bool>,
+    pub access: Option<Access>,
+    /// "Allow for this discussion" of a command request where no sandbox confines commands
+    /// (SPEC-035 D3): such requests are allowed without a card while it is set. Read when each
+    /// request arrives, so it applies inside a running turn; the person turns it off from the
+    /// composer's Access menu.
+    #[serde(default)]
+    pub commands_allowed: bool,
 }
 
 impl ComposerPreferences {
@@ -81,6 +90,18 @@ pub(crate) fn for_conversation(
     )?)
 }
 
+/// Sets discussion `id`'s `commands_allowed` in the caller's transaction ("Allow for this
+/// discussion", SPEC-035 D3). The caller publishes the discussion change after commit.
+pub(crate) fn allow_commands(connection: &Connection, id: &str) -> Result<(), WorkbenchError> {
+    let mut preferences = for_conversation(connection, id)?;
+    preferences.commands_allowed = true;
+    connection.execute(
+        "UPDATE conversations SET composer_preferences=?2 WHERE id=?1",
+        params![id, preferences.encoded()?],
+    )?;
+    Ok(())
+}
+
 impl Workbench {
     /// The choices the unposted `draft` starts with (SPEC-020 D3), by its audience
     /// ([`Workbench::audience`]): your agent while only you read it, Chat when others do. A
@@ -108,6 +129,13 @@ impl Workbench {
 impl Workbench {
     /// Saves choices without changing message/draft revisions or making an empty draft durable.
     /// Posted replies share their conversation's preferences even when the reply itself is transient.
+    ///
+    /// New discussions start with the last choice (SPEC-035 D2): a model or an access level that
+    /// differs from the one saved before also becomes the seed of new discussions (the
+    /// discussion defaults, `[agent] access`), except full access, which only Settings seeds.
+    /// The seeds are written after the discussion's choices are committed; a failed seed write
+    /// is returned, the discussion keeping its choice. Turning the commands allowance on is
+    /// refused: only an approval card's answer sets it ([`allow_commands`]).
     pub fn save_composer_preferences(
         &self,
         draft_id: &str,
@@ -142,6 +170,17 @@ impl Workbench {
             }
             None => required_draft(&transaction, draft_id)?,
         };
+        let previous = match &draft.conversation_id {
+            Some(conversation_id) => for_conversation(&transaction, conversation_id)?,
+            None => draft.composer_preferences.clone(),
+        };
+        // Only an approval card's "Allow for this discussion" turns the allowance on (SPEC-035
+        // D3); a save may keep it or turn it off.
+        if preferences.commands_allowed && !previous.commands_allowed {
+            return Err(WorkbenchError::InvalidInput(
+                "Commands are allowed for a discussion only from an approval card.".into(),
+            ));
+        }
         let encoded = preferences.encoded()?;
         if let Some(conversation_id) = &draft.conversation_id {
             required_conversation(&transaction, conversation_id)?;
@@ -157,10 +196,28 @@ impl Workbench {
         }
         transaction.commit()?;
         if let Some(transient) = state.transient_drafts.get_mut(draft_id) {
-            transient.draft.composer_preferences = preferences;
+            transient.draft.composer_preferences = preferences.clone();
         }
         if let Some(conversation_id) = &draft.conversation_id {
             super::publish_changed(&state, conversation_id)?;
+        }
+        if let Some(model) = preferences
+            .model
+            .as_ref()
+            .filter(|model| previous.model.as_ref() != Some(*model))
+        {
+            state.save_personal_settings(
+                crate::preferences::DISCUSSION_DEFAULTS_FILE,
+                &serde_json::to_vec_pretty(model)?,
+                crate::SettingsArea::InlineChatDefaults,
+            )?;
+        }
+        if let Some(access) = preferences
+            .access
+            .filter(|access| !access.is_full() && previous.access != Some(*access))
+        {
+            crate::agent::save_access_seed(&state.store, access)?;
+            state.publish_settings_changed(crate::SettingsArea::Agent)?;
         }
         Ok(())
     }

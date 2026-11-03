@@ -1,6 +1,6 @@
 //! Frozen admission owns discussion/configuration values; source copying never borrows workbench state.
 use super::{
-    AgentAction, AgentActionIntent, AgentCaptureState, AgentConfiguration,
+    Access, AgentAction, AgentActionIntent, AgentCaptureState, AgentConfiguration,
     extensions::{AgentExtensions, McpServer},
     providers::EditingMeans,
     repository::RepositoryContext,
@@ -72,6 +72,8 @@ pub(super) struct Capture {
     /// The active extensions' agent notes and tools, read once when the run's capture was
     /// prepared (SPEC-031 §5); empty when none contributes either.
     pub extensions: AgentExtensions,
+    /// The access the run was admitted with (SPEC-035 D1), which the provider enforces.
+    pub access: Access,
     /// What the context holds once this turn is acknowledged, set when
     /// [`Self::write_turn_context`] decided what the turn states.
     delivered: std::sync::OnceLock<super::continuity::Delivered>,
@@ -353,6 +355,28 @@ fn instruction_revisions(
 }
 
 impl Manifest {
+    /// The access this capture was admitted with ([`legacy_access`]).
+    pub(super) fn access(&self) -> Access {
+        legacy_access(self.access, self.legacy_automatic_approval)
+    }
+
+    /// What a run's later steps read of this capture ([`CaptureIdentity`]).
+    fn identity(&self) -> CaptureIdentity {
+        CaptureIdentity {
+            action: self.action.clone(),
+            access: self.access(),
+            legacy_automatic_approval: false,
+            project: self.project.as_ref().map(|_| serde::de::IgnoredAny),
+            design_request: self
+                .design_request
+                .as_ref()
+                .map(|request| CapturedDesignAction {
+                    action: request.action,
+                }),
+            selected_refinement_proposal_id: self.selected_refinement_proposal_id.clone(),
+        }
+    }
+
     /// Keeps the same selection rule for ordinary runs, queued runs and compact context.
     fn read_extensions(
         &self,
@@ -376,12 +400,11 @@ impl Manifest {
             None
         };
         // Automatic follow-up work keeps the original activation, but does not invoke its task again.
-        let current_body =
-            if invoke_current && self.correction.is_none() && self.reconciliation.is_none() {
-                human_request
-            } else {
-                None
-            };
+        let current_body = if invoke_current && self.correction.is_none() {
+            human_request
+        } else {
+            None
+        };
         // An edited queued instruction replaces the request, not its immutable transcript evidence.
         let mut bodies = self
             .messages
@@ -807,17 +830,22 @@ pub(super) struct Manifest {
     selected_refinement_proposal_id: Option<String>,
     selected_refinement: Option<CapturedRefinement>,
     action: AgentAction,
-    /// Approval is immutable run input; legacy captures retain explicit review.
+    /// The discussion's access, read at admission and kept for the whole run (SPEC-035 D1).
+    /// Older captures have none and read [`Self::legacy_automatic_approval`] instead.
     #[serde(default)]
-    automatically_apply_edits: bool,
-    #[serde(default)]
-    conflict_policy: super::scheduling::ConflictPolicy,
+    access: Access,
+    /// The automatic approval of a capture admitted before Access (SPEC-035 D4): `true` reads as
+    /// [`Access::EditAutomatically`]. A new capture never sets it; a re-encoded old one keeps it.
+    #[serde(
+        rename = "automatically_apply_edits",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    legacy_automatic_approval: bool,
     #[serde(default)]
     editing_generation: i64,
     #[serde(default)]
     worker_options: Option<super::scheduling::EditingOptions>,
-    #[serde(default)]
-    reconciliation: Option<ReconciliationEvidence>,
     /// The automatic fix this turn makes (SPEC-031 §4a); its prompt is `rendered_prompt`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     correction: Option<super::corrections::CorrectionEvidence>,
@@ -854,7 +882,7 @@ pub(super) struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     requested_queue_dependency: Option<String>,
     /// The rendered prompt: set when the capture is built from [`Self::prompt_input`], or fixed
-    /// text (reconciliation) and older admissions' text frozen at admission; older captures with
+    /// text (an automatic fix) and older admissions' text frozen at admission; older captures with
     /// neither use the built-in default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rendered_prompt: Option<String>,
@@ -993,23 +1021,58 @@ pub(super) struct FrozenInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     review_comments: Option<review_comments::Snapshot>,
 }
+/// What a run's later steps read of its frozen capture: the action, the refined proposal and the
+/// access, with what decides whether its change is applied without review.
 #[derive(Deserialize)]
 pub(super) struct CaptureIdentity {
     pub selected_refinement_proposal_id: Option<String>,
     pub action: AgentAction,
     #[serde(default)]
-    pub automatically_apply_edits: bool,
+    access: Access,
+    #[serde(rename = "automatically_apply_edits", default)]
+    legacy_automatic_approval: bool,
+    /// Present in a project discussion's capture, whose changes are never applied automatically.
     #[serde(default)]
-    pub conflict_policy: super::scheduling::ConflictPolicy,
+    project: Option<serde::de::IgnoredAny>,
     #[serde(default)]
-    pub reconciliation: Option<ReconciliationEvidence>,
+    design_request: Option<CapturedDesignAction>,
 }
-/// A one-turn replacement retains its immutable predecessor and cannot expand its affected paths.
-#[derive(Clone, Serialize, Deserialize)]
-pub(super) struct ReconciliationEvidence {
-    pub origin_run_id: String,
-    pub proposal_id: String,
-    pub eligible_paths: Vec<String>,
+
+/// The action of a capture's design request, the only part [`CaptureIdentity`] reads.
+#[derive(Deserialize)]
+struct CapturedDesignAction {
+    action: crate::design::requests::DesignAction,
+}
+
+impl CaptureIdentity {
+    /// The access the run was admitted with.
+    pub fn access(&self) -> Access {
+        legacy_access(self.access, self.legacy_automatic_approval)
+    }
+
+    /// Whether the run's change is applied when its turn ends, without review (SPEC-035 D1): a
+    /// specification's Request edit turn whose access applies edits automatically. Variations
+    /// hold three alternatives of which the person keeps one (SPEC-024 REQ-230.4): applied as
+    /// written, all three would land in the design, so they always wait for Keep this. A project
+    /// discussion's turn is never applied automatically (SPEC-014 DD-09).
+    pub fn applies_edits_automatically(&self) -> bool {
+        self.action.intent == AgentActionIntent::RequestEdit
+            && self.project.is_none()
+            && !self.design_request.as_ref().is_some_and(|request| {
+                request.action == crate::design::requests::DesignAction::Variations
+            })
+            && self.access().applies_edits_automatically()
+    }
+}
+
+/// The access of a capture that froze `access`, or, when it was admitted before Access, its
+/// automatic approval (`legacy_automatic_approval`) as [`Access::EditAutomatically`].
+fn legacy_access(access: Access, legacy_automatic_approval: bool) -> Access {
+    if legacy_automatic_approval {
+        Access::EditAutomatically
+    } else {
+        access
+    }
 }
 impl FrozenInput {
     /// In a project discussion, the Pending creation proposal this admission froze (`None`
@@ -1038,13 +1101,8 @@ impl FrozenInput {
     }
 
     /// The entries of the proposal this turn refines (REQ-102.9), which its preparation applies
-    /// into the workspace: the admission's selected proposal, except for a reconciliation turn,
-    /// whose workspace is synchronized fresh to the current specification (REQ-102.10) and which
-    /// reads the selected proposal from its capture.
+    /// into the workspace: the admission's selected proposal.
     pub(super) fn refinement_entries(&self) -> Option<super::workspace::PendingEntries> {
-        if self.manifest.reconciliation.is_some() {
-            return None;
-        }
         self.refinement
             .as_ref()
             .map(|refinement| super::workspace::PendingEntries {
@@ -1060,37 +1118,6 @@ impl FrozenInput {
                     })
                     .collect(),
             })
-    }
-
-    pub(super) fn reconcile(
-        &mut self,
-        state: &WriterSection<'_>,
-        run: &super::AgentRun,
-        proposal_id: &str,
-    ) -> Result<(), WorkbenchError> {
-        let refinement =
-            crate::review::capture_refinement(&state.store, &run.conversation_id, proposal_id)?;
-        self.manifest.reconciliation = Some(ReconciliationEvidence {
-            origin_run_id: run.run_id.clone(),
-            proposal_id: proposal_id.into(),
-            eligible_paths: refinement.summary.affected_paths.clone(),
-        });
-        self.manifest.intervening_source_operations =
-            crate::review::reconciliation_source_receipts(
-                &state.store,
-                run.require_specification()?,
-            )?;
-        self.manifest.selected_refinement_proposal_id = Some(proposal_id.into());
-        self.manifest.selected_refinement = None;
-        self.refinement = Some(refinement);
-        self.manifest.proposal_id = uuid::Uuid::new_v4().to_string();
-        self.manifest.conflict_policy = super::scheduling::ConflictPolicy::CleanMerge;
-        self.manifest.prompt_input = None;
-        let instruction = self.instruction()?.to_owned();
-        self.manifest.rendered_prompt = Some(format!(
-            "Reconcile this original instruction against CURRENT captured source: {instruction}\nThe selected refinement contains the original base and proposed result. Preserve compatible effects already present in current source and the original requested effect. Do not choose precedence between incompatible requirements. Ask a focused clarification for contradictory behavior; otherwise retain an explanation of missing evidence. Return reconciliation_decision as Compatible, NeedsClarification or InsufficientEvidence. Only Compatible permits captured automatic approval. Your workspace holds the current specification; change only the predecessor's affected files there. Peer Spec names {proposal_id} as the predecessor of the result. This is the sole automatic reconciliation turn; no additional retry is authorized."
-        ));
-        Ok(())
     }
 
     /// Makes this admission an automatic fix when `correction` is set (SPEC-031 §4a): the turn
@@ -1327,7 +1354,6 @@ impl FrozenInput {
         mode: super::scheduling::EditingMode,
         mut options: super::scheduling::EditingOptions,
     ) -> Result<(), WorkbenchError> {
-        self.manifest.conflict_policy = options.conflict_policy;
         self.manifest.queued_session_context = true;
         self.manifest.submitted_instruction = Some(self.instruction()?.to_owned());
         if mode == super::scheduling::EditingMode::SingleWorker {
@@ -1422,13 +1448,7 @@ impl FrozenInput {
     }
 
     pub fn identity(&self) -> CaptureIdentity {
-        CaptureIdentity {
-            action: self.manifest.action.clone(),
-            automatically_apply_edits: self.manifest.automatically_apply_edits,
-            conflict_policy: self.manifest.conflict_policy,
-            reconciliation: self.manifest.reconciliation.clone(),
-            selected_refinement_proposal_id: self.manifest.selected_refinement_proposal_id.clone(),
-        }
+        self.manifest.identity()
     }
 }
 pub(super) fn identity(
@@ -1776,9 +1796,7 @@ struct OwnerInput {
     project: Option<ProjectCapture>,
     source_path: String,
     source_identity: String,
-    automatically_apply_edits: bool,
     single_worker: bool,
-    conflict_policy: super::scheduling::ConflictPolicy,
     editing_generation: i64,
 }
 
@@ -1817,7 +1835,7 @@ pub(super) fn freeze_prepared(
     crate::review::creation::require_no_preparing(&state.store.connection, conversation_id)?;
     let mut owner_input = match &owner {
         DiscussionOwner::Specification { specification_id } => {
-            specification_input(state, conversation_id, specification_id, action_request.0)?
+            specification_input(state, specification_id)?
         }
         DiscussionOwner::Project { project_id } => {
             project_input(state, project_id, action_request.0)?
@@ -1947,17 +1965,19 @@ pub(super) fn freeze_prepared(
         project,
         source_path,
         source_identity,
-        automatically_apply_edits,
-        conflict_policy,
         editing_generation,
         ..
     } = owner_input;
-    // Variations hold three alternatives of which the person keeps one (SPEC-024 REQ-230.4):
-    // applied as written, all three would land in the design, so they always wait for Keep this.
-    let automatically_apply_edits = automatically_apply_edits
-        && !design_request.as_ref().is_some_and(|request| {
-            request.action == crate::design::requests::DesignAction::Variations
-        });
+    // The discussion's access, else the seed of new discussions (SPEC-035 D2).
+    let access = match crate::conversations::preferences::for_conversation(
+        &state.store.connection,
+        conversation_id,
+    )?
+    .access
+    {
+        Some(access) => access,
+        None => super::persistence::settings(&state.store)?.access,
+    };
     Ok(FrozenInput {
         submitted_at: Some(state.store.connection.query_row(
             "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')",
@@ -1987,10 +2007,9 @@ pub(super) fn freeze_prepared(
             selected_refinement_proposal_id: refinement_proposal_id.map(str::to_owned),
             selected_refinement: None,
             action,
-            automatically_apply_edits,
-            conflict_policy,
+            access,
+            legacy_automatic_approval: false,
             worker_options: None,
-            reconciliation: None,
             correction: None,
             compact_worker_context: false,
             editing_generation,
@@ -2021,23 +2040,12 @@ pub(super) fn freeze_prepared(
     })
 }
 
-/// The specification part of an admission: its approval preference, opened project, folder
-/// identity and editing state.
+/// The specification part of an admission: its opened project, folder identity and editing
+/// state.
 fn specification_input(
     state: &WriterSection<'_>,
-    conversation_id: &str,
     specification_id: &str,
-    intent: AgentActionIntent,
 ) -> Result<OwnerInput, WorkbenchError> {
-    let preferences = crate::conversations::preferences::for_conversation(
-        &state.store.connection,
-        conversation_id,
-    )?;
-    let automatically_apply_edits = intent == AgentActionIntent::RequestEdit
-        && match preferences.automatically_apply_edits {
-            Some(approval) => approval,
-            None => super::scheduling::automatically_apply_edits(&state.store, specification_id)?.1,
-        };
     let project_opened: Option<bool> = state.store.connection.query_row(
         "SELECT p.opened FROM specifications s LEFT JOIN projects p ON p.id=s.project_id WHERE s.id=?1",
         [specification_id], |row| row.get(0),
@@ -2053,9 +2061,6 @@ fn specification_input(
         |r| r.get(0),
     )?;
     Ok(OwnerInput {
-        conflict_policy: super::scheduling::options(&state.store, Some(specification_id))?
-            .0
-            .conflict_policy,
         editing_generation: state.store.connection.query_row(
             "SELECT generation FROM editing_specs WHERE specification_id=?1",
             [specification_id],
@@ -2065,7 +2070,6 @@ fn specification_input(
         project: None,
         source_path: spec.path,
         source_identity,
-        automatically_apply_edits,
         single_worker,
     })
 }
@@ -2115,9 +2119,7 @@ fn project_input(
         }),
         source_path: path,
         source_identity: identity,
-        automatically_apply_edits: false,
         single_worker: false,
-        conflict_policy: super::scheduling::ConflictPolicy::default(),
         editing_generation: 0,
     })
 }
@@ -2365,6 +2367,7 @@ pub(super) fn build(
         new_specification: None,
         project_directory,
         extensions: AgentExtensions::default(),
+        access: manifest.access(),
         delivered: std::sync::OnceLock::new(),
         compacted: std::sync::atomic::AtomicBool::new(false),
         parent_workspace,
@@ -2429,6 +2432,9 @@ pub(super) struct SessionPlace<'a> {
     /// A side chat's parent's private workspace, which the session may not write (SPEC-033
     /// REQ-255.6).
     pub parent_workspace: Option<&'a Path>,
+    /// The access the session's turn runs with (SPEC-035 D1). Full access is part of a context's
+    /// boundary: turning it on or off replaces the provider's context, replaying the discussion.
+    pub access: Access,
 }
 
 impl<'a> SessionPlace<'a> {
@@ -2493,6 +2499,7 @@ impl Capture {
             project_directory: self.project_directory.as_deref(),
             extensions: &self.extensions,
             parent_workspace: self.parent_workspace.as_deref(),
+            access: self.access,
         }
     }
 
@@ -2543,11 +2550,6 @@ impl Capture {
     pub(super) fn compact_requested(&self) -> Result<bool, WorkbenchError> {
         let manifest: Manifest = serde_json::from_str(&self.manifest)?;
         Ok(manifest.compact_worker_context)
-    }
-
-    pub(super) fn is_reconciliation(&self) -> Result<bool, WorkbenchError> {
-        let manifest: Manifest = serde_json::from_str(&self.manifest)?;
-        Ok(manifest.reconciliation.is_some())
     }
 
     /// Supplies actual posted text in the RPC, not a promise that the model will read a file.
@@ -2601,7 +2603,7 @@ impl Capture {
             intent,
             auto_accept: (manifest.specification_id.is_some()
                 && intent == AgentActionIntent::RequestEdit)
-                .then_some(manifest.automatically_apply_edits),
+                .then(|| manifest.identity().applies_edits_automatically()),
             copy: self.workspace.as_deref(),
             project_directory: self.project_directory.as_deref(),
             paths: delivery.paths,
@@ -3340,10 +3342,7 @@ mod prompt_tests {
             skills_enabled: true,
             debug_diagnostics: false,
         };
-        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
-            automatically_apply: true,
-        })
-        .unwrap();
+        app.save_access_seed(Access::EditAutomatically).unwrap();
         let version = app
             .read_conversation(&fixture.conversation_id)
             .unwrap()
@@ -3357,7 +3356,7 @@ mod prompt_tests {
             (AgentActionIntent::PrepareWorkerRequest, &selected.id),
         )
         .unwrap();
-        assert!(!input.manifest.automatically_apply_edits);
+        assert!(!input.identity().applies_edits_automatically());
         assert_eq!(input.manifest.messages.len(), 2);
         assert_eq!(input.manifest.messages[0].body, "Suggest exact changes");
         let capture = build(
@@ -3411,78 +3410,10 @@ mod prompt_tests {
         );
     }
 
+    /// SPEC-035 D2: a discussion's access overrides the seed, an unset one follows it, and each
+    /// admission freezes the level it resolved; a stored value of another shape is refused.
     #[test]
-    fn session_edit_approval_overrides_defaults_and_is_frozen_for_each_turn() {
-        let fixture = ProposalFixture::new();
-        let app = fixture.app();
-        let configuration = AgentConfiguration {
-            executable_path: "/unused".into(),
-            model: crate::agent::ModelRef::codex("fixture"),
-            reasoning_effort: "high".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
-        };
-        let selected = app
-            .latest_human_message(&fixture.conversation_id)
-            .unwrap()
-            .unwrap();
-        let capture = || {
-            freeze(
-                &app.writer().unwrap(),
-                &fixture.conversation_id,
-                1,
-                &configuration,
-                None,
-                (AgentActionIntent::RequestEdit, &selected.id),
-            )
-            .unwrap()
-        };
-        let mut choices = app
-            .read_draft(&fixture.draft_id)
-            .unwrap()
-            .composer_preferences;
-        choices.automatically_apply_edits = Some(true);
-        app.save_composer_preferences(&fixture.draft_id, choices.clone())
-            .unwrap();
-        let approved = capture();
-        assert!(approved.identity().automatically_apply_edits);
-        choices.automatically_apply_edits = Some(false);
-        app.save_composer_preferences(&fixture.draft_id, choices.clone())
-            .unwrap();
-        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
-            automatically_apply: true,
-        })
-        .unwrap();
-        assert!(!capture().identity().automatically_apply_edits);
-        assert!(approved.identity().automatically_apply_edits);
-        choices.automatically_apply_edits = None;
-        app.save_composer_preferences(&fixture.draft_id, choices)
-            .unwrap();
-        assert!(capture().identity().automatically_apply_edits);
-        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences::default())
-            .unwrap();
-        assert!(!capture().identity().automatically_apply_edits);
-        app.writer().unwrap().store.connection.execute(
-            r#"UPDATE conversations SET composer_preferences='{"to":{"kind":"own_agent"},"model":null,"automatically_apply_edits":"yes"}' WHERE id=?1"#,
-            [&fixture.conversation_id],
-        ).unwrap();
-        assert!(
-            freeze(
-                &app.writer().unwrap(),
-                &fixture.conversation_id,
-                1,
-                &configuration,
-                None,
-                (AgentActionIntent::RequestEdit, &selected.id),
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn specification_auto_accept_overrides_inherits_and_captures_effective_approval() {
+    fn discussion_access_overrides_the_seed_and_is_frozen_for_each_turn() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let configuration = AgentConfiguration {
@@ -3509,180 +3440,68 @@ mod prompt_tests {
             )
             .unwrap()
         };
-        let save = |approval| {
-            let activity = app.editing_activity(&fixture.specification_id).unwrap();
-            app.save_specification_automatic_edit_approval(
-                &fixture.specification_id,
-                approval,
-                activity.revision,
-            )
-            .unwrap()
-        };
-        assert!(
-            !capture(AgentActionIntent::RequestEdit)
-                .identity()
-                .automatically_apply_edits
-        );
-        let overridden = save(Some(true));
-        assert!(overridden.automatically_apply_edits);
-        assert_eq!(overridden.automatically_apply_edits_override, Some(true));
-        // The override does not pin the other options: they still follow later app defaults.
-        assert!(overridden.uses_app_default);
-        let mut defaults = app.editing_options().unwrap();
-        defaults.default_mode = super::super::scheduling::EditingMode::SequentialSessions;
-        defaults.conflict_policy = super::super::scheduling::ConflictPolicy::CleanMerge;
-        app.save_editing_options(defaults.clone()).unwrap();
-        let activity = app.editing_activity(&fixture.specification_id).unwrap();
-        assert!(activity.uses_app_default);
-        assert_eq!(activity.options, defaults);
-        let frozen = capture(AgentActionIntent::RequestEdit);
-        assert!(frozen.identity().automatically_apply_edits);
-        assert!(
-            !capture(AgentActionIntent::Answer)
-                .identity()
-                .automatically_apply_edits
-        );
-        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
-            automatically_apply: true,
-        })
-        .unwrap();
-        assert!(!save(Some(false)).automatically_apply_edits);
-        assert!(
-            !capture(AgentActionIntent::RequestEdit)
-                .identity()
-                .automatically_apply_edits
-        );
-        let following = save(None);
-        assert!(following.automatically_apply_edits);
-        assert_eq!(following.automatically_apply_edits_override, None);
-        assert!(following.uses_app_default);
-        defaults.fresh_context = true;
-        app.save_editing_options(defaults.clone()).unwrap();
-        assert_eq!(
-            app.editing_activity(&fixture.specification_id)
-                .unwrap()
-                .options,
-            defaults
-        );
-        assert!(
+        let edits = || {
             capture(AgentActionIntent::RequestEdit)
                 .identity()
-                .automatically_apply_edits
-        );
-        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences::default())
-            .unwrap();
-        assert!(
-            !capture(AgentActionIntent::RequestEdit)
-                .identity()
-                .automatically_apply_edits
-        );
-        assert!(frozen.identity().automatically_apply_edits);
-        save(Some(false));
+                .applies_edits_automatically()
+        };
+        assert!(!edits());
         let mut choices = app
             .read_draft(&fixture.draft_id)
             .unwrap()
             .composer_preferences;
-        choices.automatically_apply_edits = Some(true);
+        choices.access = Some(Access::EditAutomatically);
+        app.save_composer_preferences(&fixture.draft_id, choices.clone())
+            .unwrap();
+        let approved = capture(AgentActionIntent::RequestEdit);
+        assert_eq!(approved.identity().access(), Access::EditAutomatically);
+        assert!(approved.identity().applies_edits_automatically());
+        // Only a Request edit turn applies its edits.
+        assert!(
+            !capture(AgentActionIntent::Answer)
+                .identity()
+                .applies_edits_automatically()
+        );
+        choices.access = Some(Access::ReviewChanges);
+        app.save_composer_preferences(&fixture.draft_id, choices.clone())
+            .unwrap();
+        app.save_access_seed(Access::EditAutomatically).unwrap();
+        assert!(!edits());
+        assert!(approved.identity().applies_edits_automatically());
+        choices.access = None;
         app.save_composer_preferences(&fixture.draft_id, choices)
             .unwrap();
-        assert!(
+        assert!(edits());
+        app.save_access_seed(Access::ReviewChanges).unwrap();
+        assert!(!edits());
+        let full = {
+            app.save_access_seed(Access::FullAccess).unwrap();
             capture(AgentActionIntent::RequestEdit)
-                .identity()
-                .automatically_apply_edits
-        );
-    }
-
-    #[test]
-    fn specification_auto_accept_persists_and_legacy_rows_follow_default() {
-        let fixture = ProposalFixture::new();
-        {
-            let app = fixture.app();
-            let activity = app.editing_activity(&fixture.specification_id).unwrap();
-            app.save_specification_automatic_edit_approval(
-                &fixture.specification_id,
-                Some(true),
-                activity.revision,
-            )
-            .unwrap();
-            assert!(
-                app.save_specification_automatic_edit_approval(
-                    &fixture.specification_id,
-                    Some(false),
-                    activity.revision,
-                )
-                .is_err(),
-                "a stale revision is refused"
-            );
-        }
-        let app = fixture.app();
-        let activity = app.editing_activity(&fixture.specification_id).unwrap();
-        assert_eq!(activity.automatically_apply_edits_override, Some(true));
-        assert!(activity.automatically_apply_edits);
-        assert!(activity.uses_app_default);
-        let activity = app
-            .save_specification_automatic_edit_approval(
-                &fixture.specification_id,
-                None,
-                activity.revision,
-            )
-            .unwrap();
-        assert_eq!(activity.automatically_apply_edits_override, None);
-        assert!(!activity.automatically_apply_edits);
-
-        // Legacy options contain no approval field and remain an explicit options snapshot.
-        let legacy = r#"{"default_mode":"ParallelSessions","conflict_policy":"CleanMerge","fresh_context":false,"worker_model":null,"worker_reasoning":null}"#;
-        app.writer()
-            .unwrap()
-            .store
-            .connection
-            .execute(
-                "UPDATE editing_specs SET options=?2 WHERE specification_id=?1",
-                rusqlite::params![fixture.specification_id, legacy],
-            )
-            .unwrap();
-        let activity = app.editing_activity(&fixture.specification_id).unwrap();
-        assert!(!activity.uses_app_default);
-        assert_eq!(activity.automatically_apply_edits_override, None);
-        assert!(!activity.automatically_apply_edits);
-        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
-            automatically_apply: true,
-        })
-        .unwrap();
+        };
+        assert_eq!(full.identity().access(), Access::FullAccess);
+        assert!(full.identity().applies_edits_automatically());
+        app.writer().unwrap().store.connection.execute(
+            r#"UPDATE conversations SET composer_preferences='{"to":{"kind":"own_agent"},"model":null,"access":"yes"}' WHERE id=?1"#,
+            [&fixture.conversation_id],
+        ).unwrap();
         assert!(
-            app.editing_activity(&fixture.specification_id)
-                .unwrap()
-                .automatically_apply_edits
-        );
-        let own = activity.options.clone();
-        let overridden = app
-            .save_specification_automatic_edit_approval(
-                &fixture.specification_id,
-                Some(false),
-                activity.revision,
-            )
-            .unwrap();
-        assert_eq!(overridden.options, own);
-        assert!(!overridden.uses_app_default);
-        let inherited = app
-            .save_specification_editing_options(
-                &fixture.specification_id,
+            freeze(
+                &app.writer().unwrap(),
+                &fixture.conversation_id,
+                1,
+                &configuration,
                 None,
-                overridden.revision,
+                (AgentActionIntent::RequestEdit, &selected.id),
             )
-            .unwrap();
-        assert!(inherited.uses_app_default);
-        assert_eq!(inherited.automatically_apply_edits_override, Some(false));
-        assert!(!inherited.automatically_apply_edits);
+            .is_err()
+        );
     }
 
     #[test]
     fn automatic_edit_approval_is_frozen_at_admission_and_informs_provider_context() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
-        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
-            automatically_apply: true,
-        })
-        .unwrap();
+        app.save_access_seed(Access::EditAutomatically).unwrap();
         let configuration = AgentConfiguration {
             executable_path: "/unused".into(),
             model: crate::agent::ModelRef::codex("fixture"),
@@ -3705,9 +3524,8 @@ mod prompt_tests {
             (AgentActionIntent::RequestEdit, &selected.id),
         )
         .unwrap();
-        assert!(frozen.identity().automatically_apply_edits);
-        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences::default())
-            .unwrap();
+        assert!(frozen.identity().applies_edits_automatically());
+        app.save_access_seed(Access::ReviewChanges).unwrap();
         let workspace = fixture.root.join("workspace");
         let capture = build(
             &fixture.root.join("state"),
@@ -3739,29 +3557,24 @@ mod prompt_tests {
                 .unwrap()
                 .contains("Auto-accept: on (applied after your turn")
         );
+        // An admission frozen before Access has no level: review changes, unless it chose
+        // automatic approval, which reads as edit automatically (SPEC-035 D4).
         let mut legacy = serde_json::to_value(frozen).unwrap();
-        legacy["manifest"]
-            .as_object_mut()
-            .unwrap()
-            .remove("automatically_apply_edits");
-        assert!(
-            !serde_json::from_value::<FrozenInput>(legacy)
+        let manifest = legacy["manifest"].as_object_mut().unwrap();
+        manifest.remove("access");
+        let read = |legacy: &serde_json::Value| {
+            serde_json::from_value::<FrozenInput>(legacy.clone())
                 .unwrap()
                 .identity()
-                .automatically_apply_edits
-        );
-        std::fs::write(fixture.root.join("state/agent-edits.json"), "{}").unwrap();
-        assert!(
-            freeze(
-                &app.writer().unwrap(),
-                &fixture.conversation_id,
-                1,
-                &configuration,
-                None,
-                (AgentActionIntent::RequestEdit, &selected.id)
-            )
-            .is_err()
-        );
+        };
+        assert_eq!(read(&legacy).access(), Access::ReviewChanges);
+        legacy["manifest"]["automatically_apply_edits"] = serde_json::json!(true);
+        assert_eq!(read(&legacy).access(), Access::EditAutomatically);
+        assert!(read(&legacy).applies_edits_automatically());
+        // Encoding an old capture again keeps its approval.
+        let reread =
+            serde_json::to_value(serde_json::from_value::<FrozenInput>(legacy).unwrap()).unwrap();
+        assert_eq!(read(&reread).access(), Access::EditAutomatically);
     }
 
     /// SPEC-016 REQ-105.5/105.6 (A7), SPEC-020 REQ-132.2: a Request edit turn in a workspace
@@ -4520,15 +4333,6 @@ Later.
                 .command_instructions()
                 .is_some()
         );
-        input.manifest.reconciliation = Some(ReconciliationEvidence {
-            origin_run_id: "origin".into(),
-            proposal_id: "proposal".into(),
-            eligible_paths: vec!["model.demo.yaml".into()],
-        });
-        let reconciliation = input.manifest.read_extensions(&app.core, true).unwrap();
-        assert_eq!(reconciliation.servers(Path::new("/copy")).unwrap().len(), 1);
-        assert!(reconciliation.note().is_some());
-        assert!(reconciliation.command_instructions().is_none());
     }
 
     #[test]
