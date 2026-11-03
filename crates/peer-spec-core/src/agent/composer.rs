@@ -250,7 +250,7 @@ pub(super) struct ComposerFacts {
     pub agents: Vec<PersonAgent>,
     /// Why the persisted To cannot take a message now.
     pub to_unavailable: Option<RecipientUnavailable>,
-    /// Claude Code commands are on and this OS has no command sandbox.
+    /// This OS has no command sandbox for Claude Code's commands.
     pub unsandboxed_claude_commands: bool,
     /// The latest settled provider discovery ([`Workbench::discovered_models`]). It is where the
     /// models of a provider the core keeps no discovery cache for (OpenCode) are known from.
@@ -796,8 +796,7 @@ impl Workbench {
             attachments_unavailable: rows.attachments_unavailable,
             offers_visibility_choice: rows.offers_visibility_choice,
             audience: rows.audience,
-            unsandboxed_claude_commands: settings.claude_commands
-                && crate::platform::command_sandbox().is_none(),
+            unsandboxed_claude_commands: crate::platform::command_sandbox().is_none(),
             discovered: self.discovered_models(),
         }))
     }

@@ -339,13 +339,8 @@ fn three_refused_fixes_leave_the_change_to_the_person_until_they_write() {
 #[test]
 fn a_change_fixed_on_attempt_2_is_applied_with_auto_accept() {
     let (fixture, app, _) = setup(refusing());
-    let activity = app.editing_activity(&fixture.specification_id).unwrap();
-    app.save_specification_automatic_edit_approval(
-        &fixture.specification_id,
-        Some(true),
-        activity.revision,
-    )
-    .unwrap();
+    app.save_access_seed(crate::agent::Access::EditAutomatically)
+        .unwrap();
     let origin = begin(&app, &fixture);
     let origin = answer(&app, &origin.run_id, "bad: 0\n");
     let first = fix_of(&app, &origin.run_id).unwrap();

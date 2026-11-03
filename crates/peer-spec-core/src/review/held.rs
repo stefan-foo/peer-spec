@@ -4,7 +4,7 @@
 //! that. They stay `Pending` for a person to accept. Auto-accept records the reason with the
 //! proposal when it holds one ([`record`]), and the card reads that record
 //! ([`super::ProposalPresentation::held`]): only a change that auto-accept actually held says so,
-//! never one whose run did not choose auto-accept or whose reconciliation withdrew it.
+//! never one whose run did not choose auto-accept.
 use super::{
     persistence,
     types::{EntryKind, LineChanges, Proposal, line_count},

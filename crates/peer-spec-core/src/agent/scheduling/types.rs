@@ -10,22 +10,13 @@ pub enum EditingMode {
     /// One persistent specification session for every Ask and Edit, in submission order.
     SingleWorker,
 }
-/// Additional captured authority, independent of edit approval and execution order.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub enum ConflictPolicy {
-    #[default]
-    CurrentBehavior,
-    CleanMerge,
-    ReconcileOverlap,
-}
 /// Defaults for subsequently submitted jobs; specification overrides replace this explicit snapshot.
+/// Values frozen in admissions before SPEC-035 also name a conflict policy, which is no longer
+/// read: an overlapping change always waits for the person (SPEC-035 D6).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct EditingOptions {
     pub default_mode: EditingMode,
-    pub conflict_policy: ConflictPolicy,
     pub fresh_context: bool,
     /// The Single worker's model override; with `worker_reasoning`, or neither.
     pub worker_model: Option<ModelRef>,
@@ -37,7 +28,6 @@ impl Default for EditingOptions {
     fn default() -> Self {
         Self {
             default_mode: EditingMode::ParallelSessions,
-            conflict_policy: ConflictPolicy::CurrentBehavior,
             fresh_context: false,
             worker_model: None,
             worker_reasoning: None,
@@ -184,11 +174,6 @@ pub struct EditingActivity {
     pub mode_change_pending: bool,
     pub options: EditingOptions,
     pub uses_app_default: bool,
-    /// Effective specification approval before any discussion override; resolved by the core.
-    pub automatically_apply_edits: bool,
-    /// The specification's own "Auto-accept edits", or `None` while it follows the app's agent edit
-    /// preference. Independent of [`Self::options`]: setting it never pins the other options.
-    pub automatically_apply_edits_override: Option<bool>,
     pub jobs: Vec<EditingJob>,
     /// Why a paused ordered queue does not continue; absent when the queue runs, is empty of
     /// blocking jobs or the specification runs Parallel sessions.

@@ -228,7 +228,7 @@ fn a_project_ask_retains_the_repository_context_with_no_captured_source() {
         manifest["project"]["roots"],
         serde_json::json!([".specs", "specs"])
     );
-    assert_eq!(manifest["automatically_apply_edits"], false);
+    assert_eq!(manifest["access"], "review_changes");
     assert_eq!(
         reserved_project.as_deref(),
         Some(fixture.project_id.as_str())
@@ -714,7 +714,8 @@ fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repositor
     let preferences = ComposerPreferences {
         to: ComposerRecipient::OwnAgent,
         model: None,
-        automatically_apply_edits: None,
+        access: None,
+        commands_allowed: false,
     };
     app.save_composer_preferences(&draft.id, preferences)
         .unwrap();

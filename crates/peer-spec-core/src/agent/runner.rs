@@ -5,8 +5,7 @@
 //! start or resume, compaction) and the turn loop check it (REQ-054.3).
 //!
 //! Everything up to the provider's completed output is provider-specific and dispatched on the
-//! run's [`ProviderKind`] (D22); committing that output, reconciliation and the terminal snapshot
-//! are neutral.
+//! run's [`ProviderKind`] (D22); committing that output and the terminal snapshot are neutral.
 use super::{capture::Capture, providers, stop::StopCheckpoint, *};
 use crate::{CoreState, WorkbenchError};
 #[cfg(test)]
@@ -46,9 +45,7 @@ pub(super) fn execute(
     };
     close_commands(&state, &run.run_id, commands)?;
     run.question_request = None;
-    let outcome = outcome
-        .and_then(|output| finish(&state, &run, &output))
-        .and_then(|_| super::reconciliation::execute(&state, &run, &cancellation));
+    let outcome = outcome.and_then(|output| finish(&state, &run, &output));
     if let Err(error) = outcome {
         record_failure(&mut run, &error, &stop, &cancellation);
         // A stopped turn keeps the edits it made as a suggestion; the terminal save is part of
@@ -416,7 +413,7 @@ mod tests {
             .unwrap();
         assert!(stop.check_now().is_err());
         assert!(cancellation.check().is_err());
-        let result = output::FinalOutput::parse("Late synthetic answer", false).unwrap();
+        let result = output::FinalOutput::parse("Late synthetic answer").unwrap();
         assert!(finish(&app.core, &run, &result).is_err());
         assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 1);
         assert_eq!(
@@ -481,10 +478,6 @@ mod tests {
         app.core.close();
         assert!(matches!(
             persist(&app.core, &run),
-            Err(WorkbenchError::Closed(_))
-        ));
-        assert!(matches!(
-            super::super::reconciliation::execute(&app.core, &run, &Cancellation::new()),
             Err(WorkbenchError::Closed(_))
         ));
     }

@@ -52,7 +52,6 @@ pub(in crate::agent) fn drive_turn(
     let work_steps = crate::agent::work_steps::begin(state, &run.run_id)?;
     persist(state, run)?;
     let mut session = TurnSession::new(transport, thread_id, start_id, work_steps);
-    session.reconciliation_output = capture.is_reconciliation()?;
     let mut result = session.drive(state, run, capture, stop, commands);
     if result.is_err() && may_retry && session.capacity_confirmed {
         if let Some(message) = session.capacity_message.clone() {
@@ -82,7 +81,6 @@ pub(in crate::agent) fn drive_turn(
                 .transport
                 .begin_request("turn/start", start_params)?;
             session = TurnSession::new(session.transport, session.thread_id, start_id, work_steps);
-            session.reconciliation_output = capture.is_reconciliation()?;
             result = session.drive(state, run, capture, stop, commands);
         }
     }
@@ -174,7 +172,6 @@ struct TurnSession {
     work_steps: crate::agent::work_steps::TurnWorkSteps,
     /// The turn's latest context usage report (SPEC-012 D5), persisted like the work steps.
     context_usage: crate::agent::usage::TurnContextUsage,
-    reconciliation_output: bool,
     live: LiveRun,
     /// Queued steering may exist; the next idle iteration claims it.
     steering_pull: steering::Pull,
@@ -244,7 +241,6 @@ impl TurnSession {
             output: OutputStream::default(),
             work_steps,
             context_usage: crate::agent::usage::TurnContextUsage::new(),
-            reconciliation_output: false,
             live: LiveRun {
                 last_persisted: Instant::now(),
                 preview_stale: false,
@@ -685,7 +681,7 @@ impl TurnSession {
         persistence::save_published(&guard, run)?;
         drop(guard);
         self.persisted();
-        let completed = self.output.finish_for(self.reconciliation_output)?;
+        let completed = self.output.finish()?;
         self.transport.terminate();
         Ok(Some(completed))
     }
@@ -782,7 +778,7 @@ impl TurnSession {
         run.status = AgentRunStatus::Running;
         persistence::save_published(&guard, run)?;
         drop(guard);
-        let completed = self.output.finish_for(self.reconciliation_output)?;
+        let completed = self.output.finish()?;
         self.transport.terminate();
         Ok(completed)
     }
@@ -1063,8 +1059,9 @@ impl TurnSession {
     }
 
     /// Holds an approval request of the active turn for the person's answer
-    /// (`agent::approvals`): the run waits for it like for a blocking question. Under full access
-    /// it is allowed at once instead, and the run keeps running.
+    /// (`agent::approvals`): the run waits for it like for a blocking question. A turn with full
+    /// access asks no one (`policy::Approvals::for_turn`), so only the person decides here. Codex
+    /// runs every command in its sandbox: no request is allowed for the whole discussion.
     fn record_approval_request(
         &mut self,
         state: &Arc<CoreState>,
@@ -1073,13 +1070,6 @@ impl TurnSession {
         method: ApprovalMethod,
         request: AgentApprovalRequest,
     ) -> Result<(), WorkbenchError> {
-        if let Some(decision) =
-            approvals::automatic_decision(state.directory(), ProviderKind::Codex)?
-        {
-            return self
-                .transport
-                .send(&json!({"id":id,"result":method.response(decision)}));
-        }
         let request_id = serde_json::to_string(&id)?;
         self.hold_request(
             state,
@@ -1089,7 +1079,7 @@ impl TurnSession {
                 blocking: true,
                 approval: Some(method),
             },
-            approvals::question_request(request_id, request),
+            approvals::question_request(request_id, request, false),
         )
     }
 
@@ -1567,93 +1557,6 @@ mod tests {
         assert_eq!(answer(5).unwrap()["result"], json!({"decision": "accept"}));
         assert_eq!(answer(6).unwrap()["result"], json!({"decision": "decline"}));
         assert_eq!(answer(7).unwrap()["result"], json!({"action": "decline"}));
-    }
-
-    /// Under full access an approval request is allowed at once in its method's response shape:
-    /// no question is held and the run keeps running. The mode is read per request, so switching
-    /// back to ask holds the running turn's next request for the person.
-    #[test]
-    fn full_access_allows_approvals_at_once_and_ask_holds_the_next_one() {
-        let fixture = ProposalFixture::new();
-        let app = fixture.app();
-        app.save_provider_approval_mode(ProviderKind::Codex, ApprovalMode::FullAccess)
-            .unwrap();
-        let mut run = app.agent_run(&fixture.run_id).unwrap();
-        let requests = fixture.root.join("full-access-requests");
-        let executable = crate::test_support::fake_provider::install(
-            &fixture.root,
-            "full-access-provider",
-            &json!({"requests": requests, "rules": [
-                {"method": "initialize", "steps": [{"respond": {}}]}], "default": []}),
-        );
-        let cancellation = Cancellation::new();
-        let stop = StopCheckpoint::from(&cancellation);
-        let transport =
-            Transport::spawn(&executable, &fixture.root, &fixture.root, &[], &stop, false).unwrap();
-        let work_steps = crate::agent::work_steps::begin(&app.core, &run.run_id).unwrap();
-        let mut session = TurnSession::new(transport, "thread".into(), 1, work_steps);
-        session.acknowledge("turn".into());
-        run.status = AgentRunStatus::Running;
-        let request = |id: u64, method: &str, params: Value| -> Frame {
-            serde_json::from_value(json!({"id": id, "method": method, "params": params})).unwrap()
-        };
-        let command = json!({"threadId": "thread", "turnId": "turn", "itemId": "i",
-            "startedAtMs": 1, "command": "cargo test", "cwd": "/w"});
-        let permissions = json!({"threadId": "thread", "turnId": "turn", "itemId": "p",
-            "permissions": {"network": {"enabled": true}}});
-        session
-            .handle_provider_frame(
-                &app.core,
-                &mut run,
-                request(5, "item/commandExecution/requestApproval", command.clone()),
-            )
-            .unwrap();
-        session
-            .handle_provider_frame(
-                &app.core,
-                &mut run,
-                request(6, "item/permissions/requestApproval", permissions),
-            )
-            .unwrap();
-        assert_eq!(run.status, AgentRunStatus::Running);
-        assert!(run.question_request.is_none());
-        assert!(session.pending_questions.is_empty());
-        assert!(
-            app.list_agent_question_drafts(&run.run_id)
-                .unwrap()
-                .is_empty()
-        );
-
-        app.save_provider_approval_mode(ProviderKind::Codex, ApprovalMode::Ask)
-            .unwrap();
-        session
-            .handle_provider_frame(
-                &app.core,
-                &mut run,
-                request(7, "item/commandExecution/requestApproval", command),
-            )
-            .unwrap();
-        assert_eq!(run.status, AgentRunStatus::WaitingForAnswers);
-        assert!(run.question_request.as_ref().unwrap().approval.is_some());
-
-        cancellation.cancel();
-        assert!(session.stop_if_cancelled(&stop).is_err());
-        let sent: Vec<Value> = std::fs::read_to_string(&requests)
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        let answer = |id: u64| {
-            sent.iter()
-                .find(|frame| frame["id"] == id && frame.get("method").is_none())
-        };
-        assert_eq!(answer(5).unwrap()["result"], json!({"decision": "accept"}));
-        assert_eq!(
-            answer(6).unwrap()["result"],
-            json!({"permissions": {"network": {"enabled": true}}, "scope": "turn"})
-        );
-        // Held for the person; stop declined it.
-        assert_eq!(answer(7).unwrap()["result"], json!({"decision": "decline"}));
     }
 
     /// C-07: an acknowledgement that arrived while the worker was busy past the 30 s deadline is

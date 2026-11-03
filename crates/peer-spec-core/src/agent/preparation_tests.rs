@@ -5,6 +5,7 @@ use crate::{
     agent::{AgentActionIntent, AgentCaptureState},
     review::test_support::ProposalFixture,
 };
+use serde_json::Value;
 
 #[test]
 fn pending_capture_keeps_posting_and_reads_responsive_and_durable_stop_prevents_publication() {

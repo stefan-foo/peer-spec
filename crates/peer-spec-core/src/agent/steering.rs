@@ -106,7 +106,8 @@ pub(super) fn register(
 }
 
 /// Detail of a message held while the turn started, returned because its session takes none.
-const SESSION_TAKES_NONE: &str = "This turn takes no messages while it runs; the message is sent after the turn.";
+const SESSION_TAKES_NONE: &str =
+    "This turn takes no messages while it runs; the message is sent after the turn.";
 
 /// Returns the messages held for `run_id` while its turn started (admitted before its live turn
 /// was registered) to the follow-up list, when its session takes no messages during the turn:
@@ -865,9 +866,16 @@ mod tests {
         let request = uuid::Uuid::new_v4().to_string();
         let before = app.list_messages(&run.conversation_id, 0).unwrap().len();
         let error = app
-            .steer_text(&run.run_id, &request, "/design Connect checkout and confirmation")
+            .steer_text(
+                &run.run_id,
+                &request,
+                "/design Connect checkout and confirmation",
+            )
             .unwrap_err();
-        assert!(error.to_string().contains("/design needs a new turn"), "{error}");
+        assert!(
+            error.to_string().contains("/design needs a new turn"),
+            "{error}"
+        );
         assert!(app.agent_steering(&request).unwrap().is_none());
         assert_eq!(
             app.list_messages(&run.conversation_id, 0).unwrap().len(),
@@ -886,7 +894,11 @@ mod tests {
         run.status = AgentRunStatus::Preparing;
         persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
         let held = app
-            .steer_text(&run.run_id, &uuid::Uuid::new_v4().to_string(), "Also check the README")
+            .steer_text(
+                &run.run_id,
+                &uuid::Uuid::new_v4().to_string(),
+                "Also check the README",
+            )
             .unwrap();
         assert_eq!(held.status, AgentSteeringStatus::Queued);
         assert!(
@@ -905,7 +917,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(claimed.receipt.request_id, held.request_id);
-        assert_eq!((claimed.thread_id.as_str(), claimed.turn_id.as_str()), ("thread", "turn"));
+        assert_eq!(
+            (claimed.thread_id.as_str(), claimed.turn_id.as_str()),
+            ("thread", "turn")
+        );
 
         // A session that takes no messages returns a held message to the list.
         let fixture = ProposalFixture::new();
@@ -937,7 +952,11 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(claimed.source_body, body);
-        assert!(!claimed.body.trim_start().starts_with('/'), "{}", claimed.body);
+        assert!(
+            !claimed.body.trim_start().starts_with('/'),
+            "{}",
+            claimed.body
+        );
         assert!(claimed.body.ends_with(body), "{}", claimed.body);
     }
 
@@ -989,6 +1008,7 @@ mod tests {
                 network_host: None,
                 reason: None,
             },
+            true,
         );
         let mut question = approval.clone();
         question.approval = None;

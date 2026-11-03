@@ -1423,7 +1423,8 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
         .unwrap();
     let choices = ComposerPreferences {
         to: ComposerRecipient::OwnAgent,
-        automatically_apply_edits: Some(true),
+        access: Some(peer_spec_core::agent::Access::EditAutomatically),
+        commands_allowed: false,
         model: Some(InlineChatDefaults {
             model: peer_spec_core::agent::ModelRef::codex("retained-model"),
             reasoning_effort: "high".into(),
@@ -1467,7 +1468,8 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
     let sibling = app.start_reply_draft(&before.id, &id()).unwrap();
     let changed = ComposerPreferences {
         to: ComposerRecipient::Chat,
-        automatically_apply_edits: Some(false),
+        access: Some(peer_spec_core::agent::Access::ReviewChanges),
+        commands_allowed: false,
         ..choices
     };
     app.save_composer_preferences(&reply.id, changed.clone())
@@ -1486,10 +1488,8 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
         app.read_draft(&first.id).unwrap().composer_preferences,
         changed
     );
-    app.save_agent_edit_preferences(peer_spec_core::preferences::AgentEditPreferences {
-        automatically_apply: true,
-    })
-    .unwrap();
+    app.save_access_seed(peer_spec_core::agent::Access::EditAutomatically)
+        .unwrap();
     assert_eq!(
         app.read_draft(&first.id).unwrap().composer_preferences,
         changed

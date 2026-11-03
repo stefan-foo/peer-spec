@@ -18,7 +18,7 @@ import { editProjectionAt } from "./mentionProjection";
 import { chat, ownAgent, personAgent } from "./recipient";
 
 const draft: Draft = {
-  composer_preferences: { to: ownAgent, model: null, automatically_apply_edits: null },
+  composer_preferences: { to: ownAgent, model: null, access: null, commands_allowed: false },
   scope: "Global",
   visibility: "Everyone",
   id: "d1",
@@ -706,7 +706,7 @@ describe("the To chip", () => {
     expect(session.getProjection()).toEqual({ text: "look", mentions: [] });
     session.setTo(chat);
     await session.save();
-    expect(preferences.at(-1)).toEqual({ to: chat, model: null, automatically_apply_edits: null });
+    expect(preferences.at(-1)).toEqual({ to: chat, model: null, access: null, commands_allowed: false });
   });
 
   it("takes your agent silently when the core moved To from an unreachable person's agent (D10, SPEC-035 A12)", async () => {

@@ -2,7 +2,6 @@
 //! `Deleted` targets, rename blocks and the acceptance digest.
 use super::*;
 use crate::Workbench;
-use crate::agent::scheduling::ConflictPolicy;
 use crate::review::AutomaticApplication;
 use crate::review::test_support::ProposalFixture as Fixture;
 use std::path::PathBuf;
@@ -92,10 +91,10 @@ fn a_file_replaced_by_a_folder_is_a_named_conflict() {
     );
 }
 
-/// A `Deleted` target is never relocated: any change refuses it, whatever the conflict policy,
-/// and is not a reason for agent reconciliation.
+/// A `Deleted` target is never relocated: any change refuses it, and an automatic application
+/// leaves it for review.
 #[test]
-fn a_changed_deleted_target_is_a_conflict_under_every_policy() {
+fn a_changed_deleted_target_is_a_conflict() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let proposal = fixture.propose_workspace(&app, |workspace| {
@@ -118,30 +117,13 @@ fn a_changed_deleted_target_is_a_conflict_under_every_policy() {
     };
     assert!(matches!(failure.error, WorkbenchError::Conflict(_)));
     assert_eq!(failure.cause, FailureCause::Source);
+    let applied =
+        crate::review::apply_agent_proposal(&app.core, &proposal.summary.proposal_id, None);
     assert!(
-        !crate::review::permits_agent_reconciliation(&app.core, &proposal.summary.proposal_id)
-            .unwrap()
+        matches!(applied, Ok(AutomaticApplication::LeftForReview(_))),
+        "{applied:?}"
     );
-    for policy in [
-        ConflictPolicy::CurrentBehavior,
-        ConflictPolicy::CleanMerge,
-        ConflictPolicy::ReconcileOverlap,
-    ] {
-        let applied = crate::review::apply_agent_proposal_with_policy(
-            &app.core,
-            &proposal.summary.proposal_id,
-            None,
-            policy,
-        );
-        assert!(
-            matches!(
-                applied,
-                Ok(AutomaticApplication::LeftForReview(_)) | Err(WorkbenchError::Conflict(_))
-            ),
-            "{policy:?}: {applied:?}"
-        );
-        assert!(spec(&fixture, "rules.yaml").exists(), "{policy:?}");
-    }
+    assert!(spec(&fixture, "rules.yaml").exists());
     assert_eq!(operations(&fixture), 0);
 }
 
@@ -309,19 +291,11 @@ fn a_validator_error_blocks_acceptance_and_auto_accept() {
         matches!(&error, WorkbenchError::Conflict(message) if message.contains("Rules check found 2 problems")),
         "{error:?}"
     );
-    for policy in [
-        ConflictPolicy::CurrentBehavior,
-        ConflictPolicy::CleanMerge,
-        ConflictPolicy::ReconcileOverlap,
-    ] {
-        let applied =
-            crate::review::apply_agent_proposal_with_policy(&app.core, id, None, policy).unwrap();
-        assert!(
-            matches!(&applied, AutomaticApplication::LeftForReview(message) if message.contains("Rules check found")),
-            "{policy:?}: {applied:?}"
-        );
-    }
-    assert!(!crate::review::permits_agent_reconciliation(&app.core, id).unwrap());
+    let applied = crate::review::apply_agent_proposal(&app.core, id, None).unwrap();
+    assert!(
+        matches!(&applied, AutomaticApplication::LeftForReview(message) if message.contains("Rules check found")),
+        "{applied:?}"
+    );
     assert_eq!(
         app.read_proposal(id).unwrap().summary.status,
         ProposalStatus::Pending

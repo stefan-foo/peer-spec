@@ -232,13 +232,10 @@ impl Workbench {
             "comment_prompts_customised": section(self.agent_prompt_settings(), |s| {
                 json!(s.templates != s.defaults)
             }),
-            "agent_edits": section(self.agent_edit_preferences(), |p| json!({
-                "automatically_apply": p.automatically_apply,
-            })),
+            "access_seed": section(self.access_seed(), |access| json!(access)),
             "editing_defaults": section(self.editing_options(), |options| {
                 json!({
                     "default_mode": options.default_mode,
-                    "conflict_policy": options.conflict_policy,
                     "fresh_context": options.fresh_context,
                     "worker_model": options.worker_model,
                     "worker_reasoning": options.worker_reasoning,

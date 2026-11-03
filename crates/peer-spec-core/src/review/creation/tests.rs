@@ -82,7 +82,8 @@ impl Fixture {
         app.save_composer_preferences(
             &draft.id,
             crate::conversations::ComposerPreferences {
-                automatically_apply_edits: Some(true),
+                access: Some(crate::agent::Access::EditAutomatically),
+                commands_allowed: false,
                 ..Default::default()
             },
         )
@@ -187,10 +188,8 @@ fn suggestion() -> Value {
 fn three_files_are_verified_pending_and_never_automatic_with_review_attention() {
     let fixture = Fixture::new();
     let app = fixture.app();
-    app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
-        automatically_apply: true,
-    })
-    .unwrap();
+    app.save_access_seed(crate::agent::Access::EditAutomatically)
+        .unwrap();
     let run = fixture.start(None, ComposerRecipient::OwnAgent, false);
     let run = fixture.finish(&run, None);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
@@ -239,7 +238,8 @@ fn three_files_are_verified_pending_and_never_automatic_with_review_attention() 
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(capture["automatically_apply_edits"], false);
+    // Frozen as chosen, though a project turn never applies its edits automatically.
+    assert_eq!(capture["access"], "edit_automatically");
     assert!(!fixture.root.join("project/.specs").exists());
     // Review attention: the discussion waits in the bell's Ready for review group; the needs-you
     // count covers only NeedsInput (SPEC-015 REQ-091.1).
@@ -526,12 +526,12 @@ fn exact_creation_receipt_replay_reconciles_and_different_result_is_refused() {
     let run = fixture.start(None, ComposerRecipient::OwnAgent, false);
     let ended = fixture.finish(&run, Some(suggestion()));
     assert_eq!(ended.status, AgentRunStatus::Completed, "{:?}", ended.error);
-    crate::agent::output::FinalOutput::parse("Creation ready for review.", false)
+    crate::agent::output::FinalOutput::parse("Creation ready for review.")
         .unwrap()
         .commit(&fixture.app().core, &ended)
         .unwrap();
     assert!(matches!(
-        crate::agent::output::FinalOutput::parse("Different", false)
+        crate::agent::output::FinalOutput::parse("Different")
             .unwrap()
             .commit(&fixture.app().core, &ended),
         Err(WorkbenchError::Conflict(_))

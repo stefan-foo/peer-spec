@@ -345,7 +345,8 @@ function preferencesKey(preferences: ComposerPreferences): string {
     preferences.model?.model.provider ?? null,
     preferences.model?.model.model_id ?? null,
     preferences.model?.reasoning_effort ?? null,
-    preferences.automatically_apply_edits,
+    preferences.access ?? null,
+    preferences.commands_allowed ?? false,
   ]);
 }
 
@@ -660,13 +661,8 @@ export class ComposerSession {
   // --- saving -------------------------------------------------------------------------------
 
   private preferences(): ComposerPreferences {
-    // The edit approval is not chosen here; the saved value is kept as it is.
-    const approval = this.savedPreferences.automatically_apply_edits;
-    return {
-      to: this.current.to,
-      model: this.current.model,
-      ...(approval === undefined ? {} : { automatically_apply_edits: approval }),
-    };
+    // T5: the access and the commands allowance are not chosen here yet; the saved values are kept.
+    return { ...this.savedPreferences, to: this.current.to, model: this.current.model };
   }
 
   private hasUnsaved(): boolean {

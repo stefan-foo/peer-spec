@@ -53,27 +53,15 @@ fn insert_run(
     run
 }
 
-fn insert_job(
-    app: &Workbench,
-    fixture: &ProposalFixture,
-    id: &str,
-    mode: &str,
-    reconciliation_run: Option<&str>,
-) {
+fn insert_job(app: &Workbench, fixture: &ProposalFixture, id: &str, mode: &str) {
     app.writer()
         .unwrap()
         .store
         .connection
         .execute(
-            "INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,input,digest,reconciliation_run_id)
-             VALUES(?1,?2,?3,?4,0,(SELECT COALESCE(MAX(ordinal),0)+1 FROM editing_jobs),'{}','digest',?5)",
-            params![
-                id,
-                fixture.specification_id,
-                fixture.conversation_id,
-                mode,
-                reconciliation_run
-            ],
+            "INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,input,digest)
+             VALUES(?1,?2,?3,?4,0,(SELECT COALESCE(MAX(ordinal),0)+1 FROM editing_jobs),'{}','digest')",
+            params![id, fixture.specification_id, fixture.conversation_id, mode],
         )
         .unwrap();
 }
@@ -151,7 +139,7 @@ fn single_worker_runs_are_marked_and_never_active_or_latest() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     insert_run(&app, &fixture, "worker-run", AgentRunStatus::Running);
-    insert_job(&app, &fixture, "worker-run", "SingleWorker", None);
+    insert_job(&app, &fixture, "worker-run", "SingleWorker");
     assert_eq!(
         ids(&app, &fixture.conversation_id),
         (None, Some(fixture.run_id.clone()))
@@ -166,39 +154,13 @@ fn single_worker_runs_are_marked_and_never_active_or_latest() {
 }
 
 #[test]
-fn a_reconciliation_run_of_a_worker_job_is_a_worker_run() {
-    let fixture = ProposalFixture::new();
-    let app = fixture.app();
-    insert_run(&app, &fixture, "worker-job", AgentRunStatus::Completed);
-    insert_run(&app, &fixture, "worker-reconcile", AgentRunStatus::Running);
-    insert_job(
-        &app,
-        &fixture,
-        "worker-job",
-        "SingleWorker",
-        Some("worker-reconcile"),
-    );
-    assert_eq!(
-        ids(&app, &fixture.conversation_id),
-        (None, Some(fixture.run_id.clone()))
-    );
-    assert_eq!(
-        worker_flags(&app, &fixture.conversation_id)
-            .into_iter()
-            .filter(|(_, worker)| *worker)
-            .count(),
-        2
-    );
-}
-
-#[test]
 fn queued_sequential_and_parallel_jobs_are_the_discussions_own_runs() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     insert_run(&app, &fixture, "sequential", AgentRunStatus::Queued);
-    insert_job(&app, &fixture, "sequential", "SequentialSessions", None);
+    insert_job(&app, &fixture, "sequential", "SequentialSessions");
     insert_run(&app, &fixture, "parallel", AgentRunStatus::Running);
-    insert_job(&app, &fixture, "parallel", "ParallelSessions", None);
+    insert_job(&app, &fixture, "parallel", "ParallelSessions");
     assert_eq!(
         ids(&app, &fixture.conversation_id),
         (Some("parallel".into()), Some("parallel".into()))

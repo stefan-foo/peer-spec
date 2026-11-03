@@ -1,8 +1,6 @@
 import type { ReactElement } from "react";
 
 import type { ProviderKind } from "../../generated/bindings";
-import { ApprovalsRow, approvalsLabel } from "./ApprovalsRow";
-import { ClaudeCommandsRow } from "./ClaudeCommandsRow";
 import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
 import { WebAccessRow, webAccessLabel } from "./WebAccessRow";
 import { DetailRow } from "./DetailRow";
@@ -22,7 +20,7 @@ const pluginsInfo = {
 
 /**
  * Codex's own options (SPEC-021 D2): the integrations it may use beyond reading and proposing, each
- * a saved switch that needs no default model, web access (SPEC-026 D6) and approvals. MCP servers and plugins run outside the command sandbox and carry the tag
+ * a saved switch that needs no default model, and web access (SPEC-026 D6). MCP servers and plugins run outside the command sandbox and carry the tag
  * while on.
  */
 function CodexOptions(): ReactElement {
@@ -37,29 +35,21 @@ function CodexOptions(): ReactElement {
       <IntegrationSwitchRow label="Plugins" field="plugins_enabled" info={pluginsInfo} runsOutsideSandbox />
       <IntegrationSwitchRow label="Skills" field="skills_enabled" />
       <WebAccessRow provider="codex" />
-      <ApprovalsRow provider="codex" />
     </>
   );
 }
 
-/** Claude Code's own options: whether its turns may run commands (SPEC-016 DD-08) use the web (SPEC-026 D6) and who decides actions outside its rules. */
+/** Claude Code's own options: whether its turns may use the web (SPEC-026 D6). Its commands follow the discussion's access (SPEC-035 D1). */
 function ClaudeCodeOptions(): ReactElement {
-  return (
-    <>
-      <ClaudeCommandsRow />
-      <WebAccessRow provider="claude" />
-      <ApprovalsRow provider="claude" />
-    </>
-  );
+  return <WebAccessRow provider="claude" />;
 }
 
-/** OpenCode has no approval reviewer or command sandbox; its commands ask the person unless approvals are Full access. */
+/** OpenCode has no command sandbox; its commands ask the person unless the discussion has full access or allows them. */
 function OpenCodeOptions(): ReactElement {
   return (
     <>
       <DetailRow label="Commands" value={<span className="settings-tag">Not sandboxed</span>} />
       <WebAccessRow provider="opencode" />
-      <ApprovalsRow provider="opencode" />
     </>
   );
 }
@@ -75,15 +65,15 @@ interface ProviderOptionsDefinition {
 const options: Readonly<Record<ProviderKind, ProviderOptionsDefinition>> = {
   codex: {
     content: CodexOptions,
-    searchTerms: ["MCP servers", "Plugins", "Skills", webAccessLabel, approvalsLabel],
+    searchTerms: ["MCP servers", "Plugins", "Skills", webAccessLabel],
   },
   claude: {
     content: ClaudeCodeOptions,
-    searchTerms: ["Allow Claude Code to run commands", "Commands", webAccessLabel, approvalsLabel],
+    searchTerms: [webAccessLabel],
   },
   opencode: {
     content: OpenCodeOptions,
-    searchTerms: ["Commands", "Not sandboxed", webAccessLabel, approvalsLabel],
+    searchTerms: ["Commands", "Not sandboxed", webAccessLabel],
   },
 };
 
