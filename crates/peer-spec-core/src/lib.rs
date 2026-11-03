@@ -109,7 +109,10 @@ pub use instrumentation::HistogramSnapshot;
 pub use local_history::{HistoryKind, HistoryScope, OldestVersion, VersionEntry, VersionHistory};
 pub use operations::OperationId;
 pub use own_changes::{OwnChangeKind, OwnChangeReceipt};
-pub use plugins::{InstalledPlugin, PluginAsset, PluginPackagePreview, PluginViewer};
+pub use plugins::{
+    InstalledPlugin, PluginAsset, PluginPackagePreview, PluginViewer, ReviewSide, ReviewViewerFile,
+    ReviewViewers,
+};
 pub use recovery::{RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

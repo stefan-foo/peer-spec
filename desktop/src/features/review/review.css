@@ -1061,3 +1061,30 @@ button.change-card-header:focus-visible,
 .change-card-header > .proposal-decisions {
   margin-inline-start: auto;
 }
+
+/* The before and after of a file an extension draws, each in the extension's own viewer. */
+.extension-preview {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 320px;
+}
+
+.extension-preview-pane {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: 0;
+}
+
+.extension-preview-label {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.extension-preview .plugin-viewer-frame {
+  border: 1px solid var(--color-separator);
+}
