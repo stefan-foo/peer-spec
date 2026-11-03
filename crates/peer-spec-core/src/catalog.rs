@@ -274,7 +274,7 @@ pub(crate) fn observe_project(
                 &mut examined,
                 cancellation,
             ) {
-                Ok(metadata) if !metadata.has_markdown => continue,
+                Ok(metadata) if !metadata.has_files => continue,
                 Err(error) => {
                     cancellation.check()?;
                     warnings.push(format!("{relative_root}/{name}: {error}"));
@@ -526,6 +526,65 @@ mod tests {
         assert!(specifications[0].path.ends_with("Readable"));
         assert!(specifications[0].available);
         assert_eq!(store.project_identity(&id).unwrap(), identity);
+        drop(store);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A specification is a folder with at least one file of any type; folders that hold nothing
+    /// but excluded entries (empty folders, OS metadata files, tool folders) are not.
+    #[test]
+    fn a_folder_with_any_file_is_a_specification_and_one_without_files_is_not() {
+        let directory =
+            std::env::temp_dir().join(format!("peer-spec-any-file-{}", uuid::Uuid::new_v4()));
+        let project_path = directory.join("project");
+        let specs = project_path.join("specs");
+        for (name, files) in [
+            ("OnlyData", &["data.csv"][..]),
+            ("Nested", &["sub/diagram.png"]),
+            ("Empty", &[]),
+            ("EmptyNested", &["sub/inner/"]),
+            ("OnlyMetadata", &[".DS_Store", "Thumbs.db", "desktop.ini"]),
+            ("OnlyToolFolder", &["node_modules/package.json"]),
+        ] {
+            std::fs::create_dir_all(specs.join(name)).unwrap();
+            for file in files {
+                let path = specs.join(name).join(file);
+                if file.ends_with('/') {
+                    std::fs::create_dir_all(path).unwrap();
+                } else {
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(path, "content").unwrap();
+                }
+            }
+        }
+        let store = Store::open(
+            crate::storage::DataDirectory::acquire(&directory.join("data"), "test").unwrap(),
+        )
+        .unwrap();
+        let (canonical, identity) = files::canonical_directory(&project_path).unwrap();
+        crate::projects::register_project(
+            &store,
+            &canonical,
+            &identity,
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap();
+        let project = store.catalog().unwrap().projects.remove(0);
+        let scan = observe_project(&project, &identity, &Cancellation::new()).unwrap();
+        let root = scan
+            .roots
+            .iter()
+            .find(|root| root.relative.as_str() == "specs")
+            .unwrap();
+        let mut found: Vec<_> = root
+            .specifications
+            .iter()
+            .map(|specification| specification.relative.as_str().to_owned())
+            .collect();
+        found.sort();
+        assert_eq!(found, ["specs/Nested", "specs/OnlyData"]);
+        assert!(root.complete);
         drop(store);
         std::fs::remove_dir_all(directory).unwrap();
     }
