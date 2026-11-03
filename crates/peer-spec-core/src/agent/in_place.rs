@@ -26,7 +26,8 @@
 //!   ignored files, or a non-Git project's folder) are stamped by size and modification time before
 //!   the turn ([`Outside`]); a file that changed by the end is listed on the run as
 //!   [`ExcludedReason::OutsideSpecification`] with how it changed, and the turn change's card
-//!   shows it as a row, without lines and without Undo. Past [`OUTSIDE_FILE_LIMIT`] files, or
+//!   shows it as a row, without lines and without Undo. A turn that changed only such files
+//!   records a turn change without entries, so its card lists them. Past [`OUTSIDE_FILE_LIMIT`] files, or
 //!   when the listing fails, the run says they were not checked.
 //! - **Joined specifications** never edit in place: they are their host's (`FrozenInput::edits_in_place`).
 //!
@@ -1006,6 +1007,7 @@ pub(super) fn record(
         diff = compare(root, &snapshot, core.objects())?;
     }
     let outside_unchecked = outside.is_none();
+    let outside_changed = outside.as_ref().is_some_and(|files| !files.is_empty());
     diff.excluded.extend(
         outside
             .into_iter()
@@ -1049,7 +1051,7 @@ pub(super) fn record(
             "The agent’s {} changed files are too large to record, so they cannot be undone here; use Version history.",
             diff.entries.len()
         ));
-    } else if !diff.entries.is_empty() {
+    } else if !diff.entries.is_empty() || outside_changed {
         let summary = crate::review::publish_turn_change(
             &transaction,
             core.directory(),
@@ -1060,6 +1062,7 @@ pub(super) fn record(
                 root_identity: snapshot.start.root_identity.clone(),
                 inventory: diff.inventory,
                 entries: diff.entries,
+                outside_changed,
             },
         )?;
         recorded = Some(summary.proposal_id);

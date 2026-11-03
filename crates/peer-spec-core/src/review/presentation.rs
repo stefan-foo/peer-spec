@@ -652,7 +652,7 @@ impl Workbench {
             transcript: transcript_placement(
                 summary,
                 has_following_person_message,
-                !detail.files.is_empty(),
+                !detail.files.is_empty() || !outside.is_empty(),
             ),
             files,
             overview: overview(&detail.files),

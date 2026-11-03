@@ -799,6 +799,41 @@ fn files_changed_outside_the_specification_are_listed_on_the_run() {
     assert_eq!(run.error, None);
 }
 
+/// A turn that changed only files outside the specification still records a turn change, with no
+/// entries: its card and review list those files, and there is nothing to undo.
+#[test]
+fn a_turn_that_changed_only_files_outside_the_specification_records_a_card() {
+    let (fixture, app) = in_place_setup();
+    let run = edit_turn(&app, &fixture, &[]);
+    write(&fixture.root.join("src/old.rs"), "// old\n");
+    let scope = OutsideScope::of(
+        &canonical(&fixture.root),
+        &canonical(&fixture.root.join("spec")),
+    );
+    let outside = Outside::before_turn(scope, app.core.directory(), &Cancellation::new()).unwrap();
+    let baseline = baseline_now(&app, &fixture, outside);
+    write(&fixture.root.join("src/new.rs"), "// new\n");
+    std::fs::remove_file(fixture.root.join("src/old.rs")).unwrap();
+
+    let change = record(&app.core, &run.run_id, &baseline).unwrap().unwrap();
+    let presentation = app.proposal_presentation(&change).unwrap();
+    assert!(presentation.detail.summary.applied_in_place);
+    assert!(presentation.detail.summary.affected_paths.is_empty());
+    assert!(presentation.transcript.shows_card);
+    assert!(presentation.overview.is_none());
+    assert_eq!(
+        presentation
+            .outside_files
+            .iter()
+            .map(|file| (file.relative_path.as_str(), file.change))
+            .collect::<Vec<_>>(),
+        [
+            ("src/new.rs", OutsideChange::Added),
+            ("src/old.rs", OutsideChange::Deleted),
+        ]
+    );
+}
+
 /// Outside changes that could not be checked (past the bound, or after a restart) are named on
 /// the run, also when the turn changed nothing in the specification.
 #[test]

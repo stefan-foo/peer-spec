@@ -74,6 +74,16 @@ describe("the change card of a suggestion", () => {
     expect([model?.added, model?.removed]).toEqual([1, 1]);
   });
 
+  it("shows a card for a turn that changed only files outside the specification", () => {
+    const model = changeCardModel({
+      ...withOverview(null),
+      outside_files: [{ relative_path: "src/main.rs", change: "Modified" }],
+    });
+    expect(model?.title).toBe("1 file changed");
+    expect(model?.files.map((file) => [file.path, file.outside])).toEqual([["src/main.rs", true]]);
+    expect([model?.added, model?.removed]).toEqual([0, 0]);
+  });
+
   it("says in a few words why auto-accept held the change", () => {
     const base = reviewPresentation();
     expect(changeCardModel(base)?.state).toBeNull();

@@ -55,11 +55,12 @@ const heldWording: Readonly<Record<HeldReason, string>> = {
 export function changeCardModel(presentation: ProposalPresentation): ChangeCardModel | null {
   const { overview, detail, held } = presentation;
   const outside = presentation.outside_files;
-  if (overview === null) return null;
+  if (overview === null && outside.length === 0) return null;
+  const specificationFiles = overview?.files ?? [];
   return {
-    title: `${pluralize(overview.files.length + outside.length, "file")} changed`,
+    title: `${pluralize(specificationFiles.length + outside.length, "file")} changed`,
     files: [
-      ...overview.files.map((file) => ({
+      ...specificationFiles.map((file) => ({
         path: file.relative_path,
         kind: file.kind,
         added: file.added,
@@ -74,8 +75,8 @@ export function changeCardModel(presentation: ProposalPresentation): ChangeCardM
         outside: true,
       })),
     ],
-    added: overview.added,
-    removed: overview.removed,
+    added: overview?.added ?? 0,
+    removed: overview?.removed ?? 0,
     state:
       held !== null
         ? heldWording[held]

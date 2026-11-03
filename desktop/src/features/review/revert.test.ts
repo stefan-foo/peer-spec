@@ -16,6 +16,7 @@ const accepted = (reverted_by: string | null = null) => ({
   status: "Accepted" as const,
   operation_status: "Applied" as const,
   reverted_by,
+  affected_paths: ["requirements.md"],
 });
 
 describe("Revert wording", () => {
@@ -40,7 +41,9 @@ describe("Revert wording", () => {
     expect(proposalStateLabel({ status: "Pending" })).toBe("Pending");
     expect(canOfferRevert(accepted())).toBe(true);
     expect(canOfferRevert(accepted("p2"))).toBe(false);
-    expect(canOfferRevert({ status: "Rejected", reverted_by: null })).toBe(false);
+    expect(canOfferRevert({ status: "Rejected", reverted_by: null, affected_paths: ["a.md"] })).toBe(false);
+    // A turn change that changed only files outside the specification has nothing to undo.
+    expect(canOfferRevert({ ...accepted(), affected_paths: [] })).toBe(false);
   });
 });
 
@@ -269,7 +272,11 @@ describe("Undo of a change the agent made in place", () => {
     const asker = Symbol("card");
 
     expect(await review.undo("p1", [], asker)).toBe(false);
-    expect(review.getSnapshot().undoQuestion).toMatchObject({ proposalId: "p1", files: ["design.md"], asker });
+    expect(review.getSnapshot().undoQuestion).toMatchObject({
+      proposalId: "p1",
+      files: ["design.md"],
+      asker,
+    });
 
     expect(await review.answerUndo("keepMine")).toBe(true);
     expect(undo).toHaveBeenLastCalledWith("p1", [], { keep_mine: ["design.md"], restore: [] });

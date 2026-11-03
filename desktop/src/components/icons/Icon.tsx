@@ -68,6 +68,7 @@ const glyphs = {
   parentElement: "ArrowUp", // arrow.up, select the element that holds the selection
   approvalAsk: "Lock", // lock, the agent asks before it acts
   model: "Cpu", // cpu
+  accessEdit: "PencilSimple", // pencil, the agent edits your files directly
   // Settings
   settings: "Gear", // gearshape
   storage: "HardDrive", // internaldrive
@@ -98,6 +99,9 @@ const drawn = {
   shield: shieldOutline,
   sendForAnswer: "M4.8 4.8a3.2 3.2 0 0 1 6.4.2c0 2.3-3.2 2.5-3.2 4.6M8 12.5h.01", // questionmark
   approvalAutoReview: `${shieldOutline}M5.6 7.8l1.6 1.6 3.2-3.2`, // checkmark.shield
+  accessReview:
+    "M4 1.8h5.2L12.5 5v8.2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2.8a1 1 0 0 1 1-1ZM9 1.8V5h3.5M5.6 9.6l1.6 1.6 3.2-3.3", // checkmark.document: the agent's proposal waits for review
+  accessFull: `${shieldOutline}M8 5.2v3.2M8 10.6h.01`, // exclamationmark.shield: full access, with a caution
   approvalFullAccess:
     "M7 7V4.5a3 3 0 0 1 6 0M4 7h7a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1ZM7.5 10v1.5", // lock.open
   tweaks:
