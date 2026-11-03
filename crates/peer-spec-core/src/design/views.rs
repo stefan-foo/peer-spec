@@ -46,6 +46,7 @@
 //! [`super::source_map`] (the served copy) and `design_protocol` (messages); the host calls it for
 //! every byte the design protocol serves.
 
+use super::requests::DesignPlaceComponent;
 use super::source_map::{ProbeScript, SourceMap};
 use super::variations::{self, NO_VARIATIONS_FOUND, VariationShape};
 use crate::collaboration::replica::{self, Authority};
@@ -458,6 +459,12 @@ impl ProposalSide {
 
 /// The refusal of a frame message naming `offset`, which is not a start tag of the view's
 /// revision.
+/// The offset of a reported component's place, which must be a start tag like any place the frame
+/// names; offsets are within the text limit, so they fit `u32`.
+fn component_offset(component: Option<&DesignPlaceComponent>) -> Option<u32> {
+    component.map(|component| u32::try_from(component.offset).unwrap_or(u32::MAX))
+}
+
 fn not_a_place(name: &str, offset: u32) -> DesignMessage {
     DesignMessage::Rejected {
         name: Some(name.into()),
@@ -1298,14 +1305,31 @@ impl Workbench {
                     meta: key.meta,
                 },
                 FrameMessage::Link { url, kind } => view.resolve_link(view_id, &url, &kind),
-                FrameMessage::Hover { offset, bounds } => match offset {
-                    Some(offset) if view.places.at(offset).is_none() => {
+                FrameMessage::Hover {
+                    offset,
+                    bounds,
+                    component,
+                } => match (offset, component_offset(component.as_ref())) {
+                    (Some(offset), _) if view.places.at(offset).is_none() => {
                         not_a_place("hover", offset)
                     }
-                    _ => DesignMessage::Hover { offset, bounds },
+                    (_, Some(offset)) if view.places.at(offset).is_none() => {
+                        not_a_place("hover", offset)
+                    }
+                    _ => DesignMessage::Hover {
+                        offset,
+                        bounds,
+                        component,
+                    },
                 },
-                FrameMessage::Pick(pick) => match view.places.at(pick.offset) {
-                    Some(place) => match pick.checked(&place.tag, place.text_only) {
+                FrameMessage::Pick(pick) => match (
+                    view.places.at(pick.offset),
+                    component_offset(pick.component.as_ref()),
+                ) {
+                    (Some(_), Some(offset)) if view.places.at(offset).is_none() => {
+                        not_a_place("pick", offset)
+                    }
+                    (Some(place), _) => match pick.checked(&place.tag, place.text_only) {
                         Ok(pick) => DesignMessage::Pick {
                             pick: Box::new(pick),
                         },
@@ -1314,7 +1338,7 @@ impl Workbench {
                             reason,
                         },
                     },
-                    None => not_a_place("pick", pick.offset),
+                    (None, _) => not_a_place("pick", pick.offset),
                 },
                 FrameMessage::Clear { shift } => DesignMessage::Clear { shift },
                 FrameMessage::Boxes(places) => match places
@@ -1327,6 +1351,9 @@ impl Workbench {
                 FrameMessage::Scroll { x, y } => DesignMessage::Scroll { x, y },
                 FrameMessage::StepBoxes(steps) => DesignMessage::StepBoxes { steps },
                 FrameMessage::StepClicked(step) => DesignMessage::StepClicked { step },
+                FrameMessage::Drag { area, done, shift } => {
+                    DesignMessage::Drag { area, done, shift }
+                }
                 FrameMessage::Missed => DesignMessage::Missed {},
                 FrameMessage::Dropped { name, reason } => DesignMessage::Dropped { name, reason },
                 FrameMessage::Rejected { name, reason } => DesignMessage::Rejected { name, reason },
