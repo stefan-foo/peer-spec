@@ -806,7 +806,10 @@ pub(crate) fn inventory_entry(
 }
 /// Metadata gathered by the existing bounded discovery walk; no source bytes are loaded.
 pub(crate) struct CandidateMetadata {
-    pub has_markdown: bool,
+    /// Whether the folder holds at least one regular file of any type, at any depth the walk
+    /// reaches. Excluded entries ([`skipped`]: OS metadata files, dependency and tool folders,
+    /// links) never count, so a folder of only those is not a specification.
+    pub has_files: bool,
     pub modified_at: i64,
     /// Entries that were skipped, named relative to the inspected folder.
     pub warnings: Vec<String>,
@@ -818,7 +821,7 @@ pub(crate) fn inspect_candidate_with_cancellation(
     cancellation: &Cancellation,
 ) -> Result<CandidateMetadata, WorkbenchError> {
     let mut result = CandidateMetadata {
-        has_markdown: false,
+        has_files: false,
         modified_at: i64::MIN,
         warnings: Vec::new(),
     };
@@ -902,7 +905,7 @@ fn inspect_folder(
             result.modified_at = result
                 .modified_at
                 .max(platform::modified_time(&metadata).seconds);
-            result.has_markdown |= matches!(kind(&name), DocumentKind::Markdown);
+            result.has_files = true;
         }
     }
     Ok(())
