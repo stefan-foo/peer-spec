@@ -4,7 +4,13 @@ Status (2026-10-16): **Historical baseline of the v1 native macOS app and the sh
 
 ## Overview
 
-Build one native macOS application for a local specification author and their Codex connection. Rust owns source authority, domain state, persistence and provider processes. Swift owns native presentation and platform UI integration. SwiftUI owns the application interface; focused AppKit bridges supply desktop behaviors where needed. A contained WKWebView presents Markdown/Mermaid document and message content. Windows/Linux UIs and all peer protocol work remain later deliveries. The shared Rust engine is a real v1 owner of behavior, not a speculative protocol or future-platform facade.
+Build a single native macOS app for one local specification author working with Codex. Responsibilities split as follows:
+
+- **Rust** owns behavior: source authority, domain state, persistence and provider processes. This shared engine does real work in v1; it is not a speculative protocol or a facade for future platforms.
+- **Swift** owns native presentation and platform integration. SwiftUI builds the interface, with small AppKit bridges for desktop behaviors SwiftUI lacks.
+- **A contained WKWebView** renders Markdown and Mermaid in documents and messages.
+
+Windows and Linux interfaces and all peer-protocol work are deferred to later deliveries.
 
 The native app targets macOS 14+ on Apple Silicon with Swift 6 and the standalone Command Line Tools; full Xcode is not a build prerequisite.
 
