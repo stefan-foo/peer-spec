@@ -22,7 +22,6 @@ use super::{
     AgentRun, AgentRunStatus, AgentSteering, AgentSteeringStatus, Capability, ProviderKind,
     persistence,
 };
-use crate::conversations::DiscussionOwner;
 use crate::{CoreState, Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::time::{Duration, Instant};

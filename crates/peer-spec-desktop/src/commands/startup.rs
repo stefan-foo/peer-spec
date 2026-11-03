@@ -7,6 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
 
 use super::failure;
+use crate::design_capture::Looks;
 use crate::state::LaunchedWorkbench;
 
 /// A Start fresh that archived the earlier data directory and opened a new one.
@@ -24,6 +25,7 @@ pub async fn retry_open(app: AppHandle) -> Result<(), WorkbenchFailure> {
         let launched = app.state::<LaunchedWorkbench>();
         launched.retry_open()?;
         launched.discover_provider();
+        app.state::<Looks>().start(&app);
         Ok(())
     })
     .await
@@ -40,6 +42,7 @@ pub async fn start_fresh(app: AppHandle) -> Result<FreshStarted, WorkbenchFailur
         let archived = launched.start_fresh();
         if archived.is_ok() {
             launched.discover_provider();
+            app.state::<Looks>().start(&app);
         }
         archived
             .and_then(|archived| {

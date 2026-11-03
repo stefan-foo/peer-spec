@@ -1,8 +1,11 @@
-//! The capture window that renders a screen of a run's working copy (the agent's copy) for the
-//! agent's look tool (SPEC-035 D6, D7; the window of SPEC-024 design §10, §11, ADR-002). The
-//! flow that uses it (follow the core's notices of a pending look, render each screen, answer the
-//! look) is still to be wired (SPEC-035 T6); the earlier look-again pass that drove it is removed.
+//! The host side of the agent's look at a design (SPEC-035 D7; the capture window of SPEC-024
+//! design §10, §11, ADR-002): the core registers each look of the `look_at_design` tool and owns
+//! its authority, deadline and evidence; this module renders the screen from the run's working
+//! folder and answers the look once.
 //!
+//! - **Following looks.** [`Looks`] runs one task per opened workbench that reads the pending
+//!   looks at its start, after every `LookRequested` notice and after a `Resync` (notices were
+//!   missed), and answers them one at a time, oldest first.
 //! - **Rendering.** Each screen is an `AgentCopy` view registered for the capture window
 //!   ([`crate::app_windows::DESIGN_CAPTURE`]), shown in the packaged capture page
 //!   (`desktop/public/design-capture.html`) in a sandboxed frame like the design frame, at the
@@ -17,23 +20,173 @@
 //!   painting a hidden or minimised window but keeps painting one that is merely off-screen
 //!   (evidence `t4.1-capture-probe.md`). The window has no capability, so its pages can call no
 //!   command.
-//! - **Bounds.** Each DevTools call waits a bounded time and each screen's load and fonts at most
-//!   [`READY_TIMEOUT`], within the caller's deadline. A screen that cannot be rendered or captured
-//!   is answered as [`CaptureResult::Failed`] with its reason.
+//! - **Bounds.** Each DevTools call waits a bounded time, each screen's load and fonts at most
+//!   [`READY_TIMEOUT`], and a whole look stops at [`LOOK_BUDGET`], inside the core's 30 s
+//!   deadline. A screen that cannot be rendered or captured is answered as
+//!   [`CaptureResult::Failed`] with its reason, which the agent reads as a tool error. A look the
+//!   core ended meanwhile (the turn was stopped, the deadline passed) is answered `NotFound`,
+//!   which is not a failure.
 //!
-//! Depends on the core's design views (an `AgentCopy` view, which the core shows only while a
-//! look of the run is pending), on [`super`] for the capture and size policy and on `app_windows`
-//! for the window.
+//! Depends on the core's look seam (`Workbench::pending_looks`, `answer_look`) and design views
+//! (an `AgentCopy` view, which the core shows only while a look of the run is pending), on
+//! [`super`] for the capture and size policy and on `app_windows` for the window.
 
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use peer_spec_core::{CaptureResult, Workbench, WorkbenchError};
-use tauri::AppHandle;
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-use tauri::Manager;
+use peer_spec_core::{
+    CaptureResult, ChangeKind, LONGEST_WAIT, PendingLook, Workbench, WorkbenchError,
+};
+use tauri::async_runtime::{self, JoinHandle};
+use tauri::{AppHandle, Manager};
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use super::DesignCapture;
+use crate::state::LaunchedWorkbench;
+
+/// The longest one look may take, from the moment the host starts on it: inside the core's 30 s
+/// deadline (`LOOK_TIMEOUT`), which counts from the notice.
+const LOOK_BUDGET: Duration = Duration::from_secs(25);
+
+/// The look task of the opened workbench: managed application state. Started when the launch, a
+/// retry or a Start fresh opened the workbench ([`Self::start`]); it ends when the workbench
+/// closes (its change feed ends), when it is replaced, and when the application exits
+/// ([`Self::stop`]). A look being rendered runs on a blocking thread that is bounded by
+/// [`LOOK_BUDGET`].
+#[derive(Default)]
+pub(crate) struct Looks {
+    task: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Looks {
+    /// Follows the opened workbench's looks, replacing an earlier task. Does nothing while the
+    /// open is refused.
+    pub(crate) fn start(&self, app: &AppHandle) {
+        let Ok(workbench) = app.state::<LaunchedWorkbench>().workbench() else {
+            return;
+        };
+        let task = async_runtime::spawn(follow_looks(app.clone(), workbench));
+        if let Some(previous) = self.lock().replace(task) {
+            previous.abort();
+        }
+    }
+
+    /// Ends the task; a look it is rendering finishes within its bound and is not answered by a
+    /// later task twice, because the core accepts one answer.
+    pub(crate) fn stop(&self) {
+        if let Some(task) = self.lock().take() {
+            task.abort();
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<JoinHandle<()>>> {
+        // The slot holds a join handle only; a panic while it was held leaves it consistent.
+        self.task.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Answers the looks pending now, then those each notice announces, until the change feed ends.
+async fn follow_looks(app: AppHandle, workbench: Arc<Workbench>) {
+    let mut after = workbench.latest_change_sequence();
+    let mut answered = answer_pending(&app, &workbench, HashSet::new()).await;
+    loop {
+        let notices = match workbench.wait_for_changes(after, LONGEST_WAIT).await {
+            Ok(notices) => notices,
+            // The workbench closed: no look can be answered any more.
+            Err(_) => return,
+        };
+        let Some(last) = notices.last() else {
+            continue; // The wait timed out without a notice.
+        };
+        after = last.sequence;
+        let asked = notices.iter().any(|notice| {
+            matches!(
+                notice.kind,
+                ChangeKind::LookRequested { .. } | ChangeKind::Resync
+            )
+        });
+        if asked {
+            answered = answer_pending(&app, &workbench, answered).await;
+        }
+    }
+}
+
+/// Answers every pending look not answered yet, oldest first, on a blocking thread (the engine
+/// replies on the main thread), then closes the capture window. `answered` names the looks this
+/// task already answered, which the core may still list until its answer was taken.
+async fn answer_pending(
+    app: &AppHandle,
+    workbench: &Arc<Workbench>,
+    answered: HashSet<String>,
+) -> HashSet<String> {
+    let app = app.clone();
+    let workbench = Arc::clone(workbench);
+    let kept = answered.clone();
+    async_runtime::spawn_blocking(move || {
+        let mut answered = answered;
+        let mut window = None;
+        loop {
+            let looks = workbench.pending_looks();
+            answered.retain(|look_id| looks.iter().any(|look| &look.look_id == look_id));
+            let Some(look) = looks
+                .into_iter()
+                .find(|look| !answered.contains(&look.look_id))
+            else {
+                break;
+            };
+            answered.insert(look.look_id.clone());
+            let result = render(&app, &workbench, &mut window, &look);
+            match workbench.answer_look(&look.look_id, result) {
+                // The core ended the look itself meanwhile (the turn stopped, the deadline passed).
+                Ok(()) | Err(WorkbenchError::NotFound(_)) => {}
+                Err(error) => crate::log::warning(
+                    "desktop.look",
+                    format_args!("a look was not answered ({})", error.code()),
+                ),
+            }
+        }
+        if let Some(window) = window {
+            window.close();
+        }
+        answered
+    })
+    .await
+    .unwrap_or_else(|error| {
+        crate::log::warning(
+            "desktop.look",
+            format_args!("a look was not answered: {error}"),
+        );
+        kept
+    })
+}
+
+/// Renders the screen of `look` in the capture window (opened in `window` when none is yet), or
+/// why it could not.
+fn render(
+    app: &AppHandle,
+    workbench: &Workbench,
+    window: &mut Option<CaptureWindow>,
+    look: &PendingLook,
+) -> CaptureResult {
+    let deadline = Instant::now() + LOOK_BUDGET;
+    let opened = match window.take() {
+        Some(open) => Ok(open),
+        None => CaptureWindow::open(app),
+    };
+    let capture_window = match opened {
+        Ok(open) => window.insert(open),
+        Err(reason) => return CaptureResult::Failed(reason),
+    };
+    let result = capture_window.picture(workbench, look, deadline);
+    if let CaptureResult::Failed(reason) = &result {
+        crate::log::warning(
+            "desktop.look",
+            format_args!("no picture of a screen of the agent's copy: {reason}"),
+        );
+    }
+    result
+}
 
 /// The longest one screen may take to load with its fonts (design §10).
 #[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
@@ -75,8 +228,11 @@ fn page_focused(capture: &DesignCapture, window: &tauri::WebviewWindow) -> bool 
         Ok(result) => result["result"]["value"] == serde_json::Value::Bool(true),
         Err(failure) => {
             crate::log::warning(
-                "desktop.capture_window",
-                format_args!("the focus of window {} could not be read: {failure}", window.label()),
+                "desktop.look",
+                format_args!(
+                    "the focus of window {} could not be read: {failure}",
+                    window.label()
+                ),
             );
             false
         }
@@ -109,23 +265,22 @@ fn give_focus_back(app: &AppHandle, focused: &tauri::WebviewWindow) {
         .and_then(|()| tauri::Webview::set_focus(focused.as_ref()));
     if let Err(error) = restored {
         crate::log::warning(
-            "desktop.capture_window",
-            format_args!("the focus could not be given back after the capture window opened: {error}"),
+            "desktop.look",
+            format_args!(
+                "the focus could not be given back after the capture window opened: {error}"
+            ),
         );
     }
 }
 
 /// The open capture window and how to drive its page; closed by [`Self::close`].
 // TODO(SPEC-035 T6): used by the look tool's render flow once it is wired.
-#[allow(dead_code)]
 pub(crate) struct CaptureWindow {
     window: tauri::WebviewWindow,
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     engine: super::cef::Engine,
 }
 
-// TODO(SPEC-035 T6): used by the look tool's render flow once it is wired.
-#[allow(dead_code)]
 impl CaptureWindow {
     /// Opens the capture window and waits until its page can show a design. Errors: why no window
     /// could render it, for people.
@@ -195,18 +350,13 @@ impl CaptureWindow {
         }
     }
 
-    /// The picture of the screen `screen_path` (relative to the folder of `specification_id`) of
-    /// the agent's copy of run `run_id` at `width` × `height`, or why there is none; `deadline`
-    /// bounds its load and capture.
-    #[allow(clippy::too_many_arguments)]
+    /// The picture of the screen of `look` (relative to its specification's folder) in the run's
+    /// working folder at the look's size, or why there is none; `deadline` bounds its load and
+    /// capture.
     pub(crate) fn picture(
         &self,
         workbench: &Workbench,
-        specification_id: &str,
-        run_id: &str,
-        screen_path: &str,
-        width: u32,
-        height: u32,
+        look: &PendingLook,
         deadline: Instant,
     ) -> CaptureResult {
         let label = crate::app_windows::DESIGN_CAPTURE;
@@ -214,10 +364,10 @@ impl CaptureWindow {
             label,
             &crate::content::origin_of(crate::content::DESIGN_SCHEME),
             peer_spec_core::DesignViewRequest {
-                specification_id: specification_id.to_owned(),
-                relative_path: screen_path.to_owned(),
+                specification_id: look.specification_id.clone(),
+                relative_path: look.screen_path.clone(),
                 source: peer_spec_core::DesignViewSource::AgentCopy {
-                    run_id: run_id.to_owned(),
+                    run_id: look.run_id.clone(),
                     variant: None,
                 },
                 replaces: None,
@@ -233,7 +383,7 @@ impl CaptureWindow {
                 ));
             }
         };
-        let result = self.render(workbench, (width, height), &view, deadline);
+        let result = self.render(workbench, (look.width, look.height), &view, deadline);
         workbench.end_design_view(label, &view.view_id);
         match result {
             Ok(bytes) => CaptureResult::Captured(bytes),
@@ -333,7 +483,7 @@ impl CaptureWindow {
     pub(crate) fn close(self) {
         if let Err(error) = self.window.destroy() {
             crate::log::warning(
-                "desktop.capture_window",
+                "desktop.look",
                 format_args!("could not close the capture window: {error}"),
             );
         }
