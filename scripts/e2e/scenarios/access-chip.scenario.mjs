@@ -5,7 +5,7 @@
 // and state. Codex's default mode is saved through the core (the Settings pop-up has its own coverage in
 // `settings`).
 import { StepFailure } from "../window.mjs";
-import { invoke } from "./fake-provider.mjs";
+import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { FIXTURE_PROJECT_NAME, addFixtureProject } from "./fixture-project.mjs";
 
 export const name = "access-chip";
@@ -48,6 +48,8 @@ const LEVELS = [
 
 export async function run(app) {
   await addFixtureProject(app);
+  // The start composer's mode is its model's provider's default, so Codex must be the provider.
+  await installFakeProvider(app, "A short answer.");
   for (const level of LEVELS) {
     if (level.seed !== "ask") await invoke(app.window, "save_provider_mode", { provider: "codex", mode: level.seed });
     await app.restart();
