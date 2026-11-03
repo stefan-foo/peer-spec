@@ -10,7 +10,7 @@
 
 use peer_spec_core::review::presentation::{is_outstanding, placement_message_id};
 use peer_spec_core::review::{
-    ProposalDetail, ProposalPresentation, ProposalSummary, Revertibility,
+    ProposalDetail, ProposalPresentation, ProposalSummary, Revertibility, TurnUndo, UndoChoices,
 };
 use peer_spec_core::{Lane, WorkbenchFailure};
 use serde::Serialize;
@@ -227,6 +227,23 @@ pub async fn proposal_revertibility(
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| {
         workbench.proposal_revertibility(&proposal_id)
+    })
+    .await
+}
+
+/// Undoes an in-place turn change (SPEC-035 D5): every file not undone yet when `paths` is
+/// empty, else those files. Files changed after the turn are not overwritten: the core answers
+/// `Changed` with them, and Undo is sent again with the person's Keep mine / Restore `choices`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn undo_turn_change(
+    launched: State<'_, LaunchedWorkbench>,
+    proposal_id: String,
+    paths: Vec<String>,
+    choices: UndoChoices,
+) -> Result<TurnUndo, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.undo_turn_change(&proposal_id, &paths, &choices)
     })
     .await
 }

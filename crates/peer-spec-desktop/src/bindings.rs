@@ -45,7 +45,7 @@ use peer_spec_core::repository::{
 };
 use peer_spec_core::review::{
     OutstandingProposals, ProposalDetail, ProposalPresentation, ProposalSummary, Revertibility,
-    SourceRecoveryAction,
+    SourceRecoveryAction, TurnUndo, UndoChoices,
 };
 use peer_spec_core::skill_mentions::LocatedSkillMention;
 use peer_spec_core::spec_references::{
@@ -257,6 +257,8 @@ fn types() -> Types {
         .register::<RecoveryBlocker>()
         .register::<SourceRecoveryAction>()
         .register::<Revertibility>()
+        .register::<TurnUndo>()
+        .register::<UndoChoices>()
 }
 
 /// The generated `bindings.ts`.
