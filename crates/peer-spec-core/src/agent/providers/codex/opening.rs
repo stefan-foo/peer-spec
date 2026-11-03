@@ -151,11 +151,12 @@ pub(in crate::agent) fn open(
         target.mcp_servers,
         configuration.mcp_servers_enabled,
     )?;
-    let mut transport = Transport::spawn(
+    let mut transport = Transport::spawn_with_environment(
         executable,
         target.working_directory,
         target.scratch,
         &overrides,
+        &crate::agent::extensions::McpServer::token_environment(target.mcp_servers),
         stop,
         configuration.debug_diagnostics,
     )?;
