@@ -97,6 +97,11 @@
     [references.options.previewAttribute, {
       tags: ["div"],
       valid: value => value.length <= Math.ceil(limits.maximumOptionPreviewBytes / 3) * 4 && /^[A-Za-z0-9+/]*={0,2}$/.test(value)
+    }],
+    // In a design discussion, the design context the block's previews show in (SPEC-035 T13), as base64 JSON.
+    [references.options.contextAttribute, {
+      tags: ["div"],
+      valid: value => value.length <= Math.ceil(limits.maximumOptionContextBytes / 3) * 4 && /^[A-Za-z0-9+/]*={0,2}$/.test(value)
     }]
   ]);
   const contentDataAttributes = ["data-ps-source", ...referenceRules.keys()];
@@ -856,13 +861,69 @@
   // network, images only from the asset origin); the frame takes no pointer or focus, so the card stays the control.
   // Only the latest message of the transcript, an answer of the person's own agent not yet answered, can be chosen
   // from: a single-choice card sends at once; with `multiple`, cards toggle and Send sends them. "Something else…"
-  // asks the host to focus the composer. The host decides again whether the choice is still offered.
+  // asks the host to focus the composer. The host decides again whether the choice is still offered. Arrow keys move
+  // between the cards of an open block, Home and End to its first and last; Enter or Space chooses.
+  //
+  // In a design discussion the block carries the design context (SPEC-035 T13): the design's stylesheet text, the
+  // classes of its html and body and the size of the place the request is about. Each preview frame (still
+  // `sandbox=""`) then holds the design's styles and the agent's fragment at the place's width, at the place's size
+  // plus a margin; the frame keeps that natural size and is scaled down to fit the card, never up. Light or dark
+  // comes from the design's own styles. Wide places get one card per row.
   const optionsSelector = `${messageBodyPath} div.peer-options[${references.options.attribute}]`;
   const optionCardSelector = `:scope > .peer-options-cards > div.peer-option[${references.options.optionAttribute}]`;
   // The cards the person toggled in a multiple-choice block, by message, kept through transcript renders.
   const optionSelections = new Map();
 
-  function optionPreviewDocument(html) {
+  // The margin around a design preview's place, in the design's CSS pixels; and the tallest a scaled preview shows.
+  const designPreviewMargin = 16;
+  const designPreviewMaximumHeight = 320;
+  // A design preview wider than this (with its margin) takes a row of its own.
+  const designPreviewWideWidth = 280;
+
+  function decodedBase64(encoded) {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(encoded), character => character.charCodeAt(0)));
+    } catch {
+      return null;
+    }
+  }
+
+  // The design context of a block, or null when it has none or it does not hold what the core writes.
+  function optionsContext(block) {
+    const encoded = block.getAttribute(references.options.contextAttribute);
+    const text = encoded === null ? null : decodedBase64(encoded);
+    if (text === null) return null;
+    let context;
+    try {
+      context = JSON.parse(text);
+    } catch {
+      return null;
+    }
+    const size = value => Number.isInteger(value) && value >= 1 && value <= 16384;
+    const optionalText = value => value === undefined || typeof value === "string";
+    if (context === null || typeof context !== "object" || !size(context.width) || !size(context.height)
+      || !optionalText(context.styles) || !optionalText(context.htmlClass) || !optionalText(context.bodyClass)) {
+      return null;
+    }
+    return context;
+  }
+
+  function escapedAttribute(value) {
+    return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function optionPreviewDocument(html, context) {
+    if (context) {
+      const classes = value => (value ? ` class="${escapedAttribute(value)}"` : "");
+      // The design's own styles first; then only what places the fragment, so the design's body layout cannot move it.
+      return `<!doctype html><html${classes(context.htmlClass)}><head><meta charset="utf-8">`
+        + `<style>${(context.styles ?? "").replace(/<\//g, "<\\/")}</style>`
+        + "<style>html,body{margin:0!important;padding:0!important;width:auto!important;height:auto!important;"
+        + "min-height:0!important;max-width:none!important;overflow:hidden!important}body{display:block!important}</style></head>"
+        + `<body${classes(context.bodyClass)}><div style="box-sizing:border-box;display:flex;align-items:center;`
+        + `justify-content:center;width:100vw;height:100vh;padding:${designPreviewMargin}px">`
+        + `<div style="flex:none;width:${context.width}px;max-width:100%">${html}</div></div></body></html>`;
+    }
     const scheme = isDarkAppearance() ? "dark" : "light";
     return `<!doctype html><html style="color-scheme:${scheme}"><head><meta charset="utf-8">`
       + "<style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}"
@@ -870,22 +931,44 @@
       + `<body>${html}</body></html>`;
   }
 
-  function optionPreview(encoded) {
-    let html;
-    try {
-      html = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(encoded), character => character.charCodeAt(0)));
-    } catch {
-      return null;
-    }
+  // A design preview's frame at its natural size, in a stage the frame is scaled to fit.
+  const designPreviewStages = typeof ResizeObserver === "function"
+    ? new ResizeObserver(entries => entries.forEach(entry => fitDesignPreview(entry.target)))
+    : null;
+
+  function fitDesignPreview(stage) {
+    const frame = stage.firstElementChild;
+    const { width, height } = stage.peerSpecPreviewSize;
+    const available = stage.clientWidth;
+    if (!frame || available <= 0) return;
+    const scale = Math.min(1, available / width, designPreviewMaximumHeight / height);
+    frame.style.transform = `scale(${scale})`;
+    frame.style.marginLeft = `${Math.max(0, (available - width * scale) / 2)}px`;
+    stage.style.height = `${Math.ceil(height * scale)}px`;
+  }
+
+  function optionPreview(encoded, context) {
+    const html = decodedBase64(encoded);
+    if (html === null) return null;
     const frame = document.createElement("iframe");
     frame.className = "peer-option-preview";
     frame.setAttribute("sandbox", "");
     frame.setAttribute("loading", "lazy");
     frame.setAttribute("aria-hidden", "true");
     frame.tabIndex = -1;
-    frame.srcdoc = optionPreviewDocument(html);
+    frame.srcdoc = optionPreviewDocument(html, context);
     frame.peerSpecPreviewHtml = html;
-    return frame;
+    frame.peerSpecPreviewContext = context;
+    if (!context) return frame;
+    const width = context.width + 2 * designPreviewMargin;
+    const height = context.height + 2 * designPreviewMargin;
+    frame.style.width = `${width}px`;
+    frame.style.height = `${height}px`;
+    const stage = document.createElement("div");
+    stage.className = "peer-option-stage";
+    stage.peerSpecPreviewSize = { width, height };
+    stage.appendChild(frame);
+    return stage;
   }
 
   function optionsButton(className, label) {
@@ -904,10 +987,20 @@
       const messageID = messageIDOf(article);
       const multiple = block.getAttribute(references.options.attribute) === "multiple";
       const cards = Array.from(block.querySelectorAll(optionCardSelector));
+      const context = optionsContext(block);
+      if (context) {
+        block.classList.add("is-designed");
+        block.classList.toggle("is-wide", context.width + 2 * designPreviewMargin > designPreviewWideWidth);
+      }
       cards.forEach(card => {
         const encoded = card.getAttribute(references.options.previewAttribute);
-        const preview = encoded === null ? null : optionPreview(encoded);
-        if (preview) card.prepend(preview);
+        const preview = encoded === null ? null : optionPreview(encoded, context);
+        if (!preview) return;
+        card.prepend(preview);
+        if (preview.classList.contains("peer-option-stage")) {
+          fitDesignPreview(preview);
+          designPreviewStages?.observe(preview);
+        }
       });
       const open = messageID !== null && article === latest && article.matches(".is-agent.is-own:not(.is-app)")
         && !block.classList.contains("is-answered");
@@ -999,11 +1092,27 @@
     }
   });
 
+  const optionMoves = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+
   documentRoot.addEventListener("keydown", event => {
-    if ((event.key !== "Enter" && event.key !== " ") || !event.target.peerSpecOption || event.target.getAttribute("tabindex") === null) return;
+    const card = event.target;
+    if (!card.peerSpecOption || card.getAttribute("tabindex") === null || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      event.stopPropagation();
+      chooseOption(card);
+      return;
+    }
+    const cards = Array.from(card.peerSpecOption.block.querySelectorAll("div.peer-option[tabindex]"));
+    const at = cards.indexOf(card);
+    let next = null;
+    if (event.key in optionMoves) next = cards[Math.min(cards.length - 1, Math.max(0, at + optionMoves[event.key]))];
+    else if (event.key === "Home") next = cards[0];
+    else if (event.key === "End") next = cards[cards.length - 1];
+    if (!next) return;
     event.preventDefault();
     event.stopPropagation();
-    chooseOption(event.target);
+    next.focus();
   });
 
   // --- Message selection ----------------------------------------------------------------------------------------
@@ -3487,7 +3596,10 @@
     // An option preview states its colour scheme; a frame whose scheme differs from this document's is painted
     // opaque, so each preview is written again in the new one.
     documentRoot.querySelectorAll("iframe.peer-option-preview").forEach(frame => {
-      if (typeof frame.peerSpecPreviewHtml === "string") frame.srcdoc = optionPreviewDocument(frame.peerSpecPreviewHtml);
+      // A design preview takes light or dark from the design's own styles.
+      if (typeof frame.peerSpecPreviewHtml === "string" && !frame.peerSpecPreviewContext) {
+        frame.srcdoc = optionPreviewDocument(frame.peerSpecPreviewHtml, null);
+      }
     });
   }
   appearance.addEventListener("change", refreshAppearance);
