@@ -70,6 +70,7 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         agents: Vec::new(),
         to_unavailable: None,
         unsandboxed_claude_commands: false,
+        access_seed: Access::ReviewChanges,
         discovered: Vec::new(),
         compact_command: CompactCommand::CompactsNow,
     }
@@ -739,4 +740,21 @@ fn a_requested_stop_shows_until_the_turn_settles() {
     let settled = app.composer_state(&fixture.conversation_id).unwrap();
     assert_eq!(settled.turn_run_id, None);
     assert!(!settled.stop_requested);
+}
+
+/// SPEC-035 D2: a discussion without its own access follows the seed of new discussions; its own
+/// choice and the commands allowance are shown as they are.
+#[test]
+fn the_composer_names_the_access_the_next_turn_runs_at() {
+    let mut seeded = facts(OwnAgent, ParallelSessions);
+    seeded.access_seed = Access::FullAccess;
+    let state = compose(&seeded);
+    assert_eq!(state.access, Access::FullAccess);
+    assert!(!state.commands_allowed);
+
+    seeded.preferences.access = Some(Access::ReviewChanges);
+    seeded.preferences.commands_allowed = true;
+    let state = compose(&seeded);
+    assert_eq!(state.access, Access::ReviewChanges);
+    assert!(state.commands_allowed);
 }

@@ -1,5 +1,6 @@
 import { type Addressed, addressEdit, answersOnly, chooseCommand, withoutAsk } from "./agentAddressing";
 import type {
+  Access,
   AgentActionIntent,
   AgentChoice,
   AgentRun,
@@ -271,6 +272,15 @@ export interface ComposerSnapshot {
   agents: ReadonlyArray<PersonAgent>;
   /** The discussion’s own model choice; `null` follows the Settings defaults. */
   model: InlineChatDefaults | null;
+  /** The discussion’s own access choice; `null` follows the seed of new discussions (SPEC-035 D2). */
+  access: Access | null;
+  /** The access the core last said the next turn runs at; `null` until it has said. */
+  knownAccess: Access | null;
+  /**
+   * The discussion allows commands where no sandbox confines them (“Allow for this discussion”).
+   * Only an approval card turns it on; the composer can only turn it off.
+   */
+  commandsAllowed: boolean;
   /** The core's answer for the choices shown now; `null` while unknown (not yet read, or a choice just changed). */
   state: ComposerState | null;
   /** Why the core's answer could not be read. */
@@ -375,6 +385,8 @@ export class ComposerSession {
   private frozen: FrozenSubmission | null = null;
   private submitting = false;
   private stateRead: { promise: Promise<void>; again: boolean } | null = null;
+  /** Turning the allowance off is unsaved: a state read before the save must not turn it back on. */
+  private allowanceTurnedOff = false;
   private stateChoices: string | null = null;
   private state: ComposerState | null = null;
   /** The newest comment of a person as last read, with the discussion revision it was read at. */
@@ -424,6 +436,9 @@ export class ComposerSession {
       screenCanvas: null,
       agents: [],
       model: draft.composer_preferences.model,
+      access: draft.composer_preferences.access ?? null,
+      knownAccess: null,
+      commandsAllowed: draft.composer_preferences.commands_allowed ?? false,
       state: null,
       stateFailure: null,
       activeRunId: null,
@@ -616,6 +631,8 @@ export class ComposerSession {
         draft: changed,
         to: changed.composer_preferences.to,
         model: changed.composer_preferences.model,
+        access: changed.composer_preferences.access ?? null,
+        commandsAllowed: changed.composer_preferences.commands_allowed ?? false,
         failure: null,
       });
       this.patch({ unsaved: this.hasUnsaved() });
@@ -629,6 +646,26 @@ export class ComposerSession {
   setModel(model: InlineChatDefaults): void {
     if (this.current.posting) return;
     this.patch({ model });
+    this.scheduleSave();
+    this.requestState();
+  }
+
+  /**
+   * Chooses the access of this discussion’s next turns (SPEC-035 D2). It belongs to the discussion;
+   * the core makes it the seed of new discussions unless it is full access.
+   */
+  setAccess(access: Access): void {
+    if (this.current.posting) return;
+    this.patch({ access });
+    this.scheduleSave();
+    this.requestState();
+  }
+
+  /** Turns the discussion’s commands allowance off; only an approval card can turn it on. */
+  turnOffCommandsAllowed(): void {
+    if (this.current.posting || !this.current.commandsAllowed) return;
+    this.allowanceTurnedOff = true;
+    this.patch({ commandsAllowed: false });
     this.scheduleSave();
     this.requestState();
   }
@@ -661,8 +698,13 @@ export class ComposerSession {
   // --- saving -------------------------------------------------------------------------------
 
   private preferences(): ComposerPreferences {
-    // T5: the access and the commands allowance are not chosen here yet; the saved values are kept.
-    return { ...this.savedPreferences, to: this.current.to, model: this.current.model };
+    return {
+      ...this.savedPreferences,
+      to: this.current.to,
+      model: this.current.model,
+      access: this.current.access,
+      commands_allowed: this.current.commandsAllowed,
+    };
   }
 
   private hasUnsaved(): boolean {
@@ -719,6 +761,7 @@ export class ComposerSession {
         try {
           await api.saveComposerPreferences(this.draftId, preferences);
           this.savedPreferences = preferences;
+          this.allowanceTurnedOff = false;
           this.patch({ saveFailure: null, unsaved: this.hasUnsaved() });
           this.requestState();
         } catch (error: unknown) {
@@ -947,7 +990,7 @@ export class ComposerSession {
 
   private async readState(): Promise<void> {
     const { api } = this.deps;
-    const choices = preferencesKey(this.savedPreferences);
+    const saved = this.savedPreferences;
     const conversationId = this.current.draft.conversation_id;
     const { design } = this;
     try {
@@ -972,8 +1015,16 @@ export class ComposerSession {
         latestHuman = this.humanRead.message;
       }
       this.state = state;
-      this.stateChoices = choices;
+      // The allowance changes in the core when an approval card is answered, so the answer
+      // describes the stored choices with the allowance it states.
+      this.stateChoices = preferencesKey({ ...saved, commands_allowed: state.commands_allowed });
+      // A turn-off still waiting to be saved is the person’s newer word.
+      if (!this.allowanceTurnedOff && state.commands_allowed !== this.current.commandsAllowed) {
+        this.savedPreferences = { ...this.savedPreferences, commands_allowed: state.commands_allowed };
+        this.patch({ commandsAllowed: state.commands_allowed });
+      }
       this.patch({
+        knownAccess: state.access,
         stateFailure: null,
         agents: state.agents,
         activeRunId: discussion?.active_run_id ?? null,

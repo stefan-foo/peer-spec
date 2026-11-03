@@ -1,6 +1,5 @@
 use super::*;
 use crate::agent::ModelRef;
-use crate::agent::prompts::AgentPromptTemplates;
 use crate::agent::refinement::PromptRefinementSettings;
 use crate::diagnostics_log::LogLevel;
 use crate::preferences::InlineChatDefaults;
@@ -77,15 +76,10 @@ impl Fixture {
             )
             .unwrap();
         self.app
-            .save_agent_prompt_templates(AgentPromptTemplates {
-                ask: "PROMPT-MARKER {{comment}}".into(),
-                request_edit: "Edit. {{comment}}".into(),
-                steer: "{{comment}}".into(),
-            })
+            .save_agent_instructions("PROMPT-MARKER".into())
             .unwrap();
         self.app
             .save_prompt_refinement_settings(PromptRefinementSettings {
-                instructions: "REFINEMENT-MARKER".into(),
                 model: crate::preferences::ModelDefault::Inherit,
             })
             .unwrap();
@@ -166,11 +160,7 @@ fn the_bundle_holds_versions_settings_and_redacted_logs_and_no_user_text() {
     let settings = &bundle["settings"];
     assert_eq!(settings["provider_switches"]["debug_diagnostics"], true);
     assert_eq!(settings["inline_chat_defaults"]["model"], "fixture-model");
-    assert_eq!(settings["comment_prompts_customised"], true);
-    assert_eq!(
-        settings["prompt_refinement"]["instructions_customised"],
-        true
-    );
+    assert_eq!(settings["agent_instructions_customised"], true);
     assert_eq!(settings["presentation"]["appearance"], "system");
 
     let application = bundle["logs"]["application"].as_array().unwrap();
@@ -202,7 +192,6 @@ fn the_bundle_holds_versions_settings_and_redacted_logs_and_no_user_text() {
         "DISCUSSION-MARKER",
         "DRAFT-MARKER",
         "PROMPT-MARKER",
-        "REFINEMENT-MARKER",
         "sk-abcdefghijklmnopqrstuvwx",
     ] {
         assert!(!text.contains(private), "{private} reached the bundle");

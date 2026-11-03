@@ -11,12 +11,9 @@ import { currentPlatform } from "../../theme/platform";
 import type { AppearanceModel } from "../../theme/useAppearance";
 import { AboutSettings } from "./AboutSettings";
 import { AgentPage } from "./AgentPage";
-import { useDirtyGuard } from "./DirtyGuard";
-import { DraftRegistryContext, useDraftRegistry } from "./drafts";
 import { ExtensionsSettings, extensionsSearchTerms } from "./ExtensionsSettings";
 import { GeneralSettings } from "./GeneralSettings";
 import { ModelsPage, modelsPageSearchTerms } from "./ModelsPage";
-import { PromptsSettings } from "./PromptsSettings";
 import { ProvidersPage, providersSearchTerms } from "./ProvidersPage";
 import { SettingsSearchContext, matchesQuery, normalizedQuery, sectionMatches } from "./settingsSearch";
 import { StorageSettings } from "./StorageSettings";
@@ -45,8 +42,6 @@ interface SectionDefinition {
   title: string;
   /** Draws a separator above this section in the list. */
   startsGroup?: boolean;
-  /** Listed indented under the section before it, for a page that belongs to that section. */
-  nested?: boolean;
   /** The names of its settings, which the search matches besides the title. */
   names: readonly string[];
   content: (context: SectionContext) => ReactElement;
@@ -94,28 +89,17 @@ const sections: ReadonlyArray<SectionDefinition> = [
     id: "agent",
     title: "Agent",
     names: [
-      "Edits",
-      "Agent mode for new specifications",
-      "One session",
+      "Access",
+      "Review changes",
+      "Edit automatically",
+      "Full access",
+      "Instructions",
       "Other people",
       "Let others talk to my agent",
       "Ask me each time",
       "Without asking",
     ],
     content: () => <AgentPage />,
-  },
-  {
-    id: "prompts",
-    title: "Prompts",
-    nested: true,
-    names: [
-      "Comment prompts",
-      "/ask messages",
-      "Messages to your agent",
-      "Steer",
-      "Prompt refiner instructions",
-    ],
-    content: () => <PromptsSettings />,
   },
   {
     id: "extensions",
@@ -175,8 +159,7 @@ export interface SettingsViewProps {
  * (Back, the title, the window buttons), a section list with a search field, and the chosen section
  * to the right. The workspace stays loaded underneath and returns as it was. Choice controls save
  * when they change (`SettingsRow`); a page with a text draft registers it with the view, stays
- * mounted while the draft is unsaved and shows a dot in the list, and leaving with Back or Escape
- * then asks to Save, Discard or Cancel. Escape first clears a search. The search lists the sections
+ * Escape first clears a search. The search lists the sections
  * whose title or settings match and hides the rows of a section that do not.
  */
 export function SettingsView({ appearance, host, onClose }: SettingsViewProps): ReactElement {
@@ -185,11 +168,6 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
   const [pageId, setPageId] = useState("general");
   const [search, setSearch] = useState("");
   const [providerRequest, setProviderRequest] = useState<ProviderRequest | undefined>(undefined);
-  const registry = useDraftRegistry();
-  const guard = useDirtyGuard(registry, onClose, (failedPageId) => {
-    setSearch("");
-    setPageId(failedPageId);
-  });
   const query = normalizedQuery(search);
   const openProvider = (provider: ProviderKind): void => {
     setSearch("");
@@ -204,7 +182,7 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
   const current = listed.find((section) => section.id === pageId) ?? listed[0];
 
   // Capture focus before making the workspace inert: Chromium can blur an inert control.
-  // Modal dialogs stay usable in the top layer, including the draft and Quit questions.
+  // Modal dialogs stay usable in the top layer, including the Quit question.
   useEffect(() => {
     const previous = document.activeElement;
     const made = [...document.body.children].filter(
@@ -222,9 +200,9 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
     };
   }, []);
 
-  const latest = useRef({ requestClose: guard.requestClose, search });
+  const latest = useRef({ requestClose: onClose, search });
   useEffect(() => {
-    latest.current = { requestClose: guard.requestClose, search };
+    latest.current = { requestClose: onClose, search };
   });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -251,7 +229,7 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
             label="Back"
             shortcut="Esc"
             icon={<Icon name="back" />}
-            onClick={guard.requestClose}
+            onClick={onClose}
           />
           <h1 id={titleId} className="settings-title">
             Settings
@@ -281,16 +259,10 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
             startsGroup={(item) => item.startsGroup === true && query === ""}
             onSelect={setPageId}
             renderItem={(item) => (
-              <span
-                className="settings-nav-row"
-                data-nested={(item.nested === true && query === "") || undefined}
-              >
+              <span className="settings-nav-row">
                 <span className="settings-nav-title" title={item.title}>
                   {item.title}
                 </span>
-                {registry.dirtyIds.has(item.id) && (
-                  <span className="settings-dirty-dot" role="img" aria-label="Unsaved changes" />
-                )}
               </span>
             )}
           />
@@ -305,22 +277,17 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
               <h2>{current.title}</h2>
             </header>
           )}
-          <DraftRegistryContext value={registry}>
-            {sections.map((section) => {
-              // A page with an unsaved draft stays mounted while another page is shown.
-              const shown = section.id === current?.id;
-              return shown || registry.dirtyIds.has(section.id) ? (
-                <div key={section.id} className="settings-page" hidden={!shown}>
-                  <SettingsSearchContext value={{ query, titleMatches: matchesQuery(query, section.title) }}>
-                    {section.content({ appearance, host, openProvider, providerRequest })}
-                  </SettingsSearchContext>
-                </div>
-              ) : null;
-            })}
-          </DraftRegistryContext>
+          {sections.map((section) =>
+            section.id === current?.id ? (
+              <div key={section.id} className="settings-page">
+                <SettingsSearchContext value={{ query, titleMatches: matchesQuery(query, section.title) }}>
+                  {section.content({ appearance, host, openProvider, providerRequest })}
+                </SettingsSearchContext>
+              </div>
+            ) : null,
+          )}
         </section>
       </div>
-      {guard.question}
     </div>,
     document.body,
   );

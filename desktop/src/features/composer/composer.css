@@ -347,6 +347,23 @@
   min-width: 7rem;
 }
 
+/* The Access chip: the model chip's sibling; Full access is tinted as a caution. */
+.composer-access {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 6rem;
+}
+
+.composer-chip[data-caution] {
+  color: var(--color-warning);
+}
+
+.composer-chip[data-caution]:hover,
+.composer-chip[data-caution][aria-expanded="true"] {
+  color: var(--color-warning);
+}
+
 /*
  * Refine prompt: a quiet button in its own slot at the bottom of the field's end, so it never covers
  * the text or the field's scroll bar. The slot is kept while the field is empty (the text does not
