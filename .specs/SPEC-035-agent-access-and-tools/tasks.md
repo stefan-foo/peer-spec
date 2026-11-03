@@ -26,7 +26,7 @@ merged into it again once its validation finishes.
 | T9 | Git branches in one popover (no separate dialog) | user request 2026-11-03 | ui-git | done (typecheck only) |
 | T13 | Inline design recommendations: option previews rendered in the design's context; choosing one applies it | D12 | design-options | done (typecheck only) |
 | T14 | Extension before/after previews on the review page | D8, coordinator decision after T4 | ext-previews | done: viewers in review mode (`review_viewers`, `plugin_review_request`, manifest `preview_methods`); core `plugins::` (42), vitest and packager tests ran; scenario `review-extension-preview` written, not run (see T14 notes) |
-| T8 | Validation, docs, review, merge | all | main session | pending |
+| T8 | Validation, docs, review, merge | all | main session | validation done 2026-11-03 (`evidence/validation-2026-11-03.md`); review of the core applied; merge pending |
 
 ## Hand-offs between lanes
 

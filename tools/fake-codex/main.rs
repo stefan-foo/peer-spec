@@ -58,7 +58,8 @@
 //! Templates: in `respond`, `error`, `emit`, `write`, `delete`, `rename` and `touch`, a string that is exactly
 //! `${<pointer>}` becomes the JSON value at that pointer of the frame being handled (`${/id}` is its
 //! id); `${<pointer>}` inside a longer string is replaced by the value's text. `${cwd}` names the
-//! fake's working directory for provider-neutral workspace editing fixtures.
+//! fake's working directory for provider-neutral workspace editing fixtures. `${pid}` is the fake's process id, which tells
+//! the threads of two fake processes apart when their working directory is the same.
 
 use serde_json::{Value, json};
 use std::fs::OpenOptions;
@@ -551,6 +552,9 @@ fn expand(template: &Value, frame: &Value) -> Value {
 }
 
 fn template_value(pointer: &str, frame: &Value) -> Option<Value> {
+    if pointer == "pid" {
+        return Some(json!(std::process::id()));
+    }
     if pointer == "cwd" {
         return Some(json!(
             std::env::current_dir().expect("fake provider has a working directory")

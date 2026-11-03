@@ -154,6 +154,16 @@ export function RepositoryPopover({
   useEffect(() => {
     if (!creating) searchRef.current?.focus();
   }, [readable, creating]);
+  // A sheet that closes takes the focus with it; the popover (and its Escape) must not lose it.
+  const overlayWasOpen = useRef(false);
+  useEffect(() => {
+    if (overlay !== null) {
+      overlayWasOpen.current = true;
+    } else if (overlayWasOpen.current) {
+      overlayWasOpen.current = false;
+      if (!creating) searchRef.current?.focus();
+    }
+  }, [overlay, creating]);
   const rows = readable ? gitRows(snapshot, query, recent) : [];
   const current = readable ? currentLocalBranch(snapshot) : undefined;
   const shownId = rows.find((row) => row.id === selectedId)?.id ?? rows[0]?.id;

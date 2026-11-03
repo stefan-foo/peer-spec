@@ -107,14 +107,10 @@ export async function run(app) {
   // SCN-410 (Windows): no command sandbox, and the commands switch says so.
   await openProviderDetails(window);
   await waitForParts(window, "the Windows protection text", DETAILS, "No command sandbox on Windows", "Commands run unconfined");
-  // SPEC-026 D9: without a sandbox the switch starts off; the tag appears once it is on.
-  await waitForParts(window, "the commands row", DETAILS, "Allow Claude Code to run commands");
-  const commandsSwitch = `${DETAILS} [role="switch"][aria-label="Allow Claude Code to run commands"]`;
-  if ((await window.evaluate(`document.querySelector(${JSON.stringify(commandsSwitch)})?.getAttribute("aria-checked")`)) !== "false") {
-    throw new StepFailure("Claude Code commands are on by default without a command sandbox.");
+  // SPEC-035 D3: commands follow each discussion's access, so the details have no commands switch.
+  if ((await window.evaluate(`document.querySelector(${JSON.stringify(DETAILS)}).textContent.includes("run commands")`))) {
+    throw new StepFailure("The Claude Code details still offer a commands switch.");
   }
-  await window.click(commandsSwitch);
-  await waitForParts(window, "the commands row with its tag", DETAILS, "Allow Claude Code to run commands", "Not sandboxed");
   await window.screenshot("02-claude-signed-out");
 
   // Copy puts the command on the clipboard and says so.
