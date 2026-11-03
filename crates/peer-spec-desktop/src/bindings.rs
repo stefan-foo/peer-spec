@@ -11,7 +11,6 @@
 //! `desktop/src/ipc/` are written by hand, because tauri-specta, which would generate them, has no
 //! release for Tauri 3.
 
-use peer_spec_core::agent::prompts::{AgentPromptSettings, AgentPromptTemplates};
 use peer_spec_core::agent::refinement::PromptRefinementSettings;
 use peer_spec_core::agent::scheduling::{EditingActivity, EditingMode, EditingOptions};
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
@@ -232,8 +231,6 @@ fn types() -> Types {
         .register::<LocatedSpecReference>()
         .register::<ReferenceCandidate>()
         .register::<SpecReferenceKind>()
-        .register::<AgentPromptTemplates>()
-        .register::<AgentPromptSettings>()
         .register::<peer_spec_core::agent::instructions::AgentRunInput>()
         .register::<PromptRefinementSettings>()
         .register::<EditingOptions>()

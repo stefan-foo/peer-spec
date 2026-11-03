@@ -778,23 +778,6 @@ pub(crate) fn session_working_directory(
     )?)?)
 }
 
-/// The working directory of the context's workspace when `run` holds it (its record names the
-/// run as running): the folder the run's provider works in and may write (SPEC-016 DD-08), and
-/// what the run's `{{specification_path}}` names. `None` when the run holds no workspace: a
-/// project discussion, or a run whose preparation reserved none.
-pub(crate) fn held_working_directory(
-    connection: &Connection,
-    data_directory: &Path,
-    run: &super::AgentRun,
-) -> Result<Option<PathBuf>, WorkbenchError> {
-    match load(connection, &run.context_id)? {
-        Some(record) if record.running_run_id.as_deref() == Some(run.run_id.as_str()) => Ok(Some(
-            session_working_directory(data_directory, &run.context_id)?,
-        )),
-        _ => Ok(None),
-    }
-}
-
 pub(super) fn context_directory(
     data_directory: &Path,
     context_id: &str,

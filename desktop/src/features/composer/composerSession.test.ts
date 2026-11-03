@@ -48,6 +48,8 @@ const state: ComposerState = {
   ask: null,
   turn_answers_only: false,
   unsandboxed_commands: false,
+  access: "review_changes",
+  commands_allowed: false,
   to_notice: null,
   to_unavailable: null,
   agents: [],
@@ -553,6 +555,56 @@ describe("diagram repair composer", () => {
     expect(session.getProjection().text).toBe("My draft");
     const posted = await readySession(fakeApi());
     expect(posted.prepareDiagramRepair("Error", model)).toBe(false);
+  });
+});
+
+describe("the Access chip", () => {
+  /** A posted discussion whose core says it runs at `state.access`; records every saved choice. */
+  async function accessSession(answer: ComposerState = state) {
+    const host = fakeApi();
+    const preferences: ComposerPreferences[] = [];
+    // The core stores what a save says, so its next answer describes it.
+    let stored = answer;
+    host.api.saveComposerPreferences = (_id, chosen) => {
+      preferences.push(chosen);
+      stored = { ...stored, commands_allowed: chosen.commands_allowed ?? false };
+      return Promise.resolve(null);
+    };
+    host.api.composerStateForDraft = () => Promise.resolve(stored);
+    let counter = 0;
+    const session = new ComposerSession(
+      draft,
+      { api: host.api, newId: () => `id-${String((counter += 1))}`, later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    await session.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { session, preferences };
+  }
+
+  it("shows the access the core says the next turn runs at until the discussion chooses its own, and saves the choice", async () => {
+    const { session, preferences } = await accessSession({ ...state, access: "edit_automatically" });
+    expect(session.getSnapshot().access).toBeNull();
+    expect(session.getSnapshot().knownAccess).toBe("edit_automatically");
+    session.setAccess("full_access");
+    expect(session.getSnapshot().access).toBe("full_access");
+    await session.save();
+    expect(preferences.at(-1)).toMatchObject({ access: "full_access", commands_allowed: false });
+  });
+
+  it("takes the commands allowance from the core's answer and can only turn it off", async () => {
+    const { session, preferences } = await accessSession({ ...state, commands_allowed: true });
+    expect(session.getSnapshot().commandsAllowed).toBe(true);
+    // An allowance an approval card set is stored already: nothing is saved to learn about it.
+    await session.save();
+    expect(preferences).toEqual([]);
+    session.turnOffCommandsAllowed();
+    expect(session.getSnapshot().commandsAllowed).toBe(false);
+    await session.save();
+    expect(preferences.at(-1)).toMatchObject({ commands_allowed: false });
+    // The state read that follows the save describes the stored choice: the allowance stays off.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(session.getSnapshot().commandsAllowed).toBe(false);
   });
 });
 

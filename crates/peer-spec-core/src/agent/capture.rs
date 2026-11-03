@@ -883,11 +883,11 @@ pub(super) struct Manifest {
     requested_queue_dependency: Option<String>,
     /// The rendered prompt: set when the capture is built from [`Self::prompt_input`], or fixed
     /// text (an automatic fix) and older admissions' text frozen at admission; older captures with
-    /// neither use the built-in default.
+    /// neither send the triggering message unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rendered_prompt: Option<String>,
-    /// The user's template and the request it wraps, frozen at admission and rendered when the
-    /// capture is built.
+    /// The person's instructions and the request they go ahead of, frozen at admission and
+    /// rendered when the capture is built.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prompt_input: Option<PromptInput>,
     /// Only the index identity is model-visible here; other thread bodies stay in lookup files.
@@ -951,33 +951,27 @@ pub(super) struct InPlaceTurnStart {
     pub path: PathBuf,
     pub snapshot: super::in_place::Snapshot,
 }
-/// A prompt template and the request it wraps (SPEC-016 REQ-105.5). It is rendered when the run's
-/// capture is built, because `{{specification_path}}` names the run's workspace, which is known
-/// only once the run's context is.
+/// The person's instructions and the request they go ahead of (SPEC-035 D11), frozen at
+/// admission so a later change of the instructions never alters a queued or retried turn. An
+/// earlier capture stored a `template` instead; it reads as no instructions.
 #[derive(Clone, Serialize, Deserialize)]
 struct PromptInput {
-    template: String,
+    #[serde(default)]
+    instructions: String,
     request: String,
 }
 
 impl PromptInput {
-    /// Validates `template` with `request` against the repository's own paths, so a malformed
-    /// template refuses the admission, and keeps both for [`build`].
-    fn freeze(
-        template: &str,
-        request: &str,
-        repository: &RepositoryContext,
-    ) -> Result<Self, WorkbenchError> {
-        super::prompts::render(
-            template,
-            request,
-            &repository.root.to_string_lossy(),
-            &repository.working_directory.to_string_lossy(),
-        )?;
-        Ok(Self {
-            template: template.to_owned(),
+    fn freeze(instructions: &str, request: &str) -> Self {
+        Self {
+            instructions: instructions.to_owned(),
             request: request.to_owned(),
-        })
+        }
+    }
+
+    /// The message as the agent gets it.
+    fn render(&self) -> String {
+        super::prompts::prepend(&self.instructions, &self.request)
     }
 }
 
@@ -1275,17 +1269,13 @@ impl FrozenInput {
                 "Queued instructions require text within 256 KiB.".into(),
             ));
         }
-        let repository = self.manifest.repository.as_ref().ok_or_else(|| {
-            WorkbenchError::RecoveryRequired(
+        if self.manifest.repository.is_none() {
+            return Err(WorkbenchError::RecoveryRequired(
                 "Queued input has no verified repository locator.".into(),
-            )
-        })?;
-        let templates = super::prompts::load(&store.directory)?;
-        self.manifest.prompt_input = Some(PromptInput::freeze(
-            &templates.request_edit,
-            instruction,
-            repository,
-        )?);
+            ));
+        }
+        let instructions = super::prompts::load(&store.directory)?;
+        self.manifest.prompt_input = Some(PromptInput::freeze(&instructions, instruction));
         self.manifest.rendered_prompt = None;
         // The person's own instruction replaces an automatic fix's request.
         self.manifest.correction = None;
@@ -1645,12 +1635,12 @@ fn captured_excerpt_replies(
 }
 
 /// File-system inputs of a new capture, prepared before the admission transaction (REQ-050.1):
-/// the owner's repository walk, the prompt templates and the person's collaboration name. The
+/// the owner's repository walk, the person's instructions and their collaboration name. The
 /// admission transaction requires the same owner, folder and locator before it uses them.
 pub(super) struct AdmissionContext {
     owner: PreparedOwner,
     repository: RepositoryContext,
-    templates: super::prompts::AgentPromptTemplates,
+    instructions: String,
     /// The name this device's person chose for shared specifications, which the agent reads as
     /// its user's name (SPEC-020).
     owner_name: Option<String>,
@@ -1678,7 +1668,7 @@ enum PreparedOwner {
 
 impl AdmissionContext {
     /// Reads the conversation's owner through the read pool and the published catalog, then walks
-    /// the repository and loads templates with no lock or connection held.
+    /// the repository and loads the instructions with no lock or connection held.
     pub(super) fn prepare(
         core: &crate::CoreState,
         conversation_id: &str,
@@ -1704,7 +1694,7 @@ impl AdmissionContext {
         core: &crate::CoreState,
         owner: &DiscussionOwner,
     ) -> Result<Self, WorkbenchError> {
-        let templates = super::prompts::load(core.directory())?;
+        let instructions = super::prompts::load(core.directory())?;
         let owner_name =
             crate::preferences::collaboration_profile_at(core.directory())?.display_name;
         match owner {
@@ -1716,7 +1706,7 @@ impl AdmissionContext {
                 let path = crate::specification(&core.catalog(), specification_id)?.path;
                 Ok(Self {
                     repository: RepositoryContext::resolve(project.clone(), Path::new(&path))?,
-                    templates,
+                    instructions,
                     owner_name,
                     repeats_request: false,
                     owner: PreparedOwner::Specification {
@@ -1735,7 +1725,7 @@ impl AdmissionContext {
                         &identity,
                         replica,
                     )?,
-                    templates,
+                    instructions,
                     owner_name,
                     repeats_request: false,
                     owner: PreparedOwner::Project {
@@ -1829,7 +1819,7 @@ struct OwnerInput {
 }
 
 /// Caller holds the admission transaction. This inspects bounded rows and locators, never source
-/// inventory; the repository walk and templates come from `admission`, prepared without the
+/// inventory; the repository walk and instructions come from `admission`, prepared without the
 /// writer and revalidated here. A preparation error surfaces where the walk used to run.
 ///
 /// A project discussion's run requires an opened project, takes Ask and Agent turns (an Agent turn
@@ -1936,7 +1926,7 @@ pub(super) fn freeze_prepared(
     let repeats_request = admission.repeats_request;
     let AdmissionContext {
         repository,
-        templates,
+        instructions,
         owner_name,
         ..
     } = admission;
@@ -1950,10 +1940,6 @@ pub(super) fn freeze_prepared(
             |row| CapturedPerson::from_row(row, 0),
         )
         .optional()?;
-    let template = match action.intent {
-        AgentActionIntent::Answer | AgentActionIntent::PrepareWorkerRequest => &templates.ask,
-        AgentActionIntent::RequestEdit => &templates.request_edit,
-    };
     let provisional_title: bool = state.store.connection.query_row(
         "SELECT title_origin='fallback' FROM conversations WHERE id=?1",
         [conversation_id],
@@ -1969,7 +1955,7 @@ pub(super) fn freeze_prepared(
     } else {
         request_text(owner_name.as_deref(), trigger)
     };
-    let prompt_input = PromptInput::freeze(template, &request, &repository)?;
+    let prompt_input = PromptInput::freeze(&instructions, &request);
     // Proposals, review comments and delegated editing jobs exist only in a specification.
     let ((prior_proposals, prior_proposals_omitted), review_comments, delegated_jobs) =
         match &owner_input.specification_id {
@@ -2293,32 +2279,10 @@ pub(super) fn build(
         .ok_or_else(|| {
             WorkbenchError::InvalidInput("Discussion has no captured triggering message.".into())
         })?;
-    let specification_path = workspace
-        .as_ref()
-        .map(|workspace| workspace.path.as_path())
-        .or(project_directory.as_deref())
-        .unwrap_or(repository.working_directory.as_path());
-    let render = |template: &str, request: &str| {
-        super::prompts::render(
-            template,
-            request,
-            &repository.root.to_string_lossy(),
-            &specification_path.to_string_lossy(),
-        )
-    };
     let prompt = match (&manifest.prompt_input, &manifest.rendered_prompt) {
-        (Some(input), _) => render(&input.template, &input.request)?,
+        (Some(input), _) => input.render(),
         (None, Some(prompt)) => prompt.clone(),
-        (None, None) => {
-            let defaults = super::prompts::AgentPromptTemplates::default();
-            let template = match manifest.action.intent {
-                AgentActionIntent::Answer | AgentActionIntent::PrepareWorkerRequest => {
-                    &defaults.ask
-                }
-                AgentActionIntent::RequestEdit => &defaults.request_edit,
-            };
-            render(template, &trigger.body)?
-        }
+        (None, None) => trigger.body.clone(),
     };
     manifest.rendered_prompt = Some(prompt.clone());
     let skills = super::skills::capture_mentions(
@@ -3368,7 +3332,6 @@ thread_local! {
 mod prompt_tests {
     use super::*;
     use crate::agent::continuity::Continuation;
-    use crate::agent::prompts::AgentPromptTemplates;
     use crate::review::test_support::ProposalFixture;
 
     #[test]
@@ -3630,20 +3593,17 @@ mod prompt_tests {
         assert_eq!(read(&reread).access(), Access::EditAutomatically);
     }
 
-    /// SPEC-016 REQ-105.5/105.6 (A7), SPEC-020 REQ-132.2: a Request edit turn in a workspace
-    /// renders `{{specification_path}}` as the workspace and `{{repository_path}}` as the
-    /// repository; its turn context names the copy, scratch and the read-only real paths, says who
-    /// wrote the message to whom, and states the editing means only when they differ from
-    /// sandboxed commands. Without a workspace a Request edit cannot run.
+    /// SPEC-016 REQ-105.5/105.6 (A7), SPEC-020 REQ-132.2, SPEC-035 D11: a Request edit turn in a
+    /// workspace sends the person's instructions ahead of the message; its turn context names the
+    /// copy, scratch and the read-only real paths, says who wrote the message to whom, and states
+    /// the editing means only when they differ from sandboxed commands. Without a workspace a
+    /// Request edit cannot run.
     #[test]
     fn a_request_edit_turn_works_in_its_workspace() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
-        app.save_agent_prompt_templates(crate::agent::prompts::AgentPromptTemplates {
-            request_edit: "{{comment}} in {{specification_path}} of {{repository_path}}".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        app.save_agent_instructions("Answer in German.".into())
+            .unwrap();
         let configuration = AgentConfiguration {
             executable_path: "/unused".into(),
             model: crate::agent::ModelRef::codex("fixture"),
@@ -3696,12 +3656,7 @@ mod prompt_tests {
         let capture = built(Some(&workspace));
         assert_eq!(
             capture.turn_prompt().unwrap(),
-            format!(
-                "{} in {} of {}",
-                selected.body,
-                workspace.display(),
-                capture.repository.root.display()
-            )
+            format!("Answer in German.\n\n{}", selected.body)
         );
         assert_eq!(capture.working_directory(), workspace);
         let action = capture
@@ -3842,8 +3797,7 @@ Later.
     }
 
     #[test]
-    fn admitted_template_is_frozen_and_context_excludes_selected_comment_and_receipted_background()
-    {
+    fn admitted_instructions_are_frozen_and_context_excludes_comment_and_background() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let selected = app
@@ -3859,11 +3813,7 @@ Later.
         let background = app
             .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
             .unwrap();
-        app.save_agent_prompt_templates(AgentPromptTemplates {
-            ask: "Before {{comment}} after".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        app.save_agent_instructions("Be brief.".into()).unwrap();
         let configuration = AgentConfiguration {
             executable_path: "/unused".into(),
             model: crate::agent::ModelRef::codex("fixture"),
@@ -3890,11 +3840,8 @@ Later.
             .as_object_mut()
             .unwrap()
             .remove("prompt_input");
-        app.save_agent_prompt_templates(AgentPromptTemplates {
-            ask: "Later {{comment}}".into(),
-            ..Default::default()
-        })
-        .unwrap();
+        app.save_agent_instructions("Later instructions.".into())
+            .unwrap();
         let cancellation = Cancellation::new();
         let capture = build(
             &fixture.root.join("state"),
@@ -3917,7 +3864,7 @@ Later.
             .unwrap();
         assert_eq!(
             capture.turn_prompt().unwrap(),
-            format!("Before {} after", selected.body)
+            format!("Be brief.\n\n{}", selected.body)
         );
         let context = capture
             .additional_context(EditingMeans::ConfinedCommands, None)
@@ -3979,7 +3926,7 @@ Later.
             &|| Ok(()),
         )
         .unwrap();
-        // An older admission without a frozen template renders the current built-in default.
+        // An older admission without frozen input sends the triggering message unchanged.
         assert_eq!(legacy.turn_prompt().unwrap(), selected.body);
     }
 

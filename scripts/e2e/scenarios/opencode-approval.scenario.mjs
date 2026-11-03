@@ -1,8 +1,9 @@
 // An OpenCode command asks the person in the discussion, as Codex's approvals do: the fake OpenCode
 // (the scripted fake-codex speaking ACP) asks to run a command and holds the turn. The discussion shows
 // the approval card (Deny, Allow and the menu next to Allow); Allow lets the command run once. In a
-// second discussion "Allow all" from that menu lets the turn go on, the second command of the turn runs
-// without a card, and Settings > Providers > OpenCode shows Approvals as Full access.
+// second discussion "Allow for this discussion" from that menu lets the turn go on, the second command
+// of the turn runs without a card, and the composer's Access chip shows a checked "Commands allowed" row
+// (SPEC-035 D3) that turns the allowance off again. The access itself stays Review changes.
 
 import { StepFailure } from "../window.mjs";
 import {
@@ -19,7 +20,7 @@ import { fixtureSpecification, openDiscussionRow, TRANSCRIPT, transcriptShows } 
 
 export const name = "opencode-approval";
 export const description =
-  "an OpenCode command asks with the approval card in the discussion; Allow runs it once, Allow all (from the menu next to Allow) runs the turn's second command without a card and sets Approvals to Full access in Settings";
+  "an OpenCode command asks with the approval card in the discussion; Allow runs it once, Allow for this discussion (from the menu next to Allow) runs the turn's second command without a card, and the Access chip lists Commands allowed, which turns it off";
 
 const CARD = `${PANEL_THREAD} .agent-approval`;
 const COMMAND = "git status";
@@ -74,7 +75,7 @@ export async function run(app) {
   await transcriptShows(window, "The command ran once.");
   await cardGoes(window);
 
-  // Allow all: the second command of the turn runs without asking.
+  // Allow for this discussion: the second command of the turn runs without asking.
   // A core keeps one provider session per discussion, so this one opens another session id.
   const session = "oc-session-2";
   await installFakeOpenCode(app, {
@@ -101,18 +102,33 @@ export async function run(app) {
   await window.setAppearance("Light");
   await window.click(`${CARD} ${MORE}`);
   await window.waitForSelector(".ps-menu");
-  await window.clickByName("Allow all", { role: "menuitem" });
+  await window.clickByName("Allow for this discussion", { role: "menuitem" });
   await transcriptShows(window, "Both commands ran.");
   await cardGoes(window);
 
-  // The provider is on Full access now, as Settings shows.
-  await window.focusApplicationPage();
-  await window.press(",", { ctrl: true });
-  await window.waitForSelector(".settings-view");
-  await window.clickByName("Providers", { role: "option" });
-  await window.waitForSelector(".settings-view .provider-layout [role=option]:nth-child(3)");
-  await window.click(".settings-view .provider-layout [role=option]:nth-child(3)");
-  const trigger = 'button[aria-label="Approvals"]';
-  await window.waitUntil("OpenCode's approvals to read Full access", async () => (await window.evaluate(`document.querySelector(${JSON.stringify(trigger)})?.textContent.trim()`)) === "Full access");
-  await window.screenshot("05-settings-full-access");
+  // The discussion allows commands now, as its Access chip shows; the access level itself is unchanged.
+  const chip = `${PANEL_THREAD} button[aria-label^="Access:"]`;
+  await window.waitForSelector(chip);
+  await window.waitUntil("the Access chip to name the allowance", async () =>
+    (await window.evaluate(`document.querySelector(${JSON.stringify(chip)})?.getAttribute("aria-label")`)) === "Access: Review changes, commands allowed",
+  );
+  await window.click(chip);
+  const menu = '.ps-menu[aria-label="Access"]';
+  await window.waitForSelector(menu);
+  const rows = await window.evaluate(`[...document.querySelector(${JSON.stringify(menu)}).querySelectorAll("[role^=menuitem]")].map((item) => ({ role: item.getAttribute("role"), label: item.textContent.trim(), checked: item.getAttribute("aria-checked") }))`);
+  const expected = [
+    { role: "menuitemradio", label: "Review changes", checked: "true" },
+    { role: "menuitemradio", label: "Edit automatically", checked: "false" },
+    { role: "menuitemradio", label: "Full access", checked: "false" },
+    { role: "menuitemcheckbox", label: "Commands allowed", checked: "true" },
+  ];
+  if (JSON.stringify(rows) !== JSON.stringify(expected)) {
+    throw new StepFailure(`The Access menu reads ${JSON.stringify(rows)}; expected ${JSON.stringify(expected)}.`);
+  }
+  await window.screenshot("05-access-menu");
+  await window.clickByName("Commands allowed", { role: "menuitemcheckbox" });
+  await window.waitUntil("the allowance to turn off", async () =>
+    (await window.evaluate(`document.querySelector(${JSON.stringify(chip)})?.getAttribute("aria-label")`)) === "Access: Review changes",
+  );
+  await window.screenshot("06-access-chip-allowance-off");
 }
