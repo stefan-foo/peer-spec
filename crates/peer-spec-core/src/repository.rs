@@ -632,6 +632,8 @@ impl Workbench {
             self.require_no_agent_for_specifications(&specifications, &state.store)?;
             for id in &specifications {
                 crate::review::require_no_reservation(&state.store.connection, id)?;
+                // An in-place turn's folder changes only through its turn or beside it.
+                self.core.in_place_turns().require_free(id)?;
             }
             for id in &affected {
                 crate::creation::require_no_creation_in_progress(&state.store, id)?;

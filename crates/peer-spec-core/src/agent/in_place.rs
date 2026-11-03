@@ -39,6 +39,7 @@ use crate::storage::ObjectStore;
 use crate::{Cancellation, CoreState, WorkbenchError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -108,11 +109,18 @@ pub(crate) struct InPlaceTurns {
 /// What a running in-place turn's change is compared with: its specification folder and the
 /// snapshot taken before the turn, kept current for Peer Spec's own writes meanwhile
 /// ([`InPlaceTurns::write_beside_turn`]), so the turn change holds only what the agent changed.
-/// The snapshot's lock serializes those writes with the comparison ([`record`]); it is taken
-/// before the writer and never while [`InPlaceTurns`]' own lock is held.
+/// The snapshot's lock serializes those writes with the snapshot itself and with the end of the
+/// comparison ([`record`]); it is taken before the writer, and [`InPlaceTurns`]' own lock is
+/// taken only inside it (that lock is a leaf).
 pub(crate) struct TurnBaseline {
     root: SpecificationRoot,
     snapshot: Mutex<Snapshot>,
+    /// Advances with every write beside the turn (under the snapshot's lock), so [`record`] knows
+    /// whether the snapshot it compared with is still current.
+    generation: AtomicU64,
+    /// A write beside the turn could not be kept apart from the agent's change (its file could
+    /// not be stored): the turn change may include it, and the run says so.
+    incomplete: AtomicBool,
 }
 
 /// One specification held by an in-place turn (or an Undo), released when dropped.
@@ -129,25 +137,49 @@ impl Drop for InPlaceHold<'_> {
 }
 
 impl InPlaceHold<'_> {
-    /// Names the turn's snapshot of `root` as the specification's baseline until the hold is
-    /// released; Peer Spec's own writes of the specification keep it current from now on.
-    pub(crate) fn track(&self, root: SpecificationRoot, snapshot: Snapshot) -> Arc<TurnBaseline> {
+    /// Takes the turn's snapshot of `root` ([`take_snapshot`]) and names it as the
+    /// specification's baseline until the hold is released. The baseline is named before the
+    /// folder is read, with its lock held until the snapshot is complete, so Peer Spec's own
+    /// writes of the specification meanwhile wait for the snapshot and are then kept apart like
+    /// every later one.
+    ///
+    /// Errors: [`take_snapshot`]'s.
+    pub(crate) fn snapshot_and_track(
+        &self,
+        root: SpecificationRoot,
+        objects: &ObjectStore,
+        cancellation: &Cancellation,
+    ) -> Result<(Arc<TurnBaseline>, Snapshot), WorkbenchError> {
         let baseline = Arc::new(TurnBaseline {
+            snapshot: Mutex::new(Snapshot {
+                start: InPlaceStart {
+                    root_identity: root.identity.clone(),
+                    skipped: Vec::new(),
+                },
+                files: Vec::new(),
+            }),
             root,
-            snapshot: Mutex::new(snapshot),
+            generation: AtomicU64::new(0),
+            incomplete: AtomicBool::new(false),
         });
+        let mut snapshot = crate::execution::recover_lock(&baseline.snapshot);
         crate::execution::recover_lock(&self.turns.held)
             .insert(self.specification_id.clone(), Some(baseline.clone()));
-        baseline
+        *snapshot = take_snapshot(&baseline.root, objects, cancellation)?;
+        let taken = snapshot.clone();
+        drop(snapshot);
+        Ok((baseline, taken))
     }
 }
 
-/// A file Peer Spec itself writes in a specification: its path and the digests the write may
-/// replace (`None` for an absent file): the one it was based on, or, for the recovery of an
-/// interrupted write, either side of that write, whichever the file holds now.
+/// A file Peer Spec itself writes in a specification: its path, the digests the write may
+/// replace (`None` for an absent file: the one it was based on, or, for the recovery of an
+/// interrupted write, either side of that write, whichever the file holds now) and the digest it
+/// leaves when it is done (`None` when it removes the file), whose object is in the store.
 pub(crate) struct WrittenFile<'a> {
     pub relative_path: &'a str,
     pub replaces: Vec<Option<&'a str>>,
+    pub after: Option<&'a str>,
 }
 
 impl InPlaceTurns {
@@ -177,6 +209,21 @@ impl InPlaceTurns {
         }
     }
 
+    /// Refuses a write of `specification_id`'s folder that cannot be kept apart from a running
+    /// in-place turn (a Git switch of its checkout): the turn change would credit it to the
+    /// agent and its Undo would revert it.
+    ///
+    /// Errors: `Conflict` while an in-place turn (or its Undo) holds the specification.
+    pub(crate) fn require_free(&self, specification_id: &str) -> Result<(), WorkbenchError> {
+        if crate::execution::recover_lock(&self.held).contains_key(specification_id) {
+            return Err(WorkbenchError::Conflict(
+                "Your agent is editing this specification. Wait for the agent’s turn to finish."
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Holds `specification_id` when no in-place turn holds it now.
     ///
     /// Errors: `Conflict` while an in-place turn of the specification runs.
@@ -197,19 +244,25 @@ impl InPlaceTurns {
     /// Runs `write`, Peer Spec's own write of `written` in `specification_id` (an accepted or
     /// automatically applied suggestion, a guest's edit, an Undo or Revert, the person's own
     /// change, the recovery of an interrupted one), beside the specification's running in-place
-    /// turn, if any. The turn's comparison waits meanwhile; afterwards, whatever `write` returned,
+    /// turn, if any. The turn's snapshot and the end of its comparison wait meanwhile. Afterwards
     /// each written file the agent had not changed yet (its snapshot entry is one of the file's
-    /// `replaces`) is read again into the snapshot, so the turn change never credits the write to
-    /// the agent and its Undo restores the newly written text. A file the agent changed first keeps the snapshot's text: the
-    /// write's own base check refused it, or it overlaps and the turn change shows it.
+    /// `replaces`) takes its new state in the snapshot, so the turn change never credits the
+    /// write to the agent and its Undo restores the newly written text: the written `after` when
+    /// `wrote` says the write is done (never what the agent may have written over it since),
+    /// else what the file holds when that is one side of the write (an interrupted write). A file
+    /// the agent changed first keeps the snapshot's text: the write's own base check refused it,
+    /// or it overlaps and the turn change shows it.
     ///
-    /// Errors: `write`'s; storing a file's bytes in the object store.
+    /// Returns `write`'s outcome. A file that cannot be kept apart (its bytes could not be
+    /// stored) does not fail the write: it is logged, and the run's turn change says it may
+    /// include Peer Spec's write.
     pub(crate) fn write_beside_turn<T>(
         &self,
         specification_id: &str,
         written: &[WrittenFile<'_>],
         objects: &ObjectStore,
         write: impl FnOnce() -> Result<T, WorkbenchError>,
+        wrote: impl FnOnce(&Result<T, WorkbenchError>) -> bool,
     ) -> Result<T, WorkbenchError> {
         let baseline = crate::execution::recover_lock(&self.held)
             .get(specification_id)
@@ -220,20 +273,33 @@ impl InPlaceTurns {
         };
         let mut snapshot = crate::execution::recover_lock(&baseline.snapshot);
         let outcome = write();
-        baseline.refresh(&mut snapshot, written, objects)?;
+        let refreshed = baseline.refresh(&mut snapshot, written, objects, wrote(&outcome));
+        baseline.generation.fetch_add(1, Ordering::SeqCst);
+        if let Err(error) = refreshed {
+            baseline.incomplete.store(true, Ordering::SeqCst);
+            crate::diagnostics_log::warning(
+                "agent.in_place",
+                format_args!(
+                    "a write beside an in-place turn was not kept apart from it ({}).",
+                    error.code()
+                ),
+            );
+        }
         outcome
     }
 }
 
 impl TurnBaseline {
-    /// Reads each of `written` that still matches the snapshot again (see
-    /// [`InPlaceTurns::write_beside_turn`]). A file that cannot be read now is left out of the
-    /// snapshot and named, like one the snapshot could not read, so the turn does not record it.
+    /// Gives each of `written` that still matches the snapshot its state after the write (see
+    /// [`InPlaceTurns::write_beside_turn`]; `wrote` says the write is done). A file whose state
+    /// cannot be known is left out of the snapshot and named, like one the snapshot could not
+    /// read, so the turn does not record it.
     fn refresh(
         &self,
         snapshot: &mut Snapshot,
         written: &[WrittenFile<'_>],
         objects: &ObjectStore,
+        wrote: bool,
     ) -> Result<(), WorkbenchError> {
         let folder = files::open_root(&self.root.path, Some(&snapshot.start.root_identity));
         let left_out: HashSet<String> = snapshot
@@ -254,13 +320,30 @@ impl TurnBaseline {
             if !file.replaces.contains(&before) {
                 continue;
             }
-            if let Some(index) = position {
-                snapshot.files.remove(index);
-            }
             let current = match &folder {
                 Ok(folder) => read_entry(folder, file.relative_path, objects)?,
                 Err(_) => Err(SnapshotSkip::Unreadable),
             };
+            let holds = |digest: Option<&str>| match &current {
+                Ok(entry) => entry.as_ref().map(|entry| entry.digest.as_str()) == digest,
+                Err(_) => false,
+            };
+            let current = if wrote {
+                if holds(file.after) {
+                    current
+                } else {
+                    // The agent wrote over it since: the snapshot takes what Peer Spec wrote.
+                    known_entry(file, &current, objects)
+                }
+            } else if file.replaces.iter().any(|side| holds(*side)) || holds(file.after) {
+                current
+            } else {
+                // Not written, and the agent changed it since: the snapshot keeps its entry.
+                continue;
+            };
+            if let Some(index) = position {
+                snapshot.files.remove(index);
+            }
             match current {
                 Ok(Some(entry)) => snapshot.files.push(entry),
                 Ok(None) => {}
@@ -275,6 +358,31 @@ impl TurnBaseline {
             .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
         Ok(())
     }
+}
+
+/// The snapshot entry of `file` as Peer Spec wrote it (its `after`, whose object is in the store),
+/// with the identity the file has now (`read`); the reason it is left out when the written
+/// object cannot be found.
+fn known_entry(
+    file: &WrittenFile<'_>,
+    read: &Result<Option<SourceEntry>, SnapshotSkip>,
+    objects: &ObjectStore,
+) -> Result<Option<SourceEntry>, SnapshotSkip> {
+    let Some(digest) = file.after else {
+        return Ok(None);
+    };
+    let size = crate::storage::object_path(objects.directory(), digest)
+        .and_then(|path| Ok(std::fs::metadata(path)?.len()))
+        .map_err(|_| SnapshotSkip::Unreadable)?;
+    Ok(Some(SourceEntry {
+        relative_path: file.relative_path.to_owned(),
+        digest: digest.to_owned(),
+        identity: match read {
+            Ok(Some(entry)) => entry.identity.clone(),
+            _ => String::new(),
+        },
+        size: size as usize,
+    }))
 }
 
 /// The snapshot entry of the file at `relative_path` of `folder` now, under the snapshot's bounds:
@@ -625,9 +733,19 @@ pub(super) fn record(
     run_id: &str,
     baseline: &TurnBaseline,
 ) -> Result<Option<String>, WorkbenchError> {
-    let snapshot = crate::execution::recover_lock(&baseline.snapshot);
     let root = &baseline.root;
-    let diff = compare(root, &snapshot, core.objects())?;
+    // Compared without the lock, so Peer Spec's writes meanwhile do not wait for the walk; when
+    // one wrote meanwhile, the comparison is made again under the lock, which is then kept until
+    // the turn change is published.
+    let (taken, generation) = {
+        let snapshot = crate::execution::recover_lock(&baseline.snapshot);
+        (snapshot.clone(), baseline.generation.load(Ordering::SeqCst))
+    };
+    let mut diff = compare(root, &taken, core.objects())?;
+    let snapshot = crate::execution::recover_lock(&baseline.snapshot);
+    if baseline.generation.load(Ordering::SeqCst) != generation {
+        diff = compare(root, &snapshot, core.objects())?;
+    }
     if diff.entries.is_empty() && diff.excluded.is_empty() {
         return Ok(None);
     }
@@ -644,12 +762,17 @@ pub(super) fn record(
         |row| row.get(0),
     )?;
     let mut recorded = None;
-    // Every changed text document, also when too many to record; a deleted one has no revision.
-    let documents: Vec<(String, Option<String>)> = diff
-        .entries
-        .iter()
-        .map(|entry| (entry.relative_path.clone(), entry.after_digest.clone()))
-        .collect();
+    // Every changed text document; a deleted one has no revision. A change too large to record
+    // did not store its texts, so it announces no revision at all.
+    let documents: Vec<(String, Option<String>)> = if diff.too_large {
+        Vec::new()
+    } else {
+        diff.entries
+            .iter()
+            .map(|entry| (entry.relative_path.clone(), entry.after_digest.clone()))
+            .collect()
+    };
+    let resync = diff.too_large;
     if diff.too_large {
         run.error = Some(format!(
             "The agent’s {} changed files are too large to record, so they cannot be undone here; use Version history.",
@@ -669,11 +792,14 @@ pub(super) fn record(
             },
         )?;
         recorded = Some(summary.proposal_id);
+        if baseline.incomplete.load(Ordering::SeqCst) {
+            run.error = Some(INCOMPLETE.to_owned());
+        }
     }
     run.excluded_files.extend(diff.excluded);
     persistence::save(&transaction, &run)?;
     transaction.commit()?;
-    let mut deleted = false;
+    let mut deleted = resync;
     for (relative_path, revision) in documents {
         match revision {
             Some(revision) => {
@@ -687,7 +813,8 @@ pub(super) fn record(
         }
     }
     if deleted {
-        // A deleted document has no revision to announce, as for an applied suggestion.
+        // A deleted document has no revision to announce, as for an applied suggestion; nor
+        // has a change too large to record.
         state.publish(crate::ChangeKind::Resync)?;
     }
     crate::review::publish_decision(&state, &root.specification_id)?;
@@ -719,6 +846,72 @@ pub(super) fn record_or_flag(core: &CoreState, run_id: &str, baseline: &TurnBase
     }
 }
 
+/// Records the turn change of each of `run_ids`, runs a restart interrupted (`agent::recover`),
+/// whose capture froze an in-place start: their edits stay in the folder, so they are compared
+/// with the capture's snapshot like a turn that ended ([`record_or_flag`]) and get their turn
+/// change and Undo; the run's result receipt names it, as a stopped turn's names its suggestion.
+/// Called once at start-up, before any turn can hold a specification; a run whose turn worked in
+/// a copy is left alone. A change or capture that cannot be recorded or read flags the run.
+pub(crate) fn record_interrupted(core: &CoreState, run_ids: &[String]) {
+    for run_id in run_ids {
+        let found = core
+            .reads()
+            .and_then(|reads| super::capture::in_place_baseline(&reads, run_id))
+            .and_then(|found| {
+                let Some((root, snapshot)) = found else {
+                    return Ok(());
+                };
+                let baseline = TurnBaseline {
+                    root,
+                    snapshot: Mutex::new(snapshot),
+                    generation: AtomicU64::new(0),
+                    incomplete: AtomicBool::new(false),
+                };
+                match record(core, run_id, &baseline)? {
+                    Some(proposal_id) => name_in_receipt(core, run_id, &proposal_id),
+                    None => Ok(()),
+                }
+            });
+        match found {
+            Ok(()) => {}
+            Err(error) => {
+                crate::diagnostics_log::warning(
+                    "agent.in_place",
+                    format_args!(
+                        "the change of an interrupted in-place turn was not recorded ({}).",
+                        error.code()
+                    ),
+                );
+                if let Err(error) = flag_unrecorded(core, run_id) {
+                    crate::diagnostics_log::warning(
+                        "agent.in_place",
+                        format_args!(
+                            "the unrecorded turn was not flagged on its run ({}).",
+                            error.code()
+                        ),
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Gives the interrupted run `run_id` a result receipt naming its turn change `proposal_id`, so
+/// the run shows it; its digest says it was interrupted, so a late result for the run is refused
+/// as a different one.
+fn name_in_receipt(core: &CoreState, run_id: &str, proposal_id: &str) -> Result<(), WorkbenchError> {
+    let state = core.writer()?;
+    state.store.connection.execute(
+        "INSERT OR IGNORE INTO agent_result_receipts(run_id,digest,proposal_id) VALUES(?1,?2,?3)",
+        rusqlite::params![
+            run_id,
+            crate::digest::DigestEncoder::new("agent-interrupted-in-place").finish(),
+            proposal_id
+        ],
+    )?;
+    persistence::publish_run(&state, run_id)
+}
+
 fn flag_unrecorded(core: &CoreState, run_id: &str) -> Result<(), WorkbenchError> {
     let state = core.writer()?;
     let mut run = persistence::load(&state.store.connection, run_id)?
@@ -727,5 +920,7 @@ fn flag_unrecorded(core: &CoreState, run_id: &str) -> Result<(), WorkbenchError>
     persistence::save(&state.store.connection, &run)?;
     persistence::publish_run(&state, run_id)
 }
+
+const INCOMPLETE: &str = "The agent’s turn change may include a change Peer Spec wrote while the turn ran; check it before you undo it.";
 
 const UNRECORDED: &str = "The agent’s changes could not be recorded, so they cannot be undone here; use Version history.";

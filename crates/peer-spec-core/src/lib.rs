@@ -270,7 +270,8 @@ impl Workbench {
         agent::adopt_agent_edits(&store)?;
         // The replaced prompt templates become the instructions once (SPEC-035 D11).
         agent::prompts::adopt_legacy_templates(&store)?;
-        let runs = agent::recover(&store)?.failures;
+        let recovered = agent::recover(&store)?;
+        let runs = recovered.failures;
         // Follow-ups are never sent automatically after a restart; the person sends them again.
         agent::hold_follow_ups_after_restart(&store.connection)?;
         // Shared-specification replicas reconnect only when the person asks.
@@ -337,7 +338,7 @@ impl Workbench {
             }
         }
         let data_directory = store.directory.clone();
-        Ok(Self {
+        let workbench = Self {
             core: Arc::new(CoreState::new(
                 store,
                 catalog,
@@ -347,7 +348,10 @@ impl Workbench {
             agents: Arc::new(agent::AgentRuntime::default()),
             scheduling: agent::scheduling::SchedulingRuntime::default(),
             data_directory,
-        })
+        };
+        // In-place turns the restart interrupted get their turn change and Undo (SPEC-035 D5).
+        agent::record_interrupted_in_place(&workbench.core, &recovered.interrupted);
+        Ok(workbench)
     }
     /// Enters the serialized writer for one short section; see [`CoreState::writer`].
     pub(crate) fn writer(&self) -> Result<WriterSection<'_>, WorkbenchError> {
