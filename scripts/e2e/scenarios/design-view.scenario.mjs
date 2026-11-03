@@ -116,7 +116,7 @@ async function foldProbe(window) {
 }
 
 /**
- * The design bar: the tools Interact, Select and Point or area as one group, a separator, then Tweaks,
+ * The design bar: the tools Interact and Point as one group, a separator, then Tweaks,
  * Undo and Redo at its start; at its end the size control, full screen and the blocked-requests
  * shield last. Export is in the Design menu, not on the bar.
  */
@@ -135,12 +135,12 @@ async function assertBarOrder(window, where) {
   const barRight = await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_BAR)}).getBoundingClientRect().right`);
   const labels = order.map((entry) => entry.label);
   check(
-    order.length === 9 &&
-      JSON.stringify(labels.slice(0, 6)) === JSON.stringify(["Interact", "Select", "Point or area", "Tweaks", "Undo", "Redo"]) &&
-      /×|Fit width/.test(order[6].text) &&
-      labels[7] === "Full screen" &&
-      /requests? blocked$/.test(labels[8]),
-    `${where}: the design bar holds ${JSON.stringify(labels)}; expected Interact, Select, Area, Tweaks, Undo, Redo, size, Full screen, blocked requests.`,
+    order.length === 8 &&
+      JSON.stringify(labels.slice(0, 5)) === JSON.stringify(["Interact", "Point", "Tweaks", "Undo", "Redo"]) &&
+      /×|Fit width/.test(order[5].text) &&
+      labels[6] === "Full screen" &&
+      /requests? blocked$/.test(labels[7]),
+    `${where}: the design bar holds ${JSON.stringify(labels)}; expected Interact, Point, Tweaks, Undo, Redo, size, Full screen, blocked requests.`,
   );
   check(
     await window.evaluate(`(() => {
@@ -153,7 +153,7 @@ async function assertBarOrder(window, where) {
     `${where}: the tools, a separator and Tweaks are not in a row, or the bar still has Export.`,
   );
   check(order.every((entry, index) => index === 0 || order[index - 1].left < entry.left), `${where}: the bar's controls are out of order.`);
-  check(barRight - order[8].right <= 20 && order[8].icon, `${where}: the shield is not at the end of the bar with its icon.`);
+  check(barRight - order[7].right <= 20 && order[7].icon, `${where}: the shield is not at the end of the bar with its icon.`);
 }
 
 /** The page has no horizontal scroll anywhere that matters. */
@@ -358,9 +358,9 @@ export async function run(app) {
   await window.press("d", { ctrl: true, shift: true });
   await window.waitUntil("the Discussions panel to hide", async () => (await panelState(window)) === "hidden");
   await assertBarOrder(window, "Design mode");
-  // Interact releases Select so the checks below exercise the design's own buttons and links.
+  // Interact releases Point so the checks below exercise the design's own buttons and links.
   await window.clickByName("Interact", { role: "button" });
-  check(await window.evaluate(`document.querySelector('${DESIGN_BAR} button[aria-label="Select"]')?.getAttribute("aria-pressed") === "false"`), "Interact left Select active.");
+  check(await window.evaluate(`document.querySelector('${DESIGN_BAR} button[aria-label="Point"]')?.getAttribute("aria-pressed") === "false"`), "Interact left Point active.");
   const list = await blockedList(window);
   const has = (kind, fragment) => list.some((entry) => entry.kind === kind && entry.url.includes(fragment));
   check(has("Connection", "api.example.com"), `The blocked fetch is not listed: ${JSON.stringify(list)}.`);
@@ -417,7 +417,7 @@ export async function run(app) {
   await waitForDesignScript(window);
   await window.click(`${DESIGN_BUTTON} > .ps-button`);
   await window.waitForSelector(DESIGN_BAR);
-  await window.click(`${DESIGN_BAR} button[aria-label="Select"]`);
+  await window.click(`${DESIGN_BAR} button[aria-label="Point"]`);
   const externalPoint = await designElementPoint(window, "#external");
   await window.clickAt(externalPoint.x, externalPoint.y);
   await window.waitForSelector(".design-popover");
@@ -494,7 +494,7 @@ export async function run(app) {
   await waitForDesignScript(window);
   await window.click(`${DESIGN_BUTTON} > .ps-button`);
   await window.waitForSelector(DESIGN_BAR);
-  await window.click(`${DESIGN_BAR} button[aria-label="Select"]`);
+  await window.click(`${DESIGN_BAR} button[aria-label="Point"]`);
   // D66: a 1 px edge in the semantic border colour around the frame, and thin scrollbars that only the served copy carries.
   const edge = await window.evaluate(`(() => {
     const style = getComputedStyle(document.querySelector(".design-frame-box"));
@@ -532,7 +532,7 @@ export async function run(app) {
   // Light and dark at 1400 and 900 px, with no horizontal scroll.
   await window.click(`${DESIGN_BUTTON} > .ps-button`);
   await window.waitForSelector(DESIGN_BAR);
-  await window.click(`${DESIGN_BAR} button[aria-label="Select"]`);
+  await window.click(`${DESIGN_BAR} button[aria-label="Point"]`);
   for (const appearance of ["Light", "Dark"]) {
     await window.setAppearance(appearance);
     for (const width of [1400, 900]) {
@@ -574,7 +574,7 @@ export async function run(app) {
   );
   await window.click(`${DESIGN_BUTTON} > .ps-button`);
   await window.waitForSelector(DESIGN_BAR);
-  await window.click(`${DESIGN_BAR} button[aria-label="Select"]`);
+  await window.click(`${DESIGN_BAR} button[aria-label="Point"]`);
   await window.waitUntil("the untrusted link navigation to be listed", async () => (await blockedControlText(window)) !== null, { timeout: 15_000 });
   await window.screenshot("13-untrusted-listed");
   await window.clickByName("Trust project…", { role: "button" });

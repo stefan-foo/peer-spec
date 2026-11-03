@@ -27,7 +27,6 @@ import {
   useOpenDiscussionId,
 } from "../discussions/DiscussionsContext";
 import { markDesignFrame } from "../reader/contentFrame";
-import { AreaLayer } from "./AreaLayer";
 import { type BarTool, DesignBar } from "./DesignBar";
 import { DesignPopover } from "./DesignPopover";
 import { useDesignMode } from "./DesignMode";
@@ -57,7 +56,7 @@ import { VersionHistoryPanel } from "./VersionHistoryPanel";
 import { useDesignDraft } from "./useDesignDraft";
 import { resultShownReason, useDesignEditing } from "./useDesignEditing";
 import { useDesignResults } from "./useDesignResults";
-import { relativeDirection, useDesignFrameMessages } from "./useDesignFrameMessages";
+import { pointKeys, relativeDirection, useDesignFrameMessages } from "./useDesignFrameMessages";
 import { useDesignSelection } from "./useDesignSelection";
 import { useDesignView } from "./useDesignView";
 import { useProjectTrust } from "./useProjectTrust";
@@ -67,9 +66,6 @@ import { useVersionHistory } from "./useVersionHistory";
 import { useComponentEdit } from "./useComponentEdit";
 
 import "./design.css";
-
-/** The radius of a point's pin, which the selection dialog keeps clear of, in the frame's CSS pixels. */
-const pinRadius = 8;
 
 /** The room the tray takes at the bottom of the stage, which the dialog keeps clear of, in CSS pixels. */
 const trayReserve = 96;
@@ -224,9 +220,9 @@ export function DesignSurface({
     [layout?.width, layout?.height, size],
   );
   const draftControls = useDesignDraft(specificationId, path, shownRevision, viewport);
-  // Select is on when design mode starts, so a click selects at once.
-  const [barTool, setBarTool] = useState<{ designMode: boolean; on: BarTool | null }>({ designMode, on: "select" });
-  if (barTool.designMode !== designMode) setBarTool({ designMode, on: "select" });
+  // Point is on when design mode starts, so a click points at once.
+  const [barTool, setBarTool] = useState<{ designMode: boolean; on: BarTool | null }>({ designMode, on: "point" });
+  if (barTool.designMode !== designMode) setBarTool({ designMode, on: "point" });
   const activeTool = barTool.on;
   const focusApp = useCallback(() => {
     surface.current?.focus({ preventScroll: true });
@@ -249,22 +245,17 @@ export function DesignSurface({
     onPicked: focusApp,
     onDoubleClick,
   });
-  // A reattachment waiting for its element takes the pointer too, in view only as well. With Area
-  // the application's layer takes the pointer above the frame, which holds the inert tool.
-  // A kept version is read only: no selection (REQ-240.2).
+  // Point holds the frame's select tool (clicks pick, drags draw areas); a reattachment waiting for
+  // its element takes the pointer the same way, in view only as well. A kept version is read only:
+  // no selection (REQ-240.2).
   const designTool = !viewing && designMode && canComment ? activeTool : null;
-  const tool: DesignTool =
-    !viewing && selection.reattachWaiting ? "select" : designTool === "select" ? "select" : designTool === "area" ? "inert" : "none";
-  const drawingArea = tool === "inert";
+  const tool: DesignTool = (!viewing && selection.reattachWaiting) || designTool === "point" ? "select" : "none";
   const [trayHidden, setTrayHidden] = useState(false);
   const toggleTool = useCallback((chosen: BarTool) => {
     setBarTool((previous) => ({ ...previous, on: previous.on === chosen ? null : chosen }));
   }, []);
-  const toggleSelect = useCallback(() => {
-    toggleTool("select");
-  }, [toggleTool]);
-  const toggleArea = useCallback(() => {
-    toggleTool("area");
+  const togglePoint = useCallback(() => {
+    toggleTool("point");
   }, [toggleTool]);
 
   // The places of the open discussion, when it is a design request: its numbers are drawn on the design.
@@ -301,25 +292,13 @@ export function DesignSurface({
   const keptCount = draftControls.draft?.places.length ?? 0;
   const selected = selection.selection;
   const selectedElement =
-    selected === null ||
-    selected.place.kind === "point" ||
-    selected.place.kind === "area" ||
-    selected.place.kind === "screen"
-      ? null
-      : selected.place;
+    selected === null || selected.place.kind === "area" || selected.place.kind === "screen" ? null : selected.place;
   const selectedRegion = selected?.place.kind === "area" ? selected.place.box : null;
-  const selectedPoint = selected?.place.kind === "point" ? selected.place.point : null;
   const selectedOffset = selectedElement?.offset ?? null;
   const selectedAt = useMemo<MarkPosition | null>(
     () =>
-      selectedRegion !== null
-        ? { area: selectedRegion }
-        : selectedPoint !== null
-          ? { point: selectedPoint }
-          : selectedOffset !== null
-            ? { offset: selectedOffset }
-            : null,
-    [selectedRegion, selectedPoint, selectedOffset],
+      selectedRegion !== null ? { area: selectedRegion } : selectedOffset !== null ? { offset: selectedOffset } : null,
+    [selectedRegion, selectedOffset],
   );
   const openShown = openIsDesignRequest && openRequest?.id === openId ? openRequest : null;
   const { marks, offsets } = useMemo(
@@ -383,8 +362,7 @@ export function DesignSurface({
     },
     restoredPick: (offset) => frameReady.current.restoredPick(offset),
     onEscape,
-    toggleSelect,
-    toggleArea,
+    togglePoint,
     cancelReattach,
     refreshAccounting,
     openLink,
@@ -453,7 +431,7 @@ export function DesignSurface({
   }, [keptCount]);
 
   // Keys pressed with the focus in the application and not in a field (design §14): Undo, Redo and
-  // Delete act on the design, V chooses Select, A or R chooses pointing, Escape ends a selection. A held review decision's
+  // Delete act on the design, V (or A, R) chooses Point, Escape ends a selection. A held review decision's
   // Ctrl+Z was taken by the reader before it reaches here.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target;
@@ -503,17 +481,9 @@ export function DesignSurface({
     } else if (relativeDirection(event.key) !== null && !event.shiftKey && selection.selection !== null) {
       event.preventDefault();
       moveSelection(event.key);
-    } else if (event.key.toLowerCase() === "v" && !event.shiftKey && designMode && canComment) {
+    } else if (pointKeys.has(event.key.toLowerCase()) && !event.shiftKey && designMode && canComment) {
       event.preventDefault();
-      toggleSelect();
-    } else if (
-      (event.key.toLowerCase() === "r" || event.key.toLowerCase() === "a") &&
-      !event.shiftKey &&
-      designMode &&
-      canComment
-    ) {
-      event.preventDefault();
-      toggleArea();
+      togglePoint();
     }
   };
 
@@ -570,7 +540,7 @@ export function DesignSurface({
   // Where the dialog and the text field go: the selected element's box in the stage's own pixels.
   const frameBox = useRef<HTMLDivElement>(null);
   // A request's picture is of this screen as the window shows it when the request is sent (REQ-183),
-  // with a close-up of each of its points and areas on this screen (SPEC-034 D8).
+  // with a close-up of each of its places on this screen (SPEC-034 D8): a pointed element's shows its component.
   const shown = useRef({ scale, occupied: 0, viewport });
   const readDraft = draftControls.read;
   const pictures = useCallback<PictureSending>(
@@ -669,9 +639,6 @@ export function DesignSurface({
   ]);
   const selectedBox =
     selectedRegion ??
-    (selectedPoint !== null
-      ? { x: selectedPoint.x - pinRadius, y: selectedPoint.y - pinRadius, width: pinRadius * 2, height: pinRadius * 2 }
-      : null) ??
     (selectedElement === null
       ? null
       : (drawnBox(reports.get(selectedElement.offset)?.bounds ?? null) ?? drawnBox(selectedElement.input.details.bounds)));
@@ -832,25 +799,11 @@ export function DesignSurface({
               }}
               onLoad={frameLoaded}
             />
-            {drawingArea && (
-              <AreaLayer
-                scale={layout.scale}
-                width={layout.width}
-                height={layout.height}
-                // A box or a pin always adds to the request (SPEC-034 D8).
-                onDrawn={(box) => {
-                  selection.selectArea(box, true);
-                }}
-                onPoint={(point) => {
-                  messages.pointAt(point);
-                }}
-                onClear={selection.clear}
-              />
-            )}
             <PlaceOverlay
               marks={results.marks.length === 0 ? marks : [...marks, ...results.marks]}
               reports={reports}
               hover={tool === "select" ? hover : null}
+              drawing={tool === "select" ? messages.drawing : null}
               scale={layout.scale}
             />
           </div>

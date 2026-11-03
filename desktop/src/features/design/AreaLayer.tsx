@@ -19,19 +19,18 @@ function boxBetween(start: Point, end: Point): DrawnBox {
 }
 
 /**
- * The pointing layer over the design's frame (SPEC-024 REQ-236, SPEC-034 D8, design §6): it takes
- * the pointer above the frame (the frame holds the `inert` tool meanwhile), so the design never
- * sees the drag, and draws the rectangle being dragged. Releasing reports the area in the frame's
- * CSS pixels, kept inside the frame. A click without a drag reports the point (`onPoint`), or, where
- * points are not offered (a canvas), clears the selection as a click on empty space does with
- * Select. The area is drawn by the application, never into the frame (REQ-236.3).
+ * The Area layer over a canvas's screens (SPEC-024 REQ-236, design §6): it takes the pointer above
+ * the frames, so the designs never see the drag, and draws the rectangle being dragged. Releasing
+ * reports the area in the layer's CSS pixels, kept inside it. A click without a drag clears the
+ * selection as a click on empty space does with Select. The area is drawn by the application,
+ * never into a frame (REQ-236.3). On a design, Point draws areas in the frame itself (the probe's
+ * `drag`), so the design keeps its wheel and hover.
  */
 export function AreaLayer({
   scale,
   width,
   height,
   onDrawn,
-  onPoint,
   onClear,
 }: {
   /** The frame's scale: the layer's pixels are the frame's CSS pixels times it. */
@@ -41,9 +40,7 @@ export function AreaLayer({
   height: number;
   /** An area was drawn (`shift`: Shift was held when it was released). */
   onDrawn: (box: DrawnBox, shift: boolean) => void;
-  /** A click without a drag at `point`, where points are offered. */
-  onPoint?: (point: Point, shift: boolean) => void;
-  /** A click without a drag, where points are not offered. */
+  /** A click without a drag. */
   onClear: (shift: boolean) => void;
 }) {
   // The gesture lives in a ref, so a press and a release that arrive before a render (a quick
@@ -84,8 +81,7 @@ export function AreaLayer({
         gesture.current = null;
         setDrag(null);
         if (box.width >= minimumAreaSize && box.height >= minimumAreaSize) onDrawn(box, event.shiftKey);
-        else if (onPoint === undefined) onClear(event.shiftKey);
-        else onPoint({ x: Math.round(current.start.x), y: Math.round(current.start.y) }, event.shiftKey);
+        else onClear(event.shiftKey);
       }}
       onPointerCancel={() => {
         gesture.current = null;
