@@ -2,7 +2,7 @@
 // trusted project opens rendered with its script run and its files loaded, a navigation by script
 // is undone and listed, a link click opens another design in the reader, blocked requests are
 // listed, the size control (devices, Rotate, Custom, Fit width, the scale), full screen and the
-// Esc order; in an untrusted project the design shows without scripts and the note, and Trust…
+// Esc order; in an untrusted project the design shows without scripts and the note, and Trust project…
 // reloads it with scripts. Opening a design writes nothing to the project. Checks that need the
 // network report "skipped (offline)" in the log instead of failing. T1.9 adds the button labels, the
 // panel that stays pinned in design mode, the bar's order, the default sizes, the frame edge and the thin
@@ -46,7 +46,7 @@ const BACKEND_ONLY = "E2E-002-backend-only";
 
 export const name = "design-view";
 export const description =
-  "a design renders with its script and files, blocked requests are listed, a script navigation is undone, links, sizes, full screen and Esc, an untrusted project shows no scripts until Trust…; opening writes nothing";
+  "a design renders with its script and files, blocked requests are listed, a script navigation is undone, links, sizes, full screen and Esc, an untrusted project shows no scripts until Trust project…; opening writes nothing";
 
 const check = (condition, message) => {
   if (!condition) throw new StepFailure(message);
@@ -116,13 +116,14 @@ async function foldProbe(window) {
 }
 
 /**
- * The design bar: Interact, Select, Area, Tweaks, Undo and Redo at its start; at its end the
- * size control, the Export menu, full screen and the blocked-requests shield last.
+ * The design bar: the tools Interact, Select and Point or area as one group, a separator, then Tweaks,
+ * Undo and Redo at its start; at its end the size control, full screen and the blocked-requests
+ * shield last. Export is in the Design menu, not on the bar.
  */
 async function assertBarOrder(window, where) {
   const order = await window.evaluate(`(() => {
     const bar = document.querySelector(${JSON.stringify(DESIGN_BAR)});
-    const controls = [...bar.querySelectorAll(":scope > *:not(.design-bar-end), :scope > .design-bar-end > *")].map((element) => (element.matches(".design-bar-anchor, .ps-menu-button") ? element.firstElementChild : element));
+    const controls = [...bar.querySelectorAll(".design-tools > button, :scope > .design-bar-anchor, :scope > button, :scope > .design-bar-end > *")].map((element) => (element.matches(".design-bar-anchor, .ps-menu-button") ? element.firstElementChild : element));
     return controls.filter((element) => element.checkVisibility()).map((element) => ({
       label: element.getAttribute("aria-label") ?? element.textContent.trim(),
       text: element.textContent.trim(),
@@ -134,16 +135,25 @@ async function assertBarOrder(window, where) {
   const barRight = await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_BAR)}).getBoundingClientRect().right`);
   const labels = order.map((entry) => entry.label);
   check(
-    order.length === 10 &&
+    order.length === 9 &&
       JSON.stringify(labels.slice(0, 6)) === JSON.stringify(["Interact", "Select", "Point or area", "Tweaks", "Undo", "Redo"]) &&
       /×|Fit width/.test(order[6].text) &&
-      labels[7] === "Export" &&
-      labels[8] === "Full screen" &&
-      /requests? blocked$/.test(labels[9]),
-    `${where}: the design bar holds ${JSON.stringify(labels)}; expected Interact, Select, Area, Tweaks, Undo, Redo, size, Export, Full screen, blocked requests.`,
+      labels[7] === "Full screen" &&
+      /requests? blocked$/.test(labels[8]),
+    `${where}: the design bar holds ${JSON.stringify(labels)}; expected Interact, Select, Area, Tweaks, Undo, Redo, size, Full screen, blocked requests.`,
+  );
+  check(
+    await window.evaluate(`(() => {
+      const bar = document.querySelector(${JSON.stringify(DESIGN_BAR)});
+      const tools = bar.querySelector(".design-tools");
+      const separator = bar.querySelector(".design-bar-separator");
+      const tweaks = bar.querySelector('button[aria-label="Tweaks"]');
+      return tools?.nextElementSibling === separator && separator?.nextElementSibling === tweaks.parentElement && bar.querySelector('button[aria-label="Export"]') === null;
+    })()`),
+    `${where}: the tools, a separator and Tweaks are not in a row, or the bar still has Export.`,
   );
   check(order.every((entry, index) => index === 0 || order[index - 1].left < entry.left), `${where}: the bar's controls are out of order.`);
-  check(barRight - order[9].right <= 20 && order[9].icon, `${where}: the shield is not at the end of the bar with its icon.`);
+  check(barRight - order[8].right <= 20 && order[8].icon, `${where}: the shield is not at the end of the bar with its icon.`);
 }
 
 /** The page has no horizontal scroll anywhere that matters. */
@@ -304,7 +314,7 @@ export async function run(app) {
     "Opening the design changed its bytes.",
   );
 
-  // The design menu lists only what the document "…" menu does not: Open in browser and Version history… (D62).
+  // The design menu lists only what the document "…" menu does not: Open in browser, Export and Version history… (D62).
   await window.click(`${DESIGN_BUTTON} button[aria-label="More design actions"]`);
   await window.waitForSelector('[role="menu"]');
   const menu = await window.evaluate(
@@ -312,7 +322,7 @@ export async function run(app) {
   );
   const labels = menu.map((entry) => entry.label);
   check(
-    JSON.stringify(labels) === JSON.stringify(["Open in browser", "Version history…"]),
+    JSON.stringify(labels) === JSON.stringify(["Open in browser", "Export", "Version history…"]),
     `The design menu lists ${JSON.stringify(menu)}.`,
   );
   check(menu.every((entry) => !entry.disabled), `The design menu holds a disabled item: ${JSON.stringify(menu)}.`);
@@ -549,7 +559,7 @@ export async function run(app) {
   await window.screenshot("12-untrusted-loaded");
   console.log(`    console errors raised by opening the untrusted design: ${String(app.consoleErrors.length - errorsBefore)}`);
   const note = await window.evaluate(`document.querySelector(".design-note").textContent`);
-  check(note.trim() === "Trust…", `The untrusted bar reads ${JSON.stringify(note)}; expected only the Trust… button.`);
+  check(note.trim() === "Trust project…", `The untrusted bar reads ${JSON.stringify(note)}; expected only the Trust project… button.`);
   const sandbox = await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_FRAME)}).getAttribute("sandbox")`);
   check(sandbox === "", `An untrusted design's frame has sandbox ${JSON.stringify(sandbox)}; expected an empty one.`);
   check((await inDesign(window, `document.getElementById("status").textContent`)) === "Waiting for the script", "An untrusted design ran its script.");
@@ -567,7 +577,7 @@ export async function run(app) {
   await window.click(`${DESIGN_BAR} button[aria-label="Select"]`);
   await window.waitUntil("the untrusted link navigation to be listed", async () => (await blockedControlText(window)) !== null, { timeout: 15_000 });
   await window.screenshot("13-untrusted-listed");
-  await window.clickByName("Trust…", { role: "button" });
+  await window.clickByName("Trust project…", { role: "button" });
   await waitForDesignScript(window);
   await window.waitUntil("the note to go", () => window.evaluate(`document.querySelector(".design-note") === null`));
   await window.screenshot("14-trusted-again");

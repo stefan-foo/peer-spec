@@ -1,6 +1,7 @@
 import { type ReactNode, createContext, useCallback, useContext, useMemo, useState } from "react";
 
 import { useAppCommand } from "../../app/appCommands";
+import type { PageExportAction } from "../../app/usePageExport";
 import { openDesignInBrowser } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
 import { useSharing } from "../collaboration/useSharing";
@@ -58,6 +59,12 @@ export interface DesignMode {
   updateUndoStack: (specificationId: string, path: string, update: (stack: UndoStack) => UndoStack) => void;
   /** Opens the shown design's saved file in the default web browser (the Design menu). */
   openInBrowser: () => void;
+  /**
+   * The shown design’s export (the Design menu’s Export), registered by its surface; `null` while no
+   * surface shows a design, so the menu has no Export then.
+   */
+  designExport: DesignExport | null;
+  registerExport: (entries: DesignExport | null) => void;
   /** Why opening the saved design failed, or `null`; the design surface shows it. */
   openInBrowserFailure: string | null;
   dismissOpenInBrowserFailure: () => void;
@@ -79,6 +86,14 @@ export interface DesignMode {
   componentEdit: ComponentEdit | null;
   /** The shown design selected the component (or gave up): the edit is no longer waiting. */
   takeComponentEdit: () => void;
+}
+
+/** The ways of exporting the shown design, which its surface registers for the Design menu (SPEC-034 D9). */
+export interface DesignExport {
+  /** PNG…: the picture of the design as the window shows it. */
+  png: PageExportAction;
+  pdf: PageExportAction;
+  print: PageExportAction;
 }
 
 /** A component to select in the design system's gallery for Edit component (REQ-235.3). */
@@ -205,6 +220,7 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const [designExport, registerExport] = useState<DesignExport | null>(null);
   const [openInBrowserFailure, setOpenInBrowserFailure] = useState<string | null>(null);
   const openInBrowser = useCallback(() => {
     if (document?.kind !== "Design") return;
@@ -285,6 +301,8 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
       undoStack,
       updateUndoStack,
       openInBrowser,
+      designExport,
+      registerExport,
       openInBrowserFailure,
       dismissOpenInBrowserFailure,
       declareViewportWidth,
@@ -317,6 +335,8 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
       undoStack,
       updateUndoStack,
       openInBrowser,
+      designExport,
+      registerExport,
       openInBrowserFailure,
       dismissOpenInBrowserFailure,
       declareViewportWidth,

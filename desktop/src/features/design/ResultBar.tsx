@@ -71,9 +71,9 @@ function VariationFlip({ variant, onVariant }: { variant: number; onVariant: (va
 }
 
 /**
- * The small bar of a shown agent result at the request's first place (SPEC-024 REQ-229, D63): Keep,
- * Discard, Try again and Changes, and a menu of the older pending results of this screen, each
- * opening its change card. Keep accepts the whole proposal; when it changes other files or a file
+ * The small bar of a shown agent result at the request's first place (SPEC-024 REQ-229, D63): Keep
+ * and Discard, and a "…" menu with Try again, Changes and the older pending results of this
+ * screen, each opening its change card. Keep accepts the whole proposal; when it changes other files or a file
  * changed since, Keep is "Keep…" and opens the full review first, titled "Keep the design and ‹n› more
  * files" (D35) or "Keep the refreshed change" (D54), whose Accept keeps it. Try again is off while
  * the agent still cooks the request, with the reason as its tooltip; so are Keep and Keep this, and
@@ -175,36 +175,37 @@ export function ResultBar({
         <Button size="small" disabled={decisionsOff} title={loadingReason ?? undefined} onClick={decisions.discard}>
           Discard
         </Button>
-        <Button
+        <MenuButton
+          label="More result actions"
+          icon={<Icon name="more" size={14} />}
           size="small"
-          disabled={decisions.busy || cookingReason !== null}
-          title={cookingReason ?? undefined}
-          onClick={decisions.tryAgain}
-        >
-          Try again
-        </Button>
-        <Button
-          size="small"
-          variant="borderless"
-          onClick={() => {
-            onChanges(result.summary.conversation_id);
-          }}
-        >
-          Changes
-        </Button>
-        {older.length > 0 && (
-          <MenuButton
-            label={`${String(older.length)} more ${older.length === 1 ? "result" : "results"}`}
-            icon={<Icon name="more" size={14} />}
-            size="small"
-            open={moreOpen}
-            onOpenChange={setMoreOpen}
-            actions={[
-              { kind: "header", label: `${String(older.length)} more ${older.length === 1 ? "result" : "results"}` },
-              ...olderActions,
-            ]}
-          />
-        )}
+          open={moreOpen}
+          onOpenChange={setMoreOpen}
+          actions={[
+            {
+              label: "Try again",
+              disabled: decisions.busy || cookingReason !== null,
+              title: cookingReason ?? undefined,
+              onSelect: decisions.tryAgain,
+            },
+            {
+              label: "Changes",
+              onSelect: () => {
+                onChanges(result.summary.conversation_id);
+              },
+            },
+            ...(older.length === 0
+              ? []
+              : [
+                  {
+                    kind: "header" as const,
+                    label: `${String(older.length)} more ${older.length === 1 ? "result" : "results"}`,
+                    separated: true,
+                  },
+                  ...olderActions,
+                ]),
+          ]}
+        />
       </div>
       {decisions.failure !== null && (
         <div className="design-result-failure" style={style}>
