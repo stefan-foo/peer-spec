@@ -1,89 +1,78 @@
-//! The host side of the look-again pass (SPEC-024 design §10, §11, REQ-185, ADR-002, ADR-004):
-//! the core decides that a turn's result is checked and owns the check's state, deadline and
-//! recovery; this module renders the agent's copy of each screen and answers the check once.
+//! The host side of the agent's look at a design (SPEC-035 D7; the capture window of SPEC-024
+//! design §10, §11, ADR-002): the core registers each look of the `look_at_design` tool and owns
+//! its authority, deadline and evidence; this module renders the screen from the run's working
+//! folder and answers the look once.
 //!
-//! - **Following checks.** [`LookAgain`] runs one task per opened workbench that reads the pending
-//!   checks at its start, after every `LookAgainRequested` notice and after a `Resync` (notices
-//!   were missed), and answers them one at a time, oldest first. The core holds at most four
-//!   pending checks and skips any further one as "Busy", so the queue is bounded there.
+//! - **Following looks.** [`Looks`] runs one task per opened workbench that reads the pending
+//!   looks at its start, after every `LookRequested` notice and after a `Resync` (notices were
+//!   missed), and answers them one at a time, oldest first.
 //! - **Rendering.** Each screen is an `AgentCopy` view registered for the capture window
 //!   ([`crate::app_windows::DESIGN_CAPTURE`]), shown in the packaged capture page
 //!   (`desktop/public/design-capture.html`) in a sandboxed frame like the design frame, at the
-//!   request's size through `Emulation.setDeviceMetricsOverride` with a device scale of 1, so the
+//!   asked size through `Emulation.setDeviceMetricsOverride` with a device scale of 1, so the
 //!   picture has the design's CSS size. The probe's `ready` with loaded fonts goes through the
 //!   core's `check_design_message`, as a design frame's does; a project not marked trusted runs no
 //!   probe, and its frame's `load` counts instead.
-//! - **The window.** Created when a check needs it and closed once no check is left: shown
-//!   inactive (Chromium focuses its new browser view anyway: on Windows the window is made
-//!   unactivatable before it is shown, `no_activate`; on Linux the window whose page had the focus gets it back),
-//!   undecorated, without a taskbar entry and beyond every monitor, because Chromium stops
+//! - **The window.** Opened when a look needs it and closed when none is left: shown inactive
+//!   (Chromium focuses its new browser view anyway: on Windows the window is made unactivatable
+//!   before it is shown, `no_activate`; on Linux the window whose page had the focus gets it
+//!   back), undecorated, without a taskbar entry and beyond every monitor, because Chromium stops
 //!   painting a hidden or minimised window but keeps painting one that is merely off-screen
 //!   (evidence `t4.1-capture-probe.md`). The window has no capability, so its pages can call no
 //!   command.
 //! - **Bounds.** Each DevTools call waits a bounded time, each screen's load and fonts at most
-//!   [`READY_TIMEOUT`], and a whole check stops at [`CHECK_BUDGET`], inside the core's 30 s
-//!   deadline. A screen that cannot be rendered or captured is answered as missing with its
-//!   reason, so the core posts "Couldn't look at the result: ‹reason›" when none could be. A
-//!   check the core stopped meanwhile (the run was stopped, the deadline passed) is not finished.
+//!   [`READY_TIMEOUT`], and a whole look stops at [`LOOK_BUDGET`], inside the core's 30 s
+//!   deadline. A screen that cannot be rendered or captured is answered as
+//!   [`CaptureResult::Failed`] with its reason, which the agent reads as a tool error. A look the
+//!   core ended meanwhile (the turn was stopped, the deadline passed) is answered `NotFound`,
+//!   which is not a failure.
 //!
-//! Depends on the core's look-again seam (`Workbench::pending_look_again_checks`,
-//! `attach_look_again_pictures`, `skip_look_again`) and design views, on [`super`] for the
-//! capture and size policy and on `app_windows` for the window.
+//! Depends on the core's look seam (`Workbench::pending_looks`, `answer_look`) and design views
+//! (an `AgentCopy` view, which the core shows only while a look of the run is pending), on
+//! [`super`] for the capture and size policy and on `app_windows` for the window.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use peer_spec_core::{
-    CaptureResult, CapturedPicture, ChangeKind, LONGEST_WAIT, LookAgainCheck, LookAgainScreen,
-    Workbench, WorkbenchError,
+    CaptureResult, ChangeKind, LONGEST_WAIT, PendingLook, Workbench, WorkbenchError,
 };
 use tauri::async_runtime::{self, JoinHandle};
 use tauri::{AppHandle, Manager};
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use super::DesignCapture;
 use crate::state::LaunchedWorkbench;
 
-/// The longest a check's screens may take together, from the moment the host starts on it: inside
-/// the core's 30 s deadline (`LOOK_AGAIN_TIMEOUT`), which counts from the notice.
-const CHECK_BUDGET: Duration = Duration::from_secs(25);
-/// The longest one screen may take to load with its fonts (design §10).
-#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
-const READY_TIMEOUT: Duration = Duration::from_secs(15);
-/// What a screen still needs after its load: the capture itself (5 s at most) and the size check.
-#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
-const CAPTURE_RESERVE: Duration = Duration::from_secs(6);
+/// The longest one look may take, from the moment the host starts on it: inside the core's 30 s
+/// deadline (`LOOK_TIMEOUT`), which counts from the notice.
+const LOOK_BUDGET: Duration = Duration::from_secs(25);
 
-/// Debug builds only: when set to anything but empty, the host leaves every check unanswered, so a
-/// real-window scenario can show the core's timeout (SCN-481) and a check pending at close
-/// (SCN-581).
-#[cfg(debug_assertions)]
-const UNANSWERED_VARIABLE: &str = "PEER_SPEC_DEBUG_LOOK_AGAIN_UNANSWERED";
-
-/// The look-again task of the opened workbench: managed application state. Started when the launch,
-/// a retry or a Start fresh opened the workbench ([`Self::start`]); it ends when the workbench
+/// The look task of the opened workbench: managed application state. Started when the launch, a
+/// retry or a Start fresh opened the workbench ([`Self::start`]); it ends when the workbench
 /// closes (its change feed ends), when it is replaced, and when the application exits
-/// ([`Self::stop`]). A check being rendered runs on a blocking thread that is bounded by
-/// [`CHECK_BUDGET`].
+/// ([`Self::stop`]). A look being rendered runs on a blocking thread that is bounded by
+/// [`LOOK_BUDGET`].
 #[derive(Default)]
-pub(crate) struct LookAgain {
+pub(crate) struct Looks {
     task: Mutex<Option<JoinHandle<()>>>,
 }
 
-impl LookAgain {
-    /// Follows the opened workbench's look-again checks, replacing an earlier task. Does nothing
-    /// while the open is refused.
+impl Looks {
+    /// Follows the opened workbench's looks, replacing an earlier task. Does nothing while the
+    /// open is refused.
     pub(crate) fn start(&self, app: &AppHandle) {
         let Ok(workbench) = app.state::<LaunchedWorkbench>().workbench() else {
             return;
         };
-        let task = async_runtime::spawn(follow_checks(app.clone(), workbench));
+        let task = async_runtime::spawn(follow_looks(app.clone(), workbench));
         if let Some(previous) = self.lock().replace(task) {
             previous.abort();
         }
     }
 
-    /// Ends the task; a check it is rendering finishes within its bound and is not answered by a
+    /// Ends the task; a look it is rendering finishes within its bound and is not answered by a
     /// later task twice, because the core accepts one answer.
     pub(crate) fn stop(&self) {
         if let Some(task) = self.lock().take() {
@@ -97,15 +86,14 @@ impl LookAgain {
     }
 }
 
-/// Answers the checks pending now, then those each notice announces, until the change feed ends.
-async fn follow_checks(app: AppHandle, workbench: Arc<Workbench>) {
+/// Answers the looks pending now, then those each notice announces, until the change feed ends.
+async fn follow_looks(app: AppHandle, workbench: Arc<Workbench>) {
     let mut after = workbench.latest_change_sequence();
-    let mut answered = HashSet::new();
-    answered = answer_pending(&app, &workbench, answered).await;
+    let mut answered = answer_pending(&app, &workbench, HashSet::new()).await;
     loop {
         let notices = match workbench.wait_for_changes(after, LONGEST_WAIT).await {
             Ok(notices) => notices,
-            // The workbench closed: no check can be answered any more.
+            // The workbench closed: no look can be answered any more.
             Err(_) => return,
         };
         let Some(last) = notices.last() else {
@@ -115,7 +103,7 @@ async fn follow_checks(app: AppHandle, workbench: Arc<Workbench>) {
         let asked = notices.iter().any(|notice| {
             matches!(
                 notice.kind,
-                ChangeKind::LookAgainRequested { .. } | ChangeKind::Resync
+                ChangeKind::LookRequested { .. } | ChangeKind::Resync
             )
         });
         if asked {
@@ -124,9 +112,9 @@ async fn follow_checks(app: AppHandle, workbench: Arc<Workbench>) {
     }
 }
 
-/// Answers every pending check not answered yet, oldest first, on a blocking thread (the engine
-/// replies on the main thread), then closes the capture window. `answered` names the checks this
-/// task already answered, which the core may still list until its answer committed.
+/// Answers every pending look not answered yet, oldest first, on a blocking thread (the engine
+/// replies on the main thread), then closes the capture window. `answered` names the looks this
+/// task already answered, which the core may still list until its answer was taken.
 async fn answer_pending(
     app: &AppHandle,
     workbench: &Arc<Workbench>,
@@ -139,22 +127,24 @@ async fn answer_pending(
         let mut answered = answered;
         let mut window = None;
         loop {
-            let checks = match workbench.pending_look_again_checks() {
-                Ok(checks) => checks,
-                Err(error) => {
-                    crate::log::warning("desktop.look_again", error.code());
-                    break;
-                }
-            };
-            answered.retain(|run_id| checks.iter().any(|check| &check.run_id == run_id));
-            let Some(check) = checks
+            let looks = workbench.pending_looks();
+            answered.retain(|look_id| looks.iter().any(|look| &look.look_id == look_id));
+            let Some(look) = looks
                 .into_iter()
-                .find(|check| !answered.contains(&check.run_id))
+                .find(|look| !answered.contains(&look.look_id))
             else {
                 break;
             };
-            answered.insert(check.run_id.clone());
-            answer_check(&app, &workbench, &mut window, check);
+            answered.insert(look.look_id.clone());
+            let result = render(&app, &workbench, &mut window, &look);
+            match workbench.answer_look(&look.look_id, result) {
+                // The core ended the look itself meanwhile (the turn stopped, the deadline passed).
+                Ok(()) | Err(WorkbenchError::NotFound(_)) => {}
+                Err(error) => crate::log::warning(
+                    "desktop.look",
+                    format_args!("a look was not answered ({})", error.code()),
+                ),
+            }
         }
         if let Some(window) = window {
             window.close();
@@ -164,88 +154,54 @@ async fn answer_pending(
     .await
     .unwrap_or_else(|error| {
         crate::log::warning(
-            "desktop.look_again",
-            format_args!("a look-again check was not answered: {error}"),
+            "desktop.look",
+            format_args!("a look was not answered: {error}"),
         );
         kept
     })
 }
 
-/// Renders and captures each screen of `check` in the capture window (opened in `window` when
-/// none is yet) and answers it, or skips it when no window can be opened.
-fn answer_check(
+/// Renders the screen of `look` in the capture window (opened in `window` when none is yet), or
+/// why it could not.
+fn render(
     app: &AppHandle,
     workbench: &Workbench,
     window: &mut Option<CaptureWindow>,
-    check: LookAgainCheck,
-) {
-    #[cfg(debug_assertions)]
-    if std::env::var_os(UNANSWERED_VARIABLE).is_some_and(|value| !value.is_empty()) {
-        crate::log::warning(
-            "desktop.look_again",
-            format_args!("{UNANSWERED_VARIABLE} leaves the check of run {} unanswered", check.run_id),
-        );
-        return;
-    }
-    let deadline = Instant::now() + CHECK_BUDGET;
+    look: &PendingLook,
+) -> CaptureResult {
+    let deadline = Instant::now() + LOOK_BUDGET;
     let opened = match window.take() {
         Some(open) => Ok(open),
         None => CaptureWindow::open(app),
     };
     let capture_window = match opened {
         Ok(open) => window.insert(open),
-        Err(reason) => {
-            answer(workbench.skip_look_again(&check.run_id, &reason), &check.run_id);
-            return;
-        }
+        Err(reason) => return CaptureResult::Failed(reason),
     };
-    let mut pictures = Vec::with_capacity(check.screens.len());
-    for screen in &check.screens {
-        // The run was stopped or the deadline passed: the core answered the check itself.
-        if !matches!(workbench.look_again_check(&check.run_id), Ok(Some(_))) {
-            return;
-        }
-        let result = capture_window.picture(workbench, &check, screen, deadline);
-        if let CaptureResult::Failed(reason) = &result {
-            crate::log::warning(
-                "desktop.look_again",
-                format_args!("no picture of a screen of the agent's copy: {reason}"),
-            );
-        }
-        pictures.push(CapturedPicture {
-            screen_path: screen.screen_path.clone(),
-            variant: screen.variant,
-            place: None,
-            result,
-        });
+    let result = capture_window.picture(workbench, look, deadline);
+    if let CaptureResult::Failed(reason) = &result {
+        crate::log::warning(
+            "desktop.look",
+            format_args!("no picture of a screen of the agent's copy: {reason}"),
+        );
     }
-    match workbench.attach_look_again_pictures(&check.run_id, pictures) {
-        // Pictures the core refuses (limits it checks again) still end the check at once.
-        Err(error @ (WorkbenchError::InvalidInput(_) | WorkbenchError::Limit(_))) => answer(
-            workbench.skip_look_again(&check.run_id, &reason_of(&error)),
-            &check.run_id,
-        ),
-        outcome => answer(outcome, &check.run_id),
-    }
+    result
 }
 
-/// Logs an answer the core did not take; a check it already ended (`NotFound`) is not a failure.
-fn answer(outcome: Result<(), WorkbenchError>, run_id: &str) {
-    match outcome {
-        Ok(()) | Err(WorkbenchError::NotFound(_)) => {}
-        Err(error) => crate::log::warning(
-            "desktop.look_again",
-            format_args!("the check of run {run_id} was not answered ({})", error.code()),
-        ),
-    }
-}
+/// The longest one screen may take to load with its fonts (design §10).
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
+const READY_TIMEOUT: Duration = Duration::from_secs(15);
+/// What a screen still needs after its load: the capture itself (5 s at most) and the size check.
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
+const CAPTURE_RESERVE: Duration = Duration::from_secs(6);
 
-/// A refusal's message as a reason the core accepts (at most 256 characters, not blank).
+/// A refusal's message as a reason shown with a missing picture (at most 256 characters, not
+/// blank).
 fn reason_of(error: &WorkbenchError) -> String {
     let message = peer_spec_core::WorkbenchFailure::from(error).message;
     let reason: String = message.trim().chars().take(256).collect();
     if reason.is_empty() {
-        "the pictures were refused".to_owned()
+        "the design was refused".to_owned()
     } else {
         reason
     }
@@ -272,8 +228,11 @@ fn page_focused(capture: &DesignCapture, window: &tauri::WebviewWindow) -> bool 
         Ok(result) => result["result"]["value"] == serde_json::Value::Bool(true),
         Err(failure) => {
             crate::log::warning(
-                "desktop.look_again",
-                format_args!("the focus of window {} could not be read: {failure}", window.label()),
+                "desktop.look",
+                format_args!(
+                    "the focus of window {} could not be read: {failure}",
+                    window.label()
+                ),
             );
             false
         }
@@ -306,13 +265,16 @@ fn give_focus_back(app: &AppHandle, focused: &tauri::WebviewWindow) {
         .and_then(|()| tauri::Webview::set_focus(focused.as_ref()));
     if let Err(error) = restored {
         crate::log::warning(
-            "desktop.look_again",
-            format_args!("the focus could not be given back after the capture window opened: {error}"),
+            "desktop.look",
+            format_args!(
+                "the focus could not be given back after the capture window opened: {error}"
+            ),
         );
     }
 }
 
 /// The open capture window and how to drive its page; closed by [`Self::close`].
+// TODO(SPEC-035 T6): used by the look tool's render flow once it is wired.
 pub(crate) struct CaptureWindow {
     window: tauri::WebviewWindow,
     #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -320,10 +282,10 @@ pub(crate) struct CaptureWindow {
 }
 
 impl CaptureWindow {
-    /// Opens the capture window and waits until its page can show a design. Errors: the reason
-    /// the check is skipped with, for people ("No window could render it: …").
+    /// Opens the capture window and waits until its page can show a design. Errors: why no window
+    /// could render it, for people.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
-    fn open(app: &AppHandle) -> Result<Self, String> {
+    pub(crate) fn open(app: &AppHandle) -> Result<Self, String> {
         let unavailable = |detail: &dyn std::fmt::Display| {
             format!("the window that renders it could not be opened ({detail})")
         };
@@ -352,15 +314,15 @@ impl CaptureWindow {
             give_focus_back(app, &focused);
         }
         opened.map_err(|failure| {
-            // A window whose page never became ready is not kept for the next check.
+            // A window whose page never became ready is not kept for the next look.
             let _ = window.destroy();
             unavailable(&failure)
         })
     }
 
-    /// No capture on this platform yet (macOS, REQ-190): every check is skipped with the reason.
+    /// No capture on this platform yet (macOS, REQ-190): every look gets the reason.
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    fn open(_app: &AppHandle) -> Result<Self, String> {
+    pub(crate) fn open(_app: &AppHandle) -> Result<Self, String> {
         Err(super::CaptureFailure::Unsupported.to_string())
     }
 
@@ -388,12 +350,13 @@ impl CaptureWindow {
         }
     }
 
-    /// The picture of one screen of the agent's copy at the check's size, or why there is none.
-    fn picture(
+    /// The picture of the screen of `look` (relative to its specification's folder) in the run's
+    /// working folder at the look's size, or why there is none; `deadline` bounds its load and
+    /// capture.
+    pub(crate) fn picture(
         &self,
         workbench: &Workbench,
-        check: &LookAgainCheck,
-        screen: &LookAgainScreen,
+        look: &PendingLook,
         deadline: Instant,
     ) -> CaptureResult {
         let label = crate::app_windows::DESIGN_CAPTURE;
@@ -401,11 +364,11 @@ impl CaptureWindow {
             label,
             &crate::content::origin_of(crate::content::DESIGN_SCHEME),
             peer_spec_core::DesignViewRequest {
-                specification_id: check.specification_id.clone(),
-                relative_path: screen.screen_path.clone(),
+                specification_id: look.specification_id.clone(),
+                relative_path: look.screen_path.clone(),
                 source: peer_spec_core::DesignViewSource::AgentCopy {
-                    run_id: check.run_id.clone(),
-                    variant: screen.variant,
+                    run_id: look.run_id.clone(),
+                    variant: None,
                 },
                 replaces: None,
             },
@@ -420,7 +383,7 @@ impl CaptureWindow {
                 ));
             }
         };
-        let result = self.render(workbench, check, &view, deadline);
+        let result = self.render(workbench, (look.width, look.height), &view, deadline);
         workbench.end_design_view(label, &view.view_id);
         match result {
             Ok(bytes) => CaptureResult::Captured(bytes),
@@ -428,16 +391,15 @@ impl CaptureWindow {
         }
     }
 
-    /// Shows `view` at the check's size, waits for its load and fonts and captures it.
+    /// Shows `view` at `width` × `height`, waits for its load and fonts and captures it.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     fn render(
         &self,
         workbench: &Workbench,
-        check: &LookAgainCheck,
+        (width, height): (u32, u32),
         view: &peer_spec_core::DesignView,
         deadline: Instant,
     ) -> Result<Vec<u8>, LookFailure> {
-        let (width, height) = (check.viewport.width, check.viewport.height);
         self.engine.call(
             "Emulation.setDeviceMetricsOverride",
             serde_json::json!({
@@ -509,33 +471,32 @@ impl CaptureWindow {
     fn render(
         &self,
         _workbench: &Workbench,
-        _check: &LookAgainCheck,
+        _size: (u32, u32),
         _view: &peer_spec_core::DesignView,
         _deadline: Instant,
     ) -> Result<Vec<u8>, LookFailure> {
         Err(LookFailure::Capture(super::CaptureFailure::Unsupported))
     }
 
-    /// Closes the window once no check is left; its views end and its observer is forgotten when
+    /// Closes the window once no look is left; its views end and its observer is forgotten when
     /// it is destroyed (`lib.rs`).
-    fn close(self) {
+    pub(crate) fn close(self) {
         if let Err(error) = self.window.destroy() {
             crate::log::warning(
-                "desktop.look_again",
+                "desktop.look",
                 format_args!("could not close the capture window: {error}"),
             );
         }
     }
 }
 
-/// Why one screen of the agent's copy has no picture; its text follows "Couldn't look at the
-/// result: " when no screen has one.
+/// Why one screen of the agent's copy has no picture.
 #[derive(Debug)]
 enum LookFailure {
     /// The design did not report its load and fonts in time.
     #[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
     NotReady(Duration),
-    /// The check's time ran out before this screen.
+    /// The look's time ran out before this screen.
     #[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
     OutOfTime,
     Capture(super::CaptureFailure),

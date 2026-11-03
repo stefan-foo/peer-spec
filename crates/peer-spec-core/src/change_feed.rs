@@ -173,12 +173,10 @@ pub enum ChangeKind {
     /// again (Check again, the sign-in refresh, sign-in or sign-out). Not versioned and not tied to
     /// a commit (the setup is held in memory); re-read `Workbench::latest_agent_setup`.
     AgentSetupChanged {},
-    /// A look-again check of the agent run `run_id` is pending (SPEC-024 REQ-185): the host
-    /// renders and captures the agent's copy of its screens and answers with
-    /// `Workbench::attach_look_again_pictures` or `Workbench::skip_look_again`. Published once
-    /// per check after its row was committed; not versioned. After a `Resync` the host reads the
-    /// pending checks again (`Workbench::pending_look_again_checks`).
-    LookAgainRequested { run_id: String },
+    /// An agent asked to look at a design screen (SPEC-035 D7). Not versioned and not tied to a
+    /// commit (the look is held in memory); the host renders the looks of
+    /// `Workbench::pending_looks` and answers each with `Workbench::answer_look`.
+    LookRequested { look_id: String },
     /// Notices were missed or cannot be described; re-read every visible snapshot.
     Resync,
 }
@@ -208,8 +206,6 @@ pub enum SettingsArea {
     Collaboration,
     /// "Let others talk to my agent" and its per-person overrides (SPEC-018 REQ-115.4).
     AgentTalk,
-    /// The look-again switch's default for new design requests (SPEC-024 D14).
-    DesignLookAgain,
     /// The installed extensions and whether each is on (`plugins.json`, SPEC-022).
     Plugins,
     /// Whether the desktop app checks for updates by itself (`update-checks.json`, SPEC-013).

@@ -16,7 +16,7 @@
 //! - [`custom_properties`] and [`edit`]: a design's tokens and the person's direct edits
 //!   (REQ-180), written as own changes.
 //! - [`request_context`] and [`guide`]: what an agent turn receives about a design request.
-//! - [`look_again`]: the look-again pass after an agent changed a requested design (REQ-185).
+//! - [`look`]: the agent's look at a design through Peer Spec's own tools (SPEC-035 D7).
 //! - [`option_previews`]: the design context an agent's option previews show in, in a design
 //!   discussion (SPEC-035 T13).
 //! - [`canvas`]: `.canvas` files arranging designs as screens, and their map for agents
@@ -32,7 +32,7 @@ pub(crate) mod canvas;
 pub(crate) mod custom_properties;
 pub(crate) mod edit;
 pub(crate) mod guide;
-pub(crate) mod look_again;
+pub(crate) mod look;
 pub(crate) mod option_previews;
 pub(crate) mod pictures;
 pub(crate) mod request_context;

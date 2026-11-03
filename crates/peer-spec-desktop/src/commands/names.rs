@@ -49,8 +49,6 @@ macro_rules! application_commands {
             preferences::reading_history,
             preferences::recent_specifications,
             preferences::record_document_reading,
-            preferences::design_look_again,
-            preferences::save_design_look_again,
             window_selection::last_selected_specification,
             window_selection::save_last_selected_specification,
             projects::add_project,

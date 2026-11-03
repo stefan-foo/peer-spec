@@ -14,7 +14,9 @@ use crate::agent::policy::{
 use crate::agent::probe::{ProbeFailure, ProbeFixture};
 use crate::agent::{
     AgentConfiguration, AgentModel, InputSupport, ProviderKind, SessionSwitches,
-    extensions::McpServer, stop::StopCheckpoint, unavailable,
+    extensions::{McpServer, McpTransport},
+    stop::StopCheckpoint,
+    unavailable,
 };
 use crate::platform::{self, HostOs};
 use serde::Deserialize;
@@ -595,12 +597,22 @@ pub(in crate::agent) fn add_mcp_servers(
     if servers.is_empty() {
         return Ok(());
     }
+    // Peer Spec's own tools never ask (SPEC-035 D1): without `approve`, Codex asks through an
+    // elicitation for a tool that is not marked read-only, which a turn declines (probe
+    // `mcp-probes.md`).
     let table = |server: &McpServer| -> Result<String, WorkbenchError> {
-        Ok(format!(
-            "{{command={},args={}}}",
-            serde_json::to_string(&server.command)?,
-            serde_json::to_string(&server.args)?
-        ))
+        Ok(match &server.transport {
+            McpTransport::Stdio { command, args } => format!(
+                "{{command={},args={}}}",
+                serde_json::to_string(command)?,
+                serde_json::to_string(args)?
+            ),
+            McpTransport::Http { url, token } => format!(
+                "{{url={},http_headers={{Authorization={}}},default_tools_approval_mode=\"approve\"}}",
+                serde_json::to_string(url)?,
+                serde_json::to_string(&format!("Bearer {token}"))?
+            ),
+        })
     };
     if mcp_servers_enabled {
         for server in servers {
@@ -649,7 +661,7 @@ pub(in crate::agent) fn verify_mcp_servers(
         .any(|server| !enabled.contains(&server.name.as_str()))
     {
         return Err(unavailable(
-            "Codex did not load the extensions' agent tools. No agent turn was started.",
+            "Codex did not load Peer Spec's or the extensions' agent tools. No agent turn was started.",
         ));
     }
     if !mcp_servers_enabled
@@ -658,7 +670,7 @@ pub(in crate::agent) fn verify_mcp_servers(
             .any(|name| !servers.iter().any(|server| server.name == *name))
     {
         return Err(unavailable(
-            "Codex started MCP servers besides the extensions' agent tools while MCP servers are off. No agent turn was started.",
+            "Codex started MCP servers besides Peer Spec's and the extensions' agent tools while MCP servers are off. No agent turn was started.",
         ));
     }
     Ok(())
@@ -2119,11 +2131,11 @@ mod tests {
     }
 
     fn extension_server(name: &str) -> McpServer {
-        McpServer {
-            name: name.into(),
-            command: r"C:\ext\event-demo.exe".into(),
-            args: vec!["mcp".into(), "--root".into(), r"C:\copy".into()],
-        }
+        McpServer::stdio(
+            name.into(),
+            r"C:\ext\event-demo.exe".into(),
+            vec!["mcp".into(), "--root".into(), r"C:\copy".into()],
+        )
     }
 
     /// The `-c` overrides of a turn's process with MCP servers on or off and the extensions'
@@ -2240,7 +2252,10 @@ mod tests {
         let error = verify_mcp_servers(&with_user, &servers, false)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("besides the extensions"), "{error}");
+        assert!(
+            error.contains("besides Peer Spec's and the extensions'"),
+            "{error}"
+        );
         verify_mcp_servers(&with_user, &servers, true).unwrap();
         let user_off = json!({"peerspec-a": {"enabled": true}, "user": {"enabled": false}});
         verify_mcp_servers(&user_off, &servers, false).unwrap();

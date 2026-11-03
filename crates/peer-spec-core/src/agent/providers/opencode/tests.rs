@@ -642,11 +642,11 @@ fn opencode_acp_launch_allows_only_the_extension_tools_it_is_given() {
         content["permission"],
         serde_json::from_str::<serde_json::Value>(permissions).unwrap()
     );
-    let server = crate::agent::extensions::McpServer {
-        name: "peerspec-flow".into(),
-        command: "/extensions/flow/event-demo".into(),
-        args: vec!["mcp".into(), "--root".into(), "/copy".into()],
-    };
+    let server = crate::agent::extensions::McpServer::stdio(
+        "peerspec-flow".into(),
+        "/extensions/flow/event-demo".into(),
+        vec!["mcp".into(), "--root".into(), "/copy".into()],
+    );
     let (with_arguments, with_environment) = acp_launch(&scratch, &[server]);
     assert_eq!(with_arguments, arguments);
     let mut allowed: serde_json::Value = serde_json::from_str(permissions).unwrap();

@@ -515,6 +515,16 @@ impl Workbench {
         // Compact resumes only compatible tools. A changed set needs a normal turn first,
         // which can restart the provider and replay the captured discussion.
         let extensions = capture::extensions_for_conversation(&self.core, conversation_id)?;
+        // A specification discussion's context has Peer Spec's own tools in every session, so
+        // its compaction keeps the same servers (and Claude Code keeps its process).
+        let peer_spec_tools = match &owner {
+            DiscussionOwner::Specification { .. } => Some(
+                self.core
+                    .peer_spec_tools()
+                    .offer(&self.core, &target.context_id)?,
+            ),
+            DiscussionOwner::Project { .. } => None,
+        };
         let place = SessionPlace {
             repository: &repository,
             capture: &capture,
@@ -525,6 +535,7 @@ impl Workbench {
             extensions: &extensions,
             parent_workspace: None,
             access: super::continuity::bound_access(&target.boundary),
+            peer_spec_tools: peer_spec_tools.as_ref(),
         };
         let outcome = match provider {
             ProviderKind::Codex => {

@@ -10,7 +10,7 @@
 // because direct edits are off while a result shows); a result that also changes `requirements.md` opens "Keep
 // the design and 1 more file" first (SCN-553). With auto-accept on the design bar shows an "Applied" chip and no
 // result bar; its popover "Applied by your agent" has Undo and Changes, the change is outlined while it is open,
-// and Undo restores the file (SCN-584, SPEC-034 D6). Look-again is off throughout. Needs fake-codex.
+// and Undo restores the file (SCN-584, SPEC-034 D6). Needs fake-codex.
 
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -232,7 +232,6 @@ export async function run(app) {
   const requests = join(app.runDirectory, "codex-requests.jsonl");
   const release = join(app.runDirectory, "release-turn");
   await installFakeProvider(app, "Made the pay button blue.", { requests, releaseFile: release, workspaceSteps: [{ write: { path: SELECT, contents: CHANGED } }] });
-  await invoke(window, "save_design_look_again", { preference: { look_again: false } });
   await invoke(window, "discover_agent", { operation_id: randomUUID() });
   const specification = await fixtureSpecification(window);
   await openSelect(window);
@@ -339,7 +338,6 @@ export async function run(app) {
     fileName: "provider-two",
     workspaceSteps: [{ write: { path: SELECT, contents: CHANGED } }, { write: { path: "requirements.md", contents: requirementsAfter } }],
   });
-  await invoke(window, "save_design_look_again", { preference: { look_again: false } });
 
   // SCN-582: the pending result survives a restart and its bar shows again when its screen opens.
   await app.restart();
