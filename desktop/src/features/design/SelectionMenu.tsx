@@ -60,6 +60,14 @@ export interface ElementEdits {
   remove?: SelectionAction;
 }
 
+/** Moving the selection along the element tree (REQ-179.1); none for an area or a whole screen. */
+export interface ElementMoves {
+  /** Selects the element that holds the selection (`[`). */
+  parent: () => void;
+  /** Selects the first child with its own source location (`]`). */
+  child: () => void;
+}
+
 /** The actions of the selection menu. */
 export interface SelectionMenuActions {
   /** Sends the request as Variations: three alternatives of the selection (REQ-230.1). */
@@ -72,6 +80,8 @@ export interface SelectionMenuActions {
   more: MoreActions;
   /** Style, Text and Remove; only for an element. */
   edits: ElementEdits;
+  /** Select parent and Select child; only for an element. */
+  moves?: ElementMoves;
 }
 
 /**
@@ -79,7 +89,8 @@ export interface SelectionMenuActions {
  * the selection offers besides the request itself, which the open composer sends. Variations
  * (REQ-230), Another place, with a design system Component, then Add states, Fill with realistic
  * content, Check at other sizes and, on a canvas, Link to screen (D37), then the direct edits Style,
- * Text and Remove (element only).
+ * Text and Remove and Select parent and Select child, which show their `[` and `]` keys (element
+ * only).
  */
 export function SelectionMenu({
   variations,
@@ -88,6 +99,7 @@ export function SelectionMenu({
   onComponent,
   more,
   edits,
+  moves,
 }: SelectionMenuActions) {
   const [open, setOpen] = useState(false);
   const entry = (item: SelectionAction, label: string, separated = false): MenuAction => ({
@@ -144,6 +156,13 @@ export function SelectionMenu({
     const action = edits[name];
     if (action !== undefined) editEntries.push(entry(action, label, editEntries.length === 0));
   }
+  const moveEntries: MenuAction[] =
+    moves === undefined
+      ? []
+      : [
+          { label: "Select parent", separated: true, shortcut: "[", onSelect: moves.parent },
+          { label: "Select child", shortcut: "]", onSelect: moves.child },
+        ];
   return (
     <MenuButton
       label="More selection actions"
@@ -157,6 +176,7 @@ export function SelectionMenu({
         ...componentEntry,
         ...moreEntries,
         ...editEntries,
+        ...moveEntries,
       ]}
     />
   );

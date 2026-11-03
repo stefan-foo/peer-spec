@@ -17,7 +17,6 @@ import {
   elementOf,
   maximumPlaces,
   standInReason,
-  starters,
 } from "./designSelection";
 import {
   type ComponentActions,
@@ -62,15 +61,13 @@ export interface DialogDesignSystem {
 
 /**
  * The selection's request: the comment box is open as soon as an element or area is selected, and
- * the field has the keyboard. The quote line names the element and design and ends with the parent
- * and child controls, the "…" menu (Variations, Another place, Component, the more requests, and
- * the element's direct edits Style, Text and Remove) and the close control. The To chip, attachments
- * and Send belong to the composer, whose empty field shows the starters as placeholder-style lines
- * (D13) that a click puts in the field without sending. The composer is the
+ * the field has the keyboard. The quote line names the element and design and ends with the "…" menu
+ * (Variations, Another place, Component, the more requests, the element's direct edits Style, Text
+ * and Remove, and Select parent and Select child with their `[` and `]` keys) and the close
+ * control. The To chip, attachments and Send belong to the composer. The composer is the
  * unposted inline discussion on the element; with `design` its Send posts the design request: the
  * kept places, the note and this selection as the last place. Escape closes the selection and keeps unsent words
- * with the element. On an area (REQ-236) the quote line reads “Area · ‹design›”, the menu has no
- * element actions and the line no parent control.
+ * with the element. On an area (REQ-236) the quote line reads “Area · ‹design›”, the menu has no element actions.
  */
 export function SelectionDialog({
   selection,
@@ -322,6 +319,7 @@ export function SelectionDialog({
         linkToScreen: linkToScreen ?? null,
       }}
       edits={element === null ? {} : edits}
+      {...(element === null ? {} : { moves: { parent: onSelectParent, child: onSelectChild } })}
     />
   );
 
@@ -354,24 +352,6 @@ export function SelectionDialog({
           )}
           {reason !== null && <span className="design-selection-reason">{reason}</span>}
           <span className="design-selection-parent">
-            {element !== null && (
-              <>
-                <IconButton
-                  size="mini"
-                  label="Select parent"
-                  shortcut="["
-                  icon={<Icon name="parentElement" size={10} />}
-                  onClick={onSelectParent}
-                />
-                <IconButton
-                  size="mini"
-                  label="Select child"
-                  shortcut="]"
-                  icon={<Icon name="disclosureExpanded" size={10} />}
-                  onClick={onSelectChild}
-                />
-              </>
-            )}
             {menu}
             <IconButton size="mini" label="Clear selection" icon={<Icon name="close" size={10} />} onClick={onCancel} />
           </span>
@@ -382,11 +362,10 @@ export function SelectionDialog({
           placeholder={
             componentRequest?.action === "ComponentEdit"
               ? `What should change in ${componentRequest.component}?`
-              : `Comment, or ask the agent about this ${element !== null ? "element" : place.kind}…`
+              : "Comment"
           }
           // The field takes the focus once the composer is loaded (a disabled field cannot).
           focusRequest={snapshot.loaded && !selection.restored ? 1 : 0}
-          suggestions={starters[place.kind]}
           onPosted={onPosted}
         />
       </div>

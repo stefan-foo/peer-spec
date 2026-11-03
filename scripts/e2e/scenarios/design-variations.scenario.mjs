@@ -1,6 +1,6 @@
 // SPEC-024 T5.7 (REQ-230, SCN-554, SCN-555): variations. Variations in the selection dialog's "…" menu sends a
 // request for three alternatives of the selected button; the agent (fake-codex) writes them in its place inside
-// the variation markup. The result then shows alternative 1 in place with ‹ 1 / 3 ›, Keep this, Discard, Try again and Changes; › shows
+// the variation markup. The result then shows alternative 1 in place with ‹ 1 / 3 ›, Keep this and Discard (Try again and Changes are in the "…" menu); › shows
 // alternative 2 (the frame never carries the markup); Keep this writes a file holding only alternative 2 without
 // any `data-ps-` attribute and starts no agent turn (SCN-554). A Variations request whose agent wrote no markup
 // shows an ordinary result that says "No variations found" (SCN-555). Screenshots light and dark at 1400 and
@@ -148,7 +148,7 @@ export async function run(app) {
     return bar?.count === "1 / 3" && bar.buttons.some((button) => button.label === "Keep this") ? bar : null;
   }, { timeout: 90_000 });
   check(first.inside, "The result bar leaves the window.");
-  for (const label of ["Previous variation", "Next variation", "Discard", "Try again", "Changes"]) {
+  for (const label of ["Previous variation", "Next variation", "Discard", "More result actions"]) {
     check(first.buttons.some((button) => button.label === label), `The bar offers ${JSON.stringify(first.buttons)}; ${label} is missing.`);
   }
   await waitForAlternative(window, 0);
