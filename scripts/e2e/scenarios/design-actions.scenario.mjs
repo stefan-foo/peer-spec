@@ -125,7 +125,6 @@ export async function run(app) {
   await addFixtureProject(app);
   const requests = join(app.runDirectory, "codex-requests.jsonl");
   await installFakeProvider(app, "Noted.", { requests });
-  await invoke(window, "save_design_look_again", { preference: { look_again: false } });
   await invoke(window, "discover_agent", { operation_id: randomUUID() });
   const specification = await fixtureSpecification(window);
   await openDesign(window, SELECT);

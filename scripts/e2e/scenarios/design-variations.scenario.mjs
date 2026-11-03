@@ -1,7 +1,6 @@
 // SPEC-024 T5.7 (REQ-230, SCN-554, SCN-555): variations. Variations in the selection dialog's "…" menu sends a
 // request for three alternatives of the selected button; the agent (fake-codex) writes them in its place inside
-// the variation markup. The look-again pass posts one Peer Spec message with a picture of each alternative. The
-// result then shows alternative 1 in place with ‹ 1 / 3 ›, Keep this, Discard, Try again and Changes; › shows
+// the variation markup. The result then shows alternative 1 in place with ‹ 1 / 3 ›, Keep this, Discard, Try again and Changes; › shows
 // alternative 2 (the frame never carries the markup); Keep this writes a file holding only alternative 2 without
 // any `data-ps-` attribute and starts no agent turn (SCN-554). A Variations request whose agent wrote no markup
 // shows an ordinary result that says "No variations found" (SCN-555). Screenshots light and dark at 1400 and
@@ -20,7 +19,7 @@ import { DESIGN_FRAME, DIALOG, SELECT, chooseSelectionMenuEntry, dialogState, en
 
 export const name = "design-variations";
 export const description =
-  "variations: the \"…\" menu's Variations, look-again pictures of all three, ‹ n / 3 › in place, Keep this keeps only the chosen alternative with no turn, and \"No variations found\"";
+  "variations: the \"…\" menu's Variations, ‹ n / 3 › in place, Keep this keeps only the chosen alternative with no turn, and \"No variations found\"";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "design-select", "designs", "select.html");
 const ORIGINAL = readFileSync(FIXTURE, "utf8");
@@ -126,7 +125,6 @@ export async function run(app) {
   await addFixtureProject(app);
   const requests = join(app.runDirectory, "codex-requests.jsonl");
   await installFakeProvider(app, "Here are three ways to pay.", { requests, workspaceSteps: [{ write: { path: SELECT, contents: VARIED } }] });
-  await invoke(window, "save_design_look_again", { preference: { look_again: true } });
   await invoke(window, "discover_agent", { operation_id: randomUUID() });
   const specification = await fixtureSpecification(window);
   await openDesign(window, SELECT);
@@ -134,18 +132,15 @@ export async function run(app) {
   await pinDiscussionsPanel(window);
   await enterDesignMode(window);
 
-  // The request asks for three variations; the look-again pass pictures all three.
+  // The request asks for three variations.
   await requestVariations(window);
-  const looked = await window.waitUntil("the look-again pictures", async () => {
+  const request = await window.waitUntil("the request message", async () => {
     const discussion = (await discussions(window, specification.id))[0];
     if (discussion === undefined) return null;
     const messages = await messagesOf(window, discussion.id);
-    const peerSpec = messages.find((message) => message.author === "PeerSpec");
-    return peerSpec === undefined ? null : { discussion, messages, peerSpec };
+    return messages.find((message) => message.author === "LocalHuman") ?? null;
   }, { timeout: 90_000 });
-  const request = looked.messages.find((message) => message.author === "LocalHuman");
-  check(request?.body === "Show three variations of this", `The request reads ${JSON.stringify(request?.body)}.`);
-  check(looked.peerSpec.attachments.length === 3, `The look-again message has ${String(looked.peerSpec.attachments.length)} pictures (${looked.peerSpec.body}); expected one per alternative.`);
+  check(request.body === "Show three variations of this", `The request reads ${JSON.stringify(request.body)}.`);
 
   // SCN-554: the result shows alternative 1 in place with ‹ 1 / 3 ›.
   const first = await window.waitUntil("the variation result's bar", async () => {
@@ -188,7 +183,6 @@ export async function run(app) {
 
   // SCN-555: without the markup the result is ordinary and says "No variations found".
   await installFakeProvider(app, "Made it blue instead.", { requests, fileName: "provider-plain", workspaceSteps: [{ write: { path: SELECT, contents: PLAIN } }] });
-  await invoke(window, "save_design_look_again", { preference: { look_again: false } });
   await app.restart();
   const restarted = app.window;
   const restored = await restarted

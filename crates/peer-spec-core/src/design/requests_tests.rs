@@ -121,7 +121,6 @@ impl Fixture {
             preferences: ComposerPreferences::default(),
             visibility: DiscussionVisibility::Everyone,
             viewport: viewport(),
-            look_again: true,
             places,
         }
     }

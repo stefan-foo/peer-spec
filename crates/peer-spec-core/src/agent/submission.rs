@@ -873,36 +873,21 @@ impl Workbench {
     }
 }
 
-/// A turn the app starts on its own (the look-again turn, SPEC-024 REQ-185), prepared without the
-/// writer as a submission's turn is ([`Workbench::prepare_app_turn`]).
+/// A turn the app starts on its own (Try again on a design result, SPEC-024 D63), prepared without
+/// the writer as a submission's turn is ([`Workbench::prepare_retry_turn`]).
 pub(crate) struct AppTurn(TurnPreparation);
 
 /// An app turn admitted inside a transaction; [`Workbench::launch_app_turn`] starts it (or wakes
 /// the editing queue that holds it) after the commit.
 pub(crate) struct AdmittedAppTurn {
     effect: Effect,
-    /// The run (or queued job) identity.
-    pub run_id: String,
 }
 
 impl Workbench {
-    /// Prepares a turn the app starts itself in a discussion of `owner` with `choice` (the run
-    /// it follows keeps its model), without the writer.
-    pub(crate) fn prepare_app_turn(
-        &self,
-        owner: &crate::conversations::DiscussionOwner,
-        choice: AgentChoice,
-    ) -> AppTurn {
-        AppTurn(TurnPreparation::prepare(
-            &self.core,
-            capture::AdmissionContext::prepare_for_owner(&self.core, owner),
-            Some(choice),
-        ))
-    }
-
-    /// [`Self::prepare_app_turn`] for Try again on a design result (SPEC-024 D63): the turn acts on
-    /// its triggering request message again, its words as the request, although the discussion's
-    /// context already received that message.
+    /// Prepares the turn of Try again on a design result (SPEC-024 D63) in a discussion of
+    /// `owner` with `choice` (the run it follows keeps its model), without the writer: the turn
+    /// acts on its triggering request message again, its words as the request, although the
+    /// discussion's context already received that message.
     pub(crate) fn prepare_retry_turn(
         &self,
         owner: &crate::conversations::DiscussionOwner,
@@ -948,7 +933,6 @@ impl Workbench {
         )?;
         Ok(AdmittedAppTurn {
             effect: started_or_queued(acted, None).1,
-            run_id: run_id.to_owned(),
         })
     }
 

@@ -84,8 +84,8 @@ pub(super) struct Delivered {
     /// pictures (`DesignRequestContext::request_digest`).
     #[serde(default)]
     pub design_request_digest: Option<String>,
-    /// The pictures of the last design message the context received, which a look-again turn
-    /// brings without a new request. Left out of the record when the context holds none.
+    /// The pictures of the last design message the context received, which a later turn of the
+    /// same request may bring without the request. Left out of the record when the context holds none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub design_pictures_digest: Option<String>,
     /// The design guide's rules the context received (REQ-187.2, `DesignGuide::rules`); each

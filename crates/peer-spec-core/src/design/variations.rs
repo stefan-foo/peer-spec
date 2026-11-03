@@ -12,7 +12,7 @@
 //!
 //! Depends on [`super::source_map`] for the markup, `review` and `agent::workspace` for the
 //! proposal and the agent's copy, and [`super::results`] for the refusals a result's decisions
-//! share; nothing depends on it but the views, the results, the look-again pass and the
+//! share; nothing depends on it but the views, the results and the
 //! acceptance of `review`, which refuses accepting a variation result whole.
 use super::source_map::{ElementEnd, ElementId, ProbeScript, SourceElement, SourceMap};
 use crate::review::{Entry, ProposalOrigin, ProposalStatus, proposal_record};
@@ -302,7 +302,7 @@ impl Workbench {
     ///
     /// Errors: `InvalidInput` for a variant other than 1–3 or a proposal without exactly one
     /// screen holding variations; `NotFound` for an unknown proposal; `Conflict` while a turn of
-    /// the discussion runs or waits ("still cooking") or its look-again check is pending, for a
+    /// the discussion runs or waits ("still cooking"), for a
     /// proposal that is no longer the current pending one, is not this device's agent's or
     /// whose copy no longer holds it, and every refusal of the acceptance (the re-derived
     /// proposal then stays pending).

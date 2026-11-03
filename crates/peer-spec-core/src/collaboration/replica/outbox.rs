@@ -827,7 +827,7 @@ impl Follow<'_> {
     }
 
     /// The person's and their own agents' new messages in shared discussions. Peer Spec's own
-    /// messages (a look-again check, SPEC-024) stay on this device.
+    /// messages (stored by the removed look-again pass, SPEC-024) stay on this device.
     fn messages(&mut self) -> Result<(), WorkbenchError> {
         let mut query = self.connection.prepare(&format!(
             "SELECT m.id,m.conversation_id,m.actor,v.body,m.replies_to FROM messages m
