@@ -24,6 +24,7 @@ merged into it again once its validation finishes.
 | T7 | Add-on notes and scenarios | D10 | with T4 and T5 | pending |
 | T10 | Instructions in place of prompt templates (core and Settings) | D11 | with T5 | pending |
 | T9 | Git branches in one popover (no separate dialog) | user request 2026-11-03 | ui-git | done (typecheck only) |
+| T13 | Inline design options: previews in the design's context, the choice sent with its HTML, guide line | user request 2026-11-03 | design-options | done (typecheck only) |
 | T8 | Validation, docs, review, merge | all | main session | pending |
 
 ## Hand-offs between lanes
@@ -46,3 +47,14 @@ merged into it again once its validation finishes.
   - Check the popover in screenshots `00`, `04`, `05`, `09` and `10`.
   - Check that the ContextMenu key doesn't open a native menu.
   - Check where the popover lands when the navigator is hidden.
+
+**From T13** (`spec035/design-options`, typecheck only):
+
+- **For T8:**
+  - Regenerate `renderer/protocol.json` (new `data-ps-option-context` and `maximumOptionContextBytes`): set
+    `PEER_SPEC_UPDATE_RENDERER_PROTOCOL=1`, then `pwsh scripts/test-core.ps1 -p peer-spec-core renderer_protocol`.
+    The renderer needs it before previews get their design context.
+  - Run `pwsh scripts/test-core.ps1 -p peer-spec-core option_previews`, `options_block`,
+    `an_option_choice_is_sent_once`, `a_design_discussions_option_previews_show_in_the_designs_context`,
+    `an_open_ended_request_may_be_answered_with_options`, `peer_tokens` and `reader::`.
+  - Run e2e `design-options` (new) and `options`; check screenshots `01`–`04` of both.
