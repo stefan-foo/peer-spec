@@ -303,6 +303,7 @@
     "allow-reject-proposal",
     "allow-proposal-revertibility",
     "allow-revert-proposal",
+    "allow-undo-turn-change",
     "allow-recovery-blockers",
     "allow-resolve-source-operation",
     "allow-discard-creation",
