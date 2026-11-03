@@ -123,3 +123,18 @@ handling goes ahead.
   - `fake-provider.mjs` (Auto review policy).
 - `composer-approvals` was deleted.
 - Activity's **Options** dialog was removed: Conflict handling was its only setting.
+
+**Coordinator decisions after T4** (2026-11-03):
+
+- **Per-file Reject of a pending proposal is dropped.** Accepting whole files or passages on the review page, then Reject
+  for the rest, already gives the same result. Adding it would mean a new persistence contract for partly rejected
+  proposals, with no visible gain.
+- **Extension before/after previews on the review page become T14**, after T5. The work is a host route that answers a
+  review-mode viewer's `plugin_request` read-only from the change's before and after objects, plus the review page
+  mounting the viewer for each side (the viewer is already `DocumentEntry.viewer`).
+- **Known limits of in-place turns, recorded for T8:**
+  - The person's own edits during the turn are attributed to the agent.
+  - A crash during a turn records no turn change; local history still has the edits.
+  - Variations at in-place access replace the context twice.
+  - Case-only renames on Windows refuse Undo.
+  - The two `ProvidersPage.test.ts` failures (T1) go to T5.
