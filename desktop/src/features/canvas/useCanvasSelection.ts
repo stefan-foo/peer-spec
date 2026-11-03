@@ -8,7 +8,7 @@ import type {
   PlaceBounds,
 } from "../../generated/bindings";
 import { postToDesignFrame } from "../../ipc/design";
-import type { BarTool } from "../design/DesignBar";
+import type { CanvasBarTool } from "../design/BarToolGroup";
 import {
   type PictureSending,
   maximumPictures,
@@ -92,9 +92,9 @@ export function useCanvasSelection({
   /** A double click on the selected element opens its screen (REQ-232.4). */
   onOpenScreen: (node: string) => void;
 }) {
-  const [tool, setTool] = useState<BarTool | null>(null);
+  const [tool, setTool] = useState<CanvasBarTool | null>(null);
   const activeTool = canComment ? tool : null;
-  const toggleTool = useCallback((chosen: BarTool) => {
+  const toggleTool = useCallback((chosen: CanvasBarTool) => {
     setTool((current) => (current === chosen ? null : chosen));
   }, []);
 

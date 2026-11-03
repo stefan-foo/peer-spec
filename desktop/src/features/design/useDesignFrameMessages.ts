@@ -4,6 +4,7 @@ import { runForwardedShortcut } from "../../app/appCommands";
 import { focusNextRegion } from "../../app/regionCycle";
 import type { DesignLink, DesignMessage, DesignView } from "../../generated/bindings";
 import { type DesignTool, postToDesignFrame } from "../../ipc/design";
+import type { DesignBarTool } from "./BarToolGroup";
 import { type DrawnBox, drawnBox, elementOf } from "./designSelection";
 import { type HoverMark, type PlaceReports, hoverMarkOf, reportsOf } from "./PlaceOverlay";
 import { type FrameArrival, useCheckedFrameMessages } from "./useCheckedFrameMessages";
@@ -57,8 +58,8 @@ export interface FrameMessageState {
   restoredPick: (offset: number) => boolean;
   /** An Escape the frame forwarded when nothing is selected; the reader decides what it ends. */
   onEscape: () => void;
-  /** V (A and R too): chooses Point, or leaves it (REQ-178.1, SPEC-034 D8). */
-  togglePoint: () => void;
+  /** V (A and R too) toggles Point (REQ-178.1, SPEC-034 D8). */
+  toggleTool: (tool: DesignBarTool) => void;
   cancelReattach: () => void;
   refreshAccounting: () => void;
   /** A clicked link, when the person did the clicking. */
@@ -83,7 +84,8 @@ export interface FrameMessageState {
  * The frame's scroll position is kept per design: every reload of the same design (an own change,
  * Tweaks, Undo, a flipped variation, a result arriving or kept) gets it back after `Ready`.
  * A drag with Point draws an area in the frame (`Drag`): the rectangle being dragged is drawn above
- * the frame and the released one is kept as an area place. Returns the hover (the element and its
+ * the frame and the released one is kept as an area place when the person just acted
+ * ({@link personJustActed}); a cancelled drag only clears the rectangle. Returns the hover (the element and its
  * component), the area being drawn, what the frame reported about its places and `[`/`]` as a
  * request to the frame.
  */
@@ -103,7 +105,6 @@ export function useDesignFrameMessages(
     latest.current = state;
   });
 
-
   /** `[` or `]`: asks the frame for the parent or first child of the selected element. */
   const moveSelection = useCallback(
     (key: string) => {
@@ -118,7 +119,7 @@ export function useDesignFrameMessages(
     [frame],
   );
 
-  const apply = (message: DesignMessage, acting: boolean) => {
+  const apply = (message: DesignMessage, acting: boolean, justActed: boolean) => {
       const now = latest.current;
       if ("Ready" in message) {
         // A newly loaded design (another revision, say after Remove) has not reported a hover or a drag yet.
@@ -145,11 +146,12 @@ export function useDesignFrameMessages(
         const { bounds, component } = message.Hover;
         setHover(now.tool === "select" ? hoverMarkOf(drawnBox(bounds), component) : null);
       } else if ("Drag" in message) {
-        const { area, done } = message.Drag;
-        const box = now.tool === "select" ? drawnBox(area) : null;
+        const { area, done, cancelled } = message.Drag;
+        const box = now.tool === "select" && !cancelled ? drawnBox(area) : null;
         setDrawing(done ? null : box);
-        // An area always adds to the request (SPEC-034 D8).
-        if (done && box !== null) now.selection.selectArea(box, true);
+        // An area always adds to the request (SPEC-034 D8). A design's script can post a drawn area
+        // too, but it cannot give itself a user activation: only a release the person just made keeps one.
+        if (done && box !== null && justActed) now.selection.selectArea(box, true);
       } else if ("Pick" in message) {
         now.selection.pick(message.Pick.pick, now.restoredPick(message.Pick.pick.offset));
       } else if ("Clear" in message) {
@@ -167,7 +169,7 @@ export function useDesignFrameMessages(
           const shell = now.shell();
           if (shell !== null) focusNextRegion(shell, key.shift ? -1 : 1);
         } else if (plain && pointKeys.has(key.key.toLowerCase())) {
-          if (now.designMode && now.canComment) now.togglePoint();
+          if (now.designMode && now.canComment) now.toggleTool("point");
         } else if (plain && relativeDirection(key.key) !== null) {
           moveSelection(key.key);
         } else if (plain && futureToolKeys.has(key.key)) {
@@ -186,7 +188,7 @@ export function useDesignFrameMessages(
       // Dropped and rejected messages, and keys nobody pressed, are acted on by nobody.
     };
 
-  const { failure, dismissFailure } = useCheckedFrameMessages<FrameArrival & { acting: boolean }>({
+  const { failure, dismissFailure } = useCheckedFrameMessages<FrameArrival & { acting: boolean; justActed: boolean }>({
     arrive: (source) => {
       const viewId = shown.current?.view.view_id;
       if (viewId === undefined || source !== frame.current?.contentWindow) return null;
@@ -195,11 +197,12 @@ export function useDesignFrameMessages(
         viewId,
         toolActive: latest.current.tool !== "none",
         acting: personIsActingIn(frame.current),
+        justActed: personJustActed(),
       };
     },
     isCurrent: (arrival) => shown.current?.view.view_id === arrival.viewId,
     apply: (arrival, message) => {
-      apply(message, arrival.acting);
+      apply(message, arrival.acting, arrival.justActed);
     },
     failureText: "A message from the design could not be checked",
   });

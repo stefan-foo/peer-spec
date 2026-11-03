@@ -19,8 +19,8 @@
 //! only its message's pictures ([`DesignRequestContext::request_digest`],
 //! [`DesignRequestContext::pictures_digest`]).
 use super::requests::{
-    DesignAction, DesignPlaceBox, DesignPlaceComponent, DesignPlaceTarget, DesignViewport,
-    StoredBlocked, StoredRequestPlace, stored_request,
+    DesignAction, DesignPlaceBox, DesignPlaceCell, DesignPlaceComponent, DesignPlaceTarget,
+    DesignViewport, StoredBlocked, StoredRequestPlace, parse_map, stored_request,
 };
 use super::source_map::SourceMap;
 use crate::design_protocol::PlaceReason;
@@ -397,19 +397,11 @@ pub(crate) struct ComponentContext {
     pub source_note: Option<String>,
     /// The table cell the element is or is in, when the component is its table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cell: Option<CellContext>,
+    pub cell: Option<DesignPlaceCell>,
     /// Which of the component's children holds the element, when it is not a cell or the
     /// component itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<ItemContext>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CellContext {
-    pub row: u32,
-    pub column: u32,
-    pub row_header: String,
-    pub column_header: String,
 }
 
 /// The element's child of the component: number `index` (from 1) of `of`.
@@ -595,11 +587,7 @@ fn place_context(
             let mut path = landmarks.path.clone();
             path.push(own);
             let bytes = retained_source(directory, place.anchor.original_revision())?;
-            let text = std::str::from_utf8(&bytes).map_err(|_| {
-                WorkbenchError::RecoveryRequired("A retained design is not UTF-8.".into())
-            })?;
-            let map = SourceMap::parse(text)
-                .map_err(|error| WorkbenchError::RecoveryRequired(error.to_string()))?;
+            let map = parse_map(&bytes, WorkbenchError::RecoveryRequired)?;
             let component = place
                 .details
                 .component
@@ -717,12 +705,7 @@ fn component_context(
                 element.tag()
             )
         }),
-        cell: component.cell.as_ref().map(|cell| CellContext {
-            row: cell.row,
-            column: cell.column,
-            row_header: cell.row_header.clone(),
-            column_header: cell.column_header.clone(),
-        }),
+        cell: component.cell.clone(),
         item: component.item.map(|index| ItemContext {
             index,
             of: component.children,

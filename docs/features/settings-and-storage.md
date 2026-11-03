@@ -126,13 +126,12 @@ for OpenCode, which has no reviewer; `provider_mode`, `save_provider_mode`) and 
 specification_changes` (`"review"` or `"apply_directly"`; Review first when absent;
 `default_specification_changes`, `save_default_specification_changes`). Settings → Providers → each
 provider's **Mode** and Settings → Agent → **Discussions → Specification changes** show and save them at
-once. A discussion's own choice never changes them. The earlier `[agent] access` is read once while
-`[agent] specification_changes` is absent (Edit automatically → Apply directly; Full access → Apply
-directly and Full access for every provider without its own `mode`) and is gone after the next save. The
-earlier per-provider **Approvals** pop-up, **Allow Claude Code to run commands** and the app-wide
-**Auto-accept edits** (`agent-edits.json`) were removed: their keys are ignored and gone after the next
-save, and `agent-edits.json` is adopted once (as Apply directly) and removed. Schema 50 moves each
-discussion's saved access into the two choices; older builds cannot open the upgraded store. Focused
+once. A discussion's own choice never changes them. How the earlier single access level (`[agent]
+access`, and the discussions' saved level in schema 50) becomes the two choices is described under
+[Access](agent-and-proposals.md#access) ("The single access level"). The earlier per-provider
+**Approvals** pop-up, **Allow Claude Code to run commands** and the app-wide **Auto-accept edits**
+(`agent-edits.json`) were removed: their keys are ignored and gone after the next save, and
+`agent-edits.json` is adopted once (as Apply directly) and removed. Focused
 validation: `pwsh scripts/test-core.ps1 -p peer-spec-core persistence` (macOS: `./scripts/test-core.sh -p
 peer-spec-core persistence`) and `node scripts/e2e/run.mjs settings`.
 

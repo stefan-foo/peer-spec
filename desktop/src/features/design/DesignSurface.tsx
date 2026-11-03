@@ -27,7 +27,7 @@ import {
   useOpenDiscussionId,
 } from "../discussions/DiscussionsContext";
 import { markDesignFrame } from "../reader/contentFrame";
-import { type BarTool, DesignBar } from "./DesignBar";
+import { DesignBar, type DesignBarTool } from "./DesignBar";
 import { DesignPopover } from "./DesignPopover";
 import { useDesignMode } from "./DesignMode";
 import { type PictureSending, closeUpClip, maximumPictures, pictureClip, withControlsHidden } from "./designPictures";
@@ -221,7 +221,7 @@ export function DesignSurface({
   );
   const draftControls = useDesignDraft(specificationId, path, shownRevision, viewport);
   // Point is on when design mode starts, so a click points at once.
-  const [barTool, setBarTool] = useState<{ designMode: boolean; on: BarTool | null }>({ designMode, on: "point" });
+  const [barTool, setBarTool] = useState<{ designMode: boolean; on: DesignBarTool | null }>({ designMode, on: "point" });
   if (barTool.designMode !== designMode) setBarTool({ designMode, on: "point" });
   const activeTool = barTool.on;
   const focusApp = useCallback(() => {
@@ -251,12 +251,9 @@ export function DesignSurface({
   const designTool = !viewing && designMode && canComment ? activeTool : null;
   const tool: DesignTool = (!viewing && selection.reattachWaiting) || designTool === "point" ? "select" : "none";
   const [trayHidden, setTrayHidden] = useState(false);
-  const toggleTool = useCallback((chosen: BarTool) => {
+  const toggleTool = useCallback((chosen: DesignBarTool) => {
     setBarTool((previous) => ({ ...previous, on: previous.on === chosen ? null : chosen }));
   }, []);
-  const togglePoint = useCallback(() => {
-    toggleTool("point");
-  }, [toggleTool]);
 
   // The places of the open discussion, when it is a design request: its numbers are drawn on the design.
   const openIsDesignRequest =
@@ -362,7 +359,7 @@ export function DesignSurface({
     },
     restoredPick: (offset) => frameReady.current.restoredPick(offset),
     onEscape,
-    togglePoint,
+    toggleTool,
     cancelReattach,
     refreshAccounting,
     openLink,
@@ -483,7 +480,7 @@ export function DesignSurface({
       moveSelection(event.key);
     } else if (pointKeys.has(event.key.toLowerCase()) && !event.shiftKey && designMode && canComment) {
       event.preventDefault();
-      togglePoint();
+      toggleTool("point");
     }
   };
 
@@ -802,7 +799,8 @@ export function DesignSurface({
             <PlaceOverlay
               marks={results.marks.length === 0 ? marks : [...marks, ...results.marks]}
               reports={reports}
-              hover={tool === "select" ? hover : null}
+              hover={tool === "select" ? (hover?.element ?? null) : null}
+              component={tool === "select" ? (hover?.component ?? null) : null}
               drawing={tool === "select" ? messages.drawing : null}
               scale={layout.scale}
             />

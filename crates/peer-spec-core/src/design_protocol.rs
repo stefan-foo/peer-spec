@@ -511,7 +511,7 @@ const MESSAGES: &[Message] = &[
     },
     Message {
         name: "drag",
-        purpose: "With Select, the person pressed and moved at least 4 CSS pixels: the rectangle from the press to the pointer, inside the viewport, in CSS pixels, at most once per animation frame while dragging (done false) and once when released (done true, with whether Shift was held). The click that ends a drag picks nothing; the host draws the rectangle and keeps the released one as an area.",
+        purpose: "With Select, the person pressed and moved at least 4 CSS pixels: the rectangle from the press to the pointer, inside the viewport, in CSS pixels, at most once per animation frame while dragging (done false) and once when released (done true, with whether Shift was held). A drag the browser cancelled, or whose release the frame never saw, ends with done and cancelled true (the rectangle all zero). The click that ends a drag picks nothing; the host draws the rectangle, keeps the released one as an area and forgets a cancelled one.",
         fields: &[
             Field::new("x", Kind::Number)
                 .limited("maximumGeometryMagnitude")
@@ -526,6 +526,7 @@ const MESSAGES: &[Message] = &[
                 .limited("maximumGeometryMagnitude")
                 .non_negative(),
             Field::new("done", Kind::Boolean),
+            Field::new("cancelled", Kind::Boolean),
             Field::new("shift", Kind::Boolean),
         ],
     },
@@ -736,10 +737,12 @@ pub enum DesignMessage {
     /// With Select, a click on empty space: clear the selection unless `shift`.
     Clear { shift: bool },
     /// With Select, an area being drawn by dragging (`done` false) or drawn (`done` true, with
-    /// whether Shift was held), in the viewport's CSS pixels. Accepted only while a tool is active.
+    /// whether Shift was held), in the viewport's CSS pixels; `cancelled` (with `done`) ends a
+    /// drag without an area. Accepted only while a tool is active.
     Drag {
         area: DesignBounds,
         done: bool,
+        cancelled: bool,
         shift: bool,
     },
     /// The boxes of the places the host set, each offset a start tag of the revision.
@@ -1014,6 +1017,7 @@ pub(crate) enum FrameMessage {
     Drag {
         area: DesignBounds,
         done: bool,
+        cancelled: bool,
         shift: bool,
     },
     Boxes(Vec<PlaceBounds>),
@@ -1204,6 +1208,7 @@ pub(crate) fn parse_frame_message(envelope: &Value, tool_active: bool) -> FrameM
                 height: number("height"),
             },
             done: flag("done"),
+            cancelled: flag("cancelled"),
             shift: flag("shift"),
         },
         "stepClicked" | "missed" if !tool_active => {
@@ -1264,38 +1269,49 @@ fn place_reason_of(value: &Value) -> PlaceReason {
 }
 
 /// A reported component (a `component` record or null); refused when its role is not a role name.
+/// `check_fields` accepted the record, so a missing or mistyped field is refused, never defaulted.
 fn component_of(value: &Value) -> Result<Option<DesignPlaceComponent>, &'static str> {
-    if !value.is_object() {
+    if value.is_null() {
         return Ok(None);
     }
-    let text = |field: &str| value[field].as_str().unwrap_or_default().to_owned();
-    let count = |value: &Value| whole_number(value).map(|number| number as u32);
-    let role = text("role");
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let count = |value: &Value| whole_number(value).and_then(|number| u32::try_from(number).ok());
+    let malformed = "the component record is malformed";
+    let role = text(&value["role"]).ok_or(malformed)?;
     if !is_role_name(&role) {
         return Err("the component's role is not a role name");
     }
-    let bounds = bounds_of(&value["bounds"]).unwrap_or(ZERO_BOUNDS);
+    let bounds = bounds_of(&value["bounds"]).ok_or(malformed)?;
+    let item = &value["item"];
     let cell = &value["cell"];
     Ok(Some(DesignPlaceComponent {
-        offset: whole_number(&value["offset"]).unwrap_or_default(),
+        offset: whole_number(&value["offset"]).ok_or(malformed)?,
         reason: place_reason_of(&value["reason"]),
-        tag: text("tag"),
+        tag: text(&value["tag"]).ok_or(malformed)?,
         role,
-        name: text("name"),
-        children: count(&value["children"]).unwrap_or_default(),
+        name: text(&value["name"]).ok_or(malformed)?,
+        children: count(&value["children"]).ok_or(malformed)?,
         bounds: DesignPlaceBox {
             x: bounds.x,
             y: bounds.y,
             width: bounds.width,
             height: bounds.height,
         },
-        item: count(&value["item"]),
-        cell: cell.is_object().then(|| DesignPlaceCell {
-            row: count(&cell["row"]).unwrap_or_default(),
-            column: count(&cell["column"]).unwrap_or_default(),
-            row_header: cell["rowHeader"].as_str().unwrap_or_default().to_owned(),
-            column_header: cell["columnHeader"].as_str().unwrap_or_default().to_owned(),
-        }),
+        item: if item.is_null() {
+            None
+        } else {
+            Some(count(item).ok_or(malformed)?)
+        },
+        cell: if cell.is_null() {
+            None
+        } else {
+            Some(DesignPlaceCell {
+                row: count(&cell["row"]).ok_or(malformed)?,
+                column: count(&cell["column"]).ok_or(malformed)?,
+                row_header: text(&cell["rowHeader"]).ok_or(malformed)?,
+                column_header: text(&cell["columnHeader"]).ok_or(malformed)?,
+            })
+        },
     }))
 }
 

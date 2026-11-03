@@ -3,25 +3,29 @@ import { Icon, IconButton } from "../../components";
 import "./design.css";
 
 /**
- * The tools of the design and canvas bars that act on the design under the pointer (REQ-178.1):
- * Point on a design, which points at an element (its component goes with it) or draws an area;
- * Select and Area on a canvas.
+ * The design bar's tool that acts on the design under the pointer (REQ-178.1): Point, which points
+ * at an element (its component goes with it) or draws an area.
  */
-export type BarTool = "point" | "select" | "area";
+export type DesignBarTool = "point";
+
+/** The canvas bars' tools (REQ-232.5): Select and Area. */
+export type CanvasBarTool = "select" | "area";
 
 /** One tool of a bar's group: its name, shortcut and icon. */
-export interface BarToolChoice {
-  tool: BarTool;
+export interface BarToolChoice<T extends string> {
+  tool: T;
   label: string;
   shortcut: string;
   icon: "select" | "area";
 }
 
 /** The design bar's tool (design §6): Point, V (A and R choose it too). */
-export const designTools: readonly BarToolChoice[] = [{ tool: "point", label: "Point", shortcut: "V", icon: "select" }];
+export const designTools: readonly BarToolChoice<DesignBarTool>[] = [
+  { tool: "point", label: "Point", shortcut: "V", icon: "select" },
+];
 
-/** The canvas bars' tools (REQ-232.5): Select (V) and Area (R). */
-export const canvasTools: readonly BarToolChoice[] = [
+/** The canvas bars' tools: Select (V) and Area (R). */
+export const canvasTools: readonly BarToolChoice<CanvasBarTool>[] = [
   { tool: "select", label: "Select", shortcut: "V", icon: "select" },
   { tool: "area", label: "Area", shortcut: "R", icon: "area" },
 ];
@@ -32,7 +36,7 @@ export const canvasTools: readonly BarToolChoice[] = [
  * itself and its shortcut in its tooltip. With `unavailable` set, the tools are off with that
  * reason and Interact shows as the one that is on.
  */
-export function BarToolGroup({
+export function BarToolGroup<T extends string>({
   activeTool,
   onToggleTool,
   unavailable = null,
@@ -40,14 +44,14 @@ export function BarToolGroup({
   tools,
 }: {
   /** The tool that is on, or `null` for none (Interact). */
-  activeTool: BarTool | null;
+  activeTool: T | null;
   /** Turns `tool` on, or off when it is on. */
-  onToggleTool: (tool: BarTool) => void;
+  onToggleTool: (tool: T) => void;
   /** Why the tools are off, or `null`. */
   unavailable?: string | null;
   /** Whether the group has Interact; a canvas with no tool on arranges its screens, so it has none. */
   interact?: boolean;
-  tools: readonly BarToolChoice[];
+  tools: readonly BarToolChoice<T>[];
 }) {
   const off = unavailable !== null;
   const interacting = activeTool === null || off;

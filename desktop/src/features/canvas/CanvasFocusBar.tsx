@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 
 import { Button, Icon, type MenuAction, MenuPopup } from "../../components";
-import { type BarTool, BarToolGroup, canvasTools } from "../design/BarToolGroup";
+import { BarToolGroup, type CanvasBarTool, canvasTools } from "../design/BarToolGroup";
 import { type DesignSize, deviceGroups, deviceSize } from "../design/designSizes";
 import { SizeControl } from "../design/SizeControl";
 import type { DesignScreen } from "./canvasModel";
@@ -15,8 +15,8 @@ export function CanvasToolButtons({
   activeTool,
   onToggleTool,
 }: {
-  activeTool: BarTool | null;
-  onToggleTool: (tool: BarTool) => void;
+  activeTool: CanvasBarTool | null;
+  onToggleTool: (tool: CanvasBarTool) => void;
 }) {
   return (
     <BarToolGroup
@@ -59,7 +59,7 @@ export function CanvasFocusBar({
   node: DesignScreen;
   states: readonly string[];
   /** Select and Area, or `null` for who may not start discussions. */
-  tools: { activeTool: BarTool | null; onToggleTool: (tool: BarTool) => void } | null;
+  tools: { activeTool: CanvasBarTool | null; onToggleTool: (tool: CanvasBarTool) => void } | null;
   onBack: () => void;
   /** Shows the screen in `state` ("" for Default). */
   onState: (state: string) => void;

@@ -2975,7 +2975,7 @@ fn schema_40_upgrade_stores_the_composer_recipient_in_place_of_the_mode() {
             "agent",
             r#"{"mode":"agent","model":null,"automatically_apply_edits":true}"#,
             Some(
-                r#"{"model":null,"to":{"kind":"own_agent"},"specification_changes":"apply_directly"}"#,
+                r#"{"model":null,"to":{"kind":"own_agent"},"mode":"ask","specification_changes":"apply_directly"}"#,
             ),
         ),
         (
@@ -2989,7 +2989,7 @@ fn schema_40_upgrade_stores_the_composer_recipient_in_place_of_the_mode() {
             "current",
             r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"automatically_apply_edits":false}"#,
             Some(
-                r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"specification_changes":"review"}"#,
+                r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"mode":"ask","specification_changes":"review"}"#,
             ),
         ),
     ];
@@ -3542,7 +3542,7 @@ fn schema_47_upgrade_carries_edit_approval_into_access_and_drops_reconciliation(
     };
     for (table, prefix) in [("conversations", "c"), ("drafts", "u")] {
         let id = |name: &str| format!("{prefix}-{name}");
-        // Schema 50 then makes the access the discussion's own specification changes.
+        // Schema 50 then makes the access the discussion's own Ask and specification changes.
         for (name, changes) in [
             ("own-true", SpecificationChanges::ApplyDirectly),
             ("own-false", SpecificationChanges::Review),
@@ -3559,7 +3559,7 @@ fn schema_47_upgrade_carries_edit_approval_into_access_and_drops_reconciliation(
                 serde_json::from_str(&text).unwrap();
             assert_eq!(
                 (preferences.mode, preferences.specification_changes),
-                (None, Some(changes)),
+                (Some(AgentMode::Ask), Some(changes)),
                 "{table} {name}"
             );
             assert!(!preferences.commands_allowed, "{table} {name}");
@@ -3704,8 +3704,8 @@ fn schema_48_upgrade_drops_look_again_and_keeps_design_requests() {
 }
 
 /// Schema 50: a stored choice's one access level becomes its own mode and specification changes
-/// in discussions, drafts and design drafts (review changes → reviewed, edit automatically →
-/// applied directly, full access → full access applying directly); a `null` access is removed
+/// in discussions, drafts and design drafts (review changes → Ask reviewing, edit automatically →
+/// Ask applying directly, full access → full access applying directly); a `null` access is removed
 /// and the choice follows the defaults; other members, choices without an access and values that
 /// are not JSON are kept; a schema 49 build refuses the upgraded store.
 #[test]
@@ -3783,10 +3783,15 @@ fn schema_50_upgrade_separates_the_mode_from_the_specification_changes() {
             .unwrap()
         };
         for (name, mode, changes, commands_allowed) in [
-            ("review", None, Some(SpecificationChanges::Review), true),
+            (
+                "review",
+                Some(AgentMode::Ask),
+                Some(SpecificationChanges::Review),
+                true,
+            ),
             (
                 "edit",
-                None,
+                Some(AgentMode::Ask),
                 Some(SpecificationChanges::ApplyDirectly),
                 false,
             ),

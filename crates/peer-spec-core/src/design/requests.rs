@@ -1325,13 +1325,20 @@ fn full_draft(connection: &Connection, row: DraftRow) -> Result<DesignDraft, Wor
     })
 }
 
+/// The source map of the design `bytes`; a design that is not UTF-8 or cannot be mapped is
+/// refused with `refusal` (the person's input, or a retained revision that needs recovery).
+pub(super) fn parse_map(
+    bytes: &[u8],
+    refusal: fn(String) -> WorkbenchError,
+) -> Result<super::source_map::SourceMap<'_>, WorkbenchError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| refusal("A design is not UTF-8.".into()))?;
+    super::source_map::SourceMap::parse(text).map_err(|error| refusal(error.to_string()))
+}
+
 /// Checks that a component's offset is a start tag of its place's design `source`, as the view
 /// checked it when the frame reported it.
 fn check_component_offset(source: &[u8], offset: u64) -> Result<(), WorkbenchError> {
-    let text = std::str::from_utf8(source)
-        .map_err(|_| WorkbenchError::InvalidInput("A design is not UTF-8.".into()))?;
-    let map = super::source_map::SourceMap::parse(text)
-        .map_err(|error| WorkbenchError::InvalidInput(error.to_string()))?;
+    let map = parse_map(source, WorkbenchError::InvalidInput)?;
     usize::try_from(offset)
         .ok()
         .and_then(|offset| map.element_at(offset))
@@ -1355,13 +1362,10 @@ fn relocated_component(
     component: u64,
 ) -> Result<Option<u64>, WorkbenchError> {
     use super::source_map::SourceMap;
-    let parse = |bytes| {
-        let text = std::str::from_utf8(bytes).map_err(|_| {
-            WorkbenchError::RecoveryRequired("A retained design is not UTF-8.".into())
-        })?;
-        SourceMap::parse(text).map_err(|error| WorkbenchError::RecoveryRequired(error.to_string()))
-    };
-    let (before, after) = (parse(before)?, parse(after)?);
+    let (before, after) = (
+        parse_map(before, WorkbenchError::RecoveryRequired)?,
+        parse_map(after, WorkbenchError::RecoveryRequired)?,
+    );
     let element_at = |map: &SourceMap<'_>, offset: u64| {
         usize::try_from(offset)
             .ok()

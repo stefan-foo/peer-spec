@@ -606,12 +606,15 @@ Each is a deliberate departure, with its reason:
     equivalent.
 90. **Access is a chip in the composer and one row in Settings; Instructions replace the Prompts page**
     (2026-11-03, SPEC-035 T5, T10). The composer of a discussion that goes to your agent has an **Access**
-    chip left of the model chip, in the same chip family: 12 px secondary text and a small chevron, its label
-    the level the next turn runs at (Review changes, Edit automatically, Full access; Full access in the
-    caution colour, `--color-warning`). Its menu is a radio group of the three levels with a tooltip each,
-    and, while the discussion allows commands, a separated checked **Commands allowed** row that turns the
-    allowance off. No hint text. Settings › Agent holds **New discussions › Access** (a pop-up of the same
-    three levels), the **Instructions** field and **Other people**. Instructions is a multi-line field with
+    chip left of the model chip, in the same chip family: the icon of the mode the next turn runs in (Ask,
+    Auto review, Full access; Full access in the caution colour, `--color-warning`), named in its tooltip
+    and accessible name with the specification changes in a specification's discussion ("Ask · Review
+    first"). Its menu has a **Mode** group and, in a specification's discussion, a **Specification
+    changes** group (Review first, Apply directly; disabled with the reason at Full access), radio items
+    with a tooltip each; while the discussion allows commands, a separated checked **Commands allowed**
+    row that turns the allowance off; and **Use default** while the discussion has its own choice. No hint
+    text. Each provider's default mode is in Settings › Providers (**Mode**); Settings › Agent holds
+    **Discussions › Specification changes**, the **Instructions** field and **Other people**. Instructions is a multi-line field with
     no Save button, no draft and no dirty dot: it saves after a pause and when it loses focus (a spinner and
     "Saved" in its heading line, a notice with Retry when it fails), and Settings saves what is left when it
     closes. So the Prompts page, its draft footer, the draft registry and the close question are gone.

@@ -35,7 +35,9 @@ export async function run(app) {
       await installFakeProvider(app, HOST_ANSWER, { fileName: "provider-full", workSteps: true, releaseFile, approvals: FULL_ACCESS_APPROVALS });
       await openSharedDiscussion(session);
       const chip = await host.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} button[aria-label^="Access:"]`)})?.getAttribute("aria-label") ?? null`);
-      must(chip === "Access: Full access", `The host's Access chip reads ${JSON.stringify(chip)}; expected "Access: Full access".`);
+      // Full access applies a specification discussion's changes directly, which the chip names too.
+      const expected = "Access: Full access · Apply directly";
+      must(chip === expected, `The host's Access chip reads ${JSON.stringify(chip)}; expected ${JSON.stringify(expected)}.`);
     });
 
     await part("the guest's approved request runs in Ask: its command asks the host", async () => {

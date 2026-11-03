@@ -11,13 +11,13 @@ import { currentPlatform } from "../../theme/platform";
 import type { AppearanceModel } from "../../theme/useAppearance";
 import { AboutSettings } from "./AboutSettings";
 import { specificationChangesChoices } from "./accessChoices";
-import { specificationChangesLabel } from "./AgentAccessSettings";
 import { AgentPage } from "./AgentPage";
 import { ExtensionsSettings, extensionsSearchTerms } from "./ExtensionsSettings";
 import { GeneralSettings } from "./GeneralSettings";
 import { ModelsPage, modelsPageSearchTerms } from "./ModelsPage";
 import { ProvidersPage, providersSearchTerms } from "./ProvidersPage";
 import { SettingsSearchContext, matchesQuery, normalizedQuery, sectionMatches } from "./settingsSearch";
+import { specificationChangesLabel } from "./SpecificationChangesSettings";
 import { StorageSettings } from "./StorageSettings";
 
 import "./settings.css";

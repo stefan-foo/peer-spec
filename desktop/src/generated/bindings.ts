@@ -1431,14 +1431,12 @@ export type ComposerState = {
 	/**  The choice the next submission would use; absent while no provider is configured. */
 	selection: ComposerSelection | null,
 	/**
-	 *  The mode the next turn runs in: the discussion's own ([`Self::mode_overridden`]), else
-	 *  [`Self::default_mode`].
+	 *  The mode the next turn runs in: the discussion's own ([`Self::mode_overridden`]), else the
+	 *  default of the selected model's provider (Ask while no provider is selected).
 	 */
 	mode: AgentMode,
 	/**  The discussion chose its own mode; "Use default" resets it. */
 	mode_overridden: boolean,
-	/**  The default mode of the selected model's provider; Ask while no provider is selected. */
-	default_mode: AgentMode,
 	/**
 	 *  Why the selected model's provider does not offer auto review, or `None` when it does or no
 	 *  provider is selected.
@@ -1457,10 +1455,11 @@ export type ComposerState = {
 	 */
 	specification_changes_overridden: boolean,
 	/**
-	 *  The default specification changes (`[agent] specification_changes`) a discussion without
-	 *  its own follows; `None` where [`Self::specification_changes`] is `None`.
+	 *  Why the specification changes cannot be chosen now (the mode is full access, which
+	 *  applies them directly); `None` when they can, or where [`Self::specification_changes`] is
+	 *  `None`.
 	 */
-	default_specification_changes: SpecificationChanges | null,
+	specification_changes_locked: string | null,
 	/**
 	 *  The discussion allows commands where no sandbox confines them, which the Access menu
 	 *  shows as a checked row ([`ComposerPreferences::commands_allowed`]).
@@ -2099,11 +2098,13 @@ export type DesignMessage =
 } }) & { Blocked?: never; Boxes?: never; Drag?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**
  *  With Select, an area being drawn by dragging (`done` false) or drawn (`done` true, with
- *  whether Shift was held), in the viewport's CSS pixels. Accepted only while a tool is active.
+ *  whether Shift was held), in the viewport's CSS pixels; `cancelled` (with `done`) ends a
+ *  drag without an area. Accepted only while a tool is active.
  */
 ({ Drag: {
 	area: DesignBounds,
 	done: boolean,
+	cancelled: boolean,
 	shift: boolean,
 } }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Missed?: never; Pick?: never; Ready?: never; Rejected?: never; Scroll?: never; StepBoxes?: never; StepClicked?: never } | 
 /**  The boxes of the places the host set, each offset a start tag of the revision. */

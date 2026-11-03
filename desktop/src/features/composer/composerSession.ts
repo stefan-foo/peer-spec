@@ -352,11 +352,16 @@ interface FrozenSubmission {
 
 /**
  * The core's answer about the next turn's mode and specification changes (`composer_state`), kept
- * while a changed choice is read again so the Access chip stays shown.
+ * while a changed choice is read again so the Access chip stays shown with the core's last answer.
  */
 export type KnownAccess = Pick<
   ComposerState,
-  "default_mode" | "auto_review_unavailable" | "specification_changes" | "default_specification_changes"
+  | "mode"
+  | "mode_overridden"
+  | "auto_review_unavailable"
+  | "specification_changes"
+  | "specification_changes_overridden"
+  | "specification_changes_locked"
 >;
 
 function preferencesKey(preferences: ComposerPreferences): string {
@@ -676,15 +681,19 @@ export class ComposerSession {
   }
 
   /** Makes this discussion follow the defaults again (Use default): its provider’s mode and the default specification changes. */
-  useDefaultAccess(): void {
+  followDefaults(): void {
     this.chooseAccess({ mode: null, specificationChanges: null });
   }
 
+  /**
+   * Saves the choice at once: the Access chip shows only the core's answer, which is read again
+   * once the choice is saved.
+   */
   private chooseAccess(change: Pick<Partial<ComposerSnapshot>, "mode" | "specificationChanges">): void {
     if (this.current.posting) return;
     this.patch(change);
-    this.scheduleSave();
-    this.requestState();
+    this.patch({ unsaved: this.hasUnsaved() });
+    void this.save();
   }
 
   /** Turns the discussion’s commands allowance off; only an approval card can turn it on. */
@@ -1051,12 +1060,7 @@ export class ComposerSession {
         this.patch({ commandsAllowed: state.commands_allowed });
       }
       this.patch({
-        knownAccess: {
-          default_mode: state.default_mode,
-          auto_review_unavailable: state.auto_review_unavailable,
-          specification_changes: state.specification_changes,
-          default_specification_changes: state.default_specification_changes,
-        },
+        knownAccess: state,
         stateFailure: null,
         agents: state.agents,
         activeRunId: discussion?.active_run_id ?? null,
@@ -1409,6 +1413,8 @@ export class ComposerSession {
       // The core posted the dialog's draft and cleared it. The posted discussion's reply composer
       // takes this session for that draft, so it must show the cleared head, not the sent words.
       // A draft the core made for an empty field has no session here.
+      // The submission is committed either way, so it is not replayed; a draft that could not be
+      // re-read is said so until the person dismisses it.
       let failure: string | null = null;
       if (receipt.draft_id === this.draftId) {
         try {
@@ -1419,6 +1425,7 @@ export class ComposerSession {
       }
       this.frozen = null;
       this.patch({ failure, screenCanvas: null });
+      this.requestState();
       this.deps.posted?.(this.draftId, receipt);
       this.posted?.(receipt);
       return;

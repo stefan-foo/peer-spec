@@ -755,8 +755,8 @@ fn the_composer_reports_the_mode_and_specification_changes_of_the_next_turn() {
     defaults.settings.claude_mode = AgentMode::FullAccess;
     let state = compose(&defaults);
     assert_eq!(
-        (state.mode, state.mode_overridden, state.default_mode),
-        (AgentMode::AutoReview, false, AgentMode::AutoReview)
+        (state.mode, state.mode_overridden),
+        (AgentMode::AutoReview, false)
     );
     assert_eq!(state.auto_review_unavailable, None);
     assert_eq!(
@@ -766,10 +766,7 @@ fn the_composer_reports_the_mode_and_specification_changes_of_the_next_turn() {
         ),
         (Some(SpecificationChanges::Review), false)
     );
-    assert_eq!(
-        state.default_specification_changes,
-        Some(SpecificationChanges::Review)
-    );
+    assert_eq!(state.specification_changes_locked, None);
     assert!(!state.commands_allowed);
 
     let mut chosen = defaults.clone();
@@ -778,8 +775,8 @@ fn the_composer_reports_the_mode_and_specification_changes_of_the_next_turn() {
     chosen.preferences.commands_allowed = true;
     let state = compose(&chosen);
     assert_eq!(
-        (state.mode, state.mode_overridden, state.default_mode),
-        (AgentMode::FullAccess, true, AgentMode::AutoReview)
+        (state.mode, state.mode_overridden),
+        (AgentMode::FullAccess, true)
     );
     assert_eq!(
         (
@@ -787,6 +784,10 @@ fn the_composer_reports_the_mode_and_specification_changes_of_the_next_turn() {
             state.specification_changes_overridden
         ),
         (Some(SpecificationChanges::ApplyDirectly), true)
+    );
+    assert_eq!(
+        state.specification_changes_locked.as_deref(),
+        Some("Full access applies changes directly")
     );
     assert!(state.commands_allowed);
 
@@ -801,7 +802,7 @@ fn the_composer_reports_the_mode_and_specification_changes_of_the_next_turn() {
         ),
         (None, false)
     );
-    assert_eq!(state.default_specification_changes, None);
+    assert_eq!(state.specification_changes_locked, None);
     assert_eq!(state.mode, AgentMode::FullAccess);
 }
 
@@ -825,10 +826,7 @@ fn an_auto_review_the_provider_does_not_offer_refuses_the_send() {
     opencode.settings.opencode_mode = AgentMode::FullAccess;
     let reason = "OpenCode has no automatic reviewer. Choose Ask or Full access.";
     let state = compose(&opencode);
-    assert_eq!(
-        (state.mode, state.default_mode),
-        (AgentMode::FullAccess, AgentMode::FullAccess)
-    );
+    assert_eq!(state.mode, AgentMode::FullAccess);
     assert_eq!(state.auto_review_unavailable.as_deref(), Some(reason));
     assert_eq!(state.send_unavailable, None);
 

@@ -84,7 +84,7 @@ const options: Readonly<Record<ProviderKind, ProviderOptionsDefinition>> = {
   },
   opencode: {
     content: OpenCodeOptions,
-    searchTerms: ["Commands", "Not sandboxed", webAccessLabel, ...modeSearchTerms.filter((term) => term !== "Auto review")],
+    searchTerms: ["Commands", "Not sandboxed", webAccessLabel, ...modeSearchTerms],
   },
 };
 

@@ -1,9 +1,9 @@
 import type { ReactElement } from "react";
 
-import { AgentAccessSettings } from "./AgentAccessSettings";
 import { AgentInstructionsSettings } from "./AgentInstructionsSettings";
 import { AgentTalkSettings } from "./AgentTalkSettings";
 import { SettingsPage } from "./SettingsPage";
+import { SpecificationChangesSettings } from "./SpecificationChangesSettings";
 
 /**
  * The Agent page (SPEC-021 D1, SPEC-035 D11): only what every provider shares, the default
@@ -14,7 +14,7 @@ import { SettingsPage } from "./SettingsPage";
 export function AgentPage(): ReactElement {
   return (
     <SettingsPage title="Agent">
-      <AgentAccessSettings />
+      <SpecificationChangesSettings />
       <AgentInstructionsSettings />
       <AgentTalkSettings />
     </SettingsPage>

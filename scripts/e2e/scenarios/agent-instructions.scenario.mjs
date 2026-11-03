@@ -1,4 +1,4 @@
-// Instructions sent (SPEC-020 T2/T3, REQ-132, SPEC-035 D11): Settings > Agent (the Access pop-up and
+// Instructions sent (SPEC-020 T2/T3, REQ-132, SPEC-035 D11): Settings > Agent (the Specification changes pop-up and
 // the Instructions field, which saves when it loses focus) and the run line's "Instructions sent"
 // button after one scripted turn (closed, opened, an untrusted entry opened); a second turn in the
 // same discussion shows its instructions as unchanged (SPEC-026 D4, SCN-419); a third turn sends the
@@ -20,7 +20,7 @@ import {
 
 export const name = "agent-instructions";
 export const description =
-  "Settings > Agent has the Access pop-up and an Instructions field that saves on blur; a scripted turn's run line has an Instructions sent button that opens its parts (an untrusted entry opened); the next turn's instructions read as unchanged; a later turn's Prompt part starts with the saved instructions; screenshots at the default size and at 900 px";
+  "Settings > Agent has the Specification changes pop-up and an Instructions field that saves on blur; a scripted turn's run line has an Instructions sent button that opens its parts (an untrusted entry opened); the next turn's instructions read as unchanged; a later turn's Prompt part starts with the saved instructions; screenshots at the default size and at 900 px";
 
 const QUESTION = "Question about instructions";
 const VIEW = ".settings-view";
