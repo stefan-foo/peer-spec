@@ -262,6 +262,8 @@ impl Workbench {
         let log = diagnostics_log::attach(&store.directory);
         // The replaced app-wide auto-accept file seeds Access once (SPEC-035 D4).
         agent::adopt_agent_edits(&store)?;
+        // The replaced prompt templates become the instructions once (SPEC-035 D11).
+        agent::prompts::adopt_legacy_templates(&store)?;
         let runs = agent::recover(&store)?.failures;
         // Follow-ups are never sent automatically after a restart; the person sends them again.
         agent::hold_follow_ups_after_restart(&store.connection)?;

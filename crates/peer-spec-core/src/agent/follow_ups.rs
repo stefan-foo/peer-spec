@@ -349,7 +349,7 @@ impl Workbench {
             };
             let steering = target
                 .map(|target| {
-                    PreparedSteering::prepare(&self.core, &target)
+                    PreparedSteering::prepare(&self.core)
                         .map(|prepared| (target, prepared))
                 })
                 .transpose()?;
@@ -641,7 +641,7 @@ impl Workbench {
             };
             let steering = target
                 .as_deref()
-                .map(|target| PreparedSteering::prepare(&self.core, target))
+                .map(|_| PreparedSteering::prepare(&self.core))
                 .transpose()?;
             let turn = self.prepare_follow_up_turn(&owner, &follow_up);
             let state = self.writer()?;

@@ -25,7 +25,6 @@ vi.mock("../ipc/appCommands", () => ({
 }));
 vi.mock("../features/settings/GeneralSettings", () => ({ GeneralSettings: () => null }));
 vi.mock("../features/settings/AgentPage", () => ({ AgentPage: () => null }));
-vi.mock("../features/settings/PromptsSettings", () => ({ PromptsSettings: () => null }));
 vi.mock("../features/settings/StorageSettings", () => ({ StorageSettings: () => null }));
 vi.mock("../features/settings/AboutSettings", () => ({ AboutSettings: () => null }));
 vi.mock("./TitleBar", () => ({ dragRegion: () => ({}) }));

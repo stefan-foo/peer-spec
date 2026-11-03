@@ -604,6 +604,17 @@ Each is a deliberate departure, with its reason:
     key and the right button open its menu. Long names lose their middle. Only the worktree sheet (560 px)
     and the confirmations are sheets. Fetch has no arrow glyph: `arrow.down` has no vendored Phosphor
     equivalent.
+90. **Access is a chip in the composer and one row in Settings; Instructions replace the Prompts page**
+    (2026-11-03, SPEC-035 T5, T10). The composer of a discussion that goes to your agent has an **Access**
+    chip left of the model chip, in the same chip family: 12 px secondary text and a small chevron, its label
+    the level the next turn runs at (Review changes, Edit automatically, Full access; Full access in the
+    caution colour, `--color-warning`). Its menu is a radio group of the three levels with a tooltip each,
+    and, while the discussion allows commands, a separated checked **Commands allowed** row that turns the
+    allowance off. No hint text. Settings › Agent holds **New discussions › Access** (a pop-up of the same
+    three levels), the **Instructions** field and **Other people**. Instructions is a multi-line field with
+    no Save button, no draft and no dirty dot: it saves after a pause and when it loses focus (a spinner and
+    "Saved" in its heading line, a notice with Retry when it fails), and Settings saves what is left when it
+    closes. So the Prompts page, its draft footer, the draft registry and the close question are gone.
 53. **Source branch is a native pop-up** (type-ahead, local branches first, remote after), not the
     native searchable popover. The Branches tab's search and selection still lead into the sheet, so a
     long remote list is filtered there; a searchable popover can replace the pop-up when a shared

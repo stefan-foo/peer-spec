@@ -190,52 +190,6 @@ impl SkillSource {
 }
 
 impl Workbench {
-    /// Global refinement settings can select personal skills without an open specification.
-    /// A selected discussion owner (a specification, or a project) also supplies its project
-    /// catalog; neither path starts a model turn. Refinement runs on Codex, so these are Codex's
-    /// skills.
-    pub fn discover_refinement_skills(
-        &self,
-        owner: Option<&DiscussionOwner>,
-        cancellation: &Cancellation,
-    ) -> Result<SkillCatalog, WorkbenchError> {
-        let _temporary_files = self.temporary_files_lease()?;
-        if let Some(owner) = owner {
-            return self.discover_skills(owner, Some(ProviderKind::Codex), cancellation);
-        }
-        cancellation.check()?;
-        let (settings, scratch) = {
-            let state = self.writer()?;
-            (
-                persistence::settings(&state.store)?,
-                state.store.directory.join("skill-discovery/global"),
-            )
-        };
-        if !settings.codex.enabled {
-            return Ok(unavailable_catalog(
-                "Skills come from Codex, which is turned off in Settings.",
-            ));
-        }
-        fs::create_dir_all(&scratch)?;
-        let (cwd, identity) = files::canonical_directory(&scratch)?;
-        let executable = persistence::codex_executable(&settings.codex)?;
-        let mut response = discover_at(
-            Some(&executable),
-            &settings.session_switches(),
-            &cwd,
-            &cwd,
-            cancellation,
-        )?;
-        files::open_root(&cwd, Some(&identity))?;
-        // The app-owned metadata cwd must not make ancestor project skills globally selectable.
-        response.skills.retain(|skill| skill.scope != "repo");
-        let roots = policy::skill_read_roots(&settings.session_switches(), &cwd)?
-            .into_iter()
-            .filter(|root| root != &cwd)
-            .collect::<Vec<_>>();
-        catalog(response, "", &PackageReads::Roots(roots), cancellation)
-    }
-
     /// The skills of `provider` (`None`: the Settings default model's provider) selectable in the
     /// discussions of `owner`, verified package by package, without a model turn. A specification
     /// lists from its folder, a project discussion from the project's repository root (SPEC-014

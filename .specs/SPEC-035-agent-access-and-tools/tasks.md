@@ -19,10 +19,10 @@ merged into it again once its validation finishes.
 | T2 | Change card and review page redesign, with preview for designs and extension files; failure row (A11) | D8, D9 A11 | ui-changes | done (typecheck only) |
 | T3 | Core Access: type, settings, discussion preferences, migration and schema, provider mapping, commands allowance, approval cards, removals; bindings | D1–D4, D6 | core-access | done (core suite 2040 passed) |
 | T4 | Core in-place turns: snapshot, turn change, Undo for a turn and a file, validators after the turn, one in-place edit turn per specification | D5, D10 | core-inplace | done except per-file Reject and extension previews (see hand-off); core and vitest ran, e2e not run |
-| T5 | Access interface: composer chip, Settings › Agent, removal of the approval interface and conflict handling, Undo wiring into T2's card and page | D1–D3, D5, D6, D9 A3 and A8 | ui-access | pending (after T3, T4) |
+| T5 | Access interface: composer chip, Settings › Agent, removal of the approval interface and conflict handling, Undo wiring into T2's card and page | D1–D3, D5, D6, D9 A3 and A8 | ui-access | done: Access chip, Settings › Agent (Access, Instructions, Other people), `ComposerState.access` and `commands_allowed`; core and vitest ran, e2e scenarios updated and not run (Undo wiring was T4) |
 | T6 | MCP server, probes, `look_at_design`, "Viewed an image" row, removal of the look-again machinery | D7 | core-tools | pending (after T4) |
 | T7 | Add-on notes and scenarios | D10 | with T4 and T5 | wording done with T4 (`plugin.toml` notes, add-on READMEs, PROTOCOL, DESIGN, extensions.md); scenarios for T8 |
-| T10 | Instructions in place of prompt templates (core and Settings) | D11 | with T5 | pending |
+| T10 | Instructions in place of prompt templates (core and Settings) | D11 | with T5 | done: `prompts.json` holds `{"instructions"}` with migration on open, prepended to requests, `/ask` and steering; the Prompts page, the draft machinery and the refiner's editable instructions are removed; core and vitest ran, e2e not run |
 | T9 | Git branches in one popover (no separate dialog) | user request 2026-11-03 | ui-git | done (typecheck only) |
 | T13 | Inline design recommendations: option previews rendered in the design's context; choosing one applies it | D12 | design-options | done (typecheck only) |
 | T8 | Validation, docs, review, merge | all | main session | pending |
@@ -47,6 +47,28 @@ merged into it again once its validation finishes.
   - Check the popover in screenshots `00`, `04`, `05`, `09` and `10`.
   - Check that the ContextMenu key doesn't open a native menu.
   - Check where the popover lands when the navigator is hidden.
+
+**From T5 and T10** (`spec035/ui-access`; core, bindings, typecheck and vitest ran, no app build, no e2e):
+
+- **For T8:**
+  - Run e2e `settings` (Agent page: Access pop-up, no Prompts page, no default agent mode), `agent-instructions` (Instructions
+    field saved on blur, a third turn's Prompt part holds them), `opencode-approval` (Allow for this discussion, the Access
+    chip's Commands allowed row), `settings-page`, and look at `model-menu-frame` and the composer scenarios: the Access chip
+    adds one chip left of the model chip, so the control row wraps earlier in a narrow panel.
+  - Check the Agent page, the Access chip's menu and the Full access tint in light and dark.
+- **Decisions made:**
+  - The composer reads the effective access from the core (`ComposerState.access`, `commands_allowed`); the interface holds
+    no rule for "follows the seed".
+  - `prompts.json` migrates when a store opens; the limit is 64 KiB, the limit the templates had, so every customised
+    template migrates.
+  - Automatic fixes of validator problems send their own prompt, without the person's instructions.
+  - The refiner's file `prompt-refinement.json` is version 3 (model only); version 1 and 2 files keep their model and lose
+    their instructions when read. `discover_refinement_skills` and `preview_agent_prompt` are removed.
+  - `SettingsArea::Prompts` is renamed `Instructions`.
+- **Known limits:**
+  - A composer that sends a preference save while an approval card turns on the allowance in the same moment can turn it
+    off again; the session adopts the core's answer before it saves, so the window is small.
+  - A `{{repository_path}}` or `{{specification_path}}` in a migrated template stays as literal text.
 
 **Second opinion on the removals** (Fable, 2026-11-03, while the owner was away). Items 1–11 stay removed, and conflict
 handling goes ahead.
