@@ -151,53 +151,192 @@ pub struct ClaudeCodeSettings {
     pub executable_path: Option<String>,
 }
 
-/// How far a discussion's agent may act without asking (SPEC-035 D1): one choice per discussion
-/// (`ComposerPreferences::access`), seeded for new discussions by `[agent] access` in
-/// `settings.toml`. A turn reads it when it is admitted and keeps it for its whole run (frozen in
-/// its admission input), so a change applies from the next turn.
+/// Who answers an agent's requests outside its provider's rules (commands that need the network
+/// or run where no sandbox confines them, writes outside the working folder, tools no rule
+/// allows). Each provider has a default mode (`[provider.*] mode` in `settings.toml`, default
+/// [`Self::Ask`]); a discussion may override it (`ComposerPreferences::mode`).
 ///
-/// At every level the agent reads anywhere except the credential paths and Peer Spec's store,
-/// and Peer Spec's own and the extensions' tools never ask:
-///
-/// - [`Self::ReviewChanges`]: the agent edits the context's private copy, whose change becomes a
-///   proposal the person accepts or rejects;
-/// - [`Self::EditAutomatically`]: the agent edits the specification's files in place, and each
-///   turn's change is recorded for Undo (D5, `agent::in_place`);
-/// - [`Self::FullAccess`]: as edit automatically, and in addition commands and writes outside the
-///   working folder run without approval cards; the denied paths stay protected, and a blocked
-///   action fails with the agent told.
+/// At every mode the agent reads anywhere except the credential paths and Peer Spec's store, and
+/// Peer Spec's own and the extensions' tools never ask.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-pub enum Access {
+pub enum AgentMode {
+    /// The person answers each request with an approval card, unless the discussion allows
+    /// unconfined commands (`ComposerPreferences::commands_allowed`).
     #[default]
-    ReviewChanges,
-    EditAutomatically,
+    Ask,
+    /// The provider's own reviewer answers: Codex's `auto_review` approvals reviewer, Claude
+    /// Code's auto mode. A provider without one does not offer it
+    /// ([`ProviderKind::mode_unavailable`]).
+    AutoReview,
+    /// Nobody is asked: Peer Spec allows what reaches it, and an action the provider's sandbox
+    /// blocks fails with the agent told. Specification changes are always applied directly.
     FullAccess,
 }
 
+impl AgentMode {
+    /// The name shown to people.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Ask => "Ask",
+            Self::AutoReview => "Auto review",
+            Self::FullAccess => "Full access",
+        }
+    }
+}
+
+/// A provider's default mode for Settings: the saved mode and the modes the provider offers, in
+/// menu order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ProviderModes {
+    pub mode: AgentMode,
+    pub offered: Vec<AgentMode>,
+}
+
+impl ProviderModes {
+    /// `provider`'s modes with `mode` saved.
+    pub(in crate::agent) fn new(provider: ProviderKind, mode: AgentMode) -> Self {
+        Self {
+            mode,
+            offered: [AgentMode::Ask, AgentMode::AutoReview, AgentMode::FullAccess]
+                .into_iter()
+                .filter(|offered| provider.mode_unavailable(*offered).is_none())
+                .collect(),
+        }
+    }
+}
+
+/// What happens to an agent's changes of a specification's folder. The default for new
+/// discussions is `[agent] specification_changes` in `settings.toml` ([`Self::Review`] in a fresh
+/// store); a discussion may override it (`ComposerPreferences::specification_changes`). It means
+/// nothing outside a specification: a project discussion changes its project directly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum SpecificationChanges {
+    /// The agent edits the context's private copy, whose change becomes a proposal the person
+    /// accepts or rejects.
+    #[default]
+    Review,
+    /// The agent edits the specification's files in place, and each turn's change is recorded
+    /// for Undo (SPEC-035 D5, `agent::in_place`).
+    ApplyDirectly,
+}
+
+/// The effective pair a turn runs with: its [`AgentMode`] and its [`SpecificationChanges`],
+/// resolved from the discussion's overrides and the defaults when the turn is admitted and kept
+/// for its whole run (frozen in its admission input), so a change applies from the next turn.
+/// Full access always applies specification changes directly ([`Self::new`]).
+///
+/// Stored in a capture as `{"mode": ..., "specification_changes": ...}`. A capture admitted
+/// before the two choices were separate holds one level (`"review_changes"`,
+/// `"edit_automatically"` or `"full_access"`), read as the same pair.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+pub struct Access {
+    mode: AgentMode,
+    specification_changes: SpecificationChanges,
+}
+
 impl Access {
-    /// Whether the agent edits the real files (D5): every level but review changes. Two kinds of
-    /// turn still edit a copy at these levels: a specification's editing worker, whose change is
-    /// applied when the turn ends, and design variations, which wait for Keep this.
-    pub fn edits_in_place(self) -> bool {
-        !matches!(self, Self::ReviewChanges)
+    /// The pair of `mode` and `specification_changes`; full access applies specification changes
+    /// directly whatever was chosen.
+    pub fn new(mode: AgentMode, specification_changes: SpecificationChanges) -> Self {
+        Self {
+            mode,
+            specification_changes: if mode == AgentMode::FullAccess {
+                SpecificationChanges::ApplyDirectly
+            } else {
+                specification_changes
+            },
+        }
     }
 
-    /// Whether commands and writes outside the working folder run without approval cards.
+    pub fn mode(self) -> AgentMode {
+        self.mode
+    }
+
+    pub fn specification_changes(self) -> SpecificationChanges {
+        self.specification_changes
+    }
+
+    /// Whether the agent edits the real files (D5): specification changes are applied directly.
+    /// Two kinds of turn still edit a copy then: a specification's editing worker, whose change
+    /// is applied when the turn ends, and design variations, which wait for Keep this.
+    pub fn edits_in_place(self) -> bool {
+        self.specification_changes == SpecificationChanges::ApplyDirectly
+    }
+
+    /// Whether requests outside the provider's rules run without anyone asked.
     pub fn is_full(self) -> bool {
-        matches!(self, Self::FullAccess)
+        self.mode == AgentMode::FullAccess
     }
 
     /// The access of a turn started by another person's request (their message approved by the
-    /// owner, or taken without asking): full access becomes edit automatically, so another
-    /// person never runs commands on this device without its approval cards; every other level
-    /// stays.
+    /// owner, or taken without asking): the mode becomes Ask, so another person never runs
+    /// commands on this device without its approval cards, nor lets a reviewer decide them;
+    /// specification changes stay.
     pub(crate) fn for_another_persons_request(self) -> Self {
-        match self {
-            Self::FullAccess => Self::EditAutomatically,
-            other => other,
+        Self {
+            mode: AgentMode::Ask,
+            ..self
         }
+    }
+}
+
+/// SPEC-035's three levels as pairs, which tests name.
+#[cfg(test)]
+impl Access {
+    /// Ask, reviewing specification changes.
+    pub(crate) const REVIEW: Self = Self {
+        mode: AgentMode::Ask,
+        specification_changes: SpecificationChanges::Review,
+    };
+    /// Ask, applying specification changes directly.
+    pub(crate) const APPLY_DIRECTLY: Self = Self {
+        mode: AgentMode::Ask,
+        specification_changes: SpecificationChanges::ApplyDirectly,
+    };
+    /// Full access, which applies specification changes directly.
+    pub(crate) const FULL: Self = Self {
+        mode: AgentMode::FullAccess,
+        specification_changes: SpecificationChanges::ApplyDirectly,
+    };
+}
+
+impl<'de> Deserialize<'de> for Access {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// A capture's access: the pair, or the one level of a capture admitted before the pair.
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Stored {
+            Pair {
+                mode: AgentMode,
+                specification_changes: SpecificationChanges,
+            },
+            Level(Level),
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Level {
+            ReviewChanges,
+            EditAutomatically,
+            FullAccess,
+        }
+        Ok(match Stored::deserialize(deserializer)? {
+            Stored::Pair {
+                mode,
+                specification_changes,
+            } => Self::new(mode, specification_changes),
+            Stored::Level(Level::ReviewChanges) => Self::default(),
+            Stored::Level(Level::EditAutomatically) => {
+                Self::new(AgentMode::Ask, SpecificationChanges::ApplyDirectly)
+            }
+            Stored::Level(Level::FullAccess) => {
+                Self::new(AgentMode::FullAccess, SpecificationChanges::ApplyDirectly)
+            }
+        })
     }
 }
 

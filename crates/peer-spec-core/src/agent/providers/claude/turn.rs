@@ -146,7 +146,7 @@ pub(in crate::agent) fn turn(
         .find(|model| model.is(&configuration.model))
         .map_or(InputSupport::Unknown, |model| model.image_input);
     let web = settings.claude_web;
-    let permission_mode = PermissionMode::Default;
+    let permission_mode = PermissionMode::for_turn(capture.access);
     let policy = {
         let reads = state.reads()?;
         let version = continuity::policy_version(&reads, &run.context_id)?;
@@ -1703,7 +1703,7 @@ mod project_write_tests {
             vec![project.clone()],
             vec![data.clone()],
             &policy,
-            Access::ReviewChanges,
+            Access::REVIEW,
         );
         let edit = |path: &Path| json!({"tool_name":"Write","tool_input":{"file_path":path}});
         let decide = |input: &Value| project_write_decision(&authority, input);
@@ -1762,7 +1762,7 @@ mod project_write_tests {
             None,
             &policy,
             &[],
-            Access::ReviewChanges,
+            Access::REVIEW,
         );
         let direct = boundary(
             Path::new("/repo"),
@@ -1770,7 +1770,7 @@ mod project_write_tests {
             Some(Path::new("/repo")),
             &policy,
             &[],
-            Access::ReviewChanges,
+            Access::REVIEW,
         );
         assert_ne!(old, direct);
         assert_eq!(direct["project_write_directory"], "/repo");
@@ -1781,7 +1781,7 @@ mod project_write_tests {
             None,
             &policy,
             &[],
-            Access::FullAccess,
+            Access::FULL,
         );
         assert_eq!(full["full_access"], true);
         assert!(old.get("full_access").is_none());
@@ -1791,7 +1791,7 @@ mod project_write_tests {
             None,
             &policy,
             &[],
-            Access::EditAutomatically,
+            Access::APPLY_DIRECTLY,
         );
         assert_eq!(edit, old);
     }

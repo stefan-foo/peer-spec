@@ -23,10 +23,11 @@
 //! passed (SPEC-026 D1). The [`Grant`] decides the tools and the settings; every turn also names
 //! `AskUserQuestion`, and `WebSearch` and `WebFetch` with allow rules while web access is on
 //! ([`turn_tools`], SPEC-026 D5, D6). The turn admits `AskUserQuestion` through a PreToolUse hook
-//! it registers on stdin (`turn`, probe 3). Every turn runs in the `default` permission mode
-//! ([`PermissionMode`], SPEC-035 D1): it asks through `--permission-prompt-tool stdio` for every
-//! call no rule allows, and the turn answers it by the turn's access: the person decides it as an
-//! approval (`agent::approvals`), or Peer Spec allows it under full access. Every grant denies the
+//! it registers on stdin (`turn`, probe 3). A turn in Ask or Full access runs in the `default`
+//! permission mode ([`PermissionMode`]): it asks through `--permission-prompt-tool stdio` for
+//! every call no rule allows, and the turn answers it by the turn's mode: the person decides it as
+//! an approval (`agent::approvals`), or Peer Spec allows it under full access. A turn in Auto
+//! review runs in the `auto` mode, where Claude Code's classifier decides those calls. Every grant denies the
 //! policy's credential locations with `Read`, `Edit` and `Write` rules (Claude Code applies the
 //! `Read` rules to its search tools too). One `Edit` allow rule per writable folder (the workspace or
 //! the selected project, or historical `new-specification`, and scratch in every grant) lets Edit and Write
@@ -81,16 +82,28 @@ pub(in crate::agent) enum PermissionMode {
     /// no turn.
     DontAsk,
     /// `default`: anything no rule allows is asked through the permission prompt tool, and the
-    /// turn answers it by its access. Every discussion turn.
+    /// turn answers it by its access. A discussion turn in Ask or Full access.
     Default,
+    /// `auto`: Claude Code's classifier decides what no rule allows. A discussion turn in Auto
+    /// review; it needs a plan and model that offer auto mode (`stream::verify_init`).
+    Auto,
 }
 
 impl PermissionMode {
+    /// The permission mode of a discussion turn with `access`'s mode.
+    pub(in crate::agent) fn for_turn(access: crate::agent::Access) -> Self {
+        match access.mode() {
+            crate::agent::AgentMode::AutoReview => Self::Auto,
+            crate::agent::AgentMode::Ask | crate::agent::AgentMode::FullAccess => Self::Default,
+        }
+    }
+
     /// The value of `--permission-mode` and of `system/init`'s `permissionMode`.
     pub(in crate::agent) fn as_str(self) -> &'static str {
         match self {
             Self::DontAsk => "dontAsk",
             Self::Default => "default",
+            Self::Auto => "auto",
         }
     }
 }
@@ -257,7 +270,7 @@ pub(in crate::agent) struct Invocation<'a> {
     /// Whether the turn gets the web tools and, where a command sandbox confines Bash, the
     /// network for its commands (SPEC-026 D6).
     pub web: bool,
-    /// The turn's permission mode: [`PermissionMode::Default`] for every discussion turn.
+    /// The turn's permission mode ([`PermissionMode::for_turn`]).
     pub permission_mode: PermissionMode,
     /// The extensions' MCP servers (SPEC-031 §5); none without an extension that has agent tools.
     pub mcp_servers: &'a [McpServer],
@@ -1009,8 +1022,9 @@ mod tests {
         );
     }
 
-    /// Every turn starts in `default` mode with every file system root added for reading
-    /// (SPEC-035 D1); discovery keeps `dontAsk`. With web access on, sandboxed commands (macOS)
+    /// A turn in Ask or Full access starts in `default` mode and one in Auto review in `auto`,
+    /// whatever happens to the specification's changes, with every file system root added for
+    /// reading (SPEC-035 D1); discovery keeps `dontAsk`. With web access on, sandboxed commands (macOS)
     /// get every host through `WebFetch(domain:*)`; unconfined commands and web off add no such
     /// rule.
     #[test]
@@ -1045,6 +1059,25 @@ mod tests {
                 .collect()
         };
         let edit = Grant::EditTools { workspace, scratch };
+        use crate::agent::{Access, AgentMode, SpecificationChanges};
+        for (mode, expected) in [
+            (AgentMode::Ask, PermissionMode::Default),
+            (AgentMode::AutoReview, PermissionMode::Auto),
+            (AgentMode::FullAccess, PermissionMode::Default),
+        ] {
+            for changes in [
+                SpecificationChanges::Review,
+                SpecificationChanges::ApplyDirectly,
+            ] {
+                assert_eq!(
+                    PermissionMode::for_turn(Access::new(mode, changes)),
+                    expected
+                );
+            }
+        }
+        let auto = argv(invocation(edit, false, PermissionMode::Auto));
+        assert_eq!(after(&auto, "--permission-mode"), "auto");
+        assert_eq!(settings(&auto)["permissions"]["deny"], json!(DENY));
         let turn = argv(invocation(edit, false, PermissionMode::Default));
         assert_eq!(after(&turn, "--permission-mode"), "default");
         assert_eq!(settings(&turn)["permissions"]["deny"], json!(DENY));

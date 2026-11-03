@@ -184,6 +184,23 @@ impl ProviderKind {
         }
     }
 
+    /// Why this provider cannot run a turn in `mode`, or `None` when it can. Auto review needs the
+    /// provider's own reviewer, which Codex and Claude Code have and OpenCode does not.
+    pub fn mode_unavailable(self, mode: super::AgentMode) -> Option<String> {
+        let has_reviewer = match self {
+            Self::Codex | Self::ClaudeCode => true,
+            Self::OpenCode => false,
+            #[cfg(test)]
+            Self::Fake => false,
+        };
+        (mode == super::AgentMode::AutoReview && !has_reviewer).then(|| {
+            format!(
+                "{} has no automatic reviewer. Choose Ask or Full access.",
+                self.display_name()
+            )
+        })
+    }
+
     /// Compact before next request (worker-context maintenance). Fresh context needs no provider
     /// action and is always available. Only Codex compacts a worker context within its job's turn;
     /// Claude Code and OpenCode compact a discussion's context only at once ([`Self::usage`]).

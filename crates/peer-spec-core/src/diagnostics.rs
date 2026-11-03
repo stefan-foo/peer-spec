@@ -231,7 +231,18 @@ impl Workbench {
             "agent_instructions_customised": section(self.agent_instructions(), |instructions| {
                 json!(!instructions.trim().is_empty())
             }),
-            "access_seed": section(self.access_seed(), |access| json!(access)),
+            "default_specification_changes": section(self.default_specification_changes(), |changes| json!(changes)),
+            "provider_modes": section(
+                [
+                    crate::agent::ProviderKind::Codex,
+                    crate::agent::ProviderKind::ClaudeCode,
+                    crate::agent::ProviderKind::OpenCode,
+                ]
+                .into_iter()
+                .map(|provider| Ok((provider.id(), self.provider_mode(provider)?.mode)))
+                .collect::<Result<std::collections::BTreeMap<_, _>, WorkbenchError>>(),
+                |modes| json!(modes),
+            ),
             "editing_defaults": section(self.editing_options(), |options| {
                 json!({
                     "default_mode": options.default_mode,

@@ -49,9 +49,9 @@
 //! (`require_editing_admission`), so a stale state can enable a send that is then refused with
 //! the matching typed error, never the other way round.
 use super::{
-    Access, AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, CompactCommand,
-    CompactUnavailableReason, InputSupport, ModelRef, ProviderKind, choice, compaction,
-    persistence,
+    Access, AgentConfiguration, AgentMode, AgentModel, ClaudeCodeSettings, CodexSettings,
+    CompactCommand, CompactUnavailableReason, InputSupport, ModelRef, ProviderKind,
+    SpecificationChanges, choice, compaction, persistence,
     providers::codex::executable,
     repository::RepositoryContext,
     requests::{PersonAgent, RecipientUnavailable, agent_unavailable},
@@ -103,6 +103,9 @@ pub enum SendUnavailableReason {
     /// The model does not support the selected reasoning effort. `model` is the provider's model
     /// identifier.
     EffortUnsupported { model: String, effort: String },
+    /// The discussion's own mode is one its model's provider does not offer (auto review on
+    /// OpenCode); `detail` names the choice to make. The admission refuses it the same way.
+    ModeUnavailable { detail: String },
     /// The specification's selected editing mode is not effective yet and this discussion has no
     /// waiting request to update; finish or resolve existing editing work first. Ask remains
     /// available.
@@ -135,9 +138,27 @@ pub struct ComposerState {
     pub waiting_job_id: Option<String>,
     /// The choice the next submission would use; absent while no provider is configured.
     pub selection: Option<ComposerSelection>,
-    /// The access the next turn runs at (SPEC-035 D2): the discussion's own choice, else the seed
-    /// of new discussions.
-    pub access: Access,
+    /// The mode the next turn runs in: the discussion's own ([`Self::mode_overridden`]), else
+    /// [`Self::default_mode`].
+    pub mode: AgentMode,
+    /// The discussion chose its own mode; "Use default" resets it.
+    pub mode_overridden: bool,
+    /// The default mode of the selected model's provider; Ask while no provider is selected.
+    pub default_mode: AgentMode,
+    /// Why the selected model's provider does not offer auto review, or `None` when it does or no
+    /// provider is selected.
+    pub auto_review_unavailable: Option<String>,
+    /// What the next turn does with its changes of the specification: the discussion's own
+    /// choice, else the default, and always applied directly at full access. `None` where no
+    /// specification is involved (a project's discussion and the Home composer), whose turns
+    /// change their project directly.
+    pub specification_changes: Option<SpecificationChanges>,
+    /// The discussion chose its own specification changes; "Use default" resets it. Always
+    /// `false` where [`Self::specification_changes`] is `None`.
+    pub specification_changes_overridden: bool,
+    /// The default specification changes (`[agent] specification_changes`) a discussion without
+    /// its own follows; `None` where [`Self::specification_changes`] is `None`.
+    pub default_specification_changes: Option<SpecificationChanges>,
     /// The discussion allows commands where no sandbox confines them, which the Access menu
     /// shows as a checked row ([`ComposerPreferences::commands_allowed`]).
     pub commands_allowed: bool,
@@ -234,8 +255,12 @@ pub(super) enum Provider {
 #[derive(Clone, Debug)]
 pub(super) struct ComposerFacts {
     pub preferences: ComposerPreferences,
-    /// The access new discussions start with, which a discussion without its own choice follows.
-    pub access_seed: Access,
+    /// The saved provider settings, whose defaults a discussion without its own mode or
+    /// specification changes follows.
+    pub settings: persistence::ProviderSettings,
+    /// The discussion belongs to a specification, the only place specification changes mean
+    /// anything.
+    pub specification_scoped: bool,
     pub selected_mode: EditingMode,
     pub effective_mode: EditingMode,
     pub worker_override: Option<(ModelRef, String)>,
@@ -314,6 +339,20 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     // editing mode (SPEC-016 D22, DD-13a): it waits for the turn or steers it, so it needs no new
     // admission now; its delivery is admitted, and refused with the reason, when the turn ends.
     let follows_turn = facts.turn_run_id.is_some();
+    let selected_provider = selection.as_ref().map(|selection| selection.model.provider);
+    let default_mode =
+        selected_provider.map_or(AgentMode::Ask, |provider| facts.settings.mode(provider));
+    let mode = facts.preferences.mode.unwrap_or(default_mode);
+    let specification_changes = facts.specification_scoped.then(|| {
+        Access::new(
+            mode,
+            facts
+                .preferences
+                .specification_changes
+                .unwrap_or(facts.settings.specification_changes),
+        )
+        .specification_changes()
+    });
     let send_unavailable = if !agent || follows_turn {
         None
     } else if agent
@@ -325,7 +364,15 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
             selected_mode: facts.selected_mode,
         })
     } else {
-        provider_reason(&facts.provider, selection.as_ref())
+        provider_reason(&facts.provider, selection.as_ref()).or_else(|| {
+            selection.as_ref().and_then(|selection| {
+                selection
+                    .model
+                    .provider
+                    .mode_unavailable(mode)
+                    .map(|detail| SendUnavailableReason::ModeUnavailable { detail })
+            })
+        })
     };
     let image_input = selection
         .as_ref()
@@ -365,7 +412,17 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
                     _ => false,
                 }),
         selection,
-        access: facts.preferences.access.unwrap_or(facts.access_seed),
+        mode,
+        mode_overridden: facts.preferences.mode.is_some(),
+        default_mode,
+        auto_review_unavailable: selected_provider
+            .and_then(|provider| provider.mode_unavailable(AgentMode::AutoReview)),
+        specification_changes,
+        specification_changes_overridden: specification_changes.is_some()
+            && facts.preferences.specification_changes.is_some(),
+        default_specification_changes: facts
+            .specification_scoped
+            .then_some(facts.settings.specification_changes),
         commands_allowed: facts.preferences.commands_allowed,
     }
 }
@@ -791,8 +848,9 @@ impl Workbench {
             draft_empty: rows.draft_empty,
             agents,
             to_unavailable,
+            specification_scoped: matches!(rows.owner, DiscussionOwner::Specification { .. }),
             preferences: rows.preferences,
-            access_seed: settings.access,
+            settings,
             selected_mode: rows.selected_mode,
             effective_mode: rows.effective_mode,
             worker_override: rows.worker_override,
