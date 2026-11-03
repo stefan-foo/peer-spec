@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { StepFailure } from "../window.mjs";
-import { addFixtureProject, FIXTURE_SPECIFICATION, selectedFileTab } from "./fixture-project.mjs";
+import { addFixtureProject, FIXTURE_SPECIFICATION, selectedFileTab, setReadingMode } from "./fixture-project.mjs";
 import { chooseMenuEntry } from "./design-steps.mjs";
 import { chooseDocument, listedDocuments, openDocumentsPopover } from "./documents-steps.mjs";
 import { invoke } from "./fake-provider.mjs";
@@ -318,7 +318,7 @@ export async function run(app) {
     throw new StepFailure(`${error.message} The reader shows ${JSON.stringify(shown)}.`);
   });
   await window.screenshot("05-invalid-source");
-  await window.clickByName("Read", { role: "radio" });
+  await setReadingMode(window, "Read");
   await window.waitForSelector(".canvas-problem");
   const problem = await window.evaluate(`document.querySelector(".canvas-problem").innerText`);
   check(/line 6/.test(problem), `Read shows ${JSON.stringify(problem)}; expected the parse error with its position.`);
