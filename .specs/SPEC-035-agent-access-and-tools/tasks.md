@@ -58,3 +58,4 @@ handling goes ahead.
 - **For T8:** check that the composer still says when no provider can answer, since the "No provider is on" notice is gone.
 - **For the owner, optional:** a small after-thumbnail on design file rows of the change card. It is not needed, because
   Design mode shows the result in place.
+
