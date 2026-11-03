@@ -252,7 +252,7 @@ class SbomTests(unittest.TestCase):
             with self.subTest(target=target):
                 frameworks = [item for item in self.sbom(target)['components'] if item['type'] == 'framework']
                 self.assertEqual(len(frameworks), 1)
-                self.assertIn('chromium-154', frameworks[0]['version'])
+                self.assertIn('chromium-152', frameworks[0]['version'])
                 self.assertEqual(frameworks[0]['hashes'][0]['alg'], 'SHA-256')
                 self.assertEqual({entry['name']: entry['value'] for entry in frameworks[0]['properties']}['peerspec:class'], 'shipped (binary distribution)')
 

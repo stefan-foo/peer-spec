@@ -9,11 +9,11 @@ CEF CDN index) and SHA-256 (computed when the version was pinned).
 
 ## How CEF reaches the build
 
-`tauri-runtime-cef` depends on `cef` and `cef-dll-sys` (exact `=154.5.0+154.0.34`). The build script
+`tauri-runtime-cef` depends on `cef` and `cef-dll-sys` (exact `=152.3.0+152.0.6`). The build script
 of `cef-dll-sys` needs a CEF distribution:
 
 - With `CEF_PATH` set to a directory that contains `<CEF version>/cef_<os>_<arch>/` (for example
-  `154.0.34/cef_windows_x86_64/`), it uses that tree and checks only that `archive.json` names a CEF
+  `152.0.6/cef_windows_x86_64/`), it uses that tree and checks only that `archive.json` names a CEF
   version no newer than its own. Nothing is downloaded.
 - Otherwise (no `CEF_PATH`, or the versioned tree is missing), its build dependency `download-cef`
   fetches `index.json` and the `minimal` archive from `https://cef-builds.spotifycdn.com`
