@@ -5,7 +5,7 @@
 //! form and web access (SPEC-026 D5, D6, SCN-421, SCN-422).
 use super::models::TESTED_VERSION;
 use crate::agent::{
-    AgentActionIntent, AgentChoice, AgentConfiguration, AgentModel, AgentRun, AgentRunStatus,
+    AgentActionIntent, AgentChoice, AgentModel, AgentRun, AgentRunStatus,
     AgentSteeringStatus, ClaudeCodeSettings, ContextState, Enforcement, FollowUpHoldReason,
     FollowUpReceipt, FollowUpRequest, FollowUpState, InstallState, LimitStatus, LimitsRefresh,
     LimitsSource, LimitsState, ModelRef, ModelSource, ProviderKind, RunWorkStepKind, SignInState,

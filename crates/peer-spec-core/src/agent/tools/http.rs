@@ -4,7 +4,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The longest the request line and headers may be together.
 const MAXIMUM_HEAD_BYTES: usize = 16 * 1024;
@@ -12,6 +12,9 @@ const MAXIMUM_HEAD_BYTES: usize = 16 * 1024;
 const MAXIMUM_BODY_BYTES: usize = 1024 * 1024;
 /// How long a read or write of a connection may wait.
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a whole request may take to arrive, so a client sending a byte at a time cannot hold one
+/// of the connection slots.
+const REQUEST_DEADLINE: Duration = Duration::from_secs(30);
 
 /// One request as the server reads it. Header names are lowercase.
 pub(super) struct Request {
@@ -75,7 +78,28 @@ pub(super) fn read(stream: &mut TcpStream) -> Result<Request, Response> {
     if timeouts.is_err() {
         return Err(Response::status(500, "Internal Server Error"));
     }
-    read_from(&mut BufReader::new(stream))
+    read_from(&mut BufReader::new(DeadlineStream {
+        stream,
+        deadline: Instant::now() + REQUEST_DEADLINE,
+    }))
+}
+
+/// A stream whose reads stop waiting at a deadline for the whole request.
+struct DeadlineStream<'a> {
+    stream: &'a mut TcpStream,
+    deadline: Instant,
+}
+
+impl Read for DeadlineStream<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream
+            .set_read_timeout(Some(remaining.min(IO_TIMEOUT)))?;
+        self.stream.read(buffer)
+    }
 }
 
 /// [`read`] from any buffered reader.
@@ -157,7 +181,8 @@ fn read_chunked(reader: &mut impl BufRead) -> Result<Vec<u8>, Response> {
             .map_err(|_| bad())?;
         let size = size.trim().split(';').next().unwrap_or_default();
         let size = usize::from_str_radix(size, 16).map_err(|_| bad())?;
-        if body.len() + size > MAXIMUM_BODY_BYTES {
+        // `body.len()` never exceeds the maximum, so this cannot overflow however large the size is.
+        if size > MAXIMUM_BODY_BYTES - body.len() {
             return Err(Response::status(413, "Content Too Large"));
         }
         let start = body.len();

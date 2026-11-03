@@ -262,6 +262,30 @@ impl Looks {
         Ok(entry.look.clone())
     }
 
+    /// Runs `commit` for the look `look_id` while it is `Answering`, holding the registry so the
+    /// waiting call cannot give up in between, and ends the look with its result. Errors:
+    /// `NotFound` (nothing committed) when the look no longer waits for the picture, and
+    /// `commit`'s.
+    fn complete(
+        &self,
+        look_id: &str,
+        commit: impl FnOnce() -> Result<Seen, WorkbenchError>,
+    ) -> Result<(), WorkbenchError> {
+        let mut state = recover_lock(&self.state);
+        let entry = state
+            .pending
+            .get_mut(look_id)
+            .filter(|entry| matches!(entry.progress, Progress::Answering))
+            .ok_or_else(|| {
+                WorkbenchError::NotFound("The agent no longer waits for this look.".into())
+            })?;
+        let seen = commit()?;
+        entry.progress = Progress::Done(Ok(seen));
+        drop(state);
+        self.changed.notify_all();
+        Ok(())
+    }
+
     /// Ends the answer of `look_id` with `outcome`.
     fn finish(&self, look_id: &str, outcome: Result<Seen, String>) {
         if let Some(entry) = recover_lock(&self.state).pending.get_mut(look_id) {
@@ -324,7 +348,12 @@ fn look_arguments(
             "{screen} is not a design; only an HTML file can be shown."
         ));
     }
-    if !turn.folder.join(path.as_str()).is_file() {
+    // Opened by names below the held folder, never by a joined path: a name such as `C:x.html` would
+    // replace the folder in a joined path on Windows.
+    let present = files::open_root(&turn.folder, None)
+        .and_then(|folder| files::open_relative(&folder, &path, false))
+        .is_ok_and(|file| file.metadata().is_ok_and(|metadata| metadata.is_file()));
+    if !present {
         return Err(format!(
             "There is no design {screen} in the specification folder you are working in."
         ));
@@ -394,20 +423,12 @@ impl Workbench {
             }
             CaptureResult::Captured(bytes) => bytes,
         };
-        match self.record_look(&look, &bytes) {
-            Ok(media_type) => {
-                looks.finish(
-                    look_id,
-                    Ok(Seen {
-                        bytes,
-                        media_type,
-                        screen_path: look.screen_path,
-                        width: look.width,
-                        height: look.height,
-                    }),
-                );
-                Ok(())
-            }
+        let candidate = match super::requests::inspect_picture(1, &look.screen_path, &bytes)
+            .and_then(|candidate| {
+                self.core.objects().install(&candidate.digest, &bytes)?;
+                Ok(candidate)
+            }) {
+            Ok(candidate) => candidate,
             Err(error) => {
                 looks.finish(
                     look_id,
@@ -416,19 +437,44 @@ impl Workbench {
                         look.screen_path
                     )),
                 );
-                Err(error)
+                return Err(error);
             }
+        };
+        // The row is written only while the call still waits for it, so the transcript never
+        // shows a picture for a call that already failed.
+        let recorded = looks.complete(look_id, || {
+            self.record_look(&look, &candidate, bytes.len())?;
+            Ok(Seen {
+                bytes,
+                media_type: candidate.media_type,
+                screen_path: look.screen_path.clone(),
+                width: look.width,
+                height: look.height,
+            })
+        });
+        if let Err(error) = recorded {
+            // `NotFound`: the call gave up and nothing was committed.
+            if !matches!(error, WorkbenchError::NotFound(_)) {
+                looks.finish(
+                    look_id,
+                    Err(format!(
+                        "The picture of {} could not be kept: {error}",
+                        look.screen_path
+                    )),
+                );
+            }
+            return Err(error);
         }
+        crate::agent::publish_run(&self.writer()?, &look.run_id)
     }
 
-    /// Checks and stores the picture of `look` as evidence of its run; returns its media type.
+    /// Stores the checked picture `candidate` of `look` as evidence of its run.
     fn record_look(
         &self,
         look: &PendingLook,
-        bytes: &[u8],
-    ) -> Result<&'static str, WorkbenchError> {
-        let candidate = super::requests::inspect_picture(1, &look.screen_path, bytes)?;
-        self.core.objects().install(&candidate.digest, bytes)?;
+        candidate: &crate::attachments::Candidate,
+        size: usize,
+    ) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
@@ -445,12 +491,11 @@ impl Workbench {
                 look.height,
                 candidate.digest,
                 candidate.media_type,
-                bytes.len() as i64
+                size as i64
             ],
         )?;
         transaction.commit()?;
-        crate::agent::publish_run(&state, &look.run_id)?;
-        Ok(candidate.media_type)
+        Ok(())
     }
 }
 

@@ -310,3 +310,25 @@ fn requests_are_read_with_their_length_or_chunked_within_bounds() {
     );
     assert!(read("BROKEN\r\n\r\n").is_err());
 }
+
+#[test]
+fn a_chunk_size_too_large_to_add_is_refused_without_panicking() {
+    for size in ["fffffffffffffff0", "ffffffffffffffff", "7fffffffffffffff"] {
+        for earlier in ["", "2\r\n{}\r\n"] {
+            let text = format!(
+                "POST /mcp HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n{earlier}{size}\r\nx"
+            );
+            let Err(response) = http::read_from(&mut std::io::BufReader::new(text.as_bytes()))
+            else {
+                panic!("a chunk of {size} bytes was accepted");
+            };
+            let mut answer = Vec::new();
+            http::respond(&mut answer, &response).unwrap();
+            assert!(
+                answer.starts_with(b"HTTP/1.1 413 "),
+                "{size}: {}",
+                String::from_utf8_lossy(&answer)
+            );
+        }
+    }
+}

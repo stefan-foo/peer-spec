@@ -2322,13 +2322,8 @@ fn prepare_run(
             );
             // The turn ended (completed, stopped or failed): what it changed in place is recorded
             // before the specification is free for the next in-place turn.
-            if let Some((_, root, snapshot)) = &in_place_turn
-                && let Err(error) = in_place::record(&state, &run.run_id, root, snapshot)
-            {
-                crate::diagnostics_log::warning(
-                    "agent.in_place",
-                    format_args!("the change of an in-place turn was not recorded ({}).", error.code()),
-                );
+            if let Some((_, root, snapshot)) = &in_place_turn {
+                in_place::record_or_flag(&state, &run.run_id, root, snapshot);
             }
             executed?
         }
