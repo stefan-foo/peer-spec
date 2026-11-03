@@ -103,6 +103,8 @@ export function FullReviewDialog({
     review.want(proposalId);
   }, [review, proposalId]);
   const busy = view.deciding !== null;
+  // A turn that changed only files outside the specification has no diff to show: the dialog is its file list.
+  const filesOnly = presentation !== undefined && reviewEntries(presentation.detail).length === 0;
   const failure = view.failure?.proposalId === proposalId ? view.failure.message : null;
 
   return (
@@ -114,7 +116,7 @@ export function FullReviewDialog({
       onCancel={onClose}
       busy={busy}
       dismissOnOutsidePress
-      className="proposal-review"
+      className={filesOnly ? "proposal-review proposal-review-files-only" : "proposal-review"}
     >
       {presentation === undefined ? (
         <>
@@ -384,148 +386,155 @@ function ReviewContent({
               )}
             />
           </div>
-          <div className="proposal-review-file">
-            {entry !== undefined && (
-              <div className="proposal-review-file-header">
-                <ChangedFileName path={entry.path} />
-                {entry.kind === "Renamed" && (
-                  <span className="proposal-secondary">from {entry.renamedFrom}</span>
+          {entries.length > 0 && (
+            <div className="proposal-review-file">
+              {entry !== undefined && (
+                <div className="proposal-review-file-header">
+                  <ChangedFileName path={entry.path} />
+                  {entry.kind === "Renamed" && (
+                    <span className="proposal-secondary">from {entry.renamedFrom}</span>
+                  )}
+                  <KindMark kind={entry.kind} />
+                  <ChangeCounts
+                    added={counts.get(entry.path)?.added ?? 0}
+                    removed={counts.get(entry.path)?.removed ?? 0}
+                  />
+                  <span className="proposal-decisions-spacer" />
+                  {!decided && wholeFileId !== null && (
+                    <AcceptBlockButton
+                      presentation={presentation}
+                      review={review}
+                      relativePath={entry.path}
+                      blockId={wholeFileId}
+                      busy={busy}
+                      acceptUnavailable={acceptUnavailable}
+                    />
+                  )}
+                  {undoFile !== undefined && decided && !undone.has(entry.path) && (
+                    <Button
+                      size="small"
+                      disabled={busy}
+                      onClick={() => {
+                        undoFile(entry.path);
+                      }}
+                    >
+                      <Icon name="revert" size={12} />
+                      Undo
+                    </Button>
+                  )}
+                  {/* Leaves the dialog for the document, where the pending change is marked while it
+                    is reviewed (SPEC-020 D8); it is not a view of the dialog. */}
+                  {showInDocument !== null && (
+                    <Button size="small" onClick={showInDocument}>
+                      In document
+                    </Button>
+                  )}
+                </div>
+              )}
+              {entry !== undefined && (
+                <div className="proposal-review-views">
+                  <SegmentedControl
+                    label="View"
+                    size="small"
+                    segments={segments}
+                    value={display}
+                    onChange={(value) => {
+                      setSelection({ ...current, display: value });
+                    }}
+                  />
+                  {display === "changes" && entry.kind === "Modified" && (
+                    <SegmentedControl
+                      label="Layout"
+                      size="small"
+                      segments={[
+                        { value: "unified", label: "Unified" },
+                        { value: "split", label: "Side by side" },
+                      ]}
+                      value={layout}
+                      onChange={setLayout}
+                    />
+                  )}
+                  <span className="proposal-decisions-spacer" />
+                  {display === "preview" ? (
+                    screen !== null && (
+                      <SizeControl
+                        size={renderedSize.size}
+                        scale={1}
+                        compact
+                        onChange={renderedSize.setSize}
+                      />
+                    )
+                  ) : (
+                    <>
+                      <IconButton
+                        label="Zoom out"
+                        icon={<Icon name="zoomOut" size={14} />}
+                        disabled={fontSize <= minimumFontSize}
+                        onClick={() => {
+                          setFontSize((size) => Math.max(minimumFontSize, size - 1));
+                        }}
+                      />
+                      <IconButton
+                        label="Zoom in"
+                        icon={<Icon name="zoomIn" size={14} />}
+                        disabled={fontSize >= maximumFontSize}
+                        onClick={() => {
+                          setFontSize((size) => Math.min(maximumFontSize, size + 1));
+                        }}
+                      />
+                    </>
+                  )}
+                </div>
+              )}
+              <div ref={content} className="proposal-review-content">
+                {designs.failure !== null && (
+                  <p className="proposal-caption">Couldn’t show the designs rendered: {designs.failure}</p>
                 )}
-                <KindMark kind={entry.kind} />
-                <ChangeCounts
-                  added={counts.get(entry.path)?.added ?? 0}
-                  removed={counts.get(entry.path)?.removed ?? 0}
-                />
-                <span className="proposal-decisions-spacer" />
-                {!decided && wholeFileId !== null && (
-                  <AcceptBlockButton
+                {display === "preview" && screen !== null && (
+                  <RenderedReview
+                    key={`${summary.proposal_id}:${screen.relative_path}`}
+                    proposalId={summary.proposal_id}
+                    specificationId={designSpecificationId}
+                    screen={screen}
+                    size={renderedSize.size}
+                    compact={false}
+                    onDeclaredWidth={renderedSize.declare}
+                  />
+                )}
+                {display === "preview" && extensionViewer !== null && (
+                  <ExtensionPreview
+                    key={`${summary.proposal_id}:${current.path}`}
+                    proposalId={summary.proposal_id}
+                    specificationId={viewers?.specification_id ?? summary.specification_id}
+                    viewer={extensionViewer}
+                    sides={extensionSides}
+                  />
+                )}
+                {entry !== undefined && display === "changes" && (
+                  <SuggestionFile
+                    entry={entry}
                     presentation={presentation}
                     review={review}
-                    relativePath={entry.path}
-                    blockId={wholeFileId}
-                    busy={busy}
+                    showsDecisions={!decided}
                     acceptUnavailable={acceptUnavailable}
+                    busy={busy}
+                    fontSize={fontSize}
+                    layout={layout}
+                    activeBlockId={activeBlockId}
                   />
                 )}
-                {undoFile !== undefined && decided && !undone.has(entry.path) && (
-                  <Button
-                    size="small"
-                    disabled={busy}
-                    onClick={() => {
-                      undoFile(entry.path);
-                    }}
-                  >
-                    <Icon name="revert" size={12} />
-                    Undo
-                  </Button>
+                {file?.before_source != null && display === "before" && (
+                  <ExactSource source={file.before_source} fontSize={fontSize} />
                 )}
-                {/* Leaves the dialog for the document, where the pending change is marked while it
-                    is reviewed (SPEC-020 D8); it is not a view of the dialog. */}
-                {showInDocument !== null && (
-                  <Button size="small" onClick={showInDocument}>
-                    In document
-                  </Button>
+                {file?.after_source != null && display === "after" && (
+                  <ExactSource source={file.after_source} fontSize={fontSize} />
+                )}
+                {display === "current" && currentFile !== undefined && (
+                  <CurrentSource bytes={currentFile.bytes} fontSize={fontSize} />
                 )}
               </div>
-            )}
-            {entry !== undefined && (
-              <div className="proposal-review-views">
-                <SegmentedControl
-                  label="View"
-                  size="small"
-                  segments={segments}
-                  value={display}
-                  onChange={(value) => {
-                    setSelection({ ...current, display: value });
-                  }}
-                />
-                {display === "changes" && entry.kind === "Modified" && (
-                  <SegmentedControl
-                    label="Layout"
-                    size="small"
-                    segments={[
-                      { value: "unified", label: "Unified" },
-                      { value: "split", label: "Side by side" },
-                    ]}
-                    value={layout}
-                    onChange={setLayout}
-                  />
-                )}
-                <span className="proposal-decisions-spacer" />
-                {display === "preview" ? (
-                  screen !== null && (
-                    <SizeControl size={renderedSize.size} scale={1} compact onChange={renderedSize.setSize} />
-                  )
-                ) : (
-                  <>
-                    <IconButton
-                      label="Zoom out"
-                      icon={<Icon name="zoomOut" size={14} />}
-                      disabled={fontSize <= minimumFontSize}
-                      onClick={() => {
-                        setFontSize((size) => Math.max(minimumFontSize, size - 1));
-                      }}
-                    />
-                    <IconButton
-                      label="Zoom in"
-                      icon={<Icon name="zoomIn" size={14} />}
-                      disabled={fontSize >= maximumFontSize}
-                      onClick={() => {
-                        setFontSize((size) => Math.min(maximumFontSize, size + 1));
-                      }}
-                    />
-                  </>
-                )}
-              </div>
-            )}
-            <div ref={content} className="proposal-review-content">
-              {designs.failure !== null && (
-                <p className="proposal-caption">Couldn’t show the designs rendered: {designs.failure}</p>
-              )}
-              {display === "preview" && screen !== null && (
-                <RenderedReview
-                  key={`${summary.proposal_id}:${screen.relative_path}`}
-                  proposalId={summary.proposal_id}
-                  specificationId={designSpecificationId}
-                  screen={screen}
-                  size={renderedSize.size}
-                  compact={false}
-                  onDeclaredWidth={renderedSize.declare}
-                />
-              )}
-              {display === "preview" && extensionViewer !== null && (
-                <ExtensionPreview
-                  key={`${summary.proposal_id}:${current.path}`}
-                  proposalId={summary.proposal_id}
-                  specificationId={viewers?.specification_id ?? summary.specification_id}
-                  viewer={extensionViewer}
-                  sides={extensionSides}
-                />
-              )}
-              {entry !== undefined && display === "changes" && (
-                <SuggestionFile
-                  entry={entry}
-                  presentation={presentation}
-                  review={review}
-                  showsDecisions={!decided}
-                  acceptUnavailable={acceptUnavailable}
-                  busy={busy}
-                  fontSize={fontSize}
-                  layout={layout}
-                  activeBlockId={activeBlockId}
-                />
-              )}
-              {file?.before_source != null && display === "before" && (
-                <ExactSource source={file.before_source} fontSize={fontSize} />
-              )}
-              {file?.after_source != null && display === "after" && (
-                <ExactSource source={file.after_source} fontSize={fontSize} />
-              )}
-              {display === "current" && currentFile !== undefined && (
-                <CurrentSource bytes={currentFile.bytes} fontSize={fontSize} />
-              )}
             </div>
-          </div>
+          )}
         </div>
         <SuggestionNotices
           detail={detail}
