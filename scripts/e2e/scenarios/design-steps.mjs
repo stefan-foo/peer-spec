@@ -164,16 +164,17 @@ export async function clickDialogField(window) {
 /** What the dialog's field says while it is empty: its placeholder. */
 export const dialogPlaceholder = (window) =>
   window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)})?.placeholder ?? null`);
-export const SELECT_TOOL = `${DESIGN_BAR} button[aria-label="Select"]`;
+/** The design bar's Point tool (design §6): a click points at an element, a drag draws an area. */
+export const POINT_TOOL = `${DESIGN_BAR} button[aria-label="Point"]`;
 
-/** Enters design mode with the Design button and waits for the Select tool to be on. */
+/** Enters design mode with the Design button and waits for the Point tool to be on. */
 export async function enterDesignMode(window) {
   await window.click(`${DESIGN_BUTTON} .ps-button`);
-  await window.waitUntil("design mode with Select on", () =>
-    window.evaluate(`document.querySelector(${JSON.stringify(SELECT_TOOL)})?.getAttribute("aria-pressed") === "true"`),
+  await window.waitUntil("design mode with Point on", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(POINT_TOOL)})?.getAttribute("aria-pressed") === "true"`),
   );
   // The probe has the tool once the frame answered with ready.
-  await window.waitUntil("the frame to hold the Select tool", () => inDesign(window, `document.readyState === "complete"`));
+  await window.waitUntil("the frame to hold the Point tool", () => inDesign(window, `document.readyState === "complete"`));
 }
 
 /** The selection dialog's "…" menu button (Variations, Another place, Component, more requests, Style, Text, Remove, Select parent, Select child). */
@@ -224,12 +225,9 @@ export async function pickElement(window, selector, description, done, { shift =
   }
 }
 
-/** The Area tool in the design bar (SPEC-024 T4.7). */
-export const AREA_TOOL = `${DESIGN_BAR} button[aria-label="Point or area"]`;
-
 /**
  * Drags with the real mouse over the design from `from` to `to`, points in the design's CSS pixels
- * (its viewport), in a few steps, as the Area tool is used.
+ * (its viewport), in a few steps, as Point draws an area.
  */
 export async function dragOverDesign(window, from, to, { shift = false } = {}) {
   const frame = await window.evaluate(`(() => {
