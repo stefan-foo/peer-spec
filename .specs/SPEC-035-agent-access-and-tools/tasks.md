@@ -18,10 +18,10 @@ merged into it again once its validation finishes.
 | T1 | Interface simplifications that need no core change | D9 (except A3 and A8's Access parts) | ui-simplify | done (typecheck only) |
 | T2 | Change card and review page redesign, with preview for designs and extension files; failure row (A11) | D8, D9 A11 | ui-changes | done (typecheck only) |
 | T3 | Core Access: type, settings, discussion preferences, migration and schema, provider mapping, commands allowance, approval cards, removals; bindings | D1–D4, D6 | core-access | done (core suite 2040 passed) |
-| T4 | Core in-place turns: snapshot, turn change, Undo for a turn and a file, validators after the turn, one in-place edit turn per specification | D5, D10 | core-inplace | pending (after T3) |
+| T4 | Core in-place turns: snapshot, turn change, Undo for a turn and a file, validators after the turn, one in-place edit turn per specification | D5, D10 | core-inplace | done except per-file Reject and extension previews (see hand-off); core and vitest ran, e2e not run |
 | T5 | Access interface: composer chip, Settings › Agent, removal of the approval interface and conflict handling, Undo wiring into T2's card and page | D1–D3, D5, D6, D9 A3 and A8 | ui-access | pending (after T3, T4) |
 | T6 | MCP server, probes, `look_at_design`, "Viewed an image" row, removal of the look-again machinery | D7 | core-tools | pending (after T4) |
-| T7 | Add-on notes and scenarios | D10 | with T4 and T5 | pending |
+| T7 | Add-on notes and scenarios | D10 | with T4 and T5 | wording done with T4 (`plugin.toml` notes, add-on READMEs, PROTOCOL, DESIGN, extensions.md); scenarios for T8 |
 | T10 | Instructions in place of prompt templates (core and Settings) | D11 | with T5 | pending |
 | T9 | Git branches in one popover (no separate dialog) | user request 2026-11-03 | ui-git | done (typecheck only) |
 | T13 | Inline design recommendations: option previews rendered in the design's context; choosing one applies it | D12 | design-options | done (typecheck only) |
@@ -58,6 +58,27 @@ handling goes ahead.
 - **For T8:** check that the composer still says when no provider can answer, since the "No provider is on" notice is gone.
 - **For the owner, optional:** a small after-thumbnail on design file rows of the change card. It is not needed, because
   Design mode shows the result in place.
+
+**From T4** (`spec035/core-inplace`; core, desktop bindings and vitest ran, no app build, no e2e):
+
+- **For T5:**
+  - The card's Undo, the review page's Undo all and per-file Undo, and the Keep mine / Restore question are wired
+    (`RevertButton`, `FullReviewDialog`, `UndoQuestionDialog`, `DiscussionReview.undo`). The Access chip and Settings row
+    remain T5's.
+  - Per-file Reject of a pending proposal is not done: it needs a decision on how a partly rejected proposal is
+    recorded (a revision without the file, or a per-file decision record), which touches persistence.
+  - Extension previews are not done. Viewers already come with `DocumentEntry.viewer`; what is missing is a host route that
+    answers a review-mode viewer's `plugin_request` read-only with the change's before or after text, and the review page
+    mounting the viewer twice.
+- **For T8:**
+  - Run `change-card-auto-accept` (rewritten: deletion applied in place, Undo restores it), `design-result` (Applied chip
+    now Undo of the turn change), `extensions` and `agent-edit`.
+  - Check that the fake Codex writes into the specification folder at Edit automatically (its working directory is the
+    turn's working folder).
+  - Known limits: a person's own edit during an in-place turn counts as the agent's; no crash recovery of an in-place
+    turn's change (the folder keeps the edits, Version history has them); a turn waiting for its specification holds a
+    provider slot; a case-only rename on Windows cannot be undone; the run is Completed shortly before its turn change
+    is published.
 
 **From T13** (`spec035/design-options`, typecheck only):
 

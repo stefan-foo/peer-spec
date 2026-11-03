@@ -8,6 +8,8 @@ import type {
   ProposalRow,
   Revertibility,
   SpecificationRow,
+  TurnUndo,
+  UndoChoices,
 } from "../generated/bindings";
 import { call } from "./host";
 
@@ -78,6 +80,19 @@ export function proposalRevertibility(proposalId: string): Promise<Revertibility
  */
 export function revertProposal(proposalId: string): Promise<ProposalDetail> {
   return call("revert_proposal", { proposal_id: proposalId });
+}
+
+/**
+ * `undo_turn_change`: undoes a change the agent made in place (SPEC-035), every file not undone
+ * yet when `paths` is empty. Resolves `Changed` with the files edited since the turn, untouched,
+ * until `choices` says Keep mine or Restore for each.
+ */
+export function undoTurnChange(
+  proposalId: string,
+  paths: readonly string[],
+  choices: UndoChoices,
+): Promise<TurnUndo> {
+  return call("undo_turn_change", { proposal_id: proposalId, paths, choices });
 }
 
 /** `list_creation_proposals`: every creation proposal of the discussion, decided ones included, in creation order. */
