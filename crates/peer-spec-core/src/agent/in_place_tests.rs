@@ -608,32 +608,67 @@ fn a_write_beside_the_turn_keeps_what_peer_spec_wrote_when_the_agent_writes_over
     drop(hold);
 }
 
-/// After a restart interrupted an in-place turn, its edits are compared with the snapshot its
-/// capture froze and get a turn change with Undo, as for a turn that ended.
+/// A run that ended before its turn change was recorded (the app stopped while the turn ran, or
+/// right after its end) gets it from the snapshot its capture froze, with Undo, once its
+/// specification no longer waits for a source recovery decision; it is recorded only once.
 #[test]
-fn an_interrupted_in_place_turn_gets_its_turn_change_from_its_capture() {
+fn an_unsettled_in_place_turn_gets_its_turn_change_from_its_capture() {
     let (fixture, app) = in_place_setup();
-    // A turn that changed nothing, then left as a restart leaves it: interrupted, no receipt,
-    // and the agent's edit in the folder.
+    // A turn that changed nothing, then left as the app leaves it when it stops between the
+    // run's end and its turn change: no settled change, no receipt, the agent's edit in the folder.
     let mut run = edit_turn(&app, &fixture, &[]);
+    let unsettle = |status| {
+        let state = app.writer().unwrap();
+        let db = &state.store.connection;
+        let mut stored = persistence::load(db, &run.run_id).unwrap().unwrap();
+        stored.status = status;
+        persistence::save(db, &stored).unwrap();
+        db.execute(
+            &format!("UPDATE agent_runs SET snapshot=json_remove(snapshot,'{SETTLED_KEY}') WHERE id=?1"),
+            [&run.run_id],
+        )
+        .unwrap();
+        db.execute("DELETE FROM agent_result_receipts WHERE run_id=?1", [&run.run_id])
+            .unwrap();
+    };
+    unsettle(AgentRunStatus::Completed);
+    write(&fixture.root.join("spec/notes.md"), "# Agent notes\n");
+
+    // A source operation waiting for a decision holds the specification: the turn waits for it.
     {
         let state = app.writer().unwrap();
-        run.status = AgentRunStatus::Interrupted;
-        persistence::save(&state.store.connection, &run).unwrap();
-        state
-            .store
-            .connection
-            .execute("DELETE FROM agent_result_receipts WHERE run_id=?1", [&run.run_id])
-            .unwrap();
+        let db = &state.store.connection;
+        db.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+        db.execute(
+            "INSERT INTO source_reservations(specification_id,operation_id) VALUES(?1,'pending')",
+            [&fixture.specification_id],
+        )
+        .unwrap();
     }
-    write(&fixture.root.join("spec/notes.md"), "# Agent notes\n");
-    record_interrupted(&app.core, std::slice::from_ref(&run.run_id));
+    record_unsettled(&app.core);
+    assert!(app.agent_run_proposal(&run.run_id).unwrap().is_none());
+    {
+        let state = app.writer().unwrap();
+        let db = &state.store.connection;
+        db.execute("DELETE FROM source_reservations", []).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    }
+
+    record_unsettled(&app.core);
     let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
     assert!(change.applied_in_place);
     assert_eq!(change.affected_paths, ["notes.md"]);
+    // Settled: a later edit of the folder is never credited to that run.
+    write(&fixture.root.join("spec/later.md"), "# Later\n");
+    record_unsettled(&app.core);
+    let again = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+    assert_eq!(again.proposal_id, change.proposal_id);
+    assert_eq!(again.affected_paths, ["notes.md"]);
     let undone = app
         .undo_turn_change(&change.proposal_id, &[], &UndoChoices::default())
         .unwrap();
     assert!(matches!(undone, TurnUndo::Undone { .. }));
     assert!(!fixture.root.join("spec/notes.md").exists());
+    run = app.agent_run(&run.run_id).unwrap();
+    assert_eq!(run.status, AgentRunStatus::Completed);
 }
