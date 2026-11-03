@@ -166,7 +166,7 @@ export function SelectionMenu({
   return (
     <MenuButton
       label="More selection actions"
-      icon={<Icon name="more" size={10} />}
+      icon={<Icon name="more" size={14} />}
       size="mini"
       open={open}
       onOpenChange={setOpen}

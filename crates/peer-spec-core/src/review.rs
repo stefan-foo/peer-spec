@@ -437,8 +437,12 @@ pub(crate) struct TurnChangePublication {
     pub root_identity: String,
     /// The snapshot entries of the `Modified` and `Deleted` targets, sorted by path.
     pub inventory: Vec<SourceEntry>,
-    /// Sorted by path; 1–2,000 entries.
+    /// Sorted by path; 1–2,000 entries, or none when `outside_changed`.
     pub entries: Vec<Entry>,
+    /// Whether the turn changed files outside the specification, which its run lists: such a
+    /// turn is recorded with no entries when it changed nothing in the specification, so its card
+    /// and review list those files.
+    pub outside_changed: bool,
 }
 
 /// Records a turn change inside the caller's transaction, after the run's terminal save: the
@@ -462,12 +466,13 @@ pub(crate) fn publish_turn_change(
         root_identity,
         inventory,
         entries,
+        outside_changed,
     } = publication;
     uuid::Uuid::parse_str(&proposal_id)
         .map_err(|_| WorkbenchError::InvalidInput("A proposal needs a UUID identity.".into()))?;
     if rationale.trim().is_empty()
         || rationale.len() > RATIONALE_LIMIT
-        || entries.is_empty()
+        || (entries.is_empty() && !outside_changed)
         || entries.len() > files::INVENTORY_LIMIT
     {
         return Err(WorkbenchError::Limit(
