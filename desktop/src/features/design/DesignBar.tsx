@@ -6,6 +6,8 @@ import type { DesignViewAccounting } from "../../generated/bindings";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import { type BarTool, BarToolGroup } from "./BarToolGroup";
 import { BlockedPopover, BlockedRequests, blockedLabel } from "./BlockedRequests";
+import { useDesignMode } from "./DesignMode";
+import { exportSubmenu } from "./designExportMenu";
 import type { DesignSize } from "./designSizes";
 import { SizeControl } from "./SizeControl";
 
@@ -39,7 +41,8 @@ export interface BarEdits {
  * REQ-178.5), a separator, then Tweaks, Undo and Redo, the Applied chip while the agent's applied
  * edits can be reverted (`applied`, SPEC-034 D6), and, at its end, the size control, full screen
  * and the blocked-requests shield (drawn only while something was blocked). Export is in the Design
- * menu of the document bar. A bar too narrow for every control folds the blocked requests and full
+ * menu of the document bar, which full screen hides; there the floating bar's "…" menu offers the
+ * same Export submenu. A bar too narrow for every control folds the blocked requests and full
  * screen into a menu, so nothing is clipped. In full screen the same controls float over the
  * design (`floating`) and never fold.
  */
@@ -84,6 +87,7 @@ export function DesignBar({
   const [width, setWidth] = useState<number | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [blockedOpen, setBlockedOpen] = useState(false);
+  const { designExport } = useDesignMode();
   useLayoutEffect(() => {
     const element = bar.current;
     if (floating || element === null) return;
@@ -211,6 +215,17 @@ export function DesignBar({
       <div className="design-floating-bar">
         {tools}
         {controls}
+        {designExport !== null && (
+          <MenuButton
+            label="More design controls"
+            icon={<Icon name="more" size={14} />}
+            variant="toolbar"
+            size="small"
+            open={moreOpen}
+            onOpenChange={setMoreOpen}
+            actions={[exportSubmenu(designExport)]}
+          />
+        )}
       </div>
     );
   }
