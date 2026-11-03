@@ -120,6 +120,75 @@ textarea { padding: var(--ps-space-1) 10px; }
 /* Focus: the accent ring, only for keyboard focus */
 :focus-visible { outline: var(--ps-focus-ring) solid var(--ps-accent); outline-offset: 1px; }
 
+/*
+ * Loading, as in the app: one form per kind of wait. They need no script. Each of them keeps still under Reduce Motion
+ * (the rule at the end sets only durations) and stays visible in forced colors.
+ *
+ * .ps-loading-bar: a 2px indeterminate bar along the top edge of the nearest positioned ancestor (data-placement="inline": a short bar in the flow)
+ * .ps-loading-text: a line that shows only after 300ms, so a quick load never flashes it (give it role="status")
+ * .ps-bar: a 4px track; its <i> child is the fill (set its width for a determinate bar); .ps-bar.busy is indeterminate
+ * .ps-working-text: shimmering text for work an agent or the program does ("Working…")
+ * .ps-pulse-dot: a small dot with a gentle pulse, for a place with no room for text
+ */
+.ps-loading-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  animation: ps-loading-bar-show 0s linear 300ms forwards;
+}
+.ps-loading-bar[data-placement="inline"] {
+  position: relative;
+  inset: auto;
+  display: block;
+  width: 72px;
+  background: color-mix(in srgb, var(--ps-accent) 18%, transparent);
+  border-radius: 1px;
+}
+.ps-loading-bar::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  content: "";
+  background: var(--ps-accent);
+  animation: ps-loading-bar-slide 1.2s cubic-bezier(0.2, 0, 0, 1) infinite;
+}
+@keyframes ps-loading-bar-show { to { opacity: 1; } }
+@keyframes ps-loading-bar-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+
+.ps-loading-text { color: var(--ps-text-2); opacity: 0; animation: ps-loading-bar-show 0.2s ease-out 300ms forwards; }
+
+.ps-bar { box-sizing: border-box; height: 4px; overflow: hidden; background: color-mix(in srgb, var(--ps-accent) 18%, transparent); border-radius: 2px; }
+.ps-bar > i { display: block; height: 100%; background: var(--ps-accent); transition: width 0.3s; }
+.ps-bar.busy > i { width: 30%; transition: none; animation: ps-loading-bar-slide 1.2s cubic-bezier(0.2, 0, 0, 1) infinite; }
+
+.ps-working-text {
+  color: transparent;
+  background: linear-gradient(90deg, var(--ps-text-3) 0%, var(--ps-text) 50%, var(--ps-text-3) 100%);
+  background-clip: text;
+  background-size: 200% 100%;
+  animation: ps-shimmer 1.4s linear infinite;
+}
+@keyframes ps-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+.ps-pulse-dot { display: inline-block; width: 7px; height: 7px; background: var(--ps-text-2); border-radius: 50%; animation: ps-pulse 1.6s ease-in-out infinite; }
+@keyframes ps-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-loading-bar::before, .ps-bar.busy > i { width: 100%; opacity: 0.5; animation: none; }
+  .ps-loading-text { animation: none; opacity: 1; }
+  .ps-working-text { color: var(--ps-text-2); background: none; animation: none; }
+  .ps-pulse-dot { animation: none; }
+}
+@media (forced-colors: active) {
+  .ps-loading-bar::before, .ps-bar > i { background: Highlight; }
+  .ps-loading-bar[data-placement="inline"], .ps-bar { background: GrayText; }
+  .ps-working-text { color: GrayText; background: none; animation: none; }
+  .ps-pulse-dot { background: CanvasText; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }

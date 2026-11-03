@@ -1,6 +1,6 @@
 import { type ReactElement, useLayoutEffect, useRef } from "react";
 
-import { InlineNotice } from "../../components";
+import { InlineNotice, WorkingText } from "../../components";
 import type { AgentRun } from "../../generated/bindings";
 import type { ComposerSession, ComposerSnapshot } from "../composer/composerSession";
 import { QuestionForm } from "./QuestionForm";
@@ -62,9 +62,8 @@ export function AgentRunArea({
       )}
       {compacting && (
         <div className="agent-run-line" data-active>
-          <span className="composer-progress" aria-hidden="true" />
           <span className="agent-run-status" role="status">
-            Compacting…
+            <WorkingText>Compacting…</WorkingText>
           </span>
         </div>
       )}

@@ -106,35 +106,24 @@
   color: var(--color-text-tertiary);
 }
 
-/* A file still being added: dimmed, with a small spinner. */
+/* A file still being added: the tile is dimmed and fades gently until it is in. */
 .composer-attachment-busy {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
   pointer-events: none;
   background: rgb(0 0 0 / 35%);
   border-radius: inherit;
+  animation: ps-pulse 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-attachment-busy {
+    animation: none;
+  }
 }
 
 .composer-attachment[data-kind="file"] .composer-attachment-busy {
   background: color-mix(in srgb, var(--color-content) 55%, transparent);
-}
-
-.composer-attachment-busy::before {
-  width: 14px;
-  height: 14px;
-  box-sizing: border-box;
-  content: "";
-  border: 1.5px solid rgb(255 255 255 / 45%);
-  border-top-color: #fff;
-  border-radius: var(--radius-round);
-  animation: composer-spin 0.8s linear infinite;
-}
-
-.composer-attachment[data-kind="file"] .composer-attachment-busy::before {
-  border-color: var(--color-text-tertiary);
-  border-top-color: var(--color-text-secondary);
 }
 
 /* The selected model cannot read this image. */

@@ -11,7 +11,7 @@ import {
 } from "react";
 
 import { documentKindIcon } from "../../app/DocumentTreeRows";
-import { Icon, type MenuAction, MenuButton, pluralize } from "../../components";
+import { Icon, type MenuAction, MenuButton, PulseDot, pluralize } from "../../components";
 import type { ProjectRow, SpecificationMarks, SpecificationRow } from "../../generated/bindings";
 import { type ProjectBounds, changesOrder, dropGap, gapPosition } from "./projectReorder";
 import { SpecificationMarkView } from "./SpecificationMarkView";
@@ -480,7 +480,7 @@ export function CatalogTree({
               {projectBadge?.(project)}
               {busy && (
                 <span className="tree-progress" role="status" aria-label={`Working on ${project.label}`}>
-                  <span className="tree-spinner" aria-hidden="true" />
+                  <PulseDot />
                 </span>
               )}
               {!expanded && (

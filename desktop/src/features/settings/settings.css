@@ -453,28 +453,6 @@
   margin-top: var(--space-3);
 }
 
-.settings-spinner {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  border: 1.5px solid var(--color-text-tertiary);
-  border-top-color: var(--color-text-secondary);
-  border-radius: var(--radius-round);
-  animation: settings-spin 0.8s linear infinite;
-}
-
-@keyframes settings-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .settings-spinner {
-    animation: none;
-  }
-}
-
 /* The protection line: the weakest label and policy on the left, the check button on the right. */
 .settings-protection-line {
   display: flex;
@@ -777,11 +755,6 @@
 }
 
 @media (forced-colors: active) {
-  .settings-spinner {
-    border-color: GrayText;
-    border-top-color: ButtonText;
-  }
-
   .settings-tag {
     color: ButtonText;
     border-color: ButtonText;

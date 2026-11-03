@@ -11,7 +11,7 @@ import {
 
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
-import { Button, Icon, IconButton, InlineNotice, useFocusAfterBusy } from "../../components";
+import { Button, Icon, IconButton, InlineNotice, WorkingText, useFocusAfterBusy } from "../../components";
 import type { Draft, FollowUp, SubmitReceipt } from "../../generated/bindings";
 import {
   discoverSkills,
@@ -676,7 +676,9 @@ export function Composer({
           <span className="composer-controls-end">
             {refining && (
               <>
-                <span className="composer-progress" role="status" aria-label="Refining prompt" />
+                <span className="composer-refining" role="status">
+                  <WorkingText>Refining…</WorkingText>
+                </span>
                 <IconButton
                   size="small"
                   variant="borderless"

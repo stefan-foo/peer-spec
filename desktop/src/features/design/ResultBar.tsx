@@ -8,6 +8,7 @@ import {
   MenuButton,
   type MenuAction,
   SegmentedControl,
+  WorkingText,
 } from "../../components";
 import type { AppliedResult, DesignResult } from "../../generated/bindings";
 import { FullReviewDialog } from "../review/FullReviewDialog";
@@ -298,8 +299,7 @@ export function AppliedChip({
 export function CookingMarker({ style }: { style: CSSProperties }) {
   return (
     <span className="design-cooking" role="status" style={style}>
-      <span className="design-cooking-spinner" aria-hidden="true" />
-      Cooking
+      <WorkingText>Cooking</WorkingText>
     </span>
   );
 }
