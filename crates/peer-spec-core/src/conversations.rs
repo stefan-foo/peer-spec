@@ -1696,12 +1696,14 @@ pub(super) const PERSON_JOIN: &str = "JOIN people p ON p.id=v.person_id LEFT JOI
 
 /// What renders the messages of one read: the reader of agent and person tokens on this device,
 /// the specification references resolve against (`spec_references`) and the options the person
-/// chose from agent answers of the discussion, by answer (SPEC-034 D10). Built once per read,
-/// never kept across reads.
+/// chose from agent answers of the discussion, by answer (SPEC-034 D10), and the design context
+/// the previews of those answers show in (SPEC-035 T13). Built once per read, never kept across
+/// reads.
 pub(super) struct MessageReaders {
     tokens: crate::peer_tokens::PeerTokenReader,
     references: crate::spec_references::MessageReferences,
     option_choices: std::collections::HashMap<String, Vec<u32>>,
+    option_previews: Option<crate::design::option_previews::OptionPreviewContext>,
 }
 
 /// Maps [`MESSAGE_COLUMNS`], rendering the body's tokens and references for `readers`.
@@ -1727,6 +1729,7 @@ fn message_row(
             &readers.tokens,
             &readers.references,
             readers.option_choices.get(&id).map(Vec::as_slice),
+            readers.option_previews.as_ref(),
         );
         Ok(Message {
             id,
@@ -1809,7 +1812,8 @@ fn message_row(
 
 impl Workbench {
     /// The readers of the messages of `conversation` read now on `connection`, with the options
-    /// the person chose from its answers.
+    /// the person chose from its answers and, in a design discussion with options, the design
+    /// context of their previews.
     pub(super) fn message_readers(
         &self,
         connection: &Connection,
@@ -1817,6 +1821,7 @@ impl Workbench {
     ) -> Result<MessageReaders, WorkbenchError> {
         Ok(MessageReaders {
             option_choices: crate::agent::submission::option_choices(connection, &conversation.id)?,
+            option_previews: self.option_preview_context(connection, &conversation.id)?,
             ..self.readers_for(connection, conversation.specification_id.as_deref())?
         })
     }
@@ -1834,6 +1839,7 @@ impl Workbench {
                 specification_id,
             ),
             option_choices: std::collections::HashMap::new(),
+            option_previews: None,
         })
     }
 
@@ -1846,11 +1852,13 @@ impl Workbench {
     ) -> Result<String, WorkbenchError> {
         let reads = self.core.reads()?;
         let readers = self.readers_for(&reads, specification_id)?;
-        // A running turn's answer has no choice yet.
+        // A running turn's answer has no choice yet, and its previews show without the design's
+        // context, which is read once the answer is posted.
         Ok(crate::reader::render_discussion_message(
             markdown,
             &readers.tokens,
             &readers.references,
+            None,
             None,
         ))
     }

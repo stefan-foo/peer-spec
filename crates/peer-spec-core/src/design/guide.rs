@@ -67,7 +67,8 @@ How to write and change designs:
 - Write no data-ps- attribute unless the instruction of this request below says to.
 - Change each place where it is: edit or replace the selected element itself. An area is a region of the screen, not a new slot: change the elements drawn inside it. A whole-screen place changes the existing sections.
 - Never add a second copy of content the screen already has (a hero, heading, intro, call to action or section). When the request needs it elsewhere or changed, move or change the existing one.
-- Change only what the request asks for and keep everything else byte for byte; the person reviews the change rendered.";
+- Change only what the request asks for and keep everything else byte for byte; the person reviews the change rendered.
+- When the person's words leave the look of a place open (\"redesign this button\", \"options for the header\"), you may answer with an options block of 2 to 4 directions instead of editing; when they are precise (\"make it blue\"), edit. Each option's preview is the HTML replacing the place, with any extra styles in a <style> inside it; Peer Spec shows it with the design's stylesheets at the place's size. The person's choice comes back with the chosen HTML: then apply it at the place.";
 
 /// The guide with `action`'s instruction.
 pub(crate) fn design_guide(action: DesignAction) -> DesignGuide {

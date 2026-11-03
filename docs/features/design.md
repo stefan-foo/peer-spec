@@ -121,6 +121,14 @@ The result then shows one alternative at a time in place. The result bar starts 
 
 Focused checks: `node scripts/e2e/run.mjs design-variations`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::variations design::results design::look_again design::views`.
 
+## Options in a design discussion
+
+When you ask your agent for an open-ended change of a place ("redesign this button", "give me options for the header"), it can answer with 2 to 4 options as cards instead of editing (see [Options in answers](discussions.md#options-in-answers-desktop)); for a precise request ("make it blue") it edits directly. The design guide tells it so; nothing forces either. The agent writes each option's preview as the HTML that would replace the place, with its own styles in a `<style>` inside it when it needs them. Peer Spec shows that preview in the design's context: the frame holds the design's stylesheets (its inline `<style>` elements and the local stylesheets it links, read as its design view serves them), the classes of its `html` and `body`, and the fragment at the width of the request's first place (its measured box, else the request's size). The preview keeps that natural size with a small margin and is scaled down to fit the card, never up; light or dark comes from the design's own styles. Wide places get one card per row. The frame stays `sandbox=""` (no scripts, no network), so fonts and images the stylesheets link do not load; the design's scripts and markup are never carried. Stylesheets larger than 64 KiB in total are left out whole, and the previews then show at the place's size without them. A running answer's cards show plain previews until the answer is posted.
+
+Arrow keys move between the cards, Home and End go to the first and last, and Enter or Space chooses. Choosing a card sends "Option 2 — Pill" with the option's HTML in a fenced `html` block as your next message, so the agent applies exactly that option at the place under the discussion's access, as any other request.
+
+Focused checks: `node scripts/e2e/run.mjs design-options`; `pwsh scripts/test-core.ps1 -p peer-spec-core option_previews`, `pwsh scripts/test-core.ps1 -p peer-spec-core options_block`, `pwsh scripts/test-core.ps1 -p peer-spec-core a_design_discussions_option_previews_show_in_the_designs_context` and `pwsh scripts/test-core.ps1 -p peer-spec-core an_open_ended_request_may_be_answered_with_options`.
+
 ## More actions
 
 The other requests of the selection dialog's **…** menu are less frequent. They send at once, with the field's words after their own wording when you wrote any:
