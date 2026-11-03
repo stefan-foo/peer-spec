@@ -211,6 +211,7 @@ pub(crate) fn write_own_change(
     let written = crate::agent::in_place::WrittenFile {
         relative_path: path.as_str(),
         replaces: vec![Some(&before_digest)],
+        after: Some(&after_digest),
     };
     let (operation, entry_id) = core.in_place_turns().write_beside_turn(
         specification_id,
@@ -243,6 +244,7 @@ pub(crate) fn write_own_change(
             };
             Ok((operation, entry_id))
         },
+        Result::is_ok,
     )?;
     publish_applied(core, &operation)?;
     Ok(OwnChangeReceipt {
@@ -900,6 +902,10 @@ pub(crate) fn resolve(
             Some(replacement.before_digest()),
             Some(replacement.after_digest()),
         ],
+        after: Some(match action {
+            SourceRecoveryAction::Revert => replacement.before_digest(),
+            _ => replacement.after_digest(),
+        }),
     };
     let result = core.in_place_turns().write_beside_turn(
         &operation.specification_id,
@@ -928,6 +934,7 @@ pub(crate) fn resolve(
                 )),
             })
         },
+        Result::is_ok,
     );
     let Err(error) = result else {
         return Ok(());

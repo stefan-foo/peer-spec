@@ -354,7 +354,7 @@ pub(super) fn apply(
     }
     // Beside a running in-place turn of the specification, its snapshot takes these files' new
     // text, so the turn's change is only the agent's (SPEC-035 D5).
-    let written = written_files(&proposal.entries, false);
+    let written = written_files(&proposal.entries, None);
     core.in_place_turns().write_beside_turn(
         &proposal.summary.specification_id,
         &written,
@@ -383,27 +383,32 @@ pub(super) fn apply(
                 ),
             }
         },
+        |outcome| matches!(outcome, Ok(Application::Applied)),
     )
 }
 
 /// The files an application of `entries` writes, as a running in-place turn's snapshot takes them
-/// ([`crate::agent::in_place::InPlaceTurns::write_beside_turn`]): each replaces its before side,
-/// or, when `recovering` an interrupted application, whichever side the file holds now.
+/// ([`crate::agent::in_place::InPlaceTurns::write_beside_turn`]): each replaces its before side
+/// and leaves its after side; the recovery of an interrupted application (`recovering` with its
+/// action) replaces whichever side the file holds now and leaves the side the action chose.
 fn written_files(
     entries: &[Entry],
-    recovering: bool,
+    recovering: Option<SourceRecoveryAction>,
 ) -> Vec<crate::agent::in_place::WrittenFile<'_>> {
     entries
         .iter()
         .map(|entry| crate::agent::in_place::WrittenFile {
             relative_path: &entry.relative_path,
-            replaces: if recovering {
-                vec![
+            replaces: match recovering {
+                Some(_) => vec![
                     entry.before_digest.as_deref(),
                     entry.after_digest.as_deref(),
-                ]
-            } else {
-                vec![entry.before_digest.as_deref()]
+                ],
+                None => vec![entry.before_digest.as_deref()],
+            },
+            after: match recovering {
+                Some(SourceRecoveryAction::Revert) => entry.before_digest.as_deref(),
+                _ => entry.after_digest.as_deref(),
             },
         })
         .collect()
@@ -1872,7 +1877,7 @@ pub(super) fn resolve(
     let specification_id = operation.specification_id.clone();
     // Beside a running in-place turn the recovered files are not the agent's (SPEC-035 D5).
     let entries = operation.application.entries.clone();
-    let written = written_files(&entries, true);
+    let written = written_files(&entries, Some(action));
     core.in_place_turns()
         .write_beside_turn(&specification_id, &written, core.objects(), || {
             // Abandon settled above.
@@ -1897,7 +1902,7 @@ pub(super) fn resolve(
                     Application::Failed(error) => Err(error),
                 },
             }
-        })
+        }, Result::is_ok)
 }
 
 /// One file Complete still has to change.
