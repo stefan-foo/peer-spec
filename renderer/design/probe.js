@@ -8,17 +8,17 @@
   // It reports view state only: `ready` (the document's size and whether its fonts loaded),
   // `blocked` (loads the frame's policy refused), `key` (Esc, F6, F11, Ctrl/Cmd shortcuts the
   // frame does not keep, and tool keys while a tool is active), `link` (a link it kept from
-  // navigating the frame) and, with Select, `hover`, `pick` and `clear`; `boxes` follow the places
+  // navigating the frame) and, with Select, `hover`, `pick`, `clear` and `drag` (an area drawn by
+  // dragging, which the host draws and keeps); every hover and pick carries the element's nearest
+  // component (`componentOf` below); `boxes` follow the places
   // the host set; `scroll` follows the document's scroll position once the host sent `scrollTo`
   // (rendered review); `stepBoxes` follow the start elements of a canvas screen's steps the host set
   // with `setSteps`; with Play, a click on one of those start elements (or inside it) posts
   // `stepClicked` (and the design never sees it) and any other click `missed` (the design handles
   // it). The design's own scripts can post the same messages, so the host validates every
   // one in the core (`check_design_message`) and never acts on anything but view state. It takes
-  // `setTool`, `setPlaces`, `selectRelative`, `select`, `pickAt`, `measure`, `preview`, `applyTweaks`,
-  // `revertPreviews`, `scrollTo` and `setSteps` from its parent window only, checked against the protocol's limits. With the
-  // inert tool, `pickAt` names a point the person pointed at on the host's layer, answered with a pick of the element
-  // under it or a clear (SPEC-034 D8). Previews
+  // `setTool`, `setPlaces`, `selectRelative`, `select`, `measure`, `preview`, `applyTweaks`,
+  // `revertPreviews`, `scrollTo` and `setSteps` from its parent window only, checked against the protocol's limits. Previews
   // are inline styles shown while a value is being changed; the core writes the file, and the
   // reload that follows replaces them.
   "use strict";
@@ -39,7 +39,6 @@
   const matchesSelector = Element.prototype.matches;
   const selectAll = Document.prototype.querySelectorAll;
   const selectOne = Document.prototype.querySelector;
-  const elementAt = Document.prototype.elementFromPoint;
   const selectWithin = Element.prototype.querySelectorAll;
   const selectionOf = Document.prototype.getSelection;
   const collapseRanges = Selection.prototype.removeAllRanges;
@@ -246,7 +245,8 @@
     }
     return /^[a-z-]*$/.test(role) ? bounded(role, limits.maximumRoleBytes) : "";
   }
-  function nameOf(element) {
+  /** The name `element`'s markup gives it (labelled by, label, alt, labels, title), or "" without one. */
+  function labelOf(element) {
     const limit = limits.maximumExcerptCharacters;
     const labelledBy = getAttribute.call(element, "aria-labelledby");
     if (labelledBy) {
@@ -267,22 +267,161 @@
     }
     const title = getAttribute.call(element, "title");
     if (title && title.trim()) return excerpt(title, limit);
-    return excerpt(element.textContent || "", limit);
+    return "";
+  }
+  function nameOf(element) {
+    return labelOf(element) || excerpt(element.textContent || "", limits.maximumExcerptCharacters);
+  }
+
+  // Components (design §6): the nearest meaningful unit around a pointed element, sent with every
+  // hover and pick, so the agent can tell whether the person means the element, its row, column or
+  // siblings, or the whole component. Deterministic, from the element up to (not including) html,
+  // body and main: cells, rows and items are passed over; the first widget (a table, form, list,
+  // fieldset, figure, dialog, custom element, or an element with such a role) is the component at
+  // any size; otherwise the walk stops before an element covering more than 60% of the viewport, and
+  // below that the first sectioning or landmark element, or a container repeating the structure the
+  // element is in (at least two children, and at least half of them, with the tag and classes of the
+  // child on the way), is the component. Without one, the component is the last element passed (the
+  // largest below the cutoff), or none when that is the pointed element itself.
+  const widgetTags = new Set(["table", "form", "ul", "ol", "dl", "menu", "fieldset", "figure", "dialog"]);
+  const widgetRoles = new Set([
+    "grid", "treegrid", "table", "list", "listbox", "tablist", "menu", "menubar", "toolbar", "radiogroup",
+    "tree", "feed", "form", "dialog", "alertdialog", "figure",
+  ]);
+  const sectionTags = new Set(["nav", "header", "footer", "section", "article", "aside", "details"]);
+  const sectionRoles = new Set(["region", "group", "navigation", "banner", "contentinfo", "complementary", "search", "article"]);
+  const partTags = new Set(["td", "th", "tr", "li", "dt", "dd", "option", "thead", "tbody", "tfoot", "caption", "summary", "legend"]);
+  const partRoles = new Set([
+    "cell", "gridcell", "row", "rowgroup", "rowheader", "columnheader", "listitem", "option", "tab", "menuitem",
+    "treeitem", "radio",
+  ]);
+  const componentStops = new Set(["html", "body", "main"]);
+  const componentCoverage = 0.6;
+  const headingTags = new Set(["caption", "figcaption", "legend", "summary", "h1", "h2", "h3", "h4", "h5", "h6"]);
+
+  function signatureOf(element) {
+    return `${element.localName}.${Array.from(element.classList).sort().join(".")}`;
+  }
+  /** Whether `container` repeats the structure of its child `child`. */
+  function repeats(container, child) {
+    const children = container.children;
+    if (children.length < 2) return false;
+    const signature = signatureOf(child);
+    let same = 0;
+    for (const sibling of children) if (signatureOf(sibling) === signature) same += 1;
+    return same >= 2 && same * 2 >= children.length;
+  }
+  function covers(element) {
+    const root = document.documentElement;
+    const viewport = (root ? root.clientWidth : 0) * (root ? root.clientHeight : 0);
+    const rect = rectOf.call(element);
+    return viewport > 0 && rect.width * rect.height > componentCoverage * viewport;
+  }
+  function isPart(element) {
+    return partTags.has(element.localName) || partRoles.has(roleOf(element));
+  }
+  function isWidget(element) {
+    return widgetTags.has(element.localName) || element.localName.includes("-") || widgetRoles.has(roleOf(element));
+  }
+  function isSection(element) {
+    return sectionTags.has(element.localName) || sectionRoles.has(roleOf(element));
+  }
+  /**
+   * The nearest component of `start`, `{ component, child }` with the component's child on the way
+   * (null when the component is `start`), or null. `child` is the element `start` was reached from,
+   * null when `start` is the pointed element itself.
+   */
+  function componentOf(start, child = null) {
+    let passed = null;
+    let below = child;
+    for (let node = start; node !== null; node = parentOf(node)) {
+      if (componentStops.has(node.localName)) break;
+      if (!isPart(node)) {
+        if (isWidget(node)) return { component: node, child: below };
+        if (covers(node)) break;
+        if (isSection(node) || (below !== null && repeats(node, below))) return { component: node, child: below };
+        passed = { component: node, child: below };
+      }
+      below = node;
+    }
+    return passed === null || (passed.component === start && child === null) ? null : passed;
+  }
+  /** The rows of `table` in order, those of its row groups included. */
+  function rowsOf(table) {
+    const rows = [];
+    for (const child of table.children) {
+      if (child.localName === "tr") rows.push(child);
+      else if (child.localName === "thead" || child.localName === "tbody" || child.localName === "tfoot") {
+        for (const row of child.children) if (row.localName === "tr") rows.push(row);
+      }
+    }
+    return rows;
+  }
+  function cellsOf(row) {
+    return Array.from(row.children).filter(cell => cell.localName === "td" || cell.localName === "th");
+  }
+  /** The cell of `table` that `element` is or is in, with its row, column and headers, or null. */
+  function cellOf(element, table) {
+    let cell = element;
+    while (cell !== null && cell !== table && cell.localName !== "td" && cell.localName !== "th") cell = parentOf(cell);
+    if (cell === null || cell === table) return null;
+    const rows = rowsOf(table);
+    const row = rows.indexOf(cell.parentElement);
+    if (row < 0) return null;
+    const column = cellsOf(rows[row]).indexOf(cell);
+    const limit = limits.maximumExcerptCharacters;
+    const header = candidate => candidate !== undefined && candidate !== cell && candidate.localName === "th"
+      ? excerpt(candidate.textContent || "", limit) : "";
+    return {
+      row: row + 1,
+      column: column + 1,
+      rowHeader: header(cellsOf(rows[row])[0]),
+      columnHeader: rows[0] === rows[row] ? "" : header(cellsOf(rows[0])[column]),
+    };
+  }
+  /**
+   * What a hover or pick says about `found` (from `componentOf`) around the pointed `element`: its
+   * place, tag, role, name, size and box, and the element's cell (in a table) or the position of the
+   * child holding it; null without a place.
+   */
+  function componentReport(found, element) {
+    if (found === null) return null;
+    const { component, child } = found;
+    const place = placeOf(component);
+    if (place === null) return null;
+    const table = component.localName === "table";
+    const cell = table ? cellOf(element, component) : null;
+    const items = table ? rowsOf(component).length : component.children.length;
+    // Without a label, the component is named by its own caption or heading (a child of it).
+    const heading = Array.prototype.find.call(component.children, candidate => headingTags.has(candidate.localName));
+    return {
+      offset: place.offset,
+      reason: place.reason,
+      tag: bounded(component.localName, limits.maximumTagBytes),
+      role: roleOf(component),
+      name: labelOf(component) || (heading === undefined ? "" : excerpt(heading.textContent || "", limits.maximumExcerptCharacters)),
+      children: Math.min(items, limits.maximumChildren),
+      bounds: boundsOf(component),
+      item: cell !== null || child === null || table ? null
+        : Math.min(Array.prototype.indexOf.call(component.children, child) + 1, limits.maximumChildren),
+      cell,
+    };
   }
 
   // Hover: one report per frame while the pointer moves, only when the place or its box changed.
   let pointer = null;
   let hoverScheduled = false;
-  let hovered = { offset: null, key: JSON.stringify([null, null]) };
+  let hovered = { offset: null, key: JSON.stringify([null, null, null]) };
   function reportHover() {
     hoverScheduled = false;
-    const place = tool === "select" && pointer !== null ? placeOf(pointer) : null;
+    const place = tool === "select" && pointer !== null && !(press !== null && press.dragging) ? placeOf(pointer) : null;
     const offset = place === null ? null : place.offset;
     const bounds = place === null ? null : boundsOf(place.element);
-    const key = JSON.stringify([offset, bounds]);
+    const component = place === null ? null : componentReport(componentOf(pointer), pointer);
+    const key = JSON.stringify([offset, bounds, component]);
     if (key === hovered.key) return;
     hovered = { offset, key };
-    send("hover", { offset, bounds });
+    send("hover", { offset, bounds, component });
   }
   function scheduleHover() {
     if (hoverScheduled) return;
@@ -389,10 +528,67 @@
     const tag = active.localName;
     return tag === "input" || tag === "textarea" || tag === "select" || active.isContentEditable;
   }
+  // Drag (design §6): with Select, pressing and moving at least `minimumDragSize` CSS pixels draws an
+  // area instead of picking. The probe reports the rectangle from the press to the pointer, inside
+  // the viewport, once per frame while dragging and once more when released; the click that ends
+  // the drag picks nothing. The host draws it above the frame and keeps it as an area place.
+  const minimumDragSize = 4;
+  let press = null;
+  let dragScheduled = false;
+  let clickEndsDrag = false;
+  function dragBox(event) {
+    const root = document.documentElement;
+    const width = root ? root.clientWidth : 0;
+    const height = root ? root.clientHeight : 0;
+    const clamp = (value, limit) => Math.min(Math.max(value, 0), limit);
+    const x = clamp(event.clientX, width);
+    const y = clamp(event.clientY, height);
+    const left = Math.round(Math.min(press.x, x));
+    const top = Math.round(Math.min(press.y, y));
+    return {
+      x: left, y: top, width: Math.round(Math.max(press.x, x)) - left, height: Math.round(Math.max(press.y, y)) - top,
+    };
+  }
+  function reportDrag() {
+    dragScheduled = false;
+    if (press !== null && press.dragging) send("drag", { ...press.box, done: false, shift: false });
+  }
+  function trackPress(type, event) {
+    if (event.button !== 0 && type !== "pointermove") return;
+    if (type === "pointerdown") {
+      press = { pointer: event.pointerId, x: event.clientX, y: event.clientY, dragging: false, box: null };
+      clickEndsDrag = false;
+      return;
+    }
+    if (press === null || event.pointerId !== press.pointer) return;
+    const box = dragBox(event);
+    if (type === "pointermove") {
+      if (!press.dragging && Math.abs(event.clientX - press.x) < minimumDragSize
+        && Math.abs(event.clientY - press.y) < minimumDragSize) return;
+      if (!press.dragging) collapseTextSelection();
+      press.dragging = true;
+      press.box = box;
+      if (!dragScheduled) {
+        dragScheduled = true;
+        nextFrame(reportDrag);
+      }
+      return;
+    }
+    // pointerup
+    const dragged = press.dragging;
+    press = null;
+    if (!dragged) return;
+    clickEndsDrag = true;
+    send("drag", { ...box, done: true, shift: event.shiftKey });
+  }
   listen.call(window, "pointermove", event => {
     if (tool !== "select") return;
     pointer = targetOf(event);
+    if (press !== null) trackPress("pointermove", event);
     scheduleHover();
+  }, true);
+  listen.call(window, "pointercancel", () => {
+    press = null;
   }, true);
   listen.call(window, "pointerout", event => {
     if (event.relatedTarget !== null) return;
@@ -404,6 +600,7 @@
     listen.call(window, type, event => {
       if (!takesClicks(event)) return;
       event.stopImmediatePropagation();
+      if (tool === "select" && (type === "pointerdown" || type === "pointerup")) trackPress(type, event);
       // Keeps focus and text selection where they are; touch keeps its scrolling.
       if (!type.startsWith("touch")) event.preventDefault();
     }, { capture: true, passive: false });
@@ -426,9 +623,28 @@
       styles: stylesOf(target),
       role: roleOf(target),
       name: nameOf(target),
+      component: componentReport(componentOf(target), target),
       shift,
       double,
     });
+  }
+  /**
+   * Alt-click: picks the nearest component of `target`; inside the selected element, the component
+   * above it, so repeating it climbs. Without a component, the place's parent with a place of its
+   * own (or the place itself) as before.
+   */
+  function reportComponentPick(target, place, shift) {
+    const inside = selectedElement !== null && selectedElement.contains(target);
+    const above = inside ? parentOf(selectedElement) : null;
+    const found = !inside ? componentOf(target) : above === null ? null : componentOf(above, selectedElement);
+    const componentPlace = found === null ? null : placeOf(found.component);
+    if (componentPlace !== null && componentPlace.element !== selectedElement) {
+      reportPick(found.component, componentPlace, shift, false);
+      return;
+    }
+    const from = inside ? selectedElement : place.element;
+    const parent = relativeOf(from, "parent") || placeOf(from);
+    reportPick(parent === null ? target : parent.element, parent === null ? place : parent, shift, false);
   }
   // `[` and `]`: the element with its own place nearest above, or first below, the selected one.
   function relativeOf(element, direction) {
@@ -479,6 +695,11 @@
     if (!takesClicks(event)) return;
     event.stopImmediatePropagation();
     event.preventDefault();
+    if (clickEndsDrag) {
+      // The release of a drag drew an area; it picks nothing.
+      clickEndsDrag = false;
+      return;
+    }
     // A pick or a clear ends a text selection the person made (or Select all made) in the design.
     collapseTextSelection();
     const target = targetOf(event);
@@ -488,17 +709,9 @@
       send("clear", { shift: event.shiftKey });
       return;
     }
-    // Alt-click climbs through containers even when their children fill their entire box.
-    // Repeating it inside the current selection climbs another level each time.
-    if (event.altKey) {
-      const from = selectedElement !== null && selectedElement.contains(target) ? selectedElement : place.element;
-      const parent = relativeOf(from, "parent") || placeOf(from);
-      if (parent !== null) {
-        reportPick(parent.element, parent, event.shiftKey, false);
-        return;
-      }
-    }
-    reportPick(target, place, event.shiftKey, event.detail === 2);
+    // Alt-click picks the component even when its children fill its entire box.
+    if (event.altKey) reportComponentPick(target, place, event.shiftKey);
+    else reportPick(target, place, event.shiftKey, event.detail === 2);
   }, true);
 
   // Keys: Esc, F6 and F11, Ctrl or Cmd shortcuts except the editing keys the frame keeps (select
@@ -622,7 +835,10 @@
         if (!tools.has(payload.tool)) return;
         tool = payload.tool;
         if (tool === "none") selectedElement = null;
-        if (tool !== "select") pointer = null;
+        if (tool !== "select") {
+          pointer = null;
+          press = null;
+        }
         scheduleHover();
         break;
       case "setPlaces":
@@ -645,16 +861,6 @@
         const matches = selectAll.call(document, `[${offsetAttribute}="${payload.offset}"]`);
         const place = matches.length === 1 ? placeOf(matches[0]) : null;
         if (place !== null && place.element === matches[0]) reportPick(place.element, place, false, false);
-        break;
-      }
-      case "pickAt": {
-        const finite = value => typeof value === "number" && Number.isFinite(value)
-          && Math.abs(value) <= limits.maximumGeometryMagnitude;
-        if (tool !== "inert" || !finite(payload.x) || !finite(payload.y)) return;
-        const target = elementAt.call(document, payload.x, payload.y);
-        const place = target === null ? null : placeOf(target);
-        if (place === null) send("clear", { shift: false });
-        else reportPick(target, place, false, false);
         break;
       }
       case "measure":

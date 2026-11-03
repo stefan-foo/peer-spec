@@ -53,10 +53,10 @@ export function designViewAccounting(viewId: string): Promise<DesignViewAccounti
 
 /**
  * The tool a design frame holds (`setTool`): `none` lets the design take every click and key,
- * `select` reports `Hover`, `Pick` and `Clear`, `play` is for canvases, and `inert` is for while
- * this interface's overlay takes the pointer above the frame (Area, the text field over an element).
+ * `select` reports `Hover`, `Pick`, `Clear` and `Drag` (Select on a canvas, Point on a design), and
+ * `play` is for canvases.
  */
-export type DesignTool = "none" | "select" | "play" | "inert";
+export type DesignTool = "none" | "select" | "play";
 
 /**
  * What this interface posts into a design frame (`hostMessages` in `renderer/design/protocol.json`).
@@ -79,7 +79,6 @@ export type DesignFrameCommand =
   | { name: "applyTweaks"; payload: { tweaks: { name: string; value: string }[] } }
   | { name: "revertPreviews"; payload: Record<string, never> }
   | { name: "scrollTo"; payload: { x: number; y: number } }
-  | { name: "pickAt"; payload: { x: number; y: number } }
   | { name: "setSteps"; payload: { steps: { step: string; selector: string }[] } };
 
 /**
