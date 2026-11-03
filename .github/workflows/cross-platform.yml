@@ -20,9 +20,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.11"
 
@@ -32,13 +32,13 @@ jobs:
           cargo --version
 
       - name: Cache cargo-deny
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cargo/bin/cargo-deny
           key: cargo-deny-${{ env.CARGO_DENY_VERSION }}-${{ hashFiles('rust-toolchain.toml') }}
 
       - name: Cache the Cargo registry
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cargo/registry
           key: gate-registry-${{ hashFiles('Cargo.lock', 'tools/sqlite-build/Cargo.lock') }}
@@ -121,7 +121,7 @@ jobs:
           - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, stub_sqlite: false, packages: "--workspace" }
           - { os: windows-2025, target: x86_64-pc-windows-msvc, stub_sqlite: false, packages: "--workspace" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - name: Point SQLite at an empty prefix for the type-check
@@ -149,7 +149,7 @@ jobs:
       matrix:
         os: [windows-2025, ubuntu-24.04]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
       # T1.3: compile the vendored, hash-verified SQLite; later steps inherit its environment.
