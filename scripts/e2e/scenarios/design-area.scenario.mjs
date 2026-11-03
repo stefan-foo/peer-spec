@@ -1,13 +1,13 @@
-// SPEC-024 T4.7 (SCN-565 on one design; REQ-236, REQ-182.1, REQ-183.1) and SPEC-034 D8: the pointing tool. "Point
-// or area" (A or R) in the design bar takes the pointer above the frame; dragging over the design selects the area
-// and opens the dialog "Area · select.html" with no element edits (Style, Text, Remove) in
-// its "…" menu; the dialog stays inside the window at 900 px, light and dark. The request sent to your agent has the
-// screen's picture with the area drawn (its tint inside the region, the design's white outside) and the area's
-// close-up, and the agent context names the place as an Area. Then A: a click drops a numbered pin on the Pay button
-// ("Point on …") and a drag adds a box after it; the tray holds the pin as "Point", the request sends the screen's
-// picture with a close-up of each, and its agent context names the Point with its coordinates and its element.
-// Last, after an edit above the area the first discussion stays attached to the new first start tag with the same
-// region, drawn again at its region (needs the fake-codex binary).
+// SPEC-024 T4.7 (SCN-565 on one design; REQ-236, REQ-182.1, REQ-183.1), SPEC-034 D8 and design §6: Point. Point (V,
+// A or R) in the design bar outlines the element under the pointer and, dashed with a label, its nearest component;
+// dragging over the design selects the area and opens the dialog "Area · select.html" with no element edits (Style,
+// Text, Remove) in its "…" menu; the dialog stays inside the window at 900 px, light and dark. The request sent to
+// your agent has the screen's picture with the area drawn (its tint inside the region, the design's white outside)
+// and the area's close-up, and the agent context names the place as an Area. Then a click points at the Pay button
+// and a drag adds a box after it; the tray holds the button as place 1, the request sends the screen's picture with
+// a close-up of each (the button's shows its component), and its agent context names the Element with its
+// component. Last, after an edit above the area the first discussion stays attached to the new first start tag with
+// the same region, drawn again at its region (needs the fake-codex binary).
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,14 +17,13 @@ import { StepFailure } from "../window.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { FIXTURE_SPECIFICATION, addFixtureProject, pinDiscussionsPanel, setRecipient, showDiscussionsPanel } from "./fixture-project.mjs";
 import {
-  AREA_TOOL,
   DIALOG,
   TRAY,
   DIALOG_FIELD,
   clickDialogField,
   dialogPlaceholder,
+  POINT_TOOL,
   SELECT,
-  SELECT_TOOL,
   dialogState,
   designElementPoint,
   dragOverDesign,
@@ -40,7 +39,7 @@ import {
 
 export const name = "design-area";
 export const description =
-  "the pointing tool: R, A and the bar's Point or area take the pointer, a drag opens the dialog on the area, the request's picture shows the area drawn, the agent context names an Area, and the area's discussion survives an edit above it; a click drops a pin, a drag adds a box, and the request sends both with their close-ups and names the Point (needs the fake-codex binary)";
+  "Point: V, A and R choose it, the element under the pointer and its component are outlined, a drag opens the dialog on the area, the request's picture shows the area drawn, the agent context names an Area, and the area's discussion survives an edit above it; a click points at an element, a drag adds a box, and the request sends both with their close-ups and names the Element with its component (needs the fake-codex binary)";
 
 const MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high"], defaultEffort: "high", inputModalities: ["text", "image"] }];
 const WHITE = [255, 255, 255];
@@ -87,19 +86,26 @@ export async function run(app) {
   await pinDiscussionsPanel(window);
   await enterDesignMode(window);
 
-  // Area in the bar takes over from Select; R leaves it and chooses it again.
-  await window.click(AREA_TOOL);
-  await window.waitUntil("Area to be on and Select off", async () => (await pressed(window, AREA_TOOL)) && !(await pressed(window, SELECT_TOOL)));
-  await window.press("r");
-  await window.waitUntil("R to leave Area", async () => !(await pressed(window, AREA_TOOL)));
-  await window.press("r");
-  await window.waitUntil("R to choose Area", () => pressed(window, AREA_TOOL));
-  check(await window.evaluate(`document.querySelector(".design-area-layer") !== null`), "Area does not lay its layer over the frame.");
-  // The design under the layer is not hovered: the frame holds the inert tool.
+  // The bar has Interact and Point; the bar's button, V, A and R leave Point and choose it again.
+  const tools = await window.evaluate(`[...document.querySelectorAll(".design-tools > button")].map((button) => button.getAttribute("aria-label"))`);
+  check(JSON.stringify(tools) === JSON.stringify(["Interact", "Point"]), `The tool group holds ${JSON.stringify(tools)}.`);
+  await window.click(POINT_TOOL);
+  await window.waitUntil("the bar's button to leave Point", async () => !(await pressed(window, POINT_TOOL)));
+  for (const key of ["v", "a", "r"]) {
+    await window.press(key);
+    await window.waitUntil(`${key.toUpperCase()} to choose Point`, () => pressed(window, POINT_TOOL));
+    if (key !== "r") {
+      await window.press(key);
+      await window.waitUntil(`${key.toUpperCase()} to leave Point`, async () => !(await pressed(window, POINT_TOOL)));
+    }
+  }
+  check(await window.evaluate(`document.querySelector(".design-area-layer") === null`), "Point lays a layer over the frame.");
+  // The element under the pointer is outlined, and its nearest component dashed with its label.
   const pay = await designElementPoint(window, "#pay");
   await window.hoverAt(pay.x, pay.y);
-  await window.evaluate("new Promise((resolve) => setTimeout(resolve, 300))");
-  check(await window.evaluate(`document.querySelector('.design-mark[data-kind="hover"]') === null`), "An element is outlined under the Area tool.");
+  await window.waitUntil("the element and its component to be outlined", () =>
+    window.evaluate(`document.querySelector('.design-mark[data-kind="hover"]') !== null && document.querySelector('.design-mark[data-kind="component"] .design-component-label')?.textContent.startsWith("div · ")`), { timeout: 5_000 });
+  await window.screenshot("00-hover-component");
 
   // SCN-565 on one design: a drag over the empty part of the heading selects the area and opens the dialog.
   const heading = await inDesign(window, `(() => { const rect = document.getElementById("title").getBoundingClientRect(); return { left: rect.left, top: rect.top, bottom: rect.bottom }; })()`);
@@ -176,42 +182,33 @@ export async function run(app) {
   check(shown?.places.length === 1 && "Area" in shown.places[0].target, `The request's places are ${JSON.stringify(shown?.places)}.`);
   const region = shown.places[0].target.Area.region;
 
-  // SPEC-034 D8: A chooses the pointing tool and leaves it (the focus on the bar's tool, out of the thread's composer).
-  await window.click(AREA_TOOL);
-  await window.waitUntil("the bar's tool to leave pointing", async () => !(await pressed(window, AREA_TOOL)));
-  await window.press("a");
-  await window.waitUntil("A to choose pointing", () => pressed(window, AREA_TOOL));
-  await window.press("a");
-  await window.waitUntil("A to leave pointing", async () => !(await pressed(window, AREA_TOOL)));
-  await window.press("a");
-  await window.waitUntil("A to choose pointing", () => pressed(window, AREA_TOOL));
-  // A click drops a pin on the element under it and opens its request.
+  // A click points at the element under it and opens its request (the focus out of the thread's composer).
   const payNow = await designElementPoint(window, "#pay");
   await window.clickAt(payNow.x, payNow.y);
-  await window.waitUntil("the dialog on the point", () => dialogOpen(window), { timeout: 10_000 }).catch(async (error) => {
+  await window.waitUntil("the dialog on the button", () => dialogOpen(window), { timeout: 10_000 }).catch(async (error) => {
     await window.screenshot("06-point-failed");
     throw error;
   });
   const pointDialog = await dialogState(window);
-  check(pointDialog.quote.startsWith("Point on"), `The point's quote line reads ${JSON.stringify(pointDialog.quote)}.`);
-  check(await window.evaluate(`document.querySelector('.design-mark[data-kind="selection"][data-point]') !== null`), "The pin is not drawn.");
+  check(pointDialog.quote.includes("Pay"), `The button's quote line reads ${JSON.stringify(pointDialog.quote)}.`);
+  check(await window.evaluate(`document.querySelector('.design-mark[data-kind="selection"]:not([data-area])') !== null`), "The button is not marked.");
   await window.screenshot("05-point-dialog");
-  // A drag adds a box after it: the pin becomes place 1 in the tray.
+  // A drag adds a box after it: the button becomes place 1 in the tray.
   await dragOverDesign(window, { x: heading.left + 10, y: heading.top + 4 }, { x: heading.left + 150, y: heading.bottom - 4 });
-  await window.waitUntil("the pin kept in the tray", async () => (await trayChips(window)).length === 1, { timeout: 10_000 });
+  await window.waitUntil("the button kept in the tray", async () => (await trayChips(window)).length === 1, { timeout: 10_000 });
   const chips = await trayChips(window);
-  check(chips[0].number === "1" && chips[0].label === "Point", `The tray holds ${JSON.stringify(chips)}.`);
+  check(chips[0].number === "1", `The tray holds ${JSON.stringify(chips)}.`);
   await window.waitUntil("the dialog on the box", async () => (await dialogState(window))?.quote === "Area·select.html", { timeout: 10_000 });
-  check(await window.evaluate(`document.querySelector('.design-mark[data-point]') !== null && document.querySelector(${JSON.stringify(TRAY)}) !== null`), "The kept pin or the tray is not drawn.");
-  await window.screenshot("06-pin-and-box");
-  // At 900 px the design fits a narrower width, so the pin is counted as not shown at this size.
+  check(await window.evaluate(`document.querySelector('.design-mark[data-kind="kept"]') !== null && document.querySelector(${JSON.stringify(TRAY)}) !== null`), "The kept button or the tray is not drawn.");
+  await window.screenshot("06-element-and-box");
+  // At 900 px the design fits a narrower width.
   await window.emulateViewport(900, 600);
   await window.waitUntil("the dialog on the box at 900 px", () => dialogOpen(window), { timeout: 5_000 });
-  await window.screenshot("07-pin-and-box-900");
+  await window.screenshot("07-element-and-box-900");
   await window.emulateViewport(null);
   await window.waitUntil("the dialog on the box again", () => dialogOpen(window), { timeout: 5_000 });
 
-  // The request: the screen's picture and a close-up of the point and of the box; the context names the Point.
+  // The request: the screen's picture and a close-up of the button (its component) and of the box; the context names the Element and its component.
   await setRecipient(window, DIALOG, "own_agent");
   await clickDialogField(window);
   await window.type("Tighten these");
@@ -229,9 +226,10 @@ export async function run(app) {
     `The pointed request has the pictures ${JSON.stringify(pictured)}; expected the screen and close-ups of places 1 and 2.`,
   );
   const pointedTurn = JSON.stringify(turnStarts(requests)[1]);
-  check(/kind\W+Point/.test(pointedTurn) && /point\W+\{\W*x/.test(pointedTurn), "The agent context does not name the Point with its coordinates.");
-  check(/button#pay|button\W+path/.test(pointedTurn) || pointedTurn.includes("Pay"), "The agent context does not name the element under the point.");
-  check(pointedTurn.includes("close-up of the numbered point or area"), "The agent context does not describe the close-ups.");
+  check(/kind\W+Element/.test(pointedTurn), "The agent context does not name the Element.");
+  check(/button#pay|button\W+path/.test(pointedTurn) || pointedTurn.includes("Pay"), "The agent context does not name the pointed element.");
+  check(/component\W+\{\W*tag\W+div/.test(pointedTurn), "The agent context does not name the element's component.");
+  check(pointedTurn.includes("close-up of the numbered place"), "The agent context does not describe the close-ups.");
 
   // Last, as it reloads the design: an edit above the area: the discussion stays attached to the new first start tag and keeps its region.
   const file = join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, SELECT);

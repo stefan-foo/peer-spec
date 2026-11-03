@@ -4,10 +4,13 @@ import { runForwardedShortcut } from "../../app/appCommands";
 import { focusNextRegion } from "../../app/regionCycle";
 import type { DesignLink, DesignMessage, DesignView } from "../../generated/bindings";
 import { type DesignTool, postToDesignFrame } from "../../ipc/design";
-import { type DrawnBox, type FramePoint, drawnBox, elementOf } from "./designSelection";
-import { type PlaceReports, reportsOf } from "./PlaceOverlay";
+import { type DrawnBox, drawnBox, elementOf } from "./designSelection";
+import { type HoverMark, type PlaceReports, hoverMarkOf, reportsOf } from "./PlaceOverlay";
 import { type FrameArrival, useCheckedFrameMessages } from "./useCheckedFrameMessages";
 import type { DesignSelectionControls } from "./useDesignSelection";
+
+/** The keys that choose Point: V, and A and R, which chose pointing and Area before (SPEC-034 D8). */
+export const pointKeys: ReadonlySet<string> = new Set(["v", "a", "r"]);
 
 /** The keys of the tools that arrive with later increments (Play). */
 const futureToolKeys: ReadonlySet<string> = new Set(["p", "Enter"]);
@@ -54,9 +57,8 @@ export interface FrameMessageState {
   restoredPick: (offset: number) => boolean;
   /** An Escape the frame forwarded when nothing is selected; the reader decides what it ends. */
   onEscape: () => void;
-  toggleSelect: () => void;
-  /** A or R: chooses the pointing tool (a point or an area), or leaves it (REQ-178.1, SPEC-034 D8). */
-  toggleArea: () => void;
+  /** V (A and R too): chooses Point, or leaves it (REQ-178.1, SPEC-034 D8). */
+  togglePoint: () => void;
   cancelReattach: () => void;
   refreshAccounting: () => void;
   /** A clicked link, when the person did the clicking. */
@@ -80,17 +82,18 @@ export interface FrameMessageState {
  * ({@link personIsActingIn}).
  * The frame's scroll position is kept per design: every reload of the same design (an own change,
  * Tweaks, Undo, a flipped variation, a result arriving or kept) gets it back after `Ready`.
- * A point pointed at with the pointing tool asks the frame for the element under it (`pickAt`); the
- * pick that answers drops the pin, and a clear that answers (nothing with a place there) drops none.
- * Returns the hover box, what the frame reported about its places, `[`/`]` as a request to the frame
- * and `pointAt`.
+ * A drag with Point draws an area in the frame (`Drag`): the rectangle being dragged is drawn above
+ * the frame and the released one is kept as an area place. Returns the hover (the element and its
+ * component), the area being drawn, what the frame reported about its places and `[`/`]` as a
+ * request to the frame.
  */
 export function useDesignFrameMessages(
   frame: RefObject<HTMLIFrameElement | null>,
   shown: RefObject<{ view: DesignView } | null>,
   state: FrameMessageState,
 ) {
-  const [hover, setHover] = useState<DrawnBox | null>(null);
+  const [hover, setHover] = useState<HoverMark | null>(null);
+  const [drawing, setDrawing] = useState<DrawnBox | null>(null);
   const [reports, setReports] = useState<PlaceReports>(new Map());
   // Where the person scrolled the design last, as the probe reports it (it does so once asked with `scrollTo`).
   const scrolled = useRef<{ key: string; x: number; y: number } | null>(null);
@@ -100,23 +103,6 @@ export function useDesignFrameMessages(
     latest.current = state;
   });
 
-  // The points asked about, oldest first: the frame answers each `pickAt` with one pick or clear, in order.
-  const pendingPoints = useRef<{ point: FramePoint; view: string | null }[]>([]);
-  /** A click with the pointing tool at `point` (the frame's CSS pixels): asks the frame what is under it. */
-  const pointAt = useCallback(
-    (point: FramePoint) => {
-      const target = frame.current?.contentWindow;
-      if (target === null || target === undefined) return;
-      pendingPoints.current.push({ point, view: shown.current?.view.view_id ?? null });
-      postToDesignFrame(target, { name: "pickAt", payload: point });
-    },
-    [frame, shown],
-  );
-  /** The point the next pick or clear answers, if it answers one of this view. */
-  const answeredPoint = (): FramePoint | null => {
-    const asked = pendingPoints.current.shift();
-    return asked !== undefined && asked.view === (shown.current?.view.view_id ?? null) ? asked.point : null;
-  };
 
   /** `[` or `]`: asks the frame for the parent or first child of the selected element. */
   const moveSelection = useCallback(
@@ -135,10 +121,9 @@ export function useDesignFrameMessages(
   const apply = (message: DesignMessage, acting: boolean) => {
       const now = latest.current;
       if ("Ready" in message) {
-        // A newly loaded design (another revision, say after Remove) has not reported a hover yet,
-        // and answers no point asked of the one before.
+        // A newly loaded design (another revision, say after Remove) has not reported a hover or a drag yet.
         setHover(null);
-        pendingPoints.current = [];
+        setDrawing(null);
         now.refreshAccounting();
         now.syncFrame();
         const target = frame.current?.contentWindow;
@@ -157,14 +142,18 @@ export function useDesignFrameMessages(
         // A design cannot move the application to another document by itself.
         if (acting || !("Design" in message.Link.link)) now.openLink(message.Link.link);
       } else if ("Hover" in message) {
-        setHover(now.tool === "select" ? drawnBox(message.Hover.bounds) : null);
+        const { bounds, component } = message.Hover;
+        setHover(now.tool === "select" ? hoverMarkOf(drawnBox(bounds), component) : null);
+      } else if ("Drag" in message) {
+        const { area, done } = message.Drag;
+        const box = now.tool === "select" ? drawnBox(area) : null;
+        setDrawing(done ? null : box);
+        // An area always adds to the request (SPEC-034 D8).
+        if (done && box !== null) now.selection.selectArea(box, true);
       } else if ("Pick" in message) {
-        const point = now.tool === "inert" ? answeredPoint() : null;
-        if (point !== null) now.selection.selectPoint(message.Pick.pick, point);
-        else now.selection.pick(message.Pick.pick, now.restoredPick(message.Pick.pick.offset));
+        now.selection.pick(message.Pick.pick, now.restoredPick(message.Pick.pick.offset));
       } else if ("Clear" in message) {
-        // Nothing with a place under a point: no pin, and the selection stays.
-        if (now.tool !== "inert" || answeredPoint() === null) now.selection.clear(message.Clear.shift);
+        now.selection.clear(message.Clear.shift);
       } else if ("Boxes" in message) {
         setReports(reportsOf(message.Boxes.places));
       } else if ("Key" in message && acting) {
@@ -177,10 +166,8 @@ export function useDesignFrameMessages(
         } else if (key.key === "F6") {
           const shell = now.shell();
           if (shell !== null) focusNextRegion(shell, key.shift ? -1 : 1);
-        } else if (plain && key.key.toLowerCase() === "v") {
-          if (now.designMode && now.canComment) now.toggleSelect();
-        } else if (plain && (key.key.toLowerCase() === "r" || key.key.toLowerCase() === "a")) {
-          if (now.designMode && now.canComment) now.toggleArea();
+        } else if (plain && pointKeys.has(key.key.toLowerCase())) {
+          if (now.designMode && now.canComment) now.togglePoint();
         } else if (plain && relativeDirection(key.key) !== null) {
           moveSelection(key.key);
         } else if (plain && futureToolKeys.has(key.key)) {
@@ -217,5 +204,5 @@ export function useDesignFrameMessages(
     failureText: "A message from the design could not be checked",
   });
 
-  return { hover, reports, moveSelection, pointAt, failure, dismissFailure };
+  return { hover, drawing, reports, moveSelection, failure, dismissFailure };
 }

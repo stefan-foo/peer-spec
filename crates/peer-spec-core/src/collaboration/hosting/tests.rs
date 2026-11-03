@@ -1820,6 +1820,7 @@ impl Fixture {
                 )]),
                 role: "button".into(),
                 name: "Pay now".into(),
+                component: None,
             },
         };
         let draft = app
