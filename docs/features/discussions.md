@@ -230,9 +230,21 @@ While the owner's agent is cooking in that discussion, an approved request, or o
 asking, waits as a follow-up ("From ‹Name›: …") and runs after the current turn; it never steers by
 itself. While it cooks, the owner gets **Steer my agent** under the transcript for another person's
 later message, which sends the message, attributed to its author, into the running turn with Steer
-now. When the turn takes no messages, the message is added to the follow-ups instead and the owner
-is told why. Once a message steered the turn, its author sees "‹Owner› steered their agent with
-your message".
+now. When the turn takes no messages, or runs with Full access (a turn keeps its access to the
+end, so another person's message never reaches a Full access turn), the message is added to the
+follow-ups instead and the owner is told why. Once a message steered the turn, its author sees
+"‹Owner› steered their agent with your message".
+
+A follow-up kept for another person's request remembers whose it is, and so does the message that
+posts it, so its turn runs as that person's request: Full access becomes Edit automatically, and
+commands the discussion allows (**Allow for this discussion**) still ask the owner with an approval
+card, which then offers only Allow and Deny. Follow-ups and messages stored before schema 49 read as
+the owner's own (the upgrade needs a restart, which holds every waiting follow-up until the owner
+sends it). **Schema 49** adds the nullable `requested_by` of follow-ups and messages in one
+transactional upgrade from schema 48 that keeps every row; older builds cannot open the upgraded
+store. Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core requests` and
+`pwsh scripts/test-core.ps1 -p peer-spec-core approvals` (macOS: `./scripts/test-core.sh` with the
+same arguments).
 
 The owner can set **Let others talk to my agent** for one person in that person's card, opened from
 their avatar in the discussion's participants ("Talk to my agent without asking"); **Always allow**

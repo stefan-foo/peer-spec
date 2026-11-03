@@ -2243,8 +2243,10 @@ fn schema_27_upgrade_keeps_waiting_follow_ups_as_after_turn() {
             .collect::<Result<_, _>>()
             .unwrap()
     };
-    let before = columns(&database(&scratch.0));
+    let mut before = columns(&database(&scratch.0));
     let store = scratch.open().unwrap();
+    // Schema 49 adds the requester of a follow-up kept for another person's request.
+    before.push("requested_by".to_owned());
     assert_eq!(columns(&store.connection), before);
     let follow_ups: Vec<(String, Option<String>)> = store
         .connection
@@ -3683,4 +3685,48 @@ fn schema_48_upgrade_drops_look_again_and_keeps_design_requests() {
     .unwrap();
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 47).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 49: follow-ups and messages may name the person whose request they carry. Every
+/// existing follow-up and message is kept and reads as the owner's own (no person named), and a
+/// schema 48 build refuses the upgraded store.
+#[test]
+fn schema_49_upgrade_keeps_follow_ups_as_the_owners_own() {
+    let scratch = Scratch::new("requested-by-upgrade");
+    populated_schema_31(&scratch);
+    let follow_ups = "SELECT json_group_array(json_array(id,conversation_id,body,mode,choice,
+        hold_reason,version)) FROM discussion_follow_ups";
+    let messages = "SELECT json_group_array(json_array(id,conversation_id,version,actor,person_id))
+        FROM messages";
+    let before = {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..48 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        db.execute_batch(
+            "INSERT INTO discussion_follow_ups(id,conversation_id,body,mode,choice)
+                 VALUES('f-request','d1','From Ana: Explain','Ask',NULL);
+             PRAGMA user_version=48; COMMIT; PRAGMA foreign_keys=ON;",
+        )
+        .unwrap();
+        let read = |sql: &str| db.query_row(sql, [], |row| row.get::<_, String>(0)).unwrap();
+        (read(follow_ups), read(messages))
+    };
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    let read = |sql: &str| db.query_row(sql, [], |row| row.get::<_, String>(0)).unwrap();
+    assert_eq!((read(follow_ups), read(messages)), before);
+    let named: i64 = db
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM discussion_follow_ups WHERE requested_by IS NOT NULL)
+                  + (SELECT COUNT(*) FROM messages WHERE requested_by IS NOT NULL)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(named, 0);
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 48).unwrap(), StoreGeneration::Newer);
 }

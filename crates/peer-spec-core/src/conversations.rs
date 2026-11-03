@@ -21,7 +21,7 @@ mod summaries;
 mod visibility;
 pub use actor::Actor;
 pub use addressed::{AddressedAction, MessageAddressed};
-pub(crate) use addressed::{mark_sent_to_own_agent, upgrade_to_29};
+pub(crate) use addressed::{mark_requested_by, mark_sent_to_own_agent, upgrade_to_29};
 pub use agent_requests::{
     AgentRequestCard, AgentRequestOutcome, AgentRequestState, AgentTalkOverride, AgentTalkPolicy,
     AgentTalkSettings, MessageAgentRequest,

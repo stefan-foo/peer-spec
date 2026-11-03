@@ -74,7 +74,7 @@ pub use follow_ups::{
 };
 pub(crate) use follow_ups::{
     WAITING_FOLLOW_UP, hold_after_restart as hold_follow_ups_after_restart, publish_follow_ups,
-    upgrade_to_13,
+    upgrade_to_13, upgrade_to_49,
 };
 pub(crate) use limits::ProviderLimitsStore;
 pub use limits::{

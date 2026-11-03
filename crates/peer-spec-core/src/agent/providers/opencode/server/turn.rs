@@ -251,6 +251,7 @@ pub(in crate::agent) fn turn(
         authority,
         conversation_id: run.conversation_id.clone(),
         access: capture.access,
+        another_persons_request: capture.another_persons_request,
         web,
         last_persisted: Instant::now(),
         steps,
@@ -492,9 +493,11 @@ struct Live {
     /// and earlier ones become commentary (SPEC-034 D5). A part's ended value replaces its deltas.
     text: TextSegments,
     authority: FileAuthority,
-    /// The conversation and access of the turn, for [`approvals::automatic_decision`].
+    /// The conversation and access of the turn, and whether it answers another person's
+    /// request, for [`approvals::automatic_decision`].
     conversation_id: String,
     access: Access,
+    another_persons_request: bool,
     web: bool,
     last_persisted: Instant,
     steps: work_steps::TurnWorkSteps,
@@ -1023,6 +1026,7 @@ impl Live {
             Ask::Permission { approval, .. } => approvals::question_request(
                 ask.request_id(),
                 approval.clone(),
+                self.another_persons_request,
                 approval.kind == AgentApprovalKind::Command,
             ),
             Ask::Form { question, .. } => question.clone(),
@@ -1180,6 +1184,7 @@ impl Live {
             &*state.reads()?,
             &self.conversation_id,
             self.access,
+            self.another_persons_request,
             true,
         )?
         .is_some())
