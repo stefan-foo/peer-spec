@@ -61,7 +61,14 @@ export function DocumentBar({ selected, onSelect, commentControl }: DocumentBarP
         </span>
       )}
       {documents.kind === "loading" && <span className="document-bar-tabs-space" />}
-      {copy !== null && <span className="document-bar-marker">Read only</span>}
+      {copy !== null && (
+        <span
+          className="document-bar-marker"
+          title={`A copy of ${copy.host_label}'s shared specification on their code. Suggest changes in the shared specification.`}
+        >
+          Read only
+        </span>
+      )}
       {reader.document !== null && (
         <div className="document-bar-tools">
           {/* A design has the Design button where a Markdown document has the pointer control (REQ-174.1). */}

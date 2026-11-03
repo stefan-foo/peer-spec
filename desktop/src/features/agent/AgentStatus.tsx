@@ -160,6 +160,9 @@ export function AgentStatus({
           {sections === null && waiting.failure === null && <p>Loading agent status…</p>}
           {sections !== null && (
             <>
+              {sections.needsYou.length === 0 && sections.working.length === 0 && (
+                <p>Nothing needs your attention</p>
+              )}
               {sections.needsYou.length > 0 && (
                 <section aria-label="Needs you">
                   <h3>Needs you · {sections.needsYou.length}</h3>
