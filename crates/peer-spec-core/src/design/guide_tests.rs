@@ -43,11 +43,11 @@ fn the_variations_guide_names_the_markup_the_core_checks() {
     for expected in [
         "data-ps-variants",
         "data-ps-variant=\"1\", \"2\" or \"3\"",
-        "exactly three alternatives",
+        "three alternatives",
         "each must stand on its own",
         "2 changes the structure",
-        "keeps the selected element's id",
-        "<style> inside it, never in the head",
+        "keep the selected element's id",
+        "<style> inside it, not in the head",
         "the page's scripts stay outside it",
     ] {
         assert!(guide.contains(expected), "{expected}");
@@ -70,14 +70,17 @@ fn only_the_variations_instruction_writes_variation_markup() {
     ] {
         let guide = design_guide(action).text();
         assert!(!guide.contains("data-ps-variants"), "{action:?}");
-        assert!(guide.contains("Write no data-ps- attribute"), "{action:?}");
+        assert!(
+            guide.contains("write none unless the instruction of this request asks for one"),
+            "{action:?}"
+        );
     }
     assert!(!project_design_guide().text().contains("data-ps-variants"));
     let canvas = canvas_variations_guide().text();
     assert!(!canvas.contains("data-ps-variants"));
     for expected in [
         "-v1, -v2 and -v3",
-        "Leave the screen itself unchanged",
+        "The screen itself stays unchanged and no data-ps- attribute is written",
         "2 changes the structure",
         "Variations of <screen name>",
         "gap of 80 pixels",
@@ -123,7 +126,7 @@ fn design_command_directions_are_separate_screens_and_the_design_document_lists_
     let guide = design_guide(DesignAction::NewScreen).text();
     for expected in [
         "write each direction as its own screen file",
-        "never write variation markup",
+        "a canvas cannot show variation markup inside a screen, so write none here",
         "design document listing the screens, their states, the shared tokens and the flow",
         "designs/tokens.css",
     ] {
@@ -131,7 +134,7 @@ fn design_command_directions_are_separate_screens_and_the_design_document_lists_
     }
 }
 
-/// Every request on places tells the agent to change them where they are and never to repeat
+/// Every request on places tells the agent to change them where they are and not to repeat
 /// content the screen already has, the cause of a page holding the same hero several times. A
 /// pointed element is where the person looks: the words decide whether the element, its row,
 /// column or siblings, or its whole component changes.
@@ -142,8 +145,8 @@ fn the_guide_edits_places_in_place_without_repeating_content() {
         for expected in [
             "Read the whole screen file before you change it",
             "decide whether they mean that element, its row, column or siblings, or the whole component, and change that where it is",
-            "Change only what the request asks for in the target the words mean",
-            "Never add a second copy of content the screen already has",
+            "Keep everything outside the target the words mean byte for byte",
+            "rather than adding a second copy",
         ] {
             assert!(guide.contains(expected), "{action:?}: {expected}");
         }
