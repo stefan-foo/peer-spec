@@ -7,8 +7,8 @@
 //! reports them), the settings (an explicit list of fields, no credentials and no prompt text),
 //! the redacted application log ([`crate::diagnostics_log`]) and the redacted provider startup
 //! traces that exist. Specification, discussion, draft, prompt and provider message text is not
-//! read at all, so it cannot reach the bundle; the settings that are user text (prompt templates,
-//! refinement instructions) appear only as "customised or not".
+//! read at all, so it cannot reach the bundle; the setting that is user text (the
+//! agent instructions) appears only as "customised or not".
 //!
 //! Exporting reads the settings files and the log, writes one file and starts nothing: no agent,
 //! provider process, network call or source scan. A setting or provider trace that cannot be read
@@ -225,20 +225,15 @@ impl Workbench {
                 crate::preferences::ModelDefault::Explicit { selection: value } => json!({"kind": "explicit", "selection": selection(&Some(value))}),
             }),
             "prompt_refinement": section(self.prompt_refinement_settings(), |s| json!({
-                "instructions_customised":
-                    s.instructions != crate::agent::refinement::PromptRefinementSettings::default().instructions,
                 "model": s.model,
             })),
-            "comment_prompts_customised": section(self.agent_prompt_settings(), |s| {
-                json!(s.templates != s.defaults)
+            "agent_instructions_customised": section(self.agent_instructions(), |instructions| {
+                json!(!instructions.trim().is_empty())
             }),
-            "agent_edits": section(self.agent_edit_preferences(), |p| json!({
-                "automatically_apply": p.automatically_apply,
-            })),
+            "access_seed": section(self.access_seed(), |access| json!(access)),
             "editing_defaults": section(self.editing_options(), |options| {
                 json!({
                     "default_mode": options.default_mode,
-                    "conflict_policy": options.conflict_policy,
                     "fresh_context": options.fresh_context,
                     "worker_model": options.worker_model,
                     "worker_reasoning": options.worker_reasoning,

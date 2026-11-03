@@ -13,7 +13,7 @@ import { addFixtureProject, FIXTURE_SPECIFICATION, openFixtureDocument } from ".
 import { changeCard, must, openDiscussion, THREAD_FRAME } from "./people-steps.mjs";
 
 export const name = "change-card-refresh";
-export const description = "the change card offers Accept (disabled), Reject, Refresh and Open in review when the preview is no longer current, keeps Refresh after a Refresh that is still blocked, and offers Accept again once the file is gone";
+export const description = "the change card offers Accept (disabled), Reject, Refresh and Review when the preview is no longer current, keeps Refresh after a Refresh that is still blocked, and offers Accept again once the file is gone";
 
 const EDIT_TITLE = "Reword the bullet list";
 const ADDED = "notes.md";
@@ -49,14 +49,14 @@ export async function run(app) {
     return card !== null && card.buttons.includes("Refresh") ? card : null;
   }, { timeout: 30_000 });
   must(stale.actionRows === 1 && stale.clipped === 0, `The stale card has ${String(stale.actionRows)} action rows, ${String(stale.clipped)} clipped.`);
-  // At the panel's default width the four controls may wrap; Open in review then moves to the next line, at its end.
+  // At the panel's default width the four controls may wrap onto a second line, at the end of the header.
   console.log(`stale card: its buttons sit on ${String(stale.buttonTops)} line(s)`);
   // The card is drawn again while the preview is re-read, so the facts are taken once it is there.
   const end = await window.waitUntil("the change card's action row", async () => (await onCardDocument(window, endGroupFacts))?.value ?? null);
-  must(end !== null && end.tops === 1 && end.atEnd && end.decisionsAtStart, `The card's decisions do not start the row, or Open in review is not at its end: ${JSON.stringify(end)}.`);
+  must(end !== null && end.tops <= 2 && end.atEnd, `The card's actions do not end the header: ${JSON.stringify(end)}.`);
   await window.screenshot("01-stale-card");
-  const order = stale.buttons.filter((text) => ["Accept", "Reject", "Refresh", "Open in review"].includes(text));
-  must(JSON.stringify(order) === JSON.stringify(["Accept", "Reject", "Refresh", "Open in review"]), `The stale card's actions read ${JSON.stringify(stale.buttons)}.`);
+  const order = stale.buttons.filter((text) => ["Accept", "Reject", "Refresh", "Review"].includes(text));
+  must(JSON.stringify(order) === JSON.stringify(["Accept", "Reject", "Refresh", "Review"]), `The stale card's actions read ${JSON.stringify(stale.buttons)}.`);
   must(await acceptDisabled(window), "Accept is enabled although the preview is not current.");
 
   // Refresh while the path is still taken recalculates and the core still has no current preview.
@@ -87,18 +87,13 @@ async function onCardDocument(window, expression) {
   return inFrame === null ? null : { value: inFrame, frame: true };
 }
 
-/** The card's end group (Open in review): on how many lines its controls sit and whether it ends the row. */
+/** The card's actions: on how many lines the buttons sit and whether the group ends the header. */
 const endGroupFacts = `(() => {
-  const group = document.querySelector(${JSON.stringify(`${CARD} .proposal-decisions-end`)});
-  if (group === null) return { tops: 0, atEnd: false, decisionsAtStart: false };
-  const row = group.parentElement.getBoundingClientRect();
-  const first = group.parentElement.querySelector("button");
-  const tops = new Set([...group.children].map((child) => Math.round(child.getBoundingClientRect().top)));
-  return {
-    tops: tops.size,
-    atEnd: Math.abs(group.getBoundingClientRect().right - row.right) <= 1,
-    decisionsAtStart: first !== null && Math.abs(first.getBoundingClientRect().left - row.left) <= 1,
-  };
+  const group = document.querySelector(${JSON.stringify(`${CARD} .change-card-header .proposal-decisions`)});
+  if (group === null) return { tops: 0, atEnd: false };
+  const header = group.parentElement.getBoundingClientRect();
+  const tops = new Set([...group.querySelectorAll("button")].map((button) => Math.round(button.getBoundingClientRect().top)));
+  return { tops: tops.size, atEnd: Math.abs(group.getBoundingClientRect().right - header.right) <= 1 };
 })()`;
 
 /** Whether the change card's Accept button is disabled, or null while the card has none. */

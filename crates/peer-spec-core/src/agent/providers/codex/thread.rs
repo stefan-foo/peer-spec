@@ -68,12 +68,11 @@ pub(in crate::agent) fn turn(
     }
     stop.check()?;
     // Web access is set per thread, not inherited from the user's Codex configuration (SPEC-026
-    // D6), and gives commands the network too; approvals go to Peer Spec (ask, full access) or,
-    // with auto review, to Codex's reviewer. Both apply from the next turn: each turn starts its
-    // own process.
+    // D6), and gives commands the network too; it applies from the next turn: each turn starts
+    // its own process. Approvals go to the person, or to no one under full access (SPEC-035 D1).
     let settings = persistence::settings_at(state.directory())?;
     let web = settings.codex_web;
-    let approvals = policy::Approvals::for_turn(settings.codex_approvals);
+    let approvals = policy::Approvals::for_turn(capture.access);
     // The turn's images are decided before its context is written, from the admitted message.
     let images_pending = capture.images_pending;
     let mcp_servers = capture.place().mcp_servers()?;
@@ -158,26 +157,13 @@ pub(in crate::agent) fn turn(
         crate::agent::providers::EditingMeans::ConfinedCommands,
         None,
     )?;
-    // Only reconciliation constrains the final message; every other turn replies in Markdown
-    // (SPEC-026 D1).
-    let output_schema = capture
-        .is_reconciliation()?
-        .then(output::reconciliation_schema);
-    instructions::record_effective_input(
-        capture,
-        &prompt,
-        &additional_context,
-        output_schema.as_ref(),
-    )?;
+    instructions::record_effective_input(capture, &prompt, &additional_context)?;
     {
         let guard = state.writer()?;
         continuity::pending(&guard.store.connection, run)?;
     }
-    let mut params = json!({"threadId":thread_id,"model":configuration.model.model_id,"effort":configuration.reasoning_effort,
+    let params = json!({"threadId":thread_id,"model":configuration.model.model_id,"effort":configuration.reasoning_effort,
         "input":input,"additionalContext":additional_context,"clientUserMessageId":run.run_id});
-    if let Some(schema) = output_schema {
-        params["outputSchema"] = schema;
-    }
     let start_id = transport.begin_request("turn/start", params.clone())?;
     drive_turn(
         state, run, capture, stop, commands, transport, thread_id, start_id, params,
@@ -277,7 +263,7 @@ fn open_thread(
         .map(serde_json::from_value)
         .transpose()?;
     if let Some(boundary) = &previous {
-        if boundary.extension_tools_changed(&requested)? {
+        if boundary.needs_replacement(&requested)? {
             continuation = continuity::Continuation::new_context();
             previous = None;
         }

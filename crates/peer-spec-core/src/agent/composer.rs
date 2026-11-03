@@ -49,7 +49,7 @@
 //! (`require_editing_admission`), so a stale state can enable a send that is then refused with
 //! the matching typed error, never the other way round.
 use super::{
-    AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, CompactCommand,
+    Access, AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, CompactCommand,
     CompactUnavailableReason, InputSupport, ModelRef, ProviderKind, choice, compaction,
     persistence,
     providers::codex::executable,
@@ -135,6 +135,12 @@ pub struct ComposerState {
     pub waiting_job_id: Option<String>,
     /// The choice the next submission would use; absent while no provider is configured.
     pub selection: Option<ComposerSelection>,
+    /// The access the next turn runs at (SPEC-035 D2): the discussion's own choice, else the seed
+    /// of new discussions.
+    pub access: Access,
+    /// The discussion allows commands where no sandbox confines them, which the Access menu
+    /// shows as a checked row ([`ComposerPreferences::commands_allowed`]).
+    pub commands_allowed: bool,
     pub send_unavailable: Option<SendUnavailableReason>,
     /// Why the composer does not offer Agent mode (Edit), or `None` when it does. A
     /// specification's discussion proposes edits and a project's changes its project directly
@@ -228,6 +234,8 @@ pub(super) enum Provider {
 #[derive(Clone, Debug)]
 pub(super) struct ComposerFacts {
     pub preferences: ComposerPreferences,
+    /// The access new discussions start with, which a discussion without its own choice follows.
+    pub access_seed: Access,
     pub selected_mode: EditingMode,
     pub effective_mode: EditingMode,
     pub worker_override: Option<(ModelRef, String)>,
@@ -250,7 +258,7 @@ pub(super) struct ComposerFacts {
     pub agents: Vec<PersonAgent>,
     /// Why the persisted To cannot take a message now.
     pub to_unavailable: Option<RecipientUnavailable>,
-    /// Claude Code commands are on and this OS has no command sandbox.
+    /// This OS has no command sandbox for Claude Code's commands.
     pub unsandboxed_claude_commands: bool,
     /// The latest settled provider discovery ([`Workbench::discovered_models`]). It is where the
     /// models of a provider the core keeps no discovery cache for (OpenCode) are known from.
@@ -357,6 +365,8 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
                     _ => false,
                 }),
         selection,
+        access: facts.preferences.access.unwrap_or(facts.access_seed),
+        commands_allowed: facts.preferences.commands_allowed,
     }
 }
 
@@ -782,6 +792,7 @@ impl Workbench {
             agents,
             to_unavailable,
             preferences: rows.preferences,
+            access_seed: settings.access,
             selected_mode: rows.selected_mode,
             effective_mode: rows.effective_mode,
             worker_override: rows.worker_override,
@@ -796,8 +807,7 @@ impl Workbench {
             attachments_unavailable: rows.attachments_unavailable,
             offers_visibility_choice: rows.offers_visibility_choice,
             audience: rows.audience,
-            unsandboxed_claude_commands: settings.claude_commands
-                && crate::platform::command_sandbox().is_none(),
+            unsandboxed_claude_commands: crate::platform::command_sandbox().is_none(),
             discovered: self.discovered_models(),
         }))
     }

@@ -318,13 +318,6 @@
   border-radius: var(--radius-small);
 }
 
-.composer-session-destination {
-  flex: none;
-  font-size: 11.5px;
-  color: var(--color-accent);
-  white-space: nowrap;
-}
-
 .composer-controls-spacer {
   flex: 1 1 0;
   min-width: 0;
@@ -354,20 +347,21 @@
   min-width: 7rem;
 }
 
-/* The approval mode is an icon chip that never shrinks; Full access is tinted as a caution (settings/approvals.css). */
-.composer-approvals {
+/* The Access chip: the model chip's sibling; Full access is tinted as a caution. */
+.composer-access {
   display: inline-flex;
-  flex: none;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 6rem;
 }
 
-.composer-approvals-chip {
-  flex: none;
-  padding-inline: var(--space-2);
+.composer-chip[data-caution] {
+  color: var(--color-warning);
 }
 
-/* While the mode is read, an invisible chip of the default mode keeps its room. */
-.composer-approvals-pending {
-  visibility: hidden;
+.composer-chip[data-caution]:hover,
+.composer-chip[data-caution][aria-expanded="true"] {
+  color: var(--color-warning);
 }
 
 /*
@@ -645,15 +639,6 @@
 .composer-to-chip[data-tinted]:hover,
 .composer-to-chip[data-tinted][aria-expanded="true"] {
   background: color-mix(in srgb, var(--to-tint) 22%, transparent);
-}
-
-/* The few shortcuts that matter for the empty, focused field: one quiet line under it (D1). */
-/* Why the core moved To to your agent (D10); it goes with the next action. */
-.composer-to-notice {
-  margin: 0;
-  padding-inline: var(--space-1);
-  font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
 }
 
 @media (forced-colors: active) {

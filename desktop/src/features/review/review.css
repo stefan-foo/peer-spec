@@ -53,6 +53,13 @@
   background: color-mix(in srgb, var(--color-accent) 16%, transparent);
 }
 
+/* The part of a changed line that differs from its counterpart. */
+.proposal-diff-word {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 2px;
+}
+
 /* Suggestions of a discussion, between its transcript and its composer. */
 .proposal-suggestions {
   display: flex;
@@ -86,12 +93,6 @@
   overflow-wrap: anywhere;
 }
 
-.proposal-file {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
 .proposal-file-path {
   display: flex;
   gap: var(--space-2);
@@ -115,11 +116,11 @@
   flex: 1 1 auto;
 }
 
-/* Full review (conversations-review.md §11.4): 880 x 680, never larger than the window. */
+/* The review page (conversations-review.md §11.4, SPEC-035 D8): 1080 x 720, never larger than the window. */
 .proposal-review {
-  --modal-width: 880px;
+  --modal-width: 1080px;
   box-sizing: border-box;
-  height: min(680px, calc(100vh - 2 * var(--space-6)));
+  height: min(720px, calc(100vh - 2 * var(--space-6)));
   padding: 14px;
   overflow: hidden;
 }
@@ -127,40 +128,50 @@
 .proposal-review[open] {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .proposal-review .modal-dialog-title {
   margin: 0;
 }
 
-/* Close and decisions stay outside the scrollable review body. */
+/* The title and the toolbar stay outside the scrollable review body. */
 .proposal-review > .modal-dialog-title,
+.proposal-review > .proposal-review-toolbar,
 .proposal-review > .proposal-review-footer {
   flex: 0 0 auto;
-}
-
-.proposal-review-body {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 0;
-  overflow: auto;
-}
-
-.proposal-review-body > :not(.proposal-review-content, .proposal-unavailable) {
-  flex: 0 0 auto;
-}
-
-.proposal-review-body > .proposal-review-content {
-  min-height: 120px;
 }
 
 .proposal-review-header {
   display: flex;
   gap: var(--space-3);
   align-items: center;
+}
+
+.proposal-review-id {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption);
+  user-select: text;
+}
+
+.proposal-review-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.proposal-review-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.proposal-review-body > :not(.proposal-review-panes, .proposal-unavailable) {
+  flex: 0 0 auto;
 }
 
 .proposal-review-title {
@@ -172,10 +183,12 @@
   font-weight: var(--font-weight-semibold);
 }
 
-.proposal-review-id {
-  font-family: var(--font-family-mono);
-  font-size: var(--font-size-caption);
-  user-select: text;
+.proposal-review-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: baseline;
+  min-width: 0;
 }
 
 .proposal-review-rationale {
@@ -187,11 +200,70 @@
   user-select: text;
 }
 
-.proposal-review-selectors {
+.proposal-review-body > .proposal-review-rationale {
+  -webkit-line-clamp: 2;
+}
+
+/* The file list beside the shown file. */
+.proposal-review-panes {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: minmax(180px, 260px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 8px;
+  min-height: 240px;
+}
+
+.proposal-review-files {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+}
+
+.proposal-review-files .ps-list {
+  flex: 1 1 auto;
+  padding: var(--space-2);
+}
+
+.proposal-review-files .ps-list-row {
+  min-height: 0;
+  padding: 3px var(--space-3);
+  font-size: var(--font-size-caption);
+}
+
+.proposal-review-file-row {
+  display: flex;
   gap: var(--space-3);
   align-items: center;
+  min-width: 0;
+}
+
+.proposal-review-file {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.proposal-review-file-header,
+.proposal-review-views {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+}
+
+.proposal-review-file-header .changed-file-name {
+  flex: 0 1 auto;
+}
+
+.proposal-review-views {
+  flex-wrap: wrap;
 }
 
 .proposal-review-content {
@@ -201,6 +273,114 @@
   gap: var(--space-3);
   min-height: 0;
   overflow: auto;
+}
+
+/* The changed passages of a modified file, with the unchanged lines between them folded. */
+.change-diff {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  font-family: var(--font-family-mono);
+  user-select: text;
+  background: var(--color-field);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+}
+
+.change-diff:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -1px;
+}
+
+/* One column as wide as the longest row, so a row's tint covers the whole scrollable width. */
+.change-diff-block,
+.change-diff-folded {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
+}
+
+.change-diff[data-layout="split"] .change-diff-block,
+.change-diff[data-layout="split"] .change-diff-folded {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.change-diff-block[data-active] {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.change-diff-block-header {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px var(--space-3);
+  font-family: var(--font-family-ui);
+  font-size: var(--font-size-caption);
+  line-height: 18px;
+  color: var(--color-text-secondary);
+  border-block-end: 1px solid var(--color-separator);
+}
+
+.change-diff-block + .change-diff-block,
+.change-diff-block + .change-diff-fold,
+.change-diff-fold + .change-diff-block,
+.change-diff-folded + .change-diff-block {
+  border-block-start: 1px solid var(--color-separator);
+}
+
+.change-diff-fold {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 2px var(--space-4);
+  font-family: var(--font-family-ui);
+  font-size: var(--font-size-caption);
+  line-height: 18px;
+  color: var(--color-text-secondary);
+  text-align: start;
+  cursor: default;
+  background: color-mix(in srgb, var(--color-text) 4%, transparent);
+  border: 0;
+}
+
+.change-diff-fold:hover {
+  color: var(--color-text);
+}
+
+.change-diff-fold:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+/* Side by side: the old text on the left, the new on the right; long lines wrap. */
+.proposal-diff-split-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.proposal-diff-half {
+  display: grid;
+  grid-template-columns: 3.5ch 2ch minmax(0, 1fr);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.proposal-diff-half + .proposal-diff-half {
+  border-inline-start: 1px solid var(--color-separator);
+}
+
+.proposal-diff-half[data-kind="Removed"] {
+  background: color-mix(in srgb, var(--color-error) 16%, transparent);
+}
+
+.proposal-diff-half[data-kind="Added"] {
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+}
+
+.proposal-diff-half[data-kind="Empty"] {
+  background: color-mix(in srgb, var(--color-text) 4%, transparent);
 }
 
 .proposal-source {
@@ -236,7 +416,9 @@
 
 @media (forced-colors: active) {
   .proposal-diff-row[data-kind="Removed"],
-  .proposal-diff-row[data-kind="Added"] {
+  .proposal-diff-row[data-kind="Added"],
+  .proposal-diff-half[data-kind="Removed"],
+  .proposal-diff-half[data-kind="Added"] {
     border-inline-start: 3px solid CanvasText;
   }
 
@@ -551,16 +733,6 @@
   background: color-mix(in srgb, var(--color-error) 16%, var(--color-field));
 }
 
-.proposal-file-kind {
-  flex: 0 0 auto;
-  padding: 0 var(--space-2);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text-secondary);
-  background: var(--color-field);
-  border: 1px solid var(--color-separator);
-  border-radius: var(--radius-small);
-}
-
 @media (forced-colors: active) {
   .proposal-whole-file[data-change] {
     border-inline-start: 3px solid CanvasText;
@@ -568,9 +740,9 @@
 }
 
 /*
- * The change card of a suggestion in the transcript (SPEC-018 REQ-120, SPEC-020 D8): a header line,
- * one row per changed file whose lines expand directly below it, one action row. Colours come from
- * the diff rows.
+ * The change card of a suggestion in the transcript (SPEC-018 REQ-120, SPEC-035 D8): a header with
+ * the title, counts and state on the left and the actions on the right, one row per changed file.
+ * Colours come from the diff rows.
  */
 .change-card {
   display: flex;
@@ -579,21 +751,31 @@
   min-width: 0;
 }
 
-.change-card-header,
-.change-card-file-row {
+.change-card-header {
   display: flex;
-  gap: var(--space-2);
-  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  justify-content: space-between;
   min-width: 0;
   font-size: var(--font-size-caption);
+}
+
+.change-card-heading {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  align-items: baseline;
+  min-width: 0;
   white-space: nowrap;
 }
 
-/* The header of an applied change is a button that folds it; a card that waits has a plain one. */
+/* The folded card and the toggle of an open applied card are buttons; a card that waits has a plain header. */
 button.change-card-header,
-.change-card-file-row {
+.change-card-toggle,
+.change-card-file-row,
+.change-card-more {
   box-sizing: border-box;
-  width: 100%;
   padding: 0;
   font: inherit;
   font-size: var(--font-size-caption);
@@ -604,8 +786,23 @@ button.change-card-header,
   border: 0;
 }
 
+button.change-card-header {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.change-card-toggle {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
 button.change-card-header:focus-visible,
-.change-card-file-row:focus-visible {
+.change-card-toggle:focus-visible,
+.change-card-file-row:focus-visible,
+.change-card-more:focus-visible {
   outline: var(--size-focus-ring) solid var(--color-focus-ring);
   outline-offset: 1px;
 }
@@ -618,54 +815,101 @@ button.change-card-header:focus-visible,
   text-overflow: ellipsis;
 }
 
-.change-card-header .proposal-secondary,
-.change-card-kind {
+.change-card-heading .proposal-secondary {
   flex: none;
 }
 
-.change-card-header [data-held] {
+.change-card-heading [data-held] {
   color: var(--color-warning);
 }
 
 .change-card-files {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   padding: 0;
   margin: 0;
   list-style: none;
 }
 
-.change-card-file {
+/* A file row: its name takes the room, its folder gives way first, the counts stay at the end. */
+.change-card-file-row {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  align-items: center;
+  width: 100%;
   min-width: 0;
+  padding-block: 2px;
+  border-radius: var(--radius-small);
 }
 
-.change-card-file-row:disabled {
-  color: inherit;
+.change-card-file-row:hover {
+  background: var(--color-borderless-hover);
 }
 
-.change-card-chevron {
-  display: inline-flex;
-  flex: none;
-  align-self: center;
-  width: 12px;
+.change-card-more {
+  align-self: flex-start;
   color: var(--color-text-secondary);
 }
 
-.change-card-path {
+.change-card-more:hover {
+  color: var(--color-text);
+}
+
+/* A changed file's icon, name and dimmed folder; shared by the card and the review's file list. */
+.changed-file-name {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.changed-file-name > .ps-icon {
+  flex: none;
+  color: var(--color-text-secondary);
+}
+
+.changed-file-base {
   flex: 0 1 auto;
+  min-width: 4ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.changed-file-folder {
+  flex: 1 8 0;
   min-width: 0;
   overflow: hidden;
-  font-family: var(--font-family-mono);
+  color: var(--color-text-secondary);
   text-overflow: ellipsis;
+}
+
+/* An added, deleted or renamed file's small mark. */
+.changed-file-mark {
+  flex: none;
+  min-width: 14px;
+  padding-inline: 3px;
+  font-size: 10px;
+  font-weight: var(--font-weight-semibold);
+  line-height: 14px;
+  text-align: center;
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+}
+
+.changed-file-mark[data-kind="Added"] {
+  color: var(--diff-add-text);
+}
+
+.changed-file-mark[data-kind="Deleted"] {
+  color: var(--diff-remove-text);
 }
 
 .change-card-count {
   flex: none;
-  margin-inline-start: auto;
   font-family: var(--font-family-mono);
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
@@ -808,21 +1052,39 @@ button.change-card-header:focus-visible,
   }
 }
 
-/* An expanded file scrolls on its own: a large change never stretches the transcript. */
-.change-card .proposal-diff,
-.change-card-lines {
-  max-height: 240px;
-  min-height: 0;
-}
-
 .change-card .proposal-decisions {
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.proposal-decisions-end {
-  display: flex;
-  gap: inherit;
-  align-items: center;
+/* The actions end the header, also when they wrap onto a second line in a narrow transcript. */
+.change-card-header > .proposal-decisions {
   margin-inline-start: auto;
+}
+
+/* The before and after of a file an extension draws, each in the extension's own viewer. */
+.extension-preview {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 320px;
+}
+
+.extension-preview-pane {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: 0;
+}
+
+.extension-preview-label {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.extension-preview .plugin-viewer-frame {
+  border: 1px solid var(--color-separator);
 }

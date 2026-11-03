@@ -1,6 +1,6 @@
 //! Codex app-server work metadata. Raw reasoning, command output and file diffs never enter evidence.
-use crate::agent::work_steps::{DETAIL_LIMIT, RunWorkStepKind as Kind, StepUpdate, bounded};
 use crate::agent::output::segments::commentary_step;
+use crate::agent::work_steps::{DETAIL_LIMIT, RunWorkStepKind as Kind, StepUpdate, bounded};
 use serde_json::Value;
 
 /// Decodes only item lifecycle and summary events; the session has already verified turn ownership.
@@ -174,6 +174,22 @@ pub(super) fn notification(method: &str, params: &Value) -> Vec<StepUpdate> {
                 steps.push(step(id, Kind::FileRead, path, None, started, ended, false));
             }
         }
+        Some("mcpToolCall")
+            if item["server"] == crate::agent::tools::SERVER_NAME
+                && item["tool"] == crate::agent::tools::LOOK_TOOL =>
+        {
+            // Peer Spec's own look at a design (SPEC-035 D7): the transcript joins its picture.
+            let screen = item["arguments"]["screen"].as_str().unwrap_or("design");
+            steps.push(step(
+                id,
+                Kind::ViewedImage,
+                screen,
+                None,
+                started,
+                ended,
+                false,
+            ));
+        }
         Some("mcpToolCall") => {
             if let (Some(server), Some(tool)) = (item["server"].as_str(), item["tool"].as_str()) {
                 steps.push(step(
@@ -235,9 +251,7 @@ mod tests {
     /// final answer, an asynchronous message and a message still streaming are not.
     #[test]
     fn completed_commentary_messages_are_commentary_steps() {
-        let message = |phase: &str, text: &str| {
-            json!({"item":{"id":phase,"type":"agentMessage","phase":phase,"text":text}})
-        };
+        let message = |phase: &str, text: &str| json!({"item":{"id":phase,"type":"agentMessage","phase":phase,"text":text}});
         let steps = notification(
             "item/completed",
             &message("commentary", "Now check the variant.\n<!-- peer-spec\nreply: x\n-->"),
@@ -315,6 +329,12 @@ mod tests {
                 json!({"item":{"id":"page","type":"webSearch","query":"",
                     "action":{"type":"openPage","url":"https://example.com/spec"}}}),
             ),
+            (
+                "item/completed",
+                json!({"item":{"id":"look","type":"mcpToolCall","server":"peerspec","tool":"look_at_design",
+                    "status":"completed","arguments":{"screen":"designs/home.html","width":800},
+                    "result":{"content":[{"type":"image","data":"PRIVATE PICTURE"}]}}}),
+            ),
         ];
         let mut capture = crate::agent::work_steps::begin(&app.core, &fixture.run_id).unwrap();
         for (method, params) in events {
@@ -334,9 +354,13 @@ mod tests {
                 Kind::ToolCall,
                 Kind::ToolCall,
                 Kind::WebSearch,
-                Kind::WebFetch
+                Kind::WebFetch,
+                Kind::ViewedImage
             ]
         );
+        // Peer Spec's own look is labelled with the screen it named, which joins its picture.
+        assert_eq!(steps[9].label, "designs/home.html");
+        assert_eq!(steps[9].detail, None);
         assert_eq!(steps[7].label, "agent protocol");
         assert_eq!(steps[7].detail.as_deref(), Some("agent protocol"));
         assert!(steps[7].ended_at.is_some());

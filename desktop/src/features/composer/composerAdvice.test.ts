@@ -45,6 +45,8 @@ const readyState: ComposerState = {
   ask: null,
   turn_answers_only: false,
   unsandboxed_commands: false,
+  access: "review_changes",
+  commands_allowed: false,
   to_notice: null,
   to_unavailable: null,
   agents: [],
@@ -72,9 +74,11 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     to: ownAgent,
     answerOnly: false,
     screenCanvas: null,
-    toNotice: null,
     agents: [],
     model: null,
+    access: null,
+    knownAccess: null,
+    commandsAllowed: false,
     state: readyState,
     stateFailure: null,
     activeRunId: null,
@@ -349,51 +353,11 @@ describe("wording", () => {
     );
   });
 
-  it("says in the empty field what the next message does, with the key that matters now", () => {
-    const keys = { enter: "Enter", steer: "Ctrl+Enter" };
-    const say = (overrides: Partial<ComposerSnapshot>, toName: string, resume = false) =>
-      placeholderFor(snapshot(overrides), toName, resume, keys);
-    expect(say({}, "Your agent")).toBe("Message your agent · /ask for an answer only");
-    expect(say({}, "Your agent", true)).toBe("Enter to continue with your agent · /ask for an answer only");
-    expect(say({ answerOnly: true }, "Your agent", true)).toBe(
-      "Enter to continue with an answer only · or write a message",
-    );
-    expect(say({ answerOnly: true }, "Your agent")).toBe("Ask your agent · /agent to allow changes");
-    expect(say({ to: anna }, "Anna's agent")).toBe("Message Anna's agent · /agent for your own agent");
-    expect(say({ to: chat }, "Note")).toBe("Write a note · /agent to ask your agent");
-    const shared = { ...readyState, audience: "Shared" } as const;
-    expect(say({ to: chat, state: shared }, "Chat")).toBe(
-      "Reply to the people here · /agent to ask your agent",
-    );
-    expect(say({ activeRunId: "r1", state: duringTurn }, "Your agent")).toBe(
-      "Enter to queue a follow-up · Ctrl+Enter to steer the agent now",
-    );
-  });
-  it("does not suggest allowing changes where the discussion only permits answers", () => {
-    const state = { ...readyState, agent_mode_unavailable: "SharedSpecificationCopy" } as const;
-    expect(
-      placeholderFor(snapshot({ state }), "Your agent", false, { enter: "Enter", steer: "Ctrl+Enter" }),
-    ).toBe("Ask your agent · this discussion supports answers only");
-  });
-
-  it("does not advertise steering when the session cannot take it", () => {
-    expect(
-      placeholderFor(snapshot({ state: duringTurn }), "Your agent", false, { enter: "Enter", steer: null }),
-    ).toBe("Write a follow-up · Enter to queue it for the next turn");
-  });
-
-  it("suggests /chat after another person writes, but prioritizes steering a running turn", () => {
-    const shared = { ...readyState, audience: "Shared" } as const;
-    const latestHuman = { person: { is_self: false } } as Message;
-    const say = (overrides: Partial<ComposerSnapshot>) =>
-      placeholderFor(snapshot({ state: shared, latestHuman, ...overrides }), "Your agent", true, {
-        enter: "Return",
-        steer: "⌘Return",
-      });
-    expect(say({})).toBe("Use /chat to reply directly without the agent");
-    expect(say({ latestHuman: { person: { is_self: true } } as Message })).not.toContain("/chat");
-    expect(say({ state: { ...shared, turn_run_id: "running" } })).toContain("⌘Return to steer");
-    expect(say({ to: chat })).not.toContain("/chat");
+  it("prompts with Message, or Note when only people read the message", () => {
+    expect(placeholderFor(snapshot({}))).toBe("Message");
+    expect(placeholderFor(snapshot({ to: anna }))).toBe("Message");
+    expect(placeholderFor(snapshot({ to: chat }))).toBe("Note");
+    expect(placeholderFor(snapshot({ activeRunId: "r1", state: duringTurn }))).toBe("Message");
   });
 });
 

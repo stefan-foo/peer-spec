@@ -3,7 +3,7 @@ import { type ReactElement, useEffect } from "react";
 import { Button, InlineNotice, PopUpButton } from "../../components";
 import type { AgentTalkPolicy } from "../../generated/bindings";
 import { setAgentTalkPolicy } from "../../ipc/agentSettings";
-import { talkPolicyChoices, talkPolicyInfo } from "./agentTalk";
+import { talkPolicyChoices } from "./agentTalk";
 import { useSavedChoice } from "./savedChoice";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -26,10 +26,7 @@ export function AgentTalkSettings(): ReactElement {
   }, [saved, loadPolicy]);
 
   return (
-    <SettingsSection
-      title="Other people"
-      description="How other people can use your agent in shared discussions."
-    >
+    <SettingsSection title="Other people">
       {talk.failure !== null && (
         <div className="settings-row-notice">
           <InlineNotice>{talk.failure}</InlineNotice>
@@ -37,12 +34,7 @@ export function AgentTalkSettings(): ReactElement {
         </div>
       )}
       {policy.value !== null && (
-        <SettingsRow
-          label="Let others talk to my agent"
-          info={talkPolicyInfo}
-          status={policy.status}
-          onRetry={policy.retry}
-        >
+        <SettingsRow label="Let others talk to my agent" status={policy.status} onRetry={policy.retry}>
           <PopUpButton<AgentTalkPolicy>
             label="Let others talk to my agent"
             options={talkPolicyChoices}

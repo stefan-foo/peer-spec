@@ -18,6 +18,7 @@ mod corrections;
 pub(crate) mod cost;
 mod extensions;
 mod follow_ups;
+pub(crate) mod in_place;
 pub mod instructions;
 mod launch_discovery;
 mod limits;
@@ -30,7 +31,6 @@ mod probe;
 pub mod prompts;
 mod providers;
 mod questions;
-mod reconciliation;
 pub mod refinement;
 pub(crate) mod repository;
 mod requests;
@@ -48,6 +48,7 @@ pub mod skills;
 pub(crate) mod steering;
 mod stop;
 pub(crate) mod submission;
+pub(crate) mod tools;
 mod types;
 mod usage;
 mod work_steps;
@@ -82,9 +83,8 @@ pub use limits::{
     NonSubscriptionAuth, ProviderLimits, StaleReason,
 };
 pub(crate) use ownership::RunLease;
-#[cfg(test)]
 pub(crate) use persistence::publish_run;
-pub(crate) use persistence::{load as load_run, recover};
+pub(crate) use persistence::{adopt_agent_edits, load as load_run, recover, save_access_seed};
 pub(crate) use persistence::{repair_default_model, saved_default_model};
 pub(crate) use policy::CONTAINMENT_POLICY_VERSION;
 pub use policy::{
@@ -300,9 +300,6 @@ pub(crate) struct AgentRuntime {
     previews: Mutex<HashMap<String, (String, String)>>,
     /// The discussions whose agent context is compacting now (Compact now, `compaction`).
     compactions: compaction::Compactions,
-    /// The deadlines of pending look-again checks and the timer that skips an expired one
-    /// (SPEC-024 REQ-185.3, `design::look_again`); closed with the workers.
-    pub(crate) look_again: crate::design::look_again::LookAgainDeadlines,
 }
 /// How long an admission waits for a worker whose run already ended to leave its discussion's
 /// turn ([`Workbench::await_ended_turns`]) before it judges the discussion as it finds it.
@@ -432,9 +429,6 @@ impl AgentRuntime {
     /// never held during a join (a settling worker takes it). Must not run on a worker thread;
     /// the owning workbench's drop and the runtime's own drop call it.
     pub(crate) fn stop_and_join_workers(&self) {
-        // No look-again check expires once stopping began; a pending one is skipped at the next
-        // start ("Peer Spec closed before it could look").
-        self.look_again.close();
         let started = Instant::now();
         loop {
             let finished: Vec<ActiveRun> = {
@@ -537,6 +531,9 @@ struct PendingStart {
     /// Who owns the workspace the run holds; `None` for a project discussion's run, which has
     /// none (SPEC-016 REQ-100.8).
     workspace_owner: Option<workspace::WorkspaceOwner>,
+    /// Whether the run's agent edits the specification folder in place (SPEC-035 D5); it then
+    /// holds no workspace.
+    in_place: bool,
     /// The workspace of the discussion's context this admission ended ([`end_unusable_context`]),
     /// whose folder goes after the commit.
     ended_context: Option<String>,
@@ -949,26 +946,6 @@ impl Workbench {
         Ok(program)
     }
 
-    /// The "Allow Claude Code to run commands" setting (SPEC-016 DD-08): saved value (by default
-    /// on only where this OS confines the commands, SPEC-026 D9) and whether it does. Reads the
-    /// settings file only.
-    pub fn claude_code_commands(&self) -> Result<ClaudeCodeCommands, WorkbenchError> {
-        let saved = persistence::settings_at(self.core.directory())?;
-        Ok(ClaudeCodeCommands {
-            enabled: saved.claude_commands,
-            sandboxed: crate::platform::command_sandbox().is_some(),
-        })
-    }
-
-    /// Saves whether Claude Code turns may run commands, keeping every other setting. The next
-    /// Claude Code turn uses it; a running turn keeps its tools. Publishes
-    /// [`crate::ChangeKind::SettingsChanged`].
-    pub fn save_claude_code_commands(&self, enabled: bool) -> Result<(), WorkbenchError> {
-        let state = self.writer()?;
-        persistence::save_claude_commands(&state.store, enabled)?;
-        state.publish_settings_changed(SettingsArea::Agent)
-    }
-
     /// Whether `provider`'s turns may use the web (SPEC-026 D6): Codex's web search, Claude Code's
     /// web search and fetch tools. On unless turned off. Reads the settings file only.
     pub fn provider_web_access(&self, provider: ProviderKind) -> Result<bool, WorkbenchError> {
@@ -988,30 +965,19 @@ impl Workbench {
         state.publish_settings_changed(SettingsArea::Agent)
     }
 
-    /// Who decides the approval requests of `provider`'s discussion turns ([`ApprovalMode`], ask
-    /// unless changed) and the modes it offers. Reads the settings file only.
-    pub fn provider_approvals(
-        &self,
-        provider: ProviderKind,
-    ) -> Result<ProviderApprovals, WorkbenchError> {
-        let mode = persistence::settings_at(self.core.directory())?.approval_mode(provider)?;
-        Ok(ProviderApprovals::new(provider, mode))
+    /// The access new discussions start with (SPEC-035 D2, `[agent] access`): review changes
+    /// until a discussion or Settings chooses another level. Reads the settings file only.
+    pub fn access_seed(&self) -> Result<Access, WorkbenchError> {
+        Ok(persistence::settings_at(self.core.directory())?.access)
     }
 
-    /// Saves `provider`'s approval mode, keeping every other setting; a mode the provider does not
-    /// offer is refused with [`WorkbenchError::InvalidInput`]. Switching between ask and full
-    /// access applies to the next approval request, also in a running turn; auto review, which the
-    /// provider launches with, applies from the next turn. Publishes
-    /// [`crate::ChangeKind::SettingsChanged`].
-    pub fn save_provider_approval_mode(
-        &self,
-        provider: ProviderKind,
-        mode: ApprovalMode,
-    ) -> Result<ProviderApprovals, WorkbenchError> {
+    /// Saves the access new discussions start with, keeping every other setting (Settings ›
+    /// Agent › Access, the only place that can seed full access). Discussions that chose their
+    /// own level keep it. Publishes [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_access_seed(&self, access: Access) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
-        persistence::save_approval_mode(&state.store, provider, mode)?;
-        state.publish_settings_changed(SettingsArea::Agent)?;
-        Ok(ProviderApprovals::new(provider, mode))
+        persistence::save_access_seed(&state.store, access)?;
+        state.publish_settings_changed(SettingsArea::Agent)
     }
 
     /// Marks the provider's held account limits stale after its settings were saved, since they
@@ -1304,15 +1270,6 @@ impl Workbench {
                 "This discussion already has an active agent turn.".into(),
             ));
         }
-        // A pending look-again check holds the discussion's context like a running turn: its
-        // follow-ups wait in their list, and the look-again turn starts first (SPEC-024 §10).
-        if !editing_worker
-            && !side_ask
-            && queued.is_none()
-            && crate::design::look_again::pending_in_conversation(transaction, conversation_id)?
-        {
-            return Err(crate::design::look_again::looking());
-        }
         {
             // Lock order: writer, then the lifecycle map. Admissions serialize on the writer, and
             // the reservation written below fences capacity once committed.
@@ -1470,18 +1427,23 @@ impl Workbench {
             )?;
         }
         // Every turn of a specification's context, Ask included, works in its workspace, which
-        // admission reserves for this run (SPEC-016 DD-02, REQ-100.1). An ask beside the turn
-        // has no workspace: it reads the owner's files and writes only its scratch.
-        let workspace_owner =
-            admitted_specification
-                .filter(|_| !side_ask)
-                .map(|specification_id| {
-                    if editing_worker {
-                        workspace::WorkspaceOwner::Worker(specification_id.to_owned())
-                    } else {
-                        workspace::WorkspaceOwner::Conversation(conversation_id.to_owned())
-                    }
-                });
+        // admission reserves for this run (SPEC-016 DD-02, REQ-100.1), unless the discussion's
+        // access edits in place (SPEC-035 D5): then its turns work in the specification folder
+        // itself. An editing worker always has its copy. An ask beside the turn has no workspace:
+        // it reads the owner's files and writes only its scratch.
+        let in_place = admitted_specification.is_some()
+            && !side_ask
+            && !editing_worker
+            && frozen.edits_in_place();
+        let workspace_owner = admitted_specification
+            .filter(|_| !side_ask && !in_place)
+            .map(|specification_id| {
+                if editing_worker {
+                    workspace::WorkspaceOwner::Worker(specification_id.to_owned())
+                } else {
+                    workspace::WorkspaceOwner::Conversation(conversation_id.to_owned())
+                }
+            });
         let run = AgentRun {
             run_id: run_id.into(),
             conversation_id: conversation_id.into(),
@@ -1536,6 +1498,7 @@ impl Workbench {
             side_ask,
             answer: action_request.0 == AgentActionIntent::Answer,
             workspace_owner,
+            in_place,
             ended_context,
         })))
     }
@@ -1593,6 +1556,7 @@ impl Workbench {
             side_ask,
             answer,
             workspace_owner,
+            in_place,
             ended_context,
         } = pending;
         let storage_directory = self.core.directory().to_path_buf();
@@ -1625,6 +1589,7 @@ impl Workbench {
                     worker_run,
                     frozen,
                     workspace_owner,
+                    in_place,
                     storage_directory,
                     lease,
                     worker_cancel,
@@ -1688,7 +1653,9 @@ impl Workbench {
             [run_id],
         )?;
         if changed == 0 {
-            return Err(WorkbenchError::Conflict("The capacity retry is no longer waiting.".into()));
+            return Err(WorkbenchError::Conflict(
+                "The capacity retry is no longer waiting.".into(),
+            ));
         }
         persistence::publish_run(&state, run_id)
     }
@@ -1875,9 +1842,6 @@ impl Workbench {
         if let Some(active) = recover_lock(&self.agents.active).get(run_id) {
             active.cancellation.cancel();
         }
-        // A run whose look-again check is pending has ended already; stopping it cancels the
-        // check (SPEC-024 REQ-185.3).
-        self.stop_look_again(run_id)?;
         self.agent_run(run_id)
     }
     /// Stops every agent for shutdown, without waiting (control lane, T4.6): signals the queue
@@ -1976,8 +1940,6 @@ impl Workbench {
         // From here no follow-up is delivered and no queue dispatcher starts; waiting follow-ups
         // are held when the store opens again.
         self.agents.begin_closing(&self.core);
-        // A look-again check still pending stays so and is skipped at the next start.
-        self.agents.look_again.close();
         self.stop_all_agents()?;
         // A dispatcher that was admitting its head when it was signalled can still start that
         // turn after the first stop; stop again once every dispatcher has exited.
@@ -2129,7 +2091,7 @@ fn capacity_reached() -> WorkbenchError {
     )
 }
 
-/// A handle on a workbench for a thread it started (a run's worker, the look-again timer): the
+/// A handle on a workbench for a thread it started (a run's worker): the
 /// same core, runtime and editing queues, without owning them. The runtime is held weakly, so a
 /// running thread never keeps it (and with it the other workers) alive after the workbench was
 /// dropped.
@@ -2163,8 +2125,8 @@ impl Workbench {
     }
 }
 
-/// What a run's worker needs after its run ended: the look-again check of its result, then the
-/// settlement of its discussion's follow-ups, on the workbench that launched it.
+/// What a run's worker needs after its run ended: the settlement of its discussion's follow-ups,
+/// on the workbench that launched it.
 struct FollowUpSettlement {
     workbench: WorkbenchHandle,
     run_id: String,
@@ -2172,9 +2134,7 @@ struct FollowUpSettlement {
     phase: Arc<WorkerPhase>,
 }
 impl FollowUpSettlement {
-    /// Runs on the worker thread once `prepare_run` returned. A completed run's look-again check
-    /// (SPEC-024 REQ-185) is recorded first, so the settlement finds it pending and leaves the
-    /// follow-ups waiting for the pass.
+    /// Runs on the worker thread once `prepare_run` returned.
     fn run(self) {
         let Self {
             workbench,
@@ -2185,11 +2145,7 @@ impl FollowUpSettlement {
         phase.settling();
         match workbench.workbench() {
             Some(workbench) => {
-                let stopped = cancellation.is_cancelled();
-                if !stopped {
-                    workbench.look_again_after_run(&run_id);
-                }
-                workbench.settle_follow_ups(&run_id, stopped, &phase)
+                workbench.settle_follow_ups(&run_id, cancellation.is_cancelled(), &phase)
             }
             // The workbench is gone; waiting follow-ups are held when the store opens again.
             None => phase.settled(),
@@ -2203,12 +2159,18 @@ impl FollowUpSettlement {
 /// writer (SPEC-016 DD-02); the capture-publication transaction records the prepared workspace
 /// with the capture, and the copy's trash is removed after that commit. The provider then works
 /// in the workspace.
+///
+/// An in-place run (`in_place`, SPEC-035 D5) instead waits until no other in-place turn holds its
+/// specification, snapshots the specification folder and works in it; once its turn ended,
+/// whatever the outcome, its turn change is recorded, and only then is the specification free for
+/// the next in-place turn.
 #[allow(clippy::too_many_arguments)]
 fn prepare_run(
     state: std::sync::Arc<crate::CoreState>,
     mut run: AgentRun,
     frozen: capture::FrozenInput,
     workspace_owner: Option<workspace::WorkspaceOwner>,
+    in_place: bool,
     directory: std::path::PathBuf,
     lease: ownership::RunLease,
     cancellation: Cancellation,
@@ -2219,11 +2181,31 @@ fn prepare_run(
     // per interval through the read pool.
     let stop = stop::StopCheckpoint::for_run(state.clone(), &run.run_id, &cancellation);
     let checkpoint = || stop.check();
+    // The in-place turn's specification, held until its turn change is recorded, with its
+    // snapshot.
+    let mut in_place_turn: Option<(
+        in_place::InPlaceHold<'_>,
+        workspace::SpecificationRoot,
+        in_place::Snapshot,
+    )> = None;
+    let design_viewport = frozen.design_viewport();
     let prepared = (|| {
         capture::discard_pending(&directory, &run.run_id)?;
         let pending_creation = frozen
             .project_pending_creation()
             .map(|pending| pending.cloned());
+        let in_place_start = if in_place {
+            let root = frozen.specification_root(run.require_specification()?);
+            let hold = state
+                .in_place_turns()
+                .acquire(&root.specification_id, &checkpoint)?;
+            let snapshot = in_place::take_snapshot(&root, state.objects(), &cancellation)?;
+            let path = crate::platform::canonicalize(&root.path)?;
+            in_place_turn = Some((hold, root, snapshot.clone()));
+            Some(capture::InPlaceTurnStart { path, snapshot })
+        } else {
+            None
+        };
         let preparation = match &workspace_owner {
             Some(owner) => Some(workspace::prepare_turn(
                 &state,
@@ -2246,12 +2228,17 @@ fn prepare_run(
                     notes: preparation.notes.clone(),
                     base: preparation.record.base.clone(),
                 }),
+            in_place_start,
             &cancellation,
             &checkpoint,
         )?;
         let mut capture = capture;
-        // The turn's provider session gets the extensions active now (SPEC-031 §5).
+        // The turn's provider session gets the extensions active now (SPEC-031 §5) and, in a
+        // specification discussion, Peer Spec's own tools (SPEC-035 D7).
         capture.extensions = capture.read_extensions(&state)?;
+        if run.specification_id.is_some() {
+            capture.peer_spec_tools = Some(state.peer_spec_tools().offer(&state, &run.context_id)?);
+        }
         // A project discussion's folder starts every turn from its Pending creation (D2).
         capture.new_specification = pending_creation
             .map(|pending| {
@@ -2310,14 +2297,36 @@ fn prepare_run(
         Ok((ready, capture))
     })();
     match prepared {
-        Ok((ready, capture)) => runner::execute(
-            state.clone(),
-            ready,
-            configuration,
-            capture,
-            cancellation.clone(),
-            commands,
-        )?,
+        Ok((ready, capture)) => {
+            // While the provider runs, the tool calls of the context's token act for this turn.
+            let _tools = match (&capture.peer_spec_tools, &run.specification_id) {
+                (Some(_), Some(specification_id)) => Some(state.peer_spec_tools().hold(
+                    &run.context_id,
+                    tools::LiveTurn {
+                        run_id: run.run_id.clone(),
+                        specification_id: specification_id.clone(),
+                        folder: capture.working_directory().to_owned(),
+                        viewport: design_viewport,
+                        cancellation: cancellation.clone(),
+                    },
+                )),
+                _ => None,
+            };
+            let executed = runner::execute(
+                state.clone(),
+                ready,
+                configuration,
+                capture,
+                cancellation.clone(),
+                commands,
+            );
+            // The turn ended (completed, stopped or failed): what it changed in place is recorded
+            // before the specification is free for the next in-place turn.
+            if let Some((_, root, snapshot)) = &in_place_turn {
+                in_place::record_or_flag(&state, &run.run_id, root, snapshot);
+            }
+            executed?
+        }
         Err(error) => {
             // If the outcome cannot be stored, retain the reservation for lease-based recovery.
             // Re-read before cleanup: a commit with an uncertain result may already be Ready.

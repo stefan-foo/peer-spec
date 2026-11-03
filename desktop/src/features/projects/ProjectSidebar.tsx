@@ -36,7 +36,7 @@ import { HomeSidebarRow } from "../home/HomeSidebarRow";
 import { RecoveryBadge } from "../recovery/RecoveryBlockerList";
 import { placesNeedingRecovery } from "../recovery/recoveryModel";
 import { useRecovery } from "../recovery/useRecoveryBlockers";
-import { RepositoryDialog, type RepositoryDialogHandle } from "../repositories/RepositoryDialog";
+import { RepositoryPopover, type RepositoryPopoverHandle } from "../repositories/RepositoryPopover";
 import { LinkedCheckoutFooter } from "../collaboration/CodeContext";
 import { JoinRequestDot } from "../collaboration/JoinRequestDot";
 import { useJoinRequests } from "../collaboration/JoinRequests";
@@ -109,9 +109,6 @@ interface ProjectSidebarProps {
   footerTrailing?: ReactNode;
   /** Receives the project menu’s builder, so the project page offers the same menu. */
   projectActionsRef?: RefObject<ProjectActions | null>;
-  navigatorPinned: boolean;
-  pinDisabled: boolean;
-  onNavigatorPinnedChange: (pinned: boolean) => void;
 }
 
 type OpenDialog =
@@ -122,7 +119,7 @@ type OpenDialog =
   | { kind: "locations"; project: ProjectRow }
   | { kind: "new_specification"; projectId: string }
   | { kind: "visibility"; project: ProjectRow }
-  | { kind: "repository"; projectId: string; anchor?: RefObject<HTMLButtonElement | null> }
+  | { kind: "repository"; projectId: string }
   | null;
 
 function toggled(set: ReadonlySet<string>, id: string, member: boolean): ReadonlySet<string> {
@@ -142,9 +139,9 @@ const navigatorViewLabels: Readonly<Record<NavigatorView, string>> = { projects:
 
 /**
  * The projects navigator (T2.8, SPEC-015 REQ-087), following the native sidebar
- * (`WorkbenchView.swift`, `desktop/design/swift-reference/projects.md`): a header with collapse
- * all / expand all, search, the Projects menu (orders, the specification archive and the selected
- * project's actions) and Add project; the search row; and the project tree: project headers (name,
+ * (`WorkbenchView.swift`, `desktop/design/swift-reference/projects.md`): a header with the Projects
+ * menu (collapse or expand all, orders, the specification archive and the selected project's
+ * actions), search and Add project; the search row; and the project tree: project headers (name,
  * caret, ⋯) over single-line specification rows with one state mark. Ordering, search, archive
  * membership, the state marks and every rule come from the core. The heading's menu also switches
  * the navigator to its Files view: the same tree, where each specification expands like a folder
@@ -161,9 +158,6 @@ export function ProjectSidebar({
   onSelectedEntryChange,
   footerTrailing,
   projectActionsRef,
-  navigatorPinned,
-  pinDisabled,
-  onNavigatorPinnedChange,
 }: ProjectSidebarProps) {
   const { cache, ready, feed } = useWorkbenchData();
   const [query, setQuery] = useState("");
@@ -346,7 +340,8 @@ export function ProjectSidebar({
     );
   }, [presentation, selection]);
 
-  const repositoryDialog = useRef<RepositoryDialogHandle>(null);
+  const repositoryPopover = useRef<RepositoryPopoverHandle>(null);
+  const repositoryButton = useRef<HTMLButtonElement>(null);
   const repositories = useRepositories(selectedProject?.id);
   const recoveryBlockers = useRecovery().blockers;
   const needsRecovery = useMemo(() => placesNeedingRecovery(recoveryBlockers), [recoveryBlockers]);
@@ -485,6 +480,8 @@ export function ProjectSidebar({
         // A folder outside Git has nothing to browse (the footer is absent for it too).
         disabled: busy || repositories.entries.get(project.id)?.snapshot === null,
         onSelect: () => {
+          // The popover opens above the footer, which shows the selected project.
+          if (project.id !== selectedProject?.id) onSelectionChange({ kind: "project", id: project.id });
           repositories.refresh(project.id);
           setDialog({ kind: "repository", projectId: project.id });
         },
@@ -702,6 +699,10 @@ export function ProjectSidebar({
         ]),
   ];
 
+  // Collapse all / expand all act on the projects of the tree; with every one collapsed the menu entry expands.
+  const projectIds = presentation?.projects.map((project) => project.id) ?? [];
+  const allCollapsed = projectIds.length > 0 && projectIds.every((id) => projects.collapsed.has(id));
+
   const viewActions: MenuAction[] = (["projects", "files"] as const).map((choice) => ({
     label: navigatorViewLabels[choice],
     checked: view === choice,
@@ -711,7 +712,16 @@ export function ProjectSidebar({
   }));
   const headingMenu: MenuAction[] = [
     ...viewActions,
-    ...projectsMenu.map((action, index) => (index === 0 ? { ...action, separated: true } : action)),
+    {
+      label: allCollapsed ? "Expand all projects" : "Collapse all projects",
+      separated: true,
+      disabled: projectIds.length === 0 || searching,
+      onSelect: () => {
+        setRevealed(new Set());
+        projects.setAllCollapsed(projectIds, !allCollapsed);
+      },
+    },
+    ...projectsMenu,
   ];
 
   const showSearch = useCallback(() => {
@@ -748,7 +758,7 @@ export function ProjectSidebar({
     projectToRefresh !== undefined,
   );
   useAppCommand("add_specification", startCreation, ready && canStartCreation);
-  // The title bar's app menu opens the selected project's Git dialog; a folder outside Git has none.
+  // The shortcut and the palette open the selected project's Git popover; a folder outside Git has none.
   useAppCommand(
     "show_repositories",
     () => {
@@ -827,19 +837,8 @@ export function ProjectSidebar({
     catalog.reload();
   };
 
-  // Collapse all / expand all act on the projects of the tree; with every one collapsed the button expands.
-  const projectIds = presentation?.projects.map((project) => project.id) ?? [];
-  const allCollapsed = projectIds.length > 0 && projectIds.every((id) => projects.collapsed.has(id));
-
   const hasEntries =
     presentation !== null && (presentation.projects.length > 0 || presentation.standalone_specs.length > 0);
-
-  // Specifications the core matched while searching, so the field can say how many there are.
-  const matchCount =
-    presentation === null || !searching
-      ? null
-      : presentation.projects.reduce((count, project) => count + project.specifications.length, 0) +
-        presentation.standalone_specs.length;
 
   let content;
   if (feed.kind === "no_host") {
@@ -983,21 +982,6 @@ export function ProjectSidebar({
         <IconButton
           variant="toolbar"
           size="small"
-          label={allCollapsed ? "Expand all projects" : "Collapse all projects"}
-          icon={
-            <span className="sidebar-collapse-icon" data-collapsing={!allCollapsed}>
-              <Icon name="popUp" size={15} />
-            </span>
-          }
-          disabled={projectIds.length === 0 || searching}
-          onClick={() => {
-            setRevealed(new Set());
-            projects.setAllCollapsed(projectIds, !allCollapsed);
-          }}
-        />
-        <IconButton
-          variant="toolbar"
-          size="small"
           label="Search projects and specifications"
           shortcut={searchShortcut}
           icon={<Icon name="search" size={15} />}
@@ -1016,17 +1000,6 @@ export function ProjectSidebar({
             setDialog({ kind: "add" });
           }}
         />
-        <IconButton
-          variant="toolbar"
-          size="small"
-          label={navigatorPinned ? "Unpin navigator" : "Pin navigator"}
-          icon={<Icon name="pin" filled={navigatorPinned} />}
-          aria-pressed={navigatorPinned}
-          disabled={pinDisabled}
-          onClick={() => {
-            onNavigatorPinnedChange(!navigatorPinned);
-          }}
-        />
       </div>
       {searchVisible && (
         <div className="sidebar-search-row">
@@ -1040,7 +1013,6 @@ export function ProjectSidebar({
               className="search-field-input"
               placeholder="Search projects and specifications"
               aria-label="Search projects and specifications"
-              aria-describedby="sidebar-search-count"
               autoComplete="off"
               spellCheck={false}
               value={query}
@@ -1064,14 +1036,6 @@ export function ProjectSidebar({
               <Icon name="clear" size={13} filled />
             </button>
           </div>
-          {/* Mounted with the field, so the count is announced as the query changes it. */}
-          <span id="sidebar-search-count" className="sidebar-search-count" role="status">
-            {matchCount === null
-              ? ""
-              : matchCount === 1
-                ? "1 specification"
-                : `${String(matchCount)} specifications`}
-          </span>
         </div>
       )}
       {failure !== null && (
@@ -1118,11 +1082,12 @@ export function ProjectSidebar({
               project={selectedProject}
               entry={selectedRepository}
               open={dialog?.kind === "repository" && dialog.projectId === selectedProject.id}
-              onOpen={(anchor) => {
-                if (dialog?.kind === "repository") repositoryDialog.current?.requestClose();
+              buttonRef={repositoryButton}
+              onOpen={() => {
+                if (dialog?.kind === "repository") repositoryPopover.current?.requestClose();
                 else {
                   repositories.refresh(selectedProject.id);
-                  setDialog({ kind: "repository", projectId: selectedProject.id, anchor });
+                  setDialog({ kind: "repository", projectId: selectedProject.id });
                 }
               }}
             />
@@ -1211,9 +1176,9 @@ export function ProjectSidebar({
         />
       )}
       {dialog?.kind === "repository" && repositoryProject !== undefined && (
-        <RepositoryDialog
-          ref={repositoryDialog}
-          {...(dialog.anchor === undefined ? {} : { anchor: dialog.anchor })}
+        <RepositoryPopover
+          ref={repositoryPopover}
+          anchor={repositoryButton}
           project={repositoryProject}
           entry={
             repositories.entries.get(repositoryProject.id) ?? {

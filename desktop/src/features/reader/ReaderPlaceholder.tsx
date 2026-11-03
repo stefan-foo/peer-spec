@@ -8,8 +8,8 @@ import "./reader.css";
 
 /**
  * Reader area. A document selected in the sidebar opens in the reader (T2.4, T2.9). Otherwise it
- * names the selected project or specification and reports whether the host and its workbench are
- * available. `onOpenDocument` selects a document a link in the shown document points to.
+ * names the selected specification, with Locate… while its folder is unavailable, and reports
+ * whether the host and its workbench are available. `onOpenDocument` selects a document a link in the shown document points to.
  */
 export function ReaderPlaceholder({
   host,
@@ -39,36 +39,12 @@ export function ReaderPlaceholder({
   }
   return (
     <main className="reader" aria-label="Reader">
-      {selected === null ? (
-        <p className="empty-state">Select a specification to read it</p>
-      ) : selected.kind === "project" ? (
-        <section className="reader-selection" aria-label={selected.project.label}>
-          <h1 className="reader-selection-title">{selected.project.label}</h1>
-          <p className="reader-selection-detail">{selected.project.path}</p>
-          <p className="reader-selection-detail">
-            {selected.project.specifications.length === 1
-              ? "1 specification"
-              : `${String(selected.project.specifications.length)} specifications`}
-          </p>
-          {host.kind === "ready" && (
-            <RecoveryBlockerList
-              placement={{ kind: "project", id: selected.project.id }}
-              layout="summary"
-              showsReadFailure
-            />
-          )}
-        </section>
-      ) : (
+      {selected?.kind === "specification" && (
         <section className="reader-selection" aria-label={selected.specification.title}>
           <h1 className="reader-selection-title">{selected.specification.title}</h1>
-          <p className="reader-selection-detail">{selected.specification.path}</p>
           {!selected.specification.available && (
-            <>
-              <p className="reader-selection-detail">The folder is not available at its recorded location.</p>
-              <LocateSpecificationButton specification={selected.specification} />
-            </>
+            <LocateSpecificationButton specification={selected.specification} />
           )}
-          {selected.specification.available && <p className="empty-state">Select a document to read it</p>}
           {host.kind === "ready" && (
             <RecoveryBlockerList
               placement={{ kind: "specification", id: selected.specification.id }}

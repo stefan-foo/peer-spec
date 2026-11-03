@@ -1,16 +1,13 @@
-// SPEC-020 SCN-397 and D9, with auto-accept on, in two discussions of one app.
-// Applied: the agent's change is applied and its card reads Accepted with every changed file listed.
-// Once someone writes after it the card folds to one line; a click shows it again. The change is three
-// lines: the fixture document is short, and a larger share of it would be held for review instead.
-// Held: a change that deletes a file (design.md) is not applied (a modified design document is, since
-// a74ef66d). Its card says why ("Held: deletes a file"), still offers Accept and Reject, and stays open
-// after a later message, because a card that needs a decision never folds.
+// SPEC-020 SCN-397 and D9 with SPEC-035 D5: at Edit automatically, in two discussions of one app.
+// Applied: the agent edits in place; its turn change's card reads Accepted with every changed file listed.
+// Once someone writes after it the card folds to one line; a click shows it again.
+// Deleted: a change that deletes a file (design.md) is applied in place too (nothing is held any more). Its
+// card offers Undo, and Undo brings design.md back.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
-import { fixtureSpecification } from "./agent-edit.mjs";
 import { enableAutoAccept, sendMessage, startDiscussion, transcriptShows, waitForCards } from "./conversation-steps.mjs";
 import { installFakeProvider } from "./fake-provider.mjs";
 import {
@@ -25,10 +22,10 @@ import {
 
 export const name = "change-card-auto-accept";
 export const description =
-  "with auto-accept on, an applied change shows its card open with the file rows, folds to one line after a later message and opens again on a click; deleting design.md is held for review: its card says why, offers Accept and Reject, and stays open after a later message";
+  "at Edit automatically, an in-place change shows its card open with the file rows, folds to one line after a later message and opens again on a click; deleting design.md is applied in place and Undo on its card brings the file back";
 
 const CARD = `${PANEL_THREAD} .proposal-card`;
-const HELD_REQUEST = "Remove the design document";
+const DELETE_REQUEST = "Remove the design document";
 
 export async function run(app) {
   const { window } = app;
@@ -36,12 +33,11 @@ export async function run(app) {
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
   await showDiscussionsPanel(window);
   await pinDiscussionsPanel(window);
-  const specification = await fixtureSpecification(window);
-  await enableAutoAccept(window, specification.id);
+  await enableAutoAccept(window);
   const original = readFileSync(join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, "requirements.md"), "utf8");
   await installFakeProvider(app, "Retries stop on a hard failure.\n\nAdded the retries section.", {
     workspaceSteps: [{ write: { path: "requirements.md", contents: `${original}\n## Retries\n\nRetries stop on a hard failure.\n` } }],
-    answers: [{ contains: HELD_REQUEST, finalText: "The design is obsolete.\n\nRemoved the design.", workspaceSteps: [{ delete: "design.md" }] }],
+    answers: [{ contains: DELETE_REQUEST, finalText: "The design is obsolete.\n\nRemoved the design.", workspaceSteps: [{ delete: "design.md" }] }],
   });
 
   // Applied: the change is applied at once; its card names the file and stays open while nobody wrote after it.
@@ -69,26 +65,25 @@ export async function run(app) {
   await waitForCards(window, 1, (cards) => !cards[0].folded && cards[0].files === 1, "the card to open again");
   await window.screenshot("03-applied-opened-again");
 
-  // Held: a second discussion asks to delete design.md.
+  // Deleted: a second discussion asks to delete design.md; the change is applied in place and Undo brings it back.
+  const designFile = join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, "design.md");
+  const design = readFileSync(designFile, "utf8");
   await startDiscussion(window);
-  await sendMessage(window, HELD_REQUEST);
-  const [held] = await waitForCards(window, 1, (cards) => cards[0].header.includes("Held"), "the held change card");
+  await sendMessage(window, DELETE_REQUEST);
+  const [deleted] = await waitForCards(window, 1, (cards) => cards[0].header.includes("Accepted"), "the deletion's card").catch(async (error) => {
+    await window.screenshot("failed-deletion");
+    throw error;
+  });
   await transcriptShows(window, "Removed the design.");
-  if (!held.header.includes("Held: deletes a file") || held.header.includes("Accepted")) {
-    throw new StepFailure(`The card reads ${JSON.stringify(held.header)}; expected "Held: deletes a file" and not Accepted.`);
+  await window.waitUntil("design.md to be deleted", () => !existsSync(designFile), { timeout: 30_000 });
+  if (deleted.header.includes("Held") || !deleted.buttons.includes("Undo")) {
+    throw new StepFailure(`The card reads ${JSON.stringify(deleted)}; expected an applied change with Undo and no hold.`);
   }
-  for (const label of ["Accept", "Reject"]) {
-    if (!held.buttons.includes(label)) throw new StepFailure(`The held card offers ${JSON.stringify(held.buttons)}; expected ${label}.`);
-  }
-  await window.screenshot("04-held");
+  await window.screenshot("04-deleted-in-place");
 
-  // A message after it does not fold it: it still waits for a decision.
-  await setRecipient(window, PANEL_THREAD, "chat");
-  await sendMessage(window, "I will look at it later");
-  await transcriptShows(window, "I will look at it later");
-  const [after] = await waitForCards(window, 1, () => true, "the held card after a later message");
-  if (after.folded || after.files !== 1 || !after.buttons.includes("Accept")) {
-    throw new StepFailure(`After a later message the held card reads ${JSON.stringify(after)}; expected it open with Accept.`);
-  }
-  await window.screenshot("05-held-still-open");
+  await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${CARD} button`)})].find((button) => button.textContent.trim() === "Undo")?.click()`);
+  await window.waitUntil("design.md to come back", () => existsSync(designFile) && readFileSync(designFile, "utf8") === design, { timeout: 30_000 });
+  // The change reads Undone; the Undo itself is a second card of the thread, accepted, with its own Undo.
+  await waitForCards(window, 2, (cards) => cards[0].header.includes("Undone") && cards[1].header.includes("Accepted"), "the first card to read Undone beside the Undo's own card");
+  await window.screenshot("05-undone");
 }

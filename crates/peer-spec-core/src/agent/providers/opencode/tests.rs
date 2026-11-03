@@ -499,11 +499,8 @@ fn real_opencode_command_approval() {
 #[ignore = "uses the user's OpenCode Anthropic API credentials for one small command turn"]
 fn real_opencode_full_access_and_steer() {
     let (fixture, app) = installed_opencode();
-    app.save_provider_approval_mode(
-        ProviderKind::OpenCode,
-        crate::agent::ApprovalMode::FullAccess,
-    )
-    .unwrap();
+    app.save_access_seed(crate::agent::Access::FullAccess)
+        .unwrap();
     let cwd = std::fs::canonicalize(fixture.root.join("spec")).unwrap();
     let draft = app
         .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
@@ -645,11 +642,11 @@ fn opencode_acp_launch_allows_only_the_extension_tools_it_is_given() {
         content["permission"],
         serde_json::from_str::<serde_json::Value>(permissions).unwrap()
     );
-    let server = crate::agent::extensions::McpServer {
-        name: "peerspec-flow".into(),
-        command: "/extensions/flow/event-demo".into(),
-        args: vec!["mcp".into(), "--root".into(), "/copy".into()],
-    };
+    let server = crate::agent::extensions::McpServer::stdio(
+        "peerspec-flow".into(),
+        "/extensions/flow/event-demo".into(),
+        vec!["mcp".into(), "--root".into(), "/copy".into()],
+    );
     let (with_arguments, with_environment) = acp_launch(&scratch, &[server]);
     assert_eq!(with_arguments, arguments);
     let mut allowed: serde_json::Value = serde_json::from_str(permissions).unwrap();

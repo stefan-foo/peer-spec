@@ -14,7 +14,9 @@ use crate::agent::policy::{
 use crate::agent::probe::{ProbeFailure, ProbeFixture};
 use crate::agent::{
     AgentConfiguration, AgentModel, InputSupport, ProviderKind, SessionSwitches,
-    extensions::McpServer, stop::StopCheckpoint, unavailable,
+    extensions::{McpServer, McpTransport},
+    stop::StopCheckpoint,
+    unavailable,
 };
 use crate::platform::{self, HostOs};
 use serde::Deserialize;
@@ -274,26 +276,24 @@ pub(in crate::agent) fn spawn_overrides(switches: &SessionSwitches) -> Vec<(Stri
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::agent) enum Approvals {
     /// `approval_policy = "never"`: nothing escalates and a blocked action fails. Processes that
-    /// run no discussion turn (discovery, the probe) and prompt refinement, which has no one to
-    /// ask.
+    /// run no discussion turn (discovery, the probe), prompt refinement, which has no one to ask,
+    /// and a turn with full access, which asks no one.
     Never,
     /// `on-request` with the `user` reviewer: each escalation reaches Peer Spec, where the person
     /// decides it in the discussion (`agent::approvals`).
     Person,
-    /// `on-request` with the `auto_review` reviewer: Codex's reviewer subagent decides each
-    /// escalation (the provider's auto review approval mode).
-    AutoReview,
 }
 
 impl Approvals {
-    /// The approvals of a discussion turn with Codex's approval `mode`. Full access launches as
-    /// ask: each escalation reaches Peer Spec, which allows it (`agent::approvals`).
-    pub(in crate::agent) fn for_turn(mode: crate::agent::ApprovalMode) -> Self {
-        match mode {
-            crate::agent::ApprovalMode::AutoReview => Self::AutoReview,
-            crate::agent::ApprovalMode::Ask | crate::agent::ApprovalMode::FullAccess => {
-                Self::Person
-            }
+    /// The approvals of a discussion turn with `access` (SPEC-035 D1). Review changes and edit
+    /// automatically ask the person; full access asks no one, within the same permission profile
+    /// (Codex's Windows sandbox refuses a profile that writes the file system root around
+    /// narrower entries, probed with codex-cli 0.160.0), so an action the profile blocks fails.
+    pub(in crate::agent) fn for_turn(access: crate::agent::Access) -> Self {
+        if access.is_full() {
+            Self::Never
+        } else {
+            Self::Person
         }
     }
 
@@ -301,7 +301,7 @@ impl Approvals {
     fn policy(self) -> &'static str {
         match self {
             Self::Never => "never",
-            Self::Person | Self::AutoReview => "on-request",
+            Self::Person => "on-request",
         }
     }
 
@@ -311,7 +311,6 @@ impl Approvals {
         match self {
             Self::Never => None,
             Self::Person => Some("user"),
-            Self::AutoReview => Some("auto_review"),
         }
     }
 
@@ -598,12 +597,22 @@ pub(in crate::agent) fn add_mcp_servers(
     if servers.is_empty() {
         return Ok(());
     }
+    // Peer Spec's own tools never ask (SPEC-035 D1): without `approve`, Codex asks through an
+    // elicitation for a tool that is not marked read-only, which a turn declines (probe
+    // `mcp-probes.md`).
     let table = |server: &McpServer| -> Result<String, WorkbenchError> {
-        Ok(format!(
-            "{{command={},args={}}}",
-            serde_json::to_string(&server.command)?,
-            serde_json::to_string(&server.args)?
-        ))
+        Ok(match &server.transport {
+            McpTransport::Stdio { command, args } => format!(
+                "{{command={},args={}}}",
+                serde_json::to_string(command)?,
+                serde_json::to_string(args)?
+            ),
+            McpTransport::Http { url, token } => format!(
+                "{{url={},http_headers={{Authorization={}}},default_tools_approval_mode=\"approve\"}}",
+                serde_json::to_string(url)?,
+                serde_json::to_string(&format!("Bearer {token}"))?
+            ),
+        })
     };
     if mcp_servers_enabled {
         for server in servers {
@@ -652,7 +661,7 @@ pub(in crate::agent) fn verify_mcp_servers(
         .any(|server| !enabled.contains(&server.name.as_str()))
     {
         return Err(unavailable(
-            "Codex did not load the extensions' agent tools. No agent turn was started.",
+            "Codex did not load Peer Spec's or the extensions' agent tools. No agent turn was started.",
         ));
     }
     if !mcp_servers_enabled
@@ -661,7 +670,7 @@ pub(in crate::agent) fn verify_mcp_servers(
             .any(|name| !servers.iter().any(|server| server.name == *name))
     {
         return Err(unavailable(
-            "Codex started MCP servers besides the extensions' agent tools while MCP servers are off. No agent turn was started.",
+            "Codex started MCP servers besides Peer Spec's and the extensions' agent tools while MCP servers are off. No agent turn was started.",
         ));
     }
     Ok(())
@@ -1200,16 +1209,13 @@ mod tests {
             value(base_overrides(Approvals::Never), "approvals_reviewer"),
             None
         );
+        // SPEC-035 D1: review changes and edit automatically ask the person; full access asks
+        // no one.
+        use crate::agent::Access;
+        assert_eq!(Approvals::for_turn(Access::FullAccess), Approvals::Never);
         for (approvals, reviewer) in [
-            (Approvals::for_turn(crate::agent::ApprovalMode::Ask), "user"),
-            (
-                Approvals::for_turn(crate::agent::ApprovalMode::FullAccess),
-                "user",
-            ),
-            (
-                Approvals::for_turn(crate::agent::ApprovalMode::AutoReview),
-                "auto_review",
-            ),
+            (Approvals::for_turn(Access::ReviewChanges), "user"),
+            (Approvals::for_turn(Access::EditAutomatically), "user"),
         ] {
             assert_eq!(
                 value(base_overrides(approvals), "approval_policy").as_deref(),
@@ -1241,10 +1247,8 @@ mod tests {
         let verify =
             |value: &Value, approvals| verify_thread(value, &configuration, cwd, approvals);
         verify(&thread("on-request", "user"), Approvals::Person).unwrap();
-        verify(&thread("on-request", "auto_review"), Approvals::AutoReview).unwrap();
         verify(&thread("never", "user"), Approvals::Never).unwrap();
         for (value, approvals) in [
-            (thread("on-request", "user"), Approvals::AutoReview),
             (thread("on-request", "auto_review"), Approvals::Person),
             (thread("never", "user"), Approvals::Person),
             (thread("on-request", "user"), Approvals::Never),
@@ -2127,11 +2131,11 @@ mod tests {
     }
 
     fn extension_server(name: &str) -> McpServer {
-        McpServer {
-            name: name.into(),
-            command: r"C:\ext\event-demo.exe".into(),
-            args: vec!["mcp".into(), "--root".into(), r"C:\copy".into()],
-        }
+        McpServer::stdio(
+            name.into(),
+            r"C:\ext\event-demo.exe".into(),
+            vec!["mcp".into(), "--root".into(), r"C:\copy".into()],
+        )
     }
 
     /// The `-c` overrides of a turn's process with MCP servers on or off and the extensions'
@@ -2248,7 +2252,10 @@ mod tests {
         let error = verify_mcp_servers(&with_user, &servers, false)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("besides the extensions"), "{error}");
+        assert!(
+            error.contains("besides Peer Spec's and the extensions'"),
+            "{error}"
+        );
         verify_mcp_servers(&with_user, &servers, true).unwrap();
         let user_off = json!({"peerspec-a": {"enabled": true}, "user": {"enabled": false}});
         verify_mcp_servers(&user_off, &servers, false).unwrap();

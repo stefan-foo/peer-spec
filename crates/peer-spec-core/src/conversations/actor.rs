@@ -6,7 +6,8 @@
 //! compare and split those strings itself (`ConversationSession.actorLabel`, the `"local-human"`
 //! and `"codex:"` checks in the transcript and in comment selection). [`Actor`] is the typed form
 //! derived from the same stored value, so no stored format changes and no interface parses it.
-//! Peer Spec's own messages (the look-again pass, SPEC-024 REQ-185) are stored as `peer-spec`.
+//! Peer Spec's own messages (posted by the look-again pass of SPEC-024 REQ-185, removed by
+//! SPEC-035 D6; no new one is posted) are stored as `peer-spec`.
 use crate::agent::ProviderKind;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 
@@ -28,9 +29,10 @@ pub enum Actor {
     /// A provider-owned message, attributed to the model that produced it. `provider` is the
     /// registered provider's [`ProviderKind::id`].
     Provider { provider: String, model: String },
-    /// The app itself: a message the look-again pass posts with the pictures of the agent's copy,
-    /// or the reason it could not look (SPEC-024 REQ-185.6). Neither a person nor an agent, so it
-    /// is never editable and never counts as the own agent's answer.
+    /// The app itself: a message the removed look-again pass posted with the pictures of the
+    /// agent's copy, or the reason it could not look (SPEC-024 REQ-185.6); stored ones stay.
+    /// Neither a person nor an agent, so it is never editable and never counts as the own agent's
+    /// answer.
     PeerSpec,
 }
 

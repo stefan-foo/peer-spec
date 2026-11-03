@@ -1,8 +1,8 @@
 //! One Claude Code turn: checks, continuity, the context's process, its stream and Stop (SPEC-010
 //! E13, SPEC-026 D10).
 //!
-//! 1. Refuses what this increment does not run (reconciliation) and a Claude Code that is off,
-//!    missing, too old or signed out, before anything starts; validates the model and level
+//! 1. Refuses a Claude Code that is off, missing, too old or signed out, before anything
+//!    starts; validates the model and level
 //!    against the program's discovered models (`model_cache`, SPEC-021 D7).
 //! 2. Loads the context's continuity: a bound context resumes its Claude Code session, whose
 //!    boundary must match; a new one gets a session identity chosen here. The continuity fence
@@ -57,7 +57,7 @@
 //!
 //! The terminal output, the `result` line's Markdown (SPEC-026 D1), goes through the neutral
 //! [`FinalOutput`] path.
-use super::super::acp::file_authority::FileAuthority;
+use super::super::acp::file_authority::{FileAuthority, FileDecision};
 use super::executable;
 use super::invocation::{
     ASK_USER_QUESTION, CONTRACT_VERSION, Grant, PermissionMode, Session, turn_tools,
@@ -71,9 +71,10 @@ use crate::agent::policy::{
 };
 use crate::agent::runner::{Command, persist};
 use crate::agent::{
-    AgentAnswer, AgentAnswerDelivery, AgentApprovalKind, AgentApprovalRequest, AgentConfiguration,
-    AgentQuestion, AgentQuestionOption, AgentQuestionRequest, AgentRun, AgentRunStatus,
-    AgentSteeringStatus, Capability, InputSupport, ModelRef, ProviderKind, approvals,
+    Access, AgentAnswer, AgentAnswerDelivery, AgentApprovalKind, AgentApprovalRequest,
+    AgentConfiguration, AgentQuestion, AgentQuestionOption, AgentQuestionRequest, AgentRun,
+    AgentRunStatus, AgentSteeringStatus, Capability, InputSupport, ModelRef, ProviderKind,
+    approvals,
     capture::{Capture, TurnPaths},
     choice, continuity,
     extensions::{self, McpServer},
@@ -85,7 +86,7 @@ use crate::agent::{
 };
 use crate::{Cancellation, CoreState, WorkbenchError};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -120,11 +121,6 @@ pub(in crate::agent) fn turn(
     commands: &mpsc::Receiver<Command>,
 ) -> Result<FinalOutput, WorkbenchError> {
     stop.check()?;
-    if capture.is_reconciliation()? {
-        return Err(unavailable(
-            "Claude Code cannot run reconciliation turns in Peer Spec yet. No agent turn was started.",
-        ));
-    }
     let settings = persistence::settings_at(state.directory())?;
     let executable =
         executable::require_ready(&settings.claude, &capture.scratch, stop.cancellation())
@@ -150,7 +146,7 @@ pub(in crate::agent) fn turn(
         .find(|model| model.is(&configuration.model))
         .map_or(InputSupport::Unknown, |model| model.image_input);
     let web = settings.claude_web;
-    let permission_mode = PermissionMode::for_turn(settings.claude_approvals);
+    let permission_mode = PermissionMode::Default;
     let policy = {
         let reads = state.reads()?;
         let version = continuity::policy_version(&reads, &run.context_id)?;
@@ -163,6 +159,7 @@ pub(in crate::agent) fn turn(
         capture.project_directory.as_deref(),
         &policy,
         &mcp_servers,
+        capture.access,
     );
     let continuation =
         continuity::load(&*state.reads()?, run)?.for_extension_boundary(&requested)?;
@@ -220,6 +217,17 @@ pub(in crate::agent) fn turn(
         &mcp_servers,
     )?;
     let grant = launch.invocation.grant;
+    // Where no edit lands outside the grant's folders, at any access level: the canonical
+    // repository of a specification turn, Peer Spec's data folder (the context folder among it)
+    // and a side chat's parent workspace.
+    let protected: Vec<PathBuf> = capture
+        .project_directory
+        .is_none()
+        .then(|| capture.repository.root.clone())
+        .into_iter()
+        .chain([state.directory().to_path_buf(), folder.context.clone()])
+        .chain(capture.parent_workspace.clone())
+        .collect();
     let message_id = uuid::Uuid::new_v4().to_string();
     let paths = TurnPaths {
         scratch: &folder.scratch,
@@ -273,20 +281,23 @@ pub(in crate::agent) fn turn(
         grant,
         project_authority: capture.project_directory.as_ref().map(|project| {
             FileAuthority::new(
-                vec![project.clone()],
                 vec![project.clone(), folder.scratch.clone()],
+                protected.clone(),
                 &policy,
+                capture.access,
             )
         }),
         writable: FileAuthority::new(
-            Vec::new(),
             grant
                 .writable()
                 .into_iter()
                 .map(Path::to_path_buf)
                 .collect(),
+            protected,
             &policy,
+            capture.access,
         ),
+        access: capture.access,
         tools: turn_tools(grant, web),
         mcp_servers: &mcp_servers,
         web,
@@ -327,13 +338,15 @@ pub(in crate::agent) fn turn(
 /// working directory (the workspace), repository or deny list is refused. A changed extension
 /// MCP server set opens a replacement session with the local discussion replayed. A context
 /// without extension servers records none, as before extensions existed. The grant is not part
-/// of it: a session resumes with another tool set (proven), so the commands setting applies from the next turn (SPEC-016, changed 2026-10-14).
+/// of it: a session resumes with another tool set (proven). Full access is (SPEC-035 D2): turning
+/// it on or off opens a replacement session with the local discussion replayed.
 pub(super) fn boundary(
     working_directory: &std::path::Path,
     repository_root: &std::path::Path,
     project_directory: Option<&std::path::Path>,
     policy: &ContainmentPolicy,
     mcp_servers: &[McpServer],
+    access: Access,
 ) -> Value {
     let read_rules = json!(super::invocation::read_rules(policy));
     let mut boundary = json!({
@@ -348,6 +361,7 @@ pub(super) fn boundary(
         boundary["project_write_directory"] = json!(project);
     }
     extensions::add_to_boundary(&mut boundary, mcp_servers);
+    continuity::mark_access(&mut boundary, access);
     boundary
 }
 
@@ -370,7 +384,7 @@ fn user_message(
         prompt.push_str(&skills);
     }
     let context = capture.additional_context(grant.editing_means(), Some(paths))?;
-    instructions::record_effective_input(capture, &prompt, &context, None)?;
+    instructions::record_effective_input(capture, &prompt, &context)?;
     let mut text = prompt;
     if let Value::Object(entries) = context {
         for (name, entry) in entries {
@@ -485,9 +499,14 @@ pub(super) fn hook_registration(project: bool) -> Value {
         "subtype": "initialize", "hooks": {"PreToolUse": hooks}}})
 }
 
-/// A direct project file edit must name a canonical path within the selected project or scratch.
-fn project_write_allowed(authority: &FileAuthority, input: &Value) -> bool {
-    is_edit(&input["tool_name"]) && edit_within(authority, &input["tool_input"]["file_path"])
+/// A direct project file edit decided by its canonical path: within the selected project or
+/// scratch, outside them (asked, or allowed under full access), or refused.
+fn project_write_decision(authority: &FileAuthority, input: &Value) -> FileDecision {
+    if is_edit(&input["tool_name"]) {
+        edit_decision(authority, &input["tool_input"]["file_path"])
+    } else {
+        FileDecision::Deny
+    }
 }
 
 /// Whether `tool` names one of the edit tools a grant can name.
@@ -495,23 +514,28 @@ fn is_edit(tool: &Value) -> bool {
     matches!(tool.as_str(), Some("Edit" | "Write"))
 }
 
-/// Whether an edit's `file_path` is a canonical path `authority` lets the edit tools write.
-fn edit_within(authority: &FileAuthority, file_path: &Value) -> bool {
-    file_path
-        .as_str()
-        .is_some_and(|path| authority.allows(&json!({"locations":[{"path":path}]}), true))
+/// What `authority` decides for an edit of the canonical path `file_path`; no path is refused.
+fn edit_decision(authority: &FileAuthority, file_path: &Value) -> FileDecision {
+    file_path.as_str().map_or(FileDecision::Deny, |path| {
+        authority.decide(&json!({"locations":[{"path":path}]}), true)
+    })
 }
 
-fn project_write_response(request_id: &str, allowed: bool) -> Value {
-    if !allowed {
-        return denial(
+/// The project write hook's answer: allow, deny, or no decision for an edit the person decides,
+/// so Claude Code's own permission flow asks for it (`can_use_tool`), where the turn answers it.
+fn project_write_response(request_id: &str, decision: FileDecision) -> Value {
+    match decision {
+        FileDecision::Deny => denial(
             request_id,
             Some(HOOK_CALLBACK),
             "This write is outside the selected project or targets a protected path.",
-        );
+        ),
+        FileDecision::Allow => json!({"type":"control_response", "response":{"subtype":"success",
+            "request_id":request_id, "response":{"hookSpecificOutput":{"hookEventName":"PreToolUse",
+            "permissionDecision":"allow"}}}}),
+        FileDecision::Ask => json!({"type":"control_response", "response":{"subtype":"success",
+            "request_id":request_id, "response":{}}}),
     }
-    json!({"type":"control_response", "response":{"subtype":"success", "request_id":request_id,
-        "response":{"hookSpecificOutput":{"hookEventName":"PreToolUse", "permissionDecision":"allow"}}}})
 }
 
 /// A request of Claude Code the person has not answered yet: a question asked through the hook,
@@ -729,9 +753,11 @@ struct Live<'a> {
     grant: Grant<'a>,
     /// Direct project turns validate each file edit against canonical selected-project paths.
     project_authority: Option<FileAuthority>,
-    /// The grant's writable folders, which bound edits under full access (whose file system
-    /// roots Claude Code would otherwise let them reach).
+    /// The grant's writable folders and the protected ones, which decide an edit Claude Code
+    /// asks about (its file system roots would otherwise let edits reach anywhere).
     writable: FileAuthority,
+    /// The turn's access (SPEC-035 D1), which answers what no rule allows.
+    access: Access,
     /// The tools the turn named, which `system/init` must report (`invocation::turn_tools`).
     tools: Vec<&'static str>,
     /// The extensions' MCP servers the turn passed; `system/init` may report only these.
@@ -934,7 +960,7 @@ impl Live<'_> {
                             ),
                         }));
                     };
-                    return FinalOutput::parse(&output, false);
+                    return FinalOutput::parse(&output);
                 }
                 Line::Compacted => {
                     let guard = state.writer()?;
@@ -1001,7 +1027,9 @@ impl Live<'_> {
 
     /// A control request from Claude Code: the question hook's callback for `AskUserQuestion`
     /// becomes the run's open question and a permission request (`can_use_tool`) its approval
-    /// request, or is allowed at once under full access; anything else, or a request while one is
+    /// request, unless the turn decides it at once: an edit by the turn's [`FileAuthority`],
+    /// anything else by its access and, for a command no sandbox confines, the discussion's
+    /// allowance ([`approvals::automatic_decision`]). Anything else, or a request while one is
     /// open or the turn is stopping, is denied.
     fn control_request(
         &mut self,
@@ -1017,14 +1045,17 @@ impl Live<'_> {
             return self.deny(request_id, Some(HOOK_CALLBACK), HOOK_REFUSED_NOTICE);
         }
         if request["subtype"] == HOOK_CALLBACK && request["callback_id"] == PROJECT_WRITE_HOOK {
-            let allowed = self.initialized
-                && self.live.hook_registered
-                && self.interrupt.is_none()
-                && self
-                    .project_authority
-                    .as_ref()
-                    .is_some_and(|authority| project_write_allowed(authority, &request["input"]));
-            let response = project_write_response(request_id, allowed);
+            let decision = match &self.project_authority {
+                Some(authority)
+                    if self.initialized
+                        && self.live.hook_registered
+                        && self.interrupt.is_none() =>
+                {
+                    project_write_decision(authority, &request["input"])
+                }
+                _ => FileDecision::Deny,
+            };
+            let response = project_write_response(request_id, decision);
             return self.live.process.send(&response, &Cancellation::new());
         }
         let asks = request["subtype"] == HOOK_CALLBACK
@@ -1033,25 +1064,39 @@ impl Live<'_> {
         let approves = request["subtype"] == CAN_USE_TOOL
             && request["tool_name"] != ASK_USER_QUESTION
             && request["tool_name"].is_string();
-        if approves
-            && self.initialized
-            && self.interrupt.is_none()
-            && let Some(decision) =
-                approvals::automatic_decision(state.directory(), ProviderKind::ClaudeCode)?
-        {
-            if decision == approvals::ApprovalDecision::Allow
-                && is_edit(&request["tool_name"])
-                && !edit_within(&self.writable, &request["input"]["file_path"])
-            {
-                return self.deny(request_id, Some(CAN_USE_TOOL), OUTSIDE_WRITABLE);
+        // Claude Code runs Bash unconfined where it has no command sandbox: such a command may
+        // be allowed for the whole discussion.
+        let unconfined_command = request["tool_name"] == "Bash"
+            && matches!(self.grant, Grant::Commands { sandbox: None, .. });
+        if approves && self.initialized && self.interrupt.is_none() {
+            let automatic = if is_edit(&request["tool_name"]) {
+                match edit_decision(&self.writable, &request["input"]["file_path"]) {
+                    FileDecision::Deny => {
+                        return self.deny(request_id, Some(CAN_USE_TOOL), OUTSIDE_WRITABLE);
+                    }
+                    FileDecision::Allow => Some(approvals::ApprovalDecision::Allow),
+                    FileDecision::Ask => None,
+                }
+            } else {
+                approvals::automatic_decision(
+                    &*state.reads()?,
+                    &run.conversation_id,
+                    self.access,
+                    unconfined_command,
+                )?
+            };
+            if let Some(decision) = automatic {
+                let response = approval_response(request_id, request["input"].take(), decision);
+                return self.live.process.send(&response, &Cancellation::new());
             }
-            let response = approval_response(request_id, request["input"].take(), decision);
-            return self.live.process.send(&response, &Cancellation::new());
         }
         let holds = self.initialized && self.question.is_none() && self.interrupt.is_none();
         if approves && holds {
-            let approval =
-                approvals::question_request(request_id.to_owned(), approval_request(&request));
+            let approval = approvals::question_request(
+                request_id.to_owned(),
+                approval_request(&request),
+                unconfined_command,
+            );
             let open = OpenQuestion {
                 request_id: request_id.to_owned(),
                 tool_use_id: request["tool_use_id"]
@@ -1630,50 +1675,62 @@ mod project_write_tests {
     use super::*;
     use std::path::Path;
 
+    /// The project write hook allows the selected project, refuses denied and protected paths,
+    /// and leaves any other write (a sibling, a link out of the project) to the person: it gives
+    /// no decision, so Claude Code asks through `can_use_tool` (SPEC-035 D1).
     #[test]
-    fn direct_project_file_hook_refuses_siblings_credentials_and_links() {
+    fn direct_project_file_hook_refuses_credentials_and_asks_about_siblings_and_links() {
         let base = crate::test_support::non_repository_temp_dir()
             .join(format!("project-write-hook-{}", uuid::Uuid::new_v4()));
         let project = base.join("repository/apps/selected");
         let sibling = base.join("repository/apps/other");
+        let data = base.join("data");
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&sibling).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
         let project = crate::platform::canonicalize(&project).unwrap();
         let sibling = crate::platform::canonicalize(&sibling).unwrap();
+        let data = crate::platform::canonicalize(&data).unwrap();
         let policy = ContainmentPolicy {
             denied_reads: vec![project.join("secret")],
         };
-        let authority = FileAuthority::new(vec![project.clone()], vec![project.clone()], &policy);
+        let authority = FileAuthority::new(
+            vec![project.clone()],
+            vec![data.clone()],
+            &policy,
+            Access::ReviewChanges,
+        );
         let edit = |path: &Path| json!({"tool_name":"Write","tool_input":{"file_path":path}});
-        assert!(project_write_allowed(
-            &authority,
-            &edit(&project.join(".specs/New/requirements.md"))
-        ));
-        assert!(!project_write_allowed(
-            &authority,
-            &edit(&sibling.join("file.md"))
-        ));
-        assert!(!project_write_allowed(
-            &authority,
-            &edit(&project.join("secret/key"))
-        ));
-        assert!(!project_write_allowed(
-            &authority,
-            &json!({"tool_name":"Write", "tool_input":{}})
-        ));
+        let decide = |input: &Value| project_write_decision(&authority, input);
+        assert_eq!(
+            decide(&edit(&project.join(".specs/New/requirements.md"))),
+            FileDecision::Allow
+        );
+        assert_eq!(decide(&edit(&sibling.join("file.md"))), FileDecision::Ask);
+        assert_eq!(decide(&edit(&data.join("store"))), FileDecision::Deny);
+        assert_eq!(
+            decide(&edit(&project.join("secret/key"))),
+            FileDecision::Deny
+        );
+        assert_eq!(
+            decide(&json!({"tool_name":"Write", "tool_input":{}})),
+            FileDecision::Deny
+        );
         #[cfg(unix)]
         {
             crate::platform::symlink(&sibling, project.join("escape")).unwrap();
-            assert!(!project_write_allowed(
-                &authority,
-                &edit(&project.join("escape/file.md"))
-            ));
+            assert_eq!(
+                decide(&edit(&project.join("escape/file.md"))),
+                FileDecision::Ask
+            );
         }
-        let denied = project_write_response("outside", false);
+        let denied = project_write_response("outside", FileDecision::Deny);
         assert_eq!(
             denied["response"]["response"]["hookSpecificOutput"]["permissionDecision"],
             "deny"
         );
+        let asked = project_write_response("sibling", FileDecision::Ask);
+        assert_eq!(asked["response"]["response"], json!({}));
         let registration = hook_registration(true);
         assert_eq!(
             registration["request"]["hooks"]["PreToolUse"][1]["matcher"],
@@ -1694,15 +1751,43 @@ mod project_write_tests {
         let policy = ContainmentPolicy {
             denied_reads: vec![],
         };
-        let old = boundary(Path::new("/repo"), Path::new("/repo"), None, &policy, &[]);
+        let old = boundary(
+            Path::new("/repo"),
+            Path::new("/repo"),
+            None,
+            &policy,
+            &[],
+            Access::ReviewChanges,
+        );
         let direct = boundary(
             Path::new("/repo"),
             Path::new("/repo"),
             Some(Path::new("/repo")),
             &policy,
             &[],
+            Access::ReviewChanges,
         );
         assert_ne!(old, direct);
         assert_eq!(direct["project_write_directory"], "/repo");
+        // SPEC-035 D2: full access is recorded, and only it: turning it on replaces the context.
+        let full = boundary(
+            Path::new("/repo"),
+            Path::new("/repo"),
+            None,
+            &policy,
+            &[],
+            Access::FullAccess,
+        );
+        assert_eq!(full["full_access"], true);
+        assert!(old.get("full_access").is_none());
+        let edit = boundary(
+            Path::new("/repo"),
+            Path::new("/repo"),
+            None,
+            &policy,
+            &[],
+            Access::EditAutomatically,
+        );
+        assert_eq!(edit, old);
     }
 }

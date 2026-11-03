@@ -264,7 +264,7 @@ pub(crate) fn stylesheet_properties(text: &str, source: &TokenSource) -> Vec<Cus
 
 /// Whether a `link` element loads a stylesheet: its `rel` holds the `stylesheet` keyword and not
 /// `alternate`.
-fn links_stylesheet(map: &SourceMap<'_>, element: &SourceElement) -> bool {
+pub(super) fn links_stylesheet(map: &SourceMap<'_>, element: &SourceElement) -> bool {
     map.attribute_value(element, "rel").is_some_and(|rel| {
         let mut keywords = rel.split_ascii_whitespace();
         keywords
@@ -368,6 +368,28 @@ impl LinkScope {
         href: &str,
         cancellation: &Cancellation,
     ) -> Result<Option<Sheet>, WorkbenchError> {
+        let Some((path, text)) = self.stylesheet_text(design, href, cancellation)? else {
+            return Ok(None);
+        };
+        let revision = files::digest(text.as_bytes());
+        let declarations = root_declarations(&text, 0..text.len());
+        Ok(Some(Sheet {
+            source: self.classify(path),
+            file: Some(SheetFile { text, revision }),
+            declarations,
+        }))
+    }
+
+    /// The path below the root and the text of the stylesheet `href` of `design` (relative to the
+    /// specification) links, read as the design protocol serves it; `None` when it is remote,
+    /// leaves the root, names a skipped folder, or is missing, too large or not text, as such a
+    /// sheet styles nothing in the frame.
+    pub(super) fn stylesheet_text(
+        &self,
+        design: &SpecPath,
+        href: &str,
+        cancellation: &Cancellation,
+    ) -> Result<Option<(SpecPath, String)>, WorkbenchError> {
         let Some(path) = Self::linked_path(&self.in_root(design), href) else {
             return Ok(None);
         };
@@ -389,16 +411,9 @@ impl LinkScope {
         if verified.bytes.contains(&0) {
             return Ok(None);
         }
-        let revision = files::digest(&verified.bytes);
-        let Ok(text) = String::from_utf8(verified.bytes) else {
-            return Ok(None);
-        };
-        let declarations = root_declarations(&text, 0..text.len());
-        Ok(Some(Sheet {
-            source: self.classify(path),
-            file: Some(SheetFile { text, revision }),
-            declarations,
-        }))
+        Ok(String::from_utf8(verified.bytes)
+            .ok()
+            .map(|text| (path, text)))
     }
 
     /// Where a stylesheet at `path` below the root is declared, for writing (REQ-180.7).

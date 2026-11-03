@@ -11,7 +11,8 @@ import { SettingsRow, type SettingsRowProps } from "./SettingsRow";
 export interface IntegrationSwitchRowProps {
   label: string;
   field: SessionSwitch;
-  info: NonNullable<SettingsRowProps["info"]>;
+  /** The explanation behind the info icon; only for an integration that carries a risk. */
+  info?: SettingsRowProps["info"];
   /** The integration runs outside the command sandbox, so it carries the tag while it is on (D19). */
   runsOutsideSandbox?: boolean;
 }
@@ -45,7 +46,7 @@ export function IntegrationSwitchRow({
     <SettingsRow
       label={label}
       tag={runsOutsideSandbox && choice.value === true ? "Not sandboxed" : undefined}
-      info={info}
+      {...(info === undefined ? {} : { info })}
       status={choice.status}
       onRetry={choice.retry}
     >

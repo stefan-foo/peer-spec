@@ -260,8 +260,7 @@ describe("Providers page details", () => {
     const details = query(view.container, ".provider-details");
     expect(details.textContent).toContain("Built-in list");
     expect(details.textContent).not.toContain("From the program");
-    expect(query(details, 'button[aria-label="About the Claude Code model list"]')).toBeDefined();
-    expect(details.textContent).toContain("Reason: the program did not answer");
+    expect(query(details, "[title*='Reason: the program did not answer']").textContent).toBe("Built-in list");
     view.unmount();
   });
 
@@ -281,6 +280,20 @@ describe("Providers page details", () => {
   });
 });
 
+describe("Providers page opening", () => {
+  it("checks the providers once when nothing was checked yet", async () => {
+    const discover = vi.fn();
+    models.state = { setup: null, discover, discovering: false, refusal: null };
+    const view = mount(h(ProvidersPage));
+    await settle();
+    expect(discover).toHaveBeenCalledOnce();
+    view.rerender(h(ProvidersPage));
+    expect(discover).toHaveBeenCalledOnce();
+    expect(view.container.textContent).not.toContain("have not been checked");
+    view.unmount();
+  });
+});
+
 describe("Providers page checks", () => {
   it("checks only the selected provider with Check again", async () => {
     show(codex, claude);
@@ -290,7 +303,8 @@ describe("Providers page checks", () => {
     click(button(view.container, "Check again"));
     await settle();
     expect(checkProvider).toHaveBeenCalledExactlyOnceWith("claude", "operation");
-    expect(query(view.container, ".provider-details").textContent).toContain("Checked");
+    // A check that succeeded leaves no notice; only a failed one is reported.
+    expect(query(view.container, ".provider-details").textContent).not.toContain("could not be checked");
     view.unmount();
   });
 

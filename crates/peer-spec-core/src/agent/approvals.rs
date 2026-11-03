@@ -1,40 +1,42 @@
 //! Approval requests: an action a provider wants to take outside what its turn allows (a command
 //! outside the sandbox, a blocked network host, a write outside the private copy, a tool its rules
-//! do not allow). The provider's approval mode ([`ApprovalMode`]) decides who answers:
+//! do not allow). The discussion's access level, frozen in the run's capture (SPEC-035 D1),
+//! decides who answers:
 //!
-//! - ask: the person, in the discussion;
-//! - auto review: the provider's own reviewer, chosen when the turn starts, so nothing reaches
-//!   Peer Spec;
-//! - full access: Peer Spec allows the request at once ([`automatic_decision`], read from the
-//!   current settings when each request arrives), without holding a question or changing the run
-//!   status. Questions, the provider's sandbox and its deny rules are unchanged.
+//! - review changes and edit automatically: the person, in the discussion, unless the request is
+//!   a command where no sandbox confines commands and the discussion allows such commands
+//!   ([`ALLOW_FOR_DISCUSSION`], read when each request arrives);
+//! - full access: Peer Spec allows the request at once ([`automatic_decision`]), without holding
+//!   a question or changing the run status. Questions, the provider's sandbox and its deny rules
+//!   are unchanged.
 //!
 //! A provider adapter translates its request into an [`AgentApprovalRequest`]; [`question_request`]
 //! turns that into the shared question request (one question, [`QUESTION_ID`], with the options
-//! [`ALLOW`], [`ALLOW_ALL`] and [`DENY`]), so drafts, admission, delivery and the inbox work as for
-//! any question. An [`ALLOW_ALL`] answer a live turn takes also switches the provider to full
-//! access ([`switches_to_full_access`]); the request itself is allowed like [`ALLOW`].
-//! The admitted answer comes back through [`decision`]; the adapter answers its provider in the
-//! request's own response shape. An adapter asks [`automatic_decision`] before holding a request
-//! and answers an automatic decision in the same shape. A stopped turn answers its open approvals
-//! as denied.
+//! [`ALLOW`], [`ALLOW_FOR_DISCUSSION`] for an unconfined command, and [`DENY`]), so drafts,
+//! admission, delivery and the inbox work as for any question. An [`ALLOW_FOR_DISCUSSION`] answer
+//! a live turn takes also sets the discussion's `commands_allowed` ([`allows_for_discussion`]);
+//! the request itself is allowed like [`ALLOW`]. The admitted answer comes back through
+//! [`decision`]; the adapter answers its provider in the request's own response shape. An adapter
+//! asks [`automatic_decision`] before holding a request and answers an automatic decision in the
+//! same shape. A stopped turn answers its open approvals as denied.
 //!
-//! Dependency direction: uses the neutral types and the saved settings only; providers call it.
+//! Dependency direction: uses the neutral types and the discussion's stored choices; providers
+//! call it.
 use super::work_steps::bounded;
 use super::{
-    AgentAnswer, AgentApprovalKind, AgentApprovalRequest, AgentQuestion, AgentQuestionOption,
-    AgentQuestionRequest, ApprovalMode, ProviderKind, persistence,
+    Access, AgentAnswer, AgentApprovalKind, AgentApprovalRequest, AgentQuestion,
+    AgentQuestionOption, AgentQuestionRequest,
 };
 use crate::WorkbenchError;
-use std::path::Path;
+use rusqlite::Connection;
 
 /// The id of an approval request's one question.
 pub(in crate::agent) const QUESTION_ID: &str = "approval";
 /// The option label that allows the action once.
 pub(in crate::agent) const ALLOW: &str = "Allow";
-/// The option label that allows the action and switches the provider to full access, so its later
-/// requests, in this turn too, are allowed without asking. Every provider offers full access.
-pub(in crate::agent) const ALLOW_ALL: &str = "Allow all";
+/// The option label of a command request where no sandbox confines commands: allows it and every
+/// later such command of the discussion without asking (SPEC-035 D3), in this turn too.
+pub(in crate::agent) const ALLOW_FOR_DISCUSSION: &str = "Allow for this discussion";
 /// The option label that refuses the action; the agent continues without it.
 pub(in crate::agent) const DENY: &str = "Deny";
 /// The largest text of an approval request, in bytes.
@@ -49,26 +51,30 @@ pub(in crate::agent) enum ApprovalDecision {
     Deny,
 }
 
-/// The decision Peer Spec makes itself for an approval request of `provider` that arrives now,
-/// from the settings saved in the data `directory`: [`ApprovalDecision::Allow`] under full
-/// access, `None` when the person decides (ask, or a request that still reaches Peer Spec under
-/// auto review because the turn started before it was chosen). Reads the settings file only.
+/// The decision Peer Spec makes itself for an approval request that arrives now in a turn of
+/// `conversation_id` frozen with `access`: [`ApprovalDecision::Allow`] under full access, or for
+/// a request `for_discussion` may cover (a command no sandbox confines) while the discussion
+/// allows such commands; `None` when the person decides. Reads the discussion's stored choices.
 pub(in crate::agent) fn automatic_decision(
-    directory: &Path,
-    provider: ProviderKind,
+    connection: &Connection,
+    conversation_id: &str,
+    access: Access,
+    for_discussion: bool,
 ) -> Result<Option<ApprovalDecision>, WorkbenchError> {
-    Ok(
-        match persistence::settings_at(directory)?.approval_mode(provider)? {
-            ApprovalMode::FullAccess => Some(ApprovalDecision::Allow),
-            ApprovalMode::Ask | ApprovalMode::AutoReview => None,
-        },
-    )
+    let allowed = access.is_full()
+        || (for_discussion
+            && crate::conversations::preferences::for_conversation(connection, conversation_id)?
+                .commands_allowed);
+    Ok(allowed.then_some(ApprovalDecision::Allow))
 }
 
 /// The question request of `approval` under the provider's `request_id`, with every text bounded.
+/// `for_discussion` offers [`ALLOW_FOR_DISCUSSION`]: the request is a command no sandbox
+/// confines.
 pub(in crate::agent) fn question_request(
     request_id: String,
     approval: AgentApprovalRequest,
+    for_discussion: bool,
 ) -> AgentQuestionRequest {
     let approval = bounded_request(approval);
     let question = match approval.kind {
@@ -84,20 +90,19 @@ pub(in crate::agent) fn question_request(
             id: QUESTION_ID.into(),
             header: "Approval".into(),
             question: question.into(),
-            options: vec![
-                AgentQuestionOption {
-                    label: ALLOW.into(),
-                    description: "The agent does this once.".into(),
-                },
-                AgentQuestionOption {
-                    label: ALLOW_ALL.into(),
-                    description: "Also allows later requests (Full access).".into(),
-                },
-                AgentQuestionOption {
-                    label: DENY.into(),
-                    description: "The agent continues without it.".into(),
-                },
-            ],
+            options: std::iter::once(AgentQuestionOption {
+                label: ALLOW.into(),
+                description: "The agent does this once.".into(),
+            })
+            .chain(for_discussion.then(|| AgentQuestionOption {
+                label: ALLOW_FOR_DISCUSSION.into(),
+                description: "Also allows later commands in this discussion.".into(),
+            }))
+            .chain(std::iter::once(AgentQuestionOption {
+                label: DENY.into(),
+                description: "The agent continues without it.".into(),
+            }))
+            .collect(),
             is_secret: false,
             is_other: false,
         }],
@@ -114,7 +119,9 @@ pub(in crate::agent) fn decision(
 ) -> Result<ApprovalDecision, WorkbenchError> {
     match answers {
         [answer] if answer.question_id == QUESTION_ID => match answer.answers.as_slice() {
-            [label] if label == ALLOW || label == ALLOW_ALL => Ok(ApprovalDecision::Allow),
+            [label] if label == ALLOW || label == ALLOW_FOR_DISCUSSION => {
+                Ok(ApprovalDecision::Allow)
+            }
             [label] if label == DENY => Ok(ApprovalDecision::Deny),
             _ => Err(invalid()),
         },
@@ -122,20 +129,20 @@ pub(in crate::agent) fn decision(
     }
 }
 
-/// Whether admitting `answers` to `request` switches the provider to full access: the answer is
-/// [`ALLOW_ALL`] to an approval request.
-pub(in crate::agent) fn switches_to_full_access(
+/// Whether admitting `answers` to `request` allows the discussion's unconfined commands: the
+/// answer is [`ALLOW_FOR_DISCUSSION`] to an approval request.
+pub(in crate::agent) fn allows_for_discussion(
     request: &AgentQuestionRequest,
     answers: &[AgentAnswer],
 ) -> bool {
     request.approval.is_some()
         && matches!(answers, [answer] if answer.question_id == QUESTION_ID
-            && matches!(answer.answers.as_slice(), [label] if label == ALLOW_ALL))
+            && matches!(answer.answers.as_slice(), [label] if label == ALLOW_FOR_DISCUSSION))
 }
 
 fn invalid() -> WorkbenchError {
     WorkbenchError::InvalidInput(
-        "An approval takes exactly one answer: Allow, Allow all or Deny.".into(),
+        "An approval takes exactly one answer: Allow, Allow for this discussion or Deny.".into(),
     )
 }
 
@@ -174,24 +181,34 @@ mod tests {
     /// offered label decides it.
     #[test]
     fn an_approval_is_one_allow_or_deny_question_with_bounded_texts() {
-        let request = question_request(
-            "7".into(),
-            AgentApprovalRequest {
-                kind: AgentApprovalKind::Command,
-                command: Some("x".repeat(10_000)),
-                tool: None,
-                input: None,
-                cwd: Some("/w".into()),
-                paths: (0..40).map(|index| format!("/p{index}")).collect(),
-                network_host: None,
-                reason: Some("needs network".into()),
-            },
-        );
+        let approval = |for_discussion| {
+            question_request(
+                "7".into(),
+                AgentApprovalRequest {
+                    kind: AgentApprovalKind::Command,
+                    command: Some("x".repeat(10_000)),
+                    tool: None,
+                    input: None,
+                    cwd: Some("/w".into()),
+                    paths: (0..40).map(|index| format!("/p{index}")).collect(),
+                    network_host: None,
+                    reason: Some("needs network".into()),
+                },
+                for_discussion,
+            )
+        };
+        let request = approval(true);
         assert_eq!(request.questions.len(), 1);
         let question = &request.questions[0];
         assert_eq!(question.id, QUESTION_ID);
         let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
-        assert_eq!(labels, [ALLOW, ALLOW_ALL, DENY]);
+        assert_eq!(labels, [ALLOW, ALLOW_FOR_DISCUSSION, DENY]);
+        let once: Vec<String> = approval(false).questions[0]
+            .options
+            .iter()
+            .map(|o| o.label.clone())
+            .collect();
+        assert_eq!(once, [ALLOW, DENY]);
         assert!(!question.is_other && !question.is_secret && request.is_blocking);
         let approval = request.approval.clone().unwrap();
         let command = approval.command.unwrap();
@@ -205,11 +222,14 @@ mod tests {
         );
         assert_eq!(decision(&answer(&[DENY])).unwrap(), ApprovalDecision::Deny);
         assert_eq!(
-            decision(&answer(&[ALLOW_ALL])).unwrap(),
+            decision(&answer(&[ALLOW_FOR_DISCUSSION])).unwrap(),
             ApprovalDecision::Allow
         );
-        assert!(switches_to_full_access(&request, &answer(&[ALLOW_ALL])));
-        assert!(!switches_to_full_access(&request, &answer(&[ALLOW])));
+        assert!(allows_for_discussion(
+            &request,
+            &answer(&[ALLOW_FOR_DISCUSSION])
+        ));
+        assert!(!allows_for_discussion(&request, &answer(&[ALLOW])));
         for invalid in [
             answer(&[]),
             answer(&["Maybe"]),

@@ -279,6 +279,8 @@ pub(super) fn load(connection: &Connection, id: &str) -> Result<Proposal, Workbe
         || group != proposal.summary.group_digest
         || base_revision(&proposal.inventory) != proposal.summary.base_revision
         || !record.4.states(&proposal.summary.origin)
+        // Only a local run's turn change is made in place (SPEC-035 D5).
+        || (proposal.summary.applied_in_place && proposal.summary.origin.run_id().is_none())
     {
         return Err(failed());
     }
@@ -298,6 +300,18 @@ pub(super) fn load(connection: &Connection, id: &str) -> Result<Proposal, Workbe
         }
     }
     proposal.summary.reverted_by = reverted_by(connection, id)?;
+    if proposal.summary.applied_in_place {
+        let undone = undone_paths(connection, id)?;
+        // A turn change is undone as a whole only once every file is (SPEC-035 D5).
+        if !proposal
+            .entries
+            .iter()
+            .all(|entry| undone.contains(&entry.relative_path))
+        {
+            proposal.summary.reverted_by = None;
+        }
+        proposal.summary.undone_paths = undone;
+    }
     if let Some(operation) = operation(connection, id)? {
         // Applied partial decisions leave the remaining proposal available.
         proposal.summary.operation_status = if operation.status == SourceOperationStatus::Applied
@@ -330,6 +344,24 @@ fn reverted_by(connection: &Connection, id: &str) -> Result<Option<String>, Work
             |row| row.get(0),
         )
         .optional()?)
+}
+
+/// The files of turn change `id` that accepted Undos (`Revert` proposals of it that were not
+/// themselves reverted) changed back, sorted.
+pub(super) fn undone_paths(connection: &Connection, id: &str) -> Result<Vec<String>, WorkbenchError> {
+    let accepted = serde_json::to_string(&ProposalStatus::Accepted)?;
+    let paths = connection
+        .prepare(
+            "SELECT DISTINCT json_extract(entry.value,'$.relative_path') FROM proposals inverse,
+                 json_each(inverse.evidence,'$.entries') entry
+             WHERE inverse.reverted_proposal_id=?1 AND inverse.status=?2
+               AND NOT EXISTS(SELECT 1 FROM proposals again
+                              WHERE again.reverted_proposal_id=inverse.id AND again.status=?2)
+             ORDER BY 1",
+        )?
+        .query_map(params![id, accepted], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(paths)
 }
 
 pub(super) fn operation(

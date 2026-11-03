@@ -151,71 +151,43 @@ pub struct ClaudeCodeSettings {
     pub executable_path: Option<String>,
 }
 
-/// Who decides the approval requests of a provider's discussion turns, saved per provider as
-/// `approvals` in its section of `settings.toml` (`"ask"`, `"auto_review"`, `"full_access"`).
-/// [`ProviderKind::approval_modes`] lists the modes a provider offers.
+/// How far a discussion's agent may act without asking (SPEC-035 D1): one choice per discussion
+/// (`ComposerPreferences::access`), seeded for new discussions by `[agent] access` in
+/// `settings.toml`. A turn reads it when it is admitted and keeps it for its whole run (frozen in
+/// its admission input), so a change applies from the next turn.
 ///
-/// A mode the provider launches with ([`Self::AutoReview`] against the others) applies from the
-/// next turn; whether Peer Spec allows a request at once ([`Self::FullAccess`]) is read when each
-/// request arrives, so it applies to a running turn's next request.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// At every level the agent reads anywhere except the credential paths and Peer Spec's store,
+/// and Peer Spec's own and the extensions' tools never ask:
+///
+/// - [`Self::ReviewChanges`]: the agent edits the context's private copy, whose change becomes a
+///   proposal the person accepts or rejects;
+/// - [`Self::EditAutomatically`]: the agent edits the specification's files in place, and each
+///   turn's change is recorded for Undo (D5, `agent::in_place`);
+/// - [`Self::FullAccess`]: as edit automatically, and in addition commands and writes outside the
+///   working folder run without approval cards; the denied paths stay protected, and a blocked
+///   action fails with the agent told.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-pub enum ApprovalMode {
-    /// The person decides each approval request in the discussion.
+pub enum Access {
     #[default]
-    Ask,
-    /// The provider's own reviewer decides: Codex's `auto_review` approvals reviewer, Claude
-    /// Code's auto mode. Not offered by a provider without one.
-    AutoReview,
-    /// The provider launches as with [`Self::Ask`], and Peer Spec allows every approval request
-    /// it raises at once. Its sandbox, deny rules and questions are unchanged.
+    ReviewChanges,
+    EditAutomatically,
     FullAccess,
 }
 
-impl ApprovalMode {
-    /// The name shown to people.
-    pub fn display_name(self) -> &'static str {
-        match self {
-            Self::Ask => "Ask",
-            Self::AutoReview => "Auto review",
-            Self::FullAccess => "Full access",
-        }
+impl Access {
+    /// Whether the agent edits the real files (D5): every level but review changes. Two kinds of
+    /// turn still edit a copy at these levels: a specification's editing worker, whose change is
+    /// applied when the turn ends, and design variations, which wait for Keep this.
+    pub fn edits_in_place(self) -> bool {
+        !matches!(self, Self::ReviewChanges)
     }
-}
 
-/// A provider's approval mode for Settings: the saved mode and the modes the provider offers, in
-/// selector order.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(Deserialize))]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct ProviderApprovals {
-    pub mode: ApprovalMode,
-    pub offered: Vec<ApprovalMode>,
-}
-
-impl ProviderApprovals {
-    /// `provider`'s approvals with `mode` saved.
-    pub(in crate::agent) fn new(provider: ProviderKind, mode: ApprovalMode) -> Self {
-        Self {
-            mode,
-            offered: provider.approval_modes().to_vec(),
-        }
+    /// Whether commands and writes outside the working folder run without approval cards.
+    pub fn is_full(self) -> bool {
+        matches!(self, Self::FullAccess)
     }
-}
-
-/// The "Allow Claude Code to run commands" setting for Settings (SPEC-016 DD-08, changed
-/// 2026-10-14): offered on every OS, on by default only where the OS confines the commands
-/// (SPEC-026 D9), applied from the next Claude Code turn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct ClaudeCodeCommands {
-    /// Whether Claude Code turns in a workspace get Bash besides Edit and Write.
-    pub enabled: bool,
-    /// Whether this OS has Claude Code's command sandbox, which confines the commands' writes to
-    /// the workspace and temporary folders. `false` (Windows): commands run unconfined and can
-    /// change anything the user can, including the repository, outside review.
-    pub sandboxed: bool,
 }
 
 /// The Codex section of `settings.toml` (`[provider.codex]`, SPEC-010 E14, SPEC-021 REQ-139.2):

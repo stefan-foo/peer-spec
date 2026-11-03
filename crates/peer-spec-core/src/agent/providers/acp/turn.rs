@@ -14,10 +14,10 @@
 //! terminal save (`steering::finish`) makes `Uncertain`: it is never re-sent. A steer naming a
 //! skill is refused (`Rejected`) and runs after the turn, where the prompt captures its skill.
 use super::client::{self, Client};
-use super::file_authority::FileAuthority;
+use super::file_authority::{FileAuthority, FileDecision};
 use crate::agent::{
-    AgentApprovalKind, AgentApprovalRequest, AgentConfiguration, AgentRun,
-    AgentRunStatus, AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
+    Access, AgentApprovalKind, AgentApprovalRequest, AgentConfiguration, AgentRun, AgentRunStatus,
+    AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
     capture::{Capture, attachments::ImageInput},
     choice, continuity, extensions, images_unreadable, instructions,
     output::{FinalOutput, preview::without_trailer, segments::TextSegments},
@@ -93,6 +93,7 @@ pub(in crate::agent) fn turn(
         boundary["project_write_directory"] = json!(project);
     }
     extensions::add_to_boundary(&mut boundary, &mcp_servers);
+    continuity::mark_access(&mut boundary, capture.access);
     let continuation =
         continuity::load(&*state.reads()?, run)?.for_extension_boundary(&boundary)?;
     let mut client = Client::start(
@@ -186,23 +187,7 @@ pub(in crate::agent) fn turn(
         client.images(),
         client.provider(),
     )?;
-    let authority = FileAuthority::new(
-        vec![
-            capture.repository.root.clone(),
-            capture.working_directory().to_owned(),
-            capture.directory.clone(),
-            capture.scratch.clone(),
-        ],
-        capture
-            .workspace
-            .iter()
-            .chain(capture.project_directory.iter())
-            .chain(capture.new_specification.iter())
-            .chain(std::iter::once(&capture.scratch))
-            .cloned()
-            .collect(),
-        &policy,
-    );
+    let authority = FileAuthority::for_place(&capture.place(), state.directory(), &policy);
     run.effective_model = Some(configuration.model.clone());
     run.effective_reasoning_effort = Some(configuration.reasoning_effort.clone());
     run.status = AgentRunStatus::Running;
@@ -236,8 +221,9 @@ pub(in crate::agent) fn turn(
         messages: 0,
         open: None,
         thought: None,
-        full_access_authority: authority.reading_anywhere(),
         authority,
+        conversation_id: run.conversation_id.clone(),
+        access: capture.access,
         web,
         last_persisted: Instant::now(),
         steps: work_steps::begin(state, &run.run_id)?,
@@ -294,7 +280,7 @@ pub(in crate::agent) fn prompt(
         turn.push_str(&skills);
     }
     let context = capture.additional_context(EditingMeans::UnconfinedCommands, None)?;
-    instructions::record_effective_input(capture, &turn, &context, None)?;
+    instructions::record_effective_input(capture, &turn, &context)?;
     let mut prompt = String::new();
     if capture.instructions_delivery()? == instructions::AgentInstructionsDelivery::Initial {
         prompt.push_str(&instructions::instructions_message());
@@ -364,8 +350,9 @@ struct Live {
     /// when the stream moves on to other output or the turn ends ([`Self::end_thought`]).
     thought: Option<String>,
     authority: FileAuthority,
-    /// [`Self::authority`] reading anywhere but the denied paths, used under Full access.
-    full_access_authority: FileAuthority,
+    /// The conversation and access of the turn, for [`approvals::automatic_decision`].
+    conversation_id: String,
+    access: Access,
     web: bool,
     last_persisted: Instant,
     steps: work_steps::TurnWorkSteps,
@@ -454,7 +441,7 @@ impl Live {
                 }
                 let writer = state.writer()?;
                 continuity::acknowledged(&writer.store.connection, run, capture)?;
-                return FinalOutput::parse(self.text.answer(), false);
+                return FinalOutput::parse(self.text.answer());
             }
             self.steps.flush_due(state, &run.run_id)?;
             self.usage.flush_due(state, &run.run_id);
@@ -692,6 +679,14 @@ impl Live {
             }
             Some("tool_call" | "tool_call_update") => {
                 let id = client::required_text(provider, update, "toolCallId")?;
+                // Peer Spec's own look at a design (SPEC-035 D7): OpenCode names MCP tools
+                // `<server>_<tool>` in the call's title; its later updates may omit it, and the
+                // screen arrives with the call's progress.
+                let look = update["title"] == crate::agent::tools::ACP_LOOK_TOOL
+                    || self
+                        .tools
+                        .get(id)
+                        .is_some_and(|known| known["look"] == true);
                 if matches!(update["status"].as_str(), Some("completed" | "failed")) {
                     self.tools.remove(id);
                 } else {
@@ -701,6 +696,9 @@ impl Live {
                         )));
                     }
                     let known = self.tools.entry(id.into()).or_insert_with(|| json!({}));
+                    if look {
+                        known["look"] = json!(true);
+                    }
                     for key in ["kind", "locations"] {
                         if let Some(value) = update.get(key) {
                             known[key] = value.clone();
@@ -730,7 +728,12 @@ impl Live {
                         )));
                     }
                 }
+                let label = match update["rawInput"]["screen"].as_str() {
+                    Some(screen) if look => screen,
+                    _ => update["title"].as_str().unwrap_or_default(),
+                };
                 let kind = match update["kind"].as_str() {
+                    _ if look => RunWorkStepKind::ViewedImage,
                     Some("read") => RunWorkStepKind::FileRead,
                     Some("edit" | "delete" | "move") => RunWorkStepKind::FileEdit,
                     Some("search") => RunWorkStepKind::Search,
@@ -744,7 +747,7 @@ impl Live {
                     vec![StepUpdate {
                         id: id.into(),
                         kind,
-                        label: update["title"].as_str().unwrap_or_default().into(),
+                        label: label.into(),
                         detail: None,
                         started: update["status"] == "in_progress",
                         ended: matches!(update["status"].as_str(), Some("completed" | "failed")),
@@ -789,13 +792,13 @@ impl Live {
     }
 
     /// Routes one permission request: file tools are checked by the turn's [`FileAuthority`]
-    /// (under Full access reading anywhere but the denied paths), web tools by the Web access
-    /// switch, and commands follow the provider's approval mode ([`Self::command_approval`]). A
-    /// refused request (a file or web request, or one of a kind it does not know) selects the
-    /// agent's reject option, so the agent sees a rejection rather than a cancelled request; ACP's
-    /// permission response carries no reason. A request of a foreign session, one without an
-    /// allow option or, outside full access, a second request while one waits for the person is
-    /// cancelled.
+    /// (an edit outside the turn's folders asks the person, [`Self::hold_approval`]), web tools
+    /// by the Web access switch, and commands follow the turn's access
+    /// ([`Self::command_approval`]). A refused request (a file or web request, or one of a kind
+    /// it does not know) selects the agent's reject option, so the agent sees a rejection rather
+    /// than a cancelled request; ACP's permission response carries no reason. A request of a
+    /// foreign session, one without an allow option or a second request while one waits for the
+    /// person is cancelled.
     fn permission(
         &mut self,
         state: &Arc<CoreState>,
@@ -812,17 +815,11 @@ impl Live {
         if params["sessionId"] != self.session_id {
             return self.reply(id, None);
         }
-        // A request that arrives while one waits for the person is refused, unless the person
-        // has since chosen full access, under which no request waits.
-        let automatic = approvals::automatic_decision(state.directory(), self.client.provider())?;
-        if self.open.is_some() && automatic.is_none() {
+        // A request that arrives while one waits for the person is refused.
+        if self.open.is_some() {
             return self.reply(id, None);
         }
-        let authority = if automatic == Some(approvals::ApprovalDecision::Allow) {
-            &self.full_access_authority
-        } else {
-            &self.authority
-        };
+        let authority = &self.authority;
         let call = permission_call(self.client.provider(), &params["toolCall"], &self.tools)?;
         let Some(allow) = option_id(params, "allow_once") else {
             return self.reply(id, None);
@@ -839,7 +836,26 @@ impl Live {
             {
                 authority.allows(&call, false)
             }
-            Some("edit") => authority.allows(&call, true),
+            Some("edit") => match authority.decide(&call, true) {
+                FileDecision::Allow => true,
+                FileDecision::Deny => false,
+                FileDecision::Ask => {
+                    let deny = option_id(params, "reject_once");
+                    let approval = AgentApprovalRequest {
+                        kind: AgentApprovalKind::FileChange,
+                        command: None,
+                        tool: Some(format!("{} edit", self.name())),
+                        input: None,
+                        cwd: None,
+                        paths: locations(&call),
+                        network_host: None,
+                        reason: Some(
+                            "This file is outside the folders the agent may change.".into(),
+                        ),
+                    };
+                    return self.hold_approval(state, run, id, approval, false, allow, deny);
+                }
+            },
             Some("fetch") => self.web,
             Some("other") if input.get("query").is_some() => self.web,
             _ => false,
@@ -851,9 +867,10 @@ impl Live {
         }
     }
 
-    /// A shell command is allowed at once under full access (read when the request arrives);
-    /// otherwise it asks the person, held as the run's approval until the admitted answer
-    /// ([`Self::answer`]). A request without a command is cancelled.
+    /// A shell command is allowed at once under full access, or while the discussion allows its
+    /// commands (read when the request arrives: ACP agents run commands without a sandbox);
+    /// otherwise it asks the person ([`Self::hold_approval`]). A request without a command is
+    /// cancelled.
     fn command_approval(
         &mut self,
         state: &Arc<CoreState>,
@@ -870,17 +887,42 @@ impl Live {
             return self.reply(id, None);
         };
         let provider = self.client.provider();
-        if approvals::automatic_decision(state.directory(), provider)?
-            == Some(approvals::ApprovalDecision::Allow)
+        if approvals::automatic_decision(
+            &*state.reads()?,
+            &self.conversation_id,
+            self.access,
+            true,
+        )? == Some(approvals::ApprovalDecision::Allow)
         {
             return self.reply(id, Some(allow));
         }
-        let request_id = format!("{}-{}", provider.id(), uuid::Uuid::new_v4());
-        run.question_request = Some(approvals::question_request(request_id.clone(), AgentApprovalRequest {
+        let approval = AgentApprovalRequest {
             kind:AgentApprovalKind::Command, command:Some(command.into()), tool:Some(format!("{} command", provider.display_name())), input:None,
             cwd:call["rawInput"]["cwd"].as_str().or_else(|| call["rawInput"]["workdir"].as_str()).map(str::to_owned),
             paths:Vec::new(), network_host:None, reason:Some("This command runs without an OS sandbox and can access files and the network with your permissions.".into()),
-        }));
+        };
+        self.hold_approval(state, run, id, approval, true, allow, deny)
+    }
+
+    /// Holds `approval` as the run's question until the admitted answer ([`Self::answer`]);
+    /// `for_discussion` offers "Allow for this discussion".
+    #[allow(clippy::too_many_arguments)]
+    fn hold_approval(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        id: &Value,
+        approval: AgentApprovalRequest,
+        for_discussion: bool,
+        allow: &str,
+        deny: Option<&str>,
+    ) -> Result<(), WorkbenchError> {
+        let request_id = format!("{}-{}", self.client.provider().id(), uuid::Uuid::new_v4());
+        run.question_request = Some(approvals::question_request(
+            request_id.clone(),
+            approval,
+            for_discussion,
+        ));
         run.status = AgentRunStatus::WaitingForAnswers;
         {
             let writer = state.writer()?;
@@ -992,6 +1034,16 @@ fn option_id<'a>(params: &'a Value, kind: &str) -> Option<&'a str> {
         .find(|option| option["kind"] == kind)?["optionId"]
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= 256)
+}
+
+/// The paths a permission call names, for an approval card.
+fn locations(call: &Value) -> Vec<String> {
+    call["locations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|location| location["path"].as_str().map(str::to_owned))
+        .collect()
 }
 
 /// ACP permission metadata may omit read/search paths and shell input. Its toolCallId joins it
@@ -1173,12 +1225,14 @@ mod tests {
         let outside = root.join("outside");
         std::fs::create_dir_all(&allowed).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
+        // Reads go anywhere but the denied paths: the denied folder stands for one outside.
         let authority = FileAuthority::new(
             vec![allowed.clone()],
-            vec![allowed.clone()],
+            Vec::new(),
             &ContainmentPolicy {
-                denied_reads: Vec::new(),
+                denied_reads: vec![outside.clone()],
             },
+            Access::ReviewChanges,
         );
         let tools = BTreeMap::from([(
             "shell".into(),

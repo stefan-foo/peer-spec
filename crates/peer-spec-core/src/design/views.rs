@@ -42,7 +42,7 @@
 //!
 //! Dependency direction: uses `files`, `spec_path`, `projects` (trust), `collaboration::replica`
 //! (guest scope), `review` (a proposal's entries and retained objects), `local_history`,
-//! `agent::workspace` and [`super::look_again`] (the agent's copy of a checked run),
+//! `agent::workspace` (the agent's copy of a run),
 //! [`super::source_map`] (the served copy) and `design_protocol` (messages); the host calls it for
 //! every byte the design protocol serves.
 
@@ -83,8 +83,9 @@ const NAVIGATION_DESTINATIONS: &[&str] = &[
     "object",
     "fencedframe",
 ];
-/// The refusal of an agent copy whose run has no pending look-again check.
-const NOT_LOOKING: &str = "The agent's copy is shown only while Peer Spec looks at its result.";
+/// The refusal of an agent copy that no pending look of the agent authorizes.
+const NOT_LOOKING: &str =
+    "The agent's working copy is shown only while the agent looks at a design.";
 
 /// The policy a design protocol response carries (design §4, REQ-173.2), naming `design_origin`,
 /// the engine's design protocol origin, because `'self'` differs between engines for opaque
@@ -135,8 +136,8 @@ pub enum DesignViewSource {
         variant: Option<u8>,
     },
     /// The agent's private copy of a run's context for the files inside the specification folder,
-    /// live files for the rest; only while the run's look-again check is pending. `variant` (1–3)
-    /// shows one alternative of a variation result, for the look-again pictures of all three.
+    /// live files for the rest; only while a look of the run's agent is pending. `variant` (1–3)
+    /// shows one alternative of a variation result.
     AgentCopy {
         run_id: String,
         #[serde(deserialize_with = "crate::wire::required_option")]
@@ -1012,7 +1013,7 @@ impl Workbench {
     /// on the side shown (an added design before, a deleted one after) is refused as
     /// [`WorkbenchError::NotFound`]. An agent-copy view reads the design from the run's private
     /// copy (it may be one the agent added) and is refused as [`WorkbenchError::Unavailable`]
-    /// unless the run's look-again check is pending, so the copy is shown to the look-again pass
+    /// unless a look of the run's agent is pending, so the copy is shown to that look
     /// only. A `variant` shows one alternative of the design's variation markup (design §19) and is
     /// refused as [`WorkbenchError::InvalidInput`] for a number other than 1–3 or a design without
     /// valid markup ("No variations found"). Scripts run unless the
@@ -1603,25 +1604,18 @@ impl Workbench {
         }
     }
 
-    /// The agent's private copy of the specification folder that the checked run `run_id` left,
-    /// while its look-again check is pending (the check holds the context, so the copy stays as
-    /// the run left it). Errors: `Unavailable` when no check of the run is pending,
+    /// The working folder of run `run_id` (its private copy of the specification folder, or the
+    /// folder itself for an in-place turn), while a look of its agent is pending
+    /// (`look::Looks::folder`). Errors: `Unavailable` when no look of the run is pending,
     /// `InvalidInput` when the run belongs to another specification.
     fn agent_copy_folder(
         &self,
         run_id: &str,
         specification_id: &str,
     ) -> Result<PathBuf, WorkbenchError> {
-        let check = self
-            .look_again_check(run_id)?
-            .ok_or_else(|| WorkbenchError::Unavailable(NOT_LOOKING.into()))?;
-        if check.specification_id != specification_id {
-            return Err(WorkbenchError::InvalidInput(
-                "The run belongs to another specification.".into(),
-            ));
-        }
-        let run = self.agent_run(run_id)?;
-        crate::agent::workspace::working_directory(self.core.directory(), &run.context_id)
+        self.core
+            .design_looks()
+            .folder(run_id, specification_id, NOT_LOOKING)
     }
 
     /// Whether the project of `specification_id` is marked trusted (D24), read now.

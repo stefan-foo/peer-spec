@@ -9,6 +9,7 @@ import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
 import { installFakeClaude, installFakeProvider, text, waitForParts } from "./fake-provider.mjs";
+import { openProviderDetails } from "./fixture-project.mjs";
 
 export const name = "providers-page";
 export const description =
@@ -104,15 +105,12 @@ export async function run(app) {
   }
   await waitForParts(window, "the Claude Code terms text", `${DETAILS} .ps-info-description`, "Uses your own Claude Code sign-in. Anthropic's terms apply.");
   // SCN-410 (Windows): no command sandbox, and the commands switch says so.
+  await openProviderDetails(window);
   await waitForParts(window, "the Windows protection text", DETAILS, "No command sandbox on Windows", "Commands run unconfined");
-  // SPEC-026 D9: without a sandbox the switch starts off; the tag appears once it is on.
-  await waitForParts(window, "the commands row", DETAILS, "Allow Claude Code to run commands");
-  const commandsSwitch = `${DETAILS} [role="switch"][aria-label="Allow Claude Code to run commands"]`;
-  if ((await window.evaluate(`document.querySelector(${JSON.stringify(commandsSwitch)})?.getAttribute("aria-checked")`)) !== "false") {
-    throw new StepFailure("Claude Code commands are on by default without a command sandbox.");
+  // SPEC-035 D3: commands follow each discussion's access, so the details have no commands switch.
+  if ((await window.evaluate(`document.querySelector(${JSON.stringify(DETAILS)}).textContent.includes("run commands")`))) {
+    throw new StepFailure("The Claude Code details still offer a commands switch.");
   }
-  await window.click(commandsSwitch);
-  await waitForParts(window, "the commands row with its tag", DETAILS, "Allow Claude Code to run commands", "Not sandboxed");
   await window.screenshot("02-claude-signed-out");
 
   // Copy puts the command on the clipboard and says so.
@@ -121,10 +119,13 @@ export async function run(app) {
 
   // The model list follows the provider without a restart (SCN-399).
   await window.clickByName("Models", { role: "option" });
+  await window.clickByName("Manage models…", { role: "button" });
   await window.waitUntil("Claude Code's models in the Models table", () =>
     window.evaluate(`document.querySelector('[aria-label="Models shown in pickers"]')?.textContent.includes("Opus 5.5") === true`),
     { timeout: 60_000 });
   await window.screenshot("03-models-with-claude");
+  await window.clickByName("Done", { role: "button" });
+  await window.waitUntil("the Manage models sheet to close", () => window.evaluate(`document.querySelector("dialog.manage-models-dialog") === null`));
   await window.clickByName("Providers", { role: "option" });
   await window.waitForSelector(ROWS);
 

@@ -1,4 +1,10 @@
-import type { AgentRunStatus, RunCorrection, RunWorkStep, RunWorkStepKind } from "../../generated/bindings";
+import type {
+  AgentRunStatus,
+  LookedPicture,
+  RunCorrection,
+  RunWorkStep,
+  RunWorkStepKind,
+} from "../../generated/bindings";
 import { pluralize } from "../../components/pluralize";
 import { plainReasoning } from "./plainReasoning";
 import { isActiveStatus, isDismissibleFailure, isProvisionalPlaceholder } from "./runPresentation";
@@ -49,6 +55,8 @@ export interface WorkLineModel {
     /** A thought's or commentary's text as the core rendered it from Markdown; `null` for other kinds. */
     html: string | null;
     completion: string | null;
+    /** The picture a look at a design stored (`ViewedImage`); `null` for other kinds and for a look that kept none. */
+    picture: LookedPicture | null;
     /** The step the agent is on now: the last reported step of an active run that has not ended. */
     live: boolean;
   }[];
@@ -75,6 +83,7 @@ const stepVerbs: Readonly<Record<RunWorkStepKind, string>> = {
   ToolCall: "Used",
   WebSearch: "Searched the web",
   WebFetch: "Fetched",
+  ViewedImage: "Viewed an image",
   Commentary: "",
   Truncated: "",
   Notice: "",
@@ -90,6 +99,7 @@ const stepActivities: Readonly<Record<RunWorkStepKind, string>> = {
   ToolCall: "using",
   WebSearch: "searching the web for",
   WebFetch: "fetching",
+  ViewedImage: "looking at",
   Commentary: "writing",
   Truncated: "",
   Notice: "",
@@ -201,13 +211,15 @@ export function workLineModel(
     ? "Starting"
     : waiting
       ? "Waiting for you"
-      : active
-      ? "Working"
-      : status === "Completed"
-        ? "Worked"
-        : status === null
-          ? "Work"
-          : status;
+      : status === "Applying"
+        ? "Applying"
+        : active
+          ? "Working"
+          : status === "Completed"
+            ? "Worked"
+            : status === null
+              ? "Work"
+              : status;
   // Missing timing is not stated while the run works or once it failed (the failure is its end); a
   // settled run says what was not reported, so a run without a reported end never reads as a clean success.
   const timing = active
@@ -251,6 +263,7 @@ export function workLineModel(
             ? plainReasoning(step.detail)
             : step.detail,
       html: step.html ?? null,
+      picture: step.picture ?? null,
       live: active && index === listed.length - 1 && step.ended_at === null && !isNotice(step.kind),
       completion:
         isNotice(step.kind) || step.ended_at !== null

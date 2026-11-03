@@ -278,8 +278,7 @@ export async function changeCard(window) {
       header: element.querySelector(".change-card-header")?.innerText ?? "",
       title: element.querySelector(".change-card-title")?.textContent ?? "",
       count: element.querySelector(".change-card-header .change-card-count")?.textContent ?? null,
-      files: [...element.querySelectorAll(".change-card-path")].map((path) => path.textContent),
-      excerptRows: element.querySelectorAll(".proposal-diff-row").length,
+      files: [...element.querySelectorAll(".change-card-file-row .changed-file-name")].map((name) => name.dataset.path),
       buttons: [...element.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent.trim()),
       actions: [...element.querySelectorAll(".proposal-decisions button")].map((button) => button.getAttribute("aria-label") ?? button.textContent.trim()),
       buttonTops: [...new Set([...element.querySelectorAll(".proposal-decisions button")].map((button) => Math.round(button.getBoundingClientRect().top)))].length,
@@ -478,7 +477,7 @@ export async function withPeopleSession(app, scenario, body, { admit = true } = 
     if (admit) {
       await admitRequest(host, guest, "Anna", "commenter");
       await guest.clickByName("Requirements", { role: "tab" });
-      await guest.waitForSelector(".document-bar [role=radiogroup]", { timeout: 20_000 });
+      await guest.waitForSelector('.document-bar button[aria-label="View"]', { timeout: 20_000 });
       await showDiscussions(host);
       await showDiscussions(guest);
     }

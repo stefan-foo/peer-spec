@@ -1,14 +1,20 @@
 // SPEC-016 REQ-107 on the real window: the scripted provider modifies one file, adds one, deletes
 // one and renames one in the turn's workspace; the core derives the proposal. The change card lists
-// the four files; the review starts from it (Open in review, In document, SPEC-020 D8). The bar steps
+// the four files; the review starts from it (a file's row, In document, SPEC-020 D8). The bar steps
 // over the whole-file blocks, a deleted file's open document shows its pending removal, the full
-// review names each kind, Accept all installs them (the deleted document closed), and Revert
+// review marks each kind, Accept all installs them (the deleted document closed), and Undo
 // restores the specification.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
-import { fixtureSpecification, openRequestThread, requestEdit, reviewInDocument } from "./agent-edit.mjs";
+import {
+  fixtureSpecification,
+  openRequestThread,
+  requestEdit,
+  reviewInDocument,
+  selectReviewFile,
+} from "./agent-edit.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import {
   addFixtureProject,
@@ -22,7 +28,7 @@ import {
 
 export const name = "review-added-deleted";
 export const description =
-  "review a modified, an added, a deleted and a renamed file as blocks (bar steps, pending removal, full review), Accept all, then Revert";
+  "review a modified, an added, a deleted and a renamed file as blocks (bar steps, pending removal, full review), Accept all, then Undo";
 
 const BAR = ".reader-review-bar";
 const FILE_ROW = `${BAR} .reader-review-file`;
@@ -77,7 +83,7 @@ export async function run(app) {
   // The change is one card listing all four files with their counts; the document shows nothing of it
   // until the review starts (D8).
   await openRequestThread(window, "Whole-file review");
-  const rows = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${PANEL_THREAD} .change-card-file-row`)})].map((row) => row.querySelector(".change-card-path")?.textContent)`);
+  const rows = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${PANEL_THREAD} .change-card-file-row`)})].map((row) => row.querySelector(".changed-file-name")?.dataset.path)`);
   if (rows.toSorted().join() !== "architecture.md,decision.md,requirements.md,tasks.md") {
     throw new StepFailure(`The change card lists ${JSON.stringify(rows)}; expected the four files.`);
   }
@@ -143,7 +149,7 @@ export async function run(app) {
   );
   await shot(window, "08-accepted");
 
-  // Revert: the thread's card reads Accepted with Revert enabled; reverting restores every file.
+  // Undo: the thread's card reads Accepted with Undo enabled; undoing restores every file.
   const proposals = await invoke(window, "list_proposals", {
     conversation_id: conversationId,
     after_ordinal: 0,
@@ -161,14 +167,14 @@ export async function run(app) {
   await showPanelList(window);
   await window.click(`${PANEL_LIST} .discussion-row`);
   await window.waitForSelector(PANEL_THREAD);
-  await window.waitForName("Revert", { role: "button" });
-  await window.waitUntil("Revert to be enabled", () =>
+  await window.waitForName("Undo", { role: "button" });
+  await window.waitUntil("Undo to be enabled", () =>
     window.evaluate(
-      `[...document.querySelectorAll("${PANEL_THREAD} .proposal-card button")].some((button) => button.textContent.trim() === "Revert" && !button.disabled)`,
+      `[...document.querySelectorAll("${PANEL_THREAD} .proposal-card button")].some((button) => button.textContent.trim() === "Undo" && !button.disabled)`,
     ),
   );
-  await shot(window, "10-thread-with-revert");
-  await window.clickByName("Revert", { role: "button" });
+  await shot(window, "10-thread-with-undo");
+  await window.clickByName("Undo", { role: "button" });
   await window.waitUntil(
     "the specification to be restored",
     () =>
@@ -187,20 +193,20 @@ export async function run(app) {
       "The reverted files differ from the original specification.",
     );
   }
-  // The reverted suggestion reads Reverted and no longer offers Revert; the revert itself (an
+  // The undone suggestion reads Undone and no longer offers Undo; the undo itself (an
   // accepted suggestion of the thread) does, once the core confirms it.
   const cardState = () =>
     window.evaluate(`[...document.querySelectorAll("${PANEL_THREAD} .proposal-card")].map((card) => ({
     text: card.querySelector(".change-card-header, .proposal-record")?.textContent ?? "",
-    revert: [...card.querySelectorAll("button")].some((button) => button.textContent.trim() === "Revert"),
+    revert: [...card.querySelectorAll("button")].some((button) => button.textContent.trim() === "Undo"),
   }))`);
   await window.waitUntil(
-    "the reverted suggestion to read Reverted",
+    "the undone suggestion to read Undone",
     async () => {
       const cards = await cardState();
       return (
         cards.length === 2 &&
-        cards[0].text.includes("Reverted") &&
+        cards[0].text.includes("Undone") &&
         !cards[0].revert &&
         cards[1].text.includes("Accepted") &&
         cards[1].revert
@@ -244,23 +250,23 @@ async function setTheme(window, appearance) {
 async function fullReview(window) {
   await window.click(`${FILE_ROW} button`);
   await window.waitForName("Suggested changes", { role: "dialog" });
-  await selectFile(window, "decision.md");
+  await selectReviewFile(window, "decision.md");
   await window.waitUntil("the added file's text", () =>
     window.evaluate(
       `document.querySelector('dialog .proposal-whole-file[data-change="Added"]')?.textContent.includes("Review whole files as one block.") ?? false`,
     ),
   );
-  await window.waitForText("New file");
+  await window.waitForSelector('dialog .proposal-review-file-header .changed-file-mark[data-kind="Added"]');
   await shot(window, "05-full-review-added");
-  await selectFile(window, "tasks.md");
+  await selectReviewFile(window, "tasks.md");
   await window.waitUntil("the deleted file's text", () =>
     window.evaluate(
       `document.querySelector('dialog .proposal-whole-file[data-change="Deleted"]') !== null`,
     ),
   );
   await shot(window, "06-full-review-deleted");
-  await selectFile(window, "architecture.md (renamed from design.md)");
-  await window.waitForText("Renamed from design.md");
+  await selectReviewFile(window, "architecture.md");
+  await window.waitForText("from design.md");
   await shot(window, "07-full-review-renamed");
   await window.clickByName("Close", { role: "button" });
   await window.waitUntil("the dialog to close", () =>
@@ -304,16 +310,4 @@ async function expectFileRow(window, kind, path) {
       row.querySelector('.reader-review-file-path')?.textContent === ${JSON.stringify(path)};
   })()`),
   );
-}
-
-/** Chooses a file in the full review's pop-up (a native select). */
-async function selectFile(window, label) {
-  await window.evaluate(`(() => {
-    const select = document.querySelector('dialog select[aria-label="File"]');
-    const option = [...select.options].find((candidate) => candidate.textContent === ${JSON.stringify(label)});
-    if (option === undefined) throw new Error("No file option " + ${JSON.stringify(label)} + " in " + [...select.options].map((o) => o.textContent).join(", "));
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
-    setter.call(select, option.value);
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  })()`);
 }

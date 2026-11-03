@@ -113,15 +113,21 @@ pub const MAX_ATTACHMENTS: usize = 10;
 pub const MAX_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
 
 /// The digests (column 0), media types (column 1) and names (column 2) of every attachment that a
-/// message, a follow-up or the head revision of a draft references. The storage sweep keeps their objects;
-/// [`Workbench::attachment_object`] serves only these. Superseded draft revisions protect nothing.
+/// message, a follow-up or the head revision of a draft references, and of every picture an agent
+/// looked at (`design::look`, run evidence the transcript shows like an attachment). The storage
+/// sweep keeps their objects; [`Workbench::attachment_object`] serves only these. Superseded
+/// draft revisions protect nothing.
 pub(crate) const REFERENCED_ATTACHMENTS: &str = "
     SELECT a.digest,a.media_type,a.name FROM attachments a
     WHERE EXISTS(SELECT 1 FROM message_attachments l WHERE l.attachment_id=a.id)
        OR EXISTS(SELECT 1 FROM follow_up_attachments l WHERE l.attachment_id=a.id)
        OR EXISTS(SELECT 1 FROM draft_attachments l
                  JOIN drafts d ON d.id=l.draft_id AND d.revision=l.revision
-                 WHERE l.attachment_id=a.id)";
+                 WHERE l.attachment_id=a.id)
+    UNION ALL
+    SELECT digest,media_type,
+           CASE media_type WHEN 'image/jpeg' THEN 'design.jpg' ELSE 'design.png' END
+    FROM agent_looks";
 
 /// One attached file as a draft, message or follow-up lists it. Immutable: the same record (same
 /// `id`) follows the file from the draft to the message it was posted with.

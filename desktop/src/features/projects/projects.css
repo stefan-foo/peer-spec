@@ -113,16 +113,6 @@
   outline: var(--size-focus-ring) solid var(--color-focus-ring);
 }
 
-.sidebar-search-count:empty {
-  position: absolute;
-}
-
-.sidebar-search-count {
-  padding: 0 var(--space-2);
-  font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
-}
-
 .sidebar-content {
   flex: 1 1 auto;
   min-height: 0;
@@ -822,13 +812,4 @@
   margin: 0;
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
-}
-
-/* Collapse all points its chevrons inward, expand all outward. */
-.sidebar-collapse-icon {
-  display: inline-flex;
-}
-
-.sidebar-collapse-icon[data-collapsing="true"] {
-  transform: scaleY(-1);
 }

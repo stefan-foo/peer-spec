@@ -550,7 +550,8 @@ mod tests {
                 model: ModelRef::codex("another-model"),
                 reasoning_effort: "high".into(),
             }),
-            automatically_apply_edits: None,
+            access: None,
+            commands_allowed: false,
         };
         let save = |preferences: &ComposerPreferences| {
             fixture

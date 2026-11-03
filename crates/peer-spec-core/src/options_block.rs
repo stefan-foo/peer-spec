@@ -24,14 +24,17 @@
 //! This module owns the grammar, its bounds and the typed reasons a block is refused, the markup
 //! that presents a valid block (the discussion message renderer in `reader` calls it; an invalid
 //! block stays a visible code block that says why) and the message a choice posts
-//! (`agent::submission`). Only the first options block of a message is presented. It depends on
-//! `spec_path` and `files` (the page path), `spec_references` (whether the page exists) and
-//! `renderer_protocol` (the attributes and limits the renderer checks again).
+//! (`agent::submission`). Only the first options block of a message is presented. In a design
+//! discussion the cards carry the design context their previews show in
+//! (`design::option_previews`, SPEC-035 T13). It depends on `spec_path` and `files` (the page
+//! path), `spec_references` (whether the page exists) and `renderer_protocol` (the attributes and
+//! limits the renderer checks again).
+use crate::design::option_previews::OptionPreviewContext;
 use crate::domain::{DocumentKind, WorkbenchError};
 use crate::reader::{MESSAGE_MARKDOWN, escape};
 use crate::renderer_protocol::{
     DOCUMENT_ATTRIBUTE, MAXIMUM_OPTION_PREVIEW_BYTES, MAXIMUM_OPTIONS, OPTION_ATTRIBUTE,
-    OPTION_PREVIEW_ATTRIBUTE, OPTIONS_ATTRIBUTE,
+    OPTION_CONTEXT_ATTRIBUTE, OPTION_PREVIEW_ATTRIBUTE, OPTIONS_ATTRIBUTE,
 };
 use crate::spec_path::SpecPath;
 use crate::spec_references::{MessageReferences, Resolution, SpecReferenceTarget};
@@ -336,14 +339,17 @@ pub(crate) fn first_in(body: &str) -> Option<Result<OptionsBlock, OptionsBlockEr
 /// `div.peer-options-cards` of `div.peer-option[data-ps-option="<index>"]` (with `is-chosen`), each
 /// with `strong.peer-option-title`, `span.peer-option-description` when it has one and, for a preview, its HTML as
 /// standard padded base64 in `data-ps-option-preview`, which keeps it inert text until the
-/// renderer puts it in a sandboxed frame. A page block is a `div.peer-options.is-page` holding a
-/// document link (`a.peer-options-page[data-ps-doc]`) when the page exists, else a
-/// `span.peer-options-page` marked `is-missing` or `is-unreadable` with a tooltip.
+/// renderer puts it in a sandboxed frame. With `previews`, the design context of a design
+/// discussion, a cards block that has a preview also carries it in `data-ps-option-context`.
+/// A page block is a `div.peer-options.is-page` holding a document link
+/// (`a.peer-options-page[data-ps-doc]`) when the page exists, else a `span.peer-options-page`
+/// marked `is-missing` or `is-unreadable` with a tooltip.
 pub(crate) fn markup(
     source: &str,
     first: bool,
     references: &MessageReferences,
     chosen: Option<&[u32]>,
+    previews: Option<&OptionPreviewContext>,
 ) -> String {
     let block = if first {
         parse(source)
@@ -351,7 +357,7 @@ pub(crate) fn markup(
         Err(OptionsBlockError::NotFirst)
     };
     match block {
-        Ok(block) => block.markup(references, chosen),
+        Ok(block) => block.markup(references, chosen, previews),
         Err(error) => format!(
             "<div class=\"peer-options-invalid\" title=\"{}\"><pre><code class=\"language-{LANGUAGE}\">{}</code></pre></div>",
             escape(&format!("Options not shown: {error}.")),
@@ -369,7 +375,12 @@ pub(crate) struct OptionsChoice {
 }
 
 impl OptionsBlock {
-    fn markup(&self, references: &MessageReferences, chosen: Option<&[u32]>) -> String {
+    fn markup(
+        &self,
+        references: &MessageReferences,
+        chosen: Option<&[u32]>,
+        previews: Option<&OptionPreviewContext>,
+    ) -> String {
         let question = |question: &Option<String>| {
             question.as_deref().map_or_else(String::new, |question| {
                 format!(
@@ -416,8 +427,13 @@ impl OptionsBlock {
                         )
                     })
                     .collect();
+                let context = previews
+                    .filter(|_| options.iter().any(|option| option.preview.is_some()))
+                    .map_or_else(String::new, |context| {
+                        format!(" {OPTION_CONTEXT_ATTRIBUTE}=\"{}\"", context.encoded())
+                    });
                 format!(
-                    "<div class=\"peer-options{}\" {OPTIONS_ATTRIBUTE}=\"{}\">{}<div class=\"peer-options-cards\">{cards}</div></div>",
+                    "<div class=\"peer-options{}\" {OPTIONS_ATTRIBUTE}=\"{}\"{context}>{}<div class=\"peer-options-cards\">{cards}</div></div>",
                     if chosen.is_some() { " is-answered" } else { "" },
                     if *multiple { "multiple" } else { "single" },
                     question(asked)
@@ -455,7 +471,9 @@ impl OptionsBlock {
     }
 
     /// The person's message for choosing the 0-based options `chosen` of this cards block: one
-    /// option as `Option 2 — Outline`, several as a list of those lines in ascending order.
+    /// option as `Option 2 — Outline`, several as a list of those lines in ascending order. An
+    /// option with a preview is followed by its HTML in a fenced `html` block (inside its list
+    /// item for several), so the agent applies exactly what the person chose (SPEC-035 T13).
     ///
     /// Errors: `InvalidInput` for a page block, no option, an option named twice or out of range,
     /// or several options of a single-choice block.
@@ -481,23 +499,34 @@ impl OptionsBlock {
                 "This answer asks for one option.".into(),
             ));
         }
-        let lines = sorted
+        let picked = sorted
             .iter()
             .map(|index| {
                 options
                     .get(*index as usize)
-                    .map(|option| format!("Option {} — {}", index + 1, option.title))
+                    .map(|option| {
+                        (
+                            format!("Option {} — {}", index + 1, option.title),
+                            option.preview.as_deref().map(fenced_html),
+                        )
+                    })
                     .ok_or_else(|| {
                         WorkbenchError::InvalidInput("This answer has no such option.".into())
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let text = if lines.len() == 1 {
-            lines.concat()
+        let text = if let [(line, preview)] = picked.as_slice() {
+            match preview {
+                Some(preview) => format!("{line}\n\n{preview}"),
+                None => line.clone(),
+            }
         } else {
-            lines
+            picked
                 .iter()
-                .map(|line| format!("- {line}"))
+                .map(|(line, preview)| match preview {
+                    Some(preview) => format!("- {line}\n\n{}", indented(preview, "  ")),
+                    None => format!("- {line}"),
+                })
                 .collect::<Vec<_>>()
                 .join("\n")
         };
@@ -506,6 +535,34 @@ impl OptionsBlock {
             text,
         })
     }
+}
+
+/// `html` as a fenced `html` code block whose fence is longer than any run of backticks in it.
+fn fenced_html(html: &str) -> String {
+    let longest = html
+        .split(|character| character != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    let fence = "`".repeat((longest + 1).max(3));
+    format!(
+        "{fence}html\n{}\n{fence}",
+        html.trim_end_matches(['\n', '\r'])
+    )
+}
+
+/// `text` with each nonempty line indented by `indent`.
+fn indented(text: &str, indent: &str) -> String {
+    text.lines()
+        .map(|line| {
+            if line.is_empty() {
+                String::new()
+            } else {
+                format!("{indent}{line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]

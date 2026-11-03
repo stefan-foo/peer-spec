@@ -16,8 +16,7 @@ use crate::agent::workspace::WorkspaceNote;
 use crate::collaboration::share::{RemoteEdit, RemoteEditKind};
 use crate::spec_path::SpecPath;
 use crate::{
-    Cancellation, CoreState, Workbench, WorkbenchError, agent::AgentRun, files,
-    storage::Store,
+    Cancellation, CoreState, Workbench, WorkbenchError, agent::AgentRun, files, storage::Store,
 };
 pub use creation::{
     CreationProposalDetail, CreationProposalFile, CreationProposalStatus, CreationProposalSummary,
@@ -29,7 +28,7 @@ pub use presentation::{
     MAXIMUM_INLINE_PASSAGES, OverviewFile, ProposalDecisions, ProposalFilePresentation,
     ProposalOverview, ProposalOverviewKind, ProposalPresentation, ProposalTranscriptPlacement,
 };
-pub use revert::Revertibility;
+pub use revert::{Revertibility, TurnUndo, UndoChoices};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -41,9 +40,11 @@ pub use types::{
     SourceOperationStatus, SourceRecoveryAction, SourceRecoveryKind,
 };
 pub(crate) const SCHEMA: &str = persistence::SCHEMA;
-pub(crate) use file_replacement::{FileReplacement, Outcome as ReplacementOutcome, ReplacementState};
-pub(crate) use persistence::{object as read_object, upgrade_to_23, upgrade_to_28};
 pub(crate) use blocks::rename_pairs;
+pub(crate) use file_replacement::{
+    FileReplacement, Outcome as ReplacementOutcome, ReplacementState,
+};
+pub(crate) use persistence::{object as read_object, upgrade_to_23, upgrade_to_28};
 pub(crate) use source_changes::publish_recovery;
 
 /// The captured manifest's relevant fields are decoded without assigning authority to provider text.
@@ -412,6 +413,8 @@ pub(crate) fn publish_derived(
             diagnostic: None,
             after_message_id: last_message(connection, &run.conversation_id)?,
             reverted_by: None,
+            applied_in_place: false,
+            undone_paths: Vec::new(),
         },
         root_identity,
         inventory,
@@ -420,6 +423,112 @@ pub(crate) fn publish_derived(
     };
     insert_proposal(connection, proposal)?;
     Ok(proposal_id)
+}
+
+/// A turn change (SPEC-035 D5) ready for [`publish_turn_change`]: what an in-place turn's agent
+/// changed in the specification's files, compared with the snapshot taken before the turn. Its
+/// before objects were installed by the snapshot and its after objects by the comparison.
+pub(crate) struct TurnChangePublication {
+    pub run_id: String,
+    /// The output identity frozen in the run's capture.
+    pub proposal_id: String,
+    pub rationale: String,
+    /// The specification root's identity the snapshot was read under.
+    pub root_identity: String,
+    /// The snapshot entries of the `Modified` and `Deleted` targets, sorted by path.
+    pub inventory: Vec<SourceEntry>,
+    /// Sorted by path; 1–2,000 entries.
+    pub entries: Vec<Entry>,
+}
+
+/// Records a turn change inside the caller's transaction, after the run's terminal save: the
+/// proposal, `Accepted` at once because its files are already written; an integration receipt
+/// (the run's change was integrated without review, which the design view's Applied bar reads);
+/// the run's result receipt naming it, when the run committed a result; and one local history
+/// entry per changed text file. Returns its summary. An identical retained change is reconciled;
+/// a different one under the same identity is refused (`Conflict`).
+///
+/// Errors: `Limit` without a rationale or with no or too many entries; the discussion was deleted
+/// (`Conflict`); the run is not a specification discussion's run (`InvalidInput`).
+pub(crate) fn publish_turn_change(
+    connection: &rusqlite::Connection,
+    directory: &std::path::Path,
+    publication: TurnChangePublication,
+) -> Result<ProposalSummary, WorkbenchError> {
+    let TurnChangePublication {
+        run_id,
+        proposal_id,
+        rationale,
+        root_identity,
+        inventory,
+        entries,
+    } = publication;
+    uuid::Uuid::parse_str(&proposal_id)
+        .map_err(|_| WorkbenchError::InvalidInput("A proposal needs a UUID identity.".into()))?;
+    if rationale.trim().is_empty()
+        || rationale.len() > RATIONALE_LIMIT
+        || entries.is_empty()
+        || entries.len() > files::INVENTORY_LIMIT
+    {
+        return Err(WorkbenchError::Limit(
+            "A turn change needs a rationale and 1–2,000 changed files.".into(),
+        ));
+    }
+    let run: AgentRun = serde_json::from_str(&connection.query_row(
+        "SELECT snapshot FROM agent_runs WHERE id=?1",
+        [&run_id],
+        |r| r.get::<_, String>(0),
+    )?)?;
+    crate::conversations::deletion::require_live(connection, &run.conversation_id)?;
+    let proposal = Proposal {
+        summary: ProposalSummary {
+            ordinal: 0,
+            proposal_id: proposal_id.clone(),
+            predecessor_id: None,
+            conversation_id: run.conversation_id.clone(),
+            specification_id: run.require_specification()?.to_owned(),
+            origin: ProposalOrigin::LocalRun {
+                run_id: run_id.clone(),
+            },
+            rationale,
+            group_digest: String::new(),
+            base_revision: base_revision(&inventory),
+            affected_paths: Vec::new(),
+            status: ProposalStatus::Pending,
+            operation_status: None,
+            diagnostic: None,
+            after_message_id: last_message(connection, &run.conversation_id)?,
+            reverted_by: None,
+            applied_in_place: true,
+            undone_paths: Vec::new(),
+        },
+        root_identity,
+        inventory,
+        entries,
+        shape: EvidenceShape::Entries,
+    };
+    let entries = proposal.entries.clone();
+    let retained: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM proposals WHERE id=?1)",
+        [&proposal_id],
+        |r| r.get(0),
+    )?;
+    insert_proposal(connection, proposal)?;
+    if !retained {
+        persistence::set_status_on(connection, &proposal_id, ProposalStatus::Accepted)?;
+        connection.execute(
+            "INSERT OR IGNORE INTO agent_integration_receipts(run_id,proposal_id,satisfied)
+             VALUES(?1,?2,0)",
+            params![run_id, proposal_id],
+        )?;
+        connection.execute(
+            "UPDATE agent_result_receipts SET proposal_id=?2 WHERE run_id=?1 AND proposal_id IS NULL",
+            params![run_id, proposal_id],
+        )?;
+        let summary = persistence::load(connection, &proposal_id)?.summary;
+        crate::local_history::record_agent_changes(connection, directory, &summary, &entries)?;
+    }
+    Ok(persistence::load(connection, &proposal_id)?.summary)
 }
 
 /// The copy file Keep this writes (SPEC-024 D36): `path` of the agent's copy, which must still
@@ -488,7 +597,13 @@ pub(crate) fn publish_kept_variation(
             entries,
         },
     )?;
-    crate::agent::workspace::record_revision(&transaction, context_id, revised, &revision, written)?;
+    crate::agent::workspace::record_revision(
+        &transaction,
+        context_id,
+        revised,
+        &revision,
+        written,
+    )?;
     let summary = persistence::load(&transaction, &revision)?.summary;
     transaction.commit()?;
     crate::agent::scheduling::publish_editing(&state, &summary.specification_id)?;
@@ -802,6 +917,8 @@ pub(crate) fn publish_peer_prepared(
                 diagnostic: None,
                 after_message_id: last_message(connection, conversation_id)?,
                 reverted_by: None,
+                applied_in_place: false,
+                undone_paths: Vec::new(),
             },
             root_identity: prepared.root_identity,
             inventory: prepared.inventory,
@@ -994,6 +1111,11 @@ fn group_digest(proposal: &Proposal) -> Result<String, WorkbenchError> {
                 .optional_text(summary.predecessor_id.as_deref())
                 .text(persistence::stored_origin(&summary.origin))
                 .text(run_id);
+            // A turn change seals that its agent made it in place (SPEC-035 D5); every other
+            // proposal keeps its retained encoding.
+            if summary.applied_in_place {
+                encoder.text("applied-in-place");
+            }
             encoder
         }
         (
@@ -1124,19 +1246,6 @@ pub(crate) enum AutomaticApplication {
     StoppedOnError(String),
 }
 
-/// Applies only the current verified candidate under the original request's captured conflict
-/// authority. An expected user edit of an affected file (a changed target under the current
-/// conflict policy, or an application that stopped before any file changed) leaves the proposal
-/// for review instead of failing. Runs without the writer; each database step is a short section.
-pub(crate) fn apply_agent_proposal_with_policy(
-    core: &CoreState,
-    proposal_id: &str,
-    run_id: Option<&str>,
-    policy: crate::agent::scheduling::ConflictPolicy,
-) -> Result<AutomaticApplication, WorkbenchError> {
-    apply_agent_candidate(core, proposal_id, run_id, policy, true)
-}
-
 /// What auto-accept did with an agent run's proposal.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AutoAcceptOutcome {
@@ -1148,15 +1257,13 @@ pub(crate) enum AutoAcceptOutcome {
 }
 
 /// The auto-accept of a run's proposal: leaves a change that the held rule names for review,
-/// recording why, and otherwise applies it as [`apply_agent_proposal_with_policy`] does. The
-/// caller has established that the run still chose auto-accept after its output was committed
-/// (a reconciliation can withdraw it); a peer publication was accepted by its member before it
-/// reaches the host and does not come through here.
+/// recording why, and otherwise applies it as [`apply_agent_proposal`] does. The caller has
+/// established that the run applies its edits automatically; a peer publication was accepted by
+/// its member before it reaches the host and does not come through here.
 pub(crate) fn auto_accept_agent_proposal(
     core: &CoreState,
     proposal_id: &str,
     run_id: &str,
-    policy: crate::agent::scheduling::ConflictPolicy,
 ) -> Result<AutoAcceptOutcome, WorkbenchError> {
     let proposal = persistence::load(&*core.reads()?, proposal_id)?;
     if matches!(
@@ -1167,17 +1274,17 @@ pub(crate) fn auto_accept_agent_proposal(
         held::record(&core.writer()?.store.connection, proposal_id, reason)?;
         return Ok(AutoAcceptOutcome::Held(reason));
     }
-    apply_agent_proposal_with_policy(core, proposal_id, Some(run_id), policy)
-        .map(AutoAcceptOutcome::Decided)
+    apply_agent_proposal(core, proposal_id, Some(run_id)).map(AutoAcceptOutcome::Decided)
 }
 
-/// A single recapture may handle a target race before source admission; journalled operations never retry.
-fn apply_agent_candidate(
+/// Applies only the current verified candidate. An overlapping change always goes to review
+/// (SPEC-035 D6): an edit of an affected file (a changed target, or an application that stopped
+/// before any file changed) leaves the proposal for review instead of failing. Runs without the
+/// writer; each database step is a short section.
+pub(crate) fn apply_agent_proposal(
     core: &CoreState,
     proposal_id: &str,
     run_id: Option<&str>,
-    policy: crate::agent::scheduling::ConflictPolicy,
-    may_retry: bool,
 ) -> Result<AutomaticApplication, WorkbenchError> {
     let (proposal, previous) = {
         let reads = core.reads()?;
@@ -1205,8 +1312,8 @@ fn apply_agent_candidate(
     require_no_reservation(&*core.reads()?, &row.id)?;
     let prepared = preview::prepare_checked(core, previous, &proposal, &row.path);
     let prepared = match prepared {
-        // A validator's refusal (SPEC-031 §4) is no conflict: the proposal waits for review under
-        // every policy, unchanged.
+        // A validator's refusal (SPEC-031 §4) is no conflict: the proposal waits for review,
+        // unchanged.
         Err(failure) if failure.cause == preview::FailureCause::Validator => {
             return Ok(AutomaticApplication::LeftForReview(
                 failure.error.to_string(),
@@ -1214,16 +1321,14 @@ fn apply_agent_candidate(
         }
         prepared => prepared.map_err(|failure| failure.error),
     };
-    let mut prepared = match (prepared, policy) {
-        // An edit of an affected file is expected under the current policy: the proposal waits
-        // for review (REQ-049, design §4.2) and the preview's own error stays primary (F-10).
-        (Err(error), crate::agent::scheduling::ConflictPolicy::CurrentBehavior) => {
+    let mut prepared = match prepared {
+        // An edit of an affected file is expected: the proposal waits for review (REQ-049,
+        // design §4.2) and the preview's own error stays primary (F-10).
+        Err(error) => {
             let error = conflict_with_evidence(core, &proposal, &row.path, error);
             return Ok(AutomaticApplication::LeftForReview(error.to_string()));
         }
-        (Ok(preview), crate::agent::scheduling::ConflictPolicy::CurrentBehavior)
-            if !preview.changed_paths.is_empty() =>
-        {
+        Ok(preview) if !preview.changed_paths.is_empty() => {
             let error = conflict_with_evidence(
                 core,
                 &proposal,
@@ -1235,7 +1340,7 @@ fn apply_agent_candidate(
             );
             return Ok(AutomaticApplication::LeftForReview(error.to_string()));
         }
-        (prepared, _) => prepared?,
+        Ok(preview) => preview,
     };
     prepared.automatic_run_id = run_id.map(str::to_owned);
     if prepared
@@ -1309,27 +1414,7 @@ fn apply_agent_candidate(
         Ok(SourceWrite::Applied(source_changes::Application::Failed(error))) => {
             Ok(AutomaticApplication::StoppedOnError(error.to_string()))
         }
-        Err(error) => {
-            let retry = may_retry
-                && policy != crate::agent::scheduling::ConflictPolicy::CurrentBehavior
-                && {
-                    let reads = core.reads()?;
-                    require_no_reservation(&reads, &row.id).is_ok()
-                        && persistence::operation(&reads, proposal_id)?.is_none()
-                };
-            if retry {
-                let root = files::open_root(
-                    std::path::Path::new(&row.path),
-                    Some(&proposal.root_identity),
-                )?;
-                if preview::target_inventory(&root, &prepared.proposal)?
-                    != prepared.proposal.inventory
-                {
-                    return apply_agent_candidate(core, proposal_id, run_id, policy, false);
-                }
-            }
-            Err(error)
-        }
+        Err(error) => Err(error),
     }
 }
 
@@ -1842,47 +1927,36 @@ pub(crate) fn scheduling_summary(
     Ok(persistence::load(&store.connection, id)?.summary)
 }
 
-/// Retains recent source outcomes without copying other discussions' instructions or answers.
-pub(crate) fn reconciliation_source_receipts(
-    store: &Store,
-    specification_id: &str,
-) -> Result<Vec<serde_json::Value>, WorkbenchError> {
-    let journals=store.connection.prepare("SELECT journal FROM source_operations WHERE specification_id=?1 ORDER BY rowid DESC LIMIT 20")?.query_map([specification_id],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
-    journals.into_iter().map(|journal| {
-        let operation: SourceOperation=serde_json::from_str(&journal)?;
-        Ok(serde_json::json!({"operation_id":operation.id,"proposal_id":operation.proposal_id,"status":operation.status,"application":operation.application,"accepted_block_count":operation.accepted_block_count}))
-    }).collect()
+/// The findings of an in-place turn change (SPEC-035) that is still in effect, when every
+/// validator that refuses one of its files reported errors; `None` otherwise.
+fn turn_change_findings(
+    core: &CoreState,
+    proposal: &Proposal,
+) -> Result<Option<Vec<crate::plugins::Findings>>, WorkbenchError> {
+    if !fix_may_follow(&proposal.summary) {
+        return Ok(None);
+    }
+    let (refusals, _) = preview::validate_turn_change(core, proposal)?;
+    if refusals.is_empty() {
+        return Ok(None);
+    }
+    Ok(refusals.into_iter().map(|refusal| refusal.findings).collect())
 }
 
-/// Only bounded line correspondence failures permit an opted-in reconciliation turn.
-/// Records come from the read pool; the preview reads files with nothing held.
-pub(crate) fn permits_agent_reconciliation(
-    core: &CoreState,
-    id: &str,
-) -> Result<bool, WorkbenchError> {
-    let (proposal, previous) = {
-        let reads = core.reads()?;
-        let proposal = persistence::load(&reads, id)?;
-        if !matches!(
-            proposal.summary.status,
-            ProposalStatus::Pending | ProposalStatus::Conflicted
-        ) || proposal.summary.operation_status.is_some()
-        {
-            return Ok(false);
-        }
-        require_no_reservation(&reads, &proposal.summary.specification_id)?;
-        let previous = persistence::operation(&reads, id)?;
-        (proposal, previous)
-    };
-    let spec = crate::specification(&core.catalog(), &proposal.summary.specification_id)?;
-    Ok(
-        preview::prepare_source(core, previous, &proposal, &spec.path)
-            .is_err_and(|failure| failure.cause == preview::FailureCause::ReconcilableOverlap),
-    )
+/// Whether an automatic fix may still follow the change `summary` describes (SPEC-031 D44): a
+/// pending suggestion, or an in-place turn change (SPEC-035) the person has not undone. A
+/// person's decision or Undo ends the chain.
+pub(crate) fn fix_may_follow(summary: &ProposalSummary) -> bool {
+    if summary.applied_in_place {
+        summary.status == ProposalStatus::Accepted && summary.reverted_by.is_none()
+    } else {
+        summary.status == ProposalStatus::Pending
+    }
 }
 
 /// The validators' findings for proposal `id` when an automatic fix may be asked for (SPEC-031
-/// §4a): the proposal is `Pending`, no source operation is recorded for it, no later version of
+/// §4a). For an in-place turn change (SPEC-035): it is in effect and its files' validators
+/// report errors. Otherwise: the proposal is `Pending`, no source operation is recorded for it, no later version of
 /// its discussion revises it, and its preview is refused by validators only, each of which
 /// reported errors. `None` otherwise: the proposal is decided, revised or applicable, another
 /// check refuses it first, or a validator could not check a file (not the agent's fault, D44).
@@ -1896,6 +1970,10 @@ pub(crate) fn validator_findings(
     let (proposal, previous) = {
         let reads = core.reads()?;
         let proposal = persistence::load(&reads, id)?;
+        if proposal.summary.applied_in_place {
+            drop(reads);
+            return turn_change_findings(core, &proposal);
+        }
         if proposal.summary.status != ProposalStatus::Pending
             || proposal.summary.operation_status.is_some()
             || !carried_proposal(&reads, id)?.pending

@@ -48,7 +48,7 @@ const POPOVER = ".people-popover";
 /** The Share button as the host sees it: its state, badge and tooltip. */
 function shareButton(window) {
   return window.evaluate(`(() => {
-    const button = document.querySelector(".share-split > button");
+    const button = document.querySelector('.toolbar-group-sharing > button[aria-label^="Share"]');
     if (button === null) return null;
     return {
       state: button.dataset.state ?? null,
@@ -247,7 +247,7 @@ export async function run(app) {
     await guest.screenshot("04-guest-joined");
     // A document shown adds the presentation tools: the sharing group must still fit the bar.
     await guest.clickByName("Requirements", { role: "tab" });
-    await guest.waitForSelector(".document-bar [role=radiogroup]", { timeout: 20_000 });
+    await guest.waitForSelector('.document-bar button[aria-label="View"]', { timeout: 20_000 });
     await guest.screenshot("04b-guest-document");
     await assertTitleBarFits(guest, "in the guest's window with a document");
     const guestGroup = await sharingGroup(guest);

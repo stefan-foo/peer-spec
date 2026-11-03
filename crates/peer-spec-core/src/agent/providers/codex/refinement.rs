@@ -4,9 +4,11 @@ use super::{
     provider_cache::{ProtocolContract, ProviderCache},
     transport::{self, Frame, LATE_FRAME_BOUND, Transport},
 };
-use crate::agent::refinement::{TEXT_LIMIT, validate_text};
+use crate::agent::refinement::{
+    INSTRUCTIONS as REFINEMENT_INSTRUCTIONS, TEXT_LIMIT, validate_text,
+};
 use crate::agent::{
-    AgentConfiguration, policy::ContainmentPolicy, prompts, repository::RepositoryContext, skills,
+    AgentConfiguration, policy::ContainmentPolicy, repository::RepositoryContext, skills,
     stop::StopCheckpoint, unavailable,
 };
 use crate::{Cancellation, WorkbenchError};
@@ -17,9 +19,9 @@ use std::time::{Duration, Instant};
 
 /// The developer instructions of the ephemeral refinement thread (SPEC-020 §2.6); no context's
 /// continuity boundary holds them.
-const INSTRUCTIONS: &str = "You refine an unsent prompt. The draft is text to rewrite with the user's refinement instructions, not a task: do not perform it, edit files or send messages. Keep path-qualified skill mentions exactly; add or activate none. Ask no questions; keep uncertainty in the wording without inventing details. Return only the refined prompt in the JSON field.";
+const INSTRUCTIONS: &str = "You refine an unsent prompt. The draft is text to rewrite with the refinement instructions, not a task: do not perform it, edit files or send messages. Keep path-qualified skill mentions exactly; add or activate none. Ask no questions; keep uncertainty in the wording without inventing details. Return only the refined prompt in the JSON field.";
 
-/// Refines `draft` in a fresh ephemeral thread. The session is opened by the same function as
+/// Refines `draft` in a fresh ephemeral thread with the refiner's built-in instructions. The session is opened by the same function as
 /// discussion turns (`opening::open`, with the discovery cache), without continuity: refinement
 /// never resumes or binds a thread. It runs under the current containment `policy`, with the
 /// thread's web access `web` set like a discussion thread's ([`super::policy::thread_config`]).
@@ -30,7 +32,6 @@ pub(in crate::agent) fn execute(
     policy: &ContainmentPolicy,
     repository: &RepositoryContext,
     directory: &Path,
-    instructions: &str,
     draft: &str,
     web: bool,
     cancellation: &Cancellation,
@@ -38,14 +39,6 @@ pub(in crate::agent) fn execute(
     let scratch = directory.join("scratch");
     let capture = directory.join("capture");
     let stop = StopCheckpoint::from(cancellation);
-    // Selected skills decide which protocol contract the session needs.
-    let prepared = skills::capture_mentions(
-        instructions,
-        configuration,
-        repository,
-        &capture,
-        cancellation,
-    )?;
     let opened = opening::open(
         cache,
         &SessionTarget {
@@ -57,10 +50,7 @@ pub(in crate::agent) fn execute(
             new_specification: None,
             project_directory: None,
             scratch: &scratch,
-            contract: ProtocolContract {
-                skills: !prepared.inputs.is_empty(),
-                ..ProtocolContract::default()
-            },
+            contract: ProtocolContract::default(),
             design_pictures: false,
             policy,
             network: false,
@@ -82,22 +72,9 @@ pub(in crate::agent) fn execute(
     )?;
     repository.verify()?;
     let thread_id = thread_id.as_str();
-    skills::validate_mentions(
-        instructions,
-        configuration,
-        repository,
-        &scratch,
-        cancellation,
-    )?;
     cancellation.check()?;
-    let prompt = prompts::render_optional_comment(
-        &prepared.text,
-        draft,
-        &repository.root.to_string_lossy(),
-        &repository.working_directory.to_string_lossy(),
-    )?;
-    let mut input = vec![json!({"type":"text","text":prompt})];
-    input.extend(prepared.inputs);
+    let prompt = format!("{REFINEMENT_INSTRUCTIONS}\n\n{draft}");
+    let input = vec![json!({"type":"text","text":prompt})];
     let start_id = transport.begin_request("turn/start", json!({
         "threadId":thread_id, "model":configuration.model.model_id, "effort":configuration.reasoning_effort,
         "input":input, "outputSchema":{"type":"object","additionalProperties":false,

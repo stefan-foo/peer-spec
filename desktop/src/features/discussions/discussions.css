@@ -198,7 +198,7 @@
   white-space: nowrap;
 }
 
-/* The list column: the starter, the One session strip, the filters, then the rows. */
+/* The list column: the starter with the filter menu, the One session strip, then the rows. */
 .discussion-list {
   display: flex;
   flex: 1 1 auto;
@@ -211,24 +211,19 @@
 .discussion-list-header {
   display: flex;
   flex: 0 0 auto;
-  flex-direction: column;
-  align-items: stretch;
+  gap: var(--space-1);
+  align-items: center;
   padding: var(--space-3) var(--space-3) var(--space-2);
 }
 
-/* The filters: borderless text pop-ups. */
-.discussion-list-filters {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  gap: 0 var(--space-1);
-  align-items: center;
-  padding: var(--space-1) var(--space-2-5) 0;
+.discussion-list-header > .discussion-start-field {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .discussion-filter {
   display: inline-flex;
-  min-width: 0;
+  flex: 0 0 auto;
 }
 
 .discussion-filter-button {

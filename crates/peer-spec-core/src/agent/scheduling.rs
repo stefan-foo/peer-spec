@@ -29,12 +29,12 @@ pub(crate) use presentation::{HOLDS_PAUSED_QUEUE, PAUSED_DURING_SHUTDOWN, WORKIN
 pub use presentation::{QueueBlocker, QueueBlockerKind, QueuePauseReason};
 pub(crate) use state::{
     SCHEMA, activate, publish_editing, require_source_authority, settle_mode_transition,
-    upgrade_to_14, upgrade_to_18, upgrade_to_27,
+    upgrade_to_14, upgrade_to_18, upgrade_to_27, upgrade_to_47,
 };
 use state::{activity, settlement, source_receipt};
 pub(super) use state::{
-    automatically_apply_edits, generation, options, options_at, origin_job_receipts,
-    require_available, require_dispatch, require_editing_admission, worker_cannot_compact,
+    generation, options, options_at, origin_job_receipts, require_available, require_dispatch,
+    require_editing_admission, worker_cannot_compact,
 };
 pub use types::*;
 fn encoded<T: Serialize>(value: &T) -> Result<String, WorkbenchError> {
