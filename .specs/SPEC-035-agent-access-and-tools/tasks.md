@@ -160,3 +160,11 @@ handling goes ahead.
   - Variations at in-place access replace the context twice.
   - Case-only renames on Windows refuse Undo.
   - The two `ProvidersPage.test.ts` failures (T1) go to T5.
+
+**Coordinator note after T5:**
+
+- **For T8:**
+  - Run `cargo check -p peer-spec-ffi`; the macOS Swift and FFI files still mention the removed prompt calls.
+  - Check the Access chip layout and its Full access tint in both appearances and at narrow widths.
+  - Run `model-menu-frame`, because the composer row now wraps earlier.
+- **Dead code:** `CheckOutcome.checked`.
