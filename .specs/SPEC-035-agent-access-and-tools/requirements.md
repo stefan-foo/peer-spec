@@ -219,3 +219,10 @@ Cursor's user rules:
 - The file is then rewritten as `{"instructions": "…"}`.
 
 **Later, if needed:** hooks (programs run before a request) can be added. They are not part of this specification.
+
+### D12 Inline design recommendations
+
+The user asked (2026-11-03) for options like Claude shows them: when you ask for an open-ended visual change, such as
+"redesign this button", the agent answers with two to four inline options. Their previews are rendered in the design's own
+context, with its styles and the selected element at its real size. Choosing an option applies it. Precise requests are
+still edited directly; nothing is forced. This builds on the SPEC-034 D10 options block.
