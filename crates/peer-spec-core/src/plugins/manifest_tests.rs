@@ -36,6 +36,7 @@ fn a_valid_manifest_parses() {
             suffix: ".hello.json".into(),
             entry: "viewer.html".into(),
             requests: false,
+            preview_methods: Vec::new(),
         }]
     );
     assert_eq!(manifest.program, None);
@@ -169,6 +170,38 @@ fn program_only_keys_need_the_program_kind_and_are_named() {
         "entry = \"viewer.html\"\nrequests = false",
     ))
     .unwrap();
+}
+
+#[test]
+fn preview_methods_are_read_methods_of_a_viewer_that_makes_requests() {
+    let with = |methods: &str| {
+        PROGRAM.replace(
+            "requests = true",
+            &format!("requests = true
+preview_methods = {methods}"),
+        )
+    };
+    let manifest = parse(&with(r#"["analyze", "simulate"]"#)).unwrap();
+    assert_eq!(
+        manifest.viewers[0].preview_methods,
+        vec!["analyze".to_owned(), "simulate".to_owned()]
+    );
+    assert!(parse(PROGRAM).unwrap().viewers[0].preview_methods.is_empty());
+
+    let message = refusal(&with(r#"["Analyze"]"#));
+    assert!(message.contains("`Analyze`"), "{message}");
+    let message = refusal(&with(r#"["analyze", "analyze"]"#));
+    assert!(message.contains("`analyze` twice"), "{message}");
+    let many: Vec<String> = (0..17).map(|n| format!("\"m{n}\"")).collect();
+    let message = refusal(&with(&format!("[{}]", many.join(", "))));
+    assert!(message.contains("more than 16"), "{message}");
+    // Without requests there is no program to ask.
+    let message = refusal(&VALID.replace(
+        "entry = \"viewer.html\"",
+        "entry = \"viewer.html\"
+preview_methods = [\"analyze\"]",
+    ));
+    assert!(message.contains("needs `requests = true`"), "{message}");
 }
 
 #[test]

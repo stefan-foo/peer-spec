@@ -18,6 +18,8 @@ import { mayBeDesign, useDesignReviewScreens } from "../design/useDesignReviewSc
 import type { DiffLayout } from "./ChangeDiff";
 import { ChangeCounts, ChangedFileName, KindMark } from "./ChangedFile";
 import { DecisionButtons } from "./DecisionButtons";
+import { ExtensionPreview } from "./ExtensionPreview";
+import { previewSides, previewViewer, useReviewViewers } from "./extensionPreviewModel";
 import { passageId } from "./inlineReviewModel";
 import { ModelChangesDisclosure } from "./ModelChanges";
 import {
@@ -38,7 +40,9 @@ import { SuggestionFailure, SuggestionUnavailable } from "./SuggestionStatus";
 
 /**
  * What the content area shows; the source a decision sends never depends on it. A design file
- * also offers its before and after rendered (SPEC-024 REQ-186, SPEC-035 D8), shown first.
+ * also offers its before and after rendered (SPEC-024 REQ-186, SPEC-035 D8), shown first. A file an
+ * extension draws offers its before and after in the extension's viewer (SPEC-035 T14) too; the
+ * text diff stays its first view.
  */
 type Display = "preview" | "changes" | "before" | "after" | "current";
 
@@ -63,7 +67,7 @@ const maximumFontSize = 28;
  * marks, and the arrow keys move between them; the shown file has a header (its name, counts,
  * Accept for an added, deleted or renamed file, In document), the view (Preview for a design,
  * Changes, Before, After, Current when the core retained a current file), unified or side by side
- * and zoom, and the content. `[` and `]` (or `K` and `J`) step to the previous and next change,
+ * and zoom, and the content (the extension's own viewer in Preview for a file an extension draws). `[` and `]` (or `K` and `J`) step to the previous and next change,
  * across files. It cannot close while a decision is in flight. Selection starts at `initialPath`
  * (the file whose row was clicked) or the first file and returns to the first file when the
  * suggestion changes. A caller may name the decision it opened for in the title.
@@ -175,6 +179,7 @@ function ReviewContent({
   const changes = reviewChanges(entries);
   const decided = isDecided(presentation);
   const designs = useDesignReviewScreens(summary.proposal_id, paths.some(mayBeDesign));
+  const viewers = useReviewViewers(summary.proposal_id);
   const designSpecificationId = designs.views?.specification_id ?? summary.specification_id;
   // Preview when the file is a design, else Changes: the first view of a file.
   const [selection, setSelection] = useState<{
@@ -230,8 +235,12 @@ function ReviewContent({
       : (designs.views.screens.find(
           (candidate) => candidate.relative_path === entry.path && candidate.kind === entry.kind,
         ) ?? null);
+  // A file an extension draws; a design is drawn by its own rendered review.
+  const extensionViewer = screen === null ? previewViewer(viewers, current.path) : null;
+  const extensionSides = file === undefined || extensionViewer === null ? [] : previewSides(file);
+  const hasExtensionPreview = extensionViewer !== null && extensionSides.length > 0;
   const segments: { value: Display; label: string }[] = [
-    ...(screen === null ? [] : [{ value: "preview" as const, label: "Preview" }]),
+    ...(screen === null && !hasExtensionPreview ? [] : [{ value: "preview" as const, label: "Preview" }]),
     { value: "changes", label: "Changes" },
     ...(file?.before_source == null ? [] : [{ value: "before" as const, label: "Before" }]),
     ...(file?.after_source == null ? [] : [{ value: "after" as const, label: "After" }]),
@@ -423,7 +432,9 @@ function ReviewContent({
               )}
               <span className="proposal-decisions-spacer" />
               {display === "preview" ? (
-                <SizeControl size={renderedSize.size} scale={1} compact onChange={renderedSize.setSize} />
+                screen !== null && (
+                  <SizeControl size={renderedSize.size} scale={1} compact onChange={renderedSize.setSize} />
+                )
               ) : (
                 <>
                   <IconButton
@@ -458,6 +469,15 @@ function ReviewContent({
                   size={renderedSize.size}
                   compact={false}
                   onDeclaredWidth={renderedSize.declare}
+                />
+              )}
+              {display === "preview" && extensionViewer !== null && (
+                <ExtensionPreview
+                  key={`${summary.proposal_id}:${current.path}`}
+                  proposalId={summary.proposal_id}
+                  specificationId={viewers?.specification_id ?? summary.specification_id}
+                  viewer={extensionViewer}
+                  sides={extensionSides}
                 />
               )}
               {entry !== undefined && display === "changes" && (

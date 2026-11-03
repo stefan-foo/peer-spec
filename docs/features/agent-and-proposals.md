@@ -619,14 +619,14 @@ not one transaction: a refusal stops the remaining decisions and stays visible. 
 switches out of Source. Controls use semantic buttons and polite decision announcements, with no review animation;
 an inline change is a ring card with "Agent · suggested change", **In discussion**, **Reject** and **Accept**.
 
-**Review** (and **Review exact source** on a one-line record) opens the review page (SPEC-035 D8). Its toolbar names the state and what changed ("3 files changed", "+n −m", "n left", "Revised suggestion" for a reconciliation successor) and holds the whole-change actions: **Reject all**, **Refresh** and **Accept all**, or **Undo all** once applied, and **Close**. Below the rationale, the file list on the left shows each file with its icon, name and dimmed folder, "+n −m" and its A, D or R mark; the arrow keys move between files. The shown file has a header (its name, counts, **Accept** for an added, deleted or renamed file, **In document**) and a view: **Preview** for a design, **Changes**, **Before**, **After** and (when retained) **Current**, then **Unified** or **Side by side** and zoom. Changes show each changed passage with its context, a small **Accept** on the passage, the unchanged lines between passages folded behind **Show n lines** and the part of a line that differs marked. `[` and `]` (or `K` and `J`) step to the previous and next change across files. Activity's changes view remains available as well.
+**Review** (and **Review exact source** on a one-line record) opens the review page (SPEC-035 D8). Its toolbar names the state and what changed ("3 files changed", "+n −m", "n left", "Revised suggestion" for a reconciliation successor) and holds the whole-change actions: **Reject all**, **Refresh** and **Accept all**, or **Undo all** once applied, and **Close**. Below the rationale, the file list on the left shows each file with its icon, name and dimmed folder, "+n −m" and its A, D or R mark; the arrow keys move between files. The shown file has a header (its name, counts, **Accept** for an added, deleted or renamed file, **In document**) and a view: **Preview** for a design or a file an extension draws, **Changes**, **Before**, **After** and (when retained) **Current**, then **Unified** or **Side by side** and zoom. Changes show each changed passage with its context, a small **Accept** on the passage, the unchanged lines between passages folded behind **Show n lines** and the part of a line that differs marked. `[` and `]` (or `K` and `J`) step to the previous and next change across files. Activity's changes view remains available as well.
 
 Which decisions are possible, and why not, comes from the core (`proposal_presentation`); every
 decision carries the exact evidence shown, and the core checks it again. After a decision the
 suggestion is read again. A failed decision is reconciled by reading it again, but never advances
 review navigation or continues bulk decisions. When the core refuses an acceptance because the
 volume cannot be written safely, accepting is unavailable with its reason; Reject stays available
-and exact-source Refresh asks again. Not in the desktop app yet: a Preview of extension files, a per-file Undo,
+and exact-source Refresh asks again. Not in the desktop app yet: a per-file Undo,
 cross-window Show in document, frame-focused bracket shortcuts, and write availability before
 an acceptance is tried (SPEC-008 T1.8).
 
@@ -671,6 +671,22 @@ under the design view's rules, rendering the proposal's recorded bytes for the f
 the project's current files for the rest; in a project that is not trusted no script runs, so there
 are no outlines and no scroll sync. Accept, Reject, Undo and the per-block **Accept** (in Changes)
 work as for any file.
+
+### Preview of extension files (desktop)
+
+A file an extension draws has
+a **Preview** in the review page, next to **Changes**, **Before** and **After**: the extension's own viewer for the
+file's before and after side by side (an added file shows only its after side and a deleted one only its before side).
+**Changes** stays the first view; Preview runs the extension's program only when you choose it. Each side is the viewer in
+review mode: it is given that side's text, cannot save, edit or ask your agent anything, and the file is not read from
+disk. Its requests go to the core (`plugin_review_request`), which reads that side's retained text from the suggestion
+and runs the extension's program on it, but only for the request methods the extension names in `preview_methods` of its
+viewer in `plugin.toml` (each method must be read-only). Anything else the viewer asks, such as starting a render or changing the extension's
+settings, is answered with an error. An extension whose viewer makes requests but names no preview method has no
+Preview, nor does a file no enabled extension draws; the text views remain. The same page opens for a pending
+suggestion and for a change the agent made in place; the sides are the recorded ones, whatever the file holds now.
+Focused validation: `node scripts/e2e/run.mjs review-extension-preview` (after `pwsh scripts/run-desktop.ps1 -BuildOnly`);
+`pwsh scripts/test-core.ps1 -p peer-spec-core plugins::`; from `desktop/`, `npx vitest run src/features/review/extensionPreviewModel.test.ts src/features/reader/PluginViewerFrame.test.ts`.
 
 Focused validation: `node scripts/e2e/run.mjs design-review design-create` (after
 `pwsh scripts/run-desktop.ps1 -BuildOnly`); `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design_protocol design::review`.

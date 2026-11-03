@@ -55,6 +55,7 @@ linux-x86_64 = "bin/linux-x86_64/hello-viewer"
 suffix = ".hello.json"
 entry = "viewer/viewer.html"
 requests = true                # optional, default false: the viewer may call PeerSpecViewer.request
+preview_methods = ["analyze"]  # optional, needs requests: the methods answered while the viewer draws one side of a change
 
 [[contributes.validators]]     # Accept waits until the program finds no error in a proposed file
 suffix = ".hello.json"          # must also be claimed by one of this extension's viewers
@@ -65,6 +66,7 @@ suffix = ".hello.json"          # must also be claimed by one of this extension'
 text = "This project uses the example viewer (*.hello.json)."   # 1 to 1,000 characters, one line of plain text
 ```
 
+- `preview_methods` is a one-line array of at most 16 distinct request methods and needs `requests = true`; see [Review previews](#review-previews).
 - `[program]`, `requests = true`, `validators`, `agent_tools` and `agent_notes` need `kind = "program"`. A program
   extension needs `[program]`; viewers are optional.
 - The program for the computer that installs the package must be in it. A package without a program for that computer
@@ -165,6 +167,15 @@ method, the params and the document's saved text, and answers `{type: "peer-spec
 carrying the message. `method` matches `^[a-z][a-z0-9_.-]{0,63}$`, `params` is JSON of at most 1 MiB, and at most four
 requests wait at once; more are refused at once. A request made while the file changes is refused; ask again after the
 next load.
+
+### Review previews
+
+When an agent changes a file the viewer draws, the review page can show the file's before and after, each in your viewer.
+The viewer is loaded as for any document (`path`, `source`, `revision`), but the text is one side of the change, not a file
+on disk, and it has no save, reference or refine actions. Its `request` calls go to the program with that side's text,
+and only for the methods named in `preview_methods`; any other method is rejected with an error message. Name only
+methods that read the document they are sent (no jobs, no settings). A viewer without `requests` is previewed from its
+load alone; one with `requests` and no `preview_methods` is not previewed. View state is not kept for a side.
 
 ### View state and preferences
 
