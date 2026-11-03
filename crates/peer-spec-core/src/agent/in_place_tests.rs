@@ -160,8 +160,15 @@ fn await_run(app: &Workbench, run_id: &str, ready: impl Fn(&AgentRun) -> bool) -
 }
 
 /// Runs one Request edit turn of the person's latest message whose fake agent writes `writes`
-/// (path, text) in the specification folder, and waits for its end.
+/// (path, text) in its working folder, and waits for its end.
 fn edit_turn(app: &Workbench, fixture: &ProposalFixture, writes: &[(&str, &str)]) -> AgentRun {
+    let run = start_edit_turn(app, fixture);
+    finish_edit_turn(app, run, writes)
+}
+
+/// Starts a Request edit turn of the person's latest message and waits until its fake agent asks
+/// what to write: the turn holds its specification and its snapshot is taken.
+fn start_edit_turn(app: &Workbench, fixture: &ProposalFixture) -> AgentRun {
     let conversation = &fixture.conversation_id;
     let trigger = app.latest_human_message(conversation).unwrap().unwrap();
     let run = app
@@ -174,9 +181,13 @@ fn edit_turn(app: &Workbench, fixture: &ProposalFixture, writes: &[(&str, &str)]
             None,
         )
         .unwrap();
-    let run = await_run(app, &run.run_id, |run| {
+    await_run(app, &run.run_id, |run| {
         run.status == AgentRunStatus::WaitingForAnswers
-    });
+    })
+}
+
+/// Answers the turn `run` started by [`start_edit_turn`] with `writes` and waits for its end.
+fn finish_edit_turn(app: &Workbench, run: AgentRun, writes: &[(&str, &str)]) -> AgentRun {
     let request = run.question_request.unwrap();
     let draft = app
         .read_agent_question_draft(&run.run_id, &request.request_id)
@@ -326,9 +337,12 @@ fn a_turn_whose_change_cannot_be_recorded_says_so_on_its_run() {
     write(&other.join("a.md"), "a\n");
     let snapshot =
         take_snapshot(&root_of(&other), app.core.objects(), &Cancellation::new()).unwrap();
-    let root = root_of(&fixture.root.join("spec"));
-    assert!(record(&app.core, &run.run_id, &root, &snapshot).is_err());
-    record_or_flag(&app.core, &run.run_id, &root, &snapshot);
+    let baseline = TurnBaseline {
+        root: root_of(&fixture.root.join("spec")),
+        snapshot: Mutex::new(snapshot),
+    };
+    assert!(record(&app.core, &run.run_id, &baseline).is_err());
+    record_or_flag(&app.core, &run.run_id, &baseline);
 
     let run = app.agent_run(&run.run_id).unwrap();
     assert_eq!(run.status, AgentRunStatus::Completed);
@@ -354,4 +368,108 @@ fn restoring_a_file_that_grew_too_large_to_read_asks_again_instead_of_failing() 
         other => panic!("expected the question, got {other:?}"),
     }
     assert_eq!(std::fs::read(fixture.root.join("spec/README.md")).unwrap(), big);
+}
+
+/// The `DocumentChanged` notices published after `after`, as (path, revision).
+fn document_notices(app: &Workbench, after: u64) -> Vec<(String, String)> {
+    app.core
+        .changes()
+        .notices_after(after)
+        .into_iter()
+        .filter_map(|notice| match notice.kind {
+            crate::ChangeKind::DocumentChanged {
+                relative_path,
+                revision,
+                ..
+            } => Some((relative_path, revision)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Peer Spec's own writes while an in-place turn runs (the person's own change and an accepted
+/// suggestion) are not the agent's: its turn change holds only what the agent wrote, its Undo
+/// keeps them, and the turn's end announces the agent's documents at once.
+#[test]
+fn writes_beside_an_in_place_turn_stay_out_of_its_change_and_its_undo() {
+    let (fixture, app) = in_place_setup();
+    let run = start_edit_turn(&app, &fixture);
+
+    // The person edits README.md and accepts a suggestion for rules.yaml meanwhile.
+    let readme = read(&fixture, "README.md");
+    crate::own_changes::write_own_change(
+        &app.core,
+        &fixture.specification_id,
+        "README.md",
+        &files::digest(readme.as_bytes()),
+        b"# Mine\n",
+        crate::own_changes::OwnChangeRecord {
+            kind: crate::own_changes::OwnChangeKind::OwnChange,
+            summary: "Mine".into(),
+            undoes: None,
+        },
+    )
+    .unwrap();
+    let suggestion = crate::review::test_support::publish_edits(
+        &app,
+        &fixture.run_id,
+        &uuid::Uuid::new_v4().to_string(),
+        None,
+        "Enable the rules",
+        vec![crate::review::test_support::ProposedEdit {
+            relative_path: "rules.yaml".into(),
+            expected_revision: files::digest(b"enabled: false\n"),
+            after_source: "enabled: true\n".into(),
+        }],
+    )
+    .unwrap();
+    fixture.accept(&app, &suggestion).unwrap();
+    assert_eq!(read(&fixture, "rules.yaml"), "enabled: true\n");
+
+    let before_end = app.core.changes().notices_after(0).last().map_or(0, |notice| notice.sequence);
+    let run = finish_edit_turn(&app, run, &[("notes.md", "# Agent notes\n")]);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{run:?}");
+    let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+    assert!(change.applied_in_place);
+    assert_eq!(change.affected_paths, ["notes.md"]);
+    assert!(
+        document_notices(&app, before_end)
+            .contains(&("notes.md".into(), files::digest(b"# Agent notes\n"))),
+        "the turn's end announces the agent's document"
+    );
+
+    let undone = app
+        .undo_turn_change(&change.proposal_id, &[], &UndoChoices::default())
+        .unwrap();
+    assert!(matches!(undone, TurnUndo::Undone { .. }));
+    assert!(!fixture.root.join("spec/notes.md").exists());
+    assert_eq!(read(&fixture, "README.md"), "# Mine\n");
+    assert_eq!(read(&fixture, "rules.yaml"), "enabled: true\n");
+}
+
+/// SPEC-035 D5 never applies to a joined specification: at Edit automatically its turn works in
+/// a private copy, the folder is not written, and the copy's change is applied when the turn ends,
+/// which sends it to the host as the guest's edit.
+#[test]
+fn a_joined_specifications_turn_works_in_a_copy_and_sends_its_change_to_the_host() {
+    let (fixture, app) = in_place_setup();
+    let session = crate::collaboration::replica::tests::bind_editor_replica(&fixture, &app);
+    // An agent edit of a joined specification needs a discussion shared with everyone.
+    fixture
+        .database()
+        .execute(
+            "UPDATE conversations SET visibility='everyone' WHERE id=?1",
+            [&fixture.conversation_id],
+        )
+        .unwrap();
+    let readme = read(&fixture, "README.md");
+    let run = edit_turn(&app, &fixture, &[("README.md", "# Agent\n")]);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{run:?}");
+    assert_eq!(read(&fixture, "README.md"), readme, "the host's folder is not written");
+    let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+    assert!(!change.applied_in_place);
+    assert_eq!(change.status, ProposalStatus::Pending);
+    let input = crate::collaboration::replica::tests::queued_input(&fixture, session);
+    assert_eq!(input["proposal"], change.proposal_id.as_str());
+    assert_eq!(input["edits"][0]["after_source"], "# Agent\n");
 }

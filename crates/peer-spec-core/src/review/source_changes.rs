@@ -352,25 +352,44 @@ pub(super) fn apply(
         });
         operation.application.entries.push(replacement.clone());
     }
-    admit(core, preview, root_path, &operation)?;
-    let applied = apply_prepared(journal, proposal, &root, root_path, &operation).and_then(|()| {
-        journal.with_store(|store| finalize(store, proposal, &mut operation, None, None))
-    });
-    match applied {
-        Ok(()) => {
-            let root = files::open_root(Path::new(root_path), Some(&proposal.root_identity));
-            staging::cleanup(journal, &mut operation, root)?;
-            publish_outcome(core, proposal, &operation)?;
-            Ok(Application::Applied)
-        }
-        Err(error) => settle_failure(
-            core,
-            proposal,
-            &mut operation,
-            error,
-            BlockedError::Recovery,
-        ),
-    }
+    // Beside a running in-place turn of the specification, its snapshot takes these files' new
+    // text, so the turn's change is only the agent's (SPEC-035 D5).
+    let written: Vec<_> = proposal
+        .entries
+        .iter()
+        .map(|entry| crate::agent::in_place::WrittenFile {
+            relative_path: &entry.relative_path,
+            before_digest: entry.before_digest.as_deref(),
+        })
+        .collect();
+    core.in_place_turns().write_beside_turn(
+        &proposal.summary.specification_id,
+        &written,
+        core.objects(),
+        || {
+            admit(core, preview, root_path, &operation)?;
+            let applied = apply_prepared(journal, proposal, &root, root_path, &operation)
+                .and_then(|()| {
+                    journal.with_store(|store| finalize(store, proposal, &mut operation, None, None))
+                });
+            match applied {
+                Ok(()) => {
+                    let root =
+                        files::open_root(Path::new(root_path), Some(&proposal.root_identity));
+                    staging::cleanup(journal, &mut operation, root)?;
+                    publish_outcome(core, proposal, &operation)?;
+                    Ok(Application::Applied)
+                }
+                Err(error) => settle_failure(
+                    core,
+                    proposal,
+                    &mut operation,
+                    error,
+                    BlockedError::Recovery,
+                ),
+            }
+        },
+    )
 }
 
 /// The admission transaction: revalidates the discussion, checkout, run authority, reservation

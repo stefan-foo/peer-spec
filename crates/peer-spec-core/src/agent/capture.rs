@@ -1060,8 +1060,9 @@ impl CaptureIdentity {
 
     /// Whether the copy's change of the run is applied when its turn ends, without review
     /// (SPEC-035 D1): a specification's Request edit turn that worked in a copy although its
-    /// access edits in place, which only an editing worker's turn does (an in-place turn has no
-    /// copy and publishes no proposal from one). Variations hold three alternatives of which the
+    /// access edits in place, which an editing worker's turn and a joined specification's turn do
+    /// (an in-place turn has no copy and publishes no proposal from one); a joined specification's
+    /// change is then sent to its host. Variations hold three alternatives of which the
     /// person keeps one (SPEC-024 REQ-230.4): applied as written, all three would land in the
     /// design, so they always wait for Keep this. A project discussion's turn is never applied
     /// automatically (SPEC-014 DD-09).
@@ -1100,14 +1101,24 @@ impl FrozenInput {
     }
 
     /// Whether a specification discussion's turn edits the real specification folder (SPEC-035
-    /// D5): its access edits in place and it is no design variations request, which always works
-    /// in a copy. The caller decides for its own context too: an editing worker always has a copy.
-    pub(super) fn edits_in_place(&self) -> bool {
+    /// D5): its access edits in place, it is no design variations request, which always works in a
+    /// copy, and the specification is this device's own. A joined specification
+    /// ([`crate::collaboration::replica::is_joined`]) is its host's: the turn works in a copy whose
+    /// change is applied when the turn ends ([`CaptureIdentity::applies_edits_automatically`]),
+    /// which sends it to the host. The caller decides for its own context too: an editing worker
+    /// always has a copy.
+    pub(super) fn edits_in_place(
+        &self,
+        connection: &rusqlite::Connection,
+    ) -> Result<bool, WorkbenchError> {
         let identity = self.manifest.identity();
-        self.manifest.specification_id.is_some()
-            && self.manifest.project.is_none()
+        let Some(specification_id) = &self.manifest.specification_id else {
+            return Ok(false);
+        };
+        Ok(self.manifest.project.is_none()
             && identity.access().edits_in_place()
             && !identity.is_variations()
+            && !crate::collaboration::replica::is_joined(connection, specification_id)?)
     }
 
     /// In a project discussion, the Pending creation proposal this admission froze (`None`
@@ -1995,7 +2006,8 @@ pub(super) fn freeze_prepared(
         editing_generation,
         ..
     } = owner_input;
-    // The discussion's access, else the seed of new discussions (SPEC-035 D2).
+    // The discussion's access, else the seed of new discussions (SPEC-035 D2), never Full access
+    // for another person's request: their message may not run commands on this device unasked.
     let access = match crate::conversations::preferences::for_conversation(
         &state.store.connection,
         conversation_id,
@@ -2004,6 +2016,11 @@ pub(super) fn freeze_prepared(
     {
         Some(access) => access,
         None => super::persistence::settings(&state.store)?.access,
+    };
+    let access = if trigger.author == Some(CapturedPerson::Owner) {
+        access
+    } else {
+        access.for_another_persons_request()
     };
     Ok(FrozenInput {
         submitted_at: Some(state.store.connection.query_row(

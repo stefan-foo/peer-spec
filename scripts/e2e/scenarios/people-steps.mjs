@@ -487,6 +487,8 @@ export async function withPeopleSession(app, scenario, body, { admit = true } = 
     };
     const session = {
       app,
+      /** The guest's app (its run directory, for a fake provider of its own). */
+      guestApp,
       host,
       guest,
       specification,
