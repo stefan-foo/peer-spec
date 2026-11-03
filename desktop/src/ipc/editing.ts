@@ -1,15 +1,5 @@
-import type { AgentEditPreferences, EditingOptions } from "../generated/bindings";
+import type { EditingOptions } from "../generated/bindings";
 import { call } from "./host";
-
-/** `agent_edit_preferences`: the saved approval default for agent edits. */
-export function agentEditPreferences(): Promise<AgentEditPreferences> {
-  return call("agent_edit_preferences");
-}
-
-/** `save_agent_edit_preferences`: replaces the approval default for requests made from now on. */
-export function saveAgentEditPreferences(preferences: AgentEditPreferences): Promise<null> {
-  return call("save_agent_edit_preferences", { preferences });
-}
 
 /** `editing_options`: the app defaults for how specifications run agent edits. */
 export function editingOptions(): Promise<EditingOptions> {

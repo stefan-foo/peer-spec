@@ -11,10 +11,10 @@ pub(super) fn merge(base: &str, proposed: &str, current: &str) -> Result<String,
     merge_checked(base, proposed, current)
         .map_err(|failure| WorkbenchError::Conflict(failure.message))
 }
-/// Matching failure distinguishes model-reconcilable correspondence from exhausted safety bounds.
+/// Why a change could not be relocated: lines that no longer correspond, or exhausted safety
+/// bounds. Either way the suggestion waits for review.
 pub(super) struct RelocationFailure {
     pub message: String,
-    pub eligible: bool,
 }
 pub(super) fn merge_checked(
     base: &str,
@@ -176,13 +176,11 @@ fn occurrences(text: &str, quote: &str) -> Vec<usize> {
 fn conflict(message: &str) -> RelocationFailure {
     RelocationFailure {
         message: message.into(),
-        eligible: true,
     }
 }
 fn limit(message: &str) -> RelocationFailure {
     RelocationFailure {
         message: message.into(),
-        eligible: false,
     }
 }
 

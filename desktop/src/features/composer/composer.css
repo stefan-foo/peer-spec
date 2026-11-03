@@ -354,22 +354,6 @@
   min-width: 7rem;
 }
 
-/* The approval mode is an icon chip that never shrinks; Full access is tinted as a caution (settings/approvals.css). */
-.composer-approvals {
-  display: inline-flex;
-  flex: none;
-}
-
-.composer-approvals-chip {
-  flex: none;
-  padding-inline: var(--space-2);
-}
-
-/* While the mode is read, an invisible chip of the default mode keeps its room. */
-.composer-approvals-pending {
-  visibility: hidden;
-}
-
 /*
  * Refine prompt: a quiet button in its own slot at the bottom of the field's end, so it never covers
  * the text or the field's scroll bar. The slot is kept while the field is empty (the text does not

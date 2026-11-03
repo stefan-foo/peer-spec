@@ -140,7 +140,7 @@ fn one_session_orders_asks_and_edits_without_coalescing_and_routes_answers() {
         .unwrap()
         .len();
     let result =
-        crate::agent::output::FinalOutput::parse("Only for the asking discussion", false).unwrap();
+        crate::agent::output::FinalOutput::parse("Only for the asking discussion").unwrap();
     crate::agent::output::commit(&app.core, &run, &result).unwrap();
     assert_eq!(
         app.list_messages(&fixture.conversation_id, 0)

@@ -20,12 +20,12 @@
 //! [`plan`], [`record_derivation`]); the run's terminal save [`release`]s it. Review decisions only
 //! mark the record ([`note_decision`]); the next turn's preparation acts on the mark.
 
+use crate::WorkbenchError;
 use crate::cancellation::Cancellation;
 use crate::files::{self, WalkExclusion};
 use crate::platform::{self, AccessMode, OpenRefusal};
 use crate::spec_path::SpecPath;
 use crate::storage::ObjectStore;
-use crate::WorkbenchError;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -88,7 +88,9 @@ pub(crate) enum WorkspaceOwner {
     Conversation(String),
     /// The specification's worker context in One session mode.
     Worker(String),
-    /// One reconciliation run's fresh context.
+    /// One reconciliation run's fresh context, recorded before conflict handling was removed
+    /// (SPEC-035 D6). Nothing creates one now; it is never current, so storage maintenance
+    /// removes it.
     Reconciliation(String),
 }
 
@@ -786,9 +788,9 @@ pub(crate) fn held_working_directory(
     run: &super::AgentRun,
 ) -> Result<Option<PathBuf>, WorkbenchError> {
     match load(connection, &run.context_id)? {
-        Some(record) if record.running_run_id.as_deref() == Some(run.run_id.as_str()) => {
-            Ok(Some(session_working_directory(data_directory, &run.context_id)?))
-        }
+        Some(record) if record.running_run_id.as_deref() == Some(run.run_id.as_str()) => Ok(Some(
+            session_working_directory(data_directory, &run.context_id)?,
+        )),
         _ => Ok(None),
     }
 }
@@ -1332,7 +1334,7 @@ pub(crate) enum PlannedPublication {
 /// proposal's; otherwise a proposal that names the carried proposal as predecessor only while it
 /// is pending, in the turn's discussion and carried (D17), and notes a carried proposal rejected
 /// meanwhile. A turn whose admission `selected` a proposal of its discussion (a refinement, whose
-/// workspace carries it, or a reconciliation) names that proposal as predecessor whatever its
+/// workspace carries it) names that proposal as predecessor whatever its
 /// state (REQ-102.9, REQ-102.10). `None` when the context's record is gone or no longer held by
 /// the turn (the context was closed while it ran): the turn publishes nothing.
 pub(crate) fn plan(
@@ -2158,8 +2160,7 @@ pub(crate) fn retention_records(
 
 /// One context's workspace as storage maintenance judges it. Its context is current while the
 /// owner still uses it: the discussion's open agent context, or the specification's worker
-/// context. A reconciliation context lives only as long as its run, which `running` and the
-/// maintenance check for live runs cover.
+/// context. A recorded reconciliation context is never current.
 pub(crate) fn retention_record(
     connection: &Connection,
     context_id: &str,
@@ -2219,7 +2220,7 @@ pub(crate) fn prepare_held_for_test(core: &crate::CoreState, run: &super::AgentR
         &run.run_id,
     )
     .unwrap();
-    // A context that already has a record (a worker's, a reconciliation's) keeps its owner.
+    // A context that already has a record (a worker's) keeps its owner.
     let owner = load(&*core.reads().unwrap(), &run.context_id)
         .unwrap()
         .map_or_else(

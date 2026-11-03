@@ -322,8 +322,8 @@ pub struct AgentRunInput {
     pub prompt: AgentInputText,
     /// The context entries in the order sent.
     pub entries: Vec<AgentInputEntry>,
-    /// The output contract, as pretty-printed JSON Schema; only a reconciliation turn sends one
-    /// (SPEC-026 D1).
+    /// The output contract, as pretty-printed JSON Schema. Only a reconciliation turn, run before
+    /// conflict handling was removed (SPEC-035 D6), sent one; no turn sends one now.
     pub output_schema: Option<AgentInputText>,
 }
 
@@ -335,7 +335,6 @@ pub(super) fn record_effective_input(
     capture: &Capture,
     prompt: &str,
     context: &Value,
-    output_schema: Option<&Value>,
 ) -> Result<(), WorkbenchError> {
     let entries = context
         .as_object()
@@ -352,9 +351,7 @@ pub(super) fn record_effective_input(
             .then(|| String::from(continuity::DEVELOPER_INSTRUCTIONS).into()),
         prompt: String::from(prompt).into(),
         entries,
-        output_schema: output_schema
-            .map(|schema| serde_json::to_string_pretty(schema).map(AgentInputText::from))
-            .transpose()?,
+        output_schema: None,
     };
     let run_root = capture.directory.parent().ok_or_else(|| {
         WorkbenchError::RecoveryRequired("The run's capture has no run folder.".into())

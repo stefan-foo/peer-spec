@@ -100,33 +100,20 @@ fn diagram_defaults_at(
     Ok(result)
 }
 
+/// The file of the model and reasoning new discussions start with (SPEC-035 D2): saved from
+/// Settings and from a discussion's composer when its model changes.
+pub(crate) const DISCUSSION_DEFAULTS_FILE: &str = "inline-chat-defaults.json";
+
 fn discussion_defaults_at(
     store: &crate::storage::Store,
 ) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
-    let path = store.directory.join("inline-chat-defaults.json");
+    let path = store.directory.join(DISCUSSION_DEFAULTS_FILE);
     if path.try_exists()? {
         let defaults = InlineChatDefaults::read_stored(&path)?;
         defaults.validate()?;
         return Ok(Some(defaults));
     }
     crate::agent::saved_default_model(store)
-}
-
-/// Personal edit approval, captured at run admission; missing settings retain explicit review.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct AgentEditPreferences {
-    pub automatically_apply: bool,
-}
-
-pub(crate) fn agent_edit_preferences(
-    store: &crate::storage::Store,
-) -> Result<AgentEditPreferences, WorkbenchError> {
-    let path = store.directory.join("agent-edits.json");
-    if !path.try_exists()? {
-        return Ok(AgentEditPreferences::default());
-    }
-    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }
 
 /// The look-again switch's default for this person on this device (SPEC-024 D14, REQ-185.5):
@@ -675,24 +662,6 @@ fn reading_history(store: &crate::storage::Store) -> Result<ReadingHistory, Work
 }
 
 impl Workbench {
-    /// Reads approval independently of provider and presentation choices; corrupt settings fail.
-    pub fn agent_edit_preferences(&self) -> Result<AgentEditPreferences, WorkbenchError> {
-        agent_edit_preferences(&self.writer()?.store)
-    }
-
-    /// Atomically saves approval for future edit requests without changing already admitted runs.
-    pub fn save_agent_edit_preferences(
-        &self,
-        preferences: AgentEditPreferences,
-    ) -> Result<(), WorkbenchError> {
-        let state = self.writer()?;
-        state.save_personal_settings(
-            "agent-edits.json",
-            &serde_json::to_vec_pretty(&preferences)?,
-            SettingsArea::AgentEdits,
-        )
-    }
-
     /// The look-again switch's default for new design requests (SPEC-024 D14); on until saved
     /// otherwise. Errors: a saved file that is not a valid preference.
     pub fn design_look_again(&self) -> Result<DesignLookAgainPreference, WorkbenchError> {
@@ -808,7 +777,7 @@ impl Workbench {
     /// Invalid saved data is reported rather than silently replaced.
     pub fn inline_chat_defaults(&self) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
         let state = self.writer()?;
-        let path = state.store.directory.join("inline-chat-defaults.json");
+        let path = state.store.directory.join(DISCUSSION_DEFAULTS_FILE);
         if !path.try_exists()? {
             return Ok(None);
         }
@@ -825,7 +794,7 @@ impl Workbench {
         defaults.validate()?;
         let state = self.writer()?;
         state.save_personal_settings(
-            "inline-chat-defaults.json",
+            DISCUSSION_DEFAULTS_FILE,
             &serde_json::to_vec_pretty(&defaults)?,
             SettingsArea::InlineChatDefaults,
         )
@@ -927,49 +896,12 @@ impl Workbench {
 mod tests {
     use super::*;
 
-    #[test]
-    fn agent_edit_approval_survives_restart_and_other_settings_saves() {
-        let root =
-            std::env::temp_dir().join(format!("peer-edit-approval-{}", uuid::Uuid::new_v4()));
-        let app = Workbench::new(root.to_str().unwrap()).unwrap();
-        assert!(!app.agent_edit_preferences().unwrap().automatically_apply);
-        let approval = AgentEditPreferences {
-            automatically_apply: true,
-        };
-        app.save_agent_edit_preferences(approval.clone()).unwrap();
-        app.save_presentation_preferences(PresentationPreferences::default())
-            .unwrap();
-        app.save_inline_chat_defaults(InlineChatDefaults {
-            model: crate::agent::ModelRef::codex("fixture"),
-            reasoning_effort: "high".into(),
-        })
-        .unwrap();
-        drop(app);
-        let app = Workbench::new(root.to_str().unwrap()).unwrap();
-        assert_eq!(app.agent_edit_preferences().unwrap(), approval);
-        app.save_agent_edit_preferences(AgentEditPreferences::default())
-            .unwrap();
-        assert!(!app.agent_edit_preferences().unwrap().automatically_apply);
-        for invalid in [r#"{}"#, r#"{"automatically_apply":"true"}"#] {
-            std::fs::write(root.join("agent-edits.json"), invalid).unwrap();
-            assert!(app.agent_edit_preferences().is_err());
-        }
-        // A field another build wrote is ignored.
-        std::fs::write(
-            root.join("agent-edits.json"),
-            r#"{"automatically_apply":true,"unknown":true}"#,
-        )
-        .unwrap();
-        assert!(app.agent_edit_preferences().unwrap().automatically_apply);
-        drop(app);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
     /// SPEC-013 D8: automatic update checks are on by default, stay off across a restart once
     /// turned off, and an invalid file is refused rather than read as on.
     #[test]
     fn update_checks_are_on_by_default_and_remembered() {
-        let root = std::env::temp_dir().join(format!("peer-update-checks-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("peer-update-checks-{}", uuid::Uuid::new_v4()));
         let app = Workbench::new(root.to_str().unwrap()).unwrap();
         assert!(app.update_checks().unwrap().automatic);
         app.save_update_checks(UpdateChecksPreference { automatic: false })
@@ -977,7 +909,11 @@ mod tests {
         drop(app);
         let app = Workbench::new(root.to_str().unwrap()).unwrap();
         assert!(!app.update_checks().unwrap().automatic);
-        for invalid in [r#"{}"#, r#"{"automatic":"no"}"#, r#"{"automatic":true,"x":1}"#] {
+        for invalid in [
+            r#"{}"#,
+            r#"{"automatic":"no"}"#,
+            r#"{"automatic":true,"x":1}"#,
+        ] {
             std::fs::write(root.join(UPDATE_CHECKS_FILE), invalid).unwrap();
             assert!(app.update_checks().is_err(), "{invalid}");
         }
@@ -1418,7 +1354,9 @@ mod tests {
         // A file saved before the discussion width existed keeps loading, with Fluid.
         let mut old = serde_json::to_value(&preferences).unwrap();
         old.as_object_mut().unwrap().remove("discussion_measure");
-        old.as_object_mut().unwrap().remove("discussion_width_percent");
+        old.as_object_mut()
+            .unwrap()
+            .remove("discussion_width_percent");
         std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
         let loaded = app.presentation_preferences().unwrap();
         assert_eq!(loaded.discussion_measure, DiscussionMeasure::Fluid);

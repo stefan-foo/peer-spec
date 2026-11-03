@@ -3,6 +3,7 @@
 use super::*;
 use crate::agent::AgentActionIntent;
 use crate::{Workbench, review::test_support::ProposalFixture};
+use serde_json::Value;
 
 /// Saves a default model whose Codex executable is missing, as `settings.toml` in the fixture's
 /// state directory (SPEC-021 layout).
@@ -166,9 +167,11 @@ fn acknowledged_comment_resumes_without_repeating_its_request() {
         )
         .unwrap()
         .message_version;
-        let admission =
-            crate::agent::capture::AdmissionContext::prepare(state.core(), &fixture.conversation_id)
-                .map(crate::agent::capture::AdmissionContext::repeating);
+        let admission = crate::agent::capture::AdmissionContext::prepare(
+            state.core(),
+            &fixture.conversation_id,
+        )
+        .map(crate::agent::capture::AdmissionContext::repeating);
         let frozen = crate::agent::capture::freeze_prepared(
             &state,
             &fixture.conversation_id,
@@ -397,8 +400,8 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
             AgentActionIntent::Answer,
         ),
     );
-    let suggestion = FinalOutput::parse("Fixture changes ready", false).unwrap();
-    let answer = FinalOutput::parse("Fixture answer only", false).unwrap();
+    let suggestion = FinalOutput::parse("Fixture changes ready").unwrap();
+    let answer = FinalOutput::parse("Fixture answer only").unwrap();
     commit(&app.core, &answer_run, &answer).unwrap();
     assert!(
         crate::review::test_support::publish_edits(

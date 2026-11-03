@@ -242,7 +242,9 @@ fn require_ready(
     }
     let executable = resolve(program)
         .filter(|path| launchable(path))
-        .ok_or_else(|| not_ready("it is not installed, or its saved path is not the native program."))?;
+        .ok_or_else(|| {
+            not_ready("it is not installed, or its saved path is not the native program.")
+        })?;
     let version = state.opencode_servers().version(&executable, || {
         let (success, bytes) = check::run(
             "OpenCode",
@@ -270,7 +272,7 @@ fn require_ready(
 
 /// Runs one admitted OpenCode turn with its Web access switch: 1.x through the ACP turn driver
 /// with OpenCode's isolated launch and its `peer-spec` agent mode, 2.x on the shared server
-/// ([`server::turn`]). Reconciliation is refused before the program starts.
+/// ([`server::turn`]).
 pub(in crate::agent) fn turn(
     state: &Arc<CoreState>,
     run: &mut AgentRun,
@@ -280,11 +282,6 @@ pub(in crate::agent) fn turn(
     commands: &mpsc::Receiver<Command>,
 ) -> Result<FinalOutput, WorkbenchError> {
     stop.check()?;
-    if capture.is_reconciliation()? {
-        return Err(unavailable(
-            "OpenCode cannot run reconciliation turns in Peer Spec yet. No agent turn was started.",
-        ));
-    }
     let settings = persistence::settings_at(state.directory())?;
     let (executable, transport) = require_ready(
         state,

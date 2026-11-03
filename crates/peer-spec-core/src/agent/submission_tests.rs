@@ -406,7 +406,8 @@ fn a_suggested_reply_is_sent_once_and_refused_once_stale() {
                 },
                 reasoning_effort: "low".into(),
             }),
-            automatically_apply_edits: None,
+            access: None,
+            commands_allowed: false,
         },
     )
     .unwrap();

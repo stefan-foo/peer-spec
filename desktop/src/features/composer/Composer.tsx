@@ -67,7 +67,6 @@ import { ComposerAttachments } from "./ComposerAttachments";
 import { ExcerptReplyChips } from "./ExcerptReplyChips";
 import { draftOwner } from "./composerSession";
 import { chooseCompact, compactUnavailableText, isCompactCommand } from "./compactCommand";
-import { ComposerApprovals } from "./ComposerApprovals";
 import { ComposerOptions, type LookAgainOption } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
@@ -696,8 +695,7 @@ export function Composer({
               picker.current?.click();
             }}
           />
-          {/* The approval mode belongs to the chosen model's provider, whether or not the model is a choice. */}
-          {showsAgentControls && <ComposerApprovals provider={chosen?.provider ?? null} />}
+          {/* T5: the discussion's Access menu (SPEC-035 D2) takes the place of the removed approval chip. */}
           {/* The controls at the end wrap below the others as one group when the panel is narrow. */}
           <span className="composer-controls-end">
             {refining && (

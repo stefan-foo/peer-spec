@@ -5,7 +5,6 @@ use crate::review::test_support::ProposalFixture;
 /// The approval policy and reviewer a discussion turn requests with auto review off.
 const PERSON: (&str, &str) = ("on-request", "user");
 /// The approval policy and reviewer a discussion turn requests with auto review on.
-const AUTO_REVIEW: (&str, &str) = ("on-request", "auto_review");
 /// The approval policy of a refinement thread, which sets no reviewer (Codex reports its default).
 const NEVER: (&str, &str) = ("never", "user");
 
@@ -245,8 +244,8 @@ fn persistent_thread_resumes_after_reopen_with_only_new_content_and_immutable_au
 }
 
 /// SPEC-026 D6 (probe 4): every thread opening sets web search explicitly, and web off also
-/// turns apps off; switching it between turns resumes the same context. So does switching auto
-/// review: the approval reviewer is set per thread and verified, but not part of the boundary.
+/// turns apps off; switching it between turns resumes the same context. The approval policy and
+/// reviewer are set per thread and verified.
 #[test]
 fn web_access_is_set_per_thread_and_switching_it_keeps_the_context() {
     let fixture = ProposalFixture::new();
@@ -254,7 +253,7 @@ fn web_access_is_set_per_thread_and_switching_it_keeps_the_context() {
     let run = app.agent_run(&fixture.run_id).unwrap();
     bind_context(&app, &run);
     let capture = captured(&app, &run);
-    let provider = Provider::with_approvals(&fixture.root, "ok", PERSON, AUTO_REVIEW);
+    let provider = Provider::with_approvals(&fixture.root, "ok", PERSON, PERSON);
     let first = establish_with(
         &app,
         &run,
@@ -274,7 +273,7 @@ fn web_access_is_set_per_thread_and_switching_it_keeps_the_context() {
         &off_capture,
         &provider,
         false,
-        policy::Approvals::AutoReview,
+        policy::Approvals::Person,
     )
     .unwrap();
     assert_eq!(first["thread"]["id"], resumed["thread"]["id"]);
@@ -310,7 +309,7 @@ fn web_access_is_set_per_thread_and_switching_it_keeps_the_context() {
                 "thread/resume".to_owned(),
                 json!({"web_search": "disabled", "features": {"apps": false}}),
                 json!("on-request"),
-                json!("auto_review")
+                json!("user")
             ),
         ]
     );
@@ -991,15 +990,11 @@ fn extension_tool_changes_preserve_other_codex_security_checks() {
         .verify_requested(&requested(&switch_off))
         .unwrap();
     for (bound, next) in [(&switch_off, &with_tools), (&with_tools, &switch_off)] {
-        assert!(
-            recorded(bound)
-                .extension_tools_changed(&requested(next))
-                .unwrap()
-        );
+        assert!(recorded(bound).needs_replacement(&requested(next)).unwrap());
         let mut unsafe_next = requested(next);
         unsafe_next["cwd"] = json!("/different");
         assert!(matches!(
-            recorded(bound).extension_tools_changed(&unsafe_next),
+            recorded(bound).needs_replacement(&unsafe_next),
             Err(WorkbenchError::ContextRefused(_))
         ));
         let mut user_server_changed = requested(next);
@@ -1011,10 +1006,16 @@ fn extension_tool_changes_preserve_other_codex_security_checks() {
                 "{command=\"/another-provider\",args=[]}"
             ]));
         assert!(matches!(
-            recorded(bound).extension_tools_changed(&user_server_changed),
+            recorded(bound).needs_replacement(&user_server_changed),
             Err(WorkbenchError::ContextRefused(_))
         ));
     }
+    // SPEC-035 D2: turning full access on or off replaces the context too, and a resume with
+    // it changed is refused.
+    let mut full = requested(&switch_off);
+    full["full_access"] = json!(true);
+    assert!(recorded(&switch_off).needs_replacement(&full).unwrap());
+    assert!(recorded(&switch_off).verify_requested(&full).is_err());
 }
 
 #[test]
