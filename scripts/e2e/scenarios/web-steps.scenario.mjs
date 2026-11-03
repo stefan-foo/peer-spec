@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
 import { CLAUDE_CHOICE, ask, installFakeClaude, installFakeProvider } from "./fake-provider.mjs";
-import { addFixtureProject, openFixtureDocument, openProviderDetails, PANEL_THREAD } from "./fixture-project.mjs";
+import { addFixtureProject, openFixtureDocument, PANEL_THREAD } from "./fixture-project.mjs";
 import { TRANSCRIPT, fixtureSpecification, openDiscussionRow, sendMessage, transcriptShows } from "./conversation-steps.mjs";
 
 export const name = "web-steps";
@@ -34,7 +34,6 @@ async function setWebAccess(window, on, screenshot) {
   await window.clickByName("Providers", { role: "option" });
   await window.waitForSelector(".settings-view .provider-layout [role=option]:nth-child(2)");
   await window.click(".settings-view .provider-layout [role=option]:nth-child(2)");
-  await openProviderDetails(window);
   await window.waitForSelector(SWITCH);
   const checked = () => window.evaluate(`document.querySelector(${JSON.stringify(SWITCH)})?.getAttribute("aria-checked")`);
   await window.waitUntil("the web switch to show its saved value", async () => (await checked()) === "true", { timeout: 20_000 });

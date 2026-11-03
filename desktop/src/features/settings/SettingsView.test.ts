@@ -116,10 +116,11 @@ describe("full-window Settings", () => {
     ]) {
       expect(found(provider)).toEqual(["Providers"]);
     }
+    expect(found("Auto review")).toEqual(["Providers"]);
     for (const models of ["Default models", "Discussions", "Diagram repair", "Refresh models"]) {
       expect(found(models)).toEqual(["Models"]);
     }
-    for (const agent of ["Edit automatically", "Full access", "Instructions", "Let others talk to my agent"]) {
+    for (const agent of ["Specification changes", "Apply directly", "Instructions", "Let others talk to my agent"]) {
       expect(found(agent)).toEqual(["Agent"]);
     }
     // The refiner has a model only; the default agent mode is chosen per specification.

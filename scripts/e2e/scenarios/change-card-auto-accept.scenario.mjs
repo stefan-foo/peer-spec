@@ -1,4 +1,4 @@
-// SPEC-020 SCN-397 and D9 with SPEC-035 D5: at Edit automatically, in two discussions of one app.
+// SPEC-020 SCN-397 and D9 with SPEC-035 D5: with Apply directly, in two discussions of one app.
 // Applied: the agent edits in place; its turn change's card reads Accepted with every changed file listed.
 // Once someone writes after it the card folds to one line; a click shows it again.
 // Deleted: a change that deletes a file (design.md) is applied in place too (nothing is held any more). Its
@@ -22,7 +22,7 @@ import {
 
 export const name = "change-card-auto-accept";
 export const description =
-  "at Edit automatically, an in-place change shows its card open with the file rows, folds to one line after a later message and opens again on a click; deleting design.md is applied in place and Undo on its card brings the file back";
+  "with Apply directly, an in-place change shows its card open with the file rows, folds to one line after a later message and opens again on a click; deleting design.md is applied in place and Undo on its card brings the file back";
 
 const CARD = `${PANEL_THREAD} .proposal-card`;
 const DELETE_REQUEST = "Remove the design document";

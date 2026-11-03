@@ -111,8 +111,11 @@ export async function run(app) {
   await window.waitUntil("the agent's turn", () => turnStarts(requests).length === 1, { timeout: 60_000 });
 
   const message = await newestRequestMessage(window, specification.id);
-  check(message.design_pictures.length === 1, `The message has ${JSON.stringify(message.design_pictures)}; expected one picture.`);
-  const [picture] = message.design_pictures;
+  // One picture of the screen, plus a close-up of each pointed place.
+  const screens = message.design_pictures.filter((item) => item.place === null);
+  check(screens.length === 1 && message.design_pictures.every((item) => item.place === null || item.place >= 1),
+    `The message has ${JSON.stringify(message.design_pictures)}; expected one screen picture and close-ups of places.`);
+  const [picture] = screens;
   check(picture.screen_path === SELECT && "Attached" in picture.content, `The picture is ${JSON.stringify(picture)}.`);
   const attachment = message.attachments.find((item) => item.id === picture.content.Attached.attachment_id);
   check(attachment !== undefined, "The picture's attachment is not on the message.");
@@ -134,8 +137,8 @@ export async function run(app) {
   const turn = turnStarts(requests)[0];
   check(JSON.stringify(turn).includes("peerspec_design_request"), "The turn does not carry the design request.");
   const images = turn.params.input.filter((item) => item.type === "localImage");
-  check(images.length === 1, `The turn input holds ${JSON.stringify(turn.params.input)}; expected one localImage.`);
-  check(existsSync(images[0].path) && readFileSync(images[0].path).equals(bytes), "The localImage is not the picture's bytes.");
+  check(images.length === message.design_pictures.length, `The turn input holds ${JSON.stringify(turn.params.input)}; expected one localImage per picture.`);
+  check(images.some((image) => existsSync(image.path) && readFileSync(image.path).equals(bytes)), "No localImage holds the screen picture's bytes.");
 
   // The message shows the thumbnail, named by its screen, at the transcript's size.
   await showPanelList(window);

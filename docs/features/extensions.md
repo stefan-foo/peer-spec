@@ -28,10 +28,10 @@ When an agent changes a file an extension draws, the review page offers **Previe
 
 A program extension's program runs only when its viewer asks it something about the file shown or when a proposal changes one of the files it checks; never just to draw a view. Each run gets the file's saved text, an empty folder that is removed afterwards and 10 seconds. A program that fails, answers something else or takes too long is reported as "<name> did not answer".
 
-Peer Spec checks the file after your agent's change and reports errors; at **Review changes** errors block acceptance. When an agent changes a file an enabled program extension checks:
+Peer Spec checks the file after your agent's change and reports errors; with **Review first** errors block acceptance. When an agent changes a file an enabled program extension checks:
 
-- At **Edit automatically** and **Full access** the change is already in the file. After the turn the extension checks the changed files, and the change shows the first error, for example **Problems found in this change: The extension found 3 problems in sample.hello.json. Line 12: …** **Undo** takes the change back.
-- At **Review changes** the extension checks the proposed text first. Any error it reports, or no answer, blocks Accept with the reason, for example **Cannot apply this suggestion: The extension found 3 problems in sample.hello.json. Line 12: …** The suggestion stays pending.
+- With **Apply directly** (and at **Full access**) the change is already in the file. After the turn the extension checks the changed files, and the change shows the first error, for example **Problems found in this change: The extension found 3 problems in sample.hello.json. Line 12: …** **Undo** takes the change back.
+- With **Review first** the extension checks the proposed text first. Any error it reports, or no answer, blocks Accept with the reason, for example **Cannot apply this suggestion: The extension found 3 problems in sample.hello.json. Line 12: …** The suggestion stays pending.
 
 Warnings alone never count. The answer for the same text is kept until the app quits.
 

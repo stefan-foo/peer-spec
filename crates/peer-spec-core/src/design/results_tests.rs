@@ -140,6 +140,7 @@ impl Fixture {
                 styles: BTreeMap::new(),
                 role: "button".into(),
                 name: "Pay now".into(),
+                component: None,
             },
         };
         let expected = self
@@ -156,7 +157,7 @@ impl Fixture {
                 DesignDraftInput {
                     body: String::new(),
                     preferences: ComposerPreferences {
-                        access,
+                        specification_changes: access.map(|access| access.specification_changes()),
                         ..ComposerPreferences::default()
                     },
                     visibility: DiscussionVisibility::Everyone,
@@ -880,7 +881,7 @@ fn auto_accept_leaves_variations_for_keep_this() {
     let fixture = Fixture::new();
     fixture.requested_turn_with(
         DesignAction::Describe,
-        Some(crate::agent::Access::EditAutomatically),
+        Some(crate::agent::Access::APPLY_DIRECTLY),
         edit(&[]),
     );
     assert_eq!(
@@ -891,7 +892,7 @@ fn auto_accept_leaves_variations_for_keep_this() {
     let fixture = Fixture::new();
     let (conversation_id, _, run) = fixture.requested_turn_with(
         DesignAction::Variations,
-        Some(crate::agent::Access::EditAutomatically),
+        Some(crate::agent::Access::APPLY_DIRECTLY),
         write_design(&varied(), &[]),
     );
     assert_eq!(

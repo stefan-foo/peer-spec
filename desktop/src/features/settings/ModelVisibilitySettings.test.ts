@@ -13,7 +13,7 @@ vi.mock("../../ipc/agentSettings", () => ({
   setProviderModelsShown: vi.fn(),
 }));
 
-const noProviders = { providers: [] as ProviderStatus[], onOpenProvider: vi.fn(), onClose: vi.fn() };
+const noProviders = { providers: [] as ProviderStatus[], onOpenProvider: vi.fn() };
 
 const picker: ModelPickerState = {
   models: [],

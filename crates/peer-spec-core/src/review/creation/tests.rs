@@ -82,7 +82,8 @@ impl Fixture {
         app.save_composer_preferences(
             &draft.id,
             crate::conversations::ComposerPreferences {
-                access: Some(crate::agent::Access::EditAutomatically),
+                mode: None,
+                specification_changes: Some(crate::agent::SpecificationChanges::ApplyDirectly),
                 commands_allowed: false,
                 ..Default::default()
             },
@@ -188,7 +189,7 @@ fn suggestion() -> Value {
 fn three_files_are_verified_pending_and_never_automatic_with_review_attention() {
     let fixture = Fixture::new();
     let app = fixture.app();
-    app.save_access_seed(crate::agent::Access::EditAutomatically)
+    app.save_default_access(crate::agent::Access::APPLY_DIRECTLY)
         .unwrap();
     let run = fixture.start(None, ComposerRecipient::OwnAgent, false);
     let run = fixture.finish(&run, None);

@@ -711,7 +711,10 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(preferences.to, ComposerRecipient::OwnAgent);
-        assert_eq!(preferences.access, None);
+        assert_eq!(
+            (preferences.mode, preferences.specification_changes),
+            (None, None)
+        );
         assert!(!preferences.commands_allowed);
         assert!(
             serde_json::from_value::<ComposerPreferences>(

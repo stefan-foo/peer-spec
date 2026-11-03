@@ -575,6 +575,51 @@ fn a_due_batch_refreshes_the_project_and_reports_changed_open_documents() {
     );
 }
 
+/// A specification without any Markdown file appears when its first file is written and is
+/// unavailable again when that file is removed: the watch reacts to every file, not to `.md`.
+#[test]
+fn a_non_markdown_file_makes_a_specification_appear_and_disappear() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let added = app
+        .add_project(
+            &fixture.path("project"),
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap();
+    let available = |app: &Workbench| {
+        app.list_catalog().unwrap().projects[0]
+            .specifications
+            .iter()
+            .filter(|specification| specification.available)
+            .count()
+    };
+    assert_eq!(available(&app), 1);
+
+    let started = Instant::now();
+    let file = fixture.path("project/specs/Data/export.csv");
+    fixture.write("project/specs/Data/export.csv", b"a,b");
+    app.core
+        .watch()
+        .note_at(&app.core, std::slice::from_ref(&file), started)
+        .unwrap();
+    assert_eq!(
+        run_due(&app, started + DEBOUNCE),
+        [project_owner(&added.project_id)]
+    );
+    assert_eq!(available(&app), 2);
+
+    std::fs::remove_file(&file).unwrap();
+    let removed = started + ms(10_000);
+    app.core
+        .watch()
+        .note_at(&app.core, std::slice::from_ref(&file), removed)
+        .unwrap();
+    run_due(&app, removed + DEBOUNCE);
+    assert_eq!(available(&app), 1);
+}
+
 /// Standalone specifications are refreshed as one owner, and their open documents are checked.
 #[test]
 fn a_standalone_batch_refreshes_standalone_specifications_and_open_documents() {
