@@ -67,6 +67,12 @@ pub(crate) const SIDE_CHAT_ATTRIBUTE: &str = "data-ps-side-chat";
 pub(crate) const OPTIONS_ATTRIBUTE: &str = "data-ps-options";
 pub(crate) const OPTION_ATTRIBUTE: &str = "data-ps-option";
 pub(crate) const OPTION_PREVIEW_ATTRIBUTE: &str = "data-ps-option-preview";
+/// The design context of an options block's previews in a design discussion (SPEC-035 T13,
+/// `design::option_previews`), on the block's `div`: standard padded base64 of a JSON object with
+/// the design's stylesheet text (`styles`, absent when over the limit), the classes of its `html`
+/// and `body` (`htmlClass`, `bodyClass`) and the place's size in CSS pixels (`width`, `height`).
+/// The renderer composes each preview's sandboxed frame from it.
+pub(crate) const OPTION_CONTEXT_ATTRIBUTE: &str = "data-ps-option-context";
 
 /// Longest reference path (asset, document or citation) in bytes.
 pub(crate) const MAXIMUM_REFERENCE_PATH_BYTES: u64 = 4_096;
@@ -142,6 +148,9 @@ pub(crate) const MAXIMUM_PERSON_COLOR: u64 = 7;
 pub(crate) const MAXIMUM_OPTIONS: u64 = 4;
 /// Longest preview of one option, in UTF-8 bytes before base64.
 pub(crate) const MAXIMUM_OPTION_PREVIEW_BYTES: u64 = 16_384;
+/// Longest design context of an options block's previews, in UTF-8 bytes of its JSON before
+/// base64.
+pub(crate) const MAXIMUM_OPTION_CONTEXT_BYTES: u64 = 65_536;
 
 /// The native diagnostic function the host calls on the renderer when it rejects a message.
 const REJECTION_REPORT_FUNCTION: &str = "peerSpecReportRejectedMessage";
@@ -181,6 +190,7 @@ const LIMITS: &[(&str, u64)] = &[
         MAXIMUM_INLINE_SLOT_MARKUP_CHARACTERS,
     ),
     ("maximumInlineSlots", MAXIMUM_INLINE_SLOTS),
+    ("maximumOptionContextBytes", MAXIMUM_OPTION_CONTEXT_BYTES),
     ("maximumOptionPreviewBytes", MAXIMUM_OPTION_PREVIEW_BYTES),
     ("maximumOptions", MAXIMUM_OPTIONS),
     ("maximumPersonColor", MAXIMUM_PERSON_COLOR),
@@ -1134,6 +1144,7 @@ pub fn document() -> String {
             "options": {
                 "attribute": OPTIONS_ATTRIBUTE,
                 "optionAttribute": OPTION_ATTRIBUTE,
+                "contextAttribute": OPTION_CONTEXT_ATTRIBUTE,
                 "previewAttribute": OPTION_PREVIEW_ATTRIBUTE,
             },
             "sourceMessage": {

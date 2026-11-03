@@ -1,5 +1,6 @@
 //! Saved Markdown presentation. Source bytes remain authoritative; HTML never grants file authority.
 use crate::collaboration::identity::KeyPin;
+use crate::design::option_previews::OptionPreviewContext;
 use crate::heading_anchor::{self, HeadingAnchor};
 use crate::peer_tokens::PeerTokenReader;
 use crate::platform::NameCase;
@@ -59,21 +60,31 @@ pub(crate) fn render_work_text(source: &str) -> String {
 ///
 /// The message's first options block outside quotes (`options_block`, SPEC-034 D10) becomes its
 /// cards or page card, with the options in `chosen` (0-based) marked as the person's choice; an
-/// invalid or later options block stays a code block that says why.
+/// invalid or later options block stays a code block that says why. `previews` is the design
+/// context of a design discussion its previews show in (`design::option_previews`).
 pub(crate) fn render_discussion_message(
     source: &str,
     tokens: &PeerTokenReader,
     references: &MessageReferences,
     chosen: Option<&[u32]>,
+    previews: Option<&OptionPreviewContext>,
 ) -> String {
-    render(source, MESSAGE_MARKDOWN, Some((tokens, references, chosen)))
+    render(
+        source,
+        MESSAGE_MARKDOWN,
+        Some((tokens, references, (chosen, previews))),
+    )
 }
 
-fn render(
-    source: &str,
-    extensions: Options,
-    readers: Option<(&PeerTokenReader, &MessageReferences, Option<&[u32]>)>,
-) -> String {
+/// The readers of a discussion message: its tokens, its references and, for its options block,
+/// the options chosen from it and the design context of its previews.
+type MessageReading<'a> = (
+    &'a PeerTokenReader,
+    &'a MessageReferences,
+    (Option<&'a [u32]>, Option<&'a OptionPreviewContext>),
+);
+
+fn render(source: &str, extensions: Options, readers: Option<MessageReading<'_>>) -> String {
     let mut literal_depth = 0;
     let mut quoted = 0usize;
     let mut wrappers = Vec::new();
@@ -84,7 +95,7 @@ fn render(
     let mut options_seen = false;
     let parser = Parser::new_ext(source, extensions).into_offset_iter();
     let events = parser.map(|(event, range)| {
-        if let Some((_, references, chosen)) = readers
+        if let Some((_, references, (chosen, previews))) = readers
             && options_source.is_some()
         {
             match event {
@@ -93,7 +104,8 @@ fn render(
                     let first = !options_seen;
                     options_seen = true;
                     return Event::Html(
-                        crate::options_block::markup(&block, first, references, chosen).into(),
+                        crate::options_block::markup(&block, first, references, chosen, previews)
+                            .into(),
                     );
                 }
                 Event::Text(text) => {
@@ -905,7 +917,7 @@ mod tests {
         let source = format!(
             "{command}\n\n`{command}`\n\n> {command}\n\n[wrong](peer-command:not/valid/path)"
         );
-        let html = super::render_discussion_message(&source, &tokens, &references, None);
+        let html = super::render_discussion_message(&source, &tokens, &references, None, None);
         assert_eq!(html.matches("class=\"peer-command\"").count(), 1, "{html}");
         assert!(html.contains(">/event-demo:design</span>"), "{html}");
         assert!(
