@@ -192,6 +192,7 @@ fn an_open_ended_request_may_be_answered_with_options_in_the_designs_context() {
         "when they are precise (\"make it blue\"), edit",
         "with the design's stylesheets at the place's size",
         "then apply it at the place",
+        "no description unless a preview cannot show it",
     ] {
         assert!(guide.contains(expected), "{expected}");
     }
