@@ -142,11 +142,12 @@ impl InPlaceHold<'_> {
     }
 }
 
-/// A file Peer Spec itself writes in a specification: its path and the digest it replaces
-/// (`None` when it adds the file).
+/// A file Peer Spec itself writes in a specification: its path and the digests the write may
+/// replace (`None` for an absent file): the one it was based on, or, for the recovery of an
+/// interrupted write, either side of that write, whichever the file holds now.
 pub(crate) struct WrittenFile<'a> {
     pub relative_path: &'a str,
-    pub before_digest: Option<&'a str>,
+    pub replaces: Vec<Option<&'a str>>,
 }
 
 impl InPlaceTurns {
@@ -195,11 +196,11 @@ impl InPlaceTurns {
 
     /// Runs `write`, Peer Spec's own write of `written` in `specification_id` (an accepted or
     /// automatically applied suggestion, a guest's edit, an Undo or Revert, the person's own
-    /// change), beside the specification's running in-place turn, if any. The turn's comparison
-    /// waits meanwhile; afterwards, whatever `write` returned, each written file the agent had not
-    /// changed yet (its snapshot entry is still the file's `before_digest`) is read again into the
-    /// snapshot, so the turn change never credits the write to the agent and its Undo restores
-    /// the newly written text. A file the agent changed first keeps the snapshot's text: the
+    /// change, the recovery of an interrupted one), beside the specification's running in-place
+    /// turn, if any. The turn's comparison waits meanwhile; afterwards, whatever `write` returned,
+    /// each written file the agent had not changed yet (its snapshot entry is one of the file's
+    /// `replaces`) is read again into the snapshot, so the turn change never credits the write to
+    /// the agent and its Undo restores the newly written text. A file the agent changed first keeps the snapshot's text: the
     /// write's own base check refused it, or it overlaps and the turn change shows it.
     ///
     /// Errors: `write`'s; storing a file's bytes in the object store.
@@ -250,7 +251,7 @@ impl TurnBaseline {
                 .iter()
                 .position(|entry| entry.relative_path == file.relative_path);
             let before = position.map(|index| snapshot.files[index].digest.as_str());
-            if before != file.before_digest {
+            if !file.replaces.contains(&before) {
                 continue;
             }
             if let Some(index) = position {
