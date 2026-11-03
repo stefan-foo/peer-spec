@@ -17,7 +17,7 @@ import {
   DIALOG,
   clickDialogField,
   SELECT,
-  SELECT_TOOL,
+  POINT_TOOL,
   blockedList,
   dialogState,
   enterDesignMode,
@@ -150,7 +150,7 @@ export async function run(app) {
       await part("SCN-485 / SCN-580 a Commenter guest sends a design request to Chat; the host sees its place and picture", async () => {
         await leaveDesignMode(guest);
         await openShownDesign(guest, SELECT);
-        if ((await guest.evaluate(`document.querySelector(${JSON.stringify(SELECT_TOOL)})?.getAttribute("aria-pressed")`)) !== "true") await enterDesignMode(guest);
+        if ((await guest.evaluate(`document.querySelector(${JSON.stringify(POINT_TOOL)})?.getAttribute("aria-pressed")`)) !== "true") await enterDesignMode(guest);
         await pickElement(guest, "#pay", "the dialog on the pay button", async () => (await dialogState(guest))?.quote.includes("Button “Pay”") ?? false);
         await setRecipient(guest, DIALOG, "chat");
         await clickDialogField(guest);
