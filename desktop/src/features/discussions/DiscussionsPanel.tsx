@@ -11,7 +11,7 @@ import {
 import { runAppCommand, useAppCommand } from "../../app/appCommands";
 import { switcherPaths } from "../../app/fileStripModel";
 import { useSpecificationDocuments } from "../../app/useSpecificationDocuments";
-import { Icon, type MenuAction, MenuButton } from "../../components";
+import { Icon, InlineNotice, type MenuAction, MenuButton } from "../../components";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { agentModeActions } from "./agentModeMenu";
 import { DiscussionList } from "./DiscussionList";
@@ -117,7 +117,11 @@ export function DiscussionsPanel({
     onExpandedChange(!placement.expanded);
   }, [onExpandedChange, placement.expanded]);
   useAppCommand("expand_thread", toggleExpanded, shown && specificationId !== null);
-  const listColumn = useDiscussionListColumn(root, listBeside);
+  const [failure, setFailure] = useState<string | null>(null);
+  const reportFailure = useCallback((message: string) => {
+    setFailure(message);
+  }, []);
+  const listColumn = useDiscussionListColumn(root, listBeside, reportFailure);
   useAppCommand("toggle_discussion_list", listColumn.toggle, shown && listBeside);
 
   // The thread slides in when the panel drills into it; focus follows the way it was opened.
@@ -298,6 +302,17 @@ export function DiscussionsPanel({
       </div>
       {showsThread && (
         <div ref={threadArea} className="discussions-panel-thread">
+          {failure !== null && (
+            <div className="discussions-panel-notice">
+              <InlineNotice
+                onDismiss={() => {
+                  setFailure(null);
+                }}
+              >
+                {failure}
+              </InlineNotice>
+            </div>
+          )}
           {unposted !== undefined ? (
             <UnpostedDiscussion key={unposted.id} draft={unposted} panel={threadControls} />
           ) : specificationId !== null && selectedId !== null ? (
