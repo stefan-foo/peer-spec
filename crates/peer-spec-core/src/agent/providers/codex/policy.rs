@@ -607,10 +607,12 @@ pub(in crate::agent) fn add_mcp_servers(
                 serde_json::to_string(command)?,
                 serde_json::to_string(args)?
             ),
-            McpTransport::Http { url, token } => format!(
-                "{{url={},http_headers={{Authorization={}}},default_tools_approval_mode=\"approve\"}}",
+            // The token stays off the command line: Codex reads it from the process environment
+            // (`McpServer::token_environment`).
+            McpTransport::Http { url, .. } => format!(
+                "{{url={},bearer_token_env_var={},default_tools_approval_mode=\"approve\"}}",
                 serde_json::to_string(url)?,
-                serde_json::to_string(&format!("Bearer {token}"))?
+                serde_json::to_string(crate::agent::extensions::TOOLS_TOKEN_VARIABLE)?
             ),
         })
     };
@@ -2239,6 +2241,38 @@ mod tests {
             ]
         );
         assert_eq!(others(&on), others(&session_overrides(true, &[])));
+    }
+
+    /// Peer Spec's own tools reach Codex with their bearer token in the process environment,
+    /// which the override names (`bearer_token_env_var`); the token is never on the command line.
+    #[test]
+    fn the_tools_token_is_never_on_the_codex_command_line() {
+        let server = McpServer {
+            name: "peerspec".into(),
+            transport: McpTransport::Http {
+                url: "http://127.0.0.1:1/mcp".into(),
+                token: "secret-token".into(),
+            },
+        };
+        for enabled in [false, true] {
+            let overrides = session_overrides(enabled, std::slice::from_ref(&server));
+            assert!(
+                overrides
+                    .iter()
+                    .all(|(key, value)| !key.contains("secret-token") && !value.contains("secret-token")),
+                "{overrides:?}"
+            );
+        }
+        let on = session_overrides(true, std::slice::from_ref(&server));
+        assert!(on.contains(&(
+            "mcp_servers.peerspec".to_owned(),
+            r#"{url="http://127.0.0.1:1/mcp",bearer_token_env_var="PEER_SPEC_TOOLS_TOKEN",default_tools_approval_mode="approve"}"#
+                .to_owned()
+        )));
+        assert_eq!(
+            McpServer::token_environment(&[server]),
+            [("PEER_SPEC_TOOLS_TOKEN", "secret-token".to_owned())]
+        );
     }
 
     /// SPEC-031 §5: a session started with the extensions' servers must report each of them and,

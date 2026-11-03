@@ -276,6 +276,9 @@ impl Invocation<'_> {
             command
                 .arg("--mcp-config")
                 .arg(mcp_config(self.mcp_servers).to_string());
+            command.envs(crate::agent::extensions::McpServer::token_environment(
+                self.mcp_servers,
+            ));
         }
         command.args([
             "--model",
@@ -466,8 +469,10 @@ impl Invocation<'_> {
 }
 
 /// The inline `--mcp-config` of `servers`, named as given: a stdio server per extension and an
-/// `http` server with its bearer token for Peer Spec's own tools (SPEC-035 D7, probe
-/// `mcp-probes.md`).
+/// `http` server for Peer Spec's own tools (SPEC-035 D7, probe `mcp-probes.md`) whose bearer
+/// token Claude Code expands from the process environment (`${TOOLS_TOKEN_VARIABLE}`, which
+/// [`Invocation::command`] sets), so it never appears on the command line. Claude Code expands
+/// variables in a `--mcp-config` (its "dynamic" scope) as in `.mcp.json`.
 fn mcp_config(servers: &[McpServer]) -> Value {
     let servers: serde_json::Map<String, Value> = servers
         .iter()
@@ -476,10 +481,13 @@ fn mcp_config(servers: &[McpServer]) -> Value {
                 McpTransport::Stdio { command, args } => {
                     json!({"type": "stdio", "command": command, "args": args})
                 }
-                McpTransport::Http { url, token } => json!({
+                McpTransport::Http { url, .. } => json!({
                     "type": "http",
                     "url": url,
-                    "headers": {"Authorization": format!("Bearer {token}")},
+                    "headers": {"Authorization": format!(
+                        "Bearer ${{{}}}",
+                        crate::agent::extensions::TOOLS_TOKEN_VARIABLE
+                    )},
                 }),
             };
             (server.name.clone(), entry)
@@ -1127,6 +1135,13 @@ mod tests {
 
     /// The argv of an edit-tools turn with the extensions' `mcp_servers`.
     fn argv_with_servers(mcp_servers: &[McpServer]) -> Vec<String> {
+        command_with_servers(mcp_servers)
+            .get_args()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn command_with_servers(mcp_servers: &[McpServer]) -> Command {
         let policy = policy();
         let session = Session::New("s".into());
         Invocation {
@@ -1151,9 +1166,46 @@ mod tests {
             parent_workspace: None,
         }
         .command()
-        .get_args()
-        .map(|argument| argument.to_string_lossy().into_owned())
-        .collect()
+    }
+
+    /// Peer Spec's own tools reach Claude Code with their bearer token in the process
+    /// environment, which `--mcp-config` names; the token is never on the command line.
+    #[test]
+    fn the_tools_token_is_never_on_the_claude_code_command_line() {
+        let server = McpServer {
+            name: "peerspec".into(),
+            transport: McpTransport::Http {
+                url: "http://127.0.0.1:1/mcp".into(),
+                token: "secret-token".into(),
+            },
+        };
+        let command = command_with_servers(std::slice::from_ref(&server));
+        let args: Vec<String> = command
+            .get_args()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.iter().all(|argument| !argument.contains("secret-token")));
+        let config = args.iter().position(|a| a == "--mcp-config").unwrap() + 1;
+        let config: Value = serde_json::from_str(&args[config]).unwrap();
+        assert_eq!(
+            config["mcpServers"]["peerspec"],
+            json!({"type": "http", "url": "http://127.0.0.1:1/mcp",
+                "headers": {"Authorization": "Bearer ${PEER_SPEC_TOOLS_TOKEN}"}})
+        );
+        let environment: Vec<(String, String)> = command
+            .get_envs()
+            .filter_map(|(name, value)| {
+                Some((
+                    name.to_string_lossy().into_owned(),
+                    value?.to_string_lossy().into_owned(),
+                ))
+            })
+            .filter(|(name, _)| name == "PEER_SPEC_TOOLS_TOKEN")
+            .collect();
+        assert_eq!(
+            environment,
+            [("PEER_SPEC_TOOLS_TOKEN".to_owned(), "secret-token".to_owned())]
+        );
     }
 
     /// SPEC-031 no-extension invariant (Claude Code): without an extension that has agent tools

@@ -56,7 +56,25 @@ pub(in crate::agent) enum McpTransport {
     Http { url: String, token: String },
 }
 
+/// The environment variable a provider process started with an [`McpTransport::Http`] server
+/// (Peer Spec's own tools, the only such server) reads the server's bearer token from, so the
+/// token never appears on the provider's command line, where other local users could list it.
+pub(in crate::agent) const TOOLS_TOKEN_VARIABLE: &str = "PEER_SPEC_TOOLS_TOKEN";
+
 impl McpServer {
+    /// The environment of a provider process started with `servers`: the token of its `Http`
+    /// server as [`TOOLS_TOKEN_VARIABLE`]; empty without one.
+    pub(in crate::agent) fn token_environment(servers: &[McpServer]) -> Vec<(&'static str, String)> {
+        servers
+            .iter()
+            .find_map(|server| match &server.transport {
+                McpTransport::Http { token, .. } => Some((TOOLS_TOKEN_VARIABLE, token.clone())),
+                McpTransport::Stdio { .. } => None,
+            })
+            .into_iter()
+            .collect()
+    }
+
     /// An extension's stdio server.
     pub(in crate::agent) fn stdio(name: String, command: String, args: Vec<String>) -> Self {
         Self {
