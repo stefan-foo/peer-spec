@@ -262,7 +262,7 @@ export function isOwnMessage(author: Actor, person: PersonRef): boolean {
 /** What the interface calls an agent: "Agent", whatever the provider (SPEC-015 D8). */
 export const agentLabel = "Agent";
 
-/** The app itself as an author: the look-again pass's messages (SPEC-024 REQ-185.6). */
+/** The app itself as an author: messages the removed look-again pass stored (SPEC-024 REQ-185.6). */
 export const peerSpecLabel = "Peer Spec";
 
 /** Another person's agent as every view names it: "‹Name›'s agent". */

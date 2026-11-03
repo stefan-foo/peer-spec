@@ -1,6 +1,6 @@
 //! The built-in design guide (SPEC-024 REQ-187.2): how an agent writes and changes designs that
 //! Peer Spec shows. It is application context (`peerspec_design_guide`), sent with the turns that
-//! act on a design request, look-again turns ([`look_again_guide`]), Design a screen and Add,
+//! act on a design request, Design a screen and Add,
 //! and the `/design` chat command, in a specification or a project chat
 //! ([`project_design_guide`]). Each action adds its own instruction; Variations sent from a canvas
 //! write new screens beside it ([`canvas_variations_guide`]).
@@ -22,8 +22,7 @@ pub(crate) struct DesignGuide {
     pub rules: String,
     /// The canvas format with its example, for a turn that may change or create a canvas.
     pub canvas_format: Option<String>,
-    /// What this request asks, with where its canvas node goes and the look-again instruction
-    /// when they apply.
+    /// What this request asks, with where its canvas node goes when that applies.
     pub instruction: String,
 }
 
@@ -132,28 +131,6 @@ pub(crate) fn project_design_guide() -> DesignGuide {
 /// The project chat's `/design` instruction; its rules hold [`DESIGN_COMMAND_FLOW`].
 const NEW_SPECIFICATION_DESIGN: &str = "This request: follow the person's /design instruction in this project chat. Unless the person names an existing specification of the project, create a new specification for it: one new folder under one of the project's specification roots, named and laid out like the project's existing specifications, with the documents they have (at least requirements and a design document) written from the person's message. Read the existing specifications and their designs first. Then design inside that specification's folder: create the screens and states the person asks for, each in a self-contained .html file in its designs/ folder, and refer to the canvas or screens from its design document.";
 
-/// What a look-again turn is told after the request's own instruction (SPEC-024 REQ-185.1): the
-/// pictures show its copy after its change, and it fixes what is wrong once.
-const LOOK_AGAIN: &str = "This turn: Peer Spec rendered your copy of the changed screens at the request's size after your last change; the pictures of the message are what it shows. Compare them with the request and fix what is wrong (layout, overflow, contrast, missing states). Change nothing when it already looks right. Peer Spec does not look again after this turn.";
-
-/// What a look-again turn of a Variations request is also told: its copy already holds the
-/// alternatives, which wrapping again would leave without valid markup ("No variations found").
-const LOOK_AGAIN_VARIATIONS: &str = "Your copy already holds the three alternatives: keep its one data-ps-variants wrapper and the three alternatives in it, fix what is wrong inside them and never wrap them again.";
-
-/// The guide of a look-again turn: [`design_guide`] of the request's `action` whose instruction
-/// adds [`LOOK_AGAIN`], and for Variations [`LOOK_AGAIN_VARIATIONS`].
-pub(crate) fn look_again_guide(action: DesignAction) -> DesignGuide {
-    let mut guide = design_guide(action);
-    guide.instruction = match action {
-        DesignAction::Variations => format!(
-            "{}\n\n{LOOK_AGAIN} {LOOK_AGAIN_VARIATIONS}",
-            guide.instruction
-        ),
-        _ => format!("{}\n\n{LOOK_AGAIN}", guide.instruction),
-    };
-    guide
-}
-
 /// The instruction of Variations of a whole screen sent from a canvas: a canvas shows no
 /// alternatives inside a screen, so they arrive as three new screens in a section beside it.
 const VARIATIONS_ON_CANVAS: &str = "This request comes from the canvas named in the request and varies the whole screen of its place: write three new screen files next to that screen's file, named after it with -v1, -v2 and -v3 (designs/checkout.html gives designs/checkout-v1.html, designs/checkout-v2.html and designs/checkout-v3.html), each a complete alternative of that screen. Leave the screen itself unchanged and write no data-ps- attribute. Each alternative keeps the ids and classes its scripts and the canvas steps use.";
@@ -161,19 +138,15 @@ const VARIATIONS_ON_CANVAS: &str = "This request comes from the canvas named in 
 /// Where a canvas Variations request puts its three screens (as [`NEW_SCREEN_ON_CANVAS`] does).
 const VARIATIONS_ON_CANVAS_PLACEMENT: &str = "Then change the canvas, the one other file to change: add a new section labelled \"Variations of <screen name>\" (the screen's label or file name) holding three \"file\" nodes for the new files, each at the screen's size, side by side with gaps of 80 pixels, the section sized to hold them wholly with a margin of 80 pixels and placed to the right of the screen with a gap of 80 pixels. Put the new section before every other node and do not overlap other nodes.";
 
-/// The guide of a Variations request on a whole screen sent from a canvas, with the
-/// look-again instruction on a look-again turn and the canvas format.
-pub(crate) fn canvas_variations_guide(look_again: bool) -> DesignGuide {
-    let instruction =
-        format!("{VARIATIONS_ON_CANVAS} {DIVERGENT_ALTERNATIVES} {VARIATIONS_ON_CANVAS_PLACEMENT}");
+/// The guide of a Variations request on a whole screen sent from a canvas, with the canvas
+/// format.
+pub(crate) fn canvas_variations_guide() -> DesignGuide {
     with_canvas_format(DesignGuide {
         rules: guide_for(DesignAction::Variations),
         canvas_format: None,
-        instruction: if look_again {
-            format!("{instruction}\n\n{LOOK_AGAIN}")
-        } else {
-            instruction
-        },
+        instruction: format!(
+            "{VARIATIONS_ON_CANVAS} {DIVERGENT_ALTERNATIVES} {VARIATIONS_ON_CANVAS_PLACEMENT}"
+        ),
     })
 }
 

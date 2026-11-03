@@ -53,8 +53,6 @@ function renderSelection(keptPlaces = 0) {
       viewIds: () => [],
       controls: {
         draft: keptPlaces === 0 ? null : { places: new Array(keptPlaces) },
-        lookAgain: false,
-        setLookAgain: vi.fn(),
       } as unknown as DesignDraftControls,
       placement: {
         anchor: { left: 10, top: 10, right: 100, bottom: 100 },

@@ -720,7 +720,8 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
         );
     }
     // Triggers and indexes of other tables are unchanged; the rebuilt tables' own ones are back,
-    // with the new partial owner indexes. Schema 47 drops agent reconciliation (SPEC-035 D6).
+    // with the new partial owner indexes. Schema 47 drops agent reconciliation (SPEC-035 D6);
+    // schema 48 drops the look-again checks that schema 42 added (SPEC-035 D7).
     let schema_after = schema_entries(db);
     let dropped = [
         "editing_jobs_reconciliation_run",
@@ -811,7 +812,6 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "sqlite_autoindex_design_places_1",
             "sqlite_autoindex_design_pictures_1",
             "design_pictures_deleted",
-            "sqlite_autoindex_design_checks_1",
             "sqlite_autoindex_own_change_operations_1",
             "sqlite_autoindex_source_reservations_3",
             "local_history_document",
@@ -3115,15 +3115,14 @@ fn schema_42_upgrade_keeps_rows_and_adds_empty_design_tables() {
         "design_requests",
         "design_places",
         "design_pictures",
-        "design_checks",
     ] {
         assert_eq!(count(table), 0, "{table}");
     }
     let request = |message: &str, action: &str| {
         db.execute(
             "INSERT INTO design_requests(message_id,relative_path,action,viewport_width,
-                viewport_height,blocked,loaded_paths,look_again)
-             VALUES(?1,'home.html',?2,393,852,'[]','[]',1)",
+                viewport_height,blocked,loaded_paths)
+             VALUES(?1,'home.html',?2,393,852,'[]','[]')",
             [message, action],
         )
     };
@@ -3599,4 +3598,80 @@ fn schema_47_upgrade_carries_edit_approval_into_access_and_drops_reconciliation(
     assert_eq!(remaining, 0);
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 46).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 48 (SPEC-035 D6, D7): the look-again checks and the drafts' and requests' look-again
+/// switch are dropped; every other value of a draft, a request, its places and its pictures (a
+/// stored look-again picture included) is kept, and a schema 47 build refuses the upgraded store.
+#[test]
+fn schema_48_upgrade_drops_look_again_and_keeps_design_requests() {
+    let scratch = Scratch::new("look-again-upgrade");
+    populated_schema_31(&scratch);
+    let request_row = "SELECT json_array(message_id,relative_path,canvas_path,action,action_detail,
+        viewport_width,viewport_height,size_name,blocked,loaded_paths) FROM design_requests";
+    let draft_row = "SELECT json_array(id,specification_id,relative_path,revision,body,preferences,
+        visibility,viewport_width,viewport_height,size_name) FROM design_drafts";
+    let others = "SELECT json_array(
+        (SELECT json_group_array(json_array(owner_kind,owner_id,number,kind,words))
+            FROM design_places),
+        (SELECT json_group_array(json_array(message_id,ordinal,role,screen_path,attachment_ordinal))
+            FROM design_pictures))";
+    let before = {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..47 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        db.execute_batch(
+            r#"INSERT INTO design_drafts(id,specification_id,relative_path,revision,body,preferences,
+                 visibility,viewport_width,viewport_height,size_name,look_again)
+                 VALUES('d','s1','a.html',3,'Note','{}','everyone',393,852,'Phone',1);
+             INSERT INTO design_requests(message_id,relative_path,canvas_path,action,action_detail,
+                 viewport_width,viewport_height,size_name,blocked,loaded_paths,look_again)
+                 VALUES('m1','a.html',NULL,'Polish',NULL,393,852,'Phone','[]','["s/a.css"]',1);
+             INSERT INTO design_places VALUES('Message','m1',1,'Point','s1','a.html',NULL,'r','{}',
+                 'digest','tighter','{}');
+             INSERT INTO design_pictures(message_id,ordinal,role,screen_path,attachment_ordinal)
+                 VALUES('m1',1,'Request','a.html',0);
+             INSERT INTO design_pictures(message_id,ordinal,role,screen_path,attachment_ordinal)
+                 VALUES('m2',1,'LookAgain','a.html',0);
+             INSERT INTO design_checks(run_id,message_id,kind,state,posted_message_id)
+                 VALUES('r1','m1','Check','Posted','m2');
+             PRAGMA user_version=47; COMMIT; PRAGMA foreign_keys=ON;"#,
+        )
+        .unwrap();
+        let read = |sql: &str| {
+            db.query_row(sql, [], |row| row.get::<_, String>(0))
+                .unwrap()
+        };
+        (read(request_row), read(draft_row), read(others))
+    };
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    let read = |sql: &str| {
+        db.query_row(sql, [], |row| row.get::<_, String>(0))
+            .unwrap()
+    };
+    assert_eq!((read(request_row), read(draft_row), read(others)), before);
+    let remaining: i64 = db
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM pragma_table_info('design_drafts') WHERE name='look_again')
+                  + (SELECT COUNT(*) FROM pragma_table_info('design_requests') WHERE name='look_again')
+                  + (SELECT COUNT(*) FROM sqlite_schema WHERE tbl_name='design_checks')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining, 0);
+    // A request is written without the switch now.
+    db.execute(
+        "INSERT INTO design_requests(message_id,relative_path,action,viewport_width,
+             viewport_height,blocked,loaded_paths)
+         VALUES('m3','a.html','Describe',393,852,'[]','[]')",
+        [],
+    )
+    .unwrap();
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 47).unwrap(), StoreGeneration::Newer);
 }

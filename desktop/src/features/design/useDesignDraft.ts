@@ -9,14 +9,7 @@ import type {
   DesignViewport,
   DiscussionVisibility,
 } from "../../generated/bindings";
-import {
-  clearDesignDraft,
-  designLookAgain,
-  openDesignDraft,
-  relocateDesignDraft,
-  saveDesignDraft,
-  saveDesignLookAgain,
-} from "../../ipc/design";
+import { clearDesignDraft, openDesignDraft, relocateDesignDraft, saveDesignDraft } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
 import { maximumPlaces } from "./designSelection";
 
@@ -51,13 +44,6 @@ export interface DesignDraftControls {
   setNote: (body: string) => Promise<boolean>;
   /** Discards the draft after the person confirmed (the tray's Clear). */
   clear: () => Promise<boolean>;
-  /**
-   * Whether the request looks again at your agent's result (REQ-185.5): the draft's own value, or
-   * the person's default while there is no draft; `null` until the default was read.
-   */
-  lookAgain: boolean | null;
-  /** Turns the look-again pass on or off for this request and as the person's default (D14). */
-  setLookAgain: (on: boolean) => Promise<boolean>;
   /** The request was sent: the core deleted the draft. */
   sent: () => void;
 }
@@ -84,7 +70,6 @@ function inputOf(draft: DesignDraft, places: readonly DesignPlace[]): DesignDraf
     preferences: draft.preferences,
     visibility: draft.visibility,
     viewport: draft.viewport,
-    look_again: draft.look_again,
     places: places.map((place) => ({
       target: place.target,
       specification_id: place.specification_id,
@@ -142,28 +127,6 @@ export function useDesignDraft(
       failure: message,
     }));
   }, []);
-
-  // The person's look-again default, which a new draft starts with (design §10).
-  const [lookAgainDefault, setLookAgainDefault] = useState<boolean | null>(null);
-  useEffect(() => {
-    let active = true;
-    designLookAgain().then(
-      (preference) => {
-        if (active) setLookAgainDefault(preference.look_again);
-      },
-      (error: unknown) => {
-        if (active) fail(scope.current, `The look-again setting could not be read: ${describeFailure(error)}`);
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [fail]);
-  /** The default a new draft starts with, read now when it was not read yet. */
-  const newDraftLookAgain = useCallback(
-    async () => lookAgainDefault ?? (await designLookAgain()).look_again,
-    [lookAgainDefault],
-  );
 
   // Another design shows its own draft.
   useEffect(() => {
@@ -244,7 +207,6 @@ export function useDesignDraft(
                 preferences: choices.preferences,
                 visibility: choices.visibility,
                 viewport: latestViewport.current,
-                look_again: await newDraftLookAgain(),
                 places: [],
               }
             : inputOf(current, places);
@@ -254,7 +216,7 @@ export function useDesignDraft(
         });
         return { next: saved, result: true };
       }, false),
-    [enqueue, specificationId, path, newDraftLookAgain],
+    [enqueue, specificationId, path],
   );
 
   const ensure = useCallback<DesignDraftControls["ensure"]>(
@@ -267,7 +229,6 @@ export function useDesignDraft(
           preferences: choices.preferences,
           visibility: choices.visibility,
           viewport: latestViewport.current,
-          look_again: await newDraftLookAgain(),
           places: [],
         });
         return { next: created, result: created };
@@ -278,7 +239,7 @@ export function useDesignDraft(
       if (ready === null) throw new Error("The unsent request could not be saved.");
       return ready;
     },
-    [enqueue, specificationId, path, newDraftLookAgain],
+    [enqueue, specificationId, path],
   );
 
   const takePlace = useCallback<DesignDraftControls["takePlace"]>(
@@ -316,21 +277,6 @@ export function useDesignDraft(
     [enqueue],
   );
 
-  const setLookAgain = useCallback<DesignDraftControls["setLookAgain"]>(
-    (on) =>
-      enqueue(async (current) => {
-        await saveDesignLookAgain({ look_again: on });
-        setLookAgainDefault(on);
-        if (current === null || current.look_again === on) return { next: current, result: true };
-        const saved = await saveDesignDraft(specificationId, path, current.revision, {
-          ...inputOf(current, current.places),
-          look_again: on,
-        });
-        return { next: saved, result: true };
-      }, false),
-    [enqueue, specificationId, path],
-  );
-
   const sent = useCallback(() => {
     adopt(scope.current, null);
   }, [adopt]);
@@ -340,8 +286,6 @@ export function useDesignDraft(
   }, [fail]);
 
   const read = useCallback(() => head.current, []);
-
-  const lookAgain = draft?.look_again ?? lookAgainDefault;
 
   return {
     draft,
@@ -355,7 +299,5 @@ export function useDesignDraft(
     setNote,
     clear,
     sent,
-    lookAgain,
-    setLookAgain,
   };
 }

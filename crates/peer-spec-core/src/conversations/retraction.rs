@@ -109,7 +109,6 @@ pub(crate) fn retractable(
             OR EXISTS(SELECT 1 FROM editing_jobs WHERE id<>?2 AND instr(input,?1)>0)
             OR EXISTS(SELECT 1 FROM agent_steering WHERE message_id=?1)
             OR EXISTS(SELECT 1 FROM agent_answers WHERE message_id=?1)
-            OR EXISTS(SELECT 1 FROM design_checks WHERE message_id=?1 OR posted_message_id=?1)
             OR EXISTS(SELECT 1 FROM agent_continuity WHERE instr(sent_messages,?1)>0)
             OR EXISTS(SELECT 1 FROM message_agent_outcomes WHERE message_id=?1)",
         params![message_id, own_run_id],

@@ -258,6 +258,13 @@ const UPGRADES: &[Upgrade] = &[
         apply: upgrade_to_47,
         rebuilds_tables: false,
     },
+    // The look-again pass is removed (SPEC-035 D6, D7): `design_checks` and the `look_again`
+    // columns of design drafts and requests are dropped; the other values of their rows are kept
+    // and none is rebuilt. A schema 47 build refuses the upgraded store.
+    Upgrade {
+        apply: crate::design::requests::upgrade_to_48,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

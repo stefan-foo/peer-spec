@@ -11,8 +11,7 @@ const none: DesignResults = { results: [], applied: null, cooking: [] };
 /**
  * The agent results of one design (`design_results`, SPEC-024 design §18), read again whenever a
  * discussion, a decision or the saved file changes: a new or revised proposal, a decision made here
- * or elsewhere, a turn that starts or ends and a look-again check that is answered all come as
- * discussion or editing notices, so a decided result leaves the screen on the next notice. A failed
+ * or elsewhere and a turn that starts or ends all come as discussion or editing notices, so a decided result leaves the screen on the next notice. A failed
  * read keeps the last results and says why.
  */
 export function useDesignResults(specificationId: string, path: string, revision: string) {

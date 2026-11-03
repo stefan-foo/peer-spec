@@ -555,7 +555,7 @@ function messageMarkup(
   modelNames: ReadonlyMap<string, string> | undefined,
   questionAnswers: readonly AgentQuestionAnswer[] | undefined,
 ): string {
-  // Peer Spec's own messages (the look-again pass, REQ-185.6) sit unboxed like an agent's answer, with
+  // Peer Spec's own messages (stored by the removed look-again pass, REQ-185.6) sit unboxed like an agent's answer, with
   // a quiet name line and none of an agent's work, model or instructions.
   const app = message.author === "PeerSpec";
   const agent = message.author !== "LocalHuman" && !app;

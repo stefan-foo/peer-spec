@@ -116,39 +116,6 @@ fn discussion_defaults_at(
     crate::agent::saved_default_model(store)
 }
 
-/// The look-again switch's default for this person on this device (SPEC-024 D14, REQ-185.5):
-/// whether a new design request asks Peer Spec to look at the agent's result. On until the person
-/// turns it off; the interface writes it when the tray's or the dialog's switch changes and reads
-/// it when it starts a design draft, and each draft and sent request keeps its own value. It is
-/// not a Settings page item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct DesignLookAgainPreference {
-    pub look_again: bool,
-}
-
-impl Default for DesignLookAgainPreference {
-    fn default() -> Self {
-        Self { look_again: true }
-    }
-}
-
-/// The file of [`DesignLookAgainPreference`] in the data directory.
-const DESIGN_LOOK_AGAIN_FILE: &str = "design-look-again.json";
-
-/// The saved look-again default in the data `directory`; an absent file is the default (on), an
-/// invalid one is an error.
-fn design_look_again_at(
-    directory: &std::path::Path,
-) -> Result<DesignLookAgainPreference, WorkbenchError> {
-    let path = directory.join(DESIGN_LOOK_AGAIN_FILE);
-    if !path.try_exists()? {
-        return Ok(DesignLookAgainPreference::default());
-    }
-    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
-}
-
 /// Whether the desktop app checks its update feed by itself (SPEC-013 D8, REQ-262.1): a personal
 /// setting on this device, on until the person turns it off. The desktop host reads it before each
 /// scheduled check and saves it from Settings → About; Check now ignores it. It is not shared with
@@ -662,26 +629,6 @@ fn reading_history(store: &crate::storage::Store) -> Result<ReadingHistory, Work
 }
 
 impl Workbench {
-    /// The look-again switch's default for new design requests (SPEC-024 D14); on until saved
-    /// otherwise. Errors: a saved file that is not a valid preference.
-    pub fn design_look_again(&self) -> Result<DesignLookAgainPreference, WorkbenchError> {
-        design_look_again_at(&self.writer()?.store.directory)
-    }
-
-    /// Saves the look-again default; drafts and requests already made keep their own value.
-    /// Publishes `SettingsChanged { area: DesignLookAgain }`.
-    pub fn save_design_look_again(
-        &self,
-        preference: DesignLookAgainPreference,
-    ) -> Result<(), WorkbenchError> {
-        let state = self.writer()?;
-        state.save_personal_settings(
-            DESIGN_LOOK_AGAIN_FILE,
-            &serde_json::to_vec_pretty(&preference)?,
-            SettingsArea::DesignLookAgain,
-        )
-    }
-
     /// Whether the desktop app checks for updates by itself (SPEC-013 D8); on until saved
     /// otherwise. Errors: a saved file that is not a valid preference.
     pub fn update_checks(&self) -> Result<UpdateChecksPreference, WorkbenchError> {
@@ -916,30 +863,6 @@ mod tests {
         ] {
             std::fs::write(root.join(UPDATE_CHECKS_FILE), invalid).unwrap();
             assert!(app.update_checks().is_err(), "{invalid}");
-        }
-        drop(app);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    /// SPEC-024 D14, REQ-185.5: the look-again default is on, remembered per person across a
-    /// restart once turned off, and an invalid file is refused rather than read as on.
-    #[test]
-    fn the_design_look_again_default_is_on_and_remembered() {
-        let root = std::env::temp_dir().join(format!("peer-look-again-{}", uuid::Uuid::new_v4()));
-        let app = Workbench::new(root.to_str().unwrap()).unwrap();
-        assert!(app.design_look_again().unwrap().look_again);
-        app.save_design_look_again(DesignLookAgainPreference { look_again: false })
-            .unwrap();
-        drop(app);
-        let app = Workbench::new(root.to_str().unwrap()).unwrap();
-        assert!(!app.design_look_again().unwrap().look_again);
-        for invalid in [
-            r#"{}"#,
-            r#"{"look_again":"no"}"#,
-            r#"{"look_again":true,"x":1}"#,
-        ] {
-            std::fs::write(root.join(DESIGN_LOOK_AGAIN_FILE), invalid).unwrap();
-            assert!(app.design_look_again().is_err(), "{invalid}");
         }
         drop(app);
         std::fs::remove_dir_all(root).unwrap();

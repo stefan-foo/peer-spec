@@ -15,8 +15,8 @@
 //! copy by path with its screen and role, and says whether the turn also gave it to the model as
 //! an image (`given_as_image`), which depends on the model the turn runs with.
 //!
-//! An agent context keeps the request between its turns, so a turn whose context holds it (a
-//! look-again turn) sends only its message's pictures ([`DesignRequestContext::request_digest`],
+//! An agent context keeps the request between its turns, so a turn whose context holds it sends
+//! only its message's pictures ([`DesignRequestContext::request_digest`],
 //! [`DesignRequestContext::pictures_digest`]).
 use super::requests::{
     DesignAction, DesignPlaceBox, DesignPlaceTarget, DesignViewport, StoredBlocked,
@@ -65,10 +65,6 @@ pub(crate) struct DesignRequestContext {
     /// The screens whose picture could not be taken, with the reason (REQ-183, SCN-487).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing_pictures: Vec<MissingPicture>,
-    /// The triggering message is Peer Spec's look-again message of this request (REQ-185.1):
-    /// its pictures show the agent's copy, and the turn receives the look-again guide.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub look_again: bool,
     /// The `/design` command was sent in a project chat: the turn writes the specification its
     /// designs belong to ([`super::guide::project_design_guide`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -99,7 +95,9 @@ pub(crate) struct PictureContext {
 pub enum PictureRole {
     /// Taken when the person sent the request: the screen as they saw it.
     Request,
-    /// Taken by the look-again pass of the agent's copy after its change (REQ-185).
+    /// Taken by the removed look-again pass (SPEC-024 REQ-185, removed by SPEC-035 D6) of the
+    /// agent's copy after its change. No new message gets one; Peer Spec messages stored before
+    /// keep theirs.
     LookAgain,
 }
 
@@ -146,7 +144,7 @@ struct Entry<'a> {
 }
 
 /// The request without the message's pictures: what an agent context keeps between the turns of
-/// a request, its look-again turn included ([`DesignRequestContext::request_digest`]).
+/// a request ([`DesignRequestContext::request_digest`]).
 #[derive(Serialize)]
 struct RequestEntry<'a> {
     action: DesignAction,
@@ -182,8 +180,7 @@ struct ImageEntry<'a> {
 
 impl DesignRequestContext {
     /// The design guide this turn receives (`peerspec_design_guide`, REQ-187.2): a project
-    /// chat's `/design` guide, else the action's guide, with the look-again instruction on a
-    /// look-again turn, the canvas format for a request from a canvas that may change it
+    /// chat's `/design` guide, else the action's guide, with the canvas format for a request from a canvas that may change it
     /// ([`DesignAction::changes_canvas`]) and, for a new screen sent from one, where its node
     /// goes. Variations sent from a canvas vary a whole screen as new screens beside it (the
     /// request refuses other places there).
@@ -192,13 +189,9 @@ impl DesignRequestContext {
             return super::guide::project_design_guide();
         }
         if self.canvas.is_some() && self.action == DesignAction::Variations {
-            return super::guide::canvas_variations_guide(self.look_again);
+            return super::guide::canvas_variations_guide();
         }
-        let guide = if self.look_again {
-            super::guide::look_again_guide(self.action)
-        } else {
-            super::guide::design_guide(self.action)
-        };
+        let guide = super::guide::design_guide(self.action);
         match (&self.canvas, self.action) {
             (Some(_), DesignAction::NewScreen) => super::guide::new_screen_on_canvas(guide),
             (Some(_), action) if action.changes_canvas() => super::guide::with_canvas_format(guide),
@@ -247,8 +240,7 @@ impl DesignRequestContext {
     }
 
     /// The digest of the request without the message's pictures, which an agent context keeps
-    /// between the request's turns: a look-again turn, whose message only brings new pictures,
-    /// does not send it again.
+    /// between the request's turns: a later turn of the request does not send it again.
     pub(crate) fn request_digest(&self) -> Result<String, serde_json::Error> {
         Ok(crate::files::digest(&serde_json::to_vec(
             &self.request_entry(),
@@ -395,8 +387,7 @@ pub(crate) struct AccessibilityContext {
 
 /// The context entry of the design request posted as `message_id`, reading the retained
 /// revisions of its places from the data directory `directory`; `None` for a message without
-/// one. Peer Spec's look-again message of a request (REQ-185.1) has the request's entry with its
-/// own pictures, marked as a look-again turn. A `/design` message has a context only on a turn of
+/// one. A `/design` message has a context only on a turn of
 /// `intent` [`AgentActionIntent::RequestEdit`]: an answer-only turn answers the message as written
 /// and gets no guide that asks for design files.
 pub(crate) fn request_context(
@@ -405,12 +396,7 @@ pub(crate) fn request_context(
     message_id: &str,
     intent: AgentActionIntent,
 ) -> Result<Option<DesignRequestContext>, WorkbenchError> {
-    let (request_message, look_again) =
-        match super::look_again::checked_request(connection, message_id)? {
-            Some(request_message) => (request_message, true),
-            None => (message_id.to_owned(), false),
-        };
-    let Some(request) = stored_request(connection, &request_message)? else {
+    let Some(request) = stored_request(connection, message_id)? else {
         return match intent {
             AgentActionIntent::RequestEdit => command_context(connection, message_id),
             AgentActionIntent::Answer | AgentActionIntent::PrepareWorkerRequest => Ok(None),
@@ -433,7 +419,6 @@ pub(crate) fn request_context(
         blocked_requests: request.blocked,
         pictures,
         missing_pictures,
-        look_again,
         project: false,
     }))
 }
@@ -475,7 +460,6 @@ fn command_context(
         blocked_requests: Vec::new(),
         pictures: Vec::new(),
         missing_pictures: Vec::new(),
-        look_again: false,
         project,
     }))
 }

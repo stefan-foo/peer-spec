@@ -307,7 +307,7 @@ fn disclose_messages(
                 let agent = match author {
                     Author::LocalHuman => None,
                     Author::Provider { provider, model } => Some(AgentAuthor { provider, model }),
-                    // Peer Spec's own messages (SPEC-024 look-again) stay on this device.
+                    // Peer Spec's own messages (the removed SPEC-024 look-again) stay on this device.
                     Author::PeerSpec => continue,
                 };
                 log.push(
