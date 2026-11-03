@@ -1,9 +1,12 @@
 //! Extensions (SPEC-022, SPEC-031): the package dialog, and installing, listing, turning on or
 //! off and uninstalling extensions in the core, and forwarding a viewer's requests to its
-//! program. The viewer files themselves are served by [`crate::content`]'s extension protocol,
-//! not through a command.
+//! program, for a document or for one side of a change on the review page (SPEC-035 T14). The
+//! viewer files themselves are served by [`crate::content`]'s extension protocol, not through a
+//! command.
 
-use peer_spec_core::{InstalledPlugin, Lane, PluginPackagePreview, WorkbenchFailure};
+use peer_spec_core::{
+    InstalledPlugin, Lane, PluginPackagePreview, ReviewSide, ReviewViewers, WorkbenchFailure,
+};
 use tauri::{Runtime, State, WebviewWindow};
 
 use super::folders::chosen_file_path;
@@ -100,6 +103,49 @@ pub async fn plugin_request(
             &plugin_id,
             &path,
             &revision,
+            &method,
+            &params,
+            &cancellation,
+        )
+    })
+    .await
+}
+
+/// The files of proposal `proposal_id` that an extension's viewer can draw on the review page, each
+/// with its entry kind and viewer. Reads the proposal's record; no object.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn review_viewers(
+    launched: State<'_, LaunchedWorkbench>,
+    proposal_id: String,
+) -> Result<ReviewViewers, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.review_viewers(&proposal_id)
+    })
+    .await
+}
+
+/// Asks the program of extension `plugin_id` to answer `method` with `params` for its viewer of
+/// the `side` of `path` in proposal `proposal_id`, on the external lane. The core reads the
+/// side's retained text and answers only the methods the extension names for previews; the
+/// viewer cannot save or change anything through it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn plugin_review_request(
+    launched: State<'_, LaunchedWorkbench>,
+    proposal_id: String,
+    plugin_id: String,
+    path: String,
+    side: ReviewSide,
+    method: String,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |cancellation| {
+        workbench.plugin_review_request(
+            &proposal_id,
+            &plugin_id,
+            &path,
+            side,
             &method,
             &params,
             &cancellation,

@@ -147,6 +147,8 @@ fn types() -> Types {
         .register::<PluginPackagePreview>()
         .register::<InstalledPlugin>()
         .register::<PluginViewer>()
+        .register::<peer_spec_core::ReviewSide>()
+        .register::<peer_spec_core::ReviewViewers>()
         .register::<StorageUsage>()
         .register::<StorageUsageRow>()
         .register::<StorageCategory>()
