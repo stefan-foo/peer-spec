@@ -343,6 +343,7 @@ pub(super) fn design_note(message: WireUuid, attachment: WireUuid) -> DesignNote
         )]),
         role: "button".into(),
         name: "Pay now".into(),
+        component: None,
     };
     DesignNote {
         message,

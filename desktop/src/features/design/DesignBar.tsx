@@ -4,14 +4,14 @@ import { commandShortcutLabel } from "../../app/appCommands";
 import { Icon, IconButton, MenuButton } from "../../components";
 import type { DesignViewAccounting } from "../../generated/bindings";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
-import { type BarTool, BarToolGroup } from "./BarToolGroup";
+import { BarToolGroup, type DesignBarTool, designTools } from "./BarToolGroup";
 import { BlockedPopover, BlockedRequests, blockedLabel } from "./BlockedRequests";
 import { useDesignMode } from "./DesignMode";
 import { exportSubmenu } from "./designExportMenu";
 import type { DesignSize } from "./designSizes";
 import { SizeControl } from "./SizeControl";
 
-export type { BarTool } from "./BarToolGroup";
+export type { DesignBarTool } from "./BarToolGroup";
 
 /** The design bar folds its controls into a menu below this width, in CSS pixels. */
 const compactBarBelow = 560;
@@ -36,8 +36,8 @@ export interface BarEdits {
 }
 
 /**
- * The design bar (SPEC-024 REQ-178.1, D66): the tools Interact, Select and pointing (a point or an
- * area, SPEC-034 D8) as one group at its start (only who may start discussions has them,
+ * The design bar (SPEC-024 REQ-178.1, D66): the tools Interact and Point (an element with its
+ * component, or an area, SPEC-034 D8) as one group at its start (only who may start discussions has them,
  * REQ-178.5), a separator, then Tweaks, Undo and Redo, the Applied chip while the agent's applied
  * edits can be reverted (`applied`, SPEC-034 D6), and, at its end, the size control, full screen
  * and the blocked-requests shield (drawn only while something was blocked). Export is in the Design
@@ -67,9 +67,9 @@ export function DesignBar({
   /** The tools are off while a kept version is shown (REQ-240.2). */
   toolsDisabled: boolean;
   /** The tool that is on, or `null` for none (view only). */
-  activeTool: BarTool | null;
+  activeTool: DesignBarTool | null;
   /** Turns `tool` on, or off when it is on. */
-  onToggleTool: (tool: BarTool) => void;
+  onToggleTool: (tool: DesignBarTool) => void;
   size: DesignSize;
   scale: number;
   onSizeChange: (size: DesignSize) => void;
@@ -114,7 +114,7 @@ export function DesignBar({
             activeTool={activeTool}
             onToggleTool={onToggleTool}
             unavailable={toolsDisabled ? versionViewedReason : null}
-            pointing={{ label: "Point or area", shortcut: "A" }}
+            tools={designTools}
           />
           <span className="design-bar-separator" role="separator" aria-orientation="vertical" />
         </>

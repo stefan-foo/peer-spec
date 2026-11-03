@@ -420,7 +420,7 @@ fn pick(change: impl FnOnce(&mut Map<String, Value>)) -> Value {
         ],
         "text": "Pay €128.40", "bounds": bounds(), "styles": styles(),
         "role": "button", "name": "Pay €128.40", "shift": false, "content": "Pay €128.40",
-        "double": false,
+        "double": false, "component": null,
     });
     change(payload.as_object_mut().expect("an object"));
     envelope("pick", payload)
@@ -599,6 +599,94 @@ fn a_pick_reason_must_fit_its_place() {
     );
 }
 
+fn component() -> Value {
+    json!({
+        "offset": 40, "reason": "own", "tag": "table", "role": "table", "name": "Plans",
+        "children": 3, "bounds": bounds(), "item": null,
+        "cell": { "row": 2, "column": 3, "rowHeader": "Pro", "columnHeader": "Price" },
+    })
+}
+
+/// Design §6: a pick and a hover carry the clicked element's nearest component with its cell;
+/// a component is a bounded record like the pick itself.
+#[test]
+fn a_pick_and_a_hover_carry_the_nearest_component() {
+    let FrameMessage::Pick(reported) = parse_frame_message(
+        &pick(|payload| {
+            payload.insert("component".into(), component());
+        }),
+        false,
+    ) else {
+        panic!("a pick with a component parses");
+    };
+    assert_eq!(
+        reported.component,
+        Some(DesignPlaceComponent {
+            offset: 40,
+            reason: PlaceReason::Own,
+            tag: "table".into(),
+            role: "table".into(),
+            name: "Plans".into(),
+            children: 3,
+            bounds: DesignPlaceBox {
+                x: 10.0,
+                y: -20.5,
+                width: 120.0,
+                height: 44.0,
+            },
+            item: None,
+            cell: Some(DesignPlaceCell {
+                row: 2,
+                column: 3,
+                row_header: "Pro".into(),
+                column_header: "Price".into(),
+            }),
+        })
+    );
+    let FrameMessage::Hover { component: hovered, .. } = parse_frame_message(
+        &envelope(
+            "hover",
+            json!({ "offset": 7, "bounds": bounds(), "component": component() }),
+        ),
+        false,
+    ) else {
+        panic!("a hover with a component parses");
+    };
+    assert_eq!(hovered, reported.component);
+    let mut wrong = component();
+    wrong["role"] = json!("Table");
+    assert_eq!(
+        reason(parse_frame_message(
+            &pick(|payload| {
+                payload.insert("component".into(), wrong);
+            }),
+            false
+        )),
+        "the component's role is not a role name"
+    );
+    let mut unknown = component();
+    unknown["extra"] = json!(1);
+    assert!(matches!(
+        parse_frame_message(
+            &pick(|payload| {
+                payload.insert("component".into(), unknown);
+            }),
+            false
+        ),
+        FrameMessage::Rejected { .. }
+    ));
+    assert_eq!(
+        reason(parse_frame_message(
+            &envelope(
+                "hover",
+                json!({ "offset": null, "bounds": null, "component": component() }),
+            ),
+            false
+        )),
+        "a component is given without an element"
+    );
+}
+
 #[test]
 fn hover_clear_and_boxes_are_bounded() {
     let box_of = DesignBounds {
@@ -609,34 +697,36 @@ fn hover_clear_and_boxes_are_bounded() {
     };
     assert_eq!(
         parse_frame_message(
-            &envelope("hover", json!({ "offset": 7, "bounds": bounds() })),
+            &envelope("hover", json!({ "offset": 7, "bounds": bounds(), "component": null })),
             false
         ),
         FrameMessage::Hover {
             offset: Some(7),
             bounds: Some(box_of),
+            component: None,
         }
     );
     assert_eq!(
         parse_frame_message(
-            &envelope("hover", json!({ "offset": null, "bounds": null })),
+            &envelope("hover", json!({ "offset": null, "bounds": null, "component": null })),
             false
         ),
         FrameMessage::Hover {
             offset: None,
             bounds: None,
+            component: None,
         }
     );
     assert_eq!(
         reason(parse_frame_message(
-            &envelope("hover", json!({ "offset": 7, "bounds": null })),
+            &envelope("hover", json!({ "offset": 7, "bounds": null, "component": null })),
             false
         )),
         "offset and bounds are not both given or both null"
     );
     assert_eq!(
         reason(parse_frame_message(
-            &envelope("hover", json!({ "offset": null })),
+            &envelope("hover", json!({ "offset": null, "component": null })),
             false
         )),
         "bounds is missing"
@@ -772,6 +862,41 @@ fn step_boxes_are_bounded_and_name_their_steps() {
     );
 }
 
+/// Design §6: a drag with Point draws an area; it passes only while the interface holds a tool,
+/// with a bounded, non-negative rectangle.
+#[test]
+fn a_drag_is_an_area_in_the_viewport_while_a_tool_is_active() {
+    let drag = json!({ "x": 10, "y": 20.5, "width": 120, "height": 44, "done": true, "cancelled": false, "shift": true });
+    assert_eq!(
+        parse_frame_message(&envelope("drag", drag.clone()), true),
+        FrameMessage::Drag {
+            area: DesignBounds {
+                x: 10.0,
+                y: 20.5,
+                width: 120.0,
+                height: 44.0,
+            },
+            done: true,
+            cancelled: false,
+            shift: true,
+        }
+    );
+    assert_eq!(
+        reason(parse_frame_message(&envelope("drag", drag), false)),
+        "it is sent only while a tool is active"
+    );
+    assert!(matches!(
+        parse_frame_message(
+            &envelope(
+                "drag",
+                json!({ "x": -1, "y": 0, "width": 1, "height": 1, "done": false, "cancelled": false, "shift": false })
+            ),
+            true
+        ),
+        FrameMessage::Rejected { .. }
+    ));
+}
+
 /// Play's clicks (REQ-233.2): `stepClicked` names a bounded step id and `missed` carries nothing;
 /// both pass only while the interface holds a tool, so a screen outside Play cannot post them.
 #[test]
@@ -839,7 +964,7 @@ fn host_messages_are_documented_and_never_accepted_from_the_frame() {
     }
     assert_eq!(
         document["hostMessages"]["setTool"]["fields"]["tool"]["values"],
-        json!(["none", "select", "play", "inert"])
+        json!(["none", "select", "play"])
     );
     assert_eq!(
         document["hostMessages"]["selectRelative"]["fields"]["direction"]["values"],

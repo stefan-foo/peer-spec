@@ -148,7 +148,7 @@ fn in_place_setup() -> (ProposalFixture, Workbench) {
         reasoning_effort: "standard".into(),
     })
     .unwrap();
-    app.save_access_seed(crate::agent::Access::EditAutomatically)
+    app.save_default_access(crate::agent::Access::APPLY_DIRECTLY)
         .unwrap();
     (fixture, app)
 }

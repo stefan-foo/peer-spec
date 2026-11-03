@@ -1067,9 +1067,6 @@ fn branch_specifications(
             if !(metadata.starts_with("100644 blob ") || metadata.starts_with("100755 blob ")) {
                 continue;
             }
-            if !matches!(files::kind(path), crate::DocumentKind::Markdown) {
-                continue;
-            }
             let relative = path
                 .strip_prefix(prefix.as_str())
                 .and_then(|rest| rest.strip_prefix('/'))

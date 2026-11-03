@@ -611,6 +611,14 @@ pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init
     }
     let mode = value["permissionMode"].as_str();
     if mode != Some(expected.permission_mode.as_str()) {
+        // Claude Code starts in another mode when auto mode is not available to the account,
+        // model or organization.
+        if expected.permission_mode == PermissionMode::Auto {
+            return Err(unavailable(&format!(
+                "Claude Code's auto mode is not available here: Claude Code started in {} mode instead. Choose Ask or Full access for this discussion, or another default mode in Settings > Providers. The turn was refused; no answer was published.",
+                mode.unwrap_or("another")
+            )));
+        }
         return refuse("its permission mode is not the one Peer Spec passed".into());
     }
     let tools: Vec<&str> = value["tools"]
@@ -849,7 +857,9 @@ mod tests {
         assert!(error.contains("extra tools StructuredOutput"), "{error}");
     }
 
-    /// The session must report the mode the turn passed.
+    /// The session must report the mode the turn passed. Asking for `auto` (Auto review) and
+    /// getting another mode means auto mode is not available to the account or model, which
+    /// refuses the turn naming the choices to make instead.
     #[test]
     fn init_expects_the_chosen_permission_mode() {
         let mut report = init();
@@ -860,6 +870,20 @@ mod tests {
         report["permissionMode"] = json!("dontAsk");
         let error = verify_init(&report, &expected()).unwrap_err().to_string();
         assert!(error.contains("permission mode"), "{error}");
+
+        let auto = Expected {
+            permission_mode: PermissionMode::Auto,
+            ..expected()
+        };
+        report["permissionMode"] = json!("auto");
+        verify_init(&report, &auto).unwrap();
+        report["permissionMode"] = json!("default");
+        let error = verify_init(&report, &auto).unwrap_err().to_string();
+        assert!(
+            error.contains("auto mode is not available")
+                && error.contains("Choose Ask or Full access for this discussion"),
+            "{error}"
+        );
     }
 
     /// SPEC-026 D5, D6: the session must report exactly the turn's tools, the question tool
@@ -1356,7 +1380,7 @@ mod tests {
                 None,
                 &policy,
                 servers,
-                crate::agent::Access::ReviewChanges,
+                crate::agent::Access::REVIEW,
             )
         };
         let without = boundary(&[]);

@@ -1,4 +1,4 @@
-import { type ReactElement, useContext } from "react";
+import type { ReactElement } from "react";
 
 import { InfoButton, InlineNotice } from "../../components";
 import type { ProviderProgram as ProgramSettings, ProviderStatus } from "../../generated/bindings";
@@ -12,7 +12,6 @@ import { ProviderProtection } from "./ProviderProtection";
 import { ProviderSignIn } from "./ProviderSignIn";
 import { installStateView, modelSourceView, termsText } from "./providerState";
 import { Searchable } from "./Searchable";
-import { SettingsSearchContext } from "./settingsSearch";
 import type { CheckOutcome } from "./useProviderChecks";
 import type { ProviderSignInControl } from "./useProviderSignIn";
 
@@ -41,11 +40,12 @@ function DetailHeading({ title }: { title: string }): ReactElement {
 }
 
 /**
- * One provider's details (SPEC-021 D2, SPEC-035 A8): under a header with the terms info (D9) and
- * Check again, which reads this provider only, the Sign-in; the Program with its Version, the
- * model source, Cost and Usage limits, the provider's own options and its Protection are behind
- * the Details disclosure. A provider that is off shows its program settings, options and
- * protection and nothing that needs the program to run: no version, sign-in or limits. Nothing here starts a provider except Check again, Find and the limits of a provider that is on.
+ * One provider's details (SPEC-021 D2): the Program with its Version and Sign-in, the model source,
+ * Cost and Usage limits, the provider's own options and its Protection, under a header with the
+ * terms info (D9) and Check again, which reads this provider only. A provider that is off shows its
+ * program settings, options and protection and nothing that needs the program to run: no version,
+ * sign-in or limits. Nothing here starts a provider except Check again, Find and the limits of a
+ * provider that is on.
  */
 export function ProviderDetails({
   status,
@@ -60,8 +60,6 @@ export function ProviderDetails({
   const name = status.display_name;
   const view = installStateView(status);
   const modelSource = modelSourceView(name, status.model_source);
-  // A search for a setting inside the disclosure opens it.
-  const { query } = useContext(SettingsSearchContext);
   return (
     <section className="provider-details" aria-label={`${name} details`}>
       <div className="provider-detail-header">
@@ -91,32 +89,29 @@ export function ProviderDetails({
           {view.guidance}
         </InlineNotice>
       )}
+      <DetailHeading title="Status" />
+      <ProviderProgram
+        status={status}
+        settings={settings}
+        checking={checking}
+        onSave={onSave}
+        onFind={onCheck}
+      />
       {enabled && <ProviderSignIn status={status} signIn={signIn} />}
-      <details className="settings-details provider-more" open={query === "" ? undefined : true}>
-        <summary>Details</summary>
-        <DetailHeading title="Status" />
-        <ProviderProgram
-          status={status}
-          settings={settings}
-          checking={checking}
-          onSave={onSave}
-          onFind={onCheck}
+      {enabled && (
+        <DetailRow
+          label="Models"
+          value={<span title={modelSource.explanation ?? undefined}>{modelSource.label}</span>}
         />
-        {enabled && (
-          <DetailRow
-            label="Models"
-            value={<span title={modelSource.explanation ?? undefined}>{modelSource.label}</span>}
-          />
-        )}
-        {enabled && <ProviderCostRow provider={provider} />}
-        {enabled && <ProviderLimits provider={provider} />}
-        <DetailHeading title="Options" />
-        <ProviderOptions provider={provider} />
-        <Searchable terms={["Protection"]}>
-          <DetailHeading title="Protection" />
-          <ProviderProtection status={status} />
-        </Searchable>
-      </details>
+      )}
+      {enabled && <ProviderCostRow provider={provider} />}
+      {enabled && <ProviderLimits provider={provider} />}
+      <DetailHeading title="Options" />
+      <ProviderOptions provider={provider} />
+      <Searchable terms={["Protection"]}>
+        <DetailHeading title="Protection" />
+        <ProviderProtection status={status} />
+      </Searchable>
     </section>
   );
 }

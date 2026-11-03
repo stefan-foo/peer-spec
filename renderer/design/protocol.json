@@ -31,19 +31,6 @@
       "fields": {},
       "purpose": "Report ready and boxes now."
     },
-    "pickAt": {
-      "fields": {
-        "x": {
-          "limit": "maximumGeometryMagnitude",
-          "type": "number"
-        },
-        "y": {
-          "limit": "maximumGeometryMagnitude",
-          "type": "number"
-        }
-      },
-      "purpose": "With the inert tool, the person pointed at x, y (CSS pixels of the viewport) on the host's pointing layer (SPEC-034 D8): the probe answers with a pick of the element under that point (shift and double false), which the host checks like any pick, or with clear when nothing with a place is there."
-    },
     "preview": {
       "fields": {
         "previews": {
@@ -127,8 +114,7 @@
           "values": [
             "none",
             "select",
-            "play",
-            "inert"
+            "play"
           ]
         }
       },
@@ -154,6 +140,7 @@
   },
   "limits": {
     "maximumBlockedEntries": 50,
+    "maximumChildren": 100000,
     "maximumClassesBytes": 512,
     "maximumContentCharacters": 10000,
     "maximumDirectiveBytes": 64,
@@ -204,11 +191,50 @@
       },
       "purpose": "With Select, a click on empty space (the document's background, or an element with no place): the host clears the selection unless Shift was held."
     },
+    "drag": {
+      "fields": {
+        "cancelled": {
+          "type": "boolean"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "height": {
+          "limit": "maximumGeometryMagnitude",
+          "minimum": 0,
+          "type": "number"
+        },
+        "shift": {
+          "type": "boolean"
+        },
+        "width": {
+          "limit": "maximumGeometryMagnitude",
+          "minimum": 0,
+          "type": "number"
+        },
+        "x": {
+          "limit": "maximumGeometryMagnitude",
+          "minimum": 0,
+          "type": "number"
+        },
+        "y": {
+          "limit": "maximumGeometryMagnitude",
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "purpose": "With Select, the person pressed and moved at least 4 CSS pixels: the rectangle from the press to the pointer, inside the viewport, in CSS pixels, at most once per animation frame while dragging (done false) and once when released (done true, with whether Shift was held). A drag the browser cancelled, or whose release the frame never saw, ends with done and cancelled true (the rectangle all zero). The click that ends a drag picks nothing; the host draws the rectangle, keeps the released one as an area and forgets a cancelled one."
+    },
     "hover": {
       "fields": {
         "bounds": {
           "nullable": true,
           "record": "bounds",
+          "type": "record"
+        },
+        "component": {
+          "nullable": true,
+          "record": "component",
           "type": "record"
         },
         "offset": {
@@ -218,7 +244,7 @@
           "type": "integer"
         }
       },
-      "purpose": "With Select, the element under the pointer changed or moved: the offset of its place (itself or its nearest ancestor with a place of its own) and that place's box, or both null over nothing (the document's background)."
+      "purpose": "With Select, the element under the pointer changed or moved: the offset of its place (itself or its nearest ancestor with a place of its own) and that place's box, with the element's nearest component (null without one), or all null over nothing (the document's background)."
     },
     "key": {
       "fields": {
@@ -273,6 +299,11 @@
           "record": "bounds",
           "type": "record"
         },
+        "component": {
+          "nullable": true,
+          "record": "component",
+          "type": "record"
+        },
         "content": {
           "limit": "maximumContentCharacters",
           "limitIn": "characters",
@@ -323,7 +354,7 @@
           "type": "string"
         }
       },
-      "purpose": "With Select, a click on an element: the offset of its place and why it is placed there, the clicked element's own path from the root (the last step is the element) and text excerpt, its whole text when it has no child elements (null otherwise, or when longer than the limit), the place's box, the clicked element's computed styles, accessible role and name (computed from markup), whether Shift was held, and whether the click is the second of a double-click (which opens the text field)."
+      "purpose": "With Select, a click on an element: the offset of its place and why it is placed there, the clicked element's own path from the root (the last step is the element) and text excerpt, its whole text when it has no child elements (null otherwise, or when longer than the limit), the place's box, the clicked element's computed styles, accessible role and name (computed from markup), its nearest component (the closest ancestor-or-self that is a table, form, list, landmark, widget role or repeated structure and covers at most 60% of the viewport, with the element's row and column or position in it; null without one), whether Shift was held, and whether the click is the second of a double-click (which opens the text field)."
     },
     "ready": {
       "fields": {
@@ -430,6 +461,77 @@
       "y": {
         "limit": "maximumGeometryMagnitude",
         "type": "number"
+      }
+    },
+    "cell": {
+      "column": {
+        "limit": "maximumChildren",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "columnHeader": {
+        "limit": "maximumExcerptCharacters",
+        "limitIn": "characters",
+        "type": "string"
+      },
+      "row": {
+        "limit": "maximumChildren",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "rowHeader": {
+        "limit": "maximumExcerptCharacters",
+        "limitIn": "characters",
+        "type": "string"
+      }
+    },
+    "component": {
+      "bounds": {
+        "record": "bounds",
+        "type": "record"
+      },
+      "cell": {
+        "nullable": true,
+        "record": "cell",
+        "type": "record"
+      },
+      "children": {
+        "limit": "maximumChildren",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "item": {
+        "limit": "maximumChildren",
+        "minimum": 0,
+        "nullable": true,
+        "type": "integer"
+      },
+      "name": {
+        "limit": "maximumExcerptCharacters",
+        "limitIn": "characters",
+        "type": "string"
+      },
+      "offset": {
+        "limit": "maximumOffset",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "reason": {
+        "limit": "maximumNameBytes",
+        "type": "string",
+        "values": [
+          "own",
+          "scriptMade",
+          "browserAdded"
+        ]
+      },
+      "role": {
+        "limit": "maximumRoleBytes",
+        "type": "string"
+      },
+      "tag": {
+        "limit": "maximumTagBytes",
+        "type": "string"
       }
     },
     "computedStyles": {

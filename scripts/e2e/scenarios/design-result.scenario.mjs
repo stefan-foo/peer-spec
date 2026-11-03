@@ -396,10 +396,10 @@ export async function run(app) {
   writeFileSync(requirementsFile, requirements);
   await reset();
 
-  // SCN-584, SPEC-034 D6, SPEC-035 D5: at Edit automatically the agent edits in place, the design bar shows the
+  // SCN-584, SPEC-034 D6, SPEC-035 D5: with Apply directly the agent edits in place, the design bar shows the
   // Applied chip and no bar floats over the design; its popover offers Undo and Changes and outlines the change;
   // Undo (of the turn change) restores the file.
-  await invoke(window, "save_access_seed", { access: "edit_automatically" });
+  await invoke(window, "save_default_specification_changes", { specification_changes: "apply_directly" });
   await request(window, "#back", "Button “Back”", "Make pay blue for me");
   await window.waitUntil("the Applied chip", async () => (await appliedChip(window)) !== null, { timeout: 60_000 });
   check(read() === CHANGED, "Auto-accept did not apply the design.");

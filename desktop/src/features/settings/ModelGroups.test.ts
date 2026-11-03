@@ -139,7 +139,7 @@ function mountTable(
   onOpenProvider: (provider: ProviderKind) => void = vi.fn(),
   onSaved: () => Promise<void> = vi.fn().mockResolvedValue(undefined),
 ) {
-  return mount(h(ModelVisibilitySettings, { picker, providers, onSaved, onOpenProvider, onClose: vi.fn() }));
+  return mount(h(ModelVisibilitySettings, { picker, providers, onSaved, onOpenProvider }));
 }
 
 function disclosure(container: HTMLElement, name: string): HTMLElement {

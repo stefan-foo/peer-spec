@@ -625,10 +625,12 @@ pub(crate) fn record(
                 && request.places.iter().any(|place| {
                     place.number == number
                         && place.screen_path == picture.screen_path
-                        && matches!(place.kind, WirePlaceKind::Point | WirePlaceKind::Area)
+                        && !matches!(place.kind, WirePlaceKind::Screen)
                 });
             if !shown {
-                return Err(invalid("close-up is not of a point or area on its screen"));
+                return Err(invalid(
+                    "close-up is not of an element, point or area on its screen",
+                ));
             }
         }
         let ordinal = match picture.attachment {

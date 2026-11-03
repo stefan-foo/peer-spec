@@ -135,14 +135,17 @@ fn design_command_directions_are_separate_screens_and_the_design_document_lists_
 }
 
 /// Every request on places tells the agent to change them where they are and not to repeat
-/// content the screen already has, the cause of a page holding the same hero several times.
+/// content the screen already has, the cause of a page holding the same hero several times. A
+/// pointed element is where the person looks: the words decide whether the element, its row,
+/// column or siblings, or its whole component changes.
 #[test]
 fn the_guide_edits_places_in_place_without_repeating_content() {
     for action in [DesignAction::Describe, DesignAction::Polish, DesignAction::Variations] {
         let guide = design_guide(action).text();
         for expected in [
             "Read the whole screen file before you change it",
-            "Change a place where it is",
+            "decide whether they mean that element, its row, column or siblings, or the whole component, and change that where it is",
+            "Keep everything outside the target the words mean byte for byte",
             "rather than adding a second copy",
         ] {
             assert!(guide.contains(expected), "{action:?}: {expected}");
@@ -195,6 +198,7 @@ fn an_open_ended_request_may_be_answered_with_options_in_the_designs_context() {
         "when they are precise (\"make it blue\"), edit",
         "with the design's stylesheets at the place's size",
         "then apply it at the place",
+        "no description unless a preview cannot show it",
     ] {
         assert!(guide.contains(expected), "{expected}");
     }

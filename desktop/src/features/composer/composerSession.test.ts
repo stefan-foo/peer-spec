@@ -18,7 +18,7 @@ import { editProjectionAt } from "./mentionProjection";
 import { chat, ownAgent, personAgent } from "./recipient";
 
 const draft: Draft = {
-  composer_preferences: { to: ownAgent, model: null, access: null, commands_allowed: false },
+  composer_preferences: { to: ownAgent, model: null, mode: null, specification_changes: null, commands_allowed: false },
   scope: "Global",
   visibility: "Everyone",
   id: "d1",
@@ -48,7 +48,12 @@ const state: ComposerState = {
   ask: null,
   turn_answers_only: false,
   unsandboxed_commands: false,
-  access: "review_changes",
+  mode: "ask",
+  mode_overridden: false,
+  auto_review_unavailable: null,
+  specification_changes: "review",
+  specification_changes_overridden: false,
+  specification_changes_locked: null,
   commands_allowed: false,
   to_notice: null,
   to_unavailable: null,
@@ -285,6 +290,73 @@ describe("A design's selection dialog", () => {
     answerDesign({ ...state, send_without_text: true });
     await settle();
     expect(session.getSnapshot().state?.send_without_text).toBe(true);
+  });
+
+  it("shows the cleared draft after a send, so the posted discussion's reply field starts empty", async () => {
+    const host = fakeApi();
+    const sent = {
+      ...draft,
+      scope: "Inline" as const,
+      conversation_id: null,
+      revision: 2,
+      body: "Make the table compact",
+    };
+    host.api.readDraft = vi.fn(() =>
+      Promise.resolve({ ...sent, conversation_id: "c9", revision: 3, body: "" }),
+    );
+    const session = new ComposerSession(
+      sent,
+      { api: host.api, newId: () => "id", later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    session.attachDesign({
+      composerState: () => Promise.resolve(state),
+      submit: (request) =>
+        Promise.resolve({
+          submission_id: request.submission_id,
+          draft_id: "d1",
+          draft_revision: 3,
+          conversation_id: "c9",
+          message_id: "m9",
+          action: "None",
+        } satisfies SubmitReceipt),
+      digestContext: "0",
+    });
+    await session.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await session.submit();
+    expect(host.api.readDraft).toHaveBeenCalledWith("d1");
+    expect(session.getProjection().text).toBe("");
+    expect(session.getSnapshot().draft.revision).toBe(3);
+    expect(session.getSnapshot().failure).toBeNull();
+  });
+
+  it("says so when the sent draft could not be read again, and does not send it again", async () => {
+    const host = fakeApi();
+    host.api.readDraft = vi.fn(() => Promise.reject(new Error("Disk unavailable")));
+    const submit = vi.fn((request: SubmitRequest) =>
+      Promise.resolve({
+        submission_id: request.submission_id,
+        draft_id: "d1",
+        draft_revision: 3,
+        conversation_id: "c9",
+        message_id: "m9",
+        action: "None",
+      } satisfies SubmitReceipt),
+    );
+    const session = new ComposerSession(
+      { ...draft, scope: "Inline", conversation_id: null, revision: 2, body: "Make the table compact" },
+      { api: host.api, newId: () => "id", later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    session.attachDesign({ composerState: () => Promise.resolve(state), submit, digestContext: "0" });
+    await session.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await session.submit();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(session.getSnapshot().failure).toContain("Request sent, but the draft could not be refreshed");
+    expect(session.getSnapshot().submissionPending).toBe(false);
+    expect(submit).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -582,14 +654,18 @@ describe("the Access chip", () => {
     return { session, preferences };
   }
 
-  it("shows the access the core says the next turn runs at until the discussion chooses its own, and saves the choice", async () => {
-    const { session, preferences } = await accessSession({ ...state, access: "edit_automatically" });
-    expect(session.getSnapshot().access).toBeNull();
-    expect(session.getSnapshot().knownAccess).toBe("edit_automatically");
-    session.setAccess("full_access");
-    expect(session.getSnapshot().access).toBe("full_access");
+  it("shows what the core says the next turn runs in until the discussion chooses its own, and saves the choice", async () => {
+    const { session, preferences } = await accessSession({ ...state, mode: "auto_review" });
+    expect(session.getSnapshot().mode).toBeNull();
+    expect(session.getSnapshot().knownAccess).toMatchObject({ mode: "auto_review", specification_changes: "review" });
+    session.setMode("full_access");
+    session.setSpecificationChanges("apply_directly");
+    expect(session.getSnapshot()).toMatchObject({ mode: "full_access", specificationChanges: "apply_directly" });
     await session.save();
-    expect(preferences.at(-1)).toMatchObject({ access: "full_access", commands_allowed: false });
+    expect(preferences.at(-1)).toMatchObject({ mode: "full_access", specification_changes: "apply_directly", commands_allowed: false });
+    session.followDefaults();
+    await session.save();
+    expect(preferences.at(-1)).toMatchObject({ mode: null, specification_changes: null });
   });
 
   it("takes the commands allowance from the core's answer and can only turn it off", async () => {
@@ -758,7 +834,7 @@ describe("the To chip", () => {
     expect(session.getProjection()).toEqual({ text: "look", mentions: [] });
     session.setTo(chat);
     await session.save();
-    expect(preferences.at(-1)).toEqual({ to: chat, model: null, access: null, commands_allowed: false });
+    expect(preferences.at(-1)).toEqual({ to: chat, model: null, mode: null, specification_changes: null, commands_allowed: false });
   });
 
   it("takes your agent silently when the core moved To from an unreachable person's agent (D10, SPEC-035 A12)", async () => {

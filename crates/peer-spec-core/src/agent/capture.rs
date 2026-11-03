@@ -843,7 +843,8 @@ pub(super) struct Manifest {
     #[serde(default)]
     access: Access,
     /// The automatic approval of a capture admitted before Access (SPEC-035 D4): `true` reads as
-    /// [`Access::EditAutomatically`]. A new capture never sets it; a re-encoded old one keeps it.
+    /// asking with specification changes applied directly. A new capture never sets it; a
+    /// re-encoded old one keeps it.
     #[serde(
         rename = "automatically_apply_edits",
         default,
@@ -1093,10 +1094,14 @@ impl CaptureIdentity {
 }
 
 /// The access of a capture that froze `access`, or, when it was admitted before Access, its
-/// automatic approval (`legacy_automatic_approval`) as [`Access::EditAutomatically`].
+/// automatic approval (`legacy_automatic_approval`) as asking with specification changes applied
+/// directly.
 fn legacy_access(access: Access, legacy_automatic_approval: bool) -> Access {
     if legacy_automatic_approval {
-        Access::EditAutomatically
+        Access::new(
+            super::AgentMode::Ask,
+            super::SpecificationChanges::ApplyDirectly,
+        )
     } else {
         access
     }
@@ -2089,17 +2094,6 @@ pub(super) fn freeze_prepared(
             specification_id,
         )?;
     }
-    // The discussion's access, else the seed of new discussions (SPEC-035 D2), never Full access
-    // for another person's request: their message may not run commands on this device unasked.
-    let access = match crate::conversations::preferences::for_conversation(
-        &state.store.connection,
-        conversation_id,
-    )?
-    .access
-    {
-        Some(access) => access,
-        None => super::persistence::settings(&state.store)?.access,
-    };
     // The owner's message may post another person's request kept as a follow-up.
     let posts_request: bool = state.store.connection.query_row(
         "SELECT requested_by IS NOT NULL FROM messages WHERE id=?1",
@@ -2107,10 +2101,20 @@ pub(super) fn freeze_prepared(
         |row| row.get(0),
     )?;
     let another_persons_request = trigger.author != Some(CapturedPerson::Owner) || posts_request;
+    // The discussion's own mode and specification changes, else the defaults. Another person's
+    // request asks: their message may not run commands on this device unasked. That cap comes
+    // first, so only the owner's own turn is refused for an auto review the model's provider
+    // does not offer.
+    let settings = super::persistence::settings(&state.store)?;
+    let preferences =
+        crate::conversations::preferences::for_conversation(&state.store.connection, conversation_id)?;
+    let provider = configuration.model.provider;
     let access = if another_persons_request {
-        access.for_another_persons_request()
+        settings
+            .resolved(&preferences, provider)
+            .for_another_persons_request()
     } else {
-        access
+        settings.access(&preferences, provider)?
     };
     Ok(FrozenInput {
         submitted_at: Some(state.store.connection.query_row(
@@ -2556,7 +2560,7 @@ pub(super) struct SessionPlace<'a> {
     /// A side chat's parent's private workspace, which the session may not write (SPEC-033
     /// REQ-255.6).
     pub parent_workspace: Option<&'a Path>,
-    /// The access the session's turn runs with (SPEC-035 D1). Full access is part of a context's
+    /// The access the session's turn runs with. Full access is part of a context's
     /// boundary: turning it on or off replaces the provider's context, replaying the discussion.
     pub access: Access,
     /// Peer Spec's own tools server of a specification discussion's context (SPEC-035 D7).
@@ -3485,7 +3489,7 @@ mod prompt_tests {
             skills_enabled: true,
             debug_diagnostics: false,
         };
-        app.save_access_seed(Access::EditAutomatically).unwrap();
+        app.save_default_access(Access::APPLY_DIRECTLY).unwrap();
         let version = app
             .read_conversation(&fixture.conversation_id)
             .unwrap()
@@ -3554,10 +3558,12 @@ mod prompt_tests {
         );
     }
 
-    /// SPEC-035 D2: a discussion's access overrides the seed, an unset one follows it, and each
-    /// admission freezes the level it resolved; a stored value of another shape is refused.
+    /// A discussion's own mode and specification changes override the defaults, unset ones follow
+    /// them (the mode its model's provider's), and each admission freezes the pair it resolved.
+    /// An auto review its provider does not offer refuses the turn; a stored value of another
+    /// shape is refused.
     #[test]
-    fn discussion_access_overrides_the_seed_and_is_frozen_for_each_turn() {
+    fn discussion_overrides_and_defaults_are_frozen_for_each_turn() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let configuration = AgentConfiguration {
@@ -3594,11 +3600,11 @@ mod prompt_tests {
             .read_draft(&fixture.draft_id)
             .unwrap()
             .composer_preferences;
-        choices.access = Some(Access::EditAutomatically);
+        choices.specification_changes = Some(crate::agent::SpecificationChanges::ApplyDirectly);
         app.save_composer_preferences(&fixture.draft_id, choices.clone())
             .unwrap();
         let approved = capture(AgentActionIntent::RequestEdit);
-        assert_eq!(approved.identity().access(), Access::EditAutomatically);
+        assert_eq!(approved.identity().access(), Access::APPLY_DIRECTLY);
         assert!(approved.identity().applies_edits_automatically());
         // Only a Request edit turn applies its edits.
         assert!(
@@ -3606,26 +3612,99 @@ mod prompt_tests {
                 .identity()
                 .applies_edits_automatically()
         );
-        choices.access = Some(Access::ReviewChanges);
+        choices.specification_changes = Some(crate::agent::SpecificationChanges::Review);
         app.save_composer_preferences(&fixture.draft_id, choices.clone())
             .unwrap();
-        app.save_access_seed(Access::EditAutomatically).unwrap();
+        app.save_default_access(Access::APPLY_DIRECTLY).unwrap();
         assert!(!edits());
         assert!(approved.identity().applies_edits_automatically());
-        choices.access = None;
-        app.save_composer_preferences(&fixture.draft_id, choices)
+        choices.specification_changes = None;
+        app.save_composer_preferences(&fixture.draft_id, choices.clone())
             .unwrap();
         assert!(edits());
-        app.save_access_seed(Access::ReviewChanges).unwrap();
+        app.save_default_access(Access::REVIEW).unwrap();
         assert!(!edits());
+        // Full access applies directly, whatever the specification changes say.
         let full = {
-            app.save_access_seed(Access::FullAccess).unwrap();
+            app.save_default_access(Access::FULL).unwrap();
+            choices.specification_changes = Some(crate::agent::SpecificationChanges::Review);
+            app.save_composer_preferences(&fixture.draft_id, choices.clone())
+                .unwrap();
             capture(AgentActionIntent::RequestEdit)
         };
-        assert_eq!(full.identity().access(), Access::FullAccess);
+        assert_eq!(full.identity().access(), Access::FULL);
         assert!(full.identity().applies_edits_automatically());
+        // The discussion's own mode wins over its provider's default.
+        choices.mode = Some(crate::agent::AgentMode::AutoReview);
+        app.save_composer_preferences(&fixture.draft_id, choices.clone())
+            .unwrap();
+        let reviewed = capture(AgentActionIntent::RequestEdit);
+        assert_eq!(
+            reviewed.identity().access(),
+            Access::new(
+                crate::agent::AgentMode::AutoReview,
+                crate::agent::SpecificationChanges::Review
+            )
+        );
+        assert!(!reviewed.identity().applies_edits_automatically());
+        // OpenCode has no reviewer: the turn is refused, never run in another mode.
+        let opencode = AgentConfiguration {
+            model: crate::agent::ModelRef {
+                provider: crate::agent::ProviderKind::OpenCode,
+                model_id: "fixture".into(),
+            },
+            ..configuration.clone()
+        };
+        let refused = freeze(
+            &app.writer().unwrap(),
+            &fixture.conversation_id,
+            1,
+            &opencode,
+            None,
+            (AgentActionIntent::RequestEdit, &selected.id),
+        )
+        .err()
+        .unwrap();
+        assert!(
+            matches!(&refused, WorkbenchError::InvalidInput(reason)
+                if reason == "OpenCode has no automatic reviewer. Choose Ask or Full access."),
+            "{refused:?}"
+        );
+        // Another person's request there is capped to Ask first, so it runs instead of being
+        // refused for the owner's auto review.
+        {
+            let state = app.writer().unwrap();
+            let ana = crate::people::upsert_remote(
+                &state.store.connection,
+                &crate::collaboration::identity::KeyPin::from([3; 32]),
+                "Ana",
+            )
+            .unwrap();
+            crate::conversations::mark_requested_by(
+                &state.store.connection,
+                &selected.id,
+                ana.as_str(),
+            )
+            .unwrap();
+        }
+        let capped = freeze(
+            &app.writer().unwrap(),
+            &fixture.conversation_id,
+            1,
+            &opencode,
+            None,
+            (AgentActionIntent::RequestEdit, &selected.id),
+        )
+        .unwrap();
+        assert_eq!(
+            capped.identity().access(),
+            Access::new(
+                crate::agent::AgentMode::Ask,
+                crate::agent::SpecificationChanges::Review
+            )
+        );
         app.writer().unwrap().store.connection.execute(
-            r#"UPDATE conversations SET composer_preferences='{"to":{"kind":"own_agent"},"model":null,"access":"yes"}' WHERE id=?1"#,
+            r#"UPDATE conversations SET composer_preferences='{"to":{"kind":"own_agent"},"model":null,"mode":"yes"}' WHERE id=?1"#,
             [&fixture.conversation_id],
         ).unwrap();
         assert!(
@@ -3645,7 +3724,7 @@ mod prompt_tests {
     fn automatic_edit_approval_is_frozen_at_admission_and_informs_provider_context() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
-        app.save_access_seed(Access::EditAutomatically).unwrap();
+        app.save_default_access(Access::APPLY_DIRECTLY).unwrap();
         let configuration = AgentConfiguration {
             executable_path: "/unused".into(),
             model: crate::agent::ModelRef::codex("fixture"),
@@ -3669,7 +3748,7 @@ mod prompt_tests {
         )
         .unwrap();
         assert!(frozen.identity().applies_edits_automatically());
-        app.save_access_seed(Access::ReviewChanges).unwrap();
+        app.save_default_access(Access::REVIEW).unwrap();
         let workspace = fixture.root.join("workspace");
         let capture = build(
             &fixture.root.join("state"),
@@ -3712,14 +3791,25 @@ mod prompt_tests {
                 .unwrap()
                 .identity()
         };
-        assert_eq!(read(&legacy).access(), Access::ReviewChanges);
+        assert_eq!(read(&legacy).access(), Access::REVIEW);
+        // A capture admitted before the mode and the specification changes were separate holds
+        // one level, read as the same pair.
+        for (level, access) in [
+            ("review_changes", Access::REVIEW),
+            ("edit_automatically", Access::APPLY_DIRECTLY),
+            ("full_access", Access::FULL),
+        ] {
+            let mut stored = legacy.clone();
+            stored["manifest"]["access"] = serde_json::json!(level);
+            assert_eq!(read(&stored).access(), access, "{level}");
+        }
         legacy["manifest"]["automatically_apply_edits"] = serde_json::json!(true);
-        assert_eq!(read(&legacy).access(), Access::EditAutomatically);
+        assert_eq!(read(&legacy).access(), Access::APPLY_DIRECTLY);
         assert!(read(&legacy).applies_edits_automatically());
         // Encoding an old capture again keeps its approval.
         let reread =
             serde_json::to_value(serde_json::from_value::<FrozenInput>(legacy).unwrap()).unwrap();
-        assert_eq!(read(&reread).access(), Access::EditAutomatically);
+        assert_eq!(read(&reread).access(), Access::APPLY_DIRECTLY);
     }
 
     /// SPEC-016 REQ-105.5/105.6 (A7), SPEC-020 REQ-132.2, SPEC-035 D11: a Request edit turn in a

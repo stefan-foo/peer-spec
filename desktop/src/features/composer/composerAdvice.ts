@@ -50,6 +50,7 @@ export function sendUnavailableMessage(reason: SendUnavailableReason): string {
     return "This chat’s saved model is unavailable. Choose another model or refresh models.";
   }
   if ("EffortUnsupported" in reason) return "Choose a supported reasoning effort for this model.";
+  if ("ModeUnavailable" in reason) return reason.ModeUnavailable.detail;
   return `Switching to ${editingModeLabel(reason.ModeChangePending.selected_mode)}. Finish or resolve existing requests in Activity before sending changes. Messages with /ask remain available.`;
 }
 

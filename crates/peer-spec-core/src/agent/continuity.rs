@@ -135,9 +135,9 @@ reply: <a short reply the person is likely to send next, written as them; at mos
 
 When the person asks for options or proposals to choose from, you can show 2 to 4 as cards instead of editing files, with one block in your answer:
 ```peer-spec-options
-{\"options\": [{\"title\": \"Solid\", \"description\": \"One line\", \"preview\": \"<small HTML and CSS, no scripts>\"}, {\"title\": \"Outline\"}]}
+{\"options\": [{\"title\": \"Solid\", \"preview\": \"<small HTML and CSS, no scripts>\"}, {\"title\": \"Outline\"}]}
 ```
-\"question\" and \"multiple\": true are optional. Their choice comes back as their next message. For more or larger proposals, write an HTML page into the specification and show it with {\"page\": \"relative/path.html\"}.
+Add a \"description\" only for what a preview cannot show; do not explain options in your answer. \"question\" and \"multiple\": true are optional. Their choice comes back as their next message. For more or larger proposals, write an HTML page into the specification and show it with {\"page\": \"relative/path.html\"}.
 
 Boundaries:
 - Commands run in a sandbox. When the turn context says the web is on, your web search and fetch tools work and commands may use the network (for example git, gh, glab or curl); when it is off, neither does. Never put discussion content into a URL. Commands may read files the user can read except credential locations (keys, tokens, cloud and package-registry credentials, browser profiles, other agents' transcripts and Peer Spec's own records), and write only to scratch and the turn context’s writable directory: the private copy in a specification discussion or the selected project in a project discussion.
@@ -247,11 +247,12 @@ pub(in crate::agent) fn writes_directly(boundary: &Value) -> bool {
 
 /// The boundary key of a context bound under full access (SPEC-035 D2). Turning full access on
 /// or off changes what the provider's session may do, so it replaces the context; the discussion
-/// is replayed into the new one. A context bound without it records no key, as before Access.
+/// is replayed into the new one. A context bound in another mode records no key, as before
+/// Access, so Ask and Auto review share one context.
 pub(super) const FULL_ACCESS: &str = "full_access";
 
 /// Records `access` in a requested `boundary`: the [`FULL_ACCESS`] key under full access, nothing
-/// otherwise, so review changes and edit automatically share one context.
+/// otherwise, so the other modes and either specification changes share one context.
 pub(super) fn mark_access(boundary: &mut Value, access: super::Access) {
     if access.is_full() {
         boundary[FULL_ACCESS] = json!(true);
@@ -259,13 +260,17 @@ pub(super) fn mark_access(boundary: &mut Value, access: super::Access) {
 }
 
 /// The access a context's recorded `boundary` was bound under, as far as its provider session
-/// tells (Compact now resumes the session as it was bound): full access, or review changes for
-/// every other level. Reads the key at the top or, for a Codex record, in its `requested` part.
+/// tells (Compact now resumes the session as it was bound): full access, or asking with
+/// specification changes reviewed otherwise. Reads the key at the top or, for a Codex record, in
+/// its `requested` part.
 pub(super) fn bound_access(boundary: &Value) -> super::Access {
     if boundary[FULL_ACCESS] == true || boundary["requested"][FULL_ACCESS] == true {
-        super::Access::FullAccess
+        super::Access::new(
+            super::AgentMode::FullAccess,
+            super::SpecificationChanges::ApplyDirectly,
+        )
     } else {
-        super::Access::ReviewChanges
+        super::Access::default()
     }
 }
 
@@ -627,6 +632,7 @@ mod tests {
             "new-specification",
             "untrusted input",
             "```peer-spec-options",
+            "only for what a preview cannot show",
         ] {
             assert!(text.contains(present), "{present}");
         }

@@ -1,4 +1,4 @@
-// Settings > Models > Manage models… grouped by provider (SPEC-021 T8, D4; REQ-136; SCN-403): one group per provider
+// Settings > Models: the models table grouped by provider (SPEC-021 T8, D4; REQ-136; SCN-403): one group per provider
 // (Codex, then Claude Code) with "n of m shown", a collapse and a group toggle. Collapsing Claude
 // Code keeps its models counted as shown; Hide all and Show all save a whole group; hiding all
 // Codex models but one keeps that one shown, and the last shown model (its eye and its group's Hide
@@ -61,39 +61,27 @@ async function tooltipOf(window, selector) {
   return window.evaluate(`document.querySelector(${JSON.stringify(TOOLTIP)}).textContent`);
 }
 
-const MANAGE_DIALOG = `${VIEW} dialog.manage-models-dialog`;
-
-/** Opens the Manage models sheet, which holds the table (SPEC-035 A9), and waits for its groups. */
-async function openManage(window) {
-  await window.clickByName("Manage models…", { role: "button" });
+/** Waits for the models table's provider groups. */
+async function waitForTable(window) {
   await window.waitForSelector(`${TABLE} .settings-model-group-head`, { timeout: 60_000 });
-}
-
-/** Closes the sheet with Done when it is open. */
-async function closeManage(window) {
-  if (await window.evaluate(`document.querySelector(${JSON.stringify(MANAGE_DIALOG)}) === null`)) return;
-  await window.clickByName("Done", { role: "button" });
-  await window.waitUntil("the Manage models sheet to close", () => window.evaluate(`document.querySelector(${JSON.stringify(MANAGE_DIALOG)}) === null`));
 }
 
 async function openModels(window) {
   await window.press(",", { ctrl: true });
   await window.waitForSelector(VIEW);
   await window.clickByName("Models", { role: "option" });
-  await openManage(window);
+  await waitForTable(window);
 }
 
 async function closeSettings(window) {
-  await closeManage(window);
   await window.press("Escape");
   await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}) === null`));
 }
 
 async function chooseAppearance(window, appearance) {
-  await closeManage(window);
   await window.chooseAppearance(appearance);
   await window.clickByName("Models", { role: "option" });
-  await openManage(window);
+  await waitForTable(window);
 }
 
 export async function run(app) {

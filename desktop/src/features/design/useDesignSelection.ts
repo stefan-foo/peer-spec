@@ -21,7 +21,6 @@ import {
 } from "../discussions/DiscussionsContext";
 import {
   type DrawnBox,
-  type FramePoint,
   type PlaceScreen,
   type SelectedPlace,
   areaPlace,
@@ -30,12 +29,11 @@ import {
   onScreenOf,
   pickedPlace,
   placeKey,
-  pointPlace,
   screenPlace,
 } from "./designSelection";
 import type { DesignDraftControls } from "./useDesignDraft";
 
-/** The element, point, area or whole screen the selection dialog is open on, with the composer it writes in. */
+/** The element, area or whole screen the selection dialog is open on, with the composer it writes in. */
 export interface DesignSelection {
   place: SelectedPlace;
   /**
@@ -401,23 +399,6 @@ export function useDesignSelection(context: DesignSelectionContext) {
     [settleInScope, specificationId, onPicked, choose],
   );
 
-  /**
-   * A point pointed at with the pointing tool (SPEC-034 D8) at `at` (the frame's CSS pixels), on the
-   * element the frame reported under it (`picked`). It adds a numbered pin: the open selection is
-   * kept as a place first.
-   */
-  const selectPoint = useCallback(
-    (picked: DesignPick, at: FramePoint) => {
-      settleInScope(async (stale) => {
-        const on = latest.current.screen;
-        if (on === null) return;
-        onPicked();
-        await choose(pointPlace(picked, at, specificationId, on), { shift: true, double: false }, stale);
-      });
-    },
-    [settleInScope, specificationId, onPicked, choose],
-  );
-
   /** A screen chosen as a whole, with no element (SCN-490; `shift` adds it). */
   const selectScreen = useCallback(
     (on: PlaceScreen, shift: boolean) => {
@@ -473,7 +454,6 @@ export function useDesignSelection(context: DesignSelectionContext) {
     failure,
     dismissFailure,
     pick,
-    selectPoint,
     selectArea,
     selectScreen,
     clear,

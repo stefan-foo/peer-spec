@@ -122,7 +122,8 @@ fn saved_discussion_choice_precedes_the_settings_default() {
                 model: crate::agent::ModelRef::codex("chat-model"),
                 reasoning_effort: "medium".into(),
             }),
-            access: None,
+            mode: None,
+            specification_changes: None,
             commands_allowed: false,
         },
     )

@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent::{AgentMode, SpecificationChanges};
 
 /// A disposable data directory removed on drop.
 struct Scratch(PathBuf);
@@ -2973,7 +2974,9 @@ fn schema_40_upgrade_stores_the_composer_recipient_in_place_of_the_mode() {
         (
             "agent",
             r#"{"mode":"agent","model":null,"automatically_apply_edits":true}"#,
-            Some(r#"{"model":null,"to":{"kind":"own_agent"},"access":"edit_automatically"}"#),
+            Some(
+                r#"{"model":null,"to":{"kind":"own_agent"},"mode":"ask","specification_changes":"apply_directly"}"#,
+            ),
         ),
         (
             "request",
@@ -2986,7 +2989,7 @@ fn schema_40_upgrade_stores_the_composer_recipient_in_place_of_the_mode() {
             "current",
             r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"automatically_apply_edits":false}"#,
             Some(
-                r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"access":"review_changes"}"#,
+                r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"mode":"ask","specification_changes":"review"}"#,
             ),
         ),
     ];
@@ -3539,12 +3542,13 @@ fn schema_47_upgrade_carries_edit_approval_into_access_and_drops_reconciliation(
     };
     for (table, prefix) in [("conversations", "c"), ("drafts", "u")] {
         let id = |name: &str| format!("{prefix}-{name}");
-        for (name, access) in [
-            ("own-true", crate::agent::Access::EditAutomatically),
-            ("own-false", crate::agent::Access::ReviewChanges),
+        // Schema 50 then makes the access the discussion's own Ask and specification changes.
+        for (name, changes) in [
+            ("own-true", SpecificationChanges::ApplyDirectly),
+            ("own-false", SpecificationChanges::Review),
             // Without its own approval, the specification's carries over.
-            ("own-null", crate::agent::Access::EditAutomatically),
-            ("absent", crate::agent::Access::EditAutomatically),
+            ("own-null", SpecificationChanges::ApplyDirectly),
+            ("absent", SpecificationChanges::ApplyDirectly),
         ] {
             let text = stored(table, &id(name));
             assert!(
@@ -3553,10 +3557,22 @@ fn schema_47_upgrade_carries_edit_approval_into_access_and_drops_reconciliation(
             );
             let preferences: crate::conversations::ComposerPreferences =
                 serde_json::from_str(&text).unwrap();
-            assert_eq!(preferences.access, Some(access), "{table} {name}");
+            assert_eq!(
+                (preferences.mode, preferences.specification_changes),
+                (Some(AgentMode::Ask), Some(changes)),
+                "{table} {name}"
+            );
             assert!(!preferences.commands_allowed, "{table} {name}");
         }
-        assert_eq!(stored(table, &id("current")), rows[4].1, "{table}");
+        // A choice that already named an access keeps its own approval member.
+        let current = stored(table, &id("current"));
+        assert!(
+            current.contains(r#""automatically_apply_edits":false"#),
+            "{table}: {current}"
+        );
+        let current: crate::conversations::ComposerPreferences =
+            serde_json::from_str(&current).unwrap();
+        assert_eq!(current.mode, Some(AgentMode::FullAccess), "{table}");
         assert_eq!(stored(table, &id("invalid")), rows[5].1, "{table}");
     }
     let options: String = db
@@ -3685,6 +3701,128 @@ fn schema_48_upgrade_drops_look_again_and_keeps_design_requests() {
     .unwrap();
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 47).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 50: a stored choice's one access level becomes its own mode and specification changes
+/// in discussions, drafts and design drafts (review changes → Ask reviewing, edit automatically →
+/// Ask applying directly, full access → full access applying directly); a `null` access is removed
+/// and the choice follows the defaults; other members, choices without an access and values that
+/// are not JSON are kept; a schema 49 build refuses the upgraded store.
+#[test]
+fn schema_50_upgrade_separates_the_mode_from_the_specification_changes() {
+    let scratch = Scratch::new("mode-upgrade");
+    populated_schema_31(&scratch);
+    let rows = [
+        (
+            "review",
+            r#"{"to":{"kind":"own_agent"},"model":null,"access":"review_changes","commands_allowed":true}"#,
+        ),
+        (
+            "edit",
+            r#"{"to":{"kind":"chat"},"model":null,"access":"edit_automatically","commands_allowed":false}"#,
+        ),
+        (
+            "full",
+            r#"{"to":{"kind":"own_agent"},"model":null,"access":"full_access","commands_allowed":false}"#,
+        ),
+        (
+            "null",
+            r#"{"to":{"kind":"own_agent"},"model":null,"access":null,"commands_allowed":false}"#,
+        ),
+        ("absent", r#"{"to":{"kind":"chat"},"model":null}"#),
+        ("invalid", r#"{"to":"#),
+    ];
+    {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..49 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        for (index, (id, preferences)) in rows.iter().enumerate() {
+            db.execute(
+                "INSERT INTO conversations(id,specification_id,title,scope,composer_preferences)
+                 VALUES(?1,'s1','t','global',?2)",
+                [format!("c-{id}"), (*preferences).to_owned()],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO drafts(id,specification_id,revision,scope,composer_preferences)
+                 VALUES(?1,'s1',1,'global',?2)",
+                [format!("u-{id}"), (*preferences).to_owned()],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO design_drafts(id,specification_id,relative_path,revision,body,
+                     preferences,visibility,viewport_width,viewport_height)
+                 VALUES(?1,'s1',?2,1,'',?3,'everyone',1280,800)",
+                [
+                    format!("d-{id}"),
+                    format!("design-{index}.html"),
+                    (*preferences).to_owned(),
+                ],
+            )
+            .unwrap();
+        }
+        db.execute_batch("PRAGMA user_version=49; COMMIT; PRAGMA foreign_keys=ON;")
+            .unwrap();
+    }
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    for (table, column, prefix) in [
+        ("conversations", "composer_preferences", "c"),
+        ("drafts", "composer_preferences", "u"),
+        ("design_drafts", "preferences", "d"),
+    ] {
+        let stored = |name: &str| -> String {
+            db.query_row(
+                &format!("SELECT {column} FROM {table} WHERE id=?1"),
+                [format!("{prefix}-{name}")],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        for (name, mode, changes, commands_allowed) in [
+            (
+                "review",
+                Some(AgentMode::Ask),
+                Some(SpecificationChanges::Review),
+                true,
+            ),
+            (
+                "edit",
+                Some(AgentMode::Ask),
+                Some(SpecificationChanges::ApplyDirectly),
+                false,
+            ),
+            (
+                "full",
+                Some(AgentMode::FullAccess),
+                Some(SpecificationChanges::ApplyDirectly),
+                false,
+            ),
+            ("null", None, None, false),
+        ] {
+            let text = stored(name);
+            assert!(!text.contains("\"access\""), "{table} {name}: {text}");
+            let preferences: crate::conversations::ComposerPreferences =
+                serde_json::from_str(&text).unwrap();
+            assert_eq!(
+                (
+                    preferences.mode,
+                    preferences.specification_changes,
+                    preferences.commands_allowed
+                ),
+                (mode, changes, commands_allowed),
+                "{table} {name}"
+            );
+        }
+        assert!(stored("review").contains("own_agent"), "{table}");
+        assert_eq!(stored("absent"), rows[4].1, "{table}");
+        assert_eq!(stored("invalid"), rows[5].1, "{table}");
+    }
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 49).unwrap(), StoreGeneration::Newer);
 }
 
 /// Schema 49: follow-ups and messages may name the person whose request they carry. Every

@@ -907,6 +907,34 @@ fn repository_branch_preview_and_selected_specs_survive_restart_and_merge() {
     assert!(f.app().project_specification_selections().is_err());
 }
 
+/// A branch's specifications follow discovery: a folder with a file of any type is one, a folder
+/// of only excluded entries (a tool folder) is not.
+#[test]
+fn repository_branch_preview_lists_folders_with_any_file() {
+    let f = Fixture::new();
+    git(&f.repo, &["switch", "-c", "feature/data"]);
+    std::fs::create_dir_all(f.repo.join(".specs/data-only")).unwrap();
+    std::fs::write(f.repo.join(".specs/data-only/table.csv"), "a,b
+").unwrap();
+    std::fs::create_dir_all(f.repo.join(".specs/tools-only/node_modules")).unwrap();
+    std::fs::write(
+        f.repo.join(".specs/tools-only/node_modules/package.json"),
+        "{}",
+    )
+    .unwrap();
+    git(&f.repo, &["add", "."]);
+    git(&f.repo, &["commit", "-m", "Data"]);
+    git(&f.repo, &["switch", "main"]);
+    let preview = f
+        .app()
+        .repository_branch_preview(&f.project_id, "refs/heads/feature/data", &Cancellation::new())
+        .unwrap();
+    assert_eq!(
+        preview.relative_paths,
+        vec![".specs/data-only", ".specs/shared"]
+    );
+}
+
 #[test]
 fn repository_moving_branch_preview_rejects_creation_before_files_are_written() {
     let f = Fixture::new();
