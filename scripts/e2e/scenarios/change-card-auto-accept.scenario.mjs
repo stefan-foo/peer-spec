@@ -26,6 +26,7 @@ export const description =
 
 const CARD = `${PANEL_THREAD} .proposal-card`;
 const DELETE_REQUEST = "Remove the design document";
+const ELSEWHERE_REQUEST = "Note the retry rules in the project notes";
 
 export async function run(app) {
   const { window } = app;
@@ -37,7 +38,11 @@ export async function run(app) {
   const original = readFileSync(join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, "requirements.md"), "utf8");
   await installFakeProvider(app, "Retries stop on a hard failure.\n\nAdded the retries section.", {
     workspaceSteps: [{ write: { path: "requirements.md", contents: `${original}\n## Retries\n\nRetries stop on a hard failure.\n` } }],
-    answers: [{ contains: DELETE_REQUEST, finalText: "The design is obsolete.\n\nRemoved the design.", workspaceSteps: [{ delete: "design.md" }] }],
+    answers: [
+      { contains: DELETE_REQUEST, finalText: "The design is obsolete.\n\nRemoved the design.", workspaceSteps: [{ delete: "design.md" }] },
+      // Two folders up from the specification is the project folder: a write there is outside the specification.
+      { contains: ELSEWHERE_REQUEST, finalText: "Noted the rules.\n\nWrote the project notes.", workspaceSteps: [{ write: { path: "../../project-notes.md", contents: "Retries stop on a hard failure.\n" } }] },
+    ],
   });
 
   // Applied: the change is applied at once; its card names the file and stays open while nobody wrote after it.
@@ -86,4 +91,24 @@ export async function run(app) {
   // The change reads Undone; the Undo itself is a second card of the thread, accepted, with its own Undo.
   await waitForCards(window, 2, (cards) => cards[0].header.includes("Undone") && cards[1].header.includes("Accepted"), "the first card to read Undone beside the Undo's own card");
   await window.screenshot("05-undone");
+
+  // Elsewhere: a file the agent wrote outside the specification folder is listed on the card without Undo.
+  await startDiscussion(window);
+  await sendMessage(window, ELSEWHERE_REQUEST);
+  await transcriptShows(window, "Wrote the project notes.").catch(async (error) => {
+    await window.screenshot("failed-elsewhere-transcript");
+    throw error;
+  });
+  // The turn's result lists it under "Not included in the suggestion" (a disclosure); open it.
+  await window.waitUntil("the turn's result to list a file outside the suggestion", () =>
+    window.evaluate(`(() => {
+      const summary = document.querySelector(${JSON.stringify(`${PANEL_THREAD} .agent-work-line summary`)});
+      if (summary === null) return false;
+      if (!summary.parentElement.open) summary.click();
+      return summary.parentElement.open && summary.parentElement.innerText.includes("Changed elsewhere in the project (no Undo)");
+    })()`), { timeout: 30_000 }).catch(async (error) => {
+    await window.screenshot("failed-elsewhere");
+    throw error;
+  });
+  await window.screenshot("06-changed-elsewhere");
 }
