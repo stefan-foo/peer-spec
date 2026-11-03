@@ -210,3 +210,19 @@ fn the_project_design_guide_creates_the_specification_its_designs_belong_to() {
     }
     assert_ne!(guide, design_guide(DesignAction::NewScreen).text());
 }
+
+/// SPEC-035 T13: a request on places may answer an open-ended request with options whose previews
+/// Peer Spec shows in the design's context, edits a precise one directly, and applies the chosen
+/// option when it comes back.
+#[test]
+fn an_open_ended_request_may_be_answered_with_options_in_the_designs_context() {
+    let guide = design_guide(DesignAction::Describe).text();
+    for expected in [
+        "options block of 2 to 4 directions instead of editing",
+        "when they are precise (\"make it blue\"), edit",
+        "with the design's stylesheets at the place's size",
+        "then apply it at the place",
+    ] {
+        assert!(guide.contains(expected), "{expected}");
+    }
+}
