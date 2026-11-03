@@ -325,6 +325,14 @@ button.discussion-suggested-reply:disabled { color: color-mix(in srgb, CanvasTex
   display: block; width: 100%; height: 64px; margin-bottom: 4px; border: 0; border-radius: 5px;
   background: color-mix(in srgb, CanvasText 4%, transparent); pointer-events: none;
 }
+/* SPEC-035 T13: in a design discussion a preview shows the design's place at its natural size, scaled down to the
+   card by the renderer (it sets the frame's size, scale and the stage's height); wide places take a row each. */
+.peer-options.is-designed .peer-options-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); }
+.peer-options.is-designed.is-wide .peer-options-cards { grid-template-columns: minmax(0, 1fr); }
+.peer-option-stage {
+  overflow: hidden; margin-bottom: 4px; border-radius: 5px; background: color-mix(in srgb, CanvasText 4%, transparent);
+}
+.peer-option-stage > .peer-option-preview { margin: 0; border-radius: 0; transform-origin: 0 0; }
 .peer-option-title { font-size: 13px; font-weight: 600; line-height: 1.3; }
 .peer-option-description { font-size: 12px; line-height: 1.35; color: color-mix(in srgb, CanvasText 62%, Canvas); }
 .peer-options.is-open .peer-option, a.peer-options-page { cursor: default; }
