@@ -679,6 +679,14 @@ impl Live {
             }
             Some("tool_call" | "tool_call_update") => {
                 let id = client::required_text(provider, update, "toolCallId")?;
+                // Peer Spec's own look at a design (SPEC-035 D7): OpenCode names MCP tools
+                // `<server>_<tool>` in the call's title; its later updates may omit it, and the
+                // screen arrives with the call's progress.
+                let look = update["title"] == crate::agent::tools::ACP_LOOK_TOOL
+                    || self
+                        .tools
+                        .get(id)
+                        .is_some_and(|known| known["look"] == true);
                 if matches!(update["status"].as_str(), Some("completed" | "failed")) {
                     self.tools.remove(id);
                 } else {
@@ -688,6 +696,9 @@ impl Live {
                         )));
                     }
                     let known = self.tools.entry(id.into()).or_insert_with(|| json!({}));
+                    if look {
+                        known["look"] = json!(true);
+                    }
                     for key in ["kind", "locations"] {
                         if let Some(value) = update.get(key) {
                             known[key] = value.clone();
@@ -717,7 +728,12 @@ impl Live {
                         )));
                     }
                 }
+                let label = match update["rawInput"]["screen"].as_str() {
+                    Some(screen) if look => screen,
+                    _ => update["title"].as_str().unwrap_or_default(),
+                };
                 let kind = match update["kind"].as_str() {
+                    _ if look => RunWorkStepKind::ViewedImage,
                     Some("read") => RunWorkStepKind::FileRead,
                     Some("edit" | "delete" | "move") => RunWorkStepKind::FileEdit,
                     Some("search") => RunWorkStepKind::Search,
@@ -731,7 +747,7 @@ impl Live {
                     vec![StepUpdate {
                         id: id.into(),
                         kind,
-                        label: update["title"].as_str().unwrap_or_default().into(),
+                        label: label.into(),
                         detail: None,
                         started: update["status"] == "in_progress",
                         ended: matches!(update["status"].as_str(), Some("completed" | "failed")),

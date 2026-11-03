@@ -20,7 +20,7 @@ merged into it again once its validation finishes.
 | T3 | Core Access: type, settings, discussion preferences, migration and schema, provider mapping, commands allowance, approval cards, removals; bindings | D1–D4, D6 | core-access | done (core suite 2040 passed) |
 | T4 | Core in-place turns: snapshot, turn change, Undo for a turn and a file, validators after the turn, one in-place edit turn per specification | D5, D10 | core-inplace | done except per-file Reject and extension previews (see hand-off); core and vitest ran, e2e not run |
 | T5 | Access interface: composer chip, Settings › Agent, removal of the approval interface and conflict handling, Undo wiring into T2's card and page | D1–D3, D5, D6, D9 A3 and A8 | ui-access | done: Access chip, Settings › Agent (Access, Instructions, Other people), `ComposerState.access` and `commands_allowed`; core and vitest ran, e2e scenarios updated and not run (Undo wiring was T4) |
-| T6 | MCP server, probes, `look_at_design`, "Viewed an image" row, removal of the look-again machinery | D7 | core-tools | pending (after T4) |
+| T6 | MCP server, probes, `look_at_design`, "Viewed an image" row, removal of the look-again machinery | D7 | core-tools | done: probes (`evidence/mcp-probes.md`), the `peerspec` server for Claude Code, Codex and OpenCode ACP, the tool with stored pictures (schema 48), the row with its thumbnail, look-again removed; core, desktop, bindings, typecheck and vitest ran; scenario `design-look` written, not run (see T6 notes) |
 | T7 | Add-on notes and scenarios | D10 | with T4 and T5 | wording done with T4 (`plugin.toml` notes, add-on READMEs, PROTOCOL, DESIGN, extensions.md); scenarios for T8 |
 | T10 | Instructions in place of prompt templates (core and Settings) | D11 | with T5 | done: `prompts.json` holds `{"instructions"}` with migration on open, prepended to requests, `/ask` and steering; the Prompts page, the draft machinery and the refiner's editable instructions are removed; core and vitest ran, e2e not run |
 | T9 | Git branches in one popover (no separate dialog) | user request 2026-11-03 | ui-git | done (typecheck only) |
@@ -186,3 +186,39 @@ handling goes ahead.
   files with `ExtensionPreview` (before and after side by side). **Changes** stays the first view. No automatic fall back
   on a viewer error: the viewer shows its own error, and the text views are one click away; a file with no viewer or
   without a previewable side has no Preview.
+
+**T6 notes** (`spec035/core-tools`; core suite, desktop `design_capture`/`app_windows`/`bindings`, typecheck and vitest ran; no
+app build, no e2e):
+
+- **Server.** `agent/tools.rs` (+ `tools/http.rs`): one loopback listener per workbench, bound on first use; `POST /mcp`
+  only, one JSON-RPC message answered as JSON (202 for notifications), Origin absent or loopback, bearer token per agent
+  context, kept for the workbench's life so Claude Code's launch arguments and the session boundary stay the same.
+  `initialize` (2025-11-25, 2025-06-18, 2025-03-26), `ping`, `tools/list`, `tools/call`; anything else -32601 (Claude
+  asks `server/discover` first). A call acts for the context's single live turn (`TurnHold` around the runner).
+  Offered to every specification turn (also compaction), first in each provider's MCP list: Claude `--mcp-config` type
+  `http` + allow `mcp__peerspec__*`; Codex `-c mcp_servers.peerspec={url,http_headers,default_tools_approval_mode="approve"}`
+  (also when MCP servers are off); ACP `mcpServers` type `http` + `peerspec_*: allow`. Boundaries record the name only
+  (`mcp_servers`), so an existing context's first turn after the upgrade restarts once with replay. The OpenCode server
+  (OpenCode 2) gets no built-in server: it was not probed.
+- **Look.** `design/look.rs`: argument checks (design of the run's working folder, 200–2576 px), the size defaults to the
+  request's viewport, else 1280 at 16:10; `LookRequested` notice, `Workbench::pending_looks`/`answer_look`, 30 s deadline,
+  the turn's cancellation and close end it. The host (`design_capture/look.rs`, the former look-again window) renders the
+  `AgentCopy` view and answers. Pictures go to the object store and `agent_looks` (schema 48, with the `design_checks`
+  drop), are served like attachments and joined to the provider's `ViewedImage` step by the screen it named (no
+  fallback to another look's picture).
+- **Interface.** `ViewedImage` rows read "Viewed an image"; a settled row has a 120 x 90 thumbnail (`li.work-look`), which
+  the renderer makes a button posting `openAttachment` with the message id; `DiscussionThread` opens it in
+  `AttachmentPreview` among the turn's other looks. Running rows have no thumbnail (the live work update carries no
+  references).
+- **Fake provider.** `fake-codex` has an `mcp_call` step that reads the server's url and token from its spawn overrides,
+  so `design-look` drives the whole chain with the real capture window.
+- **For T8:**
+  - Run `design-look` (new) and the design scenarios whose rows lost "look again" (`design-result`, `design-variations`,
+    `design-actions`), and `web-steps` (Claude turns now carry `--mcp-config`).
+  - A real-provider turn in the app was not run: the probes covered the server against each CLI, not the app's own
+    launch. Worth one short Claude Code and one Codex turn asking it to look at a design.
+  - `cargo check -p peer-spec-ffi`: there is no such crate in this checkout.
+  - Collaboration: `WireDesignRequest` lost `look_again` and the wire types deny unknown fields, so a peer on an older
+    build refuses design requests from a newer one (and the reverse).
+  - The bearer token is visible in the provider's process arguments (Claude `--mcp-config` JSON, Codex `-c`) to processes
+    of the same user.

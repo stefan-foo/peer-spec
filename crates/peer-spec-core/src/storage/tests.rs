@@ -721,7 +721,8 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
     }
     // Triggers and indexes of other tables are unchanged; the rebuilt tables' own ones are back,
     // with the new partial owner indexes. Schema 47 drops agent reconciliation (SPEC-035 D6);
-    // schema 48 drops the look-again checks that schema 42 added (SPEC-035 D7).
+    // schema 48 drops the look-again checks that schema 42 added and adds the pictures agents
+    // looked at (SPEC-035 D7).
     let schema_after = schema_entries(db);
     let dropped = [
         "editing_jobs_reconciliation_run",
@@ -828,6 +829,9 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "side_chats_parent",
             "sqlite_autoindex_draft_side_chats_1",
             "draft_side_chats_deleted",
+            "sqlite_autoindex_agent_looks_1",
+            "agent_looks_digest",
+            "agent_looks_deleted",
         ]
         .map(str::to_owned),
     );
@@ -3664,6 +3668,11 @@ fn schema_48_upgrade_drops_look_again_and_keeps_design_requests() {
         )
         .unwrap();
     assert_eq!(remaining, 0);
+    // The pictures agents looked at (SPEC-035 D7) have their table, empty after the upgrade.
+    let looks: i64 = db
+        .query_row("SELECT COUNT(*) FROM agent_looks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(looks, 0);
     // A request is written without the switch now.
     db.execute(
         "INSERT INTO design_requests(message_id,relative_path,action,viewport_width,

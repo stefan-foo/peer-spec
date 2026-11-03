@@ -9,9 +9,9 @@
 //! limit, JPEG when PNG is too large), the matching of DevTools replies to requests
 //! ([`PendingReplies`]) and the reasons a picture is missing ([`CaptureFailure`]). The engine
 //! transport is in `cef` (Windows and Linux) and `macos` (a snapshot of the app's WebKit view,
-//! without access to the desktop). [`look_again`] holds the off-screen capture window that renders
-//! a run's working copy for the agent's look tool (to be wired, SPEC-035 T6) on platforms that
-//! support it, and
+//! without access to the desktop). [`look`] renders a screen of a run's working folder in an
+//! off-screen capture window for the agent's look tool (SPEC-035 D7) on platforms that support it,
+//! and
 //! [`page_export`] saves a design or a document as PDF or prints it from a window of its own
 //! (SPEC-034 D9). Frames cannot call capture commands.
 //!
@@ -20,13 +20,14 @@
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod cef;
-mod look_again;
+mod look;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "windows")]
 pub(crate) mod no_activate;
 mod page_export;
 
+pub(crate) use look::Looks;
 pub(crate) use page_export::{ExportedPage, PageFailure, unavailable as page_export_unavailable};
 
 use std::collections::HashMap;

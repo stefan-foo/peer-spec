@@ -3,6 +3,7 @@ import type {
   AgentModel,
   AgentQuestionAnswer,
   Attachment,
+  LookedPicture,
   ExcerptReply,
   Message,
   MessageSync,
@@ -94,7 +95,26 @@ export function unsentMessages(messages: ReadonlyArray<Message>): Message[] {
  * text row of the Markdown the core rendered (its plain text when the step was read without it), any
  * other step as its verb and label with its details folded.
  */
-function workStepMarkup(step: WorkLineModel["steps"][number]): string {
+/** The box the thumbnail of a picture an agent looked at fits in (its aspect kept, never scaled up). */
+const lookThumbnailBox = { width: 120, height: 90 };
+
+/**
+ * A look at a design of a settled turn with its stored picture: "Viewed an image" and a small thumbnail, which
+ * the renderer makes a button that opens the full picture. A running turn's steps travel through the bounded live
+ * update, which carries no references, so its look is a plain row until the turn settles.
+ */
+function lookStepMarkup(verb: string, picture: LookedPicture): string {
+  const size = fittedSize(picture.width, picture.height, lookThumbnailBox);
+  const title = escapeText(`${picture.screen_path} at ${String(picture.width)} × ${String(picture.height)}`);
+  return (
+    `<li class="work-look"><span class="work-verb">${escapeText(verb)}</span>` +
+    `<span class="work-look-image" aria-label="Preview picture of ${escapeText(picture.screen_path)}" title="${title}">` +
+    `<img data-ps-attachment="${picture.digest}" data-ps-attachment-size="${String(size.width)}x${String(size.height)}" alt=""></span></li>`
+  );
+}
+
+function workStepMarkup(step: WorkLineModel["steps"][number], active: boolean): string {
+  if (step.kind === "ViewedImage" && step.picture !== null && !active) return lookStepMarkup(step.verb, step.picture);
   const thought = step.kind === "ReasoningSummary";
   const commentary = step.kind === "Commentary";
   const text =
@@ -223,7 +243,7 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
         : "";
   const failure = model.failure === null ? "" : failureMarkup(model.failure, actions);
   return `<div class="discussion-work${state}" id="work-${escapeText(runId)}">${summary}${status}<ol class="discussion-work-steps">${model.steps
-    .map(workStepMarkup)
+    .map((step) => workStepMarkup(step, model.active))
     .join("")}${failure}</ol></div>${interim}`;
 }
 
@@ -367,7 +387,16 @@ const singleImageBox = { width: 240, height: 180 };
  * The markup carries it as `data-ps-attachment-size`, so the space is reserved before the bytes arrive.
  */
 export function singleImageSize(width: number, height: number): { width: number; height: number } {
-  const scale = Math.min(1, singleImageBox.width / width, singleImageBox.height / height);
+  return fittedSize(width, height, singleImageBox);
+}
+
+/** A picture's recorded size scaled down to fit `box`, never up. */
+function fittedSize(
+  width: number,
+  height: number,
+  box: { width: number; height: number },
+): { width: number; height: number } {
+  const scale = Math.min(1, box.width / width, box.height / height);
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
