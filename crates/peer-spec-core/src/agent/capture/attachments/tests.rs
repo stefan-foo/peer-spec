@@ -134,6 +134,7 @@ fn built(app: &Workbench, fixture: &ProposalFixture, trigger: &str) -> Capture {
         &id(),
         frozen,
         None,
+        None,
         &Cancellation::new(),
         &|| Ok(()),
     )

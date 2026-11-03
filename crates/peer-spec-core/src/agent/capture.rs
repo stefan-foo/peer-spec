@@ -904,6 +904,10 @@ pub(super) struct Manifest {
     /// (SPEC-016 DD-07, A7); `turn-context.json` carries it to the agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workspace: Option<WorkspaceContext>,
+    /// An in-place turn's start (SPEC-035 D5): the snapshot's folder identity and what it left
+    /// out; `sources` are the snapshot's files. The turn works in the real specification folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    in_place: Option<super::in_place::InPlaceStart>,
     /// The owner's collaboration name, frozen at admission; absent until they choose one.
     owner_name: Option<String>,
     /// Whose agent the triggering message addressed, frozen at admission; `None` when it
@@ -940,6 +944,12 @@ pub(super) struct WorkspaceContext {
     /// the manifest's `sources`; not repeated in the manifest's `workspace` entry.
     #[serde(skip)]
     pub base: Vec<crate::review::SourceEntry>,
+}
+/// The real specification folder an in-place turn works in (canonical, as the provider is given
+/// it) and the snapshot taken before it (SPEC-035 D5).
+pub(super) struct InPlaceTurnStart {
+    pub path: PathBuf,
+    pub snapshot: super::in_place::Snapshot,
 }
 /// A prompt template and the request it wraps (SPEC-016 REQ-105.5). It is rendered when the run's
 /// capture is built, because `{{specification_path}}` names the run's workspace, which is known
@@ -1050,18 +1060,25 @@ impl CaptureIdentity {
         legacy_access(self.access, self.legacy_automatic_approval)
     }
 
-    /// Whether the run's change is applied when its turn ends, without review (SPEC-035 D1): a
-    /// specification's Request edit turn whose access applies edits automatically. Variations
-    /// hold three alternatives of which the person keeps one (SPEC-024 REQ-230.4): applied as
-    /// written, all three would land in the design, so they always wait for Keep this. A project
-    /// discussion's turn is never applied automatically (SPEC-014 DD-09).
+    /// Whether the copy's change of the run is applied when its turn ends, without review
+    /// (SPEC-035 D1): a specification's Request edit turn that worked in a copy although its
+    /// access edits in place, which only an editing worker's turn does (an in-place turn has no
+    /// copy and publishes no proposal from one). Variations hold three alternatives of which the
+    /// person keeps one (SPEC-024 REQ-230.4): applied as written, all three would land in the
+    /// design, so they always wait for Keep this. A project discussion's turn is never applied
+    /// automatically (SPEC-014 DD-09).
     pub fn applies_edits_automatically(&self) -> bool {
         self.action.intent == AgentActionIntent::RequestEdit
             && self.project.is_none()
-            && !self.design_request.as_ref().is_some_and(|request| {
-                request.action == crate::design::requests::DesignAction::Variations
-            })
-            && self.access().applies_edits_automatically()
+            && !self.is_variations()
+            && self.access().edits_in_place()
+    }
+
+    /// Whether the turn answers a design request for variations, which always works in a copy.
+    fn is_variations(&self) -> bool {
+        self.design_request.as_ref().is_some_and(|request| {
+            request.action == crate::design::requests::DesignAction::Variations
+        })
     }
 }
 
@@ -1075,6 +1092,17 @@ fn legacy_access(access: Access, legacy_automatic_approval: bool) -> Access {
     }
 }
 impl FrozenInput {
+    /// Whether a specification discussion's turn edits the real specification folder (SPEC-035
+    /// D5): its access edits in place and it is no design variations request, which always works
+    /// in a copy. The caller decides for its own context too: an editing worker always has a copy.
+    pub(super) fn edits_in_place(&self) -> bool {
+        let identity = self.manifest.identity();
+        self.manifest.specification_id.is_some()
+            && self.manifest.project.is_none()
+            && identity.access().edits_in_place()
+            && !identity.is_variations()
+    }
+
     /// In a project discussion, the Pending creation proposal this admission froze (`None`
     /// inside when there is none); `None` in a specification discussion.
     pub(super) fn project_pending_creation(
@@ -2029,6 +2057,7 @@ pub(super) fn freeze_prepared(
             skill_inputs: Vec::new(),
             references: Vec::new(),
             workspace: None,
+            in_place: None,
             owner_name,
             addressed_to,
             people: None,
@@ -2140,6 +2169,7 @@ pub(super) fn build(
     run_id: &str,
     input: FrozenInput,
     workspace: Option<WorkspaceContext>,
+    in_place: Option<InPlaceTurnStart>,
     cancellation: &Cancellation,
     checkpoint: &dyn Fn() -> Result<(), WorkbenchError>,
 ) -> Result<Capture, WorkbenchError> {
@@ -2152,13 +2182,18 @@ pub(super) fn build(
     repository.verify()?;
     let source_root =
         files::open_root(Path::new(&input.source_path), Some(&input.source_identity))?;
-    let project_directory = input
-        .manifest
-        .project
-        .as_ref()
-        .and_then(|project| project.write_directory.clone());
+    // An in-place turn changes the real specification folder directly, as a project discussion's
+    // turn changes its selected project (SPEC-035 D5).
+    let project_directory = match &in_place {
+        Some(turn) => Some(turn.path.clone()),
+        None => input
+            .manifest
+            .project
+            .as_ref()
+            .and_then(|project| project.write_directory.clone()),
+    };
     if let Some(project) = &project_directory {
-        if project != Path::new(&input.source_path) {
+        if in_place.is_none() && project != Path::new(&input.source_path) {
             return Err(WorkbenchError::Conflict(
                 "The project write directory differs from its admitted source.".into(),
             ));
@@ -2175,12 +2210,13 @@ pub(super) fn build(
     // The specification files are the workspace's base, read once by its synchronization
     // (SPEC-016 DD-02); the agent works in the copy, so the capture holds no copy of its own. A
     // project discussion's run has no workspace and captures no source (SPEC-014 §4.3).
+    // An in-place turn's sources are its snapshot, whose objects the capture keeps while it runs.
     let sources = workspace
         .as_ref()
-        .map(|workspace| {
-            workspace
-                .base
-                .iter()
+        .map(|workspace| &workspace.base)
+        .or(in_place.as_ref().map(|turn| &turn.snapshot.files))
+        .map(|base| {
+            base.iter()
                 .map(|entry| Source {
                     relative_path: entry.relative_path.clone(),
                     digest: entry.digest.clone(),
@@ -2238,6 +2274,7 @@ pub(super) fn build(
         .transpose()?;
     let mut manifest = input.manifest;
     manifest.sources = sources;
+    manifest.in_place = in_place.map(|turn| turn.snapshot.start);
     // A request sent from a canvas carries the map of the saved canvas (SPEC-024 REQ-231.5).
     if manifest.specification_id.is_some()
         && let Some(request) = manifest.design_request.as_mut()
@@ -2480,6 +2517,11 @@ impl Capture {
     pub(super) fn verify_project_directory(&self) -> Result<(), WorkbenchError> {
         if let Some(directory) = &self.project_directory {
             let manifest: Manifest = serde_json::from_str(&self.manifest)?;
+            // An in-place turn's folder is the specification its snapshot was read under.
+            if let Some(start) = &manifest.in_place {
+                files::open_root(directory, Some(&start.root_identity))?;
+                return Ok(());
+            }
             let project = manifest.project.ok_or_else(|| {
                 WorkbenchError::Conflict("Direct project authority has no captured project.".into())
             })?;
@@ -2579,6 +2621,7 @@ impl Capture {
         if intent == AgentActionIntent::RequestEdit
             && manifest.project.is_none()
             && self.workspace.is_none()
+            && manifest.in_place.is_none()
         {
             return Err(WorkbenchError::RecoveryRequired(
                 "This Request edit turn holds no agent workspace. Ask the agent again.".into(),
@@ -2602,10 +2645,18 @@ impl Capture {
             people,
             intent,
             auto_accept: (manifest.specification_id.is_some()
+                && manifest.in_place.is_none()
                 && intent == AgentActionIntent::RequestEdit)
                 .then(|| manifest.identity().applies_edits_automatically()),
             copy: self.workspace.as_deref(),
-            project_directory: self.project_directory.as_deref(),
+            in_place: manifest
+                .in_place
+                .as_ref()
+                .and(self.project_directory.as_deref()),
+            project_directory: self
+                .project_directory
+                .as_deref()
+                .filter(|_| manifest.in_place.is_none()),
             paths: delivery.paths,
             specification,
             repository,
@@ -3002,9 +3053,8 @@ impl Capture {
     /// copy are the paths a context keeps between turns.
     fn constant_paths(&self, manifest: &Manifest) -> (Option<&Path>, &Path) {
         (
-            manifest
-                .specification_id
-                .is_some()
+            // An in-place turn states its specification as the folder it writes.
+            (manifest.specification_id.is_some() && manifest.in_place.is_none())
                 .then_some(self.repository.working_directory.as_path()),
             &self.repository.root,
         )
@@ -3285,6 +3335,7 @@ pub(super) fn prepare(
         run_id,
         frozen,
         None,
+        None,
         &cancellation,
         &|| cancellation.check(),
     ) {
@@ -3363,6 +3414,7 @@ mod prompt_tests {
             &fixture.root.join("state"),
             &uuid::Uuid::new_v4().to_string(),
             input,
+            None,
             None,
             &Cancellation::new(),
             &|| Ok(()),
@@ -3536,6 +3588,7 @@ mod prompt_tests {
                 notes: Vec::new(),
                 base: Vec::new(),
             }),
+            None,
             &Cancellation::new(),
             &|| Ok(()),
         )
@@ -3624,6 +3677,7 @@ mod prompt_tests {
                     notes: Vec::new(),
                     base: Vec::new(),
                 }),
+                None,
                 &Cancellation::new(),
                 &|| Ok(()),
             )
@@ -3750,6 +3804,7 @@ Later.
             &uuid::Uuid::new_v4().to_string(),
             frozen,
             None,
+            None,
             &Cancellation::new(),
             &|| Ok(()),
         )
@@ -3846,6 +3901,7 @@ Later.
             &uuid::Uuid::new_v4().to_string(),
             frozen.clone(),
             None,
+            None,
             &cancellation,
             &|| Ok(()),
         )
@@ -3882,6 +3938,7 @@ Later.
             &uuid::Uuid::new_v4().to_string(),
             frozen,
             None,
+            None,
             &cancellation,
             &|| Ok(()),
         )
@@ -3916,6 +3973,7 @@ Later.
             &fixture.root.join("state"),
             &uuid::Uuid::new_v4().to_string(),
             serde_json::from_value(legacy).unwrap(),
+            None,
             None,
             &cancellation,
             &|| Ok(()),
@@ -4029,6 +4087,7 @@ Later.
                     notes: Vec::new(),
                     base: Vec::new(),
                 }),
+                None,
                 &Cancellation::new(),
                 &|| Ok(()),
             )
@@ -4429,6 +4488,7 @@ Later.
                 &published_id,
                 revised_input,
                 None,
+                None,
                 &Cancellation::new(),
                 &|| Ok(()),
             )
@@ -4584,6 +4644,7 @@ Later.
                     notes: Vec::new(),
                     base: Vec::new(),
                 }),
+                None,
                 &Cancellation::new(),
                 &|| Ok(()),
             )
@@ -4679,6 +4740,7 @@ Later.
                 notes: Vec::new(),
                 base: Vec::new(),
             }),
+            None,
             &Cancellation::new(),
             &|| Ok(()),
         )
@@ -5666,6 +5728,7 @@ Later.
                 notes: Vec::new(),
                 base: Vec::new(),
             }),
+            None,
             &Cancellation::new(),
             &|| Ok(()),
         )
@@ -5836,6 +5899,7 @@ Later.
                 notes: Vec::new(),
                 base: Vec::new(),
             }),
+            None,
             &Cancellation::new(),
             &|| Ok(()),
         )

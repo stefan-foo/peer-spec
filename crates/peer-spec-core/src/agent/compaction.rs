@@ -463,7 +463,12 @@ impl Workbench {
         let stop = StopCheckpoint::from(cancellation);
         let repository = RepositoryContext::resolve_owner(&self.core, &owner)?;
         let data = self.core.directory();
+        // A context bound to write its folder directly: a project's, or a specification's whose
+        // turns edit in place (SPEC-035 D5).
+        let direct_project = target.boundary["project_write_directory"].is_string()
+            || target.boundary["requested"]["project_write_directory"].is_string();
         let workspace = match &owner {
+            DiscussionOwner::Specification { .. } if direct_project => None,
             DiscussionOwner::Specification { .. } => {
                 let path = workspace::working_directory(data, &target.context_id)?;
                 if !path.is_dir() {
@@ -479,9 +484,11 @@ impl Workbench {
             }
             DiscussionOwner::Project { .. } => None,
         };
-        let direct_project = target.boundary["project_write_directory"].is_string()
-            || target.boundary["requested"]["project_write_directory"].is_string();
         let project_directory = match &owner {
+            DiscussionOwner::Specification { specification_id } if direct_project => {
+                let path = crate::specification(&self.core.catalog(), specification_id)?.path;
+                Some(crate::platform::canonicalize(std::path::Path::new(&path))?)
+            }
             DiscussionOwner::Project { project_id } if direct_project => {
                 let (path, identity): (String, String) = self.core.reads()?.query_row(
                     "SELECT path,identity FROM projects WHERE id=?1 AND opened=1",
