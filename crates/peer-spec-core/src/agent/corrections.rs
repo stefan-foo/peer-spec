@@ -5,7 +5,8 @@
 //! - **When.** The worker of a completed Request edit turn calls
 //!   [`Workbench::start_validator_correction`] while it settles its discussion, before the
 //!   follow-ups (`follow_ups`). A fix starts only when the turn completed without a stop, is no
-//!   project discussion turn, published a proposal that is still `Pending`, has
+//!   project discussion turn, published a proposal that is still `Pending` (or, in place
+//!   (SPEC-035), recorded a turn change the person has not undone), has
 //!   no source operation and is not revised, no follow-up or queued editing job of the discussion
 //!   waits (a message of the person wins), the workbench is not closing, and every validator that
 //!   refuses the proposal reported errors ([`crate::review::validator_findings`]); a validator that
@@ -33,7 +34,6 @@ use super::{
     submission::started_or_queued,
 };
 use crate::plugins::Findings;
-use crate::review::ProposalStatus;
 use crate::{Workbench, WorkbenchError, WriterSection};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -181,9 +181,13 @@ impl Workbench {
         // A follow-up, a decision or a fix admitted by another call may have come while the
         // validators ran; the rest of the origin cannot change.
         let conversation_id = origin.run.conversation_id.as_str();
-        if !still_open(&state, run_id, conversation_id, origin.refused.as_deref())?
-            || !crate::review::carried_proposal(&transaction, &origin.proposal_id)?.pending
-        {
+        let summary = crate::review::scheduling_summary(&state.store, &origin.proposal_id)?;
+        let open = if summary.applied_in_place {
+            crate::review::fix_may_follow(&summary)
+        } else {
+            crate::review::carried_proposal(&transaction, &origin.proposal_id)?.pending
+        };
+        if !open || !still_open(&state, run_id, conversation_id, origin.refused.as_deref())? {
             return Ok(false);
         }
         let message_version =
@@ -264,9 +268,12 @@ fn eligible_origin(
     let (root_run_id, refused, attempt) = match fixed {
         None => (run_id.to_owned(), None, 1),
         Some((root, refused, attempt)) => {
-            // The fix revised the proposal it was asked to fix.
+            // The fix revised the proposal it was asked to fix; an in-place fix's turn change
+            // follows the one it was asked to fix instead (SPEC-035).
             let revision = crate::review::scheduling_summary(&state.store, &proposal_id)?;
-            if revision.predecessor_id.as_deref() != Some(refused.as_str()) {
+            if !revision.applied_in_place
+                && revision.predecessor_id.as_deref() != Some(refused.as_str())
+            {
                 return Ok(None);
             }
             (root, Some(refused), attempt + 1)
@@ -315,8 +322,10 @@ fn still_open(
         return Ok(false);
     }
     if let Some(refused) = refused
-        && crate::review::scheduling_summary(&state.store, refused)?.status
-            != ProposalStatus::Pending
+        && !crate::review::fix_may_follow(&crate::review::scheduling_summary(
+            &state.store,
+            refused,
+        )?)
     {
         return Ok(false);
     }
@@ -367,7 +376,7 @@ fn prompt(attempt: u32, findings: &[Findings]) -> String {
     if omitted > 0 {
         text.push_str(&format!("- and {omitted} more.\n"));
     }
-    text.push_str("Fix these problems in your workspace and keep the intended change. Peer Spec checks the files again when you finish.");
+    text.push_str("Fix these problems and keep the intended change. Peer Spec checks the files again when you finish.");
     if attempt == LIMIT {
         text.push_str(" This is the last automatic attempt: problems that remain wait for the person with your change, so name them in your answer.");
     }

@@ -334,32 +334,56 @@ fn three_refused_fixes_leave_the_change_to_the_person_until_they_write() {
     stop_everything(&app);
 }
 
-/// With auto-accept on, a change fixed on attempt 2 is applied; its proposal revises the one
-/// attempt 1 left refused.
+/// In place (SPEC-035), every turn's change is in the folder at once; the validators check it
+/// after the turn and a fix follows while they report errors. The fix's change is a turn change
+/// of its own.
 #[test]
-fn a_change_fixed_on_attempt_2_is_applied_with_auto_accept() {
+fn an_in_place_change_is_checked_after_the_turn_and_fixed() {
     let (fixture, app, _) = setup(refusing());
     app.save_access_seed(crate::agent::Access::EditAutomatically)
         .unwrap();
     let origin = begin(&app, &fixture);
-    let origin = answer(&app, &origin.run_id, "bad: 0\n");
+    let origin = answer(&app, &origin.run_id, "bad: 0
+");
+    // The fix's admission comes after the turn change was recorded.
     let first = fix_of(&app, &origin.run_id).unwrap();
-    let first = answer(&app, &first, "bad: 1\n");
-    let refused = proposal(&app, &first.run_id);
-    let second = fix_of(&app, &first.run_id).unwrap();
-    assert_eq!(waiting(&app, &second).correction.unwrap().attempt, 2);
-    let second = answer(&app, &second, "enabled: true\n");
-    let applied = proposal(&app, &second.run_id);
-    assert_eq!(applied.status, ProposalStatus::Accepted);
-    assert_eq!(
-        applied.predecessor_id.as_deref(),
-        Some(refused.proposal_id.as_str())
-    );
+    let changed = proposal(&app, &origin.run_id);
+    assert!(changed.applied_in_place);
+    assert_eq!(changed.status, ProposalStatus::Accepted);
     assert_eq!(
         std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
-        "enabled: true\n"
+        "bad: 0
+"
     );
+    let detail = app.preview_proposal(&changed.proposal_id).unwrap();
+    assert!(
+        detail
+            .acceptance_diagnostic
+            .unwrap()
+            .contains("Rules check found 2 problems in rules.yaml")
+    );
+    assert_eq!(waiting(&app, &first).correction.unwrap().attempt, 1);
+    let first = answer(&app, &first, "bad: 1
+");
+    let second = fix_of(&app, &first.run_id).unwrap();
+    assert_eq!(waiting(&app, &second).correction.unwrap().attempt, 2);
+    let second = answer(&app, &second, "enabled: true
+");
     assert_eq!(fix_of(&app, &second.run_id), None);
+    let fixed = proposal(&app, &second.run_id);
+    assert!(fixed.applied_in_place);
+    assert_ne!(fixed.proposal_id, changed.proposal_id);
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+        "enabled: true
+"
+    );
+    assert_eq!(
+        app.preview_proposal(&fixed.proposal_id)
+            .unwrap()
+            .acceptance_diagnostic,
+        None
+    );
     stop_everything(&app);
 }
 

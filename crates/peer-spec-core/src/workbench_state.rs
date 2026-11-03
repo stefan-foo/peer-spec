@@ -117,6 +117,8 @@ pub(crate) struct CoreState {
     plugin_claims: ClaimsCache,
     /// Extension validators' answers for proposed files (SPEC-031).
     plugin_validations: ValidationCache,
+    /// The in-place turns that hold their specification now (SPEC-035 D5).
+    in_place_turns: crate::agent::in_place::InPlaceTurns,
     writer_hold: Histogram,
     directory: PathBuf,
     /// Writer sections and read connections handed out, for tests that prove a path reads
@@ -255,6 +257,7 @@ impl CoreState {
             design_views: DesignViews::default(),
             plugin_claims: ClaimsCache::default(),
             plugin_validations: ValidationCache::default(),
+            in_place_turns: Default::default(),
             writer_hold: Histogram::new(),
             directory,
             #[cfg(test)]
@@ -426,6 +429,11 @@ impl CoreState {
 
     /// The kept answers of extension validators; [`CoreState::validate_proposed`] reads through
     /// it.
+    /// The in-place turns that hold their specification now (SPEC-035 D5).
+    pub(crate) fn in_place_turns(&self) -> &crate::agent::in_place::InPlaceTurns {
+        &self.in_place_turns
+    }
+
     pub(crate) fn plugin_validations(&self) -> &ValidationCache {
         &self.plugin_validations
     }
