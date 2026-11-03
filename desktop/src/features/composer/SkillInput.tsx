@@ -47,7 +47,6 @@ import "./composer.css";
 const mentionMarker = "#peer-skill=";
 
 const noCommandWords = (): ReadonlyArray<TextSpan> => [];
-const noSuggestions: ReadonlyArray<string> = [];
 
 interface Segment {
   text: string;
@@ -150,8 +149,7 @@ export interface ProjectionEditor {
  * The suggestions open in the nearest modal dialog, so a dialog's top layer does not hide them.
  * A composer adds its own `sources` (`@`, `/`, SPEC-018 §4.2) and `catalogs` (`#` references,
  * §10) to the same list; agent and person tokens and references are not editable, so an edit that
- * touches one removes it whole. With `suggestions`, an empty field shows them as placeholder-style
- * text below its placeholder; a click, or Down then Enter, puts one in the field to finish.
+ * touches one removes it whole.
  */
 export function SkillInput({
   editor,
@@ -161,7 +159,6 @@ export function SkillInput({
   label,
   placeholder,
   suggestedPrompt = null,
-  suggestions = noSuggestions,
   catalog,
   catalogKey = "",
   focusRequest,
@@ -188,13 +185,6 @@ export function SkillInput({
   placeholder: string;
   /** Suggested reply shown only in an empty field; plain Tab copies it into the editable draft. */
   suggestedPrompt?: string | null;
-  /**
-   * Ready-made starts of the message, shown in the empty field in the placeholder's style, one per
-   * line, each clickable. Choosing one (a click, or Down to move and Enter) puts its text and a
-   * space in the field with the caret at the end; it sends nothing. Any text hides them, as it
-   * hides a placeholder; a suggested reply takes their place.
-   */
-  suggestions?: ReadonlyArray<string> | undefined;
   /** Discovers the skills the text may mention; called when the first `$` token is typed. */
   catalog: SkillCatalogSource;
   /** Names whose skills `catalog` lists (the composer's provider); a change discards the skills discovered before. */
@@ -235,20 +225,12 @@ export function SkillInput({
   const [ime] = useState(() => new ImeGuard());
   const completion = useCompletion(catalog, sources, catalogs, catalogKey);
   const popupId = useId();
-  const suggestionsId = useId();
-  const suggestionsList = useRef<HTMLDivElement>(null);
-  // The suggestion the arrow keys moved to; Enter chooses it. -1 is none (Enter sends).
-  const [activeSuggestion, setActiveSuggestion] = useState(-1);
-  const [suggestionsHeight, setSuggestionsHeight] = useState(0);
   const [frame, setFrame] = useState<PopupFrame | null>(null);
   // Where the suggestions are attached: the modal dialog around the input, if any, else the window.
   const [popupHost, setPopupHost] = useState<HTMLElement | null>(null);
   // Where the caret goes after the text was changed by something other than typing.
   const pendingCaret = useRef<number | null>(focusRequest > 0 ? projection.text.length : null);
   const open = completion.token !== null;
-  const suggesting =
-    suggestions.length > 0 && suggestedPrompt === null && projection.text === "" && !disabled && !readOnly;
-  const activeId = suggesting && activeSuggestion >= 0 ? `${suggestionsId}-${String(activeSuggestion)}` : undefined;
 
   const follow = useCallback(
     (text: string) => {
@@ -272,8 +254,7 @@ export function SkillInput({
       const lineHeight = Number.parseFloat(style.lineHeight);
       const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
       element.style.height = "auto";
-      // The suggestions are drawn over the field, so the field is as tall as they are.
-      const content = Math.max(element.scrollHeight, suggestionsHeight) - padding;
+      const content = element.scrollHeight - padding;
       const { height, scrolls } = composerHeight(
         content,
         Number.isFinite(lineHeight) ? lineHeight : 17,
@@ -293,26 +274,7 @@ export function SkillInput({
     return () => {
       observer.disconnect();
     };
-  }, [projection.text, suggestionsHeight]);
-
-  // The suggestions' height follows their wrapping; the one the arrows moved to is forgotten when they go.
-  useLayoutEffect(() => {
-    const list = suggestionsList.current;
-    if (!suggesting || list === null) {
-      setSuggestionsHeight(0);
-      setActiveSuggestion(-1);
-      return;
-    }
-    const measureList = () => {
-      setSuggestionsHeight(list.offsetHeight);
-    };
-    measureList();
-    const observer = new ResizeObserver(measureList);
-    observer.observe(list);
-    return () => {
-      observer.disconnect();
-    };
-  }, [suggesting]);
+  }, [projection.text]);
 
   useLayoutEffect(() => {
     const element = field.current;
@@ -388,11 +350,6 @@ export function SkillInput({
     completion.track("", 0, true);
   };
 
-  const chooseSuggestion = (text: string) => {
-    apply({ text: `${text} `, mentions: [] }, text.length + 1);
-    field.current?.focus();
-  };
-
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const owned = ime.owns(event.nativeEvent);
     if (open && !owned) {
@@ -417,24 +374,6 @@ export function SkillInput({
           event.preventDefault();
           choose(completion.matches[completion.selectedIndex]);
           return;
-      }
-    }
-    if (suggesting && !owned && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        setActiveSuggestion(Math.min(activeSuggestion + 1, suggestions.length - 1));
-        return;
-      }
-      if (event.key === "ArrowUp" && activeSuggestion >= 0) {
-        event.preventDefault();
-        setActiveSuggestion(activeSuggestion - 1);
-        return;
-      }
-      const chosen = suggestions[activeSuggestion];
-      if (event.key === "Enter" && chosen !== undefined) {
-        event.preventDefault();
-        chooseSuggestion(chosen);
-        return;
       }
     }
     if (
@@ -572,18 +511,13 @@ export function SkillInput({
         ref={field}
         className="composer-input"
         aria-label={label}
-        // With suggestions the placeholder is drawn as the first line of their text.
-        placeholder={suggesting ? "" : (suggestedPrompt ?? placeholder)}
+        placeholder={suggestedPrompt ?? placeholder}
         aria-description={
-          suggestedPrompt !== null && projection.text === ""
-            ? "Press Tab to use this suggested reply"
-            : suggesting
-              ? `${placeholder} Press Down to choose a suggestion.`
-              : undefined
+          suggestedPrompt !== null && projection.text === "" ? "Press Tab to use this suggested reply" : undefined
         }
         aria-autocomplete="list"
-        aria-controls={frame === null ? (suggesting ? suggestionsId : undefined) : popupId}
-        aria-activedescendant={frame === null ? activeId : `${popupId}-${String(completion.selectedIndex)}`}
+        aria-controls={frame === null ? undefined : popupId}
+        aria-activedescendant={frame === null ? undefined : `${popupId}-${String(completion.selectedIndex)}`}
         spellCheck
         disabled={disabled}
         readOnly={readOnly}
@@ -624,36 +558,8 @@ export function SkillInput({
         onBlur={() => {
           // The suggestions belong to the text with the focus; leaving closes them, as the native popup does.
           completion.track("", 0, true);
-          setActiveSuggestion(-1);
         }}
       />
-      {suggesting && (
-        <div ref={suggestionsList} className="composer-suggestions">
-          <div className="composer-suggestions-placeholder" aria-hidden="true">
-            {placeholder}
-          </div>
-          <div id={suggestionsId} role="listbox" aria-label="Suggestions">
-            {suggestions.map((text, index) => (
-              <div
-                key={text}
-                id={`${suggestionsId}-${String(index)}`}
-                role="option"
-                aria-selected={index === activeSuggestion}
-                className="composer-suggestion"
-                // The field keeps the focus and the caret.
-                onPointerDown={(event) => {
-                  event.preventDefault();
-                }}
-                onClick={() => {
-                  chooseSuggestion(text);
-                }}
-              >
-                {text}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
       {frame !== null && popupHost !== null && (
         <SkillPopup
           id={popupId}

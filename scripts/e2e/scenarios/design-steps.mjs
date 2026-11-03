@@ -152,10 +152,7 @@ export const DIALOG = ".design-selection-dialog";
 export const DIALOG_FIELD = `${DIALOG} .composer textarea`;
 export const TRAY = ".design-tray";
 
-/**
- * Clicks the dialog's field in its empty bottom-right corner. The starters are clickable text in the
- * empty field (SPEC-034 D13), so a click at its centre could choose one instead of focusing the field.
- */
+/** Clicks the dialog's field in its empty bottom-right corner, clear of the text and the controls over it. */
 export async function clickDialogField(window) {
   const corner = await window.evaluate(`(() => {
     const rect = document.querySelector(${JSON.stringify(DIALOG_FIELD)}).getBoundingClientRect();
@@ -164,13 +161,9 @@ export async function clickDialogField(window) {
   await window.clickAt(corner.x, corner.y);
 }
 
-/** What the dialog's field says while it is empty: its own placeholder, or the first line of the starters it shows with it. */
+/** What the dialog's field says while it is empty: its placeholder. */
 export const dialogPlaceholder = (window) =>
-  window.evaluate(`(() => {
-    const field = document.querySelector(${JSON.stringify(DIALOG_FIELD)});
-    if (field === null) return null;
-    return field.placeholder !== "" ? field.placeholder : (field.parentElement.querySelector(".composer-suggestions-placeholder")?.textContent ?? "");
-  })()`);
+  window.evaluate(`document.querySelector(${JSON.stringify(DIALOG_FIELD)})?.placeholder ?? null`);
 export const SELECT_TOOL = `${DESIGN_BAR} button[aria-label="Select"]`;
 
 /** Enters design mode with the Design button and waits for the Select tool to be on. */
@@ -183,7 +176,7 @@ export async function enterDesignMode(window) {
   await window.waitUntil("the frame to hold the Select tool", () => inDesign(window, `document.readyState === "complete"`));
 }
 
-/** The selection dialog's "…" menu button (Variations, Another place, Component, more requests, Style, Text, Remove). */
+/** The selection dialog's "…" menu button (Variations, Another place, Component, more requests, Style, Text, Remove, Select parent, Select child). */
 export const SELECTION_MENU = `${DIALOG} button[aria-label="More selection actions"]`;
 
 /** Waits for the selected place's request, which opens with the selection and holds the field. */
@@ -264,7 +257,7 @@ export const trayChips = (window) =>
     title: chip.title,
   }))`);
 
-/** The dialog's quote line text, the recipient the send pill names (null while it shows only an initial) and its starters. */
+/** The dialog's quote line text and the recipient the send pill names (null while it shows only an initial). */
 export const dialogState = (window) =>
   window.evaluate(`(() => {
     const dialog = document.querySelector(${JSON.stringify(DIALOG)});
@@ -284,7 +277,6 @@ export const dialogState = (window) =>
         return shown === undefined ? null : shown.textContent;
       })(),
       reason: dialog.querySelector(".design-selection-reason")?.textContent ?? null,
-      starters: [...dialog.querySelectorAll(".composer-suggestions [role=option]")].map((option) => option.textContent),
       value: field?.value ?? null,
       focused: field !== null && document.activeElement === field,
     };

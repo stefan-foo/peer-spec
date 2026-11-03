@@ -161,7 +161,8 @@ export function Tray({
           className="design-tray-note"
           type="text"
           value={note}
-          placeholder="Note for the whole request"
+          placeholder="Note"
+          title="Note for the whole request"
           aria-label="Note for the whole request"
           onChange={(event) => {
             setNote(event.target.value);
