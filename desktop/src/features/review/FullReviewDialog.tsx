@@ -439,7 +439,7 @@ function ReviewContent({
                     setSelection({ ...current, display: value });
                   }}
                 />
-                {display === "changes" && entry?.kind === "Modified" && (
+                {display === "changes" && entry.kind === "Modified" && (
                   <SegmentedControl
                     label="Layout"
                     size="small"
