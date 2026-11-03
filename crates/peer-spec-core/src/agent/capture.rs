@@ -553,7 +553,8 @@ impl CapturedMessage {
         self.actor == crate::conversations::Actor::LocalHuman.to_stored()
     }
 
-    /// Whether Peer Spec itself wrote the message (the look-again pass, SPEC-024 REQ-185).
+    /// Whether Peer Spec itself wrote the message (the removed look-again pass, SPEC-024
+    /// REQ-185; stored messages keep their author).
     fn is_peer_spec(&self) -> bool {
         self.actor == crate::conversations::Actor::PeerSpec.to_stored()
     }
@@ -763,7 +764,7 @@ struct TurnDelivery {
     #[serde(default)]
     design_request: bool,
     /// Whether the turn sends the design message's pictures: with its request, or alone on a
-    /// look-again turn whose context holds the request.
+    /// turn whose context holds the request.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     design_pictures: bool,
     /// Whether the turn sends the design guide's rules (REQ-187.2). Every turn of a design
@@ -4863,7 +4864,6 @@ Later.
             blocked_requests: Vec::new(),
             pictures: Vec::new(),
             missing_pictures: Vec::new(),
-            look_again: false,
             project: false,
         });
         let guide = |capture: &Capture| {
@@ -4900,17 +4900,17 @@ Later.
     }
 
     /// Each design text reaches a context once until it changes, and again after a compaction:
-    /// the guide's rules stay through another action and a look-again turn, a look-again turn
-    /// sends its pictures without the request it looks at, and every turn states its own
-    /// instruction (with the look-again instruction on a look-again turn).
+    /// the guide's rules stay through another action and another turn of the request, a turn
+    /// with new pictures of a request the context holds sends the pictures without the request,
+    /// and every turn states its own instruction.
     #[test]
     fn design_texts_reach_a_context_once_until_they_change() {
-        use crate::design::guide::{design_guide, look_again_guide};
+        use crate::design::guide::design_guide;
         use crate::design::request_context::{DesignRequestContext, PictureContext, PictureRole};
         use crate::design::requests::{DesignAction, DesignViewport};
         let fixture = ProposalFixture::new();
         let app = fixture.app();
-        let request = |action: DesignAction, look_again: bool| {
+        let request = |action: DesignAction, picture: &str| {
             let mut frozen = request_edit_input(&fixture, &app);
             frozen.manifest.design_request = Some(DesignRequestContext {
                 action,
@@ -4926,18 +4926,13 @@ Later.
                 places: Vec::new(),
                 blocked_requests: Vec::new(),
                 pictures: vec![PictureContext {
-                    attachment_id: format!("{action:?}-{look_again}"),
+                    attachment_id: format!("{action:?}-{picture}"),
                     screen: "screens/map.html".into(),
                     variant: None,
                     place: None,
-                    role: if look_again {
-                        PictureRole::LookAgain
-                    } else {
-                        PictureRole::Request
-                    },
+                    role: PictureRole::Request,
                 }],
                 missing_pictures: Vec::new(),
-                look_again,
                 project: false,
             });
             frozen
@@ -4958,7 +4953,7 @@ Later.
 
         let (guide, entry, held) = sent(&continued_turn(
             &fixture,
-            &request(DesignAction::Polish, false),
+            &request(DesignAction::Polish, "first"),
             None,
             true,
         ));
@@ -4968,34 +4963,28 @@ Later.
         assert_eq!(entry["images"][0]["role"], "Request");
 
         // Another action: its instruction and its request, not the rules again.
-        let variations = request(DesignAction::Variations, false);
+        let variations = request(DesignAction::Variations, "first");
         let (guide, entry, held) = sent(&continued_turn(&fixture, &variations, Some(held), true));
         assert_eq!(guide, design_guide(DesignAction::Variations).instruction);
         let entry = entry.unwrap();
         assert_eq!(entry["action"], "Variations");
         assert_eq!(entry["images"][0]["role"], "Request");
 
-        // Its look-again turn: the look-again instruction and the new pictures only.
-        let again = request(DesignAction::Variations, true);
+        // The same request with new pictures: its instruction and the new pictures only.
+        let again = request(DesignAction::Variations, "second");
         let (guide, entry, held) = sent(&continued_turn(&fixture, &again, Some(held), true));
-        assert_eq!(
-            guide,
-            look_again_guide(DesignAction::Variations).instruction
-        );
+        assert_eq!(guide, design_guide(DesignAction::Variations).instruction);
         let entry = entry.unwrap();
         assert!(
             entry.get("action").is_none() && entry.get("places").is_none(),
             "{entry}"
         );
-        assert_eq!(entry["images"][0]["role"], "LookAgain");
+        assert_eq!(entry["images"][0]["role"], "Request");
 
         // The same turn again repeats nothing but its instruction.
         let (guide, entry, unchanged) =
             sent(&continued_turn(&fixture, &again, Some(held.clone()), true));
-        assert_eq!(
-            guide,
-            look_again_guide(DesignAction::Variations).instruction
-        );
+        assert_eq!(guide, design_guide(DesignAction::Variations).instruction);
         assert_eq!(entry, None);
         assert_eq!(unchanged, held);
 
@@ -5007,10 +4996,10 @@ Later.
             true,
         );
         let (guide, entry, _) = sent(&compacted);
-        assert_eq!(guide, look_again_guide(DesignAction::Variations).text());
+        assert_eq!(guide, design_guide(DesignAction::Variations).text());
         let entry = entry.unwrap();
         assert_eq!(entry["action"], "Variations");
-        assert_eq!(entry["images"][0]["role"], "LookAgain");
+        assert_eq!(entry["images"][0]["role"], "Request");
     }
 
     /// REQ-187.2: a context receives the canvas format once, with the first request that may
@@ -5045,7 +5034,6 @@ Later.
                 blocked_requests: Vec::new(),
                 pictures: Vec::new(),
                 missing_pictures: Vec::new(),
-                look_again: false,
                 project: false,
             });
             frozen
@@ -5144,7 +5132,6 @@ Later.
             blocked_requests: Vec::new(),
             pictures: Vec::new(),
             missing_pictures: Vec::new(),
-            look_again: false,
             project: false,
         });
         let first = continued_turn(&fixture, &screen, None, true);
@@ -5292,7 +5279,6 @@ Later.
             blocked_requests: Vec::new(),
             pictures: Vec::new(),
             missing_pictures: Vec::new(),
-            look_again: false,
             project: false,
         });
         let first = continued_turn(&fixture, &frozen, None, true);

@@ -71,8 +71,8 @@ pub(in crate::agent) fn post_design_request(
     connection
         .execute(
             "INSERT INTO design_requests(message_id,relative_path,action,viewport_width,
-                 viewport_height,blocked,loaded_paths,look_again)
-             VALUES(?1,?2,'Describe',393,852,'[]','[]',0)",
+                 viewport_height,blocked,loaded_paths)
+             VALUES(?1,?2,'Describe',393,852,'[]','[]')",
             rusqlite::params![message, PICTURED_SCREEN],
         )
         .unwrap();

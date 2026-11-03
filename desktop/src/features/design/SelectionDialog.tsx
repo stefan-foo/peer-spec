@@ -68,8 +68,7 @@ export interface DialogDesignSystem {
  * and Send belong to the composer, whose empty field shows the starters as placeholder-style lines
  * (D13) that a click puts in the field without sending. The composer is the
  * unposted inline discussion on the element; with `design` its Send posts the design request: the
- * kept places, the note and this selection as the last place. For your own agent, the model menu
- * holds the request's look-again switch (D14). Escape closes the selection and keeps unsent words
+ * kept places, the note and this selection as the last place. Escape closes the selection and keeps unsent words
  * with the element. On an area (REQ-236) the quote line reads “Area · ‹design›”, the menu has no
  * element actions and the line no parent control.
  */
@@ -241,17 +240,6 @@ export function SelectionDialog({
     session.requestState();
   }, [session, keptKey]);
 
-  const { lookAgain: lookingAgain, setLookAgain } = controls;
-  const lookAgain = useMemo(
-    () => ({
-      on: lookingAgain,
-      onChange: (on: boolean) => {
-        void setLookAgain(on);
-      },
-    }),
-    [lookingAgain, setLookAgain],
-  );
-
   const advice = sendAdvice({
     snapshot,
     discoveringModels: false,
@@ -399,7 +387,6 @@ export function SelectionDialog({
           // The field takes the focus once the composer is loaded (a disabled field cannot).
           focusRequest={snapshot.loaded && !selection.restored ? 1 : 0}
           suggestions={starters[place.kind]}
-          lookAgain={lookAgain}
           onPosted={onPosted}
         />
       </div>

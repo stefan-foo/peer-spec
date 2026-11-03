@@ -185,7 +185,6 @@ export async function run(app) {
     requests,
     workspaceSteps: [{ write: { path: NEW_SCREEN, contents: paused } }, { write: { path: CANVAS, contents: agentCanvas } }],
   });
-  await invoke(window, "save_design_look_again", { preference: { look_again: false } });
   await invoke(window, "discover_agent", { operation_id: randomUUID() });
   await window.setAppearance("Light");
   await window.clickByName(FIXTURE_SPECIFICATION, { role: "treeitem" });

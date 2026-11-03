@@ -300,9 +300,6 @@ pub(crate) struct AgentRuntime {
     previews: Mutex<HashMap<String, (String, String)>>,
     /// The discussions whose agent context is compacting now (Compact now, `compaction`).
     compactions: compaction::Compactions,
-    /// The deadlines of pending look-again checks and the timer that skips an expired one
-    /// (SPEC-024 REQ-185.3, `design::look_again`); closed with the workers.
-    pub(crate) look_again: crate::design::look_again::LookAgainDeadlines,
 }
 /// How long an admission waits for a worker whose run already ended to leave its discussion's
 /// turn ([`Workbench::await_ended_turns`]) before it judges the discussion as it finds it.
@@ -432,9 +429,6 @@ impl AgentRuntime {
     /// never held during a join (a settling worker takes it). Must not run on a worker thread;
     /// the owning workbench's drop and the runtime's own drop call it.
     pub(crate) fn stop_and_join_workers(&self) {
-        // No look-again check expires once stopping began; a pending one is skipped at the next
-        // start ("Peer Spec closed before it could look").
-        self.look_again.close();
         let started = Instant::now();
         loop {
             let finished: Vec<ActiveRun> = {
@@ -1276,15 +1270,6 @@ impl Workbench {
                 "This discussion already has an active agent turn.".into(),
             ));
         }
-        // A pending look-again check holds the discussion's context like a running turn: its
-        // follow-ups wait in their list, and the look-again turn starts first (SPEC-024 §10).
-        if !editing_worker
-            && !side_ask
-            && queued.is_none()
-            && crate::design::look_again::pending_in_conversation(transaction, conversation_id)?
-        {
-            return Err(crate::design::look_again::looking());
-        }
         {
             // Lock order: writer, then the lifecycle map. Admissions serialize on the writer, and
             // the reservation written below fences capacity once committed.
@@ -1857,9 +1842,6 @@ impl Workbench {
         if let Some(active) = recover_lock(&self.agents.active).get(run_id) {
             active.cancellation.cancel();
         }
-        // A run whose look-again check is pending has ended already; stopping it cancels the
-        // check (SPEC-024 REQ-185.3).
-        self.stop_look_again(run_id)?;
         self.agent_run(run_id)
     }
     /// Stops every agent for shutdown, without waiting (control lane, T4.6): signals the queue
@@ -1958,8 +1940,6 @@ impl Workbench {
         // From here no follow-up is delivered and no queue dispatcher starts; waiting follow-ups
         // are held when the store opens again.
         self.agents.begin_closing(&self.core);
-        // A look-again check still pending stays so and is skipped at the next start.
-        self.agents.look_again.close();
         self.stop_all_agents()?;
         // A dispatcher that was admitting its head when it was signalled can still start that
         // turn after the first stop; stop again once every dispatcher has exited.
@@ -2111,7 +2091,7 @@ fn capacity_reached() -> WorkbenchError {
     )
 }
 
-/// A handle on a workbench for a thread it started (a run's worker, the look-again timer): the
+/// A handle on a workbench for a thread it started (a run's worker): the
 /// same core, runtime and editing queues, without owning them. The runtime is held weakly, so a
 /// running thread never keeps it (and with it the other workers) alive after the workbench was
 /// dropped.
@@ -2145,8 +2125,8 @@ impl Workbench {
     }
 }
 
-/// What a run's worker needs after its run ended: the look-again check of its result, then the
-/// settlement of its discussion's follow-ups, on the workbench that launched it.
+/// What a run's worker needs after its run ended: the settlement of its discussion's follow-ups,
+/// on the workbench that launched it.
 struct FollowUpSettlement {
     workbench: WorkbenchHandle,
     run_id: String,
@@ -2154,9 +2134,7 @@ struct FollowUpSettlement {
     phase: Arc<WorkerPhase>,
 }
 impl FollowUpSettlement {
-    /// Runs on the worker thread once `prepare_run` returned. A completed run's look-again check
-    /// (SPEC-024 REQ-185) is recorded first, so the settlement finds it pending and leaves the
-    /// follow-ups waiting for the pass.
+    /// Runs on the worker thread once `prepare_run` returned.
     fn run(self) {
         let Self {
             workbench,
@@ -2167,11 +2145,7 @@ impl FollowUpSettlement {
         phase.settling();
         match workbench.workbench() {
             Some(workbench) => {
-                let stopped = cancellation.is_cancelled();
-                if !stopped {
-                    workbench.look_again_after_run(&run_id);
-                }
-                workbench.settle_follow_ups(&run_id, stopped, &phase)
+                workbench.settle_follow_ups(&run_id, cancellation.is_cancelled(), &phase)
             }
             // The workbench is gone; waiting follow-ups are held when the store opens again.
             None => phase.settled(),

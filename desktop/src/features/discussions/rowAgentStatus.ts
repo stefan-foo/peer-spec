@@ -49,8 +49,8 @@ function waitingStatus(job: EditingJob): RowAgentStatus {
  * discussion's count). What needs the person comes first, then a request that runs, then one that
  * waits, then a run in progress that is not a request. A running request says "Working": whether
  * it answers or edits is the agent's to decide. A run without a request is an Ask, so it answers.
- * A design request says what its agent's result is (SPEC-024 REQ-229.4): "Cooking" while a turn or its
- * look-again pass runs, "Ready" while the result waits on the design.
+ * A design request says what its agent's result is (SPEC-024 REQ-229.4): "Cooking" while a turn runs,
+ * "Ready" while the result waits on the design.
  */
 export function rowAgentStatus(
   summary: DiscussionSummary,
