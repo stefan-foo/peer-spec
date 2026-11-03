@@ -123,14 +123,12 @@ export async function expectNoOldControls(window) {
   if (found) throw new StepFailure("The thread's composer still draws an agent tag or an Ask / Edit control.");
 }
 
-/** Turns "Auto-accept edits" on for the specification, as its panel menu's switch does. */
-export async function enableAutoAccept(window, specificationId) {
-  const activity = await invoke(window, "editing_activity", { specification_id: specificationId });
-  await invoke(window, "save_specification_automatic_edit_approval", {
-    specification_id: specificationId,
-    value: true,
-    revision: activity.revision,
-  });
+/**
+ * Starts new discussions at Edit automatically (SPEC-035 D2): their agent edits the specification
+ * in place and each turn's change can be undone.
+ */
+export async function enableAutoAccept(window) {
+  await invoke(window, "save_access_seed", { access: "edit_automatically" });
 }
 
 /**
