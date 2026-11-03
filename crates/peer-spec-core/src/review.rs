@@ -25,7 +25,7 @@ pub use held::HeldReason;
 pub(crate) use held::upgrade_to_33;
 pub use presentation::{
     DecisionAvailability, DecisionBlocker, InlinePassage, InlinePlacement, InlineUnplacedReason,
-    MAXIMUM_INLINE_PASSAGES, OverviewFile, ProposalDecisions, ProposalFilePresentation,
+    MAXIMUM_INLINE_PASSAGES, OutsideFile, OverviewFile, ProposalDecisions, ProposalFilePresentation,
     ProposalOverview, ProposalOverviewKind, ProposalPresentation, ProposalTranscriptPlacement,
 };
 pub use revert::{Revertibility, TurnUndo, UndoChoices};

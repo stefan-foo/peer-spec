@@ -41,7 +41,7 @@ export async function run(app) {
     answers: [
       { contains: DELETE_REQUEST, finalText: "The design is obsolete.\n\nRemoved the design.", workspaceSteps: [{ delete: "design.md" }] },
       // Two folders up from the specification is the project folder: a write there is outside the specification.
-      { contains: ELSEWHERE_REQUEST, finalText: "Noted the rules.\n\nWrote the project notes.", workspaceSteps: [{ write: { path: "../../project-notes.md", contents: "Retries stop on a hard failure.\n" } }] },
+      { contains: ELSEWHERE_REQUEST, finalText: "Noted the rules.\n\nWrote the project notes.", workspaceSteps: [{ write: { path: "notes.md", contents: "# Notes\n" } }, { write: { path: "../../project-notes.md", contents: "Retries stop on a hard failure.\n" } }] },
     ],
   });
 
@@ -92,23 +92,34 @@ export async function run(app) {
   await waitForCards(window, 2, (cards) => cards[0].header.includes("Undone") && cards[1].header.includes("Accepted"), "the first card to read Undone beside the Undo's own card");
   await window.screenshot("05-undone");
 
-  // Elsewhere: a file the agent wrote outside the specification folder is listed on the card without Undo.
+  // Elsewhere: a file the agent wrote outside the specification folder is a plain row of the turn change's card, after
+  // the specification's files: its name and the Added mark, no lines, no Undo of its own, no helper text.
   await startDiscussion(window);
   await sendMessage(window, ELSEWHERE_REQUEST);
   await transcriptShows(window, "Wrote the project notes.").catch(async (error) => {
     await window.screenshot("failed-elsewhere-transcript");
     throw error;
   });
-  // The turn's result lists it under "Not included in the suggestion" (a disclosure); open it.
-  await window.waitUntil("the turn's result to list a file outside the suggestion", () =>
-    window.evaluate(`(() => {
-      const summary = document.querySelector(${JSON.stringify(`${PANEL_THREAD} .agent-work-line summary`)});
-      if (summary === null) return false;
-      if (!summary.parentElement.open) summary.click();
-      return summary.parentElement.open && summary.parentElement.innerText.includes("Changed elsewhere in the project (no Undo)");
-    })()`), { timeout: 30_000 }).catch(async (error) => {
-    await window.screenshot("failed-elsewhere");
-    throw error;
-  });
+  await waitForCards(window, 1, (cards) => cards[0].header.includes("Accepted"), "the card of the turn that also wrote elsewhere");
+  const rows = JSON.parse(await window.evaluate(`JSON.stringify({
+    title: document.querySelector(${JSON.stringify(`${CARD} .change-card-title`)})?.textContent ?? null,
+    rows: [...document.querySelectorAll(${JSON.stringify(`${CARD} .change-card-file-row`)})].map((row) => ({
+      text: row.innerText.replace(/\\s+/g, " ").trim(),
+      button: row.tagName === "BUTTON",
+      mark: row.querySelector(".changed-file-mark")?.textContent ?? null,
+      counts: row.querySelector(".change-card-count") !== null,
+    })),
+    leftover: /no Undo|Elsewhere in the project|Changed elsewhere|Not included/.test(document.querySelector(${JSON.stringify(PANEL_THREAD)}).innerText),
+  })`));
+  const elsewhere = rows.rows.find((row) => row.text.includes("project-notes.md"));
+  if (rows.title !== "2 files changed" || elsewhere === undefined || elsewhere.button || elsewhere.mark !== "A" || elsewhere.counts || /Undo|suggestion|elsewhere/i.test(elsewhere.text) || rows.leftover) {
+    throw new StepFailure(`The card reads ${JSON.stringify(rows)}; expected "2 files changed" with project-notes.md as a plain row marked A, with no counts or helper text, and no separate list.`);
+  }
   await window.screenshot("06-changed-elsewhere");
+
+  // The review's file list shows the same file as a row beside its diff list.
+  await window.clickByName("Review", { role: "button" });
+  await window.waitForSelector(".proposal-review-outside-files");
+  await window.screenshot("07-review-changed-elsewhere");
+  await window.press("Escape");
 }

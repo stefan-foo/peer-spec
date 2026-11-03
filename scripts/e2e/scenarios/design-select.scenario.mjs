@@ -25,6 +25,7 @@ import {
   TRAY,
   chooseMenuEntry,
   chooseSelectionMenuEntry,
+  SELECTION_MENU,
   dialogPlaceholder,
   selectionMenuEntries,
   dialogState,
@@ -85,6 +86,11 @@ export async function run(app) {
   await pickElement(window, "#pay", "the dialog to open", () => dialogOpen(window));
   await openDesignRequest(window);
   check(await window.evaluate(`![...document.querySelectorAll(${JSON.stringify(`${DIALOG} button`)})].some((button) => button.textContent.includes("Discuss"))`), "The selection still offers a Discuss action.");
+  await window.evaluate(`document.querySelector(${JSON.stringify(SELECTION_MENU)}).click()`);
+  await window.waitForSelector('[role="menu"]');
+  await window.screenshot("01b-selection-menu");
+  await window.press("Escape");
+  await window.waitUntil("the selection menu to close", () => window.evaluate(`document.querySelector('[role="menu"]') === null`));
   const menuLabels = (await selectionMenuEntries(window)).map((entry) => entry.label);
   check(menuLabels.includes("Select parent") && menuLabels.includes("Select child"), `The selection menu holds ${JSON.stringify(menuLabels)}; expected Select parent and Select child.`);
   check(await window.evaluate(`document.querySelector(${JSON.stringify(`${DIALOG} button[aria-label="Select parent"]`)}) === null`), "The header still has a Select parent button.");

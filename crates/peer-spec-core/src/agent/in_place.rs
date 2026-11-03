@@ -25,7 +25,8 @@
 //! - **Outside the specification.** The project's other files (the Git working tree without
 //!   ignored files, or a non-Git project's folder) are stamped by size and modification time before
 //!   the turn ([`Outside`]); a file that changed by the end is listed on the run as
-//!   [`ExcludedReason::OutsideSpecification`], without Undo. Past [`OUTSIDE_FILE_LIMIT`] files, or
+//!   [`ExcludedReason::OutsideSpecification`] with how it changed, and the turn change's card
+//!   shows it as a row, without lines and without Undo. Past [`OUTSIDE_FILE_LIMIT`] files, or
 //!   when the listing fails, the run says they were not checked.
 //! - **Joined specifications** never edit in place: they are their host's (`FrozenInput::edits_in_place`).
 //!
@@ -33,8 +34,8 @@
 //! (the specification root and the shared derivation rules), `repository` (the Git working tree's
 //! files) and `review` (the turn change record); `agent`'s run preparation calls it.
 use super::workspace::{
-    ExcludedFile, ExcludedReason, PROPOSAL_ENTRY_LIMIT, PROPOSAL_TEXT_LIMIT, SpecificationRoot,
-    file_folder_swaps,
+    ExcludedFile, ExcludedReason, OutsideChange, PROPOSAL_ENTRY_LIMIT, PROPOSAL_TEXT_LIMIT,
+    SpecificationRoot, file_folder_swaps,
 };
 use super::{AgentRun, AgentRunStatus, persistence};
 use crate::files::{self, WalkExclusion};
@@ -643,9 +644,9 @@ impl Outside {
     }
 
     /// The root-relative paths of the files that changed (written, added or removed) since the
-    /// stamps, sorted; `None` when they cannot be checked (see [`Outside::Unchecked`]). A file
-    /// left out before or now is not compared.
-    fn changed(&self, data_directory: &Path) -> Option<Vec<String>> {
+    /// stamps with how each changed, sorted by path; `None` when they cannot be checked (see
+    /// [`Outside::Unchecked`]). A file left out before or now is not compared.
+    fn changed(&self, data_directory: &Path) -> Option<Vec<(String, OutsideChange)>> {
         let (scope, before, before_left_out) = match self {
             Self::Nothing => return Some(Vec::new()),
             Self::Unchecked => return None,
@@ -675,8 +676,16 @@ impl Outside {
         Some(
             paths
                 .into_iter()
-                .filter(|path| !below_any(path, &left_out) && before.get(*path) != after.get(*path))
-                .cloned()
+                .filter(|path| !below_any(path, &left_out))
+                .filter_map(|path| {
+                    let change = match (before.get(path), after.get(path)) {
+                        (None, Some(_)) => OutsideChange::Added,
+                        (Some(_), None) => OutsideChange::Deleted,
+                        (Some(was), Some(is)) if was != is => OutsideChange::Modified,
+                        _ => return None,
+                    };
+                    Some((path.clone(), change))
+                })
                 .collect(),
         )
     }
@@ -1001,9 +1010,9 @@ pub(super) fn record(
         outside
             .into_iter()
             .flatten()
-            .map(|relative_path| ExcludedFile {
+            .map(|(relative_path, change)| ExcludedFile {
                 relative_path,
-                reason: ExcludedReason::OutsideSpecification,
+                reason: ExcludedReason::OutsideSpecification(change),
             }),
     );
     if diff.entries.is_empty() && diff.excluded.is_empty() && !outside_unchecked {

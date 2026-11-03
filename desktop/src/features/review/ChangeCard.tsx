@@ -24,7 +24,9 @@ const listedFiles = 4;
  * decided its state) and, on the right, the actions: Accept, Reject and Review for a suggestion
  * that waits, Undo and Review for an applied one. Below it one row per file (its icon, name and
  * dimmed folder, "+n −m", and a mark for an added, deleted or renamed file), the first four and
- * then "N more"; a click on a row opens the review on that file. A change of invariants or rules
+ * then "N more"; a click on a row opens the review on that file. The files an in-place turn changed
+ * outside the specification come last as plain rows (name and mark, no lines): nothing of them is
+ * reviewed or undone. A change of invariants or rules
  * adds one line that lists them in a popover (SPEC-031 D45).
  *
  * It is a front for the existing review: its decisions are the review's own `DecisionButtons`,
@@ -112,21 +114,28 @@ export function ChangeCard({
       </div>
       <ul className="change-card-files" aria-label="Changed files">
         {files.map((file) => (
-          <li key={file.path}>
-            <button
-              type="button"
-              className="change-card-file-row"
-              onClick={() => {
-                onOpenInReview(file.path);
-              }}
-            >
-              <ChangedFileName
-                path={file.path}
-                {...(typeof file.kind === "string" ? {} : { from: file.kind.Renamed.from })}
-              />
-              <KindMark kind={file.kind} />
-              <ChangeCounts added={file.added} removed={file.removed} />
-            </button>
+          <li key={`${file.outside ? "outside" : "specification"}/${file.path}`}>
+            {file.outside ? (
+              <div className="change-card-file-row">
+                <ChangedFileName path={file.path} />
+                <KindMark kind={file.kind} />
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="change-card-file-row"
+                onClick={() => {
+                  onOpenInReview(file.path);
+                }}
+              >
+                <ChangedFileName
+                  path={file.path}
+                  {...(typeof file.kind === "string" ? {} : { from: file.kind.Renamed.from })}
+                />
+                <KindMark kind={file.kind} />
+                <ChangeCounts added={file.added} removed={file.removed} />
+              </button>
+            )}
           </li>
         ))}
       </ul>
