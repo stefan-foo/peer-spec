@@ -12,13 +12,6 @@ This is a known-advisory, provenance and popularity review, not a line-by-line a
 
 | Dependency | From | To | Released | Why |
 | --- | --- | --- | --- | --- |
-| CEF minimal distribution (Windows, Linux) | 152.0.6, Chromium 152.0.7977.83 | 154.0.34, Chromium 154.0.8037.98 | 2026-10-05 | Chromium security fixes since 152 (D31: security updates within 14 days of a high or critical Chromium fix) |
-| cef, cef-dll-sys | 152.3.0+152.0.6 | 154.5.0+154.0.34 | 2026-10-07 | Pinned exactly by tauri-runtime-cef 3.0.0-alpha.6 |
-| tauri, tauri-runtime-wry | 3.0.0-alpha.4 | 3.0.0-alpha.5 | 2026-10-14 | Newest Tauri 3 release; required by the CEF runtime |
-| tauri-runtime-cef | 3.0.0-alpha.5 | 3.0.0-alpha.6 | 2026-10-14 | Moves CEF to 154 |
-| tauri-build, tauri-runtime, tauri-utils, tauri-codegen, tauri-macros | 3.0.0-alpha.3 | 3.0.0-alpha.4 | 2026-10-14 | Same Tauri release |
-| tauri-plugin-opener, tauri-plugin-single-instance | 3.0.0-alpha.2 | 3.0.0-alpha.3 | 2026-10-14 | Same Tauri release |
-| @tauri-apps/cli, @tauri-apps/api | 3.0.0-alpha.4, 3.0.0-alpha.2 | 3.0.0-alpha.5, 3.0.0-alpha.3 | 2026-10-14 | Match the crates |
 | zip | 9.0.1 | 9.0.5 | 2026-10-17 | GHSA-m665-v7pm-7grj (critical; not reachable, the core uses `ZipArchive` and checks names itself) |
 | tokio | 1.53.2 | 1.53.3 | 2026-10-13 | RUSTSEC-2026-0386 |
 | webpki-roots (build only, via download-cef) | 1.0.9 | 1.0.10 | 2026-10-19 | RUSTSEC-2026-0381 |
@@ -28,13 +21,32 @@ This is a known-advisory, provenance and popularity review, not a line-by-line a
 | zod (lint only, via eslint-plugin-react-hooks) | 4.6.5 | 4.6.7 | 2026-10-12 | GHSA-mrhx-c7xc-m3w5 |
 | GitHub Actions | `@v4` / `@v5` tags | commit hashes of checkout v4.4.0, cache v4.3.0, setup-python v5.6.0 | — | A moved tag can no longer change what CI runs |
 
-New in the lock: `static_vcruntime` 3.0.0 (Chris Denton, about 2.9 million downloads), which tauri-build 3.0.0-alpha.4 now uses instead of an internal module with the same code. Removed: the `windows` 0.61 family (10 crates).
+## CEF 154 and Tauri 3.0.0-alpha.5: not adopted
+
+The first version of this review also moved CEF to 154.0.34 (Chromium 154.0.8037.98) through tauri-runtime-cef 3.0.0-alpha.6, Tauri 3.0.0-alpha.5 (tauri-build, tauri-runtime, tauri-utils, tauri-codegen, tauri-macros 3.0.0-alpha.4; tauri-runtime-wry 3.0.0-alpha.5), tauri-plugin-opener and tauri-plugin-single-instance 3.0.0-alpha.3, and @tauri-apps/cli 3.0.0-alpha.5 with @tauri-apps/api 3.0.0-alpha.3. That part was reverted the same day. The stack stays on:
+
+| Dependency | Version |
+| --- | --- |
+| CEF minimal distribution (Windows, Linux) | 152.0.6+g708dc14+chromium-152.0.7977.83 |
+| cef, cef-dll-sys | 152.3.0+152.0.6 |
+| tauri | 3.0.0-alpha.4 |
+| tauri-build | 3.0.0-alpha.3 |
+| tauri-runtime-cef | 3.0.0-alpha.5 |
+| tauri-runtime-wry | 3.0.0-alpha.4 |
+| tauri-plugin-opener, tauri-plugin-single-instance | 3.0.0-alpha.2 |
+| @tauri-apps/cli, @tauri-apps/api | 3.0.0-alpha.4, 3.0.0-alpha.2 |
+
+Why: the Windows NSIS installer cannot be built with CEF 154. The bundler in the pinned Tauri CLI (tauri-bundler 3.0.0-alpha.4) copies `libEGL.dll` and `libGLESv2.dll` from the CEF distribution, and CEF 154 no longer ships them (CEF commit 12add0082f, issue #3974). The upstream fixes are open Tauri pull requests tauri-apps/tauri#16338 and #16441, not merged on 2026-11-03. Revisit when a fixed tauri-cli / @tauri-apps/cli is published and is at least two weeks old.
+
+**Residual risk:** the Chromium 152 to 154 security update is deferred. The Windows and Linux app keeps running Chromium 152.0.7977.83 and does not get the Chromium security fixes released since 152, which is outside the D31 target (security updates within 14 days of a high or critical Chromium fix).
+
+With the Tauri upgrade reverted, the lock keeps the `windows` 0.61 family and does not gain `static_vcruntime` 3.0.0 (which only tauri-build 3.0.0-alpha.4 needs).
 
 ## How each new version was checked
 
-- Only releases at least two weeks old on 2026-11-03 were taken (Tauri, CEF, zip, tokio, webpki-roots, DOMPurify, happy-dom, zod). The one-day-old async-executor 1.14.1 was avoided by moving back to 1.13.3.
+- Only releases at least two weeks old on 2026-11-03 were taken (zip, tokio, webpki-roots, DOMPurify, happy-dom, zod; also the reverted Tauri and CEF releases). The one-day-old async-executor 1.14.1 was avoided by moving back to 1.13.3.
 - OSV: no advisory for any new version. crates.io: each lock checksum matches the registry, the publisher is the one that published the previous version (tauri-bot, Darksonn, ctz, Brendonovich, ChrisDenton) and none is yanked. npm: each `integrity` matches the registry, the publisher is the same GitHub Actions trusted publisher as before, and none declares an install script.
-- CEF: the archive names, sizes and SHA-1 values match `https://cef-builds.spotifycdn.com/index.json`; the SHA-256 values in `tools/cef-fetch/cef-archives.json` were computed from the downloaded archives.
+- CEF 154 (reverted): the archive names, sizes and SHA-1 values matched `https://cef-builds.spotifycdn.com/index.json`. `tools/cef-fetch/cef-archives.json` is back to the CEF 152.0.6 record of the 2026-10-13 review.
 - DOMPurify: the npm archive's SHA-512 matches the registry `integrity`; `vendor/renderer/vendor/dompurify.js` is its `dist/purify.js` unchanged, and the licence files are identical to 3.4.15's. Upstream changed its bundler between 3.4.15 and 3.4.17, so the file diff is large.
 - `python scripts/dependency-gate.py consistency`, `cargo` (both manifests), `npm desktop/package-lock.json` and `python scripts/release-inventory.py verify-renderer` pass.
 
@@ -44,7 +56,8 @@ New in the lock: `static_vcruntime` 3.0.0 (Chris Denton, about 2.9 million downl
 | --- | --- | --- |
 | Mermaid 11.17.2 and its bundled DOMPurify 3.4.12 | Five DOMPurify advisories | Every one needs `IN_PLACE`, `SAFE_FOR_TEMPLATES`, an XHTML parser type or a node-removing hook; Mermaid's own calls use none of them, and the renderer runs it with `securityLevel: "strict"` and sanitizes its SVG again. Mermaid 12.2.0 still bundles 3.4.12; 12.3.0 (the first to require 3.4.17) was released today and is a major version. Re-check after 2026-11-17. |
 | pulldown-cmark 0.13.4 | RUSTSEC-2026-0414, RUSTSEC-2026-0433 | Need `ENABLE_WIKILINKS`, which the core never sets. 0.13.6 is four days old; upgrade on 2026-11-13 and remove the deny exception. |
-| zvariant, zvariant_derive, zbus_names (Linux) | RUSTSEC-2026-0370 to 0372, unmaintained | Merged into zbus 6; tauri-plugin-opener and tauri-plugin-single-instance still use zbus 5. |
+| zvariant, zvariant_derive, zbus_names (Linux) | RUSTSEC-2026-0370 to 0372, unmaintained | Merged into zbus 6; tauri-plugin-opener and tauri-plugin-single-instance 3.0.0-alpha.2 still use zbus 5. |
+| CEF 152.0.6 (Chromium 152.0.7977.83) and the Tauri 3.0.0-alpha.4 stack | Chromium security fixes released after 152 | CEF 154 breaks the Windows installer build with the pinned Tauri CLI; see "CEF 154 and Tauri 3.0.0-alpha.5: not adopted". |
 | fxhash, proc-macro-error, glib 0.18, rand 0.7 | Unmaintained or unsoundness notices | Unchanged from the 2026-10-13 review. |
 | minimatch 9.0.9 and 10.2.6, glob 10.5.0 (lint tooling) | GHSA-g3hv-75wg-m249, GHSA-3g3m-2fjr-6pw4 | Denial of service from crafted glob patterns; only the project's own patterns reach them. The fixes need breaking major versions of ESLint and glob. |
 
@@ -61,12 +74,12 @@ Small-community crates that the app does ship:
 
 ## Validation (Windows)
 
-- `pwsh scripts/run-desktop.ps1 -BuildOnly` built the app against CEF 154.0.34 prepared by `cef_fetch.py` from the recorded archive. The nine Chromium switches in `web_engine.rs` are present in the new `libcef.dll`.
+- `pwsh scripts/run-desktop.ps1 -BuildOnly` built the app against CEF 154.0.34 prepared by `cef_fetch.py` from the recorded archive, before the CEF and Tauri part was reverted; the NSIS installer cannot be built with it (see above). The revert to CEF 152.0.6 and Tauri 3.0.0-alpha.4 was checked only with `cargo metadata --offline --locked`, the dependency gate consistency check and its tests, and the release inventory tests; the app and installer were not rebuilt for it.
 - `pwsh scripts/test-core.ps1 -p peer-spec-core plugins`: 42 passed (extension packages on zip 9.0.5).
 - `npm run typecheck` and `npx vitest run` in `desktop/`: 1,238 tests passed. happy-dom 21 no longer loads iframe pages by default (its fix for the SSRF advisory), so `PluginViewerFrame.test.ts` and `DocumentReader.test.ts`, which mount the extension viewer frame, turn `enableIframePageLoading` on for themselves only.
-- Real-window scenarios `reader` (Mermaid and DOMPurify), `extensions` (package import and viewer frame) and `design-hostile` (CEF sandbox) passed.
+- Real-window scenarios `reader` (Mermaid and DOMPurify), `extensions` (package import and viewer frame) and `design-hostile` (CEF sandbox) passed, on CEF 154 before the revert.
 - `python scripts/test-release-inventory.py` and `python scripts/test-dependency-gate.py` passed.
 
 ## Not validated here
 
-Linux and macOS builds were not run. The Linux CEF archive's hashes come from the CDN index and the download, not from a Linux build.
+Linux and macOS builds were not run. Nothing was rebuilt or rerun on CEF 152.0.6 for this record; that stack is the one validated before 2026-11-03.
