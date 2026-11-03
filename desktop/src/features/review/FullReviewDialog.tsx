@@ -33,6 +33,7 @@ import { useReviewNavigation } from "./ReviewNavigation";
 import type { DiscussionReview, ReviewView } from "./reviewStore";
 import { SuggestionNotices } from "./SuggestionCard";
 import { AcceptBlockButton, SuggestionFile } from "./SuggestionFile";
+import { UndoQuestionDialog } from "./UndoQuestionDialog";
 import { SuggestionFailure, SuggestionUnavailable } from "./SuggestionStatus";
 
 /**
@@ -83,8 +84,9 @@ export function FullReviewDialog({
   /** The file to show first; the first file when `null` or not part of the suggestion. */
   initialPath?: string | null;
   /**
-   * TODO(SPEC-035 core lane): Undo of one file of an applied change. Until the core can undo a
-   * single file nothing passes this, and the file header shows no Undo.
+   * Undo of one file of an applied change. A change the agent made in place (SPEC-035 D5) gets
+   * the core's per-file Undo without it; other changes show no per-file Undo unless a caller
+   * passes one.
    */
   onUndoFile?: ((path: string) => void) | undefined;
   onClose: () => void;
@@ -242,6 +244,7 @@ function ReviewContent({
       : "changes";
   const activeBlockId = current.activeBlockId;
   const content = useRef<HTMLDivElement>(null);
+  const undoAsker = useRef(Symbol("undo file")).current;
   useEffect(() => {
     if (activeBlockId === null) return;
     content.current
@@ -284,9 +287,20 @@ function ReviewContent({
   };
   const wholeFileId = entry !== undefined && isWholeFile(entry) ? wholeFileBlockId(entry) : null;
   const left = decided ? 0 : changes.length;
+  // A change the agent made in place undoes one file at a time; files already undone offer none.
+  const inPlace = summary.applied_in_place === true && summary.reverted_by == null;
+  const undone = new Set(summary.undone_paths ?? []);
+  const undoFile =
+    onUndoFile ??
+    (inPlace
+      ? (path: string) => {
+          void review.undo(summary.proposal_id, [path], undoAsker);
+        }
+      : undefined);
 
   return (
     <>
+      {inPlace && <UndoQuestionDialog review={review} asker={undoAsker} />}
       <div className="proposal-review-toolbar">
         <h3 className="proposal-review-title">
           <Icon name={statusIcons[summary.status]} size={16} />
@@ -364,12 +378,12 @@ function ReviewContent({
                     acceptUnavailable={acceptUnavailable}
                   />
                 )}
-                {onUndoFile !== undefined && decided && (
+                {undoFile !== undefined && decided && !undone.has(entry.path) && (
                   <Button
                     size="small"
                     disabled={busy}
                     onClick={() => {
-                      onUndoFile(entry.path);
+                      undoFile(entry.path);
                     }}
                   >
                     <Icon name="revert" size={12} />
