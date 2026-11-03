@@ -303,7 +303,8 @@ describe("Providers page checks", () => {
     click(button(view.container, "Check again"));
     await settle();
     expect(checkProvider).toHaveBeenCalledExactlyOnceWith("claude", "operation");
-    expect(query(view.container, ".provider-details").textContent).toContain("Checked");
+    // A check that succeeded leaves no notice; only a failed one is reported.
+    expect(query(view.container, ".provider-details").textContent).not.toContain("could not be checked");
     view.unmount();
   });
 

@@ -238,25 +238,6 @@ export type AgentModel = {
 	resolved_id?: string | null,
 };
 
-/**  Current templates, reset values and their authoritative configuration location for settings UI. */
-export type AgentPromptSettings = {
-	templates: AgentPromptTemplates,
-	defaults: AgentPromptTemplates,
-	file_path: string,
-};
-
-/**
- *  Personal wording around a message to the agent. Each template contains exactly one comment
- *  token. `ask` wraps `/ask` messages (an answer only), `request_edit` every other message to the
- *  agent, which may answer, change the copy or both (SPEC-020 decision 2), and `steer` a message
- *  that steers a running turn. The field names are the saved file's format.
- */
-export type AgentPromptTemplates = {
-	ask: string,
-	request_edit: string,
-	steer: string,
-};
-
 /**  A bounded clarification question with its provider-owned identity. */
 export type AgentQuestion = {
 	id: string,
@@ -1433,6 +1414,16 @@ export type ComposerState = {
 	waiting_job_id: string | null,
 	/**  The choice the next submission would use; absent while no provider is configured. */
 	selection: ComposerSelection | null,
+	/**
+	 *  The access the next turn runs at (SPEC-035 D2): the discussion's own choice, else the seed
+	 *  of new discussions.
+	 */
+	access: Access,
+	/**
+	 *  The discussion allows commands where no sandbox confines them, which the Access menu
+	 *  shows as a checked row ([`ComposerPreferences::commands_allowed`]).
+	 */
+	commands_allowed: boolean,
 	send_unavailable: SendUnavailableReason | null,
 	/**
 	 *  Why the composer does not offer Agent mode (Edit), or `None` when it does. A
@@ -4581,11 +4572,10 @@ export type ProjectSpecificationSelection = {
 export type ProjectTrust = "Trusted" | "Untrusted";
 
 /**
- *  Personal instructions can contain the same pinned skill mentions as the message composer.
- *  Inherited models resolve from the current app Discussions defaults at run admission.
+ *  The refiner's model. Inherited models resolve from the current app Discussions defaults at run
+ *  admission.
  */
 export type PromptRefinementSettings = {
-	instructions: string,
 	model: ModelDefault,
 };
 
@@ -5755,9 +5745,9 @@ export type SettingsArea =
 "DiagramRepairDefaults" | 
 /**  Auto-approval of agent changes and the app-level editing options. */
 "AgentEdits" | 
-/**  The comment prompt templates. */
-"Prompts" | 
-/**  The prompt refiner's model and instructions. */
+/**  The instructions sent ahead of every message to the agent (`prompts.json`, SPEC-035 D11). */
+"Instructions" | 
+/**  The prompt refiner's model. */
 "PromptRefinement" | 
 /**  The person's name shown to the people they share with (`collaboration-profile.json`). */
 "Collaboration" | 
