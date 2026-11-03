@@ -36,8 +36,9 @@ has three levels:
 
 **Provider mapping** (each provider enforces the level itself):
 
-- **Codex:** Review changes and Edit automatically keep today's Ask profile. Full access uses `approval_policy = "never"` with
-  the real folder writable. The fallback is `danger-full-access`; probe first.
+- **Codex:** Review changes and Edit automatically keep today's Ask profile. Full access uses `approval_policy = "never"`
+  with the working folder writable (the probe found a read root with writable roots works; a writable root fails on
+  Windows). Writes outside the writable roots therefore fail and the agent is told, rather than being allowed.
 - **Claude Code:** `default` mode with Edit allowed on the working folder, Bash allowed only where sandboxed, and the credential
   deny rules always on.
 - **OpenCode:** `FileAuthority` reads anywhere. At Full access it writes anywhere except the denied paths, and the shell is
@@ -56,11 +57,11 @@ Changing them never affects another discussion.
 
 **Changes take effect on the next turn,** and a running turn finishes at its level. What the agent keeps:
 
-- Most changes keep the agent's context and its prompt cache: the access level other than turning Full access on or off,
-  the model, and the commands allowance.
+- Most changes keep the agent's context and its prompt cache: Edit automatically ↔ Full access, the model, and the
+  commands allowance.
 - Reasoning on Claude Code restarts with `--resume`, which keeps the transcript.
-- Turning Full access on or off changes the working folder, so it replaces the context and replays the discussion through
-  `continuity::for_extension_boundary`.
+- Moving between Review changes (a private copy) and the in-place levels changes the working folder, so it replaces the
+  context and replays the discussion through `continuity::for_extension_boundary`.
 
 ### D3 Commands without a sandbox
 
@@ -116,6 +117,18 @@ from the findings.
 - Edit turns that change the same specification in place run one at a time. Parallel edits stay available with Review
   changes, where each agent has its own copy.
 - Stop leaves a partial turn change, which is still recorded and can be undone.
+
+**Known limits** (from the pre-merge review, 2026-11-03; follow-up work):
+
+- A person's own edits to the same files during an in-place turn are counted in the turn change, so Undo reverses them
+  too.
+- If the app exits during an in-place turn, the turn change is not recorded on restart; the edits stay in the folder and
+  are reachable through Version history only where local history recorded them.
+- The snapshot covers the specification folder. Edits an in-place turn makes elsewhere in the repository (allowed at Full
+  access, asked at Edit automatically) are not part of the turn change.
+- When a turn change cannot be recorded, the run shows an error instead of an Undo.
+- The tool server's bearer token is passed on the Codex and Claude Code command lines (the local trust model accepts
+  this; a configuration file would avoid it).
 
 ### D6 Removed
 
