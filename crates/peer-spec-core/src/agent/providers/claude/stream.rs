@@ -568,6 +568,12 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
             input["url"].as_str().unwrap_or(name),
             input["url"].as_str().map(str::to_owned),
         ),
+        // Peer Spec's own look at a design (SPEC-035 D7): the transcript joins its picture.
+        ToolKind::Other if name == crate::agent::tools::CLAUDE_LOOK_TOOL => (
+            Kind::ViewedImage,
+            input["screen"].as_str().unwrap_or(name),
+            None,
+        ),
         ToolKind::Other => return None,
     };
     Some(StepUpdate {
@@ -937,14 +943,17 @@ mod tests {
         );
     }
 
-    /// SPEC-026 D6 (probe 4): web searches and fetches are work steps naming the query and URL.
+    /// SPEC-026 D6 (probe 4): web searches and fetches are work steps naming the query and URL;
+    /// SPEC-035 D7: Peer Spec's look names the screen, another MCP tool is no step.
     #[test]
     fn web_tool_calls_are_work_steps_with_their_query_and_url() {
         let mut stream = Stream::default();
         let assistant = json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[
             {"type":"tool_use","id":"search","name":"WebSearch","input":{"query":"Rust 1.0 release date"}},
             {"type":"tool_use","id":"fetch","name":"WebFetch","input":{"url":"https://example.com/a","prompt":"Summarize"}},
-            {"type":"tool_use","id":"ask","name":"AskUserQuestion","input":{"questions":[]}}
+            {"type":"tool_use","id":"ask","name":"AskUserQuestion","input":{"questions":[]}},
+            {"type":"tool_use","id":"look","name":"mcp__peerspec__look_at_design","input":{"screen":"designs/home.html"}},
+            {"type":"tool_use","id":"other","name":"mcp__docs__look_at_design","input":{"screen":"x"}}
         ]}});
         let Line::WorkSteps(steps) = stream.line(&assistant, &expected(), 0).unwrap() else {
             panic!("web tools not reported");
@@ -966,6 +975,7 @@ mod tests {
                     "https://example.com/a",
                     Some("https://example.com/a")
                 ),
+                (Kind::ViewedImage, "designs/home.html", None),
             ]
         );
     }
@@ -1277,11 +1287,11 @@ mod tests {
     /// Without extension servers, the extension's server is as foreign as any other.
     #[test]
     fn init_accepts_exactly_the_extension_servers_and_their_tools() {
-        let servers = [McpServer {
-            name: "peerspec-flow".into(),
-            command: "/extensions/flow/event-demo".into(),
-            args: vec!["mcp".into(), "--root".into(), "/copy".into()],
-        }];
+        let servers = [McpServer::stdio(
+            "peerspec-flow".into(),
+            "/extensions/flow/event-demo".into(),
+            vec!["mcp".into(), "--root".into(), "/copy".into()],
+        )];
         let with_servers = Expected {
             mcp_servers: &servers,
             ..expected()
@@ -1366,10 +1376,12 @@ mod tests {
                 "working_directory"
             ]
         );
-        let server = |name: &str| McpServer {
-            name: name.into(),
-            command: "/extensions/x".into(),
-            args: vec!["mcp".into(), "--root".into(), "/copy".into()],
+        let server = |name: &str| {
+            McpServer::stdio(
+                name.into(),
+                "/extensions/x".into(),
+                vec!["mcp".into(), "--root".into(), "/copy".into()],
+            )
         };
         let one = boundary(&[server("peerspec-flow")]);
         assert_eq!(one["mcp_servers"], json!(["peerspec-flow"]));

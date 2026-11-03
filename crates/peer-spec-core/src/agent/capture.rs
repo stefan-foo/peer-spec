@@ -74,6 +74,9 @@ pub(super) struct Capture {
     pub extensions: AgentExtensions,
     /// The access the run was admitted with (SPEC-035 D1), which the provider enforces.
     pub access: Access,
+    /// Peer Spec's own tools (`agent::tools`, SPEC-035 D7), offered to a specification
+    /// discussion's turn when its worker starts it; `None` for every other turn.
+    pub peer_spec_tools: Option<McpServer>,
     /// What the context holds once this turn is acknowledged, set when
     /// [`Self::write_turn_context`] decided what the turn states.
     delivered: std::sync::OnceLock<super::continuity::Delivered>,
@@ -1087,6 +1090,15 @@ fn legacy_access(access: Access, legacy_automatic_approval: bool) -> Access {
     }
 }
 impl FrozenInput {
+    /// The viewport of the design request the turn acts on, as (width, height); `None` for a turn
+    /// on any other message. The default size of the agent's looks (SPEC-035 D7).
+    pub(super) fn design_viewport(&self) -> Option<(u32, u32)> {
+        self.manifest
+            .design_request
+            .as_ref()
+            .map(|request| (request.viewport.width, request.viewport.height))
+    }
+
     /// Whether a specification discussion's turn edits the real specification folder (SPEC-035
     /// D5): its access edits in place and it is no design variations request, which always works
     /// in a copy. The caller decides for its own context too: an editing worker always has a copy.
@@ -2370,6 +2382,7 @@ pub(super) fn build(
         project_directory,
         extensions: AgentExtensions::default(),
         access: manifest.access(),
+        peer_spec_tools: None,
         delivered: std::sync::OnceLock::new(),
         compacted: std::sync::atomic::AtomicBool::new(false),
         parent_workspace,
@@ -2437,6 +2450,8 @@ pub(super) struct SessionPlace<'a> {
     /// The access the session's turn runs with (SPEC-035 D1). Full access is part of a context's
     /// boundary: turning it on or off replaces the provider's context, replaying the discussion.
     pub access: Access,
+    /// Peer Spec's own tools server of a specification discussion's context (SPEC-035 D7).
+    pub peer_spec_tools: Option<&'a McpServer>,
 }
 
 impl<'a> SessionPlace<'a> {
@@ -2455,10 +2470,13 @@ impl<'a> SessionPlace<'a> {
             .or(self.new_specification)
     }
 
-    /// The extensions' MCP servers of a session here, rooted in its working directory (SPEC-031
-    /// §5); empty without an active extension that has agent tools.
+    /// The MCP servers of a session here: Peer Spec's own tools when offered (SPEC-035 D7), then
+    /// the extensions' servers rooted in its working directory (SPEC-031 §5); empty in a session
+    /// that has neither.
     pub(super) fn mcp_servers(&self) -> Result<Vec<McpServer>, WorkbenchError> {
-        self.extensions.servers(self.working_directory())
+        let mut servers: Vec<McpServer> = self.peer_spec_tools.into_iter().cloned().collect();
+        servers.extend(self.extensions.servers(self.working_directory())?);
+        Ok(servers)
     }
 }
 
@@ -2507,6 +2525,7 @@ impl Capture {
             extensions: &self.extensions,
             parent_workspace: self.parent_workspace.as_deref(),
             access: self.access,
+            peer_spec_tools: self.peer_spec_tools.as_ref(),
         }
     }
 

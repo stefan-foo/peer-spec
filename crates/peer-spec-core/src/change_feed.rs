@@ -173,6 +173,10 @@ pub enum ChangeKind {
     /// again (Check again, the sign-in refresh, sign-in or sign-out). Not versioned and not tied to
     /// a commit (the setup is held in memory); re-read `Workbench::latest_agent_setup`.
     AgentSetupChanged {},
+    /// An agent asked to look at a design screen (SPEC-035 D7). Not versioned and not tied to a
+    /// commit (the look is held in memory); the host renders the looks of
+    /// `Workbench::pending_looks` and answers each with `Workbench::answer_look`.
+    LookRequested { look_id: String },
     /// Notices were missed or cannot be described; re-read every visible snapshot.
     Resync,
 }

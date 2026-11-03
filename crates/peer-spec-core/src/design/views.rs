@@ -84,7 +84,8 @@ const NAVIGATION_DESTINATIONS: &[&str] = &[
     "fencedframe",
 ];
 /// The refusal of an agent copy that no pending look of the agent authorizes.
-const NOT_LOOKING: &str = "The agent's copy is shown only while Peer Spec looks at its result.";
+const NOT_LOOKING: &str =
+    "The agent's working copy is shown only while the agent looks at a design.";
 
 /// The policy a design protocol response carries (design §4, REQ-173.2), naming `design_origin`,
 /// the engine's design protocol origin, because `'self'` differs between engines for opaque
@@ -1603,16 +1604,18 @@ impl Workbench {
         }
     }
 
-    /// The agent's private copy of the specification folder of run `run_id`, while a look of
-    /// its agent is pending. Errors: `Unavailable` when no look of the run is pending,
+    /// The working folder of run `run_id` (its private copy of the specification folder, or the
+    /// folder itself for an in-place turn), while a look of its agent is pending
+    /// (`look::Looks::folder`). Errors: `Unavailable` when no look of the run is pending,
     /// `InvalidInput` when the run belongs to another specification.
     fn agent_copy_folder(
         &self,
-        _run_id: &str,
-        _specification_id: &str,
+        run_id: &str,
+        specification_id: &str,
     ) -> Result<PathBuf, WorkbenchError> {
-        // TODO(SPEC-035 T6): authorized by a pending look_at_design call.
-        Err(WorkbenchError::Unavailable(NOT_LOOKING.into()))
+        self.core
+            .design_looks()
+            .folder(run_id, specification_id, NOT_LOOKING)
     }
 
     /// Whether the project of `specification_id` is marked trusted (D24), read now.

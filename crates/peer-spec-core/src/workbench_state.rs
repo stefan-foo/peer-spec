@@ -119,6 +119,10 @@ pub(crate) struct CoreState {
     plugin_validations: ValidationCache,
     /// The in-place turns that hold their specification now (SPEC-035 D5).
     in_place_turns: crate::agent::in_place::InPlaceTurns,
+    /// Peer Spec's own tools server for agents (SPEC-035 D7), stopped on close.
+    peer_spec_tools: crate::agent::tools::PeerSpecTools,
+    /// The agents' looks at designs waiting for the host (SPEC-035 D7), ended on close.
+    design_looks: crate::design::look::Looks,
     writer_hold: Histogram,
     directory: PathBuf,
     /// Writer sections and read connections handed out, for tests that prove a path reads
@@ -258,6 +262,8 @@ impl CoreState {
             plugin_claims: ClaimsCache::default(),
             plugin_validations: ValidationCache::default(),
             in_place_turns: Default::default(),
+            peer_spec_tools: Default::default(),
+            design_looks: Default::default(),
             writer_hold: Histogram::new(),
             directory,
             #[cfg(test)]
@@ -432,6 +438,14 @@ impl CoreState {
     /// The in-place turns that hold their specification now (SPEC-035 D5).
     pub(crate) fn in_place_turns(&self) -> &crate::agent::in_place::InPlaceTurns {
         &self.in_place_turns
+    }
+
+    pub(crate) fn peer_spec_tools(&self) -> &crate::agent::tools::PeerSpecTools {
+        &self.peer_spec_tools
+    }
+
+    pub(crate) fn design_looks(&self) -> &crate::design::look::Looks {
+        &self.design_looks
     }
 
     pub(crate) fn plugin_validations(&self) -> &ValidationCache {

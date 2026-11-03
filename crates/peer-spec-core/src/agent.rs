@@ -48,6 +48,7 @@ pub mod skills;
 pub(crate) mod steering;
 mod stop;
 pub(crate) mod submission;
+pub(crate) mod tools;
 mod types;
 mod usage;
 mod work_steps;
@@ -82,7 +83,6 @@ pub use limits::{
     NonSubscriptionAuth, ProviderLimits, StaleReason,
 };
 pub(crate) use ownership::RunLease;
-#[cfg(test)]
 pub(crate) use persistence::publish_run;
 pub(crate) use persistence::{adopt_agent_edits, load as load_run, recover, save_access_seed};
 pub(crate) use persistence::{repair_default_model, saved_default_model};
@@ -2188,6 +2188,7 @@ fn prepare_run(
         workspace::SpecificationRoot,
         in_place::Snapshot,
     )> = None;
+    let design_viewport = frozen.design_viewport();
     let prepared = (|| {
         capture::discard_pending(&directory, &run.run_id)?;
         let pending_creation = frozen
@@ -2232,8 +2233,12 @@ fn prepare_run(
             &checkpoint,
         )?;
         let mut capture = capture;
-        // The turn's provider session gets the extensions active now (SPEC-031 §5).
+        // The turn's provider session gets the extensions active now (SPEC-031 §5) and, in a
+        // specification discussion, Peer Spec's own tools (SPEC-035 D7).
         capture.extensions = capture.read_extensions(&state)?;
+        if run.specification_id.is_some() {
+            capture.peer_spec_tools = Some(state.peer_spec_tools().offer(&state, &run.context_id)?);
+        }
         // A project discussion's folder starts every turn from its Pending creation (D2).
         capture.new_specification = pending_creation
             .map(|pending| {
@@ -2293,6 +2298,20 @@ fn prepare_run(
     })();
     match prepared {
         Ok((ready, capture)) => {
+            // While the provider runs, the tool calls of the context's token act for this turn.
+            let _tools = match (&capture.peer_spec_tools, &run.specification_id) {
+                (Some(_), Some(specification_id)) => Some(state.peer_spec_tools().hold(
+                    &run.context_id,
+                    tools::LiveTurn {
+                        run_id: run.run_id.clone(),
+                        specification_id: specification_id.clone(),
+                        folder: capture.working_directory().to_owned(),
+                        viewport: design_viewport,
+                        cancellation: cancellation.clone(),
+                    },
+                )),
+                _ => None,
+            };
             let executed = runner::execute(
                 state.clone(),
                 ready,

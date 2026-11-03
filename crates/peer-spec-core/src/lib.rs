@@ -76,6 +76,7 @@ pub use design::canvas::{
 };
 pub use design::custom_properties::{CustomProperty, CustomPropertyKind, TokenSource};
 pub use design::edit::{DesignEdit, DesignEditElement, StyleProperty};
+pub use design::look::{LOOK_TIMEOUT, LookedPicture, PendingLook};
 pub use design::pictures::{CanvasPicture, PICTURE_CACHE_LIMIT, ScreenPictureKey};
 pub use design::request_context::PictureRole;
 pub use design::requests::{
@@ -146,8 +147,11 @@ impl Drop for Workbench {
         }
         self.core.collaboration.close();
         self.agents.begin_closing(&self.core);
+        // A tool call waiting for a look ends at once, so no run worker waits for the host.
+        self.core.design_looks().close();
         self.scheduling.shut_down();
         self.agents.stop_and_join_workers();
+        self.core.peer_spec_tools().close();
         self.core.claude_processes().close();
         self.core.opencode_servers().close();
     }

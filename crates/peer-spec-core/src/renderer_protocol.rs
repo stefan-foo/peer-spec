@@ -690,7 +690,7 @@ const MESSAGES: &[Message] = &[
     },
     Message {
         name: "openAttachment",
-        purpose: "The person chose an attachment of a message in a discussion transcript (an image's `img` or a file chip's `span` carrying `data-ps-attachment`, in `message-<message id>`; `digest` is that attribute's value: the SHA-256 of the attachment's bytes, 64 lowercase hexadecimal digits). The host opens the attachment: the preview for an image, the default application for another file.",
+        purpose: "The person chose an attachment of a message in a discussion transcript (an image's `img` or a file chip's `span` carrying `data-ps-attachment`, in `message-<message id>`), or the picture an agent looked at in that message's settled work steps (the `img` carrying `data-ps-attachment` in a `li.work-look`); `digest` is that attribute's value: the SHA-256 of the bytes, 64 lowercase hexadecimal digits. The host opens it: the preview for an image, the default application for another file.",
         fields: &[
             GENERATION,
             Field::new("messageID", Kind::String).limited("maximumIdentifierBytes"),
