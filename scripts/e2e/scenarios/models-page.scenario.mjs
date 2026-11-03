@@ -45,7 +45,7 @@ async function waitForGroups(window, description, expected) {
 
 /** Waits until no save is running on the page. */
 const saved = (window) =>
-  window.waitUntil("the write to finish", () => window.evaluate(`!document.querySelector(${JSON.stringify(`${VIEW} .settings-spinner`)})`));
+  window.waitUntil("the write to finish", () => window.evaluate(`!document.querySelector(${JSON.stringify(`${VIEW} .settings-row-saving`)})`));
 
 /** Moves the real mouse over the element and returns the tooltip it shows. */
 async function tooltipOf(window, selector) {

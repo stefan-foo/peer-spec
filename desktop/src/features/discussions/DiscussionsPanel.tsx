@@ -11,7 +11,7 @@ import {
 import { runAppCommand, useAppCommand } from "../../app/appCommands";
 import { switcherPaths } from "../../app/fileStripModel";
 import { useSpecificationDocuments } from "../../app/useSpecificationDocuments";
-import { Icon, type MenuAction, MenuButton } from "../../components";
+import { Icon, InlineNotice, type MenuAction, MenuButton } from "../../components";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { agentModeActions } from "./agentModeMenu";
 import { DiscussionList } from "./DiscussionList";
@@ -39,6 +39,7 @@ import type { ThreadPanelControls } from "./ThreadBar";
 import { ResolveAllDialog } from "./ResolveAllDialog";
 import { UnpostedDiscussion } from "./UnpostedDiscussion";
 import { type DiscussionList as LoadedList, useDiscussionList } from "./useDiscussionList";
+import { useDiscussionListColumn } from "./useDiscussionListColumn";
 
 import "./discussions.css";
 
@@ -62,9 +63,11 @@ export interface PanelPlacement {
  * and, after a divider, the panel's own controls (`PanelControls`: Expand and, while the panel
  * floats, Close). An open thread covers it with its own one-line bar (`ThreadBar`): Back, the
  * title, Resolve, its menu and the same panel controls. Expanding gives the browser the document
- * area: its list is wide and centred, and with a thread open the list sits beside the thread as a
- * column of its own, whose header then holds only the title and the menu (the
- * thread's bar holds the panel controls), so there is no Back. `needsYou` is the caller's reading
+ * area: its list is wide and centred, and with a thread open the thread is the centred reading column
+ * and the list a column at the end of the panel, where the panel normally is. The column's header then
+ * holds only the title and the menu (the thread's bar holds the panel controls and the toggle that hides
+ * the column), so there is no Back. In a narrow panel the list floats over the thread while it is open
+ * (`useDiscussionListColumn`). `needsYou` is the caller's reading
  * of what needs the person; `shown` is whether the panel is on screen.
  */
 export function DiscussionsPanel({
@@ -114,6 +117,12 @@ export function DiscussionsPanel({
     onExpandedChange(!placement.expanded);
   }, [onExpandedChange, placement.expanded]);
   useAppCommand("expand_thread", toggleExpanded, shown && specificationId !== null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const reportFailure = useCallback((message: string) => {
+    setFailure(message);
+  }, []);
+  const listColumn = useDiscussionListColumn(root, listBeside, reportFailure);
+  useAppCommand("toggle_discussion_list", listColumn.toggle, shown && listBeside);
 
   // The thread slides in when the panel drills into it; focus follows the way it was opened.
   const shownThread = showsThread ? (unposted?.id ?? selectedId) : null;
@@ -140,8 +149,14 @@ export function DiscussionsPanel({
     floating,
     onExpandedChange,
     onClose,
+    list: listBeside ? { shown: listColumn.shown, onToggle: listColumn.toggle } : undefined,
   };
   const threadControls: ThreadPanelControls = { ...chrome, onBack: backToList };
+  // A floating list opened from the thread's bar takes the focus, as a menu does.
+  const listFloatingOpen = listBeside && listColumn.form === "floating" && listColumn.shown;
+  useEffect(() => {
+    if (listFloatingOpen) listRows.current?.querySelector<HTMLElement>('[role="listbox"]')?.focus();
+  }, [listFloatingOpen]);
   const renderThread: RenderThread = (id, thread) => (
     <DiscussionThread
       conversationId={id}
@@ -157,6 +172,7 @@ export function DiscussionsPanel({
 
   const openEntry = (via: "keyboard" | "pointer", entry: string, sideChat: SideChatParent | null) => {
     if (via === "keyboard") after.current = "focusComposer";
+    listColumn.chosen();
     const draftId = draftIdOf(entry);
     // A side chat opens beside its parent's thread, or alone when the parent was deleted (REQ-254.3, .4).
     if (sideChat !== null) {
@@ -185,7 +201,9 @@ export function DiscussionsPanel({
       )
         return;
       if (event.target instanceof Element && event.target.closest("dialog, [popover]") !== null) return;
-      if (showsThread) {
+      if (listBeside && listColumn.dismiss()) {
+        event.preventDefault();
+      } else if (showsThread) {
         event.preventDefault();
         backToList();
       } else if (floating && !expanded) {
@@ -193,7 +211,7 @@ export function DiscussionsPanel({
         onClose();
       }
     },
-    [backToList, showsThread, floating, expanded, onClose],
+    [backToList, showsThread, floating, expanded, onClose, listBeside, listColumn],
   );
 
   // WebKit can leave focus on the page itself after a mouse click expands the panel. Focus in another
@@ -240,62 +258,77 @@ export function DiscussionsPanel({
       data-expanded={placement.expanded || undefined}
       data-thread={showsThread || undefined}
       data-list-beside={listBeside || undefined}
+      data-list-form={listBeside ? listColumn.form : undefined}
+      data-list-shown={(listBeside && listColumn.shown) || undefined}
       onKeyDown={handleKeyDown}
     >
-      <header className="discussions-panel-header" inert={showsThread && !listBeside}>
-        <h2 className="discussions-panel-title">
-          Discussions {count !== null && <span className="discussions-panel-count">{count}</span>}
-        </h2>
-        <MenuButton
-          label="This specification"
-          icon={<Icon name="more" />}
-          actions={menuActions}
-          open={menuOpen}
-          onOpenChange={setMenuOpen}
-          disabled={specificationId === null}
-        />
-        {!listBeside && (
-          <PanelControls panel={chrome} subject="discussions" expandDisabled={specificationId === null} />
-        )}
-      </header>
-      <div className="discussions-panel-body">
-        <div
-          className="discussions-panel-list"
-          inert={showsThread && !listBeside}
-          data-hidden-region={(showsThread && !listBeside) || undefined}
-        >
-          <DiscussionList
-            needsYou={needsYou}
-            open={open}
-            shownPath={shownPath}
-            place={place}
-            onPlaceChange={setPlace}
-            order={order}
-            onOrderChange={setOrder}
-            documentPaths={documentPaths}
-            listRef={listRows}
-            onOpen={openEntry}
+      <div className="discussions-panel-listing" inert={listBeside && !listColumn.shown}>
+        <header className="discussions-panel-header" inert={showsThread && !listBeside}>
+          <h2 className="discussions-panel-title">
+            Discussions {count !== null && <span className="discussions-panel-count">{count}</span>}
+          </h2>
+          <MenuButton
+            label="This specification"
+            icon={<Icon name="more" />}
+            actions={menuActions}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            disabled={specificationId === null}
           />
-        </div>
-        {showsThread && (
-          <div ref={threadArea} className="discussions-panel-thread">
-            {unposted !== undefined ? (
-              <UnpostedDiscussion key={unposted.id} draft={unposted} panel={threadControls} />
-            ) : specificationId !== null && selectedId !== null ? (
-              <SideChatLayout
-                host={expanded ? "browser" : "panel"}
-                parentId={selectedId}
-                shown={shown}
-                panelRef={root}
-                panel={threadControls}
-                renderThread={renderThread}
-              />
-            ) : (
-              renderThread(selectedId, { shown: true })
-            )}
+          {!listBeside && (
+            <PanelControls panel={chrome} subject="discussions" expandDisabled={specificationId === null} />
+          )}
+        </header>
+        <div className="discussions-panel-body">
+          <div
+            className="discussions-panel-list"
+            inert={showsThread && !listBeside}
+            data-hidden-region={(showsThread && !listBeside) || undefined}
+          >
+            <DiscussionList
+              needsYou={needsYou}
+              open={open}
+              shownPath={shownPath}
+              place={place}
+              onPlaceChange={setPlace}
+              order={order}
+              onOrderChange={setOrder}
+              documentPaths={documentPaths}
+              listRef={listRows}
+              onOpen={openEntry}
+            />
           </div>
-        )}
+        </div>
       </div>
+      {showsThread && (
+        <div ref={threadArea} className="discussions-panel-thread">
+          {failure !== null && (
+            <div className="discussions-panel-notice">
+              <InlineNotice
+                onDismiss={() => {
+                  setFailure(null);
+                }}
+              >
+                {failure}
+              </InlineNotice>
+            </div>
+          )}
+          {unposted !== undefined ? (
+            <UnpostedDiscussion key={unposted.id} draft={unposted} panel={threadControls} />
+          ) : specificationId !== null && selectedId !== null ? (
+            <SideChatLayout
+              host={expanded ? "browser" : "panel"}
+              parentId={selectedId}
+              shown={shown}
+              panelRef={root}
+              panel={threadControls}
+              renderThread={renderThread}
+            />
+          ) : (
+            renderThread(selectedId, { shown: true })
+          )}
+        </div>
+      )}
       {resolvingAll && specificationId !== null && (
         <ResolveAllDialog
           specificationId={specificationId}

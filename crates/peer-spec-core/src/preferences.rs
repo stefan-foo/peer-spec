@@ -354,6 +354,10 @@ pub struct PresentationPreferences {
     /// expanded, so a newly reported provider starts expanded. Each provider at most once.
     #[serde(default)]
     pub collapsed_model_providers: Vec<ProviderKind>,
+    /// Whether the expanded Discussions browser hides its list column while a thread is open, so
+    /// the thread has the whole area. Absent means the list is shown.
+    #[serde(default)]
+    pub discussion_list_hidden: bool,
     #[serde(default)]
     pub reader_font: ReaderFont,
     /// The reading text size in pixels, 12 to 22 ([`READER_SIZE`]).
@@ -424,6 +428,7 @@ impl Default for PresentationPreferences {
             side_chat_height: default_side_chat_height(),
             collapsed_projects: Vec::new(),
             collapsed_model_providers: Vec::new(),
+            discussion_list_hidden: false,
             reader_font: ReaderFont::default(),
             reader_size: default_reader_size(),
             reader_measure: ReaderMeasure::default(),
@@ -1142,6 +1147,7 @@ mod tests {
         );
         assert!(preferences.collapsed_projects.is_empty());
         assert!(preferences.collapsed_model_providers.is_empty());
+        assert!(!preferences.discussion_list_hidden);
         assert_eq!(preferences.reader_font, ReaderFont::SystemSans);
         assert_eq!(preferences.reader_size, 15);
         assert_eq!(preferences.reader_measure, ReaderMeasure::Medium);
@@ -1158,6 +1164,7 @@ mod tests {
         preferences.side_chat_height = 1600;
         preferences.collapsed_projects = vec![uuid::Uuid::new_v4().to_string()];
         preferences.collapsed_model_providers = vec![ProviderKind::ClaudeCode];
+        preferences.discussion_list_hidden = true;
         preferences.reader_font = ReaderFont::Charter;
         preferences.reader_size = 22;
         preferences.reader_measure = ReaderMeasure::Full;
@@ -1172,6 +1179,7 @@ mod tests {
             saved["collapsed_model_providers"],
             serde_json::json!(["claude"])
         );
+        assert_eq!(saved["discussion_list_hidden"], true);
         assert_eq!(saved["reader_font"], "charter");
         assert_eq!(saved["reader_line_spacing"], "compact");
         assert_eq!(saved["reader_measure"], "full");

@@ -141,13 +141,8 @@ function UsagePopover({
                     ? "Refreshing limits"
                     : "Refresh limits"
               }
-              icon={
-                refreshing ? (
-                  <span className="usage-spinner" aria-hidden="true" />
-                ) : (
-                  <Icon name="refresh" size={14} />
-                )
-              }
+              icon={<Icon name="refresh" size={14} />}
+              data-busy={refreshing || undefined}
               disabled={!model.canRefresh || refreshing}
               onClick={limits.refresh}
             />

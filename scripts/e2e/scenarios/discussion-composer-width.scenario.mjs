@@ -71,10 +71,12 @@ export async function run(app) {
     await window.waitUntil("the layout motion to finish", () =>
       window.evaluate(`document.getAnimations().every((animation) => animation.playState !== "running")`),
     );
+    // The Refine prompt slot beside the field exists only for a message to the agent, so both states are
+    // measured with the same recipient.
+    await setRecipient(window, PANEL_THREAD, "chat");
     const empty = await composerBox(window);
     await window.screenshot("01-empty-discussion-expanded");
 
-    await setRecipient(window, PANEL_THREAD, "chat");
     await window.click(`${PANEL_THREAD} .composer textarea`);
     await window.type("First message of the width check");
     await window.press("Enter");

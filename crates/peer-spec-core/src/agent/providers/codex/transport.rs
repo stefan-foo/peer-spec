@@ -74,6 +74,28 @@ impl Transport {
         stop: &StopCheckpoint,
         debug_diagnostics: bool,
     ) -> Result<Self, WorkbenchError> {
+        Self::spawn_with_environment(
+            executable,
+            cwd,
+            scratch,
+            overrides,
+            &[],
+            stop,
+            debug_diagnostics,
+        )
+    }
+
+    /// [`Self::spawn`] with `environment` added to the app server's environment (a secret its
+    /// configuration names, which must not be on its command line). The trace never records it.
+    pub fn spawn_with_environment(
+        executable: &Path,
+        cwd: &Path,
+        scratch: &Path,
+        overrides: &[(String, String)],
+        environment: &[(&str, String)],
+        stop: &StopCheckpoint,
+        debug_diagnostics: bool,
+    ) -> Result<Self, WorkbenchError> {
         stop.check()?;
         let mut trace = super::diagnostics::StartupTrace::new(scratch, debug_diagnostics)?;
         trace.record(
@@ -85,6 +107,7 @@ impl Transport {
         for (key, value) in overrides {
             command.arg("-c").arg(format!("{key}={value}"));
         }
+        command.envs(environment.iter().map(|(name, value)| (name, value)));
         let process = ProviderProcess::spawn(command, cwd, scratch, "Codex")?;
         let mut transport = Self {
             process,

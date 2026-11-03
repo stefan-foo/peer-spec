@@ -3154,7 +3154,14 @@ export type ExcludedReason =
  *  A file in a project discussion's `new-specification` folder outside the one
  *  `<root>/<folder>` the creation was read from (SPEC-026 D2).
  */
-"OutsideCreationFolder";
+"OutsideCreationFolder" | 
+/**
+ *  A file of the project outside the specification folder that changed during an in-place
+ *  turn (SPEC-035 D5), by the agent or anything else, and how; its path is relative to the
+ *  repository or project root. Listed only, without lines: the turn change and its Undo cover
+ *  the specification folder.
+ */
+{ OutsideSpecification: OutsideChange };
 
 /**  A selectable command of an enabled extension; `source` is its persisted Markdown identity. */
 export type ExtensionCommand = {
@@ -4160,6 +4167,28 @@ export type OutlineEntry = {
 };
 
 /**
+ *  How a file outside the specification folder differs after an in-place turn from before it,
+ *  known from the file's size and modification time alone.
+ */
+export type OutsideChange = 
+/**  Absent before the turn. */
+"Added" | 
+/**  Present before and after, with another size or modification time. */
+"Modified" | 
+/**  Absent after the turn. */
+"Deleted";
+
+/**
+ *  A file outside the specification that an in-place turn changed, as its turn change's card and
+ *  review list it (SPEC-035 D5): a row with how it changed, without lines and without Undo.
+ */
+export type OutsideFile = {
+	/**  Relative to the repository or project root, not to the specification. */
+	relative_path: string,
+	change: OutsideChange,
+};
+
+/**
  *  Current proposal versions and remaining affected files of one specification, from one database
  *  snapshot. Includes resolved discussions and blocked decisions; excludes superseded versions.
  *  File paths come from retained replacements, so discovery never reads canonical source.
@@ -4501,6 +4530,11 @@ export type PresentationPreferences = {
 	 *  expanded, so a newly reported provider starts expanded. Each provider at most once.
 	 */
 	collapsed_model_providers?: ProviderKind[],
+	/**
+	 *  Whether the expanded Discussions browser hides its list column while a thread is open, so
+	 *  the thread has the whole area. Absent means the list is shown.
+	 */
+	discussion_list_hidden?: boolean,
 	reader_font?: ReaderFont,
 	/**  The reading text size in pixels, 12 to 22 ([`READER_SIZE`]). */
 	reader_size?: number,
@@ -4751,6 +4785,12 @@ export type ProposalPresentation = {
 	may_contain_rejected: string | null,
 	/**  The change card's files and counts; `None` without files. */
 	overview: ProposalOverview | null,
+	/**
+	 *  The files outside the specification that the turn of a turn change changed (SPEC-035
+	 *  D5); empty for every other proposal. The card and the review list them after the files
+	 *  of the proposal.
+	 */
+	outside_files: OutsideFile[],
 	/**
 	 *  Why auto-accept left this change for review (SPEC-020 D9): the proposal is pending and
 	 *  auto-accept recorded that it held it. `None` for every other proposal, including one

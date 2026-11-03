@@ -41,7 +41,7 @@ function SessionMeter({
 /**
  * The slim strip at the top of the Discussions panel's list while the specification runs One
  * session (SPEC-015 REQ-099.4–6): a quiet accent bar with the session's current request and how
- * many wait (a spinner while it works), the shared session's context meter (the same pie and
+ * many wait (a pulsing dot while it works), the shared session's context meter (the same pie and
  * popover as a composer's, SPEC-012 U6) and one ⋯ menu holding the requests in line (each
  * removable until the session reads it) and the context of the next request (compacted or fresh);
  * the agent mode is in the panel's menu only. `summaries` are the discussions the list holds, which name the requests.
@@ -100,7 +100,7 @@ export function OneSessionStrip({
     <>
       <div className="one-session-strip" role="group" aria-label="One session">
         {status.current !== null && !status.paused && (
-          <span className="one-session-spinner" role="status" aria-label="The session is working" />
+          <span className="ps-pulse-dot" role="status" aria-label="The session is working" />
         )}
         <span className="one-session-line" title={line}>
           {line}

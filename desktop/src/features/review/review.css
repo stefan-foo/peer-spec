@@ -214,6 +214,23 @@
   min-height: 240px;
 }
 
+/* Only files outside the specification changed: no diff pane, the dialog is as tall as its list. */
+.proposal-review-files-only {
+  --modal-width: 560px;
+  height: fit-content;
+  max-height: min(720px, calc(100vh - 2 * var(--space-6)));
+}
+
+.proposal-review-files-only .proposal-review-body {
+  flex: 0 1 auto;
+}
+
+.proposal-review-files-only .proposal-review-panes {
+  display: block;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
 .proposal-review-files {
   display: flex;
   flex-direction: column;
@@ -232,6 +249,19 @@
   min-height: 0;
   padding: 3px var(--space-3);
   font-size: var(--font-size-caption);
+}
+
+/* The files an in-place turn changed outside the specification: static rows after the list's own, as tall as theirs. */
+.proposal-review-files .proposal-review-outside-row {
+  flex: none;
+  align-self: stretch;
+  padding: 3px var(--space-3);
+  font-size: var(--font-size-caption);
+}
+
+.proposal-review-files .ps-list-empty {
+  align-items: stretch;
+  justify-content: flex-start;
 }
 
 .proposal-review-file-row {
@@ -843,7 +873,7 @@ button.change-card-header:focus-visible,
   border-radius: var(--radius-small);
 }
 
-.change-card-file-row:hover {
+button.change-card-file-row:hover {
   background: var(--color-borderless-hover);
 }
 

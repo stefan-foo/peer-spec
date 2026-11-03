@@ -852,7 +852,7 @@ fn a_guests_only_me_discussion_stays_local_and_refuses_edits() {
 }
 
 /// Binds the fixture's specification as an active Editor's replica of a new session.
-fn bind_editor_replica(fixture: &ProposalFixture, app: &Workbench) -> WireUuid {
+pub(crate) fn bind_editor_replica(fixture: &ProposalFixture, app: &Workbench) -> WireUuid {
     let session = uuid();
     {
         let state = app.writer().unwrap();
@@ -893,7 +893,7 @@ fn bind_editor_replica(fixture: &ProposalFixture, app: &Workbench) -> WireUuid {
 }
 
 /// The input of the replica's one queued command for `session`.
-fn queued_input(fixture: &ProposalFixture, session: WireUuid) -> serde_json::Value {
+pub(crate) fn queued_input(fixture: &ProposalFixture, session: WireUuid) -> serde_json::Value {
     let (kind, input): (String, String) = fixture
         .database()
         .query_row(
@@ -1486,6 +1486,41 @@ fn the_shared_specifications_copy_in_the_linked_checkout_is_read_only() {
     );
     super::checkout::require_not_shared_copy(&reads, &other).unwrap();
     drop(reads);
+    // An edit turn in the copy is refused at admission, before anything runs (SPEC-035 D16).
+    app.configure_agent(crate::preferences::InlineChatDefaults {
+        model: crate::agent::ModelRef {
+            provider: crate::agent::ProviderKind::Fake,
+            model_id: "fake-model".into(),
+        },
+        reasoning_effort: "standard".into(),
+    })
+    .unwrap();
+    let draft = app
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(&copy),
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+    let saved = app
+        .save_draft(&draft.id, draft.revision, "", "Shall we rename it?")
+        .unwrap();
+    let conversation_id = app
+        .submit_message(&saved.id, saved.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap()
+        .conversation_id;
+    let trigger = app.latest_human_message(&conversation_id).unwrap().unwrap();
+    let edit = app.begin_agent_action(
+        &conversation_id,
+        &uuid::Uuid::new_v4().to_string(),
+        app.read_conversation(&conversation_id).unwrap().message_version,
+        &trigger.id,
+        crate::agent::AgentActionIntent::RequestEdit,
+        None,
+    );
+    assert!(
+        matches!(&edit, Err(WorkbenchError::Conflict(reason)) if reason.contains("read only")),
+        "{edit:?}"
+    );
     let _ = std::fs::remove_dir_all(&checkouts);
 }
 

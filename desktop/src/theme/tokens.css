@@ -231,6 +231,8 @@
   --dur-fade: 120ms; /* opacity cross-fades keep this under reduced motion */
   --ease-enter: cubic-bezier(0.2, 0, 0, 1);
   --ease-move: cubic-bezier(0.2, 0, 0, 1);
+  --shimmer-duration: 1.4s; /* the one shimmer of working text; renderer/reader.css repeats it */
+  --shimmer-gradient: linear-gradient(90deg, var(--text-3) 0%, var(--text) 50%, var(--text-3) 100%);
   --motion-duration-short: var(--dur-fast);
   --motion-easing-standard: var(--ease-move);
 }

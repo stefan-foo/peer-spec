@@ -68,6 +68,7 @@ const glyphs = {
   parentElement: "ArrowUp", // arrow.up, select the element that holds the selection
   approvalAsk: "Lock", // lock, the agent asks before it acts
   model: "Cpu", // cpu
+  accessEdit: "PencilSimple", // pencil, the agent edits your files directly
   // Settings
   settings: "Gear", // gearshape
   storage: "HardDrive", // internaldrive
@@ -82,20 +83,25 @@ const glyphs = {
 
 /**
  * Meanings Phosphor's vendored set has no glyph for, drawn here as one stroked centre line on a
- * 16-unit grid with round caps and joins. `attach` is the composer's paperclip; `select`, `area`, `shield` and `tweaks`
- * are the design bar's Select and Area tools, blocked-requests mark and Tweaks, and `variations` the selection
- * dialog's Variations (SPEC-024), `export` the design bar's Export menu (SPEC-034); `design` and `canvas` mark those files in document trees. The composer adds a plain question mark, a checked shield for
+ * 16-unit grid with round caps and joins. `attach` is the composer's paperclip; `interact`, `select`, `area`, `shield` and `tweaks`
+ * are the design bar's Interact, Select and Area tools, blocked-requests mark and Tweaks, and `variations` the selection
+ * dialog's Variations (SPEC-024); `design` and `canvas` mark those files in document trees. The composer adds a plain question mark, a checked shield for
  * automatic review and an open lock for full access.
  */
 const shieldOutline = "M8 1.8 13.2 3.6v4c0 3-2.1 5.3-5.2 6.6C4.9 12.9 2.8 10.6 2.8 7.6v-4Z";
 
 const drawn = {
   attach: "M10.6 4.6 5.4 9.8a1.4 1.4 0 0 0 2 2l5.5-5.5a2.8 2.8 0 0 0-4-4L3.4 7.8a4.2 4.2 0 0 0 6 6l4.4-4.4", // paperclip
+  interact:
+    "M6.2 8.8V3.7a1.2 1.2 0 0 1 2.4 0V7.2l3-.5a1.1 1.1 0 0 1 1.2 1.1l-.4 3.4a3 3 0 0 1-3 2.6H8a3 3 0 0 1-2.3-1.1L3.6 9.9a1.1 1.1 0 0 1 1.5-1.4Z", // hand.point.up: use the design as it runs
   select: "M3.4 2.4 13 6.6 8.8 8.2 7.2 12.4Z", // cursorarrow
   area: "M2.5 5V2.5H5M7 2.5h2M11 2.5h2.5V5M13.5 7v2M13.5 11v2.5H11M9 13.5H7M5 13.5H2.5V11M2.5 9V7", // rectangle.dashed
   shield: shieldOutline,
   sendForAnswer: "M4.8 4.8a3.2 3.2 0 0 1 6.4.2c0 2.3-3.2 2.5-3.2 4.6M8 12.5h.01", // questionmark
   approvalAutoReview: `${shieldOutline}M5.6 7.8l1.6 1.6 3.2-3.2`, // checkmark.shield
+  accessReview:
+    "M4 1.8h5.2L12.5 5v8.2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2.8a1 1 0 0 1 1-1ZM9 1.8V5h3.5M5.6 9.6l1.6 1.6 3.2-3.3", // checkmark.document: the agent's proposal waits for review
+  accessFull: `${shieldOutline}M8 5.2v3.2M8 10.6h.01`, // exclamationmark.shield: full access, with a caution
   approvalFullAccess:
     "M7 7V4.5a3 3 0 0 1 6 0M4 7h7a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1ZM7.5 10v1.5", // lock.open
   tweaks:
@@ -103,7 +109,6 @@ const drawn = {
   variations: "M2.5 5.5h7.5v8H2.5ZM5.5 2.5h8v8.5", // square.on.square: one of several alternatives
   design: "M2.5 3.5h11v9h-11ZM2.5 6h11", // macwindow: an HTML design
   canvas: "M2 2.5h5v4H2ZM9 9.5h5v4H9ZM7 4.5h3.5v5", // rectangle.connected.to.line.below: a canvas of screens
-  export: "M5.5 6H3.5v7.5h9V6h-2M8 9.5V1.8M5.5 4.3 8 1.8l2.5 2.5", // square.and.arrow.up: the design bar's Export menu
 } as const;
 
 /** The weight of the vendored glyphs once stroked: 24 of their 256 units, i.e. 1.5 of these. */

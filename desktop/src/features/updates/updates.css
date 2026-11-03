@@ -5,9 +5,7 @@
 }
 
 .update-progress {
-  box-sizing: border-box;
   width: 100%;
-  height: 6px;
 }
 
 /* Release notes: plain text, scrollable when long, selectable. */

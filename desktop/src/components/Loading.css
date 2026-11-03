@@ -1,0 +1,187 @@
+/*
+ * The loading family: one form per kind of wait (LoadingBar, WorkingText, PulseDot, Progress and the busy
+ * fade of an icon button). Colours are the app tokens; Reduce Motion keeps each of them still and
+ * forced colours keep them visible.
+ */
+
+/*
+ * LoadingBar: a 2 px indeterminate bar. The default placement is the top edge of the nearest positioned
+ * ancestor; `inline` is a short bar in the flow. Both appear only after the same 300 ms as LoadingStatus,
+ * so a quick load never flashes them.
+ */
+.ps-loading-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: var(--z-raised);
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  animation: ps-loading-bar-show 0s linear 300ms forwards;
+}
+
+.ps-loading-bar[data-placement="inline"] {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  display: block;
+  flex: none;
+  width: 72px;
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  border-radius: 1px;
+}
+
+.ps-loading-bar::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  content: "";
+  background: var(--color-accent);
+  animation: ps-loading-bar-slide 1.2s var(--ease-move) infinite;
+}
+
+@keyframes ps-loading-bar-show {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ps-loading-bar-slide {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(340%);
+  }
+}
+
+/*
+ * WorkingText: the one shimmer of the app, for text that says the agent works ("Cooking…", "Working…").
+ * The renderer has its own stylesheet (renderer/reader.css) that repeats the same gradient and duration
+ * for the transcript's work line.
+ */
+.ps-working-text {
+  /* The gradient paints only inside the text's box: a little bleed keeps descenders and ascenders whole. */
+  padding-block: 0.2em;
+  margin-block: -0.2em;
+  color: transparent;
+  background: var(--shimmer-gradient);
+  background-clip: text;
+  background-size: 200% 100%;
+  animation: ps-shimmer var(--shimmer-duration) linear infinite;
+}
+
+@keyframes ps-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: -100% 0;
+  }
+}
+
+/* PulseDot: a small dot with a gentle opacity pulse, for icon-only places (a tree mark, a row mark). */
+.ps-pulse-dot {
+  display: block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--pulse-dot-color, var(--color-text-secondary));
+  border-radius: var(--radius-round);
+  animation: ps-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes ps-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* An icon button that waits for its work: the icon fades and pulses where it stands. */
+.ps-button[data-busy="true"] > svg {
+  opacity: 0.45;
+  animation: ps-pulse 1.6s ease-in-out infinite;
+}
+
+/* Progress: a native determinate progress bar, styled once; without a total it is a LoadingBar. */
+.ps-progress {
+  box-sizing: border-box;
+  flex: none;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  appearance: none;
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  border: 0;
+  border-radius: 2px;
+}
+
+.ps-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.ps-progress::-webkit-progress-value {
+  background: var(--color-accent);
+  border-radius: 2px;
+  transition: width var(--dur-fast) linear;
+}
+
+.ps-progress::-moz-progress-bar {
+  background: var(--color-accent);
+  border-radius: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-loading-bar::before {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+
+  .ps-working-text {
+    color: var(--color-text-secondary);
+    background: none;
+    animation: none;
+  }
+
+  .ps-pulse-dot,
+  .ps-button[data-busy="true"] > svg {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .ps-loading-bar::before {
+    background: Highlight;
+  }
+
+  .ps-loading-bar[data-placement="inline"] {
+    background: GrayText;
+  }
+
+  .ps-working-text {
+    color: GrayText;
+    background: none;
+    animation: none;
+  }
+
+  .ps-pulse-dot {
+    background: CanvasText;
+  }
+
+  .ps-progress {
+    background: GrayText;
+  }
+
+  .ps-progress::-webkit-progress-value,
+  .ps-progress::-moz-progress-bar {
+    background: Highlight;
+  }
+}

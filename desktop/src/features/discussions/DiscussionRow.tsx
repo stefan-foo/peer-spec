@@ -16,7 +16,7 @@ import type { RowAgentStatus } from "./rowAgentStatus";
 
 /**
  * The row of a posted discussion in the Discussions panel (SPEC-015 REQ-089.2, D14): a mark at the
- * start and at most two lines. The mark shows the agent's state (`status`): a spinner while it
+ * start and at most two lines. The mark shows the agent's state (`status`): a pulsing dot while it
  * works, a ring while a request waits, a dot when the discussion needs the person. The first line is
  * the title, bolder while unread, with the status as plain text, or else the time of the last
  * activity; the second is the newest message, with the place at the right ("Whole spec" or the
@@ -96,7 +96,11 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
       data-last-side-chat={lastSideChat || undefined}
       data-side-chats={sideChatCount > 0 ? (sideChatsCollapsed ? "collapsed" : "expanded") : undefined}
     >
-      <span className="discussion-row-mark" data-tone={status?.tone} aria-hidden="true" />
+      <span
+        className={status?.tone === "working" ? "discussion-row-mark ps-pulse-dot" : "discussion-row-mark"}
+        data-tone={status?.tone}
+        aria-hidden="true"
+      />
       {sideChatCount > 0 && (
         // Not a separate control in the list box: the keyboard folds with Left and Right.
         <span

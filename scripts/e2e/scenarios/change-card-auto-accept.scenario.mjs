@@ -26,6 +26,8 @@ export const description =
 
 const CARD = `${PANEL_THREAD} .proposal-card`;
 const DELETE_REQUEST = "Remove the design document";
+const ELSEWHERE_REQUEST = "Note the retry rules in the project notes";
+const OUTSIDE_ONLY_REQUEST = "Write the project changelog";
 
 export async function run(app) {
   const { window } = app;
@@ -37,7 +39,13 @@ export async function run(app) {
   const original = readFileSync(join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, "requirements.md"), "utf8");
   await installFakeProvider(app, "Retries stop on a hard failure.\n\nAdded the retries section.", {
     workspaceSteps: [{ write: { path: "requirements.md", contents: `${original}\n## Retries\n\nRetries stop on a hard failure.\n` } }],
-    answers: [{ contains: DELETE_REQUEST, finalText: "The design is obsolete.\n\nRemoved the design.", workspaceSteps: [{ delete: "design.md" }] }],
+    answers: [
+      { contains: DELETE_REQUEST, finalText: "The design is obsolete.\n\nRemoved the design.", workspaceSteps: [{ delete: "design.md" }] },
+      // Two folders up from the specification is the project folder: a write there is outside the specification.
+      // A turn that changes nothing in the specification, only a file beside it.
+      { contains: OUTSIDE_ONLY_REQUEST, finalText: "Noted the changes.\n\nWrote the changelog.", workspaceSteps: [{ write: { path: "../../CHANGELOG.md", contents: "# Changes\n" } }] },
+      { contains: ELSEWHERE_REQUEST, finalText: "Noted the rules.\n\nWrote the project notes.", workspaceSteps: [{ write: { path: "notes.md", contents: "# Notes\n" } }, { write: { path: "../../project-notes.md", contents: "Retries stop on a hard failure.\n" } }] },
+    ],
   });
 
   // Applied: the change is applied at once; its card names the file and stays open while nobody wrote after it.
@@ -86,4 +94,65 @@ export async function run(app) {
   // The change reads Undone; the Undo itself is a second card of the thread, accepted, with its own Undo.
   await waitForCards(window, 2, (cards) => cards[0].header.includes("Undone") && cards[1].header.includes("Accepted"), "the first card to read Undone beside the Undo's own card");
   await window.screenshot("05-undone");
+
+  // Elsewhere: a file the agent wrote outside the specification folder is a plain row of the turn change's card, after
+  // the specification's files: its name and the Added mark, no lines, no Undo of its own, no helper text.
+  await startDiscussion(window);
+  await sendMessage(window, ELSEWHERE_REQUEST);
+  await transcriptShows(window, "Wrote the project notes.").catch(async (error) => {
+    await window.screenshot("failed-elsewhere-transcript");
+    throw error;
+  });
+  await waitForCards(window, 1, (cards) => cards[0].header.includes("Accepted"), "the card of the turn that also wrote elsewhere");
+  const rows = JSON.parse(await window.evaluate(`JSON.stringify({
+    title: document.querySelector(${JSON.stringify(`${CARD} .change-card-title`)})?.textContent ?? null,
+    rows: [...document.querySelectorAll(${JSON.stringify(`${CARD} .change-card-file-row`)})].map((row) => ({
+      text: row.innerText.replace(/\\s+/g, " ").trim(),
+      button: row.tagName === "BUTTON",
+      mark: row.querySelector(".changed-file-mark")?.textContent ?? null,
+      counts: row.querySelector(".change-card-count") !== null,
+    })),
+    leftover: /no Undo|Elsewhere in the project|Changed elsewhere|Not included/.test(document.querySelector(${JSON.stringify(PANEL_THREAD)}).innerText),
+  })`));
+  const elsewhere = rows.rows.find((row) => row.text.includes("project-notes.md"));
+  if (rows.title !== "2 files changed" || elsewhere === undefined || elsewhere.button || elsewhere.mark !== "A" || elsewhere.counts || /Undo|suggestion|elsewhere/i.test(elsewhere.text) || rows.leftover) {
+    throw new StepFailure(`The card reads ${JSON.stringify(rows)}; expected "2 files changed" with project-notes.md as a plain row marked A, with no counts or helper text, and no separate list.`);
+  }
+  await window.screenshot("06-changed-elsewhere");
+
+  // The review's file list shows the same file as a row beside its diff list.
+  await window.clickByName("Review", { role: "button" });
+  await window.waitForSelector(".proposal-review-outside-row");
+  await window.screenshot("07-review-changed-elsewhere");
+  await window.press("Escape");
+
+  // Only outside: a turn that changed nothing in the specification still shows its card, with the file, no Undo.
+  await startDiscussion(window);
+  await sendMessage(window, OUTSIDE_ONLY_REQUEST);
+  await transcriptShows(window, "Wrote the changelog.");
+  const [only] = await waitForCards(window, 1, (cards) => cards[0].header.includes("Accepted"), "the card of the turn that changed only a file outside the specification");
+  const onlyFacts = JSON.parse(await window.evaluate(`JSON.stringify({
+    title: document.querySelector(${JSON.stringify(`${CARD} .change-card-title`)})?.textContent ?? null,
+    rows: [...document.querySelectorAll(${JSON.stringify(`${CARD} .change-card-file-row`)})].map((row) => row.innerText.replace(/\\s+/g, " ").trim()),
+  })`));
+  if (only.buttons.includes("Undo") || !only.buttons.includes("Review") || onlyFacts.title !== "1 file changed" || onlyFacts.rows.length !== 1 || !onlyFacts.rows[0].includes("CHANGELOG.md")) {
+    throw new StepFailure(`The outside-only card reads ${JSON.stringify({ only, onlyFacts })}; expected "1 file changed" listing CHANGELOG.md with Review and no Undo.`);
+  }
+  await window.screenshot("08-changed-only-elsewhere");
+  await window.clickByName("Review", { role: "button" });
+  await window.waitForSelector(".proposal-review-outside-row");
+  // No specification file changed: the dialog is its file list, as tall as that list, with no diff pane.
+  const sizes = JSON.parse(await window.evaluate(`JSON.stringify((() => {
+    const height = (selector) => document.querySelector(selector)?.getBoundingClientRect().height ?? null;
+    return {
+      dialog: height(".proposal-review"),
+      body: height(".proposal-review-body"),
+      panes: height(".proposal-review-panes"),
+      files: height(".proposal-review-files"),
+      pane: document.querySelector(".proposal-review-file") !== null,
+    };
+  })())`));
+  if (sizes.pane || sizes.dialog > 400) throw new StepFailure(`The review of a change outside the specification is ${JSON.stringify(sizes)}; expected a dialog as tall as its file list without a diff pane.`);
+  await window.screenshot("09-review-only-elsewhere");
+  await window.press("Escape");
 }

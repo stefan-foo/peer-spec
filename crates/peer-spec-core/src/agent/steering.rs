@@ -224,6 +224,10 @@ pub(super) fn awaits_approval_taking_messages(run: &AgentRun) -> bool {
         && run.requested_model.provider.steers_during_approval()
 }
 
+/// Why another person's message does not steer a turn running with Full access.
+pub(super) const FULL_ACCESS_REFUSAL: &str =
+    "Your agent's turn runs with Full access, so another person's message waits for a turn of its own.";
+
 /// The refusal for a turn that is not taking messages now; nothing was sent.
 fn not_accepting() -> WorkbenchError {
     WorkbenchError::Conflict(
@@ -235,7 +239,8 @@ fn not_accepting() -> WorkbenchError {
 /// returns its receipt, a terminal run returns [`SteeringAdmission::Ended`], and an active run that
 /// cannot take the message (a session without message delivery, stopping, waiting for answers other
 /// than an approval its provider takes messages during) is refused with the reason, as is a follow-up with attachments
-/// ([`crate::attachments::steer_refusal`]). The steering text states the follow-up's excerpt
+/// ([`crate::attachments::steer_refusal`]) and another person's request into a turn running with
+/// Full access ([`FULL_ACCESS_REFUSAL`]). The steering text states the follow-up's excerpt
 /// replies as Markdown quotes with their notes before its text; the caller checked their sources.
 /// The request carries the follow-up row
 /// `follow_up_id` of the run's discussion, which delivery posts as version 1 of a message with the
@@ -300,6 +305,14 @@ pub(super) fn admit(
         .ok_or_else(|| WorkbenchError::NotFound("This follow-up was already sent or removed.".into()))?;
     if sending {
         return Err(sending_refusal());
+    }
+    // A turn's access is frozen for the whole run: another person's message never reaches a
+    // turn running with Full access, so it waits for a turn of its own, which their request caps
+    // (`Access::for_another_persons_request`).
+    if super::follow_ups::requested_by(db, follow_up_id)?.is_some()
+        && super::capture::stored_identity(db, &run)?.access().is_full()
+    {
+        return Err(WorkbenchError::Conflict(FULL_ACCESS_REFUSAL.into()));
     }
     if !crate::extension_commands::decode(&body)?.is_empty() {
         return Err(WorkbenchError::Conflict(
@@ -562,6 +575,15 @@ pub(super) fn complete(
                 holder,
                 &crate::attachments::list(&transaction, holder)?,
             )?;
+            if let Some(person_id) =
+                super::follow_ups::requested_by(&transaction, &receipt.message_id)?
+            {
+                crate::conversations::mark_requested_by(
+                    &transaction,
+                    &receipt.message_id,
+                    &person_id,
+                )?;
+            }
             // The steering message went to the own agent with its follow-up's action.
             crate::conversations::mark_sent_to_own_agent(
                 &transaction,
@@ -949,6 +971,7 @@ mod tests {
                 network_host: None,
                 reason: None,
             },
+            false,
             true,
         );
         let mut question = approval.clone();

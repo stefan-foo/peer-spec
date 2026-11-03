@@ -42,7 +42,7 @@ export function StartupGate({ children }: { children: (appearance: AppearanceMod
   if (!showsApplication && host.kind !== "failed") {
     content = (
       <div className="startup-loading">
-        <LoadingStatus />
+        <LoadingStatus bar />
       </div>
     );
   } else if (host.kind === "failed") {
