@@ -12,7 +12,12 @@
 //! - **Decline** records the outcome; nothing runs.
 //! - **Steer my agent** ([`Workbench::steer_agent_with_message`]) hands another person's message,
 //!   prefixed with its author, to the running turn through Steer now (SPEC-016 REQ-110); when the
-//!   turn takes no messages it is kept as a follow-up and the result says why.
+//!   turn takes no messages, or runs with Full access (frozen for the run, so another person's
+//!   message never reaches it), it is kept as a follow-up and the result says why.
+//!
+//! A follow-up kept for another person's message names that person, and so does the message
+//! that posts it, so the turn it starts is capped as their request
+//! (`Access::for_another_persons_request`) and never takes the discussion's allowed commands.
 //!
 //! Each outcome is recorded with the message (`conversations::agent_requests`) and relayed to
 //! the other people (`collaboration`, `agent-requests`). Stored rules belong to
@@ -312,6 +317,7 @@ impl Workbench {
                     conversation_id,
                     &from_author(&request.author.label, &request.body),
                     follow_up_mode(request.action),
+                    &request.author.id,
                 )?;
                 (
                     AgentRequestReceipt::AddedToFollowUps { follow_up_id },
@@ -386,7 +392,7 @@ impl Workbench {
         valid_id(message_id)?;
         let (conversation_id, text, target, prepared) = {
             let reads = self.core.reads()?;
-            let (conversation_id, text) = steerable_message(&reads, message_id)?;
+            let (conversation_id, _, text) = steerable_message(&reads, message_id)?;
             let target = super::discussion_turn_id(&reads, &conversation_id)?.ok_or_else(|| {
                 WorkbenchError::Conflict("Your agent is not working in this discussion.".into())
             })?;
@@ -402,7 +408,7 @@ impl Workbench {
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        steerable_message(&transaction, message_id)?;
+        let (_, person_id, _) = steerable_message(&transaction, message_id)?;
         if super::discussion_turn_id(&transaction, &conversation_id)?.as_deref() != Some(&target) {
             return Err(WorkbenchError::Conflict(
                 "Your agent's turn changed meanwhile. Choose Steer my agent again.".into(),
@@ -421,8 +427,13 @@ impl Workbench {
                 "This message came before your agent's turn started, so it cannot steer it.".into(),
             ));
         }
-        let follow_up_id =
-            follow_ups::keep_for_turn(&transaction, &conversation_id, &text, FollowUpMode::Ask)?;
+        let follow_up_id = follow_ups::keep_for_turn(
+            &transaction,
+            &conversation_id,
+            &text,
+            FollowUpMode::Ask,
+            &person_id,
+        )?;
         let result = match &prepared {
             Ok(prepared) => {
                 match steering::admit(&transaction, prepared, &target, &request_id, &follow_up_id) {
@@ -526,13 +537,13 @@ impl Workbench {
     }
 }
 
-/// Another person's human message that may steer this device's agent, as its discussion and
-/// the steering text; refused with `Conflict` for any other message and for one that already
+/// Another person's human message that may steer this device's agent, as its discussion, its
+/// person and the steering text; refused with `Conflict` for any other message and for one that already
 /// has an outcome.
 fn steerable_message(
     connection: &Connection,
     message_id: &str,
-) -> Result<(String, String), WorkbenchError> {
+) -> Result<(String, String, String), WorkbenchError> {
     let (conversation_id, person, actor, body, label, decided): (
         String,
         String,
@@ -573,7 +584,7 @@ fn steerable_message(
             "This message already went to an agent.".into(),
         ));
     }
-    Ok((conversation_id, from_author(&label, &body)))
+    Ok((conversation_id, person, from_author(&label, &body)))
 }
 
 #[cfg(test)]

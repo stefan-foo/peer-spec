@@ -41,7 +41,7 @@ mod runtime;
 mod schema;
 mod sink;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use super::code_context::{self, CodeWatch, FailureLog, PresentPerson};
 use super::local_code::LocalCode;
@@ -80,6 +80,18 @@ pub(crate) fn authority(
         Some(session) => Authority::Replica { session },
         None => Authority::Local,
     })
+}
+
+/// Whether `specification_id` is another person's specification joined on this device: a guest
+/// replica ([`Authority::Replica`]) or the read-only copy of one in the person's linked checkout
+/// ([`checkout::SharedCopy`]). Its files change only through its host, so nothing on this device
+/// edits them directly: its agents work in private copies (SPEC-035 D5 never applies to it).
+pub(crate) fn is_joined(
+    connection: &Connection,
+    specification_id: &str,
+) -> Result<bool, WorkbenchError> {
+    Ok(authority(connection, specification_id)? != Authority::Local
+        || checkout::shared_copy(connection, specification_id)?.is_some())
 }
 
 /// Whether this person may accept or reject proposals of `specification_id` (SPEC-018 REQ-120.3):

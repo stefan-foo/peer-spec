@@ -352,25 +352,66 @@ pub(super) fn apply(
         });
         operation.application.entries.push(replacement.clone());
     }
-    admit(core, preview, root_path, &operation)?;
-    let applied = apply_prepared(journal, proposal, &root, root_path, &operation).and_then(|()| {
-        journal.with_store(|store| finalize(store, proposal, &mut operation, None, None))
-    });
-    match applied {
-        Ok(()) => {
-            let root = files::open_root(Path::new(root_path), Some(&proposal.root_identity));
-            staging::cleanup(journal, &mut operation, root)?;
-            publish_outcome(core, proposal, &operation)?;
-            Ok(Application::Applied)
-        }
-        Err(error) => settle_failure(
-            core,
-            proposal,
-            &mut operation,
-            error,
-            BlockedError::Recovery,
-        ),
-    }
+    // Beside a running in-place turn of the specification, its snapshot takes these files' new
+    // text, so the turn's change is only the agent's (SPEC-035 D5).
+    let written = written_files(&proposal.entries, None);
+    core.in_place_turns().write_beside_turn(
+        &proposal.summary.specification_id,
+        &written,
+        core.objects(),
+        || {
+            admit(core, preview, root_path, &operation)?;
+            let applied =
+                apply_prepared(journal, proposal, &root, root_path, &operation).and_then(|()| {
+                    journal
+                        .with_store(|store| finalize(store, proposal, &mut operation, None, None))
+                });
+            match applied {
+                Ok(()) => {
+                    let root =
+                        files::open_root(Path::new(root_path), Some(&proposal.root_identity));
+                    staging::cleanup(journal, &mut operation, root)?;
+                    publish_outcome(core, proposal, &operation)?;
+                    Ok(Application::Applied)
+                }
+                Err(error) => settle_failure(
+                    core,
+                    proposal,
+                    &mut operation,
+                    error,
+                    BlockedError::Recovery,
+                ),
+            }
+        },
+        |outcome| matches!(outcome, Ok(Application::Applied)),
+    )
+}
+
+/// The files an application of `entries` writes, as a running in-place turn's snapshot takes them
+/// ([`crate::agent::in_place::InPlaceTurns::write_beside_turn`]): each replaces its before side
+/// and leaves its after side; the recovery of an interrupted application (`recovering` with its
+/// action) replaces whichever side the file holds now and leaves the side the action chose.
+fn written_files(
+    entries: &[Entry],
+    recovering: Option<SourceRecoveryAction>,
+) -> Vec<crate::agent::in_place::WrittenFile<'_>> {
+    entries
+        .iter()
+        .map(|entry| crate::agent::in_place::WrittenFile {
+            relative_path: &entry.relative_path,
+            replaces: match recovering {
+                Some(_) => vec![
+                    entry.before_digest.as_deref(),
+                    entry.after_digest.as_deref(),
+                ],
+                None => vec![entry.before_digest.as_deref()],
+            },
+            after: match recovering {
+                Some(SourceRecoveryAction::Revert) => entry.before_digest.as_deref(),
+                _ => entry.after_digest.as_deref(),
+            },
+        })
+        .collect()
 }
 
 /// The admission transaction: revalidates the discussion, checkout, run authority, reservation
@@ -1833,29 +1874,35 @@ pub(super) fn resolve(
         (operation, proposal)
     };
     let journal = Journal::Shared(core);
-    // Abandon settled above.
-    let result = if action == SourceRecoveryAction::Complete {
-        complete(journal, &proposal, &mut operation)
-    } else {
-        revert(journal, &mut operation)
-    };
     let specification_id = operation.specification_id.clone();
-    match result {
-        Ok(()) => {
-            publish_outcome(core, &proposal, &operation)?;
-            Ok(specification_id)
-        }
-        Err(error) => match settle_failure(
-            core,
-            &proposal,
-            &mut operation,
-            error,
-            BlockedError::Primary,
-        )? {
-            Application::Applied => Ok(specification_id),
-            Application::Failed(error) => Err(error),
-        },
-    }
+    // Beside a running in-place turn the recovered files are not the agent's (SPEC-035 D5).
+    let entries = operation.application.entries.clone();
+    let written = written_files(&entries, Some(action));
+    core.in_place_turns()
+        .write_beside_turn(&specification_id, &written, core.objects(), || {
+            // Abandon settled above.
+            let result = if action == SourceRecoveryAction::Complete {
+                complete(journal, &proposal, &mut operation)
+            } else {
+                revert(journal, &mut operation)
+            };
+            match result {
+                Ok(()) => {
+                    publish_outcome(core, &proposal, &operation)?;
+                    Ok(specification_id.clone())
+                }
+                Err(error) => match settle_failure(
+                    core,
+                    &proposal,
+                    &mut operation,
+                    error,
+                    BlockedError::Primary,
+                )? {
+                    Application::Applied => Ok(specification_id.clone()),
+                    Application::Failed(error) => Err(error),
+                },
+            }
+        }, Result::is_ok)
 }
 
 /// One file Complete still has to change.

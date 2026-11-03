@@ -107,7 +107,7 @@ export function ExtensionsSettings(): ReactElement {
       >
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}
         {plugins === null ? (
-          failure === null && hasHost() && <LoadingStatus>Loading extensions…</LoadingStatus>
+          failure === null && hasHost() && <LoadingStatus bar>Loading extensions…</LoadingStatus>
         ) : plugins.length === 0 ? (
           <p className="settings-secondary extension-empty" role="status">
             No extensions installed

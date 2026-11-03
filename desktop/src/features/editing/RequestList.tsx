@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 
-import { SelectableList } from "../../components";
+import { SelectableList, WorkingText } from "../../components";
 import type { EditingJob } from "../../generated/bindings";
 import { isActiveStatus } from "../agent/runPresentation";
 import { jobStateLabel, newestFirst, submittedTimes } from "./editingModel";
@@ -47,9 +47,10 @@ export function RequestList({
                 <div className="ps-list-row-overline">
                   <span className="activity-row-state">
                     {isActiveStatus(job.run.status) ? (
-                      <span className="composer-progress" aria-hidden="true" />
-                    ) : null}
-                    {jobStateLabel(job.state)}
+                      <WorkingText>{jobStateLabel(job.state)}</WorkingText>
+                    ) : (
+                      jobStateLabel(job.state)
+                    )}
                   </span>
                   <span>
                     {job.queue_position === null ? "" : `Queue position ${String(job.queue_position)}`}

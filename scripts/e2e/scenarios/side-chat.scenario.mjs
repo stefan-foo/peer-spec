@@ -234,7 +234,9 @@ export async function run(app) {
   const region = await rectOf(window, ".shell-panel");
   near("The column's width", column.width, 320);
   near("The column's height", column.height, region.height, 4);
-  near("The column's right edge", column.right, region.right, 2);
+  // The discussion list is a column at the panel's right end; the side chat column ends where the thread does.
+  const thread = await rectOf(window, PANEL_THREAD);
+  near("The column's right edge", column.right, thread.right, 2);
   await window.screenshot("06-column-light");
   // The selection is still shown after the layout change, and its bar follows it into the wider thread.
   await window.waitUntil("the selection bar to follow the selection", async () => {

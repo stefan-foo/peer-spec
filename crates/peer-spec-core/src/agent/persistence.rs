@@ -724,7 +724,7 @@ pub(super) fn run_proposal_id(
 /// the failed run an automatic retry repeats (`retries`) and the failed run after which a
 /// follow-up was delivered (`follow_ups`). The turn or its admission records them;
 /// [`save`] keeps whichever exist when it rewrites the run.
-const RECORDED_KEYS: [&str; 7] = [
+const RECORDED_KEYS: [&str; 8] = [
     "$.capacity_retry_requested",
     "$.capacity_retry_used",
     super::retries::AUTOMATIC_RETRY_KEY,
@@ -732,6 +732,7 @@ const RECORDED_KEYS: [&str; 7] = [
     "$.work_steps",
     "$.context_usage",
     super::steering::UNAVAILABLE_KEY,
+    super::in_place::SETTLED_KEY,
 ];
 
 /// A top-level key no run snapshot has: [`SAVE_SNAPSHOT`] writes the recorded keys the old

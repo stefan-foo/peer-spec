@@ -241,8 +241,8 @@ export async function run(app) {
   await pinDiscussionsPanel(window);
   await enterDesignMode(window);
 
-  // The bar's start holds Interact (a text button), Select, Area, Tweaks, Undo and Redo; nothing to undo yet.
-  const tools = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${DESIGN_BAR} > button, ${DESIGN_BAR} > span > button`)})].map((button) => button.getAttribute("aria-label") ?? button.textContent.trim())`);
+  // The bar's start holds the tool group (Interact, Select, Area), Tweaks, Undo and Redo; nothing to undo yet.
+  const tools = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${DESIGN_BAR} .design-tools > button, ${DESIGN_BAR} > button, ${DESIGN_BAR} > span > button`)})].map((button) => button.getAttribute("aria-label") ?? button.textContent.trim())`);
   check(JSON.stringify(tools) === JSON.stringify(["Interact", "Select", "Point or area", "Tweaks", "Undo", "Redo"]), `The design bar starts with ${JSON.stringify(tools)}.`);
   check((await disabled(window, barButton("Undo"))) === true && (await disabled(window, barButton("Redo"))) === true, "Undo or Redo is enabled with nothing to undo.");
   await window.screenshot("01-design-bar");

@@ -172,20 +172,10 @@
   .agent-work-line li[data-live] code,
   .agent-work-line li[data-live] .agent-work-text {
     color: transparent;
-    background: linear-gradient(90deg, var(--text-3) 0%, var(--text) 50%, var(--text-3) 100%);
+    background: var(--shimmer-gradient);
     background-size: 200% 100%;
     background-clip: text;
-    animation: agent-work-shimmer 1.4s linear infinite;
-  }
-}
-
-@keyframes agent-work-shimmer {
-  from {
-    background-position: 100% 0;
-  }
-
-  to {
-    background-position: -100% 0;
+    animation: ps-shimmer var(--shimmer-duration) linear infinite;
   }
 }
 

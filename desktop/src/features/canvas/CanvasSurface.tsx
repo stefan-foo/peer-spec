@@ -748,7 +748,7 @@ function CanvasView({
           onContextMenu={onContextMenu}
           {...stageHandlers}
         >
-          {shown === null && <LoadingStatus>Loading canvas…</LoadingStatus>}
+          {shown === null && <LoadingStatus bar>Loading canvas…</LoadingStatus>}
           {shown !== null && shown.boxes.size === 0 && (
             // REQ-187.4: an empty canvas offers its first screen at its centre. The press stays
             // with the button rather than starting a drag of the canvas.

@@ -1,7 +1,10 @@
 import type { AgentRun, ExcludedReason, WorkspaceNote } from "../../generated/bindings";
 
+/** The reasons of a file that no suggestion was derived from; a file changed outside the specification is a row of its turn change's card (SPEC-035 D5). */
+export type SuggestionExclusion = Exclude<ExcludedReason, { OutsideSpecification: unknown }>;
+
 /** Why the turn's suggestion left a workspace file out (SPEC-016 A12). */
-export function excludedReasonText(reason: ExcludedReason): string {
+export function excludedReasonText(reason: SuggestionExclusion): string {
   switch (reason) {
     case "Link":
       return "Left out: links are not collected";
@@ -75,10 +78,11 @@ function noticeOf(note: WorkspaceNote): WorkspaceNotice[] {
 /** The files left out and discarded and the copy's notices, or `null` when there is nothing to show. */
 export function workspaceResult(run: AgentRun): WorkspaceResult | null {
   const files: NotIncludedFile[] = [
-    ...(run.excluded_files ?? []).map((file) => ({
-      path: file.relative_path,
-      reason: excludedReasonText(file.reason),
-    })),
+    ...(run.excluded_files ?? []).flatMap((file) =>
+      typeof file.reason === "string"
+        ? [{ path: file.relative_path, reason: excludedReasonText(file.reason) }]
+        : [],
+    ),
     ...(run.discarded_files ?? []).map((path) => ({ path, reason: discardedText })),
   ];
   const notices = (run.workspace_notes ?? []).flatMap(noticeOf);

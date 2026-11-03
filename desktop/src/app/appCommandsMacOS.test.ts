@@ -80,7 +80,7 @@ describe("macOS app shortcuts", () => {
       const key =
         shortcut.key.length === 1 ? shortcut.key.toUpperCase() : shortcut.key === "enter" ? "Enter" : "Tab";
       expect(accelerators.get(command), command).toBe(
-        `${shortcut.control === true ? "Ctrl" : "CmdOrCtrl"}+${shortcut.shift === true ? "Shift+" : ""}${key}`,
+        `${shortcut.control === true ? "Ctrl" : "CmdOrCtrl"}+${shortcut.alt === true ? "Alt+" : ""}${shortcut.shift === true ? "Shift+" : ""}${key}`,
       );
     }
   });

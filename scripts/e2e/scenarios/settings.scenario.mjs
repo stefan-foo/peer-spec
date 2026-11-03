@@ -57,6 +57,32 @@ async function checkAgentPage(window) {
   }
 }
 
+/**
+ * The loading forms drawn with the app's own classes, as a specimen: a command cannot be held back while a window waits for it (the
+ * window's command bridge is frozen), so the bar of a pane that loads and a row that saves are placed in the page by hand and shown
+ * once, in both appearances. Each is removed again.
+ */
+async function specimens(window) {
+  await window.evaluate(`(() => {
+    const host = document.createElement("div");
+    host.id = "loading-specimens";
+    host.style.cssText = "position: fixed; inset: 120px 80px auto auto; width: 320px; padding: 16px; background: var(--color-window); border: 1px solid var(--color-separator); border-radius: 8px; z-index: 9999; display: grid; gap: 14px; font-size: 13px";
+    host.innerHTML = [
+      '<div class="ps-loading-status" role="status" style="position: relative; margin: 0; padding: 12px"><span class="ps-loading-bar" data-placement="inline"></span>Loading extensions…</div>',
+      '<div style="position: relative; height: 24px"><span class="ps-loading-bar"></span></div>',
+      '<span class="settings-row-status"><span class="settings-row-saving">Saving…</span></span>',
+      '<span class="ps-working-text">Cooking…</span>',
+      '<span style="display: inline-flex; gap: 8px; align-items: center"><span class="ps-pulse-dot"></span>Working in a discussion</span>',
+      '<progress class="ps-progress" max="100" value="40" aria-label="Download progress"></progress>',
+    ].join("");
+    document.body.append(host);
+  })()`);
+  // The bars appear after their delay of 300 ms.
+  await window.waitUntil("the bars to appear", () => window.evaluate(`[...document.querySelectorAll("#loading-specimens .ps-loading-bar")].every((bar) => getComputedStyle(bar).opacity === "1")`));
+  await window.screenshot("loading-specimens");
+  await window.evaluate(`document.getElementById("loading-specimens").remove()`);
+}
+
 export async function run(app) {
   const { window } = app;
   await window.waitForText("No projects", { timeout: 20_000 });
@@ -80,6 +106,7 @@ export async function run(app) {
     if (page === "Agent") await checkAgentPage(window);
     const slug = page.toLowerCase().replaceAll(" ", "-");
     await window.screenshot(`${String(index + 1).padStart(2, "0")}-${slug}`);
+    if (page === "General") await specimens(window);
   }
   await window.press("Escape");
   await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));

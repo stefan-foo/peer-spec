@@ -298,6 +298,7 @@ pub(in crate::agent) fn turn(
             capture.access,
         ),
         access: capture.access,
+        another_persons_request: capture.another_persons_request,
         tools: turn_tools(grant, web),
         mcp_servers: &mcp_servers,
         web,
@@ -758,6 +759,8 @@ struct Live<'a> {
     writable: FileAuthority,
     /// The turn's access (SPEC-035 D1), which answers what no rule allows.
     access: Access,
+    /// The turn answers another person's request: the discussion's allowed commands do not apply.
+    another_persons_request: bool,
     /// The tools the turn named, which `system/init` must report (`invocation::turn_tools`).
     tools: Vec<&'static str>,
     /// The extensions' MCP servers the turn passed; `system/init` may report only these.
@@ -1082,6 +1085,7 @@ impl Live<'_> {
                     &*state.reads()?,
                     &run.conversation_id,
                     self.access,
+                    self.another_persons_request,
                     unconfined_command,
                 )?
             };
@@ -1095,6 +1099,7 @@ impl Live<'_> {
             let approval = approvals::question_request(
                 request_id.to_owned(),
                 approval_request(&request),
+                self.another_persons_request,
                 unconfined_command,
             );
             let open = OpenQuestion {

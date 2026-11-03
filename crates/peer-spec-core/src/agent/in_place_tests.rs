@@ -121,6 +121,12 @@ fn in_place_turns_of_one_specification_run_one_at_a_time() {
         Err(WorkbenchError::Conflict(_))
     ));
     let other = turns.hold_now("two").unwrap();
+    // A Git switch of a held specification's checkout waits for the turn.
+    assert!(matches!(
+        turns.require_free("one"),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    turns.require_free("three").unwrap();
     // A waiting turn that is stopped stops waiting with its stop.
     let stopped = turns.acquire("one", &|| Err(WorkbenchError::Cancelled("stopped".into())));
     assert!(matches!(stopped, Err(WorkbenchError::Cancelled(_))));
@@ -160,8 +166,15 @@ fn await_run(app: &Workbench, run_id: &str, ready: impl Fn(&AgentRun) -> bool) -
 }
 
 /// Runs one Request edit turn of the person's latest message whose fake agent writes `writes`
-/// (path, text) in the specification folder, and waits for its end.
+/// (path, text) in its working folder, and waits for its end.
 fn edit_turn(app: &Workbench, fixture: &ProposalFixture, writes: &[(&str, &str)]) -> AgentRun {
+    let run = start_edit_turn(app, fixture);
+    finish_edit_turn(app, run, writes)
+}
+
+/// Starts a Request edit turn of the person's latest message and waits until its fake agent asks
+/// what to write: the turn holds its specification and its snapshot is taken.
+fn start_edit_turn(app: &Workbench, fixture: &ProposalFixture) -> AgentRun {
     let conversation = &fixture.conversation_id;
     let trigger = app.latest_human_message(conversation).unwrap().unwrap();
     let run = app
@@ -174,9 +187,13 @@ fn edit_turn(app: &Workbench, fixture: &ProposalFixture, writes: &[(&str, &str)]
             None,
         )
         .unwrap();
-    let run = await_run(app, &run.run_id, |run| {
+    await_run(app, &run.run_id, |run| {
         run.status == AgentRunStatus::WaitingForAnswers
-    });
+    })
+}
+
+/// Answers the turn `run` started by [`start_edit_turn`] with `writes` and waits for its end.
+fn finish_edit_turn(app: &Workbench, run: AgentRun, writes: &[(&str, &str)]) -> AgentRun {
     let request = run.question_request.unwrap();
     let draft = app
         .read_agent_question_draft(&run.run_id, &request.request_id)
@@ -222,7 +239,10 @@ fn an_in_place_turn_writes_the_folder_and_undo_restores_it_file_by_file() {
     let run = edit_turn(
         &app,
         &fixture,
-        &[("README.md", "# Agent\n"), ("rules.yaml", "enabled: true\n")],
+        &[
+            ("README.md", "# Agent\n"),
+            ("rules.yaml", "enabled: true\n"),
+        ],
     );
     assert_eq!(run.status, AgentRunStatus::Completed, "{run:?}");
     // No private copy and no pending suggestion: the folder holds the change.
@@ -287,7 +307,10 @@ fn keep_mine_leaves_the_persons_edit_and_undoes_the_rest() {
     let run = edit_turn(
         &app,
         &fixture,
-        &[("README.md", "# Agent\n"), ("rules.yaml", "enabled: true\n")],
+        &[
+            ("README.md", "# Agent\n"),
+            ("rules.yaml", "enabled: true\n"),
+        ],
     );
     let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
     std::fs::write(fixture.root.join("spec/README.md"), "# Mine\n").unwrap();
@@ -326,9 +349,15 @@ fn a_turn_whose_change_cannot_be_recorded_says_so_on_its_run() {
     write(&other.join("a.md"), "a\n");
     let snapshot =
         take_snapshot(&root_of(&other), app.core.objects(), &Cancellation::new()).unwrap();
-    let root = root_of(&fixture.root.join("spec"));
-    assert!(record(&app.core, &run.run_id, &root, &snapshot).is_err());
-    record_or_flag(&app.core, &run.run_id, &root, &snapshot);
+    let baseline = TurnBaseline {
+        root: root_of(&fixture.root.join("spec")),
+        snapshot: Mutex::new(snapshot),
+        generation: AtomicU64::new(0),
+        incomplete: AtomicBool::new(false),
+        outside: Outside::Nothing,
+    };
+    assert!(record(&app.core, &run.run_id, &baseline).is_err());
+    record_or_flag(&app.core, &run.run_id, &baseline);
 
     let run = app.agent_run(&run.run_id).unwrap();
     assert_eq!(run.status, AgentRunStatus::Completed);
@@ -353,5 +382,508 @@ fn restoring_a_file_that_grew_too_large_to_read_asks_again_instead_of_failing() 
         TurnUndo::Changed { files } => assert_eq!(files, ["README.md"]),
         other => panic!("expected the question, got {other:?}"),
     }
-    assert_eq!(std::fs::read(fixture.root.join("spec/README.md")).unwrap(), big);
+    assert_eq!(
+        std::fs::read(fixture.root.join("spec/README.md")).unwrap(),
+        big
+    );
+}
+
+/// The `DocumentChanged` notices published after `after`, as (path, revision).
+fn document_notices(app: &Workbench, after: u64) -> Vec<(String, String)> {
+    app.core
+        .changes()
+        .notices_after(after)
+        .into_iter()
+        .filter_map(|notice| match notice.kind {
+            crate::ChangeKind::DocumentChanged {
+                relative_path,
+                revision,
+                ..
+            } => Some((relative_path, revision)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Peer Spec's own writes while an in-place turn runs (the person's own change and an accepted
+/// suggestion) are not the agent's: its turn change holds only what the agent wrote, its Undo
+/// keeps them, and the turn's end announces the agent's documents at once.
+#[test]
+fn writes_beside_an_in_place_turn_stay_out_of_its_change_and_its_undo() {
+    let (fixture, app) = in_place_setup();
+    let run = start_edit_turn(&app, &fixture);
+
+    // The person edits README.md and accepts a suggestion for rules.yaml meanwhile.
+    let readme = read(&fixture, "README.md");
+    crate::own_changes::write_own_change(
+        &app.core,
+        &fixture.specification_id,
+        "README.md",
+        &files::digest(readme.as_bytes()),
+        b"# Mine\n",
+        crate::own_changes::OwnChangeRecord {
+            kind: crate::own_changes::OwnChangeKind::OwnChange,
+            summary: "Mine".into(),
+            undoes: None,
+        },
+    )
+    .unwrap();
+    let suggestion = crate::review::test_support::publish_edits(
+        &app,
+        &fixture.run_id,
+        &uuid::Uuid::new_v4().to_string(),
+        None,
+        "Enable the rules",
+        vec![crate::review::test_support::ProposedEdit {
+            relative_path: "rules.yaml".into(),
+            expected_revision: files::digest(b"enabled: false\n"),
+            after_source: "enabled: true\n".into(),
+        }],
+    )
+    .unwrap();
+    fixture.accept(&app, &suggestion).unwrap();
+    assert_eq!(read(&fixture, "rules.yaml"), "enabled: true\n");
+
+    let before_end = app
+        .core
+        .changes()
+        .notices_after(0)
+        .last()
+        .map_or(0, |notice| notice.sequence);
+    let run = finish_edit_turn(&app, run, &[("notes.md", "# Agent notes\n")]);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{run:?}");
+    let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+    assert!(change.applied_in_place);
+    assert_eq!(change.affected_paths, ["notes.md"]);
+    assert!(
+        document_notices(&app, before_end)
+            .contains(&("notes.md".into(), files::digest(b"# Agent notes\n"))),
+        "the turn's end announces the agent's document"
+    );
+
+    let undone = app
+        .undo_turn_change(&change.proposal_id, &[], &UndoChoices::default())
+        .unwrap();
+    assert!(matches!(undone, TurnUndo::Undone { .. }));
+    assert!(!fixture.root.join("spec/notes.md").exists());
+    assert_eq!(read(&fixture, "README.md"), "# Mine\n");
+    assert_eq!(read(&fixture, "rules.yaml"), "enabled: true\n");
+}
+
+/// SPEC-035 D5 never applies to a joined specification: at Edit automatically its turn works in
+/// a private copy, the folder is not written, and the copy's change is applied when the turn ends,
+/// which sends it to the host as the guest's edit.
+#[test]
+fn a_joined_specifications_turn_works_in_a_copy_and_sends_its_change_to_the_host() {
+    let (fixture, app) = in_place_setup();
+    let session = crate::collaboration::replica::tests::bind_editor_replica(&fixture, &app);
+    // An agent edit of a joined specification needs a discussion shared with everyone.
+    fixture
+        .database()
+        .execute(
+            "UPDATE conversations SET visibility='everyone' WHERE id=?1",
+            [&fixture.conversation_id],
+        )
+        .unwrap();
+    let readme = read(&fixture, "README.md");
+    let run = edit_turn(&app, &fixture, &[("README.md", "# Agent\n")]);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{run:?}");
+    assert_eq!(
+        read(&fixture, "README.md"),
+        readme,
+        "the host's folder is not written"
+    );
+    let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+    assert!(!change.applied_in_place);
+    assert_eq!(change.status, ProposalStatus::Pending);
+    let input = crate::collaboration::replica::tests::queued_input(&fixture, session);
+    assert_eq!(input["proposal"], change.proposal_id.as_str());
+    assert_eq!(input["edits"][0]["after_source"], "# Agent\n");
+}
+
+/// A write beside the turn while its snapshot is read waits for the snapshot and is then kept
+/// apart: once the specification names the turn's baseline, every write goes through it.
+#[test]
+fn a_write_while_the_snapshot_is_read_waits_for_it_and_stays_out_of_the_change() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let folder = fixture.root.join("work");
+    for index in 0..300 {
+        write(&folder.join(format!("{}/{index}.md", index % 3)), "text\n");
+    }
+    write(&folder.join("z.md"), "before\n");
+    let root = root_of(&folder);
+    let turns = InPlaceTurns::default();
+    let objects = app.core.objects();
+    std::thread::scope(|scope| {
+        let hold = turns.acquire("specification", &|| Ok(())).unwrap();
+        let taking = scope.spawn(|| {
+            let (baseline, _) = hold
+                .snapshot_and_track(
+                    root.clone(),
+                    Outside::Nothing,
+                    objects,
+                    &Cancellation::new(),
+                )
+                .unwrap();
+            (hold, baseline)
+        });
+        while crate::execution::recover_lock(&turns.held)
+            .get("specification")
+            .is_none_or(Option::is_none)
+        {
+            std::thread::yield_now();
+        }
+        let after = files::digest(b"peer\n");
+        objects.install(&after, b"peer\n").unwrap();
+        let before = files::digest(b"before\n");
+        turns
+            .write_beside_turn(
+                "specification",
+                &[WrittenFile {
+                    relative_path: "z.md",
+                    replaces: vec![Some(&before)],
+                    after: Some(&after),
+                }],
+                objects,
+                || {
+                    write(&folder.join("z.md"), "peer\n");
+                    Ok(())
+                },
+                Result::is_ok,
+            )
+            .unwrap();
+        let (_hold, baseline) = taking.join().unwrap();
+        assert_eq!(baseline.generation.load(Ordering::SeqCst), 1);
+        let snapshot = crate::execution::recover_lock(&baseline.snapshot);
+        assert_eq!(
+            compare(&root, &snapshot, objects).unwrap(),
+            TurnDiff::default()
+        );
+    });
+}
+
+/// After Peer Spec's write the snapshot takes the written text, not what the agent wrote over it
+/// right after: the agent's rewrite is the turn's change. A failed write leaves the snapshot.
+#[test]
+fn a_write_beside_the_turn_keeps_what_peer_spec_wrote_when_the_agent_writes_over_it() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let folder = fixture.root.join("work");
+    write(&folder.join("a.md"), "before\n");
+    write(&folder.join("b.md"), "before\n");
+    let root = root_of(&folder);
+    let turns = InPlaceTurns::default();
+    let objects = app.core.objects();
+    let hold = turns.acquire("specification", &|| Ok(())).unwrap();
+    let (baseline, _) = hold
+        .snapshot_and_track(
+            root.clone(),
+            Outside::Nothing,
+            objects,
+            &Cancellation::new(),
+        )
+        .unwrap();
+    let before = files::digest(b"before\n");
+    let peer = files::digest(b"peer\n");
+    objects.install(&peer, b"peer\n").unwrap();
+    let written = |path| WrittenFile {
+        relative_path: path,
+        replaces: vec![Some(&before)],
+        after: Some(&peer),
+    };
+    turns
+        .write_beside_turn(
+            "specification",
+            &[written("a.md")],
+            objects,
+            || {
+                write(&folder.join("a.md"), "peer\n");
+                // The agent writes over it at once.
+                write(&folder.join("a.md"), "agent\n");
+                Ok(())
+            },
+            Result::is_ok,
+        )
+        .unwrap();
+    // A refused write returns its own error; the agent's edit of b.md stays the agent's.
+    let refused = turns.write_beside_turn(
+        "specification",
+        &[written("b.md")],
+        objects,
+        || -> Result<(), WorkbenchError> {
+            write(&folder.join("b.md"), "agent\n");
+            Err(WorkbenchError::Conflict("refused".into()))
+        },
+        Result::is_ok,
+    );
+    assert!(matches!(refused, Err(WorkbenchError::Conflict(_))));
+    let snapshot = crate::execution::recover_lock(&baseline.snapshot);
+    let diff = compare(&root, &snapshot, objects).unwrap();
+    let agent = files::digest(b"agent\n");
+    let changes: Vec<(&str, Option<&str>, Option<&str>)> = diff
+        .entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.relative_path.as_str(),
+                entry.before_digest.as_deref(),
+                entry.after_digest.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            ("a.md", Some(peer.as_str()), Some(agent.as_str())),
+            ("b.md", Some(before.as_str()), Some(agent.as_str())),
+        ]
+    );
+    drop(snapshot);
+    drop(hold);
+}
+
+/// A run that ended before its turn change was recorded (the app stopped while the turn ran, or
+/// right after its end) gets it from the snapshot its capture froze, with Undo, once its
+/// specification no longer waits for a source recovery decision; it is recorded only once.
+#[test]
+fn an_unsettled_in_place_turn_gets_its_turn_change_from_its_capture() {
+    let (fixture, app) = in_place_setup();
+    // A turn that changed nothing, then left as the app leaves it when it stops between the
+    // run's end and its turn change: no settled change, no receipt, the agent's edit in the folder.
+    let mut run = edit_turn(&app, &fixture, &[]);
+    let unsettle = |status| {
+        let state = app.writer().unwrap();
+        let db = &state.store.connection;
+        let mut stored = persistence::load(db, &run.run_id).unwrap().unwrap();
+        stored.status = status;
+        persistence::save(db, &stored).unwrap();
+        db.execute(
+            &format!(
+                "UPDATE agent_runs SET snapshot=json_remove(snapshot,'{SETTLED_KEY}') WHERE id=?1"
+            ),
+            [&run.run_id],
+        )
+        .unwrap();
+        db.execute(
+            "DELETE FROM agent_result_receipts WHERE run_id=?1",
+            [&run.run_id],
+        )
+        .unwrap();
+    };
+    unsettle(AgentRunStatus::Completed);
+    write(&fixture.root.join("spec/notes.md"), "# Agent notes\n");
+
+    // A source operation waiting for a decision holds the specification: the turn waits for it.
+    {
+        let state = app.writer().unwrap();
+        let db = &state.store.connection;
+        db.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+        db.execute(
+            "INSERT INTO source_reservations(specification_id,operation_id) VALUES(?1,'pending')",
+            [&fixture.specification_id],
+        )
+        .unwrap();
+    }
+    record_unsettled(&app.core);
+    assert!(app.agent_run_proposal(&run.run_id).unwrap().is_none());
+    {
+        let state = app.writer().unwrap();
+        let db = &state.store.connection;
+        db.execute("DELETE FROM source_reservations", []).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    }
+
+    record_unsettled(&app.core);
+    let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+    assert!(change.applied_in_place);
+    assert_eq!(change.affected_paths, ["notes.md"]);
+    // Settled: a later edit of the folder is never credited to that run.
+    write(&fixture.root.join("spec/later.md"), "# Later\n");
+    record_unsettled(&app.core);
+    let again = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+    assert_eq!(again.proposal_id, change.proposal_id);
+    assert_eq!(again.affected_paths, ["notes.md"]);
+    let undone = app
+        .undo_turn_change(&change.proposal_id, &[], &UndoChoices::default())
+        .unwrap();
+    assert!(matches!(undone, TurnUndo::Undone { .. }));
+    assert!(!fixture.root.join("spec/notes.md").exists());
+    run = app.agent_run(&run.run_id).unwrap();
+    assert_eq!(run.status, AgentRunStatus::Completed);
+}
+
+/// The baseline of the specification folder now, with `outside` stamped as before a turn.
+fn baseline_now(app: &Workbench, fixture: &ProposalFixture, outside: Outside) -> TurnBaseline {
+    let root = SpecificationRoot {
+        specification_id: fixture.specification_id.clone(),
+        ..root_of(&fixture.root.join("spec"))
+    };
+    let snapshot = take_snapshot(&root, app.core.objects(), &Cancellation::new()).unwrap();
+    TurnBaseline {
+        root,
+        snapshot: Mutex::new(snapshot),
+        generation: AtomicU64::new(0),
+        incomplete: AtomicBool::new(false),
+        outside,
+    }
+}
+
+fn canonical(path: &Path) -> std::path::PathBuf {
+    crate::platform::canonicalize(path).unwrap()
+}
+
+/// Files of the project outside the specification that changed during an in-place turn are
+/// listed on the run without Undo; crowded folders and Peer Spec's data folder (here inside the
+/// project) are left out, and the turn change still covers the specification only.
+#[test]
+fn files_changed_outside_the_specification_are_listed_on_the_run() {
+    let (fixture, app) = in_place_setup();
+    let run = edit_turn(&app, &fixture, &[]);
+    write(&fixture.root.join("src/main.rs"), "fn main() {}\n");
+    write(&fixture.root.join("src/old.rs"), "// old\n");
+    for index in 0..CROWDED_FOLDER_FILES {
+        write(
+            &fixture.root.join(format!("deps/{index}.js")),
+            "dependency\n",
+        );
+    }
+    let scope = OutsideScope::of(
+        &canonical(&fixture.root),
+        &canonical(&fixture.root.join("spec")),
+    );
+    let outside = Outside::before_turn(scope, app.core.directory(), &Cancellation::new()).unwrap();
+    assert!(matches!(outside, Outside::Stamped { .. }));
+    let baseline = baseline_now(&app, &fixture, outside);
+
+    // The turn (or a command it ran) changes the project around the specification too.
+    write(&fixture.root.join("src/main.rs"), "fn main() { run(); }\n");
+    std::fs::remove_file(fixture.root.join("src/old.rs")).unwrap();
+    write(&fixture.root.join("src/new.rs"), "// new\n");
+    write(&fixture.root.join("deps/0.js"), "changed dependency\n");
+    write(&fixture.root.join("spec/notes.md"), "# Notes\n");
+
+    let change = record(&app.core, &run.run_id, &baseline).unwrap().unwrap();
+    let recorded = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+    assert_eq!(recorded.proposal_id, change);
+    assert_eq!(recorded.affected_paths, ["notes.md"]);
+    let run = app.agent_run(&run.run_id).unwrap();
+    let outside: Vec<_> = run
+        .excluded_files
+        .iter()
+        .filter_map(|file| match file.reason {
+            ExcludedReason::OutsideSpecification(change) => {
+                Some((file.relative_path.as_str(), change))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        outside,
+        [
+            ("src/main.rs", OutsideChange::Modified),
+            ("src/new.rs", OutsideChange::Added),
+            ("src/old.rs", OutsideChange::Deleted),
+        ]
+    );
+    // The turn change's presentation hands the same files to its card and the review.
+    let presentation = app.proposal_presentation(&change).unwrap();
+    assert_eq!(
+        presentation
+            .outside_files
+            .iter()
+            .map(|file| (file.relative_path.as_str(), file.change))
+            .collect::<Vec<_>>(),
+        outside
+    );
+    assert_eq!(run.error, None);
+}
+
+/// A turn that changed only files outside the specification still records a turn change, with no
+/// entries: its card and review list those files, and there is nothing to undo.
+#[test]
+fn a_turn_that_changed_only_files_outside_the_specification_records_a_card() {
+    let (fixture, app) = in_place_setup();
+    let run = edit_turn(&app, &fixture, &[]);
+    write(&fixture.root.join("src/old.rs"), "// old\n");
+    let scope = OutsideScope::of(
+        &canonical(&fixture.root),
+        &canonical(&fixture.root.join("spec")),
+    );
+    let outside = Outside::before_turn(scope, app.core.directory(), &Cancellation::new()).unwrap();
+    let baseline = baseline_now(&app, &fixture, outside);
+    write(&fixture.root.join("src/new.rs"), "// new\n");
+    std::fs::remove_file(fixture.root.join("src/old.rs")).unwrap();
+
+    let change = record(&app.core, &run.run_id, &baseline).unwrap().unwrap();
+    let presentation = app.proposal_presentation(&change).unwrap();
+    assert!(presentation.detail.summary.applied_in_place);
+    assert!(presentation.detail.summary.affected_paths.is_empty());
+    assert!(presentation.transcript.shows_card);
+    assert!(presentation.overview.is_none());
+    assert_eq!(
+        presentation
+            .outside_files
+            .iter()
+            .map(|file| (file.relative_path.as_str(), file.change))
+            .collect::<Vec<_>>(),
+        [
+            ("src/new.rs", OutsideChange::Added),
+            ("src/old.rs", OutsideChange::Deleted),
+        ]
+    );
+}
+
+/// Outside changes that could not be checked (past the bound, or after a restart) are named on
+/// the run, also when the turn changed nothing in the specification.
+#[test]
+fn unchecked_changes_outside_the_specification_are_named_on_the_run() {
+    let (fixture, app) = in_place_setup();
+    let run = edit_turn(&app, &fixture, &[]);
+    let baseline = baseline_now(&app, &fixture, Outside::Unchecked);
+    assert_eq!(record(&app.core, &run.run_id, &baseline).unwrap(), None);
+    let run = app.agent_run(&run.run_id).unwrap();
+    assert_eq!(run.error.as_deref(), Some(OUTSIDE_UNCHECKED));
+}
+
+/// A Git project is stamped from its working tree without ignored files.
+#[test]
+fn a_git_project_is_stamped_without_its_ignored_files() {
+    let (fixture, app) = in_place_setup();
+    let project = fixture.root.join("repository");
+    write(&project.join("spec/README.md"), "# Specification\n");
+    write(&project.join(".gitignore"), "ignored/\n");
+    write(&project.join("tracked.md"), "tracked\n");
+    write(&project.join("ignored/output.log"), "log\n");
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "tracked.md", ".gitignore"]);
+    let scope = OutsideScope::of(&canonical(&project), &canonical(&project.join("spec")));
+    let outside = Outside::before_turn(scope, app.core.directory(), &Cancellation::new()).unwrap();
+    let Outside::Stamped { files, .. } = &outside else {
+        panic!("a Git project is stamped");
+    };
+    assert_eq!(
+        files.keys().collect::<Vec<_>>(),
+        [".gitignore", "tracked.md"]
+    );
+
+    write(&project.join("tracked.md"), "tracked and changed\n");
+    write(&project.join("untracked.md"), "new\n");
+    write(&project.join("ignored/output.log"), "more log\n");
+    write(&project.join("spec/README.md"), "# Changed specification\n");
+    assert_eq!(
+        outside.changed(app.core.directory()).unwrap(),
+        [
+            ("tracked.md".to_owned(), OutsideChange::Modified),
+            ("untracked.md".to_owned(), OutsideChange::Added),
+        ]
+    );
 }

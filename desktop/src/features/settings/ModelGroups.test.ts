@@ -47,6 +47,7 @@ function savedWithCollapsed(...collapsed: ProviderKind[]): PresentationPreferenc
     side_chat_height: 480,
     collapsed_projects: [],
     collapsed_model_providers: collapsed,
+    discussion_list_hidden: false,
   };
 }
 

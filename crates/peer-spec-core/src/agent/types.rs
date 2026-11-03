@@ -188,6 +188,17 @@ impl Access {
     pub fn is_full(self) -> bool {
         matches!(self, Self::FullAccess)
     }
+
+    /// The access of a turn started by another person's request (their message approved by the
+    /// owner, or taken without asking): full access becomes edit automatically, so another
+    /// person never runs commands on this device without its approval cards; every other level
+    /// stays.
+    pub(crate) fn for_another_persons_request(self) -> Self {
+        match self {
+            Self::FullAccess => Self::EditAutomatically,
+            other => other,
+        }
+    }
 }
 
 /// The Codex section of `settings.toml` (`[provider.codex]`, SPEC-010 E14, SPEC-021 REQ-139.2):

@@ -114,7 +114,7 @@ const waitForResult = (window, description) =>
   window.waitUntil(description, async () => {
     const bar = await shownBar(window);
     if (bar === null || bar.sides.length !== 2) return null;
-    return ["Discard", "Try again", "Changes"].every((label) => bar.buttons.includes(label)) && bar.buttons.some((label) => label.startsWith("Keep")) ? bar : null;
+    return ["Discard", "More result actions"].every((label) => bar.buttons.includes(label)) && bar.buttons.some((label) => label.startsWith("Keep")) ? bar : null;
   }, { timeout: 60_000 });
 
 /** Clicks the result bar's `side`, and waits for it to be checked. */

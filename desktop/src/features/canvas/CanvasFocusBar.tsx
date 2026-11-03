@@ -1,14 +1,15 @@
 import { useRef, useState } from "react";
 
-import { Button, Icon, IconButton, type MenuAction, MenuPopup } from "../../components";
-import type { BarTool } from "../design/DesignBar";
+import { Button, Icon, type MenuAction, MenuPopup } from "../../components";
+import { type BarTool, BarToolGroup } from "../design/BarToolGroup";
 import { type DesignSize, deviceGroups, deviceSize } from "../design/designSizes";
 import { SizeControl } from "../design/SizeControl";
 import type { DesignScreen } from "./canvasModel";
 
 /**
  * Select and Area of the canvas bar (SPEC-024 REQ-178.1 on a canvas, REQ-232.5): the tools that
- * pick places on the screens. Only who may start discussions has them (REQ-178.5).
+ * pick places on the screens, in the design bar’s group but without Interact, since a canvas
+ * with no tool on arranges its screens. Only who may start discussions has them (REQ-178.5).
  */
 export function CanvasToolButtons({
   activeTool,
@@ -18,28 +19,12 @@ export function CanvasToolButtons({
   onToggleTool: (tool: BarTool) => void;
 }) {
   return (
-    <>
-      <IconButton
-        size="small"
-        label="Select"
-        shortcut="V"
-        icon={<Icon name="select" size={14} />}
-        aria-pressed={activeTool === "select"}
-        onClick={() => {
-          onToggleTool("select");
-        }}
-      />
-      <IconButton
-        size="small"
-        label="Area"
-        shortcut="R"
-        icon={<Icon name="area" size={14} />}
-        aria-pressed={activeTool === "area"}
-        onClick={() => {
-          onToggleTool("area");
-        }}
-      />
-    </>
+    <BarToolGroup
+      activeTool={activeTool}
+      onToggleTool={onToggleTool}
+      interact={false}
+      pointing={{ label: "Area", shortcut: "R" }}
+    />
   );
 }
 

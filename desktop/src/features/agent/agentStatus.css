@@ -67,9 +67,6 @@
   outline: var(--size-focus-ring) solid var(--color-focus-ring);
   outline-offset: 1px;
 }
-.agent-status-glyph {
-  display: inline-flex;
-}
 .agent-status-segment {
   display: inline-flex;
   gap: var(--space-2-5);
@@ -86,35 +83,6 @@
   height: 7px;
   background: currentColor;
   border-radius: var(--radius-round);
-}
-.agent-status-working-glyph {
-  display: inline-flex;
-  width: 12px;
-  height: 12px;
-  box-sizing: border-box;
-  border: 1.5px solid currentColor;
-  border-right-color: transparent;
-  border-radius: var(--radius-round);
-  animation: agent-status-spin 1.2s linear infinite;
-}
-.agent-status-working-glyph svg {
-  display: none;
-}
-@keyframes agent-status-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .agent-status-working-glyph {
-    animation: none;
-    border: 0;
-  }
-  .agent-status-working-glyph svg {
-    display: block;
-    width: 12px;
-    height: 12px;
-  }
 }
 /* Agent work (prototype `.awv`): 420 px on the raised surface, a header row, then the groups. */
 .agent-status-popover {
