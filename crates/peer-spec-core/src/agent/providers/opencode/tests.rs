@@ -499,11 +499,8 @@ fn real_opencode_command_approval() {
 #[ignore = "uses the user's OpenCode Anthropic API credentials for one small command turn"]
 fn real_opencode_full_access_and_steer() {
     let (fixture, app) = installed_opencode();
-    app.save_provider_approval_mode(
-        ProviderKind::OpenCode,
-        crate::agent::ApprovalMode::FullAccess,
-    )
-    .unwrap();
+    app.save_access_seed(crate::agent::Access::FullAccess)
+        .unwrap();
     let cwd = std::fs::canonicalize(fixture.root.join("spec")).unwrap();
     let draft = app
         .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())

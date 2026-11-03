@@ -36,9 +36,9 @@ use super::{Lease, launch};
 use crate::agent::providers::acp::file_authority::FileAuthority;
 use crate::agent::providers::acp::turn::{matrix, prompt};
 use crate::agent::{
-    AgentAnswer, AgentAnswerDelivery, AgentApprovalKind, AgentApprovalRequest, AgentConfiguration,
-    AgentQuestion, AgentQuestionOption, AgentQuestionRequest, AgentRun, AgentRunStatus,
-    AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
+    Access, AgentAnswer, AgentAnswerDelivery, AgentApprovalKind, AgentApprovalRequest,
+    AgentConfiguration, AgentQuestion, AgentQuestionOption, AgentQuestionRequest, AgentRun,
+    AgentRunStatus, AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
     capture::{Capture, SessionPlace},
     choice, continuity, images_unreadable,
     output::{FinalOutput, preview::without_trailer, segments::TextSegments},
@@ -209,23 +209,7 @@ pub(in crate::agent) fn turn(
     )?;
     let text = prompt(capture, stop.cancellation())?;
     let files = attachments(capture, model.model.image_input)?;
-    let authority = FileAuthority::new(
-        vec![
-            capture.repository.root.clone(),
-            capture.working_directory().to_owned(),
-            capture.directory.clone(),
-            capture.scratch.clone(),
-        ],
-        capture
-            .workspace
-            .iter()
-            .chain(capture.project_directory.iter())
-            .chain(capture.new_specification.iter())
-            .chain(std::iter::once(&capture.scratch))
-            .cloned()
-            .collect(),
-        &policy,
-    );
+    let authority = FileAuthority::for_place(&capture.place(), state.directory(), &policy);
     run.effective_model = Some(configuration.model.clone());
     run.effective_reasoning_effort = Some(configuration.reasoning_effort.clone());
     run.status = AgentRunStatus::Running;
@@ -264,8 +248,9 @@ pub(in crate::agent) fn turn(
         execution_ended: false,
         stopping: false,
         text: TextSegments::new(PROVIDER),
-        full_access_authority: authority.reading_anywhere(),
         authority,
+        conversation_id: run.conversation_id.clone(),
+        access: capture.access,
         web,
         last_persisted: Instant::now(),
         steps,
@@ -348,6 +333,7 @@ pub(super) fn boundary(policy: &ContainmentPolicy, place: &SessionPlace<'_>) -> 
     if let Some(project) = place.project_directory {
         boundary["project_write_directory"] = json!(project);
     }
+    continuity::mark_access(&mut boundary, place.access);
     boundary
 }
 
@@ -506,8 +492,9 @@ struct Live {
     /// and earlier ones become commentary (SPEC-034 D5). A part's ended value replaces its deltas.
     text: TextSegments,
     authority: FileAuthority,
-    /// [`Self::authority`] under Full access, chosen per request as the mode is read.
-    full_access_authority: FileAuthority,
+    /// The conversation and access of the turn, for [`approvals::automatic_decision`].
+    conversation_id: String,
+    access: Access,
     web: bool,
     last_persisted: Instant,
     steps: work_steps::TurnWorkSteps,
@@ -608,7 +595,7 @@ impl Live {
                 }
                 let writer = state.writer()?;
                 continuity::acknowledged(&writer.store.connection, run, capture)?;
-                return FinalOutput::parse(self.text.answer(), false);
+                return FinalOutput::parse(self.text.answer());
             }
             self.steps.flush_due(state, &run.run_id)?;
             self.usage.flush_due(state, &run.run_id);
@@ -727,12 +714,16 @@ impl Live {
             }
             "session.text.delta" if root => {
                 let delta = data["delta"].as_str().ok_or_else(malformed)?;
-                let commentary = self.text.append(&part_key(data)?, delta, self.steps.len())?;
+                let commentary = self
+                    .text
+                    .append(&part_key(data)?, delta, self.steps.len())?;
                 self.steps.insert(state, &run.run_id, commentary)?;
             }
             "session.text.ended" if root => {
                 let text = data["text"].as_str().ok_or_else(malformed)?;
-                let commentary = self.text.replace(&part_key(data)?, text, self.steps.len())?;
+                let commentary = self
+                    .text
+                    .replace(&part_key(data)?, text, self.steps.len())?;
                 self.steps.insert(state, &run.run_id, commentary)?;
             }
             "session.reasoning.started" | "session.reasoning.delta" | "session.reasoning.ended" => {
@@ -911,7 +902,7 @@ impl Live {
     }
 
     /// Decides one permission request of the turn's sessions: at once when Peer Spec's rules
-    /// or the approval mode decide it, otherwise it waits for the person.
+    /// or the turn's access decide it, otherwise it waits for the person.
     fn permission(
         &mut self,
         state: &Arc<CoreState>,
@@ -925,18 +916,32 @@ impl Live {
             .as_str()
             .and_then(|tool| self.tools.get(tool))
             .map(|(_, input)| input);
-        let full_access = approvals::automatic_decision(state.directory(), PROVIDER)?
-            == Some(approvals::ApprovalDecision::Allow);
-        let authority = if full_access {
-            &self.full_access_authority
-        } else {
-            &self.authority
-        };
-        match permissions::decide(request, input, &self.directory, authority, self.web) {
+        match permissions::decide(request, input, &self.directory, &self.authority, self.web) {
             Decision::Allow => self.reply_permission(&session, &id, true, None),
             Decision::Deny(reason) => self.reply_permission(&session, &id, false, Some(reason)),
-            Decision::Command { .. } if full_access => {
+            Decision::Command { .. } if self.commands_allowed(state)? => {
                 self.reply_permission(&session, &id, true, None)
+            }
+            Decision::Edit { paths } => {
+                let approval = AgentApprovalRequest {
+                    kind: AgentApprovalKind::FileChange,
+                    command: None,
+                    tool: Some(format!("{} edit", PROVIDER.display_name())),
+                    input: None,
+                    cwd: None,
+                    paths,
+                    network_host: None,
+                    reason: Some("This file is outside the folders the agent may change.".into()),
+                };
+                self.ask(
+                    state,
+                    run,
+                    Ask::Permission {
+                        id,
+                        session,
+                        approval,
+                    },
+                )
             }
             Decision::Command { command, cwd } => {
                 let approval = AgentApprovalRequest {
@@ -1014,9 +1019,12 @@ impl Live {
         ask: Ask,
     ) -> Result<(), WorkbenchError> {
         let request = match &ask {
-            Ask::Permission { approval, .. } => {
-                approvals::question_request(ask.request_id(), approval.clone())
-            }
+            // OpenCode runs every command without a sandbox.
+            Ask::Permission { approval, .. } => approvals::question_request(
+                ask.request_id(),
+                approval.clone(),
+                approval.kind == AgentApprovalKind::Command,
+            ),
             Ask::Form { question, .. } => question.clone(),
         };
         run.question_request = Some(request);
@@ -1144,23 +1152,37 @@ impl Live {
         self.next(state, run)
     }
 
-    /// Shows the next waiting request. Under full access (chosen meanwhile, for example by
-    /// Allow all) waiting commands are allowed at once.
+    /// Shows the next waiting request. While the discussion allows its commands (chosen
+    /// meanwhile by "Allow for this discussion") waiting commands are allowed at once.
     fn next(&mut self, state: &Arc<CoreState>, run: &mut AgentRun) -> Result<(), WorkbenchError> {
-        let automatic = approvals::automatic_decision(state.directory(), PROVIDER)?;
+        let commands_allowed = self.commands_allowed(state)?;
         while self.open.is_none()
             && let Some(ask) = self.waiting.pop_front()
         {
             match ask {
-                Ask::Permission { id, session, .. }
-                    if automatic == Some(approvals::ApprovalDecision::Allow) =>
-                {
+                Ask::Permission {
+                    id,
+                    session,
+                    approval,
+                } if commands_allowed && approval.kind == AgentApprovalKind::Command => {
                     self.reply_permission(&session, &id, true, None)?;
                 }
                 ask => self.show(state, run, ask)?,
             }
         }
         Ok(())
+    }
+
+    /// Whether a command request is allowed without asking: under full access, or while the
+    /// discussion allows its commands (read now; OpenCode runs commands without a sandbox).
+    fn commands_allowed(&self, state: &Arc<CoreState>) -> Result<bool, WorkbenchError> {
+        Ok(approvals::automatic_decision(
+            &*state.reads()?,
+            &self.conversation_id,
+            self.access,
+            true,
+        )?
+        .is_some())
     }
 
     /// A request OpenCode settled itself (another refusal of its session, a cancelled form):

@@ -79,16 +79,6 @@ pub use design::edit::{DesignEdit, DesignEditElement, StyleProperty};
 pub use design::look_again::{LOOK_AGAIN_TIMEOUT, LookAgainCheck, LookAgainScreen};
 pub use design::pictures::{CanvasPicture, PICTURE_CACHE_LIMIT, ScreenPictureKey};
 pub use design::request_context::PictureRole;
-pub use design::review::{DesignReviewScreen, DesignReviewViews};
-pub use design::results::{
-    AppliedResult, CanvasResult, CanvasResultScreen, CookingRequest, DesignRequestState,
-    DesignResult, DesignResults, ResultPlace,
-};
-pub use design::source_map::ChangedElements;
-pub use design::variations::{KeptVariation, ResultVariation};
-pub use design::system::{
-    CanvasComponents, ComponentUsage, DesignComponent, DesignSystem, UsedScreen,
-};
 pub use design::requests::{
     CaptureResult, CapturedPicture, DesignAction, DesignDraft, DesignDraftInput,
     DesignPictureContent, DesignPlace, DesignPlaceBox, DesignPlaceDetails, DesignPlaceInput,
@@ -96,10 +86,20 @@ pub use design::requests::{
     MAXIMUM_PICTURE_EDGE, MAXIMUM_PICTURES, MessageDesignPicture, ScreenOnCanvas, ShownDesignPlace,
     ShownDesignRequest,
 };
+pub use design::results::{
+    AppliedResult, CanvasResult, CanvasResultScreen, CookingRequest, DesignRequestState,
+    DesignResult, DesignResults, ResultPlace,
+};
+pub use design::review::{DesignReviewScreen, DesignReviewViews};
+pub use design::source_map::ChangedElements;
+pub use design::system::{
+    CanvasComponents, ComponentUsage, DesignComponent, DesignSystem, UsedScreen,
+};
+pub use design::variations::{KeptVariation, ResultVariation};
 pub use design::views::{
     BlockedKind, BlockedReason, BlockedRequest, DesignBody, DesignRefusal, DesignRefusalStatus,
-    DesignServed, DesignView, DesignViewAccounting, DesignViewCopy, DesignViewRequest, DesignViewSource,
-    HistorySide, ReplacedView, design_content_security_policy,
+    DesignServed, DesignView, DesignViewAccounting, DesignViewCopy, DesignViewRequest,
+    DesignViewSource, HistorySide, ReplacedView, design_content_security_policy,
 };
 pub use diagnostics::{DiagnosticsExport, HostDiagnosticFacts};
 pub use diagnostics_log::{LogLevel, record_application_event};
@@ -260,6 +260,8 @@ impl Workbench {
         // First, so the warnings recovery reports are logged in this directory. The core state
         // keeps the hold; a failed open releases it here.
         let log = diagnostics_log::attach(&store.directory);
+        // The replaced app-wide auto-accept file seeds Access once (SPEC-035 D4).
+        agent::adopt_agent_edits(&store)?;
         let runs = agent::recover(&store)?.failures;
         // Follow-ups are never sent automatically after a restart; the person sends them again.
         agent::hold_follow_ups_after_restart(&store.connection)?;

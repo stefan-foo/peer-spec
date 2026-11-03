@@ -20,22 +20,6 @@ export function saveSpecificationEditingOptions(
   return call("save_specification_editing_options", { specification_id: specificationId, options, revision });
 }
 
-/**
- * `save_specification_automatic_edit_approval`: the specification's own "Auto-accept edits", or
- * `null` to follow the app's edit approval again; the specification's other options are unchanged.
- */
-export function saveSpecificationAutomaticEditApproval(
-  specificationId: string,
-  value: boolean | null,
-  revision: number,
-): Promise<EditingActivity> {
-  return call("save_specification_automatic_edit_approval", {
-    specification_id: specificationId,
-    value,
-    revision,
-  });
-}
-
 /** `select_editing_mode`: the core applies the mode when existing editing work settles. */
 export function selectEditingMode(
   specificationId: string,

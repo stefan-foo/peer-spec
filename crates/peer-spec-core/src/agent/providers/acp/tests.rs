@@ -4,8 +4,8 @@ use super::client;
 use super::fixture::{FakeAgent, catalog, chunk, completed, script, with_efforts};
 use crate::Cancellation;
 use crate::agent::{
-    AgentActionIntent, AgentAnswer, AgentRunStatus, AgentSteeringStatus, ApprovalMode,
-    ContextState, ProviderKind, ProviderProgram, steering,
+    Access, AgentActionIntent, AgentAnswer, AgentRunStatus, AgentSteeringStatus, ContextState,
+    ProviderKind, ProviderProgram, steering,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -323,10 +323,7 @@ fn full_access_allows_commands_without_asking() {
         json!({"reply":true,"id":"permission","when":[{"pointer":"/result/outcome/optionId","equals":"once"}],"steps":[{"touch":marker},{"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Status read."}}}}},{"emit":{"id":5,"result":{"stopReason":"end_turn"}}}]}),
     );
     let provider = FakeAgent::new(script);
-    provider
-        .app
-        .save_provider_approval_mode(ProviderKind::OpenCode, ApprovalMode::FullAccess)
-        .unwrap();
+    provider.app.save_access_seed(Access::FullAccess).unwrap();
     let run = provider.ask(AgentActionIntent::Answer);
     let finished = provider.wait(&run.run_id, |run| !run.status.is_active());
     assert_eq!(
@@ -349,8 +346,10 @@ fn full_access_allows_commands_without_asking() {
     std::fs::remove_file(marker).unwrap();
 }
 
+/// SPEC-035 D3: "Allow for this discussion" allows the command and sets the discussion's
+/// allowance, which the turn's next command reads when it arrives.
 #[test]
-fn allow_all_switches_to_full_access_for_the_rest_of_the_turn() {
+fn allow_for_this_discussion_allows_the_rest_of_the_discussions_commands() {
     let permission = |id: &str| json!({"emit":{"id":id,"method":"session/request_permission","params":{"sessionId":"oc-session", "toolCall":{"toolCallId":id,"kind":"execute","rawInput":{"command":"git status"}},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]}}});
     let mut script = script(json!([permission("first")]));
     script["rules"].as_array_mut().unwrap().extend([
@@ -371,7 +370,7 @@ fn allow_all_switches_to_full_access_for_the_rest_of_the_turn() {
             0,
             vec![AgentAnswer {
                 question_id: "approval".into(),
-                answers: vec!["Allow all".into()],
+                answers: vec!["Allow for this discussion".into()],
             }],
         )
         .unwrap();
@@ -386,13 +385,13 @@ fn allow_all_switches_to_full_access_for_the_rest_of_the_turn() {
         "{:?}",
         finished.error
     );
-    assert_eq!(
-        provider
-            .app
-            .provider_approvals(ProviderKind::OpenCode)
-            .unwrap()
-            .mode,
-        ApprovalMode::FullAccess
+    assert!(
+        crate::conversations::preferences::for_conversation(
+            &provider.app.writer().unwrap().store.connection,
+            &run.conversation_id
+        )
+        .unwrap()
+        .commands_allowed
     );
     assert_eq!(
         provider
@@ -405,11 +404,13 @@ fn allow_all_switches_to_full_access_for_the_rest_of_the_turn() {
     );
 }
 
+/// The specification's canonical file in the repository stays refused at every access level
+/// (SPEC-035 D1), so an edit of it is rejected without a card.
 #[test]
 fn permissions_use_correlated_tool_paths_and_reject_canonical_edits() {
-    let canonical =
-        std::env::temp_dir().join(format!("peer-canonical-{}.md", uuid::Uuid::new_v4()));
-    std::fs::write(&canonical, "Canonical source").unwrap();
+    let provider = FakeAgent::new(script(json!([])));
+    let canonical = provider.fixture.root.join("spec/README.md");
+    let before = std::fs::read(&canonical).unwrap();
     let mut prompt = completed("Permissions checked.")
         .as_array()
         .unwrap()
@@ -426,7 +427,9 @@ fn permissions_use_correlated_tool_paths_and_reject_canonical_edits() {
         ]);
     }
     checks.append(&mut prompt);
-    let provider = FakeAgent::new(script(json!(checks)));
+    let mut checked = script(json!(checks));
+    checked["requests"] = json!(provider.requests);
+    crate::test_support::fake_provider::write_script(&provider.executable, &checked);
     let run = provider.ask(AgentActionIntent::Answer);
     let finished = provider.wait(&run.run_id, |run| !run.status.is_active());
     assert_eq!(
@@ -446,11 +449,7 @@ fn permissions_use_correlated_tool_paths_and_reject_canonical_edits() {
         .find(|frame| frame["id"] == "write" && frame.get("result").is_some())
         .unwrap();
     assert_eq!(write["result"]["outcome"]["outcome"], "cancelled");
-    assert_eq!(
-        std::fs::read_to_string(&canonical).unwrap(),
-        "Canonical source"
-    );
-    std::fs::remove_file(canonical).unwrap();
+    assert_eq!(std::fs::read(&canonical).unwrap(), before);
 }
 
 #[test]
@@ -801,10 +800,7 @@ fn posted(provider: &FakeAgent, message_id: &str, text: &str) {
 fn steer_while_a_tool_call_runs_settles_with_the_turn() {
     let tool = std::env::temp_dir().join(format!("peer-acp-tool-{}", uuid::Uuid::new_v4()));
     let provider = FakeAgent::new(command_turn("Running. ", &tool));
-    provider
-        .app
-        .save_provider_approval_mode(ProviderKind::OpenCode, ApprovalMode::FullAccess)
-        .unwrap();
+    provider.app.save_access_seed(Access::FullAccess).unwrap();
     let run_id = running_turn(&provider);
     let deadline = Instant::now() + Duration::from_secs(30);
     while !tool.exists() {
@@ -1446,12 +1442,19 @@ fn an_extension_command_restarts_the_acp_session_with_the_transcript() {
 #[test]
 fn a_slash_message_reaches_the_model_and_a_turn_starts_one_agent_process() {
     let provider = FakeAgent::new(script(completed("Designed.")));
-    for body in ["/design propose the look of the app", "/ask why is it slow?"] {
+    for body in [
+        "/design propose the look of the app",
+        "/ask why is it slow?",
+    ] {
         follow_up(&provider, body);
         let before = params_of(&provider, "initialize").len();
         let run = answered(&provider);
         assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
-        assert_eq!(params_of(&provider, "initialize").len(), before + 1, "{body}");
+        assert_eq!(
+            params_of(&provider, "initialize").len(),
+            before + 1,
+            "{body}"
+        );
         let text = prompt_texts(&provider).pop().unwrap();
         assert!(!text.trim_start().starts_with('/'), "{text}");
         assert!(text.contains(body), "{text}");
@@ -1487,7 +1490,11 @@ fn a_turn_that_ends_without_output_is_not_acknowledged_and_is_retried_once() {
         Some(crate::agent::RunFailureKind::NoOutput)
     );
     assert!(
-        first.error.as_deref().unwrap().contains("without answering"),
+        first
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("without answering"),
         "{:?}",
         first.error
     );
@@ -1500,7 +1507,11 @@ fn a_turn_that_ends_without_output_is_not_acknowledged_and_is_retried_once() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(fenced.as_deref(), Some(first.run_id.as_str()), "not acknowledged");
+    assert_eq!(
+        fenced.as_deref(),
+        Some(first.run_id.as_str()),
+        "not acknowledged"
+    );
     let deadline = Instant::now() + Duration::from_secs(30);
     let retry = loop {
         let runs = provider
@@ -1615,10 +1626,10 @@ fn the_end_of_the_turn_ends_the_open_thought_whatever_its_outcome() {
     }
 }
 
-/// Runs one turn under `mode`, with `denied` added to the denied reads, whose agent asks in order
+/// Runs one turn with `access`, with `denied` added to the denied reads, whose agent asks in order
 /// for each `(id, kind, path)` file permission and then answers; returns each response's outcome.
 fn file_permissions(
-    mode: ApprovalMode,
+    access: Access,
     denied: &[&Path],
     requests: &[(&str, &str, &Path)],
 ) -> BTreeMap<String, Value> {
@@ -1637,10 +1648,7 @@ fn file_permissions(
         serde_json::to_vec(&json!({"version":1,"denied_reads":denied})).unwrap(),
     )
     .unwrap();
-    provider
-        .app
-        .save_provider_approval_mode(ProviderKind::OpenCode, mode)
-        .unwrap();
+    provider.app.save_access_seed(access).unwrap();
     let run = provider.ask(AgentActionIntent::Answer);
     let finished = provider.wait(&run.run_id, |run| !run.status.is_active());
     assert_eq!(
@@ -1667,8 +1675,10 @@ fn selected(option: &str) -> Value {
     json!({"outcome":"selected","optionId":option})
 }
 
+/// SPEC-035 D1: full access reads, searches and writes outside the turn's folders without
+/// asking; the denied paths stay refused.
 #[test]
-fn full_access_reads_and_searches_anywhere_but_denied_paths_and_writes_stay_refused() {
+fn full_access_reads_and_writes_anywhere_but_denied_paths() {
     let outside = std::env::temp_dir().join(format!("peer-outside-{}", uuid::Uuid::new_v4()));
     let secret = std::env::temp_dir().join(format!("peer-secret-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&outside).unwrap();
@@ -1676,7 +1686,7 @@ fn full_access_reads_and_searches_anywhere_but_denied_paths_and_writes_stay_refu
     std::fs::write(outside.join("plan.md"), "Plan").unwrap();
     std::fs::write(secret.join("key"), "secret").unwrap();
     let outcomes = file_permissions(
-        ApprovalMode::FullAccess,
+        Access::FullAccess,
         &[&secret],
         &[
             ("read", "read", &outside.join("plan.md")),
@@ -1691,26 +1701,27 @@ fn full_access_reads_and_searches_anywhere_but_denied_paths_and_writes_stay_refu
             ("read".into(), selected("once")),
             ("search".into(), selected("once")),
             ("credential".into(), selected("reject")),
-            ("write".into(), selected("reject")),
+            ("write".into(), selected("once")),
         ])
     );
     std::fs::remove_dir_all(outside).unwrap();
     std::fs::remove_dir_all(secret).unwrap();
 }
 
+/// SPEC-035 D1: reads go anywhere but the denied paths at every access level.
 #[test]
-fn outside_full_access_a_read_outside_the_turn_is_rejected() {
+fn a_read_outside_the_turn_is_allowed_when_reviewing_changes() {
     let outside = std::env::temp_dir().join(format!("peer-outside-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("plan.md"), "Plan").unwrap();
     let outcomes = file_permissions(
-        ApprovalMode::Ask,
+        Access::ReviewChanges,
         &[],
         &[("read", "read", &outside.join("plan.md"))],
     );
     assert_eq!(
         outcomes,
-        BTreeMap::from([("read".into(), selected("reject"))])
+        BTreeMap::from([("read".into(), selected("once"))])
     );
     std::fs::remove_dir_all(outside).unwrap();
 }
@@ -1726,7 +1737,11 @@ fn message_chunk(id: &str, text: &str) -> Value {
 /// replies.
 fn commentary_turn(
     mut steps: Vec<Value>,
-) -> (crate::agent::AgentRun, Vec<String>, Vec<(String, Vec<String>)>) {
+) -> (
+    crate::agent::AgentRun,
+    Vec<String>,
+    Vec<(String, Vec<String>)>,
+) {
     steps.push(json!({"respond":{"stopReason":"end_turn"}}));
     let provider = FakeAgent::new(script(json!(steps)));
     let run = answered(&provider);

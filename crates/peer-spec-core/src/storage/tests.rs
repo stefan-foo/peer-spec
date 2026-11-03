@@ -501,15 +501,27 @@ fn schema_13_inbox_index_upgrade_preserves_jobs_runs_and_follow_ups() {
         .unwrap(),
         before
     );
-    let job = db.query_row("SELECT state,input,digest,reconciliation_run_id,ordinal FROM editing_jobs WHERE id='r1'",[],|row|
-        Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,i64>(4)?))).unwrap();
+    // Schema 47 drops the reconciliation column and its index (SPEC-035 D6).
+    let job = db
+        .query_row(
+            "SELECT state,input,digest,ordinal FROM editing_jobs WHERE id='r1'",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            },
+        )
+        .unwrap();
     assert_eq!(
         job,
         (
             "Queued".into(),
             "{\"immutable\":true}".into(),
             "digest".into(),
-            "reconciliation".into(),
             3
         )
     );
@@ -522,7 +534,7 @@ fn schema_13_inbox_index_upgrade_preserves_jobs_runs_and_follow_ups() {
         .unwrap(),
         "Preserve this"
     );
-    assert_eq!(db.query_row("SELECT COUNT(*) FROM sqlite_schema WHERE type='index' AND name IN('editing_jobs_conversation_state','editing_jobs_reconciliation_run')",[],|row|row.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(db.query_row("SELECT COUNT(*) FROM sqlite_schema WHERE type='index' AND name IN('editing_jobs_conversation_state','editing_jobs_reconciliation_run')",[],|row|row.get::<_,i64>(0)).unwrap(),1);
     assert_eq!(
         db.pragma_query_value(None, "quick_check", |row| row.get::<_, String>(0))
             .unwrap(),
@@ -708,8 +720,13 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
         );
     }
     // Triggers and indexes of other tables are unchanged; the rebuilt tables' own ones are back,
-    // with the new partial owner indexes.
+    // with the new partial owner indexes. Schema 47 drops agent reconciliation (SPEC-035 D6).
     let schema_after = schema_entries(db);
+    let dropped = [
+        "editing_jobs_reconciliation_run",
+        "sqlite_autoindex_agent_reconciliation_requests_1",
+        "sqlite_autoindex_agent_reconciliation_requests_2",
+    ];
     let rebuilt = [
         "conversation_version",
         "conversations_specification",
@@ -814,9 +831,12 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
         ]
         .map(str::to_owned),
     );
+    for name in dropped {
+        expected_names.remove(name);
+    }
     assert_eq!(names(&schema_after), expected_names);
     for entry in &schema_before {
-        if !rebuilt.contains(&entry.1.as_str()) {
+        if !rebuilt.contains(&entry.1.as_str()) && !dropped.contains(&entry.1.as_str()) {
             assert!(schema_after.contains(entry), "{entry:?} changed");
         }
     }
@@ -1773,6 +1793,23 @@ fn a_schema_25_linked_checkout_upgrades_with_no_trusted_project() {
 }
 
 /// Builds the preceding schema from its real upgrades, preserving the frozen baseline fixture.
+/// Applies the upgrades from schema `from` through `version` only, recording `version`, so a
+/// step's own effect is checked before a later step changes it.
+fn upgraded_through(scratch: &Scratch, from: i64, version: i64) -> Connection {
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    for step in &UPGRADES[(from - BASELINE_VERSION) as usize..(version - BASELINE_VERSION) as usize]
+    {
+        (step.apply)(&db).unwrap();
+    }
+    db.execute_batch(&format!(
+        "PRAGMA user_version={version}; COMMIT; PRAGMA foreign_keys=ON;"
+    ))
+    .unwrap();
+    db
+}
+
 fn populated_schema_26(scratch: &Scratch) {
     populated_schema_24(scratch);
     let db = database(&scratch.0);
@@ -1799,19 +1836,12 @@ fn specification_auto_accept_schema_26_upgrade_preserves_options_and_follows_def
         .unwrap();
         (owned_rows(&db), schema_entries(&db))
     };
-    let store = scratch.open().unwrap();
-    assert_eq!(owned_rows(&store.connection), before);
-    // Later upgrades add their own indexes; every existing one is kept unchanged, except the
-    // personal reservation index that schema 39 narrows to leave asks out.
-    let after = schema_entries(&store.connection);
-    assert!(
-        schema
-            .iter()
-            .filter(|(_, name, _)| name != "agent_personal_reservation")
-            .all(|entry| after.contains(entry))
-    );
+    let store = upgraded_through(&scratch, 26, 27);
+    assert_eq!(owned_rows(&store), before);
+    // Every existing index and trigger is kept unchanged.
+    let after = schema_entries(&store);
+    assert!(schema.iter().all(|entry| after.contains(entry)));
     let saved: String = store
-        .connection
         .query_row(
             "SELECT options FROM editing_specs WHERE specification_id='s1'",
             [],
@@ -1822,7 +1852,6 @@ fn specification_auto_accept_schema_26_upgrade_preserves_options_and_follows_def
     let options: crate::agent::scheduling::EditingOptions = serde_json::from_str(&saved).unwrap();
     assert!(options.fresh_context);
     let own: Option<bool> = store
-        .connection
         .query_row(
             "SELECT automatically_apply_edits FROM editing_specs WHERE specification_id='s1'",
             [],
@@ -1832,7 +1861,6 @@ fn specification_auto_accept_schema_26_upgrade_preserves_options_and_follows_def
     assert_eq!(own, None);
     assert!(
         store
-            .connection
             .execute(
                 "UPDATE editing_specs SET automatically_apply_edits=2 WHERE specification_id='s1'",
                 [],
@@ -1841,10 +1869,9 @@ fn specification_auto_accept_schema_26_upgrade_preserves_options_and_follows_def
     );
     assert_eq!(
         store
-            .connection
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        SCHEMA_VERSION
+        27
     );
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 26).unwrap(), StoreGeneration::Newer);
@@ -1901,8 +1928,8 @@ fn specification_auto_accept_upgrade_moves_alignment_json_approval_without_losin
             .unwrap();
             db.execute_batch("UPDATE editing_defaults SET options=json_set(options,'$.automatically_apply_edits',NULL);").unwrap();
         }
-        let store = scratch.open().unwrap();
-        let (saved, own): (String, Option<bool>) = store.connection.query_row(
+        let store = upgraded_through(&scratch, 26, 27);
+        let (saved, own): (String, Option<bool>) = store.query_row(
             "SELECT options,automatically_apply_edits FROM editing_specs WHERE specification_id='s1'", [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         ).unwrap();
@@ -1912,7 +1939,6 @@ fn specification_auto_accept_upgrade_moves_alignment_json_approval_without_losin
             options
         );
         let defaults: String = store
-            .connection
             .query_row("SELECT options FROM editing_defaults WHERE id=1", [], |r| {
                 r.get(0)
             })
@@ -2930,7 +2956,7 @@ fn schema_40_upgrade_stores_the_composer_recipient_in_place_of_the_mode() {
             "model",
             r#"{"mode":"comment","model":{"model":{"provider":"claude","model_id":"claude-sonnet-5-5"},"reasoning_effort":"high"},"automatically_apply_edits":null}"#,
             Some(
-                r#"{"model":{"model":{"provider":"claude","model_id":"claude-sonnet-5-5"},"reasoning_effort":"high"},"automatically_apply_edits":null,"to":{"kind":"chat"}}"#,
+                r#"{"model":{"model":{"provider":"claude","model_id":"claude-sonnet-5-5"},"reasoning_effort":"high"},"to":{"kind":"chat"}}"#,
             ),
         ),
         (
@@ -2941,7 +2967,7 @@ fn schema_40_upgrade_stores_the_composer_recipient_in_place_of_the_mode() {
         (
             "agent",
             r#"{"mode":"agent","model":null,"automatically_apply_edits":true}"#,
-            Some(r#"{"model":null,"automatically_apply_edits":true,"to":{"kind":"own_agent"}}"#),
+            Some(r#"{"model":null,"to":{"kind":"own_agent"},"access":"edit_automatically"}"#),
         ),
         (
             "request",
@@ -2953,7 +2979,9 @@ fn schema_40_upgrade_stores_the_composer_recipient_in_place_of_the_mode() {
         (
             "current",
             r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"automatically_apply_edits":false}"#,
-            None,
+            Some(
+                r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"access":"review_changes"}"#,
+            ),
         ),
     ];
     {
@@ -3420,9 +3448,155 @@ fn schema_46_upgrade_keeps_design_places_and_admits_points_and_close_ups() {
         "an unknown kind is refused"
     );
     assert!(
-        db.execute("UPDATE design_pictures SET place=25", []).is_err(),
+        db.execute("UPDATE design_pictures SET place=25", [])
+            .is_err(),
         "a close-up names place 1 to 24"
     );
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 45).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 47 (SPEC-035 D4, D6): a stored choice's own automatic edit approval becomes its access
+/// (`true` → Edit automatically, `false` → Review changes); without one, its specification's own
+/// approval is carried over; a choice that already names an access or is not JSON is kept. The
+/// per-specification column, the conflict policy of saved options and agent reconciliation are
+/// dropped; jobs keep their rows, and a schema 46 build refuses the upgraded store.
+#[test]
+fn schema_47_upgrade_carries_edit_approval_into_access_and_drops_reconciliation() {
+    let scratch = Scratch::new("access-upgrade");
+    populated_schema_31(&scratch);
+    let rows = [
+        (
+            "own-true",
+            r#"{"to":{"kind":"own_agent"},"model":null,"automatically_apply_edits":true}"#,
+        ),
+        (
+            "own-false",
+            r#"{"to":{"kind":"own_agent"},"model":null,"automatically_apply_edits":false}"#,
+        ),
+        (
+            "own-null",
+            r#"{"to":{"kind":"chat"},"model":null,"automatically_apply_edits":null}"#,
+        ),
+        ("absent", r#"{"to":{"kind":"chat"},"model":null}"#),
+        (
+            "current",
+            r#"{"to":{"kind":"chat"},"model":null,"access":"full_access","automatically_apply_edits":false}"#,
+        ),
+        ("invalid", r#"{"to":"#),
+    ];
+    let jobs = {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..46 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        for (id, preferences) in rows {
+            db.execute(
+                "INSERT INTO conversations(id,specification_id,title,scope,composer_preferences)
+                 VALUES(?1,'s1','t','global',?2)",
+                [format!("c-{id}"), preferences.to_owned()],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO drafts(id,specification_id,revision,scope,composer_preferences)
+                 VALUES(?1,'s1',1,'global',?2)",
+                [format!("u-{id}"), preferences.to_owned()],
+            )
+            .unwrap();
+        }
+        db.execute_batch(
+            "UPDATE editing_specs SET automatically_apply_edits=1,
+                 options='{\"default_mode\":\"ParallelSessions\",\"conflict_policy\":\"CleanMerge\",\"fresh_context\":true,\"worker_model\":null,\"worker_reasoning\":null}'
+                 WHERE specification_id='s1';
+             UPDATE editing_jobs SET reconciliation_run_id='r1',reconciliation_proposal_id='p1';
+             INSERT INTO agent_reconciliation_requests VALUES('r1','p1','r1',NULL,NULL);
+             PRAGMA user_version=46; COMMIT; PRAGMA foreign_keys=ON;",
+        )
+        .unwrap();
+        db.query_row(
+            "SELECT json_group_array(json_array(id,state,input,digest,ordinal)) FROM editing_jobs",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    let stored = |table: &str, id: &str| -> String {
+        db.query_row(
+            &format!("SELECT composer_preferences FROM {table} WHERE id=?1"),
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    for (table, prefix) in [("conversations", "c"), ("drafts", "u")] {
+        let id = |name: &str| format!("{prefix}-{name}");
+        for (name, access) in [
+            ("own-true", crate::agent::Access::EditAutomatically),
+            ("own-false", crate::agent::Access::ReviewChanges),
+            // Without its own approval, the specification's carries over.
+            ("own-null", crate::agent::Access::EditAutomatically),
+            ("absent", crate::agent::Access::EditAutomatically),
+        ] {
+            let text = stored(table, &id(name));
+            assert!(
+                !text.contains("automatically_apply_edits"),
+                "{table} {name}: {text}"
+            );
+            let preferences: crate::conversations::ComposerPreferences =
+                serde_json::from_str(&text).unwrap();
+            assert_eq!(preferences.access, Some(access), "{table} {name}");
+            assert!(!preferences.commands_allowed, "{table} {name}");
+        }
+        assert_eq!(stored(table, &id("current")), rows[4].1, "{table}");
+        assert_eq!(stored(table, &id("invalid")), rows[5].1, "{table}");
+    }
+    let options: String = db
+        .query_row(
+            "SELECT options FROM editing_specs WHERE specification_id='s1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!options.contains("conflict_policy"), "{options}");
+    assert!(
+        serde_json::from_str::<crate::agent::scheduling::EditingOptions>(&options)
+            .unwrap()
+            .fresh_context
+    );
+    let defaults: String = db
+        .query_row(
+            "SELECT options FROM editing_defaults WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!defaults.contains("conflict_policy"), "{defaults}");
+    assert_eq!(
+        db.query_row(
+            "SELECT json_group_array(json_array(id,state,input,digest,ordinal)) FROM editing_jobs",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap(),
+        jobs
+    );
+    let remaining: i64 = db
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM pragma_table_info('editing_specs')
+                     WHERE name='automatically_apply_edits')
+                  + (SELECT COUNT(*) FROM pragma_table_info('editing_jobs')
+                     WHERE name LIKE 'reconciliation%')
+                  + (SELECT COUNT(*) FROM sqlite_schema
+                     WHERE name IN ('agent_reconciliation_requests','editing_jobs_reconciliation_run'))",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining, 0);
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 46).unwrap(), StoreGeneration::Newer);
 }

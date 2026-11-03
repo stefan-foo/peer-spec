@@ -32,9 +32,7 @@ const lookAgainEntry = "Look again at the result";
  * carries no footnote. The menu keeps its width and height while the choice changes: Reasoning is
  * there for models that offer it (a lone level is shown selected and quiet) and invisible copies of
  * every level set reserve the room of the largest (SPEC-021 D5). Choosing a model or level saves the
- * discussion's own selection and leaves the Settings defaults alone. The approval mode of the model's
- * provider is its own chip in the composer row (`ComposerApprovals`), a provider setting and not a
- * choice of this message. The launch discovers the models (SPEC-014 D12); until a
+ * discussion's own selection and leaves the Settings defaults alone. The launch discovers the models (SPEC-014 D12); until a
  * discovery settled with models the menu offers to load them. Discovery never happens because a
  * composer rendered. The composer shows it only when the message goes to an agent. One model at one
  * level is plain text without a menu. A design request to your own agent adds its look-again

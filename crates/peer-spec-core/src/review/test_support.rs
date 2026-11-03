@@ -223,13 +223,10 @@ impl ProposalFixture {
         change(&crate::agent::workspace::prepare_held_for_test(
             &app.core, &run,
         ));
-        crate::agent::output::FinalOutput::parse(
-            "Revised the files. The changes are in review.",
-            false,
-        )
-        .unwrap()
-        .commit(&app.core, &run)
-        .unwrap();
+        crate::agent::output::FinalOutput::parse("Revised the files. The changes are in review.")
+            .unwrap()
+            .commit(&app.core, &run)
+            .unwrap();
         let summary = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
         app.read_proposal(&summary.proposal_id).unwrap()
     }

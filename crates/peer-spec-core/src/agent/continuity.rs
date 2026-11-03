@@ -3,8 +3,8 @@
 //! A context's binding is a provider context reference: the provider that owns it and its thread
 //! identifier, with the provider's boundary record stored opaquely (Codex: `codex::boundary`). A
 //! context bound to one provider is never resumed by another (D22). Its owner is the discussion
-//! (`agent_contexts`), the Single worker (`editing_specs`), a reconciliation request or an ask
-//! beside the discussion's turn (`agent_asks`).
+//! (`agent_contexts`), the Single worker (`editing_specs`) or an ask beside the discussion's turn
+//! (`agent_asks`).
 use super::{AgentRun, ModelRef, capture::Capture, policy};
 use crate::WorkbenchError;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -18,7 +18,8 @@ CREATE TABLE agent_continuity (
 
 /// Schema 11 → 12:
 ///
-/// - the containment policy version each context (discussion, Single worker or reconciliation)
+/// - the containment policy version each context (discussion, Single worker, at the time also a
+///   reconciliation)
 ///   runs under (D20). Every existing context ran under the initial policy, version 1, which the
 ///   column default backfills; [`pending`] names the version of every new context;
 /// - the provider of each bound context (D22), the [`ProviderKind::id`](super::ProviderKind::id)
@@ -206,8 +207,9 @@ impl Continuation {
     }
 
     /// Keeps a verified session when its boundary matches, or replays the local transcript into
-    /// a new session when only extension MCP servers changed. All other boundary changes fail
-    /// closed. The old durable binding stays intact until the replacement session is verified.
+    /// a new session when only the extension MCP servers or full access ([`mark_access`],
+    /// SPEC-035 D2) changed. All other boundary changes fail closed. The old durable binding
+    /// stays intact until the replacement session is verified.
     pub(super) fn for_extension_boundary(self, requested: &Value) -> Result<Self, WorkbenchError> {
         let Some(previous) = &self.boundary else {
             return Ok(self);
@@ -215,18 +217,41 @@ impl Continuation {
         if previous == requested {
             return Ok(self);
         }
-        let without_servers = |boundary: &Value| -> Result<Value, WorkbenchError> {
+        let without_replaceable = |boundary: &Value| -> Result<Value, WorkbenchError> {
             let mut boundary = boundary.clone();
-            boundary
-                .as_object_mut()
-                .ok_or_else(refused)?
-                .remove("mcp_servers");
+            let object = boundary.as_object_mut().ok_or_else(refused)?;
+            object.remove("mcp_servers");
+            object.remove(FULL_ACCESS);
             Ok(boundary)
         };
-        if without_servers(previous)? != without_servers(requested)? {
+        if without_replaceable(previous)? != without_replaceable(requested)? {
             return Err(refused());
         }
         Ok(Self::new_context())
+    }
+}
+
+/// The boundary key of a context bound under full access (SPEC-035 D2). Turning full access on
+/// or off changes what the provider's session may do, so it replaces the context; the discussion
+/// is replayed into the new one. A context bound without it records no key, as before Access.
+pub(super) const FULL_ACCESS: &str = "full_access";
+
+/// Records `access` in a requested `boundary`: the [`FULL_ACCESS`] key under full access, nothing
+/// otherwise, so review changes and edit automatically share one context.
+pub(super) fn mark_access(boundary: &mut Value, access: super::Access) {
+    if access.is_full() {
+        boundary[FULL_ACCESS] = json!(true);
+    }
+}
+
+/// The access a context's recorded `boundary` was bound under, as far as its provider session
+/// tells (Compact now resumes the session as it was bound): full access, or review changes for
+/// every other level. Reads the key at the top or, for a Codex record, in its `requested` part.
+pub(super) fn bound_access(boundary: &Value) -> super::Access {
+    if boundary[FULL_ACCESS] == true || boundary["requested"][FULL_ACCESS] == true {
+        super::Access::FullAccess
+    } else {
+        super::Access::ReviewChanges
     }
 }
 
@@ -249,20 +274,9 @@ pub(super) fn load(
         [&run.run_id],
         |r| r.get(0),
     )?;
-    let reconciliation: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_reconciliation_requests WHERE run_id=?1)",
-        [&run.run_id],
-        |r| r.get(0),
-    )?;
     let ask = super::asks::provider_thread(connection, &run.run_id)?;
     let owner: Option<String> = if let Some(thread) = ask {
         thread
-    } else if reconciliation {
-        connection.query_row(
-            "SELECT provider_thread_id FROM agent_reconciliation_requests WHERE run_id=?1",
-            [&run.run_id],
-            |r| r.get(0),
-        )?
     } else if worker {
         connection.query_row("SELECT worker_provider_thread_id FROM editing_specs WHERE specification_id=?1 AND worker_context_id=?2",params![run.specification_id,run.context_id],|r|r.get(0))?
     } else {
@@ -379,18 +393,8 @@ pub(super) fn bind(
         [&run.run_id],
         |r| r.get(0),
     )?;
-    let reconciliation: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_reconciliation_requests WHERE run_id=?1)",
-        [&run.run_id],
-        |r| r.get(0),
-    )?;
     let changed = if super::asks::is_ask(&transaction, &run.run_id)? {
         super::asks::bind(&transaction, &run.run_id, id)?
-    } else if reconciliation {
-        transaction.execute(
-            "UPDATE agent_reconciliation_requests SET provider_thread_id=?2 WHERE run_id=?1",
-            params![run.run_id, id],
-        )?
     } else if worker {
         transaction.execute("UPDATE editing_specs SET worker_provider_thread_id=?3 WHERE specification_id=?1 AND worker_context_id=?2",params![run.specification_id,run.context_id,id])?
     } else {
@@ -536,12 +540,16 @@ pub(super) fn clear_pending(connection: &Connection, run: &AgentRun) -> Result<(
     Ok(())
 }
 
-/// Worker and reconciliation names never rename the originating private discussion.
+/// Worker names never rename the originating private discussion.
 pub(super) fn owns_discussion(
     connection: &Connection,
     run: &AgentRun,
 ) -> Result<bool, WorkbenchError> {
-    Ok(!connection.query_row("SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND mode='SingleWorker') OR EXISTS(SELECT 1 FROM agent_reconciliation_requests WHERE run_id=?1)",[&run.run_id],|r|r.get::<_,bool>(0))?)
+    Ok(!connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND mode='SingleWorker')",
+        [&run.run_id],
+        |r| r.get::<_, bool>(0),
+    )?)
 }
 
 #[cfg(test)]

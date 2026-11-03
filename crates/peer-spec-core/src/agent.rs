@@ -30,7 +30,6 @@ mod probe;
 pub mod prompts;
 mod providers;
 mod questions;
-mod reconciliation;
 pub mod refinement;
 pub(crate) mod repository;
 mod requests;
@@ -84,7 +83,7 @@ pub use limits::{
 pub(crate) use ownership::RunLease;
 #[cfg(test)]
 pub(crate) use persistence::publish_run;
-pub(crate) use persistence::{load as load_run, recover};
+pub(crate) use persistence::{adopt_agent_edits, load as load_run, recover, save_access_seed};
 pub(crate) use persistence::{repair_default_model, saved_default_model};
 pub(crate) use policy::CONTAINMENT_POLICY_VERSION;
 pub use policy::{
@@ -949,26 +948,6 @@ impl Workbench {
         Ok(program)
     }
 
-    /// The "Allow Claude Code to run commands" setting (SPEC-016 DD-08): saved value (by default
-    /// on only where this OS confines the commands, SPEC-026 D9) and whether it does. Reads the
-    /// settings file only.
-    pub fn claude_code_commands(&self) -> Result<ClaudeCodeCommands, WorkbenchError> {
-        let saved = persistence::settings_at(self.core.directory())?;
-        Ok(ClaudeCodeCommands {
-            enabled: saved.claude_commands,
-            sandboxed: crate::platform::command_sandbox().is_some(),
-        })
-    }
-
-    /// Saves whether Claude Code turns may run commands, keeping every other setting. The next
-    /// Claude Code turn uses it; a running turn keeps its tools. Publishes
-    /// [`crate::ChangeKind::SettingsChanged`].
-    pub fn save_claude_code_commands(&self, enabled: bool) -> Result<(), WorkbenchError> {
-        let state = self.writer()?;
-        persistence::save_claude_commands(&state.store, enabled)?;
-        state.publish_settings_changed(SettingsArea::Agent)
-    }
-
     /// Whether `provider`'s turns may use the web (SPEC-026 D6): Codex's web search, Claude Code's
     /// web search and fetch tools. On unless turned off. Reads the settings file only.
     pub fn provider_web_access(&self, provider: ProviderKind) -> Result<bool, WorkbenchError> {
@@ -988,30 +967,19 @@ impl Workbench {
         state.publish_settings_changed(SettingsArea::Agent)
     }
 
-    /// Who decides the approval requests of `provider`'s discussion turns ([`ApprovalMode`], ask
-    /// unless changed) and the modes it offers. Reads the settings file only.
-    pub fn provider_approvals(
-        &self,
-        provider: ProviderKind,
-    ) -> Result<ProviderApprovals, WorkbenchError> {
-        let mode = persistence::settings_at(self.core.directory())?.approval_mode(provider)?;
-        Ok(ProviderApprovals::new(provider, mode))
+    /// The access new discussions start with (SPEC-035 D2, `[agent] access`): review changes
+    /// until a discussion or Settings chooses another level. Reads the settings file only.
+    pub fn access_seed(&self) -> Result<Access, WorkbenchError> {
+        Ok(persistence::settings_at(self.core.directory())?.access)
     }
 
-    /// Saves `provider`'s approval mode, keeping every other setting; a mode the provider does not
-    /// offer is refused with [`WorkbenchError::InvalidInput`]. Switching between ask and full
-    /// access applies to the next approval request, also in a running turn; auto review, which the
-    /// provider launches with, applies from the next turn. Publishes
-    /// [`crate::ChangeKind::SettingsChanged`].
-    pub fn save_provider_approval_mode(
-        &self,
-        provider: ProviderKind,
-        mode: ApprovalMode,
-    ) -> Result<ProviderApprovals, WorkbenchError> {
+    /// Saves the access new discussions start with, keeping every other setting (Settings ›
+    /// Agent › Access, the only place that can seed full access). Discussions that chose their
+    /// own level keep it. Publishes [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_access_seed(&self, access: Access) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
-        persistence::save_approval_mode(&state.store, provider, mode)?;
-        state.publish_settings_changed(SettingsArea::Agent)?;
-        Ok(ProviderApprovals::new(provider, mode))
+        persistence::save_access_seed(&state.store, access)?;
+        state.publish_settings_changed(SettingsArea::Agent)
     }
 
     /// Marks the provider's held account limits stale after its settings were saved, since they
@@ -1688,7 +1656,9 @@ impl Workbench {
             [run_id],
         )?;
         if changed == 0 {
-            return Err(WorkbenchError::Conflict("The capacity retry is no longer waiting.".into()));
+            return Err(WorkbenchError::Conflict(
+                "The capacity retry is no longer waiting.".into(),
+            ));
         }
         persistence::publish_run(&state, run_id)
     }

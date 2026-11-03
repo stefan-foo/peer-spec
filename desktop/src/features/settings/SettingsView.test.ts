@@ -122,14 +122,12 @@ describe("full-window Settings", () => {
       "Plugins",
       "Skills",
       "Web access",
-      "Approvals",
       "Protection",
       "Check protection",
     ]) {
       expect(found(provider)).toEqual(["Providers"]);
     }
     for (const provider of [
-      "Allow Claude Code to run commands",
       "Usage limits",
       "Refresh limits",
       "Check again",
@@ -143,7 +141,7 @@ describe("full-window Settings", () => {
     for (const models of ["Default models", "Discussions", "Diagram repair", "Refresh models"]) {
       expect(found(models)).toEqual(["Models"]);
     }
-    for (const agent of ["Conflict handling", "Auto-accept edits", "Let others talk to my agent"]) {
+    for (const agent of ["Agent mode for new specifications", "Let others talk to my agent"]) {
       expect(found(agent)).toEqual(["Agent"]);
     }
     // The refiner's model is a default model; its instructions are a prompt.
