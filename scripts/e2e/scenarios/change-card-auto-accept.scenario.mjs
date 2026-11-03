@@ -141,6 +141,18 @@ export async function run(app) {
   await window.screenshot("08-changed-only-elsewhere");
   await window.clickByName("Review", { role: "button" });
   await window.waitForSelector(".proposal-review-outside-row");
+  // No specification file changed: the dialog is its file list, as tall as that list, with no diff pane.
+  const sizes = JSON.parse(await window.evaluate(`JSON.stringify((() => {
+    const height = (selector) => document.querySelector(selector)?.getBoundingClientRect().height ?? null;
+    return {
+      dialog: height(".proposal-review"),
+      body: height(".proposal-review-body"),
+      panes: height(".proposal-review-panes"),
+      files: height(".proposal-review-files"),
+      pane: document.querySelector(".proposal-review-file") !== null,
+    };
+  })())`));
+  if (sizes.pane || sizes.dialog > 400) throw new StepFailure(`The review of a change outside the specification is ${JSON.stringify(sizes)}; expected a dialog as tall as its file list without a diff pane.`);
   await window.screenshot("09-review-only-elsewhere");
   await window.press("Escape");
 }
