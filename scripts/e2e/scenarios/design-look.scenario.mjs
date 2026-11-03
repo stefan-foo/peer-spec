@@ -14,7 +14,7 @@ import { fixtureSpecification } from "./agent-edit.mjs";
 import { ask, installFakeProvider } from "./fake-provider.mjs";
 import { addFixtureProject } from "./fixture-project.mjs";
 import { TRANSCRIPT, openDiscussionRow, transcriptShows } from "./conversation-steps.mjs";
-import { SELECT, installSelectFixture } from "./design-steps.mjs";
+import { SELECT, installSelectFixture, openDesign } from "./design-steps.mjs";
 
 export const name = "design-look";
 export const description =
@@ -48,6 +48,7 @@ export async function run(app) {
     { emit: { method: "item/completed", params: { ...THREAD, item: { ...LOOK, status: "completed", result: "${/mcp_result}" } } } },
   ] });
   const specification = await fixtureSpecification(window);
+  await openDesign(window, SELECT);
   await ask(window, specification.id, QUESTION, undefined, { answerOnly: false });
   await openDiscussionRow(window, QUESTION);
   await transcriptShows(window, ANSWER);

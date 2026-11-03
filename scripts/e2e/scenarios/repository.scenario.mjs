@@ -258,8 +258,8 @@ async function checkBranchCreation(window) {
   await window.screenshot("05-new-branch");
   // Escape leaves the form and keeps the popover.
   await window.press("Escape");
-  await window.waitUntil("Escape to return from the form to the list", () =>
-    window.evaluate(`document.querySelector(".repository-new-branch") === null && document.querySelector(".repository-popover") !== null && document.querySelector('.repository-popover [role="listbox"]') !== null`),
+  await window.waitUntil("Escape to return from the form to the search with its Create branch offer", () =>
+    window.evaluate(`document.querySelector(".repository-new-branch") === null && document.querySelector(".repository-popover") !== null && document.querySelector(".repository-create-row") !== null`),
   );
   await window.waitUntil("the search to take the focus again", () =>
     window.evaluate(`document.activeElement?.getAttribute("aria-label") === "Find branch"`),

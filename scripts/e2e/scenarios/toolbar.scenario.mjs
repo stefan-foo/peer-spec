@@ -85,8 +85,8 @@ async function checkViewMenu(window) {
   });
   const entries = await window.evaluate(viewMenuEntries);
   const labels = entries.map((entry) => entry.label);
-  const expected = ["Read", "Source", "Zoom out", "Zoom in", "Actual size", "Find in document", "Open in editor"];
-  if (JSON.stringify(labels.slice(0, 7)) !== JSON.stringify(expected) || !labels[7]?.startsWith("Reveal in ") || labels.length !== 8) {
+  const expected = ["Read", "Source", "Zoom out", "Zoom in", "Actual size", "Find in document", "Export as PDF…", "Print…", "Open in editor"];
+  if (JSON.stringify(labels.slice(0, 9)) !== JSON.stringify(expected) || !labels[9]?.startsWith("Reveal in ") || labels.length !== 10) {
     throw new StepFailure(`The View menu lists ${labels.join(" · ")}; expected ${expected.join(" · ")} · Reveal in …`);
   }
   if (entries[4].detail !== "100%") throw new StepFailure(`The View menu shows zoom ${entries[4].detail}; expected 100%.`);
