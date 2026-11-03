@@ -47,3 +47,14 @@ merged into it again once its validation finishes.
   - Check the popover in screenshots `00`, `04`, `05`, `09` and `10`.
   - Check that the ContextMenu key doesn't open a native menu.
   - Check where the popover lands when the navigator is hidden.
+
+**Second opinion on the removals** (Fable, 2026-11-03, while the owner was away). Items 1–11 stay removed, and conflict
+handling goes ahead.
+
+- **Restored:**
+  - the "Applying" heading on the work line;
+  - the "Read only" tooltip;
+  - "Nothing needs your attention" in the agent status popover.
+- **For T8:** check that the composer still says when no provider can answer, since the "No provider is on" notice is gone.
+- **For the owner, optional:** a small after-thumbnail on design file rows of the change card. It is not needed, because
+  Design mode shows the result in place.
