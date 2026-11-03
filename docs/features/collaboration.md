@@ -108,10 +108,10 @@ With **Apply agent edits automatically** off it waits in the host's review. Only
 the host reverts an applied suggestion; a joined specification offers no Undo. Both sides need
 this version of Peer Spec.
 
-**Edit automatically in a shared specification.** The host's agent at Edit automatically or Full
-access edits the specification in place; when its turn ends every guest gets the changed files at
+**Apply directly in a shared specification.** The host's agent with Apply directly (or at Full
+access) edits the specification in place; when its turn ends every guest gets the changed files at
 once, and the host's Undo reaches them the same way. A guest's agent never edits a joined
-specification in place: it works in its own copy, and at Edit automatically or Full access its
+specification in place: it works in its own copy, and with Apply directly (or at Full access) its
 change is sent to the host as soon as the turn ends, without a review on the guest's side; then the
 host's **Apply agent edits automatically** and the checks above decide it. Edits the host's app
 writes while the host's agent works (a guest's edit, an accepted suggestion, the host's own typing)

@@ -18,7 +18,7 @@ import { editProjectionAt } from "./mentionProjection";
 import { chat, ownAgent, personAgent } from "./recipient";
 
 const draft: Draft = {
-  composer_preferences: { to: ownAgent, model: null, access: null, commands_allowed: false },
+  composer_preferences: { to: ownAgent, model: null, mode: null, specification_changes: null, commands_allowed: false },
   scope: "Global",
   visibility: "Everyone",
   id: "d1",
@@ -48,7 +48,13 @@ const state: ComposerState = {
   ask: null,
   turn_answers_only: false,
   unsandboxed_commands: false,
-  access: "review_changes",
+  mode: "ask",
+  mode_overridden: false,
+  default_mode: "ask",
+  auto_review_unavailable: null,
+  specification_changes: "review",
+  specification_changes_overridden: false,
+  default_specification_changes: "review",
   commands_allowed: false,
   to_notice: null,
   to_unavailable: null,
@@ -621,14 +627,18 @@ describe("the Access chip", () => {
     return { session, preferences };
   }
 
-  it("shows the access the core says the next turn runs at until the discussion chooses its own, and saves the choice", async () => {
-    const { session, preferences } = await accessSession({ ...state, access: "edit_automatically" });
-    expect(session.getSnapshot().access).toBeNull();
-    expect(session.getSnapshot().knownAccess).toBe("edit_automatically");
-    session.setAccess("full_access");
-    expect(session.getSnapshot().access).toBe("full_access");
+  it("shows what the core says the next turn runs in until the discussion chooses its own, and saves the choice", async () => {
+    const { session, preferences } = await accessSession({ ...state, default_mode: "auto_review", mode: "auto_review" });
+    expect(session.getSnapshot().mode).toBeNull();
+    expect(session.getSnapshot().knownAccess).toMatchObject({ default_mode: "auto_review", specification_changes: "review" });
+    session.setMode("full_access");
+    session.setSpecificationChanges("apply_directly");
+    expect(session.getSnapshot()).toMatchObject({ mode: "full_access", specificationChanges: "apply_directly" });
     await session.save();
-    expect(preferences.at(-1)).toMatchObject({ access: "full_access", commands_allowed: false });
+    expect(preferences.at(-1)).toMatchObject({ mode: "full_access", specification_changes: "apply_directly", commands_allowed: false });
+    session.useDefaultAccess();
+    await session.save();
+    expect(preferences.at(-1)).toMatchObject({ mode: null, specification_changes: null });
   });
 
   it("takes the commands allowance from the core's answer and can only turn it off", async () => {
@@ -797,7 +807,7 @@ describe("the To chip", () => {
     expect(session.getProjection()).toEqual({ text: "look", mentions: [] });
     session.setTo(chat);
     await session.save();
-    expect(preferences.at(-1)).toEqual({ to: chat, model: null, access: null, commands_allowed: false });
+    expect(preferences.at(-1)).toEqual({ to: chat, model: null, mode: null, specification_changes: null, commands_allowed: false });
   });
 
   it("takes your agent silently when the core moved To from an unreachable person's agent (D10, SPEC-035 A12)", async () => {

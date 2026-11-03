@@ -10,6 +10,8 @@ import type { HostState } from "../../ipc/appInfo";
 import { currentPlatform } from "../../theme/platform";
 import type { AppearanceModel } from "../../theme/useAppearance";
 import { AboutSettings } from "./AboutSettings";
+import { specificationChangesChoices } from "./accessChoices";
+import { specificationChangesLabel } from "./AgentAccessSettings";
 import { AgentPage } from "./AgentPage";
 import { ExtensionsSettings, extensionsSearchTerms } from "./ExtensionsSettings";
 import { GeneralSettings } from "./GeneralSettings";
@@ -89,10 +91,8 @@ const sections: ReadonlyArray<SectionDefinition> = [
     id: "agent",
     title: "Agent",
     names: [
-      "Access",
-      "Review changes",
-      "Edit automatically",
-      "Full access",
+      specificationChangesLabel,
+      ...specificationChangesChoices.map((choice) => choice.label),
       "Instructions",
       "Other people",
       "Let others talk to my agent",
