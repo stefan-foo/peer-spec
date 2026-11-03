@@ -19,10 +19,11 @@
 //! only its message's pictures ([`DesignRequestContext::request_digest`],
 //! [`DesignRequestContext::pictures_digest`]).
 use super::requests::{
-    DesignAction, DesignPlaceBox, DesignPlaceTarget, DesignViewport, StoredBlocked,
-    StoredRequestPlace, stored_request,
+    DesignAction, DesignPlaceBox, DesignPlaceComponent, DesignPlaceTarget, DesignViewport,
+    StoredBlocked, StoredRequestPlace, stored_request,
 };
 use super::source_map::SourceMap;
+use crate::design_protocol::PlaceReason;
 use crate::WorkbenchError;
 use crate::agent::AgentActionIntent;
 use crate::anchors::StandIn;
@@ -34,8 +35,10 @@ use std::path::{Path, PathBuf};
 
 /// Who computed a place's accessible role and name: the probe, from the element's markup.
 const ACCESSIBILITY_SOURCE: &str = "Peer Spec";
-/// What a close-up of a point or area shows, as the agent reads it (SPEC-034 D8).
-const CLOSE_UP_SHOWS: &str = "a close-up of the numbered point or area on the screen";
+/// What a close-up of a place shows, as the agent reads it (SPEC-034 D8; a pointed element's
+/// close-up shows its component).
+const CLOSE_UP_SHOWS: &str =
+    "a close-up of the numbered place on the screen (for a pointed element, its whole component)";
 
 /// The `peerspec_design_request` entry of a turn, frozen in its capture.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -331,6 +334,10 @@ pub(crate) struct PlaceContext {
     pub element: Option<ElementContext>,
     /// The element's full range in the screen's revision; `None` for a screen or an area.
     pub source: Option<SourceRangeContext>,
+    /// The component around the element (design §6); absent for a screen, an area, a place
+    /// kept without one and captures frozen before components existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<ComponentContext>,
     /// Where a point is, in CSS pixels of the request's viewport (SPEC-034 D8); absent for every
     /// other place. Captures frozen before points existed have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -368,6 +375,48 @@ pub(crate) struct ElementContext {
     pub path: Vec<String>,
     pub text: String,
     pub stand_in: Option<StandIn>,
+}
+
+/// The nearest component around a pointed element as the agent receives it: what the page
+/// showed of it, its full range in the screen's revision and where the element sits in it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ComponentContext {
+    /// The component's tag in the page.
+    pub tag: String,
+    pub role: String,
+    /// Its accessible name, or its first heading or caption.
+    pub name: String,
+    /// How many child elements it has (a table: its rows).
+    pub children: u32,
+    #[serde(rename = "box")]
+    pub bounds: DesignPlaceBox,
+    /// The component's full range, or that of its nearest ancestor in the file when
+    /// `source_note` says it has no place of its own.
+    pub source: SourceRangeContext,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_note: Option<String>,
+    /// The table cell the element is or is in, when the component is its table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<CellContext>,
+    /// Which of the component's children holds the element, when it is not a cell or the
+    /// component itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<ItemContext>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CellContext {
+    pub row: u32,
+    pub column: u32,
+    pub row_header: String,
+    pub column_header: String,
+}
+
+/// The element's child of the component: number `index` (from 1) of `of`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ItemContext {
+    pub index: u32,
+    pub of: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -532,7 +581,7 @@ fn place_context(
         }),
         _ => None,
     };
-    let (kind, element, source, bounds) = match &place.target {
+    let (kind, element, source, component, bounds) = match &place.target {
         DesignPlaceTarget::Element { stand_in, .. } | DesignPlaceTarget::Point { stand_in, .. } => {
             let mut own = landmarks.tag.clone();
             if let Some(id) = &landmarks.id {
@@ -545,6 +594,18 @@ fn place_context(
             }
             let mut path = landmarks.path.clone();
             path.push(own);
+            let bytes = retained_source(directory, place.anchor.original_revision())?;
+            let text = std::str::from_utf8(&bytes).map_err(|_| {
+                WorkbenchError::RecoveryRequired("A retained design is not UTF-8.".into())
+            })?;
+            let map = SourceMap::parse(text)
+                .map_err(|error| WorkbenchError::RecoveryRequired(error.to_string()))?;
+            let component = place
+                .details
+                .component
+                .as_ref()
+                .map(|component| component_context(&map, component))
+                .transpose()?;
             (
                 if point.is_some() { "Point" } else { "Element" },
                 Some(ElementContext {
@@ -553,13 +614,22 @@ fn place_context(
                     text: landmarks.text_excerpt.clone(),
                     stand_in: stand_in.clone(),
                 }),
-                Some(element_range(directory, place)?),
+                Some(
+                    range_at(
+                        &map,
+                        place.anchor.range().start(),
+                        "A design place is not a start tag of its revision.",
+                    )?
+                    .1,
+                ),
+                component,
                 place.details.bounds,
             )
         }
-        DesignPlaceTarget::Screen => ("Screen", None, None, None),
+        DesignPlaceTarget::Screen => ("Screen", None, None, None, None),
         DesignPlaceTarget::Area { region } => (
             "Area",
+            None,
             None,
             None,
             Some(DesignPlaceBox {
@@ -582,6 +652,7 @@ fn place_context(
         },
         element,
         source,
+        component,
         point,
         bounds,
         styles: place.details.styles.clone(),
@@ -593,28 +664,68 @@ fn place_context(
     })
 }
 
-/// The full range and lines of an element place in its retained revision.
-fn element_range(
-    directory: &Path,
-    place: &StoredRequestPlace,
-) -> Result<SourceRangeContext, WorkbenchError> {
-    let bytes = retained_source(directory, place.anchor.original_revision())?;
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|_| WorkbenchError::RecoveryRequired("A retained design is not UTF-8.".into()))?;
-    let map = SourceMap::parse(text)
-        .map_err(|error| WorkbenchError::RecoveryRequired(error.to_string()))?;
-    let element = usize::try_from(place.anchor.range().start())
+/// The element whose start tag is at `offset` in `map` and its full range and lines; `missing`
+/// is the error when there is none.
+fn range_at<'m>(
+    map: &'m SourceMap<'_>,
+    offset: u64,
+    missing: &str,
+) -> Result<(&'m super::source_map::SourceElement, SourceRangeContext), WorkbenchError> {
+    let element = usize::try_from(offset)
         .ok()
         .and_then(|offset| map.element_at(offset))
-        .ok_or_else(|| {
-            WorkbenchError::RecoveryRequired(
-                "A design place is not a start tag of its revision.".into(),
-            )
-        })?;
+        .ok_or_else(|| WorkbenchError::RecoveryRequired(missing.into()))?;
     let range = element.full_range();
     let lines = map.lines(element);
-    Ok(SourceRangeContext {
-        bytes: [range.start as u64, range.end as u64],
-        lines: [lines.first, lines.last],
+    Ok((
+        element,
+        SourceRangeContext {
+            bytes: [range.start as u64, range.end as u64],
+            lines: [lines.first, lines.last],
+        },
+    ))
+}
+
+/// The component of a place as the agent reads it, its range resolved in the place's revision
+/// `map`. A component without a place of its own (made by script or added by the browser) has
+/// the range of its nearest ancestor in the file, which `source_note` says.
+fn component_context(
+    map: &SourceMap<'_>,
+    component: &DesignPlaceComponent,
+) -> Result<ComponentContext, WorkbenchError> {
+    let (element, source) = range_at(
+        map,
+        component.offset,
+        "A design place's component is not a start tag of its revision.",
+    )?;
+    let why = match component.reason {
+        PlaceReason::Own => None,
+        PlaceReason::ScriptMade => Some("was made by the design's script"),
+        PlaceReason::BrowserAdded => Some("was added by the browser"),
+    };
+    Ok(ComponentContext {
+        tag: component.tag.clone(),
+        role: component.role.clone(),
+        name: component.name.clone(),
+        children: component.children,
+        bounds: component.bounds,
+        source,
+        source_note: why.map(|why| {
+            format!(
+                "The <{}> component {why} and is not in the file: source is the range of its nearest ancestor in the file, <{}>.",
+                component.tag,
+                element.tag()
+            )
+        }),
+        cell: component.cell.as_ref().map(|cell| CellContext {
+            row: cell.row,
+            column: cell.column,
+            row_header: cell.row_header.clone(),
+            column_header: cell.column_header.clone(),
+        }),
+        item: component.item.map(|index| ItemContext {
+            index,
+            of: component.children,
+        }),
     })
 }
