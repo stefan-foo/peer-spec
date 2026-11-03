@@ -1,6 +1,6 @@
 //! Composer choices belong to a discussion independently of its message/draft versions.
 use super::{conflict, deletion, load_draft, required_conversation, required_draft};
-use crate::agent::Access;
+use crate::agent::{AgentMode, SpecificationChanges};
 use crate::{Workbench, WorkbenchError, preferences::InlineChatDefaults};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -27,18 +27,24 @@ pub enum ComposerRecipient {
 }
 
 /// Durable discussion choices (SPEC-035 D2): they belong to the discussion, and changing them
-/// never affects another one. An absent model uses the saved discussion defaults, and an absent
-/// access the `[agent] access` seed, until one is chosen. `to` is required in the stored JSON: a
-/// missing or unknown recipient makes the stored value unreadable (a typed error), never a silent
-/// default.
+/// never affects another one. An absent model uses the saved discussion defaults, an absent mode
+/// the default of the provider of the discussion's model, and absent specification changes the
+/// `[agent] specification_changes` default, until one is chosen; a new discussion chooses none.
+/// `to` is required in the stored JSON: a missing or unknown recipient makes the stored value
+/// unreadable (a typed error), never a silent default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ComposerPreferences {
     pub to: ComposerRecipient,
     pub model: Option<InlineChatDefaults>,
-    /// The discussion's access; `None` follows the seed, read when each turn is admitted.
+    /// The discussion's own mode; `None` follows the default of its model's provider, read when
+    /// each turn is admitted (`ProviderSettings::access`).
     #[serde(default)]
-    pub access: Option<Access>,
+    pub mode: Option<AgentMode>,
+    /// The discussion's own specification changes; `None` follows the default. Full access applies
+    /// them directly whatever is chosen.
+    #[serde(default)]
+    pub specification_changes: Option<SpecificationChanges>,
     /// "Allow for this discussion" of a command request where no sandbox confines commands
     /// (SPEC-035 D3): such requests are allowed without a card while it is set. Read when each
     /// request arrives, so it applies inside a running turn; the person turns it off from the
@@ -130,12 +136,12 @@ impl Workbench {
     /// Saves choices without changing message/draft revisions or making an empty draft durable.
     /// Posted replies share their conversation's preferences even when the reply itself is transient.
     ///
-    /// New discussions start with the last choice (SPEC-035 D2): a model or an access level that
-    /// differs from the one saved before also becomes the seed of new discussions (the
-    /// discussion defaults, `[agent] access`), except full access, which only Settings seeds.
-    /// The seeds are written after the discussion's choices are committed; a failed seed write
-    /// is returned, the discussion keeping its choice. Turning the commands allowance on is
-    /// refused: only an approval card's answer sets it ([`allow_commands`]).
+    /// A model that differs from the one saved before also becomes the model new discussions
+    /// start with (the discussion defaults), written after the discussion's choices are committed;
+    /// a failed write is returned, the discussion keeping its choice. A mode or specification
+    /// changes override stays the discussion's own: new discussions follow the Settings defaults.
+    /// Turning the commands allowance on is refused: only an approval card's answer sets it
+    /// ([`allow_commands`]).
     pub fn save_composer_preferences(
         &self,
         draft_id: &str,
@@ -211,13 +217,6 @@ impl Workbench {
                 &serde_json::to_vec_pretty(model)?,
                 crate::SettingsArea::InlineChatDefaults,
             )?;
-        }
-        if let Some(access) = preferences
-            .access
-            .filter(|access| !access.is_full() && previous.access != Some(*access))
-        {
-            crate::agent::save_access_seed(&state.store, access)?;
-            state.publish_settings_changed(crate::SettingsArea::Agent)?;
         }
         Ok(())
     }

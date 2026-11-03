@@ -247,11 +247,12 @@ pub(in crate::agent) fn writes_directly(boundary: &Value) -> bool {
 
 /// The boundary key of a context bound under full access (SPEC-035 D2). Turning full access on
 /// or off changes what the provider's session may do, so it replaces the context; the discussion
-/// is replayed into the new one. A context bound without it records no key, as before Access.
+/// is replayed into the new one. A context bound in another mode records no key, as before
+/// Access, so Ask and Auto review share one context.
 pub(super) const FULL_ACCESS: &str = "full_access";
 
 /// Records `access` in a requested `boundary`: the [`FULL_ACCESS`] key under full access, nothing
-/// otherwise, so review changes and edit automatically share one context.
+/// otherwise, so the other modes and either specification changes share one context.
 pub(super) fn mark_access(boundary: &mut Value, access: super::Access) {
     if access.is_full() {
         boundary[FULL_ACCESS] = json!(true);
@@ -259,13 +260,17 @@ pub(super) fn mark_access(boundary: &mut Value, access: super::Access) {
 }
 
 /// The access a context's recorded `boundary` was bound under, as far as its provider session
-/// tells (Compact now resumes the session as it was bound): full access, or review changes for
-/// every other level. Reads the key at the top or, for a Codex record, in its `requested` part.
+/// tells (Compact now resumes the session as it was bound): full access, or asking with
+/// specification changes reviewed otherwise. Reads the key at the top or, for a Codex record, in
+/// its `requested` part.
 pub(super) fn bound_access(boundary: &Value) -> super::Access {
     if boundary[FULL_ACCESS] == true || boundary["requested"][FULL_ACCESS] == true {
-        super::Access::FullAccess
+        super::Access::new(
+            super::AgentMode::FullAccess,
+            super::SpecificationChanges::ApplyDirectly,
+        )
     } else {
-        super::Access::ReviewChanges
+        super::Access::default()
     }
 }
 

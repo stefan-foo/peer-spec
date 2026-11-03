@@ -232,7 +232,7 @@ mod tests {
                 access,
             )
         };
-        let review = authority(Access::ReviewChanges);
+        let review = authority(Access::REVIEW);
         let call = |p: &Path| json!({"locations":[{"path":p}]});
         let elsewhere = root.parent().unwrap().join("elsewhere");
         assert!(review.allows(&call(&workspace.join("new/f.md")), true));
@@ -266,7 +266,7 @@ mod tests {
             ),
             FileDecision::Ask
         );
-        let full = authority(Access::FullAccess);
+        let full = authority(Access::FULL);
         assert!(full.allows(&call(&elsewhere.join("f.md")), true));
         assert_eq!(
             full.decide(&call(&repository.join("f.md")), true),
@@ -295,7 +295,7 @@ mod tests {
             vec![workspace.clone()],
             vec![repository.clone()],
             &policy,
-            Access::FullAccess,
+            Access::FULL,
         );
         assert!(!authority.allows(
             &json!({"locations":[{"path":workspace.join("escape/f.md")}]}),

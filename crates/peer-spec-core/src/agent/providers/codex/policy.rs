@@ -282,18 +282,21 @@ pub(in crate::agent) enum Approvals {
     /// `on-request` with the `user` reviewer: each escalation reaches Peer Spec, where the person
     /// decides it in the discussion (`agent::approvals`).
     Person,
+    /// `on-request` with the `auto_review` reviewer: Codex's reviewer subagent decides each
+    /// escalation.
+    AutoReview,
 }
 
 impl Approvals {
-    /// The approvals of a discussion turn with `access` (SPEC-035 D1). Review changes and edit
-    /// automatically ask the person; full access asks no one, within the same permission profile
+    /// The approvals of a discussion turn with `access`'s mode. Ask lets the person decide, auto
+    /// review Codex's reviewer, and full access asks no one, within the same permission profile
     /// (Codex's Windows sandbox refuses a profile that writes the file system root around
     /// narrower entries, probed with codex-cli 0.160.0), so an action the profile blocks fails.
     pub(in crate::agent) fn for_turn(access: crate::agent::Access) -> Self {
-        if access.is_full() {
-            Self::Never
-        } else {
-            Self::Person
+        match access.mode() {
+            crate::agent::AgentMode::Ask => Self::Person,
+            crate::agent::AgentMode::AutoReview => Self::AutoReview,
+            crate::agent::AgentMode::FullAccess => Self::Never,
         }
     }
 
@@ -301,7 +304,7 @@ impl Approvals {
     fn policy(self) -> &'static str {
         match self {
             Self::Never => "never",
-            Self::Person => "on-request",
+            Self::Person | Self::AutoReview => "on-request",
         }
     }
 
@@ -311,6 +314,7 @@ impl Approvals {
         match self {
             Self::Never => None,
             Self::Person => Some("user"),
+            Self::AutoReview => Some("auto_review"),
         }
     }
 
@@ -1192,9 +1196,10 @@ mod tests {
         assert!(permissions(false).1.ends_with(",network={enabled=false}}}"));
     }
 
-    /// A discussion turn lets escalations reach the person (`on-request`, reviewer `user`) or,
-    /// with auto review on, Codex's reviewer; processes without a discussion keep `never`. The
-    /// overrides, the thread parameters and the verification of the started thread agree.
+    /// A discussion turn lets escalations reach the person (`on-request`, reviewer `user`) or, in
+    /// auto review, Codex's reviewer; full access and processes without a discussion keep
+    /// `never`. The overrides, the thread parameters and the verification of the started thread
+    /// agree.
     #[test]
     fn approvals_set_the_policy_and_reviewer_consistently() {
         let value = |overrides: Vec<(String, String)>, key: &str| {
@@ -1211,13 +1216,28 @@ mod tests {
             value(base_overrides(Approvals::Never), "approvals_reviewer"),
             None
         );
-        // SPEC-035 D1: review changes and edit automatically ask the person; full access asks
-        // no one.
-        use crate::agent::Access;
-        assert_eq!(Approvals::for_turn(Access::FullAccess), Approvals::Never);
+        // Ask lets the person decide and auto review Codex's reviewer, whatever happens to the
+        // specification's changes; full access asks no one.
+        use crate::agent::{Access, AgentMode, SpecificationChanges};
+        let turn = |mode, changes| Approvals::for_turn(Access::new(mode, changes));
+        assert_eq!(
+            turn(AgentMode::FullAccess, SpecificationChanges::Review),
+            Approvals::Never
+        );
         for (approvals, reviewer) in [
-            (Approvals::for_turn(Access::ReviewChanges), "user"),
-            (Approvals::for_turn(Access::EditAutomatically), "user"),
+            (turn(AgentMode::Ask, SpecificationChanges::Review), "user"),
+            (
+                turn(AgentMode::Ask, SpecificationChanges::ApplyDirectly),
+                "user",
+            ),
+            (
+                turn(AgentMode::AutoReview, SpecificationChanges::Review),
+                "auto_review",
+            ),
+            (
+                turn(AgentMode::AutoReview, SpecificationChanges::ApplyDirectly),
+                "auto_review",
+            ),
         ] {
             assert_eq!(
                 value(base_overrides(approvals), "approval_policy").as_deref(),
@@ -1250,8 +1270,11 @@ mod tests {
             |value: &Value, approvals| verify_thread(value, &configuration, cwd, approvals);
         verify(&thread("on-request", "user"), Approvals::Person).unwrap();
         verify(&thread("never", "user"), Approvals::Never).unwrap();
+        verify(&thread("on-request", "auto_review"), Approvals::AutoReview).unwrap();
         for (value, approvals) in [
             (thread("on-request", "auto_review"), Approvals::Person),
+            (thread("on-request", "user"), Approvals::AutoReview),
+            (thread("never", "user"), Approvals::AutoReview),
             (thread("never", "user"), Approvals::Person),
             (thread("on-request", "user"), Approvals::Never),
         ] {

@@ -340,7 +340,7 @@ fn three_refused_fixes_leave_the_change_to_the_person_until_they_write() {
 #[test]
 fn an_in_place_change_is_checked_after_the_turn_and_fixed() {
     let (fixture, app, _) = setup(refusing());
-    app.save_access_seed(crate::agent::Access::EditAutomatically)
+    app.save_default_access(crate::agent::Access::APPLY_DIRECTLY)
         .unwrap();
     let origin = begin(&app, &fixture);
     let origin = answer(&app, &origin.run_id, "bad: 0

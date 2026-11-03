@@ -462,8 +462,10 @@ impl Workbench {
             composer_preferences: ComposerPreferences {
                 to: ComposerRecipient::OwnAgent,
                 model: parent_preferences.model,
-                // The access carries over; "Allow for this discussion" belongs to the parent.
-                access: parent_preferences.access,
+                // The mode and specification changes carry over; "Allow for this discussion"
+                // belongs to the parent.
+                mode: parent_preferences.mode,
+                specification_changes: parent_preferences.specification_changes,
                 commands_allowed: false,
             },
             scope: DiscussionScope::Global,

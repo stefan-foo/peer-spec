@@ -736,9 +736,9 @@ mod tests {
     fn automatic_run(fixture: &ProposalFixture, app: &Workbench, enabled: bool) -> AgentRun {
         run_with_manifest(fixture, app, |manifest| {
             manifest["access"] = json!(if enabled {
-                crate::agent::Access::EditAutomatically
+                crate::agent::Access::APPLY_DIRECTLY
             } else {
-                crate::agent::Access::ReviewChanges
+                crate::agent::Access::REVIEW
             });
         })
     }
@@ -784,7 +784,7 @@ mod tests {
         let run = automatic_run(&fixture, &app, true);
         fixture.edit_workspace(&app, &run);
         // Later preference changes cannot revoke or grant this run's captured approval.
-        app.save_access_seed(crate::agent::Access::ReviewChanges)
+        app.save_default_access(crate::agent::Access::REVIEW)
             .unwrap();
         let output = proposed();
         commit(&app.core, &run, &output).unwrap();
@@ -1014,7 +1014,7 @@ mod tests {
                 [&proposal.proposal_id],
             )
             .unwrap();
-        app.save_access_seed(crate::agent::Access::EditAutomatically)
+        app.save_default_access(crate::agent::Access::APPLY_DIRECTLY)
             .unwrap();
         drop(app);
 
@@ -1048,7 +1048,7 @@ mod tests {
         let app = fixture.app();
         let run = automatic_run(&fixture, &app, false);
         fixture.edit_workspace(&app, &run);
-        app.save_access_seed(crate::agent::Access::EditAutomatically)
+        app.save_default_access(crate::agent::Access::APPLY_DIRECTLY)
             .unwrap();
         commit(&app.core, &run, &proposed()).unwrap();
         assert_eq!(

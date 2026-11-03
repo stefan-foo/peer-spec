@@ -550,7 +550,8 @@ mod tests {
                 model: ModelRef::codex("another-model"),
                 reasoning_effort: "high".into(),
             }),
-            access: None,
+            mode: None,
+            specification_changes: None,
             commands_allowed: false,
         };
         let save = |preferences: &ComposerPreferences| {
