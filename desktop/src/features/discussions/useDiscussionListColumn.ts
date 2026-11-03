@@ -1,4 +1,8 @@
-import { type RefObject, useCallback, useLayoutEffect, useState } from "react";
+import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "react";
+
+import { usePresentationPreferences } from "../../app/usePresentationPreferences";
+import { layoutPreferencesOf, updateLayoutPreferences } from "../../ipc/catalog";
+import { describeFailure, hasHost } from "../../ipc/host";
 
 /**
  * The panel width under which the expanded browser cannot keep its list column beside a readable thread
@@ -6,25 +10,6 @@ import { type RefObject, useCallback, useLayoutEffect, useState } from "react";
  * over the thread instead.
  */
 export const narrowPanelWidth = 880;
-
-const hiddenStorageKey = "peer-spec.discussionListHidden";
-
-function readHidden(): boolean {
-  try {
-    return window.localStorage.getItem(hiddenStorageKey) === "true";
-  } catch {
-    // Storage can be unavailable (a private window, blocked site data); the choice then lasts for this window only.
-    return false;
-  }
-}
-
-function writeHidden(hidden: boolean): void {
-  try {
-    window.localStorage.setItem(hiddenStorageKey, String(hidden));
-  } catch {
-    // The choice still holds for this window; only its memory across restarts is lost.
-  }
-}
 
 /** The width of `element` while `active`, or `null` until it was measured. */
 function usePanelWidth(element: RefObject<HTMLElement | null>, active: boolean): number | null {
@@ -58,15 +43,29 @@ export interface DiscussionListColumn {
 
 /**
  * Where the discussion list is while the expanded browser has a thread open (`active`). Wide enough, the
- * list is a column at the end of the panel that the person can hide; the choice is remembered on this
- * device. In a narrow panel the list is closed until asked for and then floats over the thread, which
- * leaves the remembered choice alone.
+
+ * list is a column at the end of the panel that the person can hide; the choice is one of the window
+ * layout preferences the core keeps (`discussion_list_hidden`), shown until they are read and followed
+ * from any window. In a narrow panel the list is closed until asked for and then floats over the
+ * thread, which leaves the saved choice alone. A read or save that fails goes to `onFailure`, and the
+ * choice shown stays.
  */
 export function useDiscussionListColumn(
   panel: RefObject<HTMLElement | null>,
   active: boolean,
+  onFailure: (message: string) => void,
 ): DiscussionListColumn {
-  const [hidden, setHidden] = useState(readHidden);
+  const [hidden, setHidden] = useState(false);
+  // A choice being saved, which a read that finishes before the save does not replace.
+  const saving = useRef<boolean | null>(null);
+  usePresentationPreferences(
+    (preferences) => {
+      if (saving.current === null) setHidden(layoutPreferencesOf(preferences).discussion_list_hidden);
+    },
+    (description) => {
+      onFailure(`The discussion list choice could not be read, so the list is shown: ${description}`);
+    },
+  );
   const [floatingOpen, setFloatingOpen] = useState(false);
   const width = usePanelWidth(panel, active);
   const form = width !== null && width < narrowPanelWidth ? "floating" : "column";
@@ -78,9 +77,20 @@ export function useDiscussionListColumn(
       setFloatingOpen((open) => !open);
       return;
     }
-    setHidden(!hidden);
-    writeHidden(!hidden);
-  }, [form, hidden]);
+    const next = !hidden;
+    setHidden(next);
+    if (!hasHost()) return;
+    saving.current = next;
+    updateLayoutPreferences({ discussion_list_hidden: next }).then(
+      () => {
+        if (saving.current === next) saving.current = null;
+      },
+      (error: unknown) => {
+        if (saving.current === next) saving.current = null;
+        onFailure(`The discussion list choice could not be saved: ${describeFailure(error)}`);
+      },
+    );
+  }, [form, hidden, onFailure]);
   const dismiss = useCallback(() => {
     if (form !== "floating" || !floatingOpen) return false;
     setFloatingOpen(false);

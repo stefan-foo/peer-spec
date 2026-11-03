@@ -25,6 +25,7 @@ vi.mock("../../app/appCommands", async (original) => ({
   ...(await original<typeof import("../../app/appCommands")>()),
   useAppCommand: () => undefined,
 }));
+vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
 vi.mock("../editing/useEditing", () => ({
   useSpecificationEditing: () => ({ activity: null, busy: false }),
 }));
@@ -181,8 +182,7 @@ describe("expanded discussion navigation", () => {
     view.unmount();
   });
 
-  it("hides and shows the list column from the thread bar, remembers it and keeps it when a discussion is chosen", () => {
-    window.localStorage.clear();
+  it("hides and shows the list column from the thread bar and keeps it when a discussion is chosen", () => {
     state.threadOpen = true;
     state.openDiscussion.mockReset();
     const view = mount(h(Panel));
@@ -200,13 +200,9 @@ describe("expanded discussion navigation", () => {
     expect(state.openDiscussion).toHaveBeenCalledWith("thread");
     expect(panel.dataset.listShown).toBeUndefined();
     view.unmount();
-    const again = mount(h(Panel));
-    expect(query(again.container, ".discussions-panel").dataset.listShown).toBeUndefined();
-    window.localStorage.clear();
-    again.unmount();
   });
 
-  it("floats the list over the thread in a narrow panel, closes it after a choice and leaves the remembered choice alone", () => {
+  it("floats the list over the thread in a narrow panel and closes it after a choice", () => {
     window.localStorage.clear();
     state.threadOpen = true;
     state.openDiscussion.mockReset();
@@ -230,7 +226,6 @@ describe("expanded discussion navigation", () => {
     expect(panel.dataset.listShown).toBe("true");
     click(query(view.container, '[role="listbox"] button'));
     expect(panel.dataset.listShown).toBeUndefined();
-    expect(window.localStorage.getItem("peer-spec.discussionListHidden")).toBeNull();
     view.unmount();
     vi.unstubAllGlobals();
     if (width === undefined) Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");

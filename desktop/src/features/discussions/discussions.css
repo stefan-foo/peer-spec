@@ -176,6 +176,11 @@
   background: var(--surface-chrome);
 }
 
+.discussions-panel-notice {
+  flex: 0 0 auto;
+  padding: var(--space-3) var(--space-4) 0;
+}
+
 .discussions-panel-thread .discussion-thread {
   background: var(--surface-chrome);
 }

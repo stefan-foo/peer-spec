@@ -4530,6 +4530,11 @@ export type PresentationPreferences = {
 	 *  expanded, so a newly reported provider starts expanded. Each provider at most once.
 	 */
 	collapsed_model_providers?: ProviderKind[],
+	/**
+	 *  Whether the expanded Discussions browser hides its list column while a thread is open, so
+	 *  the thread has the whole area. Absent means the list is shown.
+	 */
+	discussion_list_hidden?: boolean,
 	reader_font?: ReaderFont,
 	/**  The reading text size in pixels, 12 to 22 ([`READER_SIZE`]). */
 	reader_size?: number,
