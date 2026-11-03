@@ -163,12 +163,17 @@ impl InPlaceHold<'_> {
             incomplete: AtomicBool::new(false),
         });
         let mut snapshot = crate::execution::recover_lock(&baseline.snapshot);
-        crate::execution::recover_lock(&self.turns.held)
-            .insert(self.specification_id.clone(), Some(baseline.clone()));
+        self.name(baseline.clone());
         *snapshot = take_snapshot(&baseline.root, objects, cancellation)?;
         let taken = snapshot.clone();
         drop(snapshot);
         Ok((baseline, taken))
+    }
+
+    /// Names `baseline` as the held specification's, which Peer Spec's own writes keep current.
+    fn name(&self, baseline: Arc<TurnBaseline>) {
+        crate::execution::recover_lock(&self.turns.held)
+            .insert(self.specification_id.clone(), Some(baseline));
     }
 }
 
@@ -700,6 +705,39 @@ pub(crate) fn compare(
     Ok(diff)
 }
 
+/// The snapshot key of an in-place run whose turn change is settled: recorded, found empty, or
+/// flagged as not recordable. Written in the same transaction as the outcome, so a run without it
+/// that has ended still has its change to record (the app stopped first), which start-up and a
+/// resolved source recovery do ([`record_unsettled`]). Kept by every snapshot save
+/// (`persistence::RECORDED_KEYS`).
+pub(crate) const SETTLED_KEY: &str = "$.in_place_settled";
+
+/// Marks run `run_id`'s turn change settled ([`SETTLED_KEY`]) in the caller's transaction.
+fn mark_settled(connection: &rusqlite::Connection, run_id: &str) -> Result<(), WorkbenchError> {
+    connection.execute(
+        &format!("UPDATE agent_runs SET snapshot=json_set(snapshot,'{SETTLED_KEY}',json('true')) WHERE id=?1"),
+        [run_id],
+    )?;
+    Ok(())
+}
+
+/// Schema 49: every in-place run that had ended is settled (its turn change was recorded or
+/// flagged by the build that ran it), inside the upgrade transaction. A run still active is left
+/// for start-up recovery, which interrupts it and records its change.
+pub(crate) fn settle_ended_runs(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
+    connection.execute(
+        &format!(
+            "UPDATE agent_runs SET snapshot=json_set(snapshot,'{SETTLED_KEY}',json('true'))
+             WHERE json_valid(snapshot)
+               AND json_extract(snapshot,'$.status') NOT IN ('Preparing','Running','WaitingForAnswers','Applying','Queued')
+               AND id IN (SELECT run_id FROM agent_captures
+                          WHERE json_valid(manifest) AND json_type(manifest,'$.in_place') IS NOT NULL)"
+        ),
+        [],
+    )?;
+    Ok(())
+}
+
 /// The rationale of a turn change: the agent's answer, or what ended the turn.
 fn rationale(run: &AgentRun) -> String {
     let answer = run.provisional_text.trim();
@@ -747,6 +785,8 @@ pub(super) fn record(
         diff = compare(root, &snapshot, core.objects())?;
     }
     if diff.entries.is_empty() && diff.excluded.is_empty() {
+        let state = core.writer()?;
+        mark_settled(&state.store.connection, run_id)?;
         return Ok(None);
     }
     let state = core.writer()?;
@@ -798,6 +838,7 @@ pub(super) fn record(
     }
     run.excluded_files.extend(diff.excluded);
     persistence::save(&transaction, &run)?;
+    mark_settled(&transaction, run_id)?;
     transaction.commit()?;
     let mut deleted = resync;
     for (relative_path, revision) in documents {
@@ -846,14 +887,34 @@ pub(super) fn record_or_flag(core: &CoreState, run_id: &str, baseline: &TurnBase
     }
 }
 
-/// Records the turn change of each of `run_ids`, runs a restart interrupted (`agent::recover`),
-/// whose capture froze an in-place start: their edits stay in the folder, so they are compared
+/// Records the turn change of every in-place run that ended without one ([`SETTLED_KEY`] absent):
+/// the app stopped while the turn ran (start-up recovery marked it interrupted) or after the run
+/// ended and before its change was recorded. Its edits stay in the folder, so they are compared
 /// with the capture's snapshot like a turn that ended ([`record_or_flag`]) and get their turn
 /// change and Undo; the run's result receipt names it, as a stopped turn's names its suggestion.
-/// Called once at start-up, before any turn can hold a specification; a run whose turn worked in
-/// a copy is left alone. A change or capture that cannot be recorded or read flags the run.
-pub(crate) fn record_interrupted(core: &CoreState, run_ids: &[String]) {
-    for run_id in run_ids {
+/// A run whose specification still has a source operation waiting for a decision waits for that
+/// decision (its files may hold either side of it): resolving it calls this again. Called at
+/// start-up, before any turn can hold a specification, and after a resolved source recovery,
+/// while that specification's turns are refused by its reservation until now. A change or capture
+/// that cannot be recorded or read flags the run.
+pub(crate) fn record_unsettled(core: &CoreState) {
+    let unsettled = core.reads().and_then(|reads| unsettled_runs(&reads));
+    let run_ids = match unsettled {
+        Ok(run_ids) => run_ids,
+        Err(error) => {
+            crate::diagnostics_log::warning(
+                "agent.in_place",
+                format_args!("unsettled in-place turns could not be listed ({}).", error.code()),
+            );
+            return;
+        }
+    };
+    for (run_id, specification_id) in &run_ids {
+        // A turn of the specification still holds it (its worker records its own change), or
+        // an Undo runs: this run is recorded when the specification is next free.
+        let Ok(hold) = core.in_place_turns().hold_now(specification_id) else {
+            continue;
+        };
         let found = core
             .reads()
             .and_then(|reads| super::capture::in_place_baseline(&reads, run_id))
@@ -861,12 +922,14 @@ pub(crate) fn record_interrupted(core: &CoreState, run_ids: &[String]) {
                 let Some((root, snapshot)) = found else {
                     return Ok(());
                 };
-                let baseline = TurnBaseline {
+                let baseline = Arc::new(TurnBaseline {
                     root,
                     snapshot: Mutex::new(snapshot),
                     generation: AtomicU64::new(0),
                     incomplete: AtomicBool::new(false),
-                };
+                });
+                // Peer Spec's own writes meanwhile are kept apart as beside a running turn.
+                hold.name(baseline.clone());
                 match record(core, run_id, &baseline)? {
                     Some(proposal_id) => name_in_receipt(core, run_id, &proposal_id),
                     None => Ok(()),
@@ -896,6 +959,26 @@ pub(crate) fn record_interrupted(core: &CoreState, run_ids: &[String]) {
     }
 }
 
+/// The ended in-place runs without a settled turn change ([`SETTLED_KEY`]) whose specification
+/// no source operation holds, oldest first.
+fn unsettled_runs(
+    connection: &rusqlite::Connection,
+) -> Result<Vec<(String, String)>, WorkbenchError> {
+    let mut query = connection.prepare(&format!(
+        "SELECT r.id,d.specification_id FROM agent_runs r
+         JOIN agent_captures c ON c.run_id=r.id
+         JOIN conversations d ON d.id=r.conversation_id
+         WHERE json_valid(r.snapshot) AND json_type(r.snapshot,'{SETTLED_KEY}') IS NULL
+           AND json_extract(r.snapshot,'$.status') NOT IN ('Preparing','Running','WaitingForAnswers','Applying','Queued')
+           AND json_valid(c.manifest) AND json_type(c.manifest,'$.in_place') IS NOT NULL
+           AND NOT EXISTS(SELECT 1 FROM source_reservations s WHERE s.specification_id=d.specification_id)
+         ORDER BY r.ordinal"
+    ))?;
+    Ok(query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?)
+}
+
 /// Gives the interrupted run `run_id` a result receipt naming its turn change `proposal_id`, so
 /// the run shows it; its digest says it was interrupted, so a late result for the run is refused
 /// as a different one.
@@ -917,7 +1000,11 @@ fn flag_unrecorded(core: &CoreState, run_id: &str) -> Result<(), WorkbenchError>
     let mut run = persistence::load(&state.store.connection, run_id)?
         .ok_or_else(|| super::unavailable("The in-place turn has no admitted provider run."))?;
     run.error = Some(UNRECORDED.to_owned());
-    persistence::save(&state.store.connection, &run)?;
+    let transaction = state.store.connection.unchecked_transaction()?;
+    persistence::save(&transaction, &run)?;
+    // Decided: recording it again later would credit later edits of the folder to the agent.
+    mark_settled(&transaction, run_id)?;
+    transaction.commit()?;
     persistence::publish_run(&state, run_id)
 }
 

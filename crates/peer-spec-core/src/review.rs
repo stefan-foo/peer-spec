@@ -1757,11 +1757,15 @@ impl Workbench {
         if crate::own_changes::is_operation(&*self.core.reads()?, operation_id)? {
             crate::own_changes::resolve(&self.core, operation_id, action, interrupted)?;
             self.core.recovery().operation_resolved(operation_id);
+            // An in-place turn that waited for this decision records its change now.
+            crate::agent::record_unsettled_in_place(&self.core);
             return Ok(());
         }
         let specification_id =
             source_changes::resolve(&self.core, operation_id, action, interrupted)?;
         self.core.recovery().operation_resolved(operation_id);
+        // An in-place turn that waited for this decision records its change now.
+        crate::agent::record_unsettled_in_place(&self.core);
         let state = self.writer()?;
         crate::agent::scheduling::settle_mode_transition(&state.store, &specification_id)?;
         publish_decision(&state, &specification_id)

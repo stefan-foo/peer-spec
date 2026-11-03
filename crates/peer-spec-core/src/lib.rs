@@ -270,8 +270,7 @@ impl Workbench {
         agent::adopt_agent_edits(&store)?;
         // The replaced prompt templates become the instructions once (SPEC-035 D11).
         agent::prompts::adopt_legacy_templates(&store)?;
-        let recovered = agent::recover(&store)?;
-        let runs = recovered.failures;
+        let runs = agent::recover(&store)?.failures;
         // Follow-ups are never sent automatically after a restart; the person sends them again.
         agent::hold_follow_ups_after_restart(&store.connection)?;
         // Shared-specification replicas reconnect only when the person asks.
@@ -349,8 +348,9 @@ impl Workbench {
             scheduling: agent::scheduling::SchedulingRuntime::default(),
             data_directory,
         };
-        // In-place turns the restart interrupted get their turn change and Undo (SPEC-035 D5).
-        agent::record_interrupted_in_place(&workbench.core, &recovered.interrupted);
+        // In-place turns that ended without their turn change (the app stopped first) get it now,
+        // after the source operations above were recovered (SPEC-035 D5).
+        agent::record_unsettled_in_place(&workbench.core);
         Ok(workbench)
     }
     /// Enters the serialized writer for one short section; see [`CoreState::writer`].
