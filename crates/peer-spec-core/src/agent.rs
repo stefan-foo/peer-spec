@@ -1429,12 +1429,13 @@ impl Workbench {
         // Every turn of a specification's context, Ask included, works in its workspace, which
         // admission reserves for this run (SPEC-016 DD-02, REQ-100.1), unless the discussion's
         // access edits in place (SPEC-035 D5): then its turns work in the specification folder
-        // itself. An editing worker always has its copy. An ask beside the turn has no workspace:
-        // it reads the owner's files and writes only its scratch.
+        // itself. An editing worker always has its copy, as does a joined specification's turn.
+        // An ask beside the turn has no workspace: it reads the owner's files and writes only its
+        // scratch.
         let in_place = admitted_specification.is_some()
             && !side_ask
             && !editing_worker
-            && frozen.edits_in_place();
+            && frozen.edits_in_place(transaction)?;
         let workspace_owner = admitted_specification
             .filter(|_| !side_ask && !in_place)
             .map(|specification_id| {
@@ -2182,11 +2183,10 @@ fn prepare_run(
     let stop = stop::StopCheckpoint::for_run(state.clone(), &run.run_id, &cancellation);
     let checkpoint = || stop.check();
     // The in-place turn's specification, held until its turn change is recorded, with its
-    // snapshot.
+    // baseline.
     let mut in_place_turn: Option<(
         in_place::InPlaceHold<'_>,
-        workspace::SpecificationRoot,
-        in_place::Snapshot,
+        std::sync::Arc<in_place::TurnBaseline>,
     )> = None;
     let design_viewport = frozen.design_viewport();
     let prepared = (|| {
@@ -2201,7 +2201,8 @@ fn prepare_run(
                 .acquire(&root.specification_id, &checkpoint)?;
             let snapshot = in_place::take_snapshot(&root, state.objects(), &cancellation)?;
             let path = crate::platform::canonicalize(&root.path)?;
-            in_place_turn = Some((hold, root, snapshot.clone()));
+            let baseline = hold.track(root, snapshot.clone());
+            in_place_turn = Some((hold, baseline));
             Some(capture::InPlaceTurnStart { path, snapshot })
         } else {
             None
@@ -2322,8 +2323,8 @@ fn prepare_run(
             );
             // The turn ended (completed, stopped or failed): what it changed in place is recorded
             // before the specification is free for the next in-place turn.
-            if let Some((_, root, snapshot)) = &in_place_turn {
-                in_place::record_or_flag(&state, &run.run_id, root, snapshot);
+            if let Some((_, baseline)) = &in_place_turn {
+                in_place::record_or_flag(&state, &run.run_id, baseline);
             }
             executed?
         }

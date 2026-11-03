@@ -206,30 +206,44 @@ pub(crate) fn write_own_change(
         replacement,
         recovery: None,
     };
-    admit(
-        core,
-        &root_path,
+    // Beside a running in-place turn of the specification, its snapshot takes the new text, so
+    // the turn's change never includes the person's edit (SPEC-035 D5).
+    let written = crate::agent::in_place::WrittenFile {
+        relative_path: path.as_str(),
+        before_digest: Some(&before_digest),
+    };
+    let (operation, entry_id) = core.in_place_turns().write_beside_turn(
         specification_id,
-        &operation_id,
-        &record,
-        &journal,
+        std::slice::from_ref(&written),
+        core.objects(),
+        || {
+            admit(
+                core,
+                &root_path,
+                specification_id,
+                &operation_id,
+                &record,
+                &journal,
+            )?;
+            let mut operation = OperationRow {
+                id: operation_id,
+                specification_id: specification_id.to_owned(),
+                interrupted: false,
+                record,
+                journal,
+            };
+            let settled = operation
+                .journal
+                .replacement
+                .apply(Journal::Shared(core), &root, &operation.id, after_bytes)
+                .and_then(|()| settle_applied(core, &root, &operation));
+            let entry_id = match settled {
+                Ok(entry_id) => entry_id,
+                Err(error) => settle_failure(core, &root, &mut operation, error)?,
+            };
+            Ok((operation, entry_id))
+        },
     )?;
-    let mut operation = OperationRow {
-        id: operation_id,
-        specification_id: specification_id.to_owned(),
-        interrupted: false,
-        record,
-        journal,
-    };
-    let settled = operation
-        .journal
-        .replacement
-        .apply(Journal::Shared(core), &root, &operation.id, after_bytes)
-        .and_then(|()| settle_applied(core, &root, &operation));
-    let entry_id = match settled {
-        Ok(entry_id) => entry_id,
-        Err(error) => settle_failure(core, &root, &mut operation, error)?,
-    };
     publish_applied(core, &operation)?;
     Ok(OwnChangeReceipt {
         entry_id,
