@@ -139,7 +139,7 @@ fn a_non_unicode_name_is_skipped_with_a_typed_warning_and_the_other_documents_re
     let candidate =
         inspect_candidate_with_cancellation(&specification.root(), 0, &mut 0, &Cancellation::new())
             .unwrap();
-    assert!(candidate.has_markdown);
+    assert!(candidate.has_files);
     assert_eq!(candidate.warnings, inventory.warnings);
     assert!(matches!(
         inventory.into_complete(),
