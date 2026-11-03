@@ -70,7 +70,10 @@ export async function run(app) {
   const design = readFileSync(designFile, "utf8");
   await startDiscussion(window);
   await sendMessage(window, DELETE_REQUEST);
-  const [deleted] = await waitForCards(window, 1, (cards) => cards[0].header.includes("Accepted"), "the deletion's card");
+  const [deleted] = await waitForCards(window, 1, (cards) => cards[0].header.includes("Accepted"), "the deletion's card").catch(async (error) => {
+    await window.screenshot("failed-deletion");
+    throw error;
+  });
   await transcriptShows(window, "Removed the design.");
   await window.waitUntil("design.md to be deleted", () => !existsSync(designFile), { timeout: 30_000 });
   if (deleted.header.includes("Held") || !deleted.buttons.includes("Undo")) {
@@ -80,6 +83,7 @@ export async function run(app) {
 
   await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${CARD} button`)})].find((button) => button.textContent.trim() === "Undo")?.click()`);
   await window.waitUntil("design.md to come back", () => existsSync(designFile) && readFileSync(designFile, "utf8") === design, { timeout: 30_000 });
-  await waitForCards(window, 1, (cards) => cards[0].header.includes("Undone"), "the card to read Undone");
+  // The change reads Undone; the Undo itself is a second card of the thread, accepted, with its own Undo.
+  await waitForCards(window, 2, (cards) => cards[0].header.includes("Undone") && cards[1].header.includes("Accepted"), "the first card to read Undone beside the Undo's own card");
   await window.screenshot("05-undone");
 }

@@ -80,6 +80,8 @@ const KEYS = {
   ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
   ArrowRight: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
   PageDown: { key: "PageDown", code: "PageDown", keyCode: 34 },
+  End: { key: "End", code: "End", keyCode: 35 },
+  Home: { key: "Home", code: "Home", keyCode: 36 },
   F6: { key: "F6", code: "F6", keyCode: 117 },
   F10: { key: "F10", code: "F10", keyCode: 121 },
   F11: { key: "F11", code: "F11", keyCode: 122 },

@@ -144,7 +144,7 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
       // Steer now: the fake takes every steered message into its turn (it answers once the turn's
       // own steps ran, so a held turn shows the message as sending until it is released).
       { method: "turn/steer", steps: [{ respond: { turnId: "fixture-turn" } }] },
-      { method: "thread/start", steps: [...threadSteps, { respond: boundary("fixture-thread ${/id} ${/params/cwd}") }] },
+      { method: "thread/start", steps: [...threadSteps, { respond: boundary("fixture-thread ${/id} ${pid} ${/params/cwd}") }] },
       { method: "thread/resume", steps: [...threadSteps, { respond: boundary("${/params/threadId}") }] },
       // A side chat's fork of its parent's thread (SPEC-033): a thread of its own, or, while the scenario's
       // `rejectFile` exists, Codex's refusal, which gives the side chat the transcript start.
