@@ -512,3 +512,39 @@ pub(super) fn record(
 #[cfg(test)]
 #[path = "in_place_tests.rs"]
 mod tests;
+
+/// [`record`] for a turn that has ended: when the change cannot be recorded (the folder was
+/// replaced, grew past the walk limits, or storage failed) the run says so, because the folder
+/// keeps the edits with no turn change and no Undo; Version history still has them. The failure
+/// is also logged; a failure to save the run's error is logged and nothing more can be done.
+pub(super) fn record_or_flag(
+    core: &CoreState,
+    run_id: &str,
+    root: &SpecificationRoot,
+    snapshot: &Snapshot,
+) {
+    let Err(error) = record(core, run_id, root, snapshot) else {
+        return;
+    };
+    crate::diagnostics_log::warning(
+        "agent.in_place",
+        format_args!("the change of an in-place turn was not recorded ({}).", error.code()),
+    );
+    if let Err(error) = flag_unrecorded(core, run_id) {
+        crate::diagnostics_log::warning(
+            "agent.in_place",
+            format_args!("the unrecorded turn was not flagged on its run ({}).", error.code()),
+        );
+    }
+}
+
+fn flag_unrecorded(core: &CoreState, run_id: &str) -> Result<(), WorkbenchError> {
+    let state = core.writer()?;
+    let mut run = persistence::load(&state.store.connection, run_id)?
+        .ok_or_else(|| super::unavailable("The in-place turn has no admitted provider run."))?;
+    run.error = Some(UNRECORDED.to_owned());
+    persistence::save(&state.store.connection, &run)?;
+    persistence::publish_run(&state, run_id)
+}
+
+const UNRECORDED: &str = "The agent’s changes could not be recorded, so they cannot be undone here; use Version history.";

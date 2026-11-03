@@ -291,6 +291,7 @@ fn a_look_names_a_design_of_the_working_folder_at_a_bounded_size() {
         (json!({"screen": "../outside.html"}), "not a path inside"),
         (json!({"screen": "README.md"}), "not a design"),
         (json!({"screen": "designs/missing.html"}), "no design"),
+        (json!({"screen": "C:home.html"}), "no design"),
         (
             json!({"screen": SCREEN, "width": 50}),
             "`width` is a whole number",
@@ -316,4 +317,38 @@ fn closing_ends_a_waiting_look() {
     looking.pending();
     looking.app.core.design_looks().close();
     assert!(tool_error(&call.join().unwrap()).contains("closing"));
+}
+
+#[test]
+fn a_picture_is_recorded_only_while_its_call_still_waits_for_it() {
+    let looking = Looking::new(None);
+    let _hold = looking.hold();
+    let call = looking.call(json!({"screen": SCREEN}));
+    let look = looking.pending();
+    let looks = looking.app.core.design_looks();
+    let committed = std::cell::Cell::new(false);
+    let commit = || {
+        committed.set(true);
+        Err(WorkbenchError::Unavailable("committed".into()))
+    };
+    // Not taken yet, and a look the call already forgot: nothing is committed.
+    assert!(matches!(
+        looks.complete(&look.look_id, commit),
+        Err(WorkbenchError::NotFound(_))
+    ));
+    assert!(matches!(
+        looks.complete("unknown", commit),
+        Err(WorkbenchError::NotFound(_))
+    ));
+    assert!(!committed.get());
+    // Taken, it commits, and its error is the commit's.
+    looks.take(&look.look_id).unwrap();
+    assert!(matches!(
+        looks.complete(&look.look_id, commit),
+        Err(WorkbenchError::Unavailable(_))
+    ));
+    assert!(committed.get());
+    looking.cancellation.cancel();
+    looking.app.core.design_looks().close();
+    call.join().unwrap();
 }

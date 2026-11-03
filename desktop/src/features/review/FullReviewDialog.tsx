@@ -253,7 +253,7 @@ function ReviewContent({
       : "changes";
   const activeBlockId = current.activeBlockId;
   const content = useRef<HTMLDivElement>(null);
-  const undoAsker = useRef(Symbol("undo file")).current;
+  const [undoAsker] = useState(() => Symbol("undo file"));
   useEffect(() => {
     if (activeBlockId === null) return;
     content.current
