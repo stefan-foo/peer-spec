@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+// The extension viewer is an iframe; happy-dom 21 loads iframe pages only when asked.
+// @vitest-environment-options {"settings":{"enableIframePageLoading":true}}
 import { act, createElement as h } from "react";
 import { expect, it, vi } from "vitest";
 

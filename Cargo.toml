@@ -14,8 +14,8 @@ rust-version = "1.98.0"
 
 [workspace.dependencies]
 # CEF binding used by tauri-runtime-cef; the CEF binary distribution it builds against is pinned in
-# tools/cef-fetch/cef-archives.json (CEF 152.0.6, the build metadata of 152.3.0+152.0.6).
-cef-dll-sys = { version = "=152.3.0", default-features = false }
+# tools/cef-fetch/cef-archives.json (CEF 154.0.34, the build metadata of 154.5.0+154.0.34).
+cef-dll-sys = { version = "=154.5.0", default-features = false }
 libc = "=0.2.189"
 # Local-network discovery: DNS-SD advertise and browse of _peerspec._tcp (SPEC-009 D6, D7). Runs its own
 # std thread, no async runtime; default features (async, logging) off.
@@ -52,13 +52,13 @@ specta = { version = "=2.0.0-rc.25", features = ["derive"] }
 specta-serde = "=0.0.12"
 specta-typescript = "=0.0.12"
 # Tauri 3 is alpha (D29): pinned exactly, upgraded deliberately.
-tauri = "=3.0.0-alpha.4"
-tauri-build = "=3.0.0-alpha.3"
-tauri-plugin-opener = "=3.0.0-alpha.2"
-tauri-plugin-single-instance = "=3.0.0-alpha.2"
+tauri = "=3.0.0-alpha.5"
+tauri-build = "=3.0.0-alpha.4"
+tauri-plugin-opener = "=3.0.0-alpha.3"
+tauri-plugin-single-instance = "=3.0.0-alpha.3"
 tauri-plugin-updater = { version = "=3.0.0-alpha.3", default-features = false, features = ["rustls-tls"] }
-tauri-runtime-cef = "=3.0.0-alpha.5"
-tauri-runtime-wry = { version = "=3.0.0-alpha.4", default-features = false }
+tauri-runtime-cef = "=3.0.0-alpha.6"
+tauri-runtime-wry = { version = "=3.0.0-alpha.5", default-features = false }
 # Extension manifests (`plugin.toml`, SPEC-022 D9): parsing into serde types only; no display or
 # preserve-order features. Already locked through tauri's build tooling.
 toml = { version = "=1.1.6", default-features = false, features = ["parse", "serde", "std"] }
@@ -74,4 +74,4 @@ zeroize = { version = "=1.9.1", default-features = false, features = ["alloc"] }
 # Extension packages (SPEC-022 D9): reading stored and deflated zip entries (and writing them in
 # tests) through flate2's zlib-rs backend, already locked. No AES, bzip2, zstd, lzma, ppmd,
 # deflate64 or time features.
-zip = { version = "=9.0.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "=9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }

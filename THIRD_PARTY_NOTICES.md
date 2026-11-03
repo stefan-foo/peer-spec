@@ -61,7 +61,7 @@ The packaged resources under `vendor/renderer/vendor` are copied from the
 reviewed M0 tree and are pinned by SHA-256 in `vendor/renderer/manifest.json`:
 
 - Mermaid 11.17.2, MIT (`vendor/renderer/licenses/mermaid-LICENSE`). Its reviewed dependency obligations include ELK.js EPL-2.0 and khroma 2.1.0 MIT; corresponding source/license references are retained in `elkjs-LICENSE` and `khroma-license`.
-- DOMPurify 3.4.15, Apache-2.0 or MPL-2.0 (`dompurify-LICENSE`, `dompurify-LICENSE-MPL`).
+- DOMPurify 3.4.17, Apache-2.0 or MPL-2.0 (`dompurify-LICENSE`, `dompurify-LICENSE-MPL`).
 - highlight.js 11.12.0, BSD-3-Clause (`highlight.js-LICENSE`).
 
 The build copies only these audited local resources into the app bundle. HTML,

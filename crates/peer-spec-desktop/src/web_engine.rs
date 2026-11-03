@@ -93,7 +93,7 @@ const NO_BROWSER_EXTENSIONS: &[&str] = &[
 
 /// Chromium switches that stop its background network services (REQ-058.5, D8). The browser
 /// process applies them; none loads or blocks a page the application shows. Each is a switch
-/// name in the pinned libcef (CEF 152, checked against its binary); the sources are Chromium's.
+/// name in the pinned libcef (CEF 154, checked against its binary); the sources are Chromium's.
 ///
 /// - `--disable-background-networking`: `chrome/common/chrome_switches.cc`, "Disables several
 ///   subsystems which run network requests in the background"; the browser-side services that
