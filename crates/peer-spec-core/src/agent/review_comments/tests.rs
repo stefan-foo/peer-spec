@@ -243,6 +243,7 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
             notes: Vec::new(),
             base: Vec::new(),
         }),
+        None,
         &Cancellation::new(),
         &|| Ok(()),
     )
@@ -304,6 +305,7 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
             notes: Vec::new(),
             base: Vec::new(),
         }),
+        None,
         &Cancellation::new(),
         &|| Ok(()),
     )
@@ -344,6 +346,7 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
             notes: Vec::new(),
             base: Vec::new(),
         }),
+        None,
         &Cancellation::new(),
         &|| Ok(()),
     )
@@ -422,6 +425,7 @@ fn lookup_limits_never_export_a_partial_set_or_block_an_unrelated_capture() {
         &fixture.root.join("state"),
         &id(),
         input,
+        None,
         None,
         &Cancellation::new(),
         &|| Ok(()),

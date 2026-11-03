@@ -44,6 +44,8 @@ pub(super) struct TurnFacts<'a> {
     pub auto_accept: Option<bool>,
     /// The private copy the turn works in, when it holds one.
     pub copy: Option<&'a Path>,
+    /// The real specification folder an in-place turn changes directly (SPEC-035 D5).
+    pub in_place: Option<&'a Path>,
     /// The selected project whose files this context may change directly.
     pub project_directory: Option<&'a Path>,
     /// Whether the turn states the copy, specification and repository paths: the context's first
@@ -103,6 +105,12 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
                 specification.display()
             ));
         }
+        if let Some(specification) = facts.in_place {
+            lines.push(format!(
+                "Specification (direct writes; the person can undo your turn): {}",
+                specification.display()
+            ));
+        }
         if let Some(project) = facts.project_directory {
             lines.push(format!("Project (direct writes): {}", project.display()));
             lines.push(format!(
@@ -127,6 +135,9 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
         AgentActionIntent::Answer if facts.copy.is_some() => {
             lines.push("/ask: answer only. Leave the copy unchanged; edits are discarded.".into())
         }
+        AgentActionIntent::Answer if facts.in_place.is_some() => {
+            lines.push("/ask: answer only. Change no file.".into())
+        }
         AgentActionIntent::Answer => lines.push("/ask: answer only.".into()),
         AgentActionIntent::PrepareWorkerRequest => lines.push(WORKER_REQUEST.into()),
         AgentActionIntent::RequestEdit => {}
@@ -138,6 +149,17 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
             ),
             EditingMeans::UnconfinedCommands => lines.push(
                 "Commands are not sandboxed on this computer: write only inside the copy and scratch, and change nothing else.".into(),
+            ),
+            EditingMeans::EditTools | EditingMeans::ConfinedCommands => {}
+        }
+    }
+    if facts.in_place.is_some() {
+        match facts.means {
+            EditingMeans::EditTools if facts.intent != AgentActionIntent::Answer => lines.push(
+                "You have edit tools but no commands, so you cannot delete or rename files: write the new file and name the files to delete in your answer.".into(),
+            ),
+            EditingMeans::UnconfinedCommands => lines.push(
+                "Commands are not sandboxed on this computer: write only inside the specification and scratch.".into(),
             ),
             EditingMeans::EditTools | EditingMeans::ConfinedCommands => {}
         }

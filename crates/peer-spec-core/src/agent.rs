@@ -18,6 +18,7 @@ mod corrections;
 pub(crate) mod cost;
 mod extensions;
 mod follow_ups;
+pub(crate) mod in_place;
 pub mod instructions;
 mod launch_discovery;
 mod limits;
@@ -536,6 +537,9 @@ struct PendingStart {
     /// Who owns the workspace the run holds; `None` for a project discussion's run, which has
     /// none (SPEC-016 REQ-100.8).
     workspace_owner: Option<workspace::WorkspaceOwner>,
+    /// Whether the run's agent edits the specification folder in place (SPEC-035 D5); it then
+    /// holds no workspace.
+    in_place: bool,
     /// The workspace of the discussion's context this admission ended ([`end_unusable_context`]),
     /// whose folder goes after the commit.
     ended_context: Option<String>,
@@ -1438,18 +1442,23 @@ impl Workbench {
             )?;
         }
         // Every turn of a specification's context, Ask included, works in its workspace, which
-        // admission reserves for this run (SPEC-016 DD-02, REQ-100.1). An ask beside the turn
-        // has no workspace: it reads the owner's files and writes only its scratch.
-        let workspace_owner =
-            admitted_specification
-                .filter(|_| !side_ask)
-                .map(|specification_id| {
-                    if editing_worker {
-                        workspace::WorkspaceOwner::Worker(specification_id.to_owned())
-                    } else {
-                        workspace::WorkspaceOwner::Conversation(conversation_id.to_owned())
-                    }
-                });
+        // admission reserves for this run (SPEC-016 DD-02, REQ-100.1), unless the discussion's
+        // access edits in place (SPEC-035 D5): then its turns work in the specification folder
+        // itself. An editing worker always has its copy. An ask beside the turn has no workspace:
+        // it reads the owner's files and writes only its scratch.
+        let in_place = admitted_specification.is_some()
+            && !side_ask
+            && !editing_worker
+            && frozen.edits_in_place();
+        let workspace_owner = admitted_specification
+            .filter(|_| !side_ask && !in_place)
+            .map(|specification_id| {
+                if editing_worker {
+                    workspace::WorkspaceOwner::Worker(specification_id.to_owned())
+                } else {
+                    workspace::WorkspaceOwner::Conversation(conversation_id.to_owned())
+                }
+            });
         let run = AgentRun {
             run_id: run_id.into(),
             conversation_id: conversation_id.into(),
@@ -1504,6 +1513,7 @@ impl Workbench {
             side_ask,
             answer: action_request.0 == AgentActionIntent::Answer,
             workspace_owner,
+            in_place,
             ended_context,
         })))
     }
@@ -1561,6 +1571,7 @@ impl Workbench {
             side_ask,
             answer,
             workspace_owner,
+            in_place,
             ended_context,
         } = pending;
         let storage_directory = self.core.directory().to_path_buf();
@@ -1593,6 +1604,7 @@ impl Workbench {
                     worker_run,
                     frozen,
                     workspace_owner,
+                    in_place,
                     storage_directory,
                     lease,
                     worker_cancel,
@@ -2173,12 +2185,18 @@ impl FollowUpSettlement {
 /// writer (SPEC-016 DD-02); the capture-publication transaction records the prepared workspace
 /// with the capture, and the copy's trash is removed after that commit. The provider then works
 /// in the workspace.
+///
+/// An in-place run (`in_place`, SPEC-035 D5) instead waits until no other in-place turn holds its
+/// specification, snapshots the specification folder and works in it; once its turn ended,
+/// whatever the outcome, its turn change is recorded, and only then is the specification free for
+/// the next in-place turn.
 #[allow(clippy::too_many_arguments)]
 fn prepare_run(
     state: std::sync::Arc<crate::CoreState>,
     mut run: AgentRun,
     frozen: capture::FrozenInput,
     workspace_owner: Option<workspace::WorkspaceOwner>,
+    in_place: bool,
     directory: std::path::PathBuf,
     lease: ownership::RunLease,
     cancellation: Cancellation,
@@ -2189,11 +2207,30 @@ fn prepare_run(
     // per interval through the read pool.
     let stop = stop::StopCheckpoint::for_run(state.clone(), &run.run_id, &cancellation);
     let checkpoint = || stop.check();
+    // The in-place turn's specification, held until its turn change is recorded, with its
+    // snapshot.
+    let mut in_place_turn: Option<(
+        in_place::InPlaceHold<'_>,
+        workspace::SpecificationRoot,
+        in_place::Snapshot,
+    )> = None;
     let prepared = (|| {
         capture::discard_pending(&directory, &run.run_id)?;
         let pending_creation = frozen
             .project_pending_creation()
             .map(|pending| pending.cloned());
+        let in_place_start = if in_place {
+            let root = frozen.specification_root(run.require_specification()?);
+            let hold = state
+                .in_place_turns()
+                .acquire(&root.specification_id, &checkpoint)?;
+            let snapshot = in_place::take_snapshot(&root, state.objects(), &cancellation)?;
+            let path = crate::platform::canonicalize(&root.path)?;
+            in_place_turn = Some((hold, root, snapshot.clone()));
+            Some(capture::InPlaceTurnStart { path, snapshot })
+        } else {
+            None
+        };
         let preparation = match &workspace_owner {
             Some(owner) => Some(workspace::prepare_turn(
                 &state,
@@ -2216,6 +2253,7 @@ fn prepare_run(
                     notes: preparation.notes.clone(),
                     base: preparation.record.base.clone(),
                 }),
+            in_place_start,
             &cancellation,
             &checkpoint,
         )?;
@@ -2280,14 +2318,27 @@ fn prepare_run(
         Ok((ready, capture))
     })();
     match prepared {
-        Ok((ready, capture)) => runner::execute(
-            state.clone(),
-            ready,
-            configuration,
-            capture,
-            cancellation.clone(),
-            commands,
-        )?,
+        Ok((ready, capture)) => {
+            let executed = runner::execute(
+                state.clone(),
+                ready,
+                configuration,
+                capture,
+                cancellation.clone(),
+                commands,
+            );
+            // The turn ended (completed, stopped or failed): what it changed in place is recorded
+            // before the specification is free for the next in-place turn.
+            if let Some((_, root, snapshot)) = &in_place_turn
+                && let Err(error) = in_place::record(&state, &run.run_id, root, snapshot)
+            {
+                crate::diagnostics_log::warning(
+                    "agent.in_place",
+                    format_args!("the change of an in-place turn was not recorded ({}).", error.code()),
+                );
+            }
+            executed?
+        }
         Err(error) => {
             // If the outcome cannot be stored, retain the reservation for lease-based recovery.
             // Re-read before cleanup: a commit with an uncertain result may already be Ready.
