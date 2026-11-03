@@ -25,6 +25,7 @@ merged into it again once its validation finishes.
 | T10 | Instructions in place of prompt templates (core and Settings) | D11 | with T5 | done: `prompts.json` holds `{"instructions"}` with migration on open, prepended to requests, `/ask` and steering; the Prompts page, the draft machinery and the refiner's editable instructions are removed; core and vitest ran, e2e not run |
 | T9 | Git branches in one popover (no separate dialog) | user request 2026-11-03 | ui-git | done (typecheck only) |
 | T13 | Inline design recommendations: option previews rendered in the design's context; choosing one applies it | D12 | design-options | done (typecheck only) |
+| T14 | Extension before/after previews on the review page | D8, coordinator decision after T4 | ext-previews | done: viewers in review mode (`review_viewers`, `plugin_review_request`, manifest `preview_methods`); core `plugins::` (42), vitest and packager tests ran; scenario `review-extension-preview` written, not run (see T14 notes) |
 | T8 | Validation, docs, review, merge | all | main session | pending |
 
 ## Hand-offs between lanes
@@ -168,3 +169,20 @@ handling goes ahead.
   - Check the Access chip layout and its Full access tint in both appearances and at narrow widths.
   - Run `model-menu-frame`, because the composer row now wraps earlier.
 - **Dead code:** `CheckOutcome.checked`.
+
+**T14 notes** (`spec035/ext-previews`):
+
+- **Manifest.** A viewer that makes requests lists the methods it may ask while it draws one side of a change:
+  `preview_methods = ["analyze"]` in `[[contributes.viewers]]` (a one-line array of at most 16 distinct methods; needs
+  `requests = true`). The core cannot tell which methods of a program only read, so the extension declares them and the
+  core answers nothing else (deny by default). A viewer with requests and no list has no Preview.
+  The SDK packager (`sdk/plugins/package.mjs`) parses one-line string arrays for this key. Installed copies of the two
+  add-ons must be packaged and installed again to get Preview.
+- **Core.** `plugins/review_preview.rs`: `Workbench::review_viewers(proposal_id)` lists the proposal's files an active
+  viewer can draw; `Workbench::plugin_review_request(proposal_id, plugin_id, path, side, method, params)` reads that
+  side's retained object by digest and runs the program once with it as `document` (the same bounds and run folder as
+  `plugin_request`). Host commands `review_viewers` (interactive lane) and `plugin_review_request` (external lane).
+- **Interface.** `PluginViewerFrame` gains `review` (proposal and side); `FullReviewDialog` shows **Preview** for such
+  files with `ExtensionPreview` (before and after side by side). **Changes** stays the first view. No automatic fall back
+  on a viewer error: the viewer shows its own error, and the text views are one click away; a file with no viewer or
+  without a previewable side has no Preview.

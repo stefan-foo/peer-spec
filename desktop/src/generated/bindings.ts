@@ -5490,6 +5490,33 @@ export type Revertibility =
 /**  This device holds a guest replica of the specification; only its host reverts. */
 "NotAvailableHere";
 
+/**  Which version of a changed file a preview shows. */
+export type ReviewSide = 
+/**  The file as it was before the change; absent for an added file. */
+"before" | 
+/**  The file as the change leaves it; absent for a deleted file. */
+"after";
+
+/**  One changed file and the viewer that draws its sides. */
+export type ReviewViewerFile = {
+	/**  Specification-relative. */
+	relative_path: string,
+	/**  Which sides exist: an `Added` file has no before side and a `Deleted` one no after side. */
+	kind: EntryKind,
+	viewer: PluginViewer,
+};
+
+/**  The files of one proposal that an extension's viewer can draw on the review page. */
+export type ReviewViewers = {
+	/**  The proposal's specification. */
+	specification_id: string,
+	/**
+	 *  The proposal's files whose names an active extension's viewer claims and that the review
+	 *  page can draw with it, in the proposal's order; empty when there are none.
+	 */
+	files: ReviewViewerFile[],
+};
+
 /**
  *  What contained one run, recorded when its provider session opened (D19, REQ-053.8): the
  *  provider, OS, policy and probe versions, the enforcement matrix that passed the probe and the
