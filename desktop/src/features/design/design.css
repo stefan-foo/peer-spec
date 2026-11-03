@@ -59,6 +59,41 @@
   flex: 0 0 auto;
 }
 
+/*
+ * The tools (Interact, Select, pointing) as one segmented group: a translucent track with the tool
+ * that is on raised, as the segmented control. The buttons are the shared icon buttons, so their
+ * tooltips, focus rings and disabled colours match Tweaks, Undo and Redo.
+ */
+.design-tools {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 1px;
+  padding: 1.5px;
+  background: var(--color-segment-track);
+  border-radius: var(--radius-medium);
+}
+
+.design-tools .ps-button {
+  min-width: 26px;
+  min-height: 21px;
+  border-radius: var(--radius-small);
+}
+
+.design-tools .ps-button[aria-pressed="true"][data-variant],
+.design-tools .ps-button[aria-pressed="true"][data-variant]:hover:not(:disabled) {
+  background: var(--color-segment-selected);
+  box-shadow: var(--shadow-control);
+}
+
+/* Separates the tools from the edits (Tweaks, Undo, Redo). */
+.design-bar-separator {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 1px;
+  height: 14px;
+  background: var(--color-separator);
+}
+
 .design-bar-end {
   display: flex;
   gap: var(--space-2);
@@ -111,7 +146,7 @@
   color: var(--color-text-tertiary);
 }
 
-/* The quiet bar of a design that runs no scripts, with its Trust… button. */
+/* The quiet bar of a design that runs no scripts, with its Trust project… button. */
 .design-note {
   display: flex;
   flex: 0 0 auto;
@@ -563,6 +598,15 @@ button.design-badge {
 
   .design-mark[data-kind] {
     border-color: Highlight;
+  }
+
+  .design-tools .ps-button[aria-pressed="true"][data-variant] {
+    color: HighlightText;
+    background: Highlight;
+  }
+
+  .design-bar-separator {
+    background: CanvasText;
   }
 }
 
