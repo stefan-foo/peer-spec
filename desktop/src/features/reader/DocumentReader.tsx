@@ -8,7 +8,7 @@ import { useDesignMode } from "../design/DesignMode";
 import { useOpenDocument } from "../../app/OpenDocuments";
 import { inTextField } from "../../app/textFields";
 import { useWorkbenchData } from "../../app/workbenchData";
-import { InlineNotice, LoadingStatus } from "../../components";
+import { InlineNotice, LoadingBar, LoadingStatus } from "../../components";
 import type {
   DiscussionAnchor,
   DocumentEntry,
@@ -1105,7 +1105,7 @@ export function DocumentReader({
         />
       )}
       <div className="reader-views">
-        {result === null && <span className="reader-progress" aria-hidden="true" />}
+        {result === null && <LoadingBar />}
         {result === null && <LoadingStatus>Loading document…</LoadingStatus>}
         {showsSurface && (
           <ContentSurface

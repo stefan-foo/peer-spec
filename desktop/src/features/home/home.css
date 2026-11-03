@@ -196,7 +196,7 @@
   display: none;
 }
 
-/* A Working row's state: the spinner and the reported working time ("0:42"). */
+/* A Working row's state: the shimmering word and the reported working time ("0:42"). */
 .home-row-working {
   display: inline-flex;
   gap: 6px;

@@ -357,7 +357,6 @@
 .repository-progress {
   flex: 0 0 auto;
   width: 72px;
-  height: 6px;
 }
 
 /* New and open worktree sheet. */

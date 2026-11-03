@@ -123,7 +123,7 @@ function DiscussionWindowContent({ conversationId }: { conversationId: string })
           <InlineNotice title="Couldn’t load the discussion">{owner.message}</InlineNotice>
         </div>
       )}
-      {owner.kind === "loading" && <LoadingStatus>Loading discussion…</LoadingStatus>}
+      {owner.kind === "loading" && <LoadingStatus bar>Loading discussion…</LoadingStatus>}
       {owner.kind === "read" && <OwnerRegistration owner={owner.owner} onClose={close} />}
       {owner.kind === "read" && (
         <DiscussionPage

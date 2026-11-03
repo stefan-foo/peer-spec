@@ -4,7 +4,7 @@ import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
 import { entityKeys } from "../../app/entityCache";
 import { useCoalescedRead } from "../../app/useCoalescedRead";
 import { useWorkbenchData } from "../../app/workbenchData";
-import { Button, Icon, IconButton, InlineNotice, useMinuteClock } from "../../components";
+import { Button, Icon, IconButton, InlineNotice, WorkingText, useMinuteClock } from "../../components";
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
 import type { DiscussionInboxRow } from "../../generated/bindings";
 import { stopAgent } from "../../ipc/agentRuns";
@@ -110,10 +110,9 @@ export function AgentStatus({
               )}
               {model.running > 0 && (
                 <span className="agent-status-segment" data-kind="running">
-                  <span className="agent-status-glyph agent-status-working-glyph" aria-hidden="true">
-                    <Icon name="agent" />
+                  <span className="agent-status-words">
+                    <WorkingText>{`${String(model.running)} working`}</WorkingText>
                   </span>
-                  <span className="agent-status-words">{String(model.running)} working</span>
                   <span className="agent-status-count">{model.running}</span>
                 </span>
               )}

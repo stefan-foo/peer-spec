@@ -364,7 +364,7 @@ export function PluginViewerFrame({
               {`${viewer.plugin_name} didn’t start`}
             </InlineNotice>
           ) : (
-            <LoadingStatus>Loading viewer…</LoadingStatus>
+            <LoadingStatus bar>Loading viewer…</LoadingStatus>
           )}
         </div>
       )}

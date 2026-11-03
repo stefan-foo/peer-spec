@@ -67,6 +67,9 @@
  * design, which is always light, so it keeps its own light colours.
  */
 .design-cooking {
+  /* The pill stays light in a dark window, so its shimmer runs between dark greys. */
+  --shimmer-gradient: linear-gradient(90deg, rgb(0 0 0 / 45%) 0%, #1d1d1f 50%, rgb(0 0 0 / 45%) 100%);
+
   position: absolute;
   z-index: var(--z-raised);
   box-sizing: border-box;
@@ -89,25 +92,3 @@
   transform: translateY(-50%);
 }
 
-.design-cooking-spinner {
-  box-sizing: border-box;
-  width: 9px;
-  height: 9px;
-  border: 1.5px solid rgb(0 122 255 / 30%);
-  border-top-color: rgb(0 122 255);
-  border-radius: 50%;
-  animation: design-cooking-spin 0.9s linear infinite;
-}
-
-@keyframes design-cooking-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .design-cooking-spinner {
-    border-color: rgb(0 122 255);
-    animation: none;
-  }
-}

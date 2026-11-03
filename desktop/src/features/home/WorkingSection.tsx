@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { Button, InlineNotice, useMinuteClock } from "../../components";
+import { Button, InlineNotice, WorkingText, useMinuteClock } from "../../components";
 import type { DiscussionInboxRow } from "../../generated/bindings";
 import { stopAgent } from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
@@ -83,7 +83,7 @@ function WorkingRow({
       line={shownLine}
       indicator={
         <span className="home-row-working">
-          <span className="composer-progress" role="img" aria-label="Working" />
+          <WorkingText>Cooking…</WorkingText>
           {elapsed !== null && <span className="home-row-elapsed">{elapsed}</span>}
         </span>
       }

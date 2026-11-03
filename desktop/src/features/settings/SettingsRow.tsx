@@ -24,11 +24,11 @@ export interface SettingsRowProps {
   onRetry?: () => void;
 }
 
-/** The row status: a spinner while writing, then "Saved". The region stays mounted so it is announced. */
+/** The row status: "Saving…" while writing, then "Saved". The region stays mounted so it is announced. */
 export function RowStatusView({ status }: { status: RowStatus }): ReactElement {
   return (
     <span className="settings-row-status" aria-live="polite">
-      {status.kind === "writing" && <span className="settings-spinner" aria-hidden="true" />}
+      {status.kind === "writing" && <span className="settings-row-saving">Saving…</span>}
       {status.kind === "saved" && (
         <>
           <Icon name="check" size={12} />
