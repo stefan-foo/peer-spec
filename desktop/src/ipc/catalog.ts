@@ -90,7 +90,8 @@ export async function updatePresentationPreferences(
  * panel keeps the earlier rail's fields: `inline_chat_rail_docked` is pinned and
  * `inline_chat_rail_expanded` is open. `collapsed_projects` lists the collapsed project ids;
  * every other project is expanded. `collapsed_model_providers` lists the providers whose group is
- * collapsed in Settings > Models; every other group is expanded. `side_chat_width` and
+ * collapsed in Settings > Models; every other group is expanded. `discussion_list_hidden` hides the
+ * expanded Discussions browser's list column beside an open thread. `side_chat_width` and
  * `side_chat_height` are the size of side chats (SPEC-033 REQ-254.1).
  */
 export type LayoutPreferences = Required<
@@ -105,6 +106,7 @@ export type LayoutPreferences = Required<
     | "side_chat_height"
     | "collapsed_projects"
     | "collapsed_model_providers"
+    | "discussion_list_hidden"
   >
 >;
 
@@ -143,6 +145,7 @@ export function layoutPreferencesOf(preferences: PresentationPreferences): Layou
     side_chat_height: returned(preferences.side_chat_height, "side_chat_height"),
     collapsed_projects: returned(preferences.collapsed_projects, "collapsed_projects"),
     collapsed_model_providers: returned(preferences.collapsed_model_providers, "collapsed_model_providers"),
+    discussion_list_hidden: returned(preferences.discussion_list_hidden, "discussion_list_hidden"),
   };
 }
 

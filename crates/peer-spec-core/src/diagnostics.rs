@@ -191,6 +191,7 @@ impl Workbench {
                 "side_chat_height": p.side_chat_height,
                 "collapsed_projects_length": p.collapsed_projects.len(),
                 "collapsed_model_providers": p.collapsed_model_providers,
+                "discussion_list_hidden": p.discussion_list_hidden,
                 "reader_font": p.reader_font,
                 "reader_size": p.reader_size,
                 "reader_measure": p.reader_measure,

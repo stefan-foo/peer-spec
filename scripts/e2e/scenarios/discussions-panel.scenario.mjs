@@ -6,6 +6,7 @@
 // window. In One session mode the list shows the session strip (REQ-099.4–5).
 
 import { StepFailure } from "../window.mjs";
+import { invoke } from "./fake-provider.mjs";
 import {
   addFixtureProject,
   openFixtureDocument,
@@ -142,14 +143,16 @@ export async function run(app) {
     const hidden = await window.evaluate(`(() => {
       const thread = document.querySelector(${JSON.stringify(PANEL_THREAD)}).getBoundingClientRect();
       const panel = document.querySelector(${JSON.stringify(PANEL)}).getBoundingClientRect();
-      return { thread: thread.width, panel: panel.width, stored: localStorage.getItem("peer-spec.discussionListHidden") };
+      return { thread: thread.width, panel: panel.width };
     })()`);
+    const savedHidden = () => invoke(window, "presentation_preferences").then((saved) => saved.discussion_list_hidden);
+    await window.waitUntil("the hidden list to be saved in the core", async () => (await savedHidden()) === true);
     if (Math.abs(hidden.thread - hidden.panel) > 1) throw new StepFailure(`With the list hidden the thread is ${String(hidden.thread)} px of the ${String(hidden.panel)} px panel.`);
-    if (hidden.stored !== "true") throw new StepFailure(`The hidden list is remembered as ${String(hidden.stored)}.`);
     await window.screenshot("02e-list-hidden");
     await window.clickByName("Show discussions", { role: "button" });
     await window.waitForName("Hide discussions", { role: "button" });
     if (!(await listShown())) throw new StepFailure("Show discussions left the list hidden.");
+    await window.waitUntil("the shown list to be saved in the core", async () => (await savedHidden()) === false);
 
     // A narrow window closes the list until it is asked for and floats it over the thread; choosing a discussion closes it
     // again and leaves the remembered choice (shown) alone.
@@ -169,7 +172,7 @@ export async function run(app) {
     await window.screenshot("02f-list-floating-narrow");
     await window.click(`${PANEL_LIST} [role="option"]`);
     await window.waitUntil("the floating list to close after a choice", async () => !(await listShown()));
-    if ((await window.evaluate(`localStorage.getItem("peer-spec.discussionListHidden")`)) === "true") throw new StepFailure("The narrow window's list changed the remembered choice.");
+    if (await savedHidden()) throw new StepFailure("The narrow window's list changed the saved choice.");
     await viewport(window, 1200, 800);
     await settled(window);
     if (!(await listShown())) throw new StepFailure("The list did not return in a wide window.");
