@@ -299,16 +299,15 @@ fn deleting_a_discussion_deletes_its_design_requests_and_pictures() {
         .database()
         .execute_batch(&format!(
             "INSERT INTO design_drafts(id,specification_id,relative_path,revision,body,preferences,
-                visibility,viewport_width,viewport_height,look_again)
-             VALUES('draft','{spec}','home.html',1,'','{{}}','everyone',393,852,1);
+                visibility,viewport_width,viewport_height)
+             VALUES('draft','{spec}','home.html',1,'','{{}}','everyone',393,852);
              INSERT INTO design_requests(message_id,relative_path,action,viewport_width,
-                viewport_height,blocked,loaded_paths,look_again)
-             VALUES('{message}','home.html','Polish',393,852,'[]','[]',1);
+                viewport_height,blocked,loaded_paths)
+             VALUES('{message}','home.html','Polish',393,852,'[]','[]');
              INSERT INTO design_places(owner_kind,owner_id,number,kind,specification_id,
                 screen_path,source_revision,evidence,evidence_digest,words,details)
              VALUES('Message','{message}',1,'Screen','{spec}','home.html','r','{{}}','d','','{{}}'),
                    ('Draft','draft',1,'Screen','{spec}','home.html','r','{{}}','d','','{{}}');
-             INSERT INTO design_checks(run_id,message_id,kind,state) VALUES('check','{message}','Check','Pending');
              INSERT INTO attachments(id,digest,name,media_type,bytes)
                 VALUES('picture','{digest}','screen-1.png','image/png',1);
              INSERT INTO message_attachments(message_id,ordinal,attachment_id) VALUES('{message}',0,'picture');
@@ -330,7 +329,6 @@ fn deleting_a_discussion_deletes_its_design_requests_and_pictures() {
     };
     for table in [
         "design_requests",
-        "design_checks",
         "design_pictures",
         "message_attachments",
         "attachments",

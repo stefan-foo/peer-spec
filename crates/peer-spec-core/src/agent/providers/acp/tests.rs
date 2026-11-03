@@ -1314,11 +1314,31 @@ fn recorded_boundary(provider: &FakeAgent) -> Value {
     serde_json::from_str(&boundary).unwrap()
 }
 
-/// SPEC-031 no-extension invariant (ACP): without an extension, `session/new` and `session/load`
-/// carry exactly `{cwd, mcpServers: []}` (and the session id), the boundary records no MCP
-/// servers and no turn states extension notes.
+/// Peer Spec's own tool server of a specification turn's context (SPEC-035 D7) as an ACP session
+/// lists it: streamable HTTP on loopback with the context's bearer token.
+fn assert_peer_spec_server(server: &Value) {
+    assert_eq!(server["type"], "http", "{server}");
+    assert_eq!(server["name"], "peerspec", "{server}");
+    let url = server["url"].as_str().unwrap();
+    assert!(
+        url.starts_with("http://127.0.0.1:") && url.ends_with("/mcp"),
+        "{url}"
+    );
+    assert_eq!(server["headers"][0]["name"], "Authorization", "{server}");
+    assert!(
+        server["headers"][0]["value"]
+            .as_str()
+            .unwrap()
+            .starts_with("Bearer "),
+        "{server}"
+    );
+}
+
+/// SPEC-031 no-extension invariant (ACP), with SPEC-035 D7: without an extension, `session/new`
+/// and `session/load` carry only Peer Spec's own server, the same for the context's turns, the
+/// boundary records only its name and no turn states extension notes.
 #[test]
-fn without_extensions_acp_sessions_carry_no_mcp_servers() {
+fn without_extensions_acp_sessions_carry_only_peer_specs_server() {
     let provider = FakeAgent::new(script(completed("OpenCode answer.")));
     assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
     follow_up(&provider, "Continue.");
@@ -1326,13 +1346,17 @@ fn without_extensions_acp_sessions_carry_no_mcp_servers() {
     let new = turn_sessions(&provider);
     assert_eq!(new.len(), 1);
     let cwd = new[0]["cwd"].clone();
-    assert_eq!(new[0], json!({"cwd": cwd, "mcpServers": []}));
+    let servers = new[0]["mcpServers"].clone();
+    assert_eq!(servers.as_array().map(Vec::len), Some(1), "{servers}");
+    assert_peer_spec_server(&servers[0]);
+    assert_eq!(new[0], json!({"cwd": cwd, "mcpServers": servers}));
     assert_eq!(
         params_of(&provider, "session/load"),
-        [json!({"sessionId": "oc-session", "cwd": cwd, "mcpServers": []})]
+        [json!({"sessionId": "oc-session", "cwd": cwd, "mcpServers": servers})]
     );
+    let boundary = recorded_boundary(&provider);
     assert_eq!(
-        recorded_boundary(&provider)
+        boundary
             .as_object()
             .unwrap()
             .keys()
@@ -1341,12 +1365,14 @@ fn without_extensions_acp_sessions_carry_no_mcp_servers() {
         [
             "contract",
             "denied_reads",
+            "mcp_servers",
             "policy_version",
             "provider",
             "repository_root",
             "working_directory"
         ]
     );
+    assert_eq!(boundary["mcp_servers"], json!(["peerspec"]));
     assert!(
         prompt_texts(&provider)
             .iter()
@@ -1372,7 +1398,10 @@ fn an_extension_gives_acp_sessions_its_server_and_note_once() {
     assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
     let new = turn_sessions(&provider);
     let cwd = new[0]["cwd"].clone();
-    let servers = json!([{"name": "peerspec-flow", "command": program, "args": ["mcp", "--root", cwd],
+    // Peer Spec's own server comes first, then the extension's.
+    let own = new[0]["mcpServers"][0].clone();
+    assert_peer_spec_server(&own);
+    let servers = json!([own, {"name": "peerspec-flow", "command": program, "args": ["mcp", "--root", cwd],
         "env": []}]);
     assert_eq!(new, [json!({"cwd": cwd, "mcpServers": servers})]);
     assert_eq!(
@@ -1381,7 +1410,7 @@ fn an_extension_gives_acp_sessions_its_server_and_note_once() {
     );
     assert_eq!(
         recorded_boundary(&provider)["mcp_servers"],
-        json!(["peerspec-flow"])
+        json!(["peerspec", "peerspec-flow"])
     );
     let prompts = prompt_texts(&provider);
     assert!(
@@ -1590,6 +1619,42 @@ fn a_thought_ends_when_the_answer_or_a_tool_call_follows() {
         ],
         &["Plan."],
     );
+}
+
+/// SPEC-035 D7 (probe `mcp-probes.md`): OpenCode reports Peer Spec's look as the tool
+/// `peerspec_look_at_design`, with the screen only in a later update; it is a "Viewed an image" step
+/// labelled with that screen.
+#[test]
+fn peer_spec_looks_are_viewed_image_steps_named_by_their_screen() {
+    let update = |update: Value| json!({"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":update}}});
+    let mut prompt = completed("Looked.");
+    let steps = prompt.as_array_mut().unwrap();
+    for step in [
+        update(json!({"sessionUpdate":"tool_call","toolCallId":"look","kind":"other","status":"pending",
+            "title":"peerspec_look_at_design","rawInput":{}})),
+        update(json!({"sessionUpdate":"tool_call_update","toolCallId":"look","status":"in_progress",
+            "rawInput":{"screen":"designs/home.html"}})),
+        update(json!({"sessionUpdate":"tool_call_update","toolCallId":"look","status":"completed"})),
+    ]
+    .into_iter()
+    .rev()
+    {
+        steps.insert(0, step);
+    }
+    let provider = FakeAgent::new(script(prompt));
+    let run = provider.ask(AgentActionIntent::Answer);
+    let run = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let looks: Vec<_> = provider
+        .app
+        .run_work_steps(&run.run_id)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .filter(|step| step.kind == crate::agent::work_steps::RunWorkStepKind::ViewedImage)
+        .map(|step| (step.label, step.ended_at.is_some()))
+        .collect();
+    assert_eq!(looks, [("designs/home.html".to_owned(), true)]);
 }
 
 #[test]

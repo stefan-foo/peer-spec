@@ -34,8 +34,8 @@ use peer_spec_core::discussions::{DiscussionAnchor, SpecificationDiscussionAncho
 use peer_spec_core::extension_commands::{ExtensionCommand, LocatedExtensionCommand};
 use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken};
 use peer_spec_core::preferences::{
-    DefaultModels, DesignLookAgainPreference, DocumentReading, InlineChatDefaults, ModelDefault,
-    ModelPickerState, PresentationPreferences, ReadingHistory,
+    DefaultModels, DocumentReading, InlineChatDefaults, ModelDefault, ModelPickerState,
+    PresentationPreferences, ReadingHistory,
 };
 use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::FrameMessage;
@@ -104,7 +104,6 @@ fn types() -> Types {
         .register::<AddProjectResult>()
         .register::<ProjectTrust>()
         .register::<PresentationPreferences>()
-        .register::<DesignLookAgainPreference>()
         .register::<UpdateStatus>()
         .register::<InstallOutcome>()
         .register::<ReadingHistory>()

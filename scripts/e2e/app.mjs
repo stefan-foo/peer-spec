@@ -315,7 +315,7 @@ async function startApp({ executable, dataDirectory, outputDirectory, logPath, p
 
 /**
  * Waits for the main window's page target: the packaged interface without a window route query, and
- * not the look-again pass's capture page (`design-capture.html`), which is another window's.
+ * not the capture page (`design-capture.html`), which is another window's.
  */
 async function waitForMainWindowTarget(child, port, logPath) {
   const deadline = Date.now() + LAUNCH_TIMEOUT_MS;

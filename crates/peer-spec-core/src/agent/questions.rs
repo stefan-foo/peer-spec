@@ -487,8 +487,7 @@ impl Workbench {
         Ok(saved)
     }
 
-    /// Retries pending answer admissions after ordinary or look-again settlement. A pending
-    /// design check retains its existing priority; its own settlement revisits the answers.
+    /// Retries pending answer admissions after a run's settlement.
     pub(super) fn resume_conversation_question_answers(
         &self,
         settled_run: &str,
@@ -497,9 +496,7 @@ impl Workbench {
             let reads = self.core.reads()?;
             let run = persistence::load(&reads, settled_run)?
                 .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
-            if run.status != super::AgentRunStatus::Completed
-                || crate::design::look_again::pending_in_conversation(&reads, &run.conversation_id)?
-            {
+            if run.status != super::AgentRunStatus::Completed {
                 return Ok(());
             }
             reads
@@ -560,14 +557,6 @@ impl Workbench {
             .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
         if current.status.is_active()
             || (automatic && current.status != super::AgentRunStatus::Completed)
-        {
-            return Ok(());
-        }
-        if automatic
-            && crate::design::look_again::pending_in_conversation(
-                &state.store.connection,
-                &current.conversation_id,
-            )?
         {
             return Ok(());
         }

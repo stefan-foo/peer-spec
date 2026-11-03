@@ -17,7 +17,7 @@
 //! title (`capabilities/window-discussion.json`).
 //!
 //! The design capture window ([`DESIGN_CAPTURE`], SPEC-024 T5.4) renders the agent's copy of a
-//! design for the look-again pass (`design_capture::look_again`): an application window the design
+//! design for the agent's look tool (`design_capture::look`): an application window the design
 //! protocol answers, but named by no capability, so its page can call no command. It is created
 //! shown but never focused, undecorated, without a taskbar entry and beyond every monitor, because
 //! Chromium keeps painting an off-screen window but not a hidden or minimised one.

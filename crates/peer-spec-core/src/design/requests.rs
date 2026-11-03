@@ -1,13 +1,12 @@
 //! Design drafts and sent design requests (SPEC-024 design §8, ADR-003).
 //!
 //! A design draft is the unsent work on one design or canvas (one per specification and path on
-//! this device): the kept places with their words, the tray note, the recipient, the size and the
-//! look-again switch. It outlives the transient inline discussion drafts, Done, restarts and
+//! this device): the kept places with their words, the tray note, the recipient and the size. It
+//! outlives the transient inline discussion drafts, Done, restarts and
 //! document switches (REQ-178.3), and opening a design writes nothing. A sent request belongs to
 //! the posted message: its action and view facts (`design_requests`), its numbered places
 //! (`design_places`, also held by drafts), the screen and role of each picture
-//! (`design_pictures`; the bytes are the message's attachments) and the look-again state of its
-//! runs (`design_checks`).
+//! (`design_pictures`; the bytes are the message's attachments).
 //!
 //! Every place holds an element anchor (`anchors::element`) captured by the core from the saved
 //! design at the place's `source_revision`, whose object is retained like discussion evidence;
@@ -63,7 +62,8 @@ pub const CHECK_SIZES_WORDING: &str = "Check this at other sizes";
 
 /// Schema 41 → 42: the design tables and the trigger that removes a message's picture rows with
 /// it. New tables and a trigger only; no existing row changes. Cut actions and place kinds (D58,
-/// D61, D65) are not in the checks; bringing one back needs an upgrade that widens them.
+/// D61, D65) are not in the checks; bringing one back needs an upgrade that widens them. Frozen at
+/// schema 42: [`upgrade_to_48`] drops the look-again columns and `design_checks` again.
 const SCHEMA: &str = "
 CREATE TABLE design_drafts (
     id TEXT PRIMARY KEY,
@@ -168,7 +168,21 @@ pub(crate) fn upgrade_to_46(connection: &Connection) -> Result<(), WorkbenchErro
     crate::storage::rebuild_table(connection, "design_places", "design_places_v46")
 }
 
-/// Deletes the design requests, places and checks of a discussion's messages, inside the
+/// Schema 47 → 48 (SPEC-035 D6, D7): the look-again pass is gone, so its state of runs
+/// (`design_checks`, with its primary key index) and the look-again switch of drafts and sent
+/// requests (`look_again`) are dropped; every other value of those rows is kept and no table is
+/// rebuilt. Peer Spec messages it posted keep their pictures (`design_pictures` role
+/// `LookAgain`). A schema 47 build refuses the upgraded store.
+pub(crate) fn upgrade_to_48(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "DROP TABLE design_checks;
+         ALTER TABLE design_drafts DROP COLUMN look_again;
+         ALTER TABLE design_requests DROP COLUMN look_again;",
+    )?;
+    Ok(())
+}
+
+/// Deletes the design requests and places of a discussion's messages, inside the
 /// discussion's deletion transaction and before its messages go (their picture rows go with each
 /// message by trigger). Design drafts belong to a design, not a discussion, and are kept.
 pub(crate) fn forget_discussion(
@@ -179,7 +193,6 @@ pub(crate) fn forget_discussion(
         "DELETE FROM design_requests WHERE message_id IN (SELECT id FROM messages WHERE conversation_id=?1)",
         "DELETE FROM design_places WHERE owner_kind='Message'
             AND owner_id IN (SELECT id FROM messages WHERE conversation_id=?1)",
-        "DELETE FROM design_checks WHERE message_id IN (SELECT id FROM messages WHERE conversation_id=?1)",
     ] {
         connection.execute(sql, [conversation_id])?;
     }
@@ -555,7 +568,6 @@ pub struct DesignDraftInput {
     /// Who reads the discussion the request starts.
     pub visibility: DiscussionVisibility,
     pub viewport: DesignViewport,
-    pub look_again: bool,
     /// The kept places in order, at most 24; numbered from 1.
     pub places: Vec<DesignPlaceInput>,
 }
@@ -575,7 +587,6 @@ pub struct DesignDraft {
     pub preferences: ComposerPreferences,
     pub visibility: DiscussionVisibility,
     pub viewport: DesignViewport,
-    pub look_again: bool,
     pub places: Vec<DesignPlace>,
 }
 
@@ -661,8 +672,8 @@ pub enum CaptureResult {
     Failed(String),
 }
 
-/// A captured picture checked for attaching, before the transaction that attaches it (a design
-/// request's or a look-again message's, `super::look_again`).
+/// A captured picture checked for attaching to a design request, before the transaction that
+/// attaches it.
 pub(super) struct PreparedPicture {
     /// The screen as its place names it.
     screen_path: String,
@@ -1166,12 +1177,11 @@ struct DraftRow {
     preferences: ComposerPreferences,
     visibility: DiscussionVisibility,
     viewport: DesignViewport,
-    look_again: bool,
 }
 
 const DRAFT_COLUMNS: &str =
     "id,specification_id,relative_path,revision,body,preferences,visibility,
-    viewport_width,viewport_height,size_name,look_again";
+    viewport_width,viewport_height,size_name";
 
 fn draft_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DraftRow> {
     Ok(DraftRow {
@@ -1187,7 +1197,6 @@ fn draft_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DraftRow> {
             height: row.get(8)?,
             name: row.get(9)?,
         },
-        look_again: row.get(10)?,
     })
 }
 
@@ -1233,7 +1242,6 @@ fn full_draft(connection: &Connection, row: DraftRow) -> Result<DesignDraft, Wor
         preferences: row.preferences,
         visibility: row.visibility,
         viewport: row.viewport,
-        look_again: row.look_again,
         places,
     })
 }
@@ -1473,12 +1481,12 @@ impl Workbench {
         };
         transaction.execute(
             "INSERT INTO design_drafts(id,specification_id,relative_path,revision,body,preferences,
-                 visibility,viewport_width,viewport_height,size_name,look_again)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+                 visibility,viewport_width,viewport_height,size_name)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
              ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body=excluded.body,
                  preferences=excluded.preferences,visibility=excluded.visibility,
                  viewport_width=excluded.viewport_width,viewport_height=excluded.viewport_height,
-                 size_name=excluded.size_name,look_again=excluded.look_again",
+                 size_name=excluded.size_name",
             params![
                 draft_id,
                 specification_id,
@@ -1490,7 +1498,6 @@ impl Workbench {
                 input.viewport.width,
                 input.viewport.height,
                 input.viewport.name,
-                input.look_again,
             ],
         )?;
         transaction.execute(
@@ -2361,8 +2368,8 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
         })?;
         transaction.execute(
             "INSERT INTO design_requests(message_id,relative_path,canvas_path,action,action_detail,
-                 viewport_width,viewport_height,size_name,blocked,loaded_paths,look_again)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                 viewport_width,viewport_height,size_name,blocked,loaded_paths)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![
                 posted.message_id,
                 first.screen_path,
@@ -2380,7 +2387,6 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
                 self.row.viewport.name,
                 serde_json::to_string(&self.blocked)?,
                 serde_json::to_string(&self.loaded_paths)?,
-                self.row.look_again,
             ],
         )?;
         for place in &self.places {
@@ -2471,8 +2477,8 @@ pub(crate) fn record_screen_request(
     }
     transaction.execute(
         "INSERT INTO design_requests(message_id,relative_path,canvas_path,action,action_detail,
-             viewport_width,viewport_height,size_name,blocked,loaded_paths,look_again)
-         VALUES(?1,'',?2,?3,?4,0,0,NULL,'[]','[]',0)",
+             viewport_width,viewport_height,size_name,blocked,loaded_paths)
+         VALUES(?1,'',?2,?3,?4,0,0,NULL,'[]','[]')",
         params![
             posted.message_id,
             canvas_path.as_ref().map(SpecPath::as_str),

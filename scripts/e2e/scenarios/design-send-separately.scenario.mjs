@@ -55,7 +55,6 @@ export async function run(app) {
       preferences: { to: { kind: "own_agent" }, model: null },
       visibility: "Everyone",
       viewport: { width: 800, height: 600, name: null },
-      look_again: true,
       places: [await placeOn(window, first.id), await placeOn(window, second.id)],
     },
   });

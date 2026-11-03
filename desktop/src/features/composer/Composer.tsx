@@ -67,7 +67,7 @@ import { ExcerptReplyChips } from "./ExcerptReplyChips";
 import { draftOwner } from "./composerSession";
 import { chooseCompact, compactUnavailableText, isCompactCommand } from "./compactCommand";
 import { AccessChip } from "./AccessChip";
-import { ComposerOptions, type LookAgainOption } from "./ComposerOptions";
+import { ComposerOptions } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
 import { SkillInput } from "./SkillInput";
@@ -109,7 +109,6 @@ export function Composer({
   suggestedPrompt = null,
   suggestions,
   leading,
-  lookAgain,
 }: {
   draft: Draft;
   presentation: ComposerPresentation;
@@ -127,8 +126,6 @@ export function Composer({
   suggestions?: ReadonlyArray<string>;
   /** A control at the start of the control row (Home: the project the discussion starts in). */
   leading?: ReactNode;
-  /** The look-again switch of a design request to your own agent, in the model menu (D14). */
-  lookAgain?: LookAgainOption;
 }) {
   const owner = draftOwner(draft);
   // A project discussion has no specification and so no editing state (SPEC-014 project discussions).
@@ -719,7 +716,7 @@ export function Composer({
               />
             )}
             {showsAgentControls && <AccessChip session={session} />}
-            {showsAgentControls && <ComposerOptions session={session} lookAgain={lookAgain} />}
+            {showsAgentControls && <ComposerOptions session={session} />}
             {/* To and Send are one pill: the recipient on the neutral part, Send on the accent part. */}
             <span className="composer-send-pill" data-joined={starting ? undefined : true}>
               {!starting && (

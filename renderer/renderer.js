@@ -301,7 +301,7 @@
 
   // Shows the name of an attachment image that did not load on its tile, in place of the picture.
   function markAttachmentFailed(image) {
-    const tile = image.closest(".attachment-image");
+    const tile = image.closest(".attachment-image, .work-look-image");
     if (!tile || tile.classList.contains("is-failed")) return;
     tile.classList.add("is-failed");
     const name = document.createElement("span");
@@ -782,8 +782,30 @@
     });
   }
 
+  // The picture an agent looked at (SPEC-035 D7) is a thumbnail in its settled work steps (`li.work-look`, holding
+  // `span.work-look-image` with an `img` carrying the digest reference). It opens like a message's image: the button
+  // posts openAttachment with the message the work belongs to. A running turn's live steps carry no references, so
+  // only steps of a message with an id count.
+  function installLookPictures(message, work) {
+    const messageID = messageIDOf(message);
+    if (messageID === null || work.matches(".is-running")) return;
+    const attribute = references.attachment.attribute;
+    work.querySelectorAll(":scope > .discussion-work-steps > li.work-look > span.work-look-image").forEach(item => {
+      const digest = item.querySelector(`:scope > img[${attribute}]`)?.getAttribute(attribute) ?? null;
+      if (digest === null) return;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = item.className;
+      button.setAttribute("aria-label", item.getAttribute("aria-label") ?? "");
+      button.title = item.title;
+      button.append(...item.childNodes);
+      button.peerSpecAttachment = { messageID, digest };
+      item.replaceWith(button);
+    });
+  }
+
   documentRoot.addEventListener("click", event => {
-    const button = event.target instanceof Element ? event.target.closest("button.attachment-image, button.attachment-file") : null;
+    const button = event.target instanceof Element ? event.target.closest("button.attachment-image, button.attachment-file, button.work-look-image") : null;
     if (!button?.peerSpecAttachment) return;
     event.preventDefault();
     event.stopPropagation();
@@ -1536,6 +1558,7 @@
       if (!work) return;
       installWorkToggle(message, work);
       installFailureActions(message, work);
+      installLookPictures(message, work);
     });
     updateWorkClocks(root);
   }

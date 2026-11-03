@@ -262,7 +262,7 @@ const E2E_ALWAYS_VISIBLE_FEATURES: &[&str] = &["CalculateNativeWinOcclusion"];
 /// `PEER_SPEC_E2E_PRODUCTION_PAINTING=1` keeps the DevTools port of [`E2E_CDP_PORT_VARIABLE`] but
 /// drops [`E2E_ALWAYS_VISIBLE_SWITCHES`] and [`E2E_ALWAYS_VISIBLE_FEATURES`], so a check can see
 /// what a covered or minimised window paints in production (SPEC-024 design §11: the capture
-/// probe and the look-again checks). The switches are process-wide, so this holds for the whole
+/// probe and the capture window's pictures). The switches are process-wide, so this holds for the whole
 /// run.
 #[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
 const E2E_PRODUCTION_PAINTING_VARIABLE: &str = "PEER_SPEC_E2E_PRODUCTION_PAINTING";

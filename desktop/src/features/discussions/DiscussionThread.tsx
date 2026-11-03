@@ -35,7 +35,7 @@ import { CreationProposals } from "../review/CreationProposals";
 import { useTranscriptSuggestions } from "../review/ProposalSuggestions";
 import { firstTranscriptSpan } from "../review/transcriptSlots";
 import { AttachmentPreview } from "./AttachmentPreview";
-import { attachmentOpening } from "./attachmentModel";
+import { attachmentOpening, lookedPictureImages } from "./attachmentModel";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussionScope, useDiscussions, useOwnerDrafts } from "./DiscussionsContext";
 import { excerptRepliesMarkdown } from "../composer/excerptReplies";
@@ -566,13 +566,13 @@ export function DiscussionThread({
       return;
     setInstructionsFor({ conversationId: selectedId, runId: message.id });
   };
-  // An image opens the preview over the window; any other file opens in its application.
+  // An image opens the preview over the window; any other file opens in its application. A picture the agent
+  // looked at in its work opens in the preview among the other pictures of that turn.
   const openMessageAttachment = useCallback(
     ({ messageId, digest }: OpenAttachmentRequest) => {
-      const opening = attachmentOpening(
-        messages?.find((message) => message.id === messageId)?.attachments ?? [],
-        digest,
-      );
+      const opening =
+        attachmentOpening(messages?.find((message) => message.id === messageId)?.attachments ?? [], digest) ??
+        attachmentOpening(lookedPictureImages(workLines?.get(messageId)?.steps ?? []), digest);
       if (opening === null) return;
       if (opening.kind === "preview") {
         setPreview({ images: opening.images, index: opening.index });
@@ -582,7 +582,7 @@ export function DiscussionThread({
         setActionFailure(`${opening.attachment.name} could not be opened: ${describeFailure(error)}`);
       });
     },
-    [messages],
+    [messages, workLines],
   );
   // Copy puts each excerpt reply first, as a quote followed by its note (REQ-252.4).
   const copyMessage = useCallback(

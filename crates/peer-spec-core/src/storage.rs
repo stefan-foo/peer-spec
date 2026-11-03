@@ -258,6 +258,14 @@ const UPGRADES: &[Upgrade] = &[
         apply: upgrade_to_47,
         rebuilds_tables: false,
     },
+    // The look-again pass is removed (SPEC-035 D6, D7): `design_checks` and the `look_again`
+    // columns of design drafts and requests are dropped; the other values of their rows are kept
+    // and none is rebuilt. The pictures agents look at through Peer Spec's tools get their new
+    // table (`agent_looks`). A schema 47 build refuses the upgraded store.
+    Upgrade {
+        apply: upgrade_to_48,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
@@ -646,6 +654,13 @@ fn upgrade_to_44(connection: &Connection) -> Result<(), WorkbenchError> {
 fn upgrade_to_45(connection: &Connection) -> Result<(), WorkbenchError> {
     connection.execute_batch(crate::conversations::excerpt_replies::SCHEMA)?;
     connection.execute_batch(crate::conversations::side_chats::SCHEMA)?;
+    Ok(())
+}
+
+/// Schema 47 → 48 (SPEC-035 D6, D7): the look-again state goes, the agents' looks come.
+fn upgrade_to_48(connection: &Connection) -> Result<(), WorkbenchError> {
+    crate::design::requests::upgrade_to_48(connection)?;
+    connection.execute_batch(crate::design::look::SCHEMA)?;
     Ok(())
 }
 

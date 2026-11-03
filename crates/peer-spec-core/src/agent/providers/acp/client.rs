@@ -3,8 +3,10 @@
 //! complete a turn. Unknown request methods receive a JSON-RPC error. User-facing messages name
 //! the provider of record; provider error details are never shown.
 use crate::agent::{
-    AgentModel, InputSupport, ProviderKind, extensions::McpServer,
-    providers::process::ProviderProcess, unavailable,
+    AgentModel, InputSupport, ProviderKind,
+    extensions::{McpServer, McpTransport},
+    providers::process::ProviderProcess,
+    unavailable,
 };
 use crate::{Cancellation, WorkbenchError};
 use serde_json::{Value, json};
@@ -14,13 +16,18 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 /// The `mcpServers` of `session/new` and `session/load`: each extension server as an ACP stdio
-/// server with no extra environment (SPEC-031 §5); empty without one.
+/// server with no extra environment (SPEC-031 §5), and Peer Spec's own tools as an `http` server
+/// with its bearer token (SPEC-035 D7); empty without either.
 pub(in crate::agent) fn session_servers(servers: &[McpServer]) -> Value {
     Value::Array(
         servers
             .iter()
-            .map(|server| {
-                json!({"name":server.name,"command":server.command,"args":server.args,"env":[]})
+            .map(|server| match &server.transport {
+                McpTransport::Stdio { command, args } => {
+                    json!({"name":server.name,"command":command,"args":args,"env":[]})
+                }
+                McpTransport::Http { url, token } => json!({"type":"http","name":server.name,
+                    "url":url,"headers":[{"name":"Authorization","value":format!("Bearer {token}")}]}),
             })
             .collect(),
     )
