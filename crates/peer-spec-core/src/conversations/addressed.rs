@@ -127,6 +127,30 @@ pub(crate) fn mark_sent_to_own_agent(
     Ok(())
 }
 
+/// Marks the posted own message `message_id` as posting the request of `person_id`, another
+/// person whose message the owner's agent takes (a kept request or steer posted from its
+/// follow-up), inside the caller's transaction, before the turn it starts is admitted. A turn
+/// triggered by such a message runs as that person's request
+/// (`Access::for_another_persons_request`).
+pub(crate) fn mark_requested_by(
+    connection: &Connection,
+    message_id: &str,
+    person_id: &str,
+) -> Result<(), WorkbenchError> {
+    let changed = connection.execute(
+        "UPDATE messages SET requested_by=?2
+         WHERE id=?1 AND actor='local-human' AND person_id=?3 AND ?2<>?3",
+        params![message_id, person_id, PersonId::own().as_str()],
+    )?;
+    if changed != 1 {
+        return Err(WorkbenchError::RecoveryRequired(
+            "The message posted for another person's request is not your own posted message."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Maps `addressed_action` and the owner's `people` columns `id, label, is_self, pin` starting
 /// at `first`.
 pub(super) fn addressed(

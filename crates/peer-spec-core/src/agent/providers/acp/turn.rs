@@ -224,6 +224,7 @@ pub(in crate::agent) fn turn(
         authority,
         conversation_id: run.conversation_id.clone(),
         access: capture.access,
+        another_persons_request: capture.another_persons_request,
         web,
         last_persisted: Instant::now(),
         steps: work_steps::begin(state, &run.run_id)?,
@@ -350,9 +351,11 @@ struct Live {
     /// when the stream moves on to other output or the turn ends ([`Self::end_thought`]).
     thought: Option<String>,
     authority: FileAuthority,
-    /// The conversation and access of the turn, for [`approvals::automatic_decision`].
+    /// The conversation and access of the turn, and whether it answers another person's
+    /// request, for [`approvals::automatic_decision`].
     conversation_id: String,
     access: Access,
+    another_persons_request: bool,
     web: bool,
     last_persisted: Instant,
     steps: work_steps::TurnWorkSteps,
@@ -891,6 +894,7 @@ impl Live {
             &*state.reads()?,
             &self.conversation_id,
             self.access,
+            self.another_persons_request,
             true,
         )? == Some(approvals::ApprovalDecision::Allow)
         {
@@ -921,6 +925,7 @@ impl Live {
         run.question_request = Some(approvals::question_request(
             request_id.clone(),
             approval,
+            self.another_persons_request,
             for_discussion,
         ));
         run.status = AgentRunStatus::WaitingForAnswers;

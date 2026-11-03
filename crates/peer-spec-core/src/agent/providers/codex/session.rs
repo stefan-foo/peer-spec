@@ -1079,7 +1079,7 @@ impl TurnSession {
                 blocking: true,
                 approval: Some(method),
             },
-            approvals::question_request(request_id, request, false),
+            approvals::question_request(request_id, request, false, false),
         )
     }
 
