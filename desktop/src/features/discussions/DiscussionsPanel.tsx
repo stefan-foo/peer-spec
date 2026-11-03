@@ -13,7 +13,7 @@ import { switcherPaths } from "../../app/fileStripModel";
 import { useSpecificationDocuments } from "../../app/useSpecificationDocuments";
 import { Icon, type MenuAction, MenuButton } from "../../components";
 import { useSpecificationEditing } from "../editing/useEditing";
-import { agentModeActions, autoAcceptActions } from "./agentModeMenu";
+import { agentModeActions } from "./agentModeMenu";
 import { DiscussionList } from "./DiscussionList";
 import { enter } from "./enterMotion";
 import {
@@ -224,7 +224,6 @@ export function DiscussionsPanel({
   const menuActions: MenuAction[] = [
     { kind: "header", label: "Agent for this specification" },
     ...agentModeActions(editing),
-    ...autoAcceptActions(editing),
     {
       label: "Resolve all…",
       separated: true,

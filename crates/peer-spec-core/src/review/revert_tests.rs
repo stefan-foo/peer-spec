@@ -31,13 +31,7 @@ fn reverting_an_auto_accepted_proposal_restores_before_bytes() {
     let app = fixture.app();
     let proposal = fixture.propose(&app);
     assert_eq!(
-        apply_agent_proposal_with_policy(
-            &app.core,
-            &proposal.summary.proposal_id,
-            None,
-            crate::agent::scheduling::ConflictPolicy::CurrentBehavior,
-        )
-        .unwrap(),
+        apply_agent_proposal(&app.core, &proposal.summary.proposal_id, None).unwrap(),
         AutomaticApplication::Applied
     );
     assert_eq!(read(&fixture, "rules.yaml"), "enabled: true\n");
@@ -172,10 +166,10 @@ fn added_and_deleted_files_are_reverted() {
     );
 }
 
-/// An automatic application that found every file already changed writes no operation, so there
-/// is nothing to revert.
+/// An automatic application that found every file already changed leaves the change for review
+/// and writes no operation, so there is nothing to revert.
 #[test]
-fn already_satisfied_has_nothing_to_revert() {
+fn a_change_left_for_review_has_nothing_to_revert() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let proposal = fixture.propose(&app);
@@ -185,16 +179,10 @@ fn already_satisfied_has_nothing_to_revert() {
     )
     .unwrap();
     std::fs::write(fixture.root.join("spec/rules.yaml"), "enabled: true\n").unwrap();
-    assert_eq!(
-        apply_agent_proposal_with_policy(
-            &app.core,
-            &proposal.summary.proposal_id,
-            None,
-            crate::agent::scheduling::ConflictPolicy::CleanMerge,
-        )
-        .unwrap(),
-        AutomaticApplication::AlreadySatisfied
-    );
+    assert!(matches!(
+        apply_agent_proposal(&app.core, &proposal.summary.proposal_id, None).unwrap(),
+        AutomaticApplication::LeftForReview(_)
+    ));
 
     assert_eq!(
         app.proposal_revertibility(&proposal.summary.proposal_id)

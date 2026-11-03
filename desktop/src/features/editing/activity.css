@@ -330,45 +330,6 @@
   border-radius: var(--radius-small);
 }
 
-/* Activity settings: an overlay panel inside the popover, as the native second popover. */
-.activity-options {
-  position: absolute;
-  top: var(--space-6);
-  right: var(--space-6);
-  z-index: var(--z-lifted);
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  width: min(560px, calc(100% - 2 * var(--space-6)));
-  max-height: calc(100% - 2 * var(--space-6));
-  padding: var(--space-6);
-  overflow-y: auto;
-  background: var(--color-popover);
-  border: 0.5px solid var(--color-field-border);
-  border-radius: var(--radius-large);
-  box-shadow: var(--elevation-popover);
-}
-
-.activity-options-header,
-.activity-options-source,
-.activity-options-footer {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-}
-
-.activity-options-title {
-  flex: 1 1 auto;
-  margin: 0;
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-semibold);
-}
-
-.activity-options-source {
-  justify-content: space-between;
-}
-
 /* The agent mode's note, in Settings and Activity. */
 .agent-mode-note {
   margin: 0;
@@ -501,7 +462,6 @@
 
 @media (forced-colors: active) {
   .activity-panel,
-  .activity-options,
   .pending-request-position[data-held="true"] {
     border: 1px solid CanvasText;
   }

@@ -95,8 +95,6 @@ const sections: ReadonlyArray<SectionDefinition> = [
     title: "Agent",
     names: [
       "Edits",
-      "Auto-accept edits",
-      "Conflict handling",
       "Agent mode for new specifications",
       "One session",
       "Other people",

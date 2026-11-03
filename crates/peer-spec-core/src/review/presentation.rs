@@ -359,7 +359,7 @@ pub struct ProposalPresentation {
     pub overview: Option<ProposalOverview>,
     /// Why auto-accept left this change for review (SPEC-020 D9): the proposal is pending and
     /// auto-accept recorded that it held it. `None` for every other proposal, including one
-    /// waiting because its run did not choose auto-accept or its reconciliation withdrew it.
+    /// waiting because its run did not choose auto-accept.
     pub held: Option<HeldReason>,
     /// Whether this person may accept or reject it at all (SPEC-018 REQ-120.3): on a joined
     /// specification only an Editor. `decisions` says which decisions the evidence permits.

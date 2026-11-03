@@ -159,7 +159,8 @@ fn side_chats_empty_draft_is_forgotten_and_the_first_save_keeps_the_link() {
         ComposerPreferences {
             to: ComposerRecipient::Chat,
             model: Some(model.clone()),
-            automatically_apply_edits: Some(false),
+            access: Some(crate::agent::Access::ReviewChanges),
+            commands_allowed: false,
         },
     )
     .unwrap();
@@ -177,7 +178,8 @@ fn side_chats_empty_draft_is_forgotten_and_the_first_save_keeps_the_link() {
         ComposerPreferences {
             to: ComposerRecipient::OwnAgent,
             model: Some(model),
-            automatically_apply_edits: Some(false),
+            access: Some(crate::agent::Access::ReviewChanges),
+            commands_allowed: false,
         }
     );
     let link = SideChatParent {

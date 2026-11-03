@@ -1,8 +1,8 @@
 //! Peer Spec's decision on one OpenCode 2.x permission request (`permission.asked`), the 2.x
 //! counterpart of the ACP turn's permission routing: file tools are checked against the turn's
-//! [`FileAuthority`], web tools follow the Web access switch, shell commands go to the approval
-//! mode, and every other action is refused. Under Full access the turn passes an authority that
-//! reads anywhere but the denied paths ([`FileAuthority::reading_anywhere`]).
+//! [`FileAuthority`] (an edit outside the turn's folders asks the person unless the turn has full
+//! access), web tools follow the Web access switch, shell commands follow the turn's access, and
+//! every other action is refused.
 //!
 //! What OpenCode 2.1.4 asks (`packages/core/src/tool/plugin/*.ts`, `file-access.ts`):
 //! `read` and `edit` name each file, relative to the session's directory when inside it (its
@@ -11,7 +11,7 @@
 //! each folder outside the session's project as `<folder>/*`; `shell` names its parsed commands,
 //! while the command line and its working folder are the tool call's input, which the
 //! `session.tool.called` event reported before the request.
-use crate::agent::providers::acp::file_authority::FileAuthority;
+use crate::agent::providers::acp::file_authority::{FileAuthority, FileDecision};
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
 
@@ -21,10 +21,14 @@ pub(super) enum Decision {
     Allow,
     /// Refused, with the reason OpenCode passes to the model so it continues without the tool.
     Deny(&'static str),
-    /// A shell command the approval mode decides.
+    /// A shell command the turn's access decides.
     Command {
         command: String,
         cwd: Option<String>,
+    },
+    /// An edit outside the turn's folders that is not protected: the person decides.
+    Edit {
+        paths: Vec<String>,
     },
 }
 
@@ -55,7 +59,22 @@ pub(super) fn decide(
         Some("read") => {
             resolve_all(directory, &resources).is_some_and(|paths| files(false, &paths))
         }
-        Some("edit") => resolve_all(directory, &resources).is_some_and(|paths| files(true, &paths)),
+        Some("edit") => {
+            let Some(paths) = resolve_all(directory, &resources) else {
+                return Decision::Deny(OUTSIDE);
+            };
+            let locations: Vec<_> = paths.iter().map(|path| json!({"path": path})).collect();
+            return match authority.decide(&json!({ "locations": locations }), true) {
+                FileDecision::Allow => Decision::Allow,
+                FileDecision::Deny => Decision::Deny(OUTSIDE),
+                FileDecision::Ask => Decision::Edit {
+                    paths: paths
+                        .iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect(),
+                },
+            };
+        }
         Some("glob" | "grep") => {
             let folder = match &request["metadata"]["path"] {
                 Value::String(path) => Some(path.as_str()),
@@ -172,13 +191,14 @@ fn contained_pattern(pattern: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::policy::ContainmentPolicy;
+    use crate::agent::{Access, policy::ContainmentPolicy};
 
     struct Folders {
         root: PathBuf,
         workspace: PathBuf,
         repository: PathBuf,
         authority: FileAuthority,
+        full_access: FileAuthority,
     }
 
     impl Folders {
@@ -193,18 +213,22 @@ mod tests {
             let root = crate::platform::canonicalize(&root).unwrap();
             let workspace = root.join("workspace");
             let repository = root.join("repository");
-            let authority = FileAuthority::new(
-                vec![workspace.clone(), repository.clone()],
-                vec![workspace.clone()],
-                &ContainmentPolicy {
-                    denied_reads: vec![repository.join("secret")],
-                },
-            );
+            let authority = |access| {
+                FileAuthority::new(
+                    vec![workspace.clone()],
+                    vec![repository.clone()],
+                    &ContainmentPolicy {
+                        denied_reads: vec![repository.join("secret")],
+                    },
+                    access,
+                )
+            };
             Self {
+                authority: authority(Access::ReviewChanges),
+                full_access: authority(Access::FullAccess),
                 root,
                 workspace,
                 repository,
-                authority,
             }
         }
 
@@ -213,8 +237,7 @@ mod tests {
         }
 
         fn decide_with_full_access(&self, request: Value) -> Decision {
-            let authority = self.authority.reading_anywhere();
-            decide(&request, None, &self.workspace, &authority, false)
+            decide(&request, None, &self.workspace, &self.full_access, false)
         }
     }
 
@@ -236,7 +259,8 @@ mod tests {
             folders.decide(ask("edit", json!(["new/notes.md"]))),
             Decision::Allow
         );
-        // The repository is readable, not writable; relative paths resolve like OpenCode's.
+        // The repository is readable, not writable (protected); relative paths resolve like
+        // OpenCode's.
         assert_eq!(
             folders.decide(ask("read", json!(["../repository/a.md"]))),
             Decision::Allow
@@ -274,9 +298,10 @@ mod tests {
             .join("elsewhere")
             .to_string_lossy()
             .replace('\\', "/");
+        // Reads go anywhere but the denied paths.
         assert_eq!(
             folders.decide(ask("external_directory", json!([format!("{outside}/*")]))),
-            Decision::Deny(OUTSIDE)
+            Decision::Allow
         );
         let repository = folders.repository.to_string_lossy().replace('\\', "/");
         // Entering the repository is allowed although it holds a denied folder; entering that is not.
@@ -415,11 +440,11 @@ mod tests {
         }
     }
 
-    /// Full access is full access for reading: files, searches and folders outside the turn's
-    /// roots are allowed. The denied paths stay refused, and edits stay in the private copy so
-    /// source changes still go through proposal review.
+    /// Files, searches and folders outside the turn's roots are readable at every access level.
+    /// An edit outside them asks the person, or is allowed under full access; the denied paths
+    /// and the protected repository stay refused at every level (SPEC-035 D1).
     #[test]
-    fn full_access_reads_anywhere_but_edits_stay_in_the_workspace() {
+    fn reads_go_anywhere_and_edits_outside_ask_unless_full_access() {
         let folders = Folders::new();
         let outside = folders.root.parent().unwrap().join("elsewhere");
         let outside = outside.to_string_lossy().replace('\\', "/");
@@ -431,7 +456,7 @@ mod tests {
         ] {
             assert_eq!(
                 folders.decide(request.clone()),
-                Decision::Deny(OUTSIDE),
+                Decision::Allow,
                 "{request}"
             );
             assert_eq!(
@@ -440,10 +465,15 @@ mod tests {
                 "{request}"
             );
         }
+        let edit = json!({"action":"edit","resources":[format!("{outside}/plan.json")]});
+        assert!(matches!(
+            folders.decide(edit.clone()),
+            Decision::Edit { paths } if paths.len() == 1 && paths[0].ends_with("plan.json")
+        ));
+        assert_eq!(folders.decide_with_full_access(edit), Decision::Allow);
         for request in [
             json!({"action":"read","resources":[format!("{repository}/secret/key")]}),
             json!({"action":"external_directory","resources":[format!("{repository}/secret/*")]}),
-            json!({"action":"edit","resources":[format!("{outside}/plan.json")]}),
             json!({"action":"edit","resources":[format!("{repository}/docs/a.md")]}),
         ] {
             assert_eq!(

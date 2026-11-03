@@ -82,6 +82,7 @@ pub(in crate::agent) fn compact_context(
             place.project_directory,
             &policy,
             &mcp_servers,
+            place.access,
         )
     {
         return Err(continuity::refused());
