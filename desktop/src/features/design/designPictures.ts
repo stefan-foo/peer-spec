@@ -1,5 +1,5 @@
 import type { DesignPictureClip, DesignPlaceInput, DesignViewport } from "../../generated/bindings";
-import { type DrawnBox, areaRegion, placePoint, pointAt, regionBox } from "./designSelection";
+import { type DrawnBox, areaRegion, drawnBox, elementOffset, placePoint, pointAt, regionBox } from "./designSelection";
 
 /**
  * Taking the pictures of a design request (SPEC-024 REQ-183, design §11): the host captures each
@@ -12,7 +12,7 @@ import { type DrawnBox, areaRegion, placePoint, pointAt, regionBox } from "./des
 /**
  * Sends a design request with the clips of its screens while the floating controls are hidden.
  * `current` is the open selection the request sends after its kept places, or `null` when it sends
- * only the kept ones; a point or area among them also gets its close-up (SPEC-034 D8).
+ * only the kept ones; each element, point or area among them also gets its close-up (SPEC-034 D8).
  */
 export type PictureSending = <T>(
   current: DesignPlaceInput | null,
@@ -24,7 +24,7 @@ export const maximumPictures = 8;
 
 /** How far a point's close-up reaches around it, in the design's CSS pixels. */
 const pointCloseUpRadius = 48;
-/** The design shown around an area in its close-up, in the design's CSS pixels. */
+/** The design shown around an area, or a pointed element's component, in its close-up, in the design's CSS pixels. */
 const areaCloseUpMargin = 16;
 
 /** The attribute on `.design-stage` that hides its floating controls (`design.css`). */
@@ -58,30 +58,45 @@ export function pictureClip(
   };
 }
 
+/** Where a pointed element's close-up is: its component's box as reported, or its own, at the size it was pointed at. */
+function elementCloseUp(
+  input: Pick<DesignPlaceInput, "details">,
+  viewport: Pick<DesignViewport, "width" | "height">,
+): DrawnBox | null {
+  const { details } = input;
+  if (details.viewport.width !== viewport.width || details.viewport.height !== viewport.height) return null;
+  // Places stored before components were reported have none.
+  const component = details.component ?? null;
+  return drawnBox(component === null ? details.bounds : component.bounds);
+}
+
 /**
- * The close-up of the point or area `input`, place `number` of the request (SPEC-034 D8): the part
- * of the screen's clip `screen` around it, where the frame box `box` draws the design at
- * `viewport` and `screen.frame_scale`. `null` for any other place. A place that is not drawn at
- * this size or not visible has an empty clip, which the host reports as the close-up's missing
- * picture's reason.
+ * The close-up of the element, point or area `input`, place `number` of the request (SPEC-034
+ * D8): the part of the screen's clip `screen` around it (for an element, its whole component with
+ * a margin), where the frame box `box` draws the design at `viewport` and `screen.frame_scale`.
+ * `null` for a whole screen. A place that is not drawn at this size or not visible has an empty
+ * clip, which the host reports as the close-up's missing picture's reason.
  */
 export function closeUpClip(
   screen: DesignPictureClip,
   box: DOMRect,
   viewport: Pick<DesignViewport, "width" | "height">,
-  input: Pick<DesignPlaceInput, "target">,
+  input: Pick<DesignPlaceInput, "target" | "details">,
   number: number,
 ): DesignPictureClip | null {
   let around: DrawnBox | null;
   const point = placePoint(input);
   const region = areaRegion(input);
-  if (point !== null) {
+  const m = areaCloseUpMargin;
+  if (elementOffset(input) !== null) {
+    const drawn = elementCloseUp(input, viewport);
+    around = drawn === null ? null : { x: drawn.x - m, y: drawn.y - m, width: drawn.width + 2 * m, height: drawn.height + 2 * m };
+  } else if (point !== null) {
     const at = pointAt(point, viewport);
     const r = pointCloseUpRadius;
     around = at === null ? null : { x: at.x - r, y: at.y - r, width: 2 * r, height: 2 * r };
   } else if (region !== null) {
     const drawn = regionBox(region, viewport);
-    const m = areaCloseUpMargin;
     around = drawn === null ? null : { x: drawn.x - m, y: drawn.y - m, width: drawn.width + 2 * m, height: drawn.height + 2 * m };
   } else {
     return null;
