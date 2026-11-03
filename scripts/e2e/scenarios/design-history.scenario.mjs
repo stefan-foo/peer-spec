@@ -249,7 +249,7 @@ export async function run(app) {
   await history.waitUntil("the agent change's version", async () => (await frameHeading(history)) === "Version 3", { timeout: 20_000 });
   const viewing = await history.evaluate(`document.querySelector(${JSON.stringify(BAR)})?.textContent ?? null`);
   check(viewing !== null && /Viewing (today|yesterday|\d)/.test(viewing) && viewing.includes("Back to current") && viewing.includes("Restore this version"), `The version bar reads ${JSON.stringify(viewing)}.`);
-  check(await history.evaluate(`document.querySelector(${JSON.stringify(`${DESIGN_BAR} button[aria-label="Select"]`)})?.disabled === true`), "Select is not disabled while a version is shown.");
+  check(await history.evaluate(`document.querySelector(${JSON.stringify(`${DESIGN_BAR} button[aria-label="Point"]`)})?.disabled === true`), "Point is not disabled while a version is shown.");
   check((await rows(history))[1].pressed === "true", "The viewed version is not marked in the list.");
   await history.screenshot("02-viewing-1400");
   await assertLayout(history, "Viewing at 1400 px");
