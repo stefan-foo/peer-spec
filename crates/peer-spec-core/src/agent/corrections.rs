@@ -5,7 +5,7 @@
 //! - **When.** The worker of a completed Request edit turn calls
 //!   [`Workbench::start_validator_correction`] while it settles its discussion, before the
 //!   follow-ups (`follow_ups`). A fix starts only when the turn completed without a stop, is no
-//!   reconciliation or project discussion turn, published a proposal that is still `Pending`, has
+//!   project discussion turn, published a proposal that is still `Pending`, has
 //!   no source operation and is not revised, no follow-up or queued editing job of the discussion
 //!   waits (a message of the person wins), the workbench is not closing, and every validator that
 //!   refuses the proposal reported errors ([`crate::review::validator_findings`]); a validator that
@@ -248,8 +248,7 @@ fn eligible_origin(
         return Ok(None);
     }
     let identity = capture::identity(state, &run)?;
-    if identity.action.intent != AgentActionIntent::RequestEdit || identity.reconciliation.is_some()
-    {
+    if identity.action.intent != AgentActionIntent::RequestEdit {
         return Ok(None);
     }
     let Some(proposal_id) = persistence::run_proposal_id(connection, run_id)? else {

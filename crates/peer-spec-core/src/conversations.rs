@@ -1975,6 +1975,43 @@ pub(crate) fn upgrade_to_40(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
+/// Schema 46 → 47 (SPEC-035 D4): automatic edit approval becomes the discussion's access. A
+/// stored choice's own `automatically_apply_edits` (`true` → Edit automatically, `false` →
+/// Review changes) wins; without one, its specification's own approval
+/// (`editing_specs.automatically_apply_edits`, dropped right after by the scheduling step) is
+/// carried over; with neither the discussion follows the `[agent] access` seed. The old member is
+/// removed and every other member is kept; a rewritten discussion's change version advances.
+/// Rows that already hold `access` and rows that are not valid JSON are left as they are.
+/// `commands_allowed` is not written: a stored choice without it reads as not allowed.
+pub(crate) fn upgrade_to_47(connection: &Connection) -> Result<(), WorkbenchError> {
+    for table in ["conversations", "drafts"] {
+        let access = format!(
+            "CASE json_type(composer_preferences,'$.automatically_apply_edits')
+                 WHEN 'true' THEN 'edit_automatically'
+                 WHEN 'false' THEN 'review_changes'
+                 ELSE (SELECT CASE s.automatically_apply_edits
+                           WHEN 1 THEN 'edit_automatically' WHEN 0 THEN 'review_changes' END
+                       FROM editing_specs s WHERE s.specification_id={table}.specification_id)
+             END"
+        );
+        connection.execute(
+            &format!(
+                "UPDATE {table} SET composer_preferences=CASE WHEN ({access}) IS NULL
+                     THEN json_remove(composer_preferences,'$.automatically_apply_edits')
+                     ELSE json_set(json_remove(composer_preferences,'$.automatically_apply_edits'),
+                         '$.access',({access})) END
+                 WHERE CASE WHEN json_valid(composer_preferences)
+                     THEN json_type(composer_preferences,'$.access') IS NULL
+                          AND (json_type(composer_preferences,'$.automatically_apply_edits') IS NOT NULL
+                               OR ({access}) IS NOT NULL)
+                     ELSE 0 END"
+            ),
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 /// The text of suggested reply `index` of the agent answer `message_id` in `conversation_id`,
 /// when that answer is still the discussion's latest message and was written by the local
 /// person's own agent (SPEC-026 D15). `None` when the reply is no longer offered.

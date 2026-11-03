@@ -14,7 +14,7 @@ const deny = "Deny";
  * The card for a provider's request to do something outside the turn's rules: the core's question,
  * what the action would do in the provider's own words, and the answers: Deny as a bordered button
  * and Allow last as the prominent one, with a chevron menu attached to it that lists any further
- * option (such as Allow all) with its description. Choosing sends the answer at once through the request's question
+ * option (such as Allow for this discussion) with its description. Choosing sends the answer at once through the request's question
  * session, so the session's failure handling (a stale revision, a request that is no longer live)
  * shows here as the form's does. Stop on the run denies an open approval.
  */

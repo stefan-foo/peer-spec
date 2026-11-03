@@ -462,7 +462,9 @@ impl Workbench {
             composer_preferences: ComposerPreferences {
                 to: ComposerRecipient::OwnAgent,
                 model: parent_preferences.model,
-                automatically_apply_edits: parent_preferences.automatically_apply_edits,
+                // The access carries over; "Allow for this discussion" belongs to the parent.
+                access: parent_preferences.access,
+                commands_allowed: false,
             },
             scope: DiscussionScope::Global,
             visibility: DiscussionVisibility::Everyone,

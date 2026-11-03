@@ -40,7 +40,6 @@
 use super::ShareScope;
 use super::disclosure::{self, local_conversation, local_message};
 use super::log::{LogWriter, SessionView, records_after};
-use crate::agent::scheduling::ConflictPolicy;
 use crate::collaboration::attachment_notes::{self, AttachmentNote};
 use crate::collaboration::design_notes::{self, DesignNote, DesignPost};
 use crate::collaboration::host::CommitNotifier;
@@ -1011,12 +1010,7 @@ impl ShareAuthority {
             (ProposalStatus::Accepted, _) => Ok(()),
             (ProposalStatus::Rejected, _) => Err(ErrorCategory::StaleReview),
             (ProposalStatus::Pending | ProposalStatus::Conflicted, None) => {
-                match crate::review::apply_agent_proposal_with_policy(
-                    core,
-                    &id,
-                    None,
-                    ConflictPolicy::CurrentBehavior,
-                ) {
+                match crate::review::apply_agent_proposal(core, &id, None) {
                     Ok(AutomaticApplication::Applied | AutomaticApplication::AlreadySatisfied) => {
                         Ok(())
                     }

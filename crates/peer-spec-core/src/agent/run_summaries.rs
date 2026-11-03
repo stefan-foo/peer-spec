@@ -14,15 +14,15 @@ use crate::{Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension};
 
 /// SQL condition, for an `agent_runs` row aliased `r`, that the run is executed by a
-/// specification's Single worker: it is the job's own run or the reconciliation run of a Single
-/// worker job.
-pub(crate) const WORKER_RUN: &str = "EXISTS(SELECT 1 FROM editing_jobs j WHERE j.mode='SingleWorker' AND (j.id=r.id OR j.reconciliation_run_id=r.id))";
+/// specification's Single worker: the run of a Single worker job.
+pub(crate) const WORKER_RUN: &str =
+    "EXISTS(SELECT 1 FROM editing_jobs j WHERE j.mode='SingleWorker' AND j.id=r.id)";
 
 /// SQL condition, for an `agent_runs` row aliased `r`, that the run is its discussion's own turn
 /// for queued messages (SPEC-016 D22): a personal run, or the Single worker's run of a job that
-/// came from the run's discussion (a worker job's run carries its discussion). A worker's
-/// reconciliation run is not one, nor an ask beside the turn (`agent::asks`).
-pub(crate) const DISCUSSION_TURN: &str = "((NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.mode='SingleWorker' AND (j.id=r.id OR j.reconciliation_run_id=r.id)) OR EXISTS(SELECT 1 FROM editing_jobs j WHERE j.id=r.id AND j.mode='SingleWorker' AND j.conversation_id=r.conversation_id)) AND NOT EXISTS(SELECT 1 FROM agent_asks k WHERE k.run_id=r.id))";
+/// came from the run's discussion (a worker job's run carries its discussion). An ask beside the
+/// turn (`agent::asks`) is not one.
+pub(crate) const DISCUSSION_TURN: &str = "((NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.mode='SingleWorker' AND j.id=r.id) OR EXISTS(SELECT 1 FROM editing_jobs j WHERE j.id=r.id AND j.mode='SingleWorker' AND j.conversation_id=r.conversation_id)) AND NOT EXISTS(SELECT 1 FROM agent_asks k WHERE k.run_id=r.id))";
 
 /// SQL condition, for an `agent_runs` row aliased `r`, that a provider turn is in progress
 /// ([`AgentRunStatus::is_active`](super::AgentRunStatus::is_active)); a queued run is not.

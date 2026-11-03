@@ -18,7 +18,7 @@
 //!   (SPEC-016 DD-13a), questions through the shared question form (its `AskUserQuestion` hook)
 //!   and selected `$` skills as captured instructions in the user message.
 //!
-//! Not yet: prompt refinement, compaction and reconciliation.
+//! Not yet: prompt refinement and compaction.
 //!
 //! Dependency direction: uses the neutral `agent` modules (runs, captures, continuity, output,
 //! policy) and the shared process owner; they reach Claude Code only through `ProviderKind`

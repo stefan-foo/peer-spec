@@ -1,15 +1,15 @@
 //! The provider settings the Settings pages edit: the default model, the session switches (one at
-//! a time), each provider's program (turned on, executable), Claude Code's commands setting, Check
-//! again, sign-in and sign-out per provider, and the model choices of inline discussions and
+//! a time), each provider's program (turned on, executable), the access new discussions start
+//! with, Check again, sign-in and sign-out per provider, and the model choices of inline discussions and
 //! diagram repair. Reading the saved selection and discovering models are
 //! `composer.rs` commands, shared with the composers. The core validates every value and owns the
 //! files; these commands only forward its calls on the matching execution lane.
 
-use peer_spec_core::agent::{ApiKey, ModelRef};
 use peer_spec_core::agent::{
-    ApprovalMode, ClaudeCodeCommands, ContainmentStatus, ProviderApprovals, ProviderKind,
-    ProviderProgram, ProviderState, ProviderStatus, SessionSwitch, SessionSwitches,
+    Access, ContainmentStatus, ProviderKind, ProviderProgram, ProviderState, ProviderStatus,
+    SessionSwitch, SessionSwitches,
 };
+use peer_spec_core::agent::{ApiKey, ModelRef};
 use peer_spec_core::conversations::{AgentTalkPolicy, AgentTalkSettings};
 use peer_spec_core::preferences::{
     DefaultModels, InlineChatDefaults, ModelDefault, ModelPickerState,
@@ -191,28 +191,25 @@ pub async fn save_provider_program(
     .await
 }
 
-/// The "Allow Claude Code to run commands" setting and whether this OS confines the commands
-/// (SPEC-016). Reads the settings file only; nothing starts.
+/// The access new discussions start with (`[agent] access`, SPEC-035 D2). Reads the settings
+/// file only.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn claude_code_commands(
+pub async fn access_seed(
     launched: State<'_, LaunchedWorkbench>,
-) -> Result<ClaudeCodeCommands, WorkbenchFailure> {
+) -> Result<Access, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| workbench.claude_code_commands()).await
+    submit(Lane::Interactive, move |_| workbench.access_seed()).await
 }
 
-/// Saves the Claude Code commands setting, keeping every other setting; the next Claude Code
-/// turn uses it.
+/// Saves the access new discussions start with, keeping every other setting; each discussion
+/// keeps the access it holds.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn save_claude_code_commands(
+pub async fn save_access_seed(
     launched: State<'_, LaunchedWorkbench>,
-    enabled: bool,
+    access: Access,
 ) -> Result<(), WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    submit(Lane::Mutation, move |_| {
-        workbench.save_claude_code_commands(enabled)
-    })
-    .await
+    submit(Lane::Mutation, move |_| workbench.save_access_seed(access)).await
 }
 
 /// Whether `provider`'s turns may use the web (SPEC-026 D6). Reads the settings file only.
@@ -239,35 +236,6 @@ pub async fn save_provider_web_access(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.save_provider_web_access(provider, enabled)
-    })
-    .await
-}
-
-/// Who decides `provider`'s approval requests and the modes it offers. Reads the settings file
-/// only.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn provider_approvals(
-    launched: State<'_, LaunchedWorkbench>,
-    provider: ProviderKind,
-) -> Result<ProviderApprovals, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| {
-        workbench.provider_approvals(provider)
-    })
-    .await
-}
-
-/// Saves `provider`'s approval mode, keeping every other setting; a mode the provider does not
-/// offer is refused. Returns the approvals as saved.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn save_provider_approval_mode(
-    launched: State<'_, LaunchedWorkbench>,
-    provider: ProviderKind,
-    mode: ApprovalMode,
-) -> Result<ProviderApprovals, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Mutation, move |_| {
-        workbench.save_provider_approval_mode(provider, mode)
     })
     .await
 }

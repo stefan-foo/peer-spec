@@ -50,7 +50,8 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         preferences: ComposerPreferences {
             to,
             model: None,
-            automatically_apply_edits: None,
+            access: None,
+            commands_allowed: false,
         },
         selected_mode: effective,
         effective_mode: effective,
@@ -600,7 +601,8 @@ fn composer_state_for_an_unposted_chat_applies_the_same_rules_before_the_first_p
         ComposerPreferences {
             to: OwnAgent,
             model: None,
-            automatically_apply_edits: None,
+            access: None,
+            commands_allowed: false,
         },
     )
     .unwrap();

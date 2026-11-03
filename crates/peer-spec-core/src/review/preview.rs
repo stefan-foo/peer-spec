@@ -37,10 +37,8 @@ pub(super) struct PreviewFailure {
 pub(super) enum FailureCause {
     /// The current files, retained objects or resource bounds do not allow this application.
     Source,
-    /// The relocated change no longer matches its lines; an opted-in agent may reconcile it.
-    ReconcilableOverlap,
     /// An active extension's validator refused a proposed file (SPEC-031 §4). The proposal is
-    /// not conflicted; it waits for review and is never reconciled.
+    /// not conflicted; it waits for review.
     Validator,
 }
 impl From<WorkbenchError> for PreviewFailure {
@@ -77,13 +75,13 @@ type Validated<'a> = (&'a ActiveProgram, &'a str, Result<Checked, Refusal>);
 /// (`None` for a new file). Deny by default: a validator cannot check text that is not UTF-8.
 fn claim<'a>(
     validated: &mut Vec<Validated<'a>>,
-    claims: Option<&'a Claims>,
+    claims: &'a Claims,
     relative: &'a str,
     base: Option<String>,
     proposed: Vec<u8>,
     digest: &str,
 ) {
-    let Some(validator) = claims.and_then(|claims| claims.validator(relative)) else {
+    let Some(validator) = claims.validator(relative) else {
         return;
     };
     let checked = String::from_utf8(proposed)
@@ -114,32 +112,9 @@ pub(super) fn prepare_checked(
     proposal: &Proposal,
     root_path: &str,
 ) -> Result<PreparedPreview, PreviewFailure> {
-    prepare(core, previous, proposal, root_path, true)
-}
-
-/// [`prepare_checked`] without the validators, for answers that cannot depend on them: whether
-/// the current files allow the application, or how they conflict with it.
-pub(super) fn prepare_source(
-    core: &CoreState,
-    previous: Option<SourceOperation>,
-    proposal: &Proposal,
-    root_path: &str,
-) -> Result<PreparedPreview, PreviewFailure> {
-    prepare(core, previous, proposal, root_path, false)
-}
-
-/// [`prepare_checked`], running the validators only when `validate` is set.
-fn prepare(
-    core: &CoreState,
-    previous: Option<SourceOperation>,
-    proposal: &Proposal,
-    root_path: &str,
-    validate: bool,
-) -> Result<PreparedPreview, PreviewFailure> {
     let objects = core.objects();
     let directory = objects.directory();
-    let claims = validate.then(|| core.plugin_claims()).transpose()?;
-    let claims = claims.as_deref();
+    let claims = core.plugin_claims()?;
     // Each validated file in entry order.
     let mut validated: Vec<Validated<'_>> = Vec::new();
     let remaining = previous
@@ -164,7 +139,7 @@ fn prepare(
                 let added = persistence::object(directory, added_digest)?;
                 claim(
                     &mut validated,
-                    claims,
+                    &claims,
                     &replacement.relative_path,
                     None,
                     added,
@@ -206,11 +181,7 @@ fn prepare(
                     "{}: {}",
                     replacement.relative_path, error.message
                 )),
-                cause: if error.eligible {
-                    FailureCause::ReconcilableOverlap
-                } else {
-                    FailureCause::Source
-                },
+                cause: FailureCause::Source,
                 refusals: Vec::new(),
                 model_changes: Vec::new(),
             })?;
@@ -228,7 +199,7 @@ fn prepare(
         });
         claim(
             &mut validated,
-            claims,
+            &claims,
             &replacement.relative_path,
             Some(current_source),
             after.into_bytes(),
@@ -293,8 +264,7 @@ fn prepare(
 }
 
 /// A `Deleted` entry's target as review saw it: its current bytes and identity must be those the
-/// proposal recorded. A changed target is a conflict under every policy and never relocated, so
-/// it is not eligible for reconciliation either (SPEC-016 REQ-104.1).
+/// proposal recorded. A changed target is a conflict and never relocated (SPEC-016 REQ-104.1).
 fn unchanged_deleted_target(
     root: &File,
     proposal: &Proposal,

@@ -1,15 +1,13 @@
 import type {
+  Access,
   AgentTalkPolicy,
-  ApprovalMode,
   AgentTalkSettings,
-  ClaudeCodeCommands,
   ModelDefault,
   ModelPickerState,
   ModelRef,
   ContainmentStatusView,
   DefaultModels,
   InlineChatDefaults,
-  ProviderApprovals,
   ProviderKind,
   ProviderProgram,
   ProviderStatus,
@@ -141,18 +139,14 @@ export function saveProviderProgram(
   return call("save_provider_program", { provider, program });
 }
 
-/**
- * `claude_code_commands`: the "Allow Claude Code to run commands" setting (on by default only
- * where commands are sandboxed) and whether this computer has the command sandbox. Reads a file
- * only.
- */
-export function claudeCodeCommands(): Promise<ClaudeCodeCommands> {
-  return call("claude_code_commands");
+/** `access_seed`: the access new discussions start with (`[agent] access`, SPEC-035 D2). */
+export function accessSeed(): Promise<Access> {
+  return call("access_seed");
 }
 
-/** `save_claude_code_commands`: saves the setting; it applies from the next Claude Code turn. */
-export function saveClaudeCodeCommands(enabled: boolean): Promise<null> {
-  return call("save_claude_code_commands", { enabled });
+/** `save_access_seed`: saves the access new discussions start with; each discussion keeps its own. */
+export function saveAccessSeed(access: Access): Promise<null> {
+  return call("save_access_seed", { access });
 }
 
 /** `provider_web_access`: whether `provider`'s turns may use the web (on unless turned off). */
@@ -163,22 +157,6 @@ export function providerWebAccess(provider: ProviderKind): Promise<boolean> {
 /** `save_provider_web_access`: saves it; it applies from the provider's next turn. */
 export function saveProviderWebAccess(provider: ProviderKind, enabled: boolean): Promise<null> {
   return call("save_provider_web_access", { provider, enabled });
-}
-
-/** `provider_approvals`: who decides `provider`'s approval requests (ask unless changed) and the modes it offers. */
-export function providerApprovals(provider: ProviderKind): Promise<ProviderApprovals> {
-  return call("provider_approvals", { provider });
-}
-
-/**
- * `save_provider_approval_mode`: saves `mode`, refused when `provider` does not offer it. Ask and
- * full access apply to the next approval request; auto review applies from the provider's next turn.
- */
-export function saveProviderApprovalMode(
-  provider: ProviderKind,
-  mode: ApprovalMode,
-): Promise<ProviderApprovals> {
-  return call("save_provider_approval_mode", { provider, mode });
 }
 
 /**
