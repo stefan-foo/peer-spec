@@ -652,7 +652,29 @@
   pointer-events: none;
 }
 
-/* An extension's viewer fills the document area (SPEC-022 D9). */
+/*
+ * An extension's viewer fills the document area (SPEC-022 D9). Its status (loading, or not started
+ * with Retry) covers the frame until the viewer says ready.
+ */
+.plugin-viewer {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.plugin-viewer-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+  background: var(--color-content);
+}
+
 .plugin-viewer-frame {
   display: block;
   flex: 1 1 auto;

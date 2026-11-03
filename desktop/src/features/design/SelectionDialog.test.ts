@@ -78,7 +78,7 @@ function openMenu(container: HTMLElement): Map<string, HTMLButtonElement> {
   click(query(container, '[aria-label="More selection actions"]'));
   return new Map(
     [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].map((item) => [
-      item.textContent?.trim() ?? "",
+      (item.querySelector(".ps-menu-label")?.textContent ?? "").trim(),
       item,
     ]),
   );
@@ -94,10 +94,9 @@ describe("design selection controls", () => {
     view.unmount();
   });
 
-  it("keeps parent and child navigation in the header and the direct edits in the menu", () => {
+  it("keeps parent and child navigation with their keys and the direct edits in the menu, not the header", () => {
     const { view, parent, child, style } = renderSelection();
-    click(query(view.container, '[aria-label="Select parent"]'));
-    click(query(view.container, '[aria-label="Select child"]'));
+    expect(view.container.querySelector('[aria-label="Select parent"], [aria-label="Select child"]')).toBeNull();
     const entries = openMenu(view.container);
     expect([...entries.keys()]).toEqual([
       "Variations",
@@ -106,8 +105,14 @@ describe("design selection controls", () => {
       "Fill with realistic content",
       "Check at other sizes",
       "Style",
+      "Select parent",
+      "Select child",
     ]);
-    click(entries.get("Style") as HTMLButtonElement);
+    expect(entries.get("Select parent")?.querySelector(".ps-menu-shortcut")?.textContent).toBe("[");
+    expect(entries.get("Select child")?.querySelector(".ps-menu-shortcut")?.textContent).toBe("]");
+    click(entries.get("Select parent") as HTMLButtonElement);
+    click(openMenu(view.container).get("Select child") as HTMLButtonElement);
+    click(openMenu(view.container).get("Style") as HTMLButtonElement);
     expect(parent).toHaveBeenCalledOnce();
     expect(child).toHaveBeenCalledOnce();
     expect(style).toHaveBeenCalledOnce();

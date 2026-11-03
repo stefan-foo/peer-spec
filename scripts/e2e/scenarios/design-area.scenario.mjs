@@ -1,6 +1,6 @@
 // SPEC-024 T4.7 (SCN-565 on one design; REQ-236, REQ-182.1, REQ-183.1) and SPEC-034 D8: the pointing tool. "Point
 // or area" (A or R) in the design bar takes the pointer above the frame; dragging over the design selects the area
-// and opens the dialog "Area · select.html" with the area's starters and no element edits (Style, Text, Remove) in
+// and opens the dialog "Area · select.html" with no element edits (Style, Text, Remove) in
 // its "…" menu; the dialog stays inside the window at 900 px, light and dark. The request sent to your agent has the
 // screen's picture with the area drawn (its tint inside the region, the design's white outside) and the area's
 // close-up, and the agent context names the place as an Area. Then A: a click drops a numbered pin on the Pay button
@@ -43,7 +43,6 @@ export const description =
   "the pointing tool: R, A and the bar's Point or area take the pointer, a drag opens the dialog on the area, the request's picture shows the area drawn, the agent context names an Area, and the area's discussion survives an edit above it; a click drops a pin, a drag adds a box, and the request sends both with their close-ups and names the Point (needs the fake-codex binary)";
 
 const MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high"], defaultEffort: "high", inputModalities: ["text", "image"] }];
-const AREA_STARTERS = ["Simplify this part", "Make it easier to scan", "Match the rest of the design"];
 const WHITE = [255, 255, 255];
 /** How far two samples of one colour may differ per channel (colour management, rounding). */
 const COLOUR_TOLERANCE = 6;
@@ -111,13 +110,12 @@ export async function run(app) {
   await openDesignRequest(window);
   const dialog = await dialogState(window);
   check(dialog.quote === "Area·select.html", `The quote line reads ${JSON.stringify(dialog.quote)}.`);
-  check(JSON.stringify(dialog.starters) === JSON.stringify(AREA_STARTERS), `The starters are ${JSON.stringify(dialog.starters)}.`);
   await window.waitUntil("the field to have the focus", async () => (await dialogState(window)).focused, { timeout: 5_000 });
   const menu = (await selectionMenuEntries(window)).map((entry) => entry.label);
   check(JSON.stringify(menu) === JSON.stringify(["Variations", "Another place", "Add states", "Fill with realistic content", "Check at other sizes"]), `The menu offers ${JSON.stringify(menu)}.`);
   check(await window.evaluate(`document.querySelector('${DIALOG} button[aria-label="Select parent"]') === null`), "An area offers Select parent.");
   const placeholder = await dialogPlaceholder(window);
-  check(placeholder === "Comment, or ask the agent about this area…", `The placeholder reads ${JSON.stringify(placeholder)}.`);
+  check(placeholder === "Comment", `The placeholder reads ${JSON.stringify(placeholder)}.`);
   check(await window.evaluate(`document.querySelector('.design-mark[data-kind="selection"][data-area]') !== null`), "The area is not drawn.");
   await window.screenshot("01-area-dialog");
 

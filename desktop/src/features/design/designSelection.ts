@@ -1,6 +1,6 @@
 /**
  * What the interface makes of an element the person picked, or an area the person drew, in a design
- * (SPEC-024 REQ-179, REQ-236, design §6, §24): the place it sends, the label and starters the
+ * (SPEC-024 REQ-179, REQ-236, design §6, §24): the place it sends, the label the
  * selection dialog shows, and where the overlay draws it. Pure; the core checks the pick and owns
  * the anchor.
  */
@@ -24,9 +24,6 @@ export const maximumPlaces: number = designProtocol.limits.maximumPlaces;
 
 /** What kind of element a selected element is. */
 export type ElementKind = "button" | "text" | "container";
-
-/** What the selection dialog is open on, which chooses its starters: an element's kind, a point, an area or a whole screen. */
-export type SelectionKind = ElementKind | "point" | "area" | "screen";
 
 /**
  * The screen a place is made on: the design `path` at the saved `revision`, shown at `viewport`,
@@ -65,16 +62,6 @@ export function selectionKindOf(pick: DesignPick): ElementKind {
   if (buttonTags.has(pick.tag) || pick.role === "button") return "button";
   return pick.text_only ? "text" : "container";
 }
-
-/** The three starters of each kind of selection (REQ-179.7); presentation text only. */
-export const starters: Readonly<Record<SelectionKind, readonly [string, string, string]>> = {
-  button: ["Make it the main action", "Make it less prominent", "Clearer label"],
-  text: ["Shorter, clearer wording", "Make it stand out more", "Make it quieter"],
-  container: ["Tighter spacing", "Clearer hierarchy", "Use the design’s own tokens"],
-  point: ["Change this", "Make it stand out more", "Match the rest of the design"],
-  area: ["Simplify this part", "Make it easier to scan", "Match the rest of the design"],
-  screen: ["Clearer hierarchy", "Make it easier to scan", "Use the design’s own tokens"],
-};
 
 function stepName(step: PathStep): string {
   return `${step.tag}${step.id === null || step.id === "" ? "" : `#${step.id}`}${step.classes.map((name) => `.${name}`).join("")}`;
