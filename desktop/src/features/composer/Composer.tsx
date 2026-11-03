@@ -66,6 +66,7 @@ import { ComposerAttachments } from "./ComposerAttachments";
 import { ExcerptReplyChips } from "./ExcerptReplyChips";
 import { draftOwner } from "./composerSession";
 import { chooseCompact, compactUnavailableText, isCompactCommand } from "./compactCommand";
+import { AccessChip } from "./AccessChip";
 import { ComposerOptions, type LookAgainOption } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
@@ -190,6 +191,8 @@ export function Composer({
             cache.subscribe(entityKeys.editing(specificationId), refresh),
             cache.subscribe(entityKeys.sharing(specificationId), refresh),
           ]),
+      // A discussion without its own access follows the seed that Settings and other discussions set.
+      cache.subscribe(entityKeys.settings("Agent"), refresh),
       ...(specificationId === null || audience !== "Shared"
         ? []
         : [cache.subscribe(entityKeys.presence(specificationId), refresh)]),
@@ -679,7 +682,6 @@ export function Composer({
               picker.current?.click();
             }}
           />
-          {/* T5: the discussion's Access menu (SPEC-035 D2) takes the place of the removed approval chip. */}
           {/* The controls at the end wrap below the others as one group when the panel is narrow. */}
           <span className="composer-controls-end">
             {refining && (
@@ -716,6 +718,7 @@ export function Composer({
                 fallbackProvider={selectedProvider}
               />
             )}
+            {showsAgentControls && <AccessChip session={session} />}
             {showsAgentControls && <ComposerOptions session={session} lookAgain={lookAgain} />}
             {/* To and Send are one pill: the recipient on the neutral part, Send on the accent part. */}
             <span className="composer-send-pill" data-joined={starting ? undefined : true}>

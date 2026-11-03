@@ -200,9 +200,9 @@ pub enum SettingsArea {
     DiagramRepairDefaults,
     /// Auto-approval of agent changes and the app-level editing options.
     AgentEdits,
-    /// The comment prompt templates.
-    Prompts,
-    /// The prompt refiner's model and instructions.
+    /// The instructions sent ahead of every message to the agent (`prompts.json`, SPEC-035 D11).
+    Instructions,
+    /// The prompt refiner's model.
     PromptRefinement,
     /// The person's name shown to the people they share with (`collaboration-profile.json`).
     Collaboration,
