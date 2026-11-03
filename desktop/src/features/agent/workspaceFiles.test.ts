@@ -9,7 +9,7 @@ function run(extra: Partial<AgentRun>): AgentRun {
 
 describe("the files a turn left out", () => {
   it("states every reason in the words of the run result", () => {
-    const reasons: Record<ExcludedReason, string> = {
+    const reasons: Record<Exclude<ExcludedReason, { OutsideSpecification: unknown }>, string> = {
       Link: "Left out: links are not collected",
       NotText: "Left out: only text files are collected",
       TooLarge: "Left out: larger than 2 MiB",
@@ -18,10 +18,9 @@ describe("the files a turn left out", () => {
       Unreadable: "Left out: this entry could not be read",
       FileFolderSwap: "Left out: a file and a folder swapped places",
       OutsideCreationFolder: "Left out: outside the specification folder",
-      OutsideSpecification: "Changed elsewhere in the project (no Undo)",
     };
     for (const [reason, text] of Object.entries(reasons)) {
-      expect(excludedReasonText(reason as ExcludedReason)).toBe(text);
+      expect(excludedReasonText(reason as keyof typeof reasons)).toBe(text);
     }
   });
 
@@ -41,6 +40,16 @@ describe("the files a turn left out", () => {
     ]);
     // Notes that only inform the agent's next instructions are not shown.
     expect(result?.notices).toEqual([]);
+  });
+
+  it("leaves a file changed outside the specification to its turn change's card", () => {
+    expect(
+      workspaceResult(
+        run({
+          excluded_files: [{ relative_path: "src/main.rs", reason: { OutsideSpecification: "Modified" } }],
+        }),
+      ),
+    ).toBeNull();
   });
 
   it("warns about a recreated copy and about files that were not carried over", () => {

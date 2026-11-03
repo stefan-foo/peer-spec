@@ -771,10 +771,31 @@ fn files_changed_outside_the_specification_are_listed_on_the_run() {
     let outside: Vec<_> = run
         .excluded_files
         .iter()
-        .filter(|file| file.reason == ExcludedReason::OutsideSpecification)
-        .map(|file| file.relative_path.as_str())
+        .filter_map(|file| match file.reason {
+            ExcludedReason::OutsideSpecification(change) => {
+                Some((file.relative_path.as_str(), change))
+            }
+            _ => None,
+        })
         .collect();
-    assert_eq!(outside, ["src/main.rs", "src/new.rs", "src/old.rs"]);
+    assert_eq!(
+        outside,
+        [
+            ("src/main.rs", OutsideChange::Modified),
+            ("src/new.rs", OutsideChange::Added),
+            ("src/old.rs", OutsideChange::Deleted),
+        ]
+    );
+    // The turn change's presentation hands the same files to its card and the review.
+    let presentation = app.proposal_presentation(&change).unwrap();
+    assert_eq!(
+        presentation
+            .outside_files
+            .iter()
+            .map(|file| (file.relative_path.as_str(), file.change))
+            .collect::<Vec<_>>(),
+        outside
+    );
     assert_eq!(run.error, None);
 }
 
@@ -825,6 +846,9 @@ fn a_git_project_is_stamped_without_its_ignored_files() {
     write(&project.join("spec/README.md"), "# Changed specification\n");
     assert_eq!(
         outside.changed(app.core.directory()).unwrap(),
-        ["tracked.md", "untracked.md"]
+        [
+            ("tracked.md".to_owned(), OutsideChange::Modified),
+            ("untracked.md".to_owned(), OutsideChange::Added),
+        ]
     );
 }

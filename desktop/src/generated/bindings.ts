@@ -3157,10 +3157,11 @@ export type ExcludedReason =
 "OutsideCreationFolder" | 
 /**
  *  A file of the project outside the specification folder that changed during an in-place
- *  turn (SPEC-035 D5), by the agent or anything else; its path is relative to the repository
- *  or project root. Listed only: the turn change and its Undo cover the specification folder.
+ *  turn (SPEC-035 D5), by the agent or anything else, and how; its path is relative to the
+ *  repository or project root. Listed only, without lines: the turn change and its Undo cover
+ *  the specification folder.
  */
-"OutsideSpecification";
+{ OutsideSpecification: OutsideChange };
 
 /**  A selectable command of an enabled extension; `source` is its persisted Markdown identity. */
 export type ExtensionCommand = {
@@ -4166,6 +4167,28 @@ export type OutlineEntry = {
 };
 
 /**
+ *  How a file outside the specification folder differs after an in-place turn from before it,
+ *  known from the file's size and modification time alone.
+ */
+export type OutsideChange = 
+/**  Absent before the turn. */
+"Added" | 
+/**  Present before and after, with another size or modification time. */
+"Modified" | 
+/**  Absent after the turn. */
+"Deleted";
+
+/**
+ *  A file outside the specification that an in-place turn changed, as its turn change's card and
+ *  review list it (SPEC-035 D5): a row with how it changed, without lines and without Undo.
+ */
+export type OutsideFile = {
+	/**  Relative to the repository or project root, not to the specification. */
+	relative_path: string,
+	change: OutsideChange,
+};
+
+/**
  *  Current proposal versions and remaining affected files of one specification, from one database
  *  snapshot. Includes resolved discussions and blocked decisions; excludes superseded versions.
  *  File paths come from retained replacements, so discovery never reads canonical source.
@@ -4757,6 +4780,12 @@ export type ProposalPresentation = {
 	may_contain_rejected: string | null,
 	/**  The change card's files and counts; `None` without files. */
 	overview: ProposalOverview | null,
+	/**
+	 *  The files outside the specification that the turn of a turn change changed (SPEC-035
+	 *  D5); empty for every other proposal. The card and the review list them after the files
+	 *  of the proposal.
+	 */
+	outside_files: OutsideFile[],
 	/**
 	 *  Why auto-accept left this change for review (SPEC-020 D9): the proposal is pending and
 	 *  auto-accept recorded that it held it. `None` for every other proposal, including one
