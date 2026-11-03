@@ -1,6 +1,6 @@
 import { type ReactElement, type ReactNode, useEffect, useState } from "react";
 
-import { Button, Icon, InlineNotice, ModalDialog } from "../../components";
+import { Button, Icon, InlineNotice } from "../../components";
 import type { ModelPickerState, ModelRef, ProviderKind, ProviderStatus } from "../../generated/bindings";
 import { setProviderModelsShown, toggleModelVisibility } from "../../ipc/agentSettings";
 import { agentModelKey, hasReasoningLevels, reasoningLabel } from "./agentChoice";
@@ -10,6 +10,7 @@ import { ModelProviderGroup } from "./ModelProviderGroup";
 import { providerNames, providerNotReadyReason } from "./providerState";
 import { useSavedChoice } from "./savedChoice";
 import { RowStatusView } from "./SettingsRow";
+import { SettingsSection } from "./SettingsSection";
 import { useRefusal } from "./useRefusal";
 
 /** One change to the picker choices: a model or one of its levels, or every model of a provider. */
@@ -25,7 +26,6 @@ export interface ModelVisibilitySettingsProps {
   onSaved: () => Promise<void>;
   /** Opens the Providers page with that provider selected. */
   onOpenProvider: (provider: ProviderKind) => void;
-  onClose: () => void;
 }
 
 /**
@@ -82,7 +82,7 @@ function matches(name: string, id: string, query: string): boolean {
 }
 
 /**
- * The Manage models sheet (VS Code's Language Models table, SPEC-021 D4, SPEC-035 A9): a search field
+ * The Models shown in pickers section (VS Code's Language Models table, SPEC-021 D4): a search field
  * over compact tables of each provider's models, grouped by provider. Each model has a show toggle, its name and
  * its reasoning levels as chips that show or hide that level. Shown choices are filled, hidden
  * ones muted. A group collapses (kept per person in the presentation preferences) and has a toggle for all of its models, saved
@@ -95,7 +95,6 @@ export function ModelVisibilitySettings({
   providers,
   onSaved,
   onOpenProvider,
-  onClose,
 }: ModelVisibilitySettingsProps): ReactElement {
   const [query, setQuery] = useState("");
   const [collapseFailure, setCollapseFailure] = useState<string | null>(null);
@@ -129,171 +128,156 @@ export function ModelVisibilitySettings({
   }));
   const hasModels = allRows !== undefined && allRows.length > 0;
   return (
-    <ModalDialog
-      title="Models shown in pickers"
-      onCancel={onClose}
-      dismissOnOutsidePress
-      className="manage-models-dialog"
-    >
-      <div className="dialog-form">
-        {picker?.unavailable === true && (
-          <InlineNotice severity="warning">
-            None of the shown models is available. Show an available model or refresh models.
-          </InlineNotice>
-        )}
-        {hasModels && (
-          <label className="settings-table-search">
-            <Icon name="search" size={14} />
-            <input
-              type="search"
-              aria-label="Search models"
-              placeholder="Search models"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
+    <SettingsSection title="Models shown in pickers" actions={<RowStatusView status={choice.status} />}>
+      {!hasModels && <p className="settings-caption">Refresh models to choose which are shown.</p>}
+      {picker?.unavailable === true && (
+        <InlineNotice severity="warning">
+          None of the shown models is available. Show an available model or refresh models.
+        </InlineNotice>
+      )}
+      {hasModels && (
+        <label className="settings-table-search">
+          <Icon name="search" size={14} />
+          <input
+            type="search"
+            aria-label="Search models"
+            placeholder="Search models"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+            }}
+          />
+        </label>
+      )}
+      <div role="group" aria-label="Models shown in pickers" className="settings-model-groups">
+        {found.map(({ group, rows }) => {
+          if (searching && rows.length === 0) return null;
+          const { provider, status, counts } = group;
+          const reason = status === undefined ? null : providerNotReadyReason(status);
+          const shown = counts?.shown ?? 0;
+          const total = counts?.total ?? 0;
+          const allShown = shown === total;
+          return (
+            <ModelProviderGroup
+              key={provider}
+              provider={provider}
+              shown={shown}
+              total={total}
+              // A search lists its matches whatever was collapsed; the choice is kept for afterwards.
+              expanded={searching || !collapsedGroups.collapsed.has(provider)}
+              onExpandedChange={(expanded) => {
+                setCollapseFailure(null);
+                collapsedGroups.setCollapsed(provider, !expanded);
               }}
-            />
-          </label>
-        )}
-        <div role="group" aria-label="Models shown in pickers" className="settings-model-groups">
-          {found.map(({ group, rows }) => {
-            if (searching && rows.length === 0) return null;
-            const { provider, status, counts } = group;
-            const reason = status === undefined ? null : providerNotReadyReason(status);
-            const shown = counts?.shown ?? 0;
-            const total = counts?.total ?? 0;
-            const allShown = shown === total;
-            return (
-              <ModelProviderGroup
-                key={provider}
-                provider={provider}
-                shown={shown}
-                total={total}
-                // A search lists its matches whatever was collapsed; the choice is kept for afterwards.
-                expanded={searching || !collapsedGroups.collapsed.has(provider)}
-                onExpandedChange={(expanded) => {
-                  setCollapseFailure(null);
-                  collapsedGroups.setCollapsed(provider, !expanded);
-                }}
-                modelSource={status?.model_source ?? null}
-                toggle={{
-                  allShown,
-                  refusal:
-                    allShown && counts?.can_hide_all === false ? "Keep at least one model shown" : null,
-                  onToggle: () => {
-                    choice.choose({ kind: "provider", provider, shown: !allShown });
-                  },
-                }}
-                notReady={
-                  reason === null
-                    ? null
-                    : {
-                        reason,
-                        onOpenProvider: () => {
-                          onOpenProvider(provider);
-                        },
-                      }
-                }
+              modelSource={status?.model_source ?? null}
+              toggle={{
+                allShown,
+                refusal: allShown && counts?.can_hide_all === false ? "Keep at least one model shown" : null,
+                onToggle: () => {
+                  choice.choose({ kind: "provider", provider, shown: !allShown });
+                },
+              }}
+              notReady={
+                reason === null
+                  ? null
+                  : {
+                      reason,
+                      onOpenProvider: () => {
+                        onOpenProvider(provider);
+                      },
+                    }
+              }
+            >
+              <div
+                role="table"
+                className="settings-table settings-model-table"
+                aria-label={`${providerNames[provider]} models`}
               >
-                <div
-                  role="table"
-                  className="settings-table settings-model-table"
-                  aria-label={`${providerNames[provider]} models`}
-                >
-                  <div role="row" className="ps-visually-hidden">
-                    <span role="columnheader">Shown</span>
-                    <span role="columnheader">Name</span>
-                    <span role="columnheader">Reasoning</span>
-                  </div>
-                  {rows.map((row) => {
-                    const ref = { provider: row.model.provider, model_id: row.model.id };
-                    const name = row.model.display_name;
-                    return (
-                      <div
-                        key={agentModelKey(row.model)}
-                        role="row"
-                        className="settings-table-row"
-                        data-hidden={row.shown ? undefined : true}
+                <div role="row" className="ps-visually-hidden">
+                  <span role="columnheader">Shown</span>
+                  <span role="columnheader">Name</span>
+                  <span role="columnheader">Reasoning</span>
+                </div>
+                {rows.map((row) => {
+                  const ref = { provider: row.model.provider, model_id: row.model.id };
+                  const name = row.model.display_name;
+                  return (
+                    <div
+                      key={agentModelKey(row.model)}
+                      role="row"
+                      className="settings-table-row"
+                      data-hidden={row.shown ? undefined : true}
+                    >
+                      <span role="cell" className="settings-table-cell">
+                        <GuardedToggle
+                          label={`Show ${name}`}
+                          pressed={row.shown}
+                          refusal={row.can_toggle ? null : "Keep at least one model shown"}
+                          busy={choice.busy}
+                          className="settings-model-eye"
+                          onToggle={() => {
+                            choice.choose({ kind: "model", model: ref, effort: null, shown: !row.shown });
+                          }}
+                        >
+                          <Icon name={row.shown ? "shown" : "hidden"} size={16} />
+                        </GuardedToggle>
+                      </span>
+                      <span role="rowheader" className="settings-table-name">
+                        <span className="settings-table-label" title={row.model.id}>
+                          {name}
+                        </span>
+                      </span>
+                      <span
+                        role="cell"
+                        className="settings-table-cell settings-reasoning-chips"
+                        aria-label={`${name} reasoning levels`}
                       >
-                        <span role="cell" className="settings-table-cell">
+                        {!hasReasoningLevels(row.model) && <span>—</span>}
+                        {(hasReasoningLevels(row.model) ? row.reasoning : []).map((level) => (
                           <GuardedToggle
-                            label={`Show ${name}`}
-                            pressed={row.shown}
-                            refusal={row.can_toggle ? null : "Keep at least one model shown"}
+                            key={level.effort}
+                            label={reasoningLabel(level.effort)}
+                            pressed={level.shown}
+                            refusal={
+                              level.can_toggle
+                                ? null
+                                : row.shown
+                                  ? "Keep at least one reasoning level shown for this model"
+                                  : "Show this model to choose its reasoning levels"
+                            }
                             busy={choice.busy}
-                            className="settings-model-eye"
+                            className="settings-reasoning-chip"
                             onToggle={() => {
-                              choice.choose({ kind: "model", model: ref, effort: null, shown: !row.shown });
+                              choice.choose({
+                                kind: "model",
+                                model: ref,
+                                effort: level.effort,
+                                shown: !level.shown,
+                              });
                             }}
                           >
-                            <Icon name={row.shown ? "shown" : "hidden"} size={16} />
+                            {reasoningLabel(level.effort)}
                           </GuardedToggle>
-                        </span>
-                        <span role="rowheader" className="settings-table-name">
-                          <span className="settings-table-label" title={row.model.id}>
-                            {name}
-                          </span>
-                        </span>
-                        <span
-                          role="cell"
-                          className="settings-table-cell settings-reasoning-chips"
-                          aria-label={`${name} reasoning levels`}
-                        >
-                          {!hasReasoningLevels(row.model) && <span>—</span>}
-                          {(hasReasoningLevels(row.model) ? row.reasoning : []).map((level) => (
-                            <GuardedToggle
-                              key={level.effort}
-                              label={reasoningLabel(level.effort)}
-                              pressed={level.shown}
-                              refusal={
-                                level.can_toggle
-                                  ? null
-                                  : row.shown
-                                    ? "Keep at least one reasoning level shown for this model"
-                                    : "Show this model to choose its reasoning levels"
-                              }
-                              busy={choice.busy}
-                              className="settings-reasoning-chip"
-                              onToggle={() => {
-                                choice.choose({
-                                  kind: "model",
-                                  model: ref,
-                                  effort: level.effort,
-                                  shown: !level.shown,
-                                });
-                              }}
-                            >
-                              {reasoningLabel(level.effort)}
-                            </GuardedToggle>
-                          ))}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </ModelProviderGroup>
-            );
-          })}
-        </div>
-        {searching && found.every(({ rows }) => rows.length === 0) && (
-          <p className="settings-caption">No model matches “{query.trim()}”.</p>
-        )}
-        {collapseFailure !== null && <InlineNotice>{collapseFailure}</InlineNotice>}
-        {choice.status.kind === "failed" && (
-          <div className="settings-row-notice">
-            <InlineNotice>{choice.status.message}</InlineNotice>
-            <Button onClick={choice.retry}>Retry</Button>
-          </div>
-        )}
-        <div className="dialog-actions">
-          <span className="dialog-status">
-            <RowStatusView status={choice.status} />
-          </span>
-          <Button variant="prominent" onClick={onClose} autoFocus>
-            Done
-          </Button>
-        </div>
+                        ))}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </ModelProviderGroup>
+          );
+        })}
       </div>
-    </ModalDialog>
+      {searching && found.every(({ rows }) => rows.length === 0) && (
+        <p className="settings-caption">No model matches “{query.trim()}”.</p>
+      )}
+      {collapseFailure !== null && <InlineNotice>{collapseFailure}</InlineNotice>}
+      {choice.status.kind === "failed" && (
+        <div className="settings-row-notice">
+          <InlineNotice>{choice.status.message}</InlineNotice>
+          <Button onClick={choice.retry}>Retry</Button>
+        </div>
+      )}
+    </SettingsSection>
   );
 }

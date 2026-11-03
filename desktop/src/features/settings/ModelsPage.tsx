@@ -26,7 +26,6 @@ import { ModelVisibilitySettings } from "./ModelVisibilitySettings";
 const defaultModelsSearchTerms = [
   "Default models",
   "Refresh models",
-  "Manage models",
   "Discussions",
   "Prompt refiner",
   "Diagram repair",
@@ -53,9 +52,8 @@ export interface ModelsPageProps {
 }
 
 /**
- * The Models page (SPEC-021 D1, D4; SPEC-035 A9): the default models (discussions, prompt refiner,
- * diagram repair), and Manage models…, which opens the sheet of which models and levels the pickers
- * show, grouped by provider. One Refresh models asks every provider for its models again. Opening the page reads
+ * The Models page (SPEC-021 D1, D4): the default models (discussions, prompt refiner, diagram
+ * repair) on top, then the table of which models and levels the pickers show, grouped by provider. One Refresh models asks every provider for its models again. Opening the page reads
  * saved files only; the models are the launch's discovery (SPEC-014 D12) until the person presses
  * Refresh models, and the page rendering never asks a provider for models. A model pair saves as
  * soon as either pop-up changes. Which providers run and how they sign in is the Providers page.
@@ -67,8 +65,6 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
   const [refiner, setRefiner] = useState<ModelDefault | undefined>(undefined);
   const [diagram, setDiagram] = useState<ModelDefault | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
-  // The sheet that chooses which models and reasoning levels the pickers offer.
-  const [managing, setManaging] = useState(false);
   // Another window saved one of the model choices.
   const settingsRevision = useSettingsRevision(
     "InlineChatDefaults",
@@ -147,13 +143,6 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
               <Button disabled={models.discovering} onClick={models.discover}>
                 {models.discovering ? "Checking…" : "Refresh models"}
               </Button>
-              <Button
-                onClick={() => {
-                  setManaging(true);
-                }}
-              >
-                Manage models…
-              </Button>
             </>
           }
         >
@@ -191,20 +180,14 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
           {loadFailure !== null && <InlineNotice>{loadFailure}</InlineNotice>}
         </SettingsSection>
       </Searchable>
-      {managing && (
+      <Searchable terms={modelsSearchTerms}>
         <ModelVisibilitySettings
           picker={models.pickable}
           providers={setup?.providers}
           onSaved={visibilitySaved}
-          onOpenProvider={(provider) => {
-            setManaging(false);
-            onOpenProvider(provider);
-          }}
-          onClose={() => {
-            setManaging(false);
-          }}
+          onOpenProvider={onOpenProvider}
         />
-      )}
+      </Searchable>
     </SettingsPage>
   );
 }
