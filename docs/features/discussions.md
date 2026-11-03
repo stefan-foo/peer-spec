@@ -230,9 +230,9 @@ While the owner's agent is cooking in that discussion, an approved request, or o
 asking, waits as a follow-up ("From ‹Name›: …") and runs after the current turn; it never steers by
 itself. While it cooks, the owner gets **Steer my agent** under the transcript for another person's
 later message, which sends the message, attributed to its author, into the running turn with Steer
-now. When the turn takes no messages, or runs with Full access (a turn keeps its access to the
-end, so another person's message never reaches a Full access turn), the message is added to the
-follow-ups instead and the owner is told why. Once a message steered the turn, its author sees
+now. When the turn takes no messages, or runs in a mode other than Ask (a turn keeps its access to
+the end, so another person's message never reaches a turn that Full access or Auto review lets act
+without asking), the message is added to the follow-ups instead and the owner is told why. Once a message steered the turn, its author sees
 "‹Owner› steered their agent with your message".
 
 A follow-up kept for another person's request remembers whose it is, and so does the message that

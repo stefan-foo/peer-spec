@@ -1,8 +1,8 @@
 //! Agent schema and transitions share the workbench's single serialized SQLite writer.
 use super::{
     Access, AgentCaptureState, AgentConfiguration, AgentMode, AgentRun, AgentRunStatus,
-    AgentSwitches, ClaudeCodeSettings, CodexSettings, ModelRef, ProviderKind, ProviderProgram,
-    SessionSwitch, SessionSwitches, SpecificationChanges, capture::FrozenInput,
+    AgentSwitches, ClaudeCodeSettings, CodexSettings, LegacyAccessLevel, ModelRef, ProviderKind,
+    ProviderProgram, SessionSwitch, SessionSwitches, SpecificationChanges, capture::FrozenInput,
     ownership::RunLease, policy::RunContainment,
     providers::codex::executable::configured_executable,
 };
@@ -173,7 +173,7 @@ pub(super) fn require_reservation(
 /// cannot be read is refused with [`WorkbenchError::InvalidInput`]. The keys SPEC-035 replaced
 /// (`approvals`, `auto_review` and Claude Code's `commands`) are ignored that way and are gone
 /// after the next save. SPEC-035's one `[agent] access` level is read while the file has no
-/// `specification_changes` ([`legacy_access`]) and is gone after the next save.
+/// `specification_changes` ([`LegacyAccessLevel`]) and is gone after the next save.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ProviderSettings {
     /// The default model and reasoning effort; `None` until one is saved.
@@ -290,23 +290,33 @@ impl ProviderSettings {
 
     /// The access a turn of a discussion with `preferences` runs at on `provider`: the
     /// discussion's mode, else the provider's default, and its specification changes, else the
-    /// default. A mode the provider does not offer (an auto review override on OpenCode) is
-    /// refused with [`WorkbenchError::InvalidInput`] naming the choice to make, never replaced.
+    /// default. Whether the provider offers the mode is not checked ([`Self::access`]).
+    pub fn resolved(
+        &self,
+        preferences: &crate::conversations::ComposerPreferences,
+        provider: ProviderKind,
+    ) -> Access {
+        Access::new(
+            preferences.mode.unwrap_or(self.mode(provider)),
+            preferences
+                .specification_changes
+                .unwrap_or(self.specification_changes),
+        )
+    }
+
+    /// [`Self::resolved`], refusing a mode the provider does not offer (an auto review override
+    /// on OpenCode) with [`WorkbenchError::InvalidInput`] naming the choice to make, never
+    /// replacing it.
     pub fn access(
         &self,
         preferences: &crate::conversations::ComposerPreferences,
         provider: ProviderKind,
     ) -> Result<Access, WorkbenchError> {
-        let mode = preferences.mode.unwrap_or(self.mode(provider));
-        if let Some(reason) = provider.mode_unavailable(mode) {
-            return Err(WorkbenchError::InvalidInput(reason));
+        let access = self.resolved(preferences, provider);
+        match provider.mode_unavailable(access.mode()) {
+            Some(reason) => Err(WorkbenchError::InvalidInput(reason)),
+            None => Ok(access),
         }
-        Ok(Access::new(
-            mode,
-            preferences
-                .specification_changes
-                .unwrap_or(self.specification_changes),
-        ))
     }
 
     /// The saved default model as a turn configuration ([`Self::configuration_for`]); `None`
@@ -779,8 +789,11 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
     let mut agent = SectionValues::take(&mut sections, AGENT_SECTION);
     let (specification_changes, legacy_mode) = match agent.optional("specification_changes")? {
         Some(specification_changes) => (specification_changes, None),
-        None => match agent.optional::<LegacyAccess>("access")? {
-            Some(level) => legacy_access(level),
+        None => match agent.optional::<LegacyAccessLevel>("access")? {
+            Some(level) => {
+                let access = level.into_pair();
+                (access.specification_changes(), Some(access.mode()))
+            }
             None => (fresh.specification_changes, None),
         },
     };
@@ -800,31 +813,6 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         opencode_mode: mode(opencode_mode),
         specification_changes,
     })
-}
-
-/// SPEC-035's one access level (`[agent] access`), which the mode and the specification changes
-/// replaced.
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum LegacyAccess {
-    ReviewChanges,
-    EditAutomatically,
-    FullAccess,
-}
-
-/// The default specification changes of a file that still holds SPEC-035's `[agent] access`, and
-/// the mode it gives every provider section without its own: review changes reviews, edit
-/// automatically applies directly, and full access applies directly with every provider at full
-/// access.
-fn legacy_access(level: LegacyAccess) -> (SpecificationChanges, Option<AgentMode>) {
-    match level {
-        LegacyAccess::ReviewChanges => (SpecificationChanges::Review, None),
-        LegacyAccess::EditAutomatically => (SpecificationChanges::ApplyDirectly, None),
-        LegacyAccess::FullAccess => (
-            SpecificationChanges::ApplyDirectly,
-            Some(AgentMode::FullAccess),
-        ),
-    }
 }
 
 pub(crate) fn load(connection: &Connection, id: &str) -> Result<Option<AgentRun>, WorkbenchError> {
@@ -1353,6 +1341,53 @@ mod tests {
             (loaded.specification_changes, loaded.claude_mode),
             (SpecificationChanges::ApplyDirectly, AgentMode::FullAccess)
         );
+    }
+
+    /// A discussion that chose review changes or edit automatically before schema 50 keeps
+    /// asking after the upgrade, even when the same file's `[agent] access = "full_access"` makes
+    /// full access every provider's default; one that followed the default follows it.
+    #[test]
+    fn an_upgraded_discussion_choice_keeps_asking_under_a_full_access_default() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            r#"CREATE TABLE conversations(id TEXT, composer_preferences TEXT);
+               CREATE TABLE drafts(id TEXT, composer_preferences TEXT);
+               CREATE TABLE design_drafts(id TEXT, preferences TEXT);
+               INSERT INTO conversations VALUES
+                   ('review','{"to":{"kind":"own_agent"},"model":null,"access":"review_changes"}'),
+                   ('edit','{"to":{"kind":"own_agent"},"model":null,"access":"edit_automatically"}'),
+                   ('default','{"to":{"kind":"own_agent"},"model":null,"access":null}');"#,
+        )
+        .unwrap();
+        crate::conversations::upgrade_to_50(&db).unwrap();
+        let settings = parse_settings(
+            "[provider.codex]
+enabled = true
+
+[agent]
+access = \"full_access\"
+",
+        )
+        .unwrap();
+        for (id, expected) in [
+            ("review", Access::REVIEW),
+            ("edit", Access::APPLY_DIRECTLY),
+            ("default", Access::FULL),
+        ] {
+            let stored: String = db
+                .query_row(
+                    "SELECT composer_preferences FROM conversations WHERE id=?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let preferences = serde_json::from_str(&stored).unwrap();
+            assert_eq!(
+                settings.resolved(&preferences, ProviderKind::Codex),
+                expected,
+                "{id}: {stored}"
+            );
+        }
     }
 
     /// Each provider has its own default mode. Auto review needs the provider's reviewer: saving

@@ -1006,22 +1006,6 @@ impl Workbench {
         state.publish_settings_changed(SettingsArea::Agent)
     }
 
-    /// Test setup: `access` as the defaults, the mode of every provider that offers it (the
-    /// test provider always asks) and the specification changes.
-    #[cfg(test)]
-    pub(crate) fn save_default_access(&self, access: Access) -> Result<(), WorkbenchError> {
-        for provider in [
-            ProviderKind::Codex,
-            ProviderKind::ClaudeCode,
-            ProviderKind::OpenCode,
-        ] {
-            if provider.mode_unavailable(access.mode()).is_none() {
-                self.save_provider_mode(provider, access.mode())?;
-            }
-        }
-        self.save_default_specification_changes(access.specification_changes())
-    }
-
     /// Marks the provider's held account limits stale after its settings were saved, since they
     /// may belong to another executable or account, and lets the next opened usage view read again
     /// (SPEC-012 D4, R5.4).

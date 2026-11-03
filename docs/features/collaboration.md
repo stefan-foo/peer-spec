@@ -116,8 +116,8 @@ change is sent to the host as soon as the turn ends, without a review on the gue
 host's **Apply agent edits automatically** and the checks above decide it. Edits the host's app
 writes while the host's agent works (a guest's edit, an accepted suggestion, the host's own typing)
 stay out of that agent's change and its Undo, unless the agent had already changed the same file. A request from a guest that the host's agent takes
-never runs with Full access on the host's computer: in a discussion at Full access it runs at Edit
-automatically. Focused validation: `node scripts/e2e/run.mjs people-in-place`.
+always runs in Ask on the host's computer, whatever the discussion's mode (Full access or Auto review),
+so the host answers its commands; its specification changes stay as the discussion has them. Focused validation: `node scripts/e2e/run.mjs people-in-place`.
 
 **Same workspace for everyone's agents.** The specification files are the host's, so they are the same
 for everyone; each person's agents read their own workspace. The host shares

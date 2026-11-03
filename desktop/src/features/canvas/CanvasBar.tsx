@@ -3,7 +3,7 @@ import { type RefObject, useRef, useState } from "react";
 import { commandShortcutLabel } from "../../app/appCommands";
 import { Icon, IconButton, type MenuAction, MenuButton, MenuPopup } from "../../components";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
-import type { BarTool } from "../design/DesignBar";
+import type { CanvasBarTool } from "../design/BarToolGroup";
 import { zoomLabel } from "../reader/readerState";
 import { CanvasToolButtons } from "./CanvasFocusBar";
 import { canvasZoomLimits } from "./canvasGeometry";
@@ -76,7 +76,7 @@ export function CanvasBar({
   /** The Add menu (REQ-237.1); each item is off with its reason when it cannot be used. */
   add: CanvasBarAdd;
   /** Select and Area, or `null` for who may not start discussions. */
-  tools: { activeTool: BarTool | null; onToggleTool: (tool: BarTool) => void } | null;
+  tools: { activeTool: CanvasBarTool | null; onToggleTool: (tool: CanvasBarTool) => void } | null;
 }) {
   const sectionsButton = useRef<HTMLButtonElement>(null);
   const zoomButton = useRef<HTMLButtonElement>(null);

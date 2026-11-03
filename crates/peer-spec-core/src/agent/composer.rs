@@ -86,6 +86,10 @@ pub struct ComposerSelection {
     pub reasoning_effort: String,
 }
 
+/// Why the specification changes cannot be chosen at full access
+/// ([`ComposerState::specification_changes_locked`]).
+const FULL_ACCESS_APPLIES_DIRECTLY: &str = "Full access applies changes directly";
+
 /// Why the composer cannot send now. Interfaces map each reason to text and, where it applies, to
 /// the action that resolves it; none is a transient interface state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -138,13 +142,11 @@ pub struct ComposerState {
     pub waiting_job_id: Option<String>,
     /// The choice the next submission would use; absent while no provider is configured.
     pub selection: Option<ComposerSelection>,
-    /// The mode the next turn runs in: the discussion's own ([`Self::mode_overridden`]), else
-    /// [`Self::default_mode`].
+    /// The mode the next turn runs in: the discussion's own ([`Self::mode_overridden`]), else the
+    /// default of the selected model's provider (Ask while no provider is selected).
     pub mode: AgentMode,
     /// The discussion chose its own mode; "Use default" resets it.
     pub mode_overridden: bool,
-    /// The default mode of the selected model's provider; Ask while no provider is selected.
-    pub default_mode: AgentMode,
     /// Why the selected model's provider does not offer auto review, or `None` when it does or no
     /// provider is selected.
     pub auto_review_unavailable: Option<String>,
@@ -156,9 +158,10 @@ pub struct ComposerState {
     /// The discussion chose its own specification changes; "Use default" resets it. Always
     /// `false` where [`Self::specification_changes`] is `None`.
     pub specification_changes_overridden: bool,
-    /// The default specification changes (`[agent] specification_changes`) a discussion without
-    /// its own follows; `None` where [`Self::specification_changes`] is `None`.
-    pub default_specification_changes: Option<SpecificationChanges>,
+    /// Why the specification changes cannot be chosen now (the mode is full access, which
+    /// applies them directly); `None` when they can, or where [`Self::specification_changes`] is
+    /// `None`.
+    pub specification_changes_locked: Option<String>,
     /// The discussion allows commands where no sandbox confines them, which the Access menu
     /// shows as a checked row ([`ComposerPreferences::commands_allowed`]).
     pub commands_allowed: bool,
@@ -340,19 +343,21 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     // admission now; its delivery is admitted, and refused with the reason, when the turn ends.
     let follows_turn = facts.turn_run_id.is_some();
     let selected_provider = selection.as_ref().map(|selection| selection.model.provider);
-    let default_mode =
-        selected_provider.map_or(AgentMode::Ask, |provider| facts.settings.mode(provider));
-    let mode = facts.preferences.mode.unwrap_or(default_mode);
-    let specification_changes = facts.specification_scoped.then(|| {
-        Access::new(
-            mode,
+    // The access the next turn's admission resolves; without a selected provider (nothing can be
+    // sent) the mode is the discussion's own or Ask.
+    let access = match selected_provider {
+        Some(provider) => facts.settings.resolved(&facts.preferences, provider),
+        None => Access::new(
+            facts.preferences.mode.unwrap_or(AgentMode::Ask),
             facts
                 .preferences
                 .specification_changes
                 .unwrap_or(facts.settings.specification_changes),
-        )
-        .specification_changes()
-    });
+        ),
+    };
+    let specification_changes = facts
+        .specification_scoped
+        .then(|| access.specification_changes());
     let send_unavailable = if !agent || follows_turn {
         None
     } else if agent
@@ -365,13 +370,9 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         })
     } else {
         provider_reason(&facts.provider, selection.as_ref()).or_else(|| {
-            selection.as_ref().and_then(|selection| {
-                selection
-                    .model
-                    .provider
-                    .mode_unavailable(mode)
-                    .map(|detail| SendUnavailableReason::ModeUnavailable { detail })
-            })
+            selected_provider
+                .and_then(|provider| provider.mode_unavailable(access.mode()))
+                .map(|detail| SendUnavailableReason::ModeUnavailable { detail })
         })
     };
     let image_input = selection
@@ -412,17 +413,15 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
                     _ => false,
                 }),
         selection,
-        mode,
+        mode: access.mode(),
         mode_overridden: facts.preferences.mode.is_some(),
-        default_mode,
         auto_review_unavailable: selected_provider
             .and_then(|provider| provider.mode_unavailable(AgentMode::AutoReview)),
         specification_changes,
         specification_changes_overridden: specification_changes.is_some()
             && facts.preferences.specification_changes.is_some(),
-        default_specification_changes: facts
-            .specification_scoped
-            .then_some(facts.settings.specification_changes),
+        specification_changes_locked: (specification_changes.is_some() && access.is_full())
+            .then(|| FULL_ACCESS_APPLIES_DIRECTLY.to_owned()),
         commands_allowed: facts.preferences.commands_allowed,
     }
 }

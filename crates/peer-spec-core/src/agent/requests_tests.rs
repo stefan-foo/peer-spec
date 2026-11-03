@@ -717,8 +717,8 @@ fn a_request_that_could_not_start_without_asking_is_not_started_again() {
     );
 }
 
-/// Gives the fixture's run a capture frozen with Full access, as a turn the owner started there.
-fn at_full_access(app: &Workbench, run_id: &str) {
+/// Gives the fixture's run a capture frozen with `access`, as a turn the owner started there.
+fn frozen_at(app: &Workbench, run_id: &str, access: crate::agent::Access) {
     let state = app.writer().unwrap();
     let db = &state.store.connection;
     let manifest: String = db
@@ -729,7 +729,7 @@ fn at_full_access(app: &Workbench, run_id: &str) {
         )
         .unwrap();
     let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
-    manifest["access"] = serde_json::json!("full_access");
+    manifest["access"] = serde_json::to_value(access).unwrap();
     let manifest = manifest.to_string();
     let digest = crate::files::digest(manifest.as_bytes());
     db.execute(
@@ -814,32 +814,41 @@ fn a_request_kept_as_a_follow_up_runs_in_ask_instead_of_full_access() {
     );
 }
 
-/// "Steer my agent" never hands another person's message to a turn running with Full access
-/// (its access is frozen): the message waits as a follow-up naming its author, and no steer is
-/// recorded.
+/// "Steer my agent" never hands another person's message to a turn that does not ask the owner
+/// (its access is frozen): at Full access or Auto review the message waits as a follow-up naming
+/// its author, and no steer is recorded.
 #[test]
-fn steering_a_full_access_turn_keeps_the_message_as_a_follow_up() {
-    let fixture = ProposalFixture::new();
-    let app = fixture.app();
-    let ana = ana(&app);
-    let _turn = cooking(&app, &fixture);
-    at_full_access(&app, &fixture.run_id);
-    let message = received(&app, &fixture.conversation_id, &ana, "Also check 51", None);
-    let result = app.steer_agent_with_message(&message).unwrap();
-    let SteerWithMessage::AddedToFollowUps {
-        reason,
-        follow_up_id,
-    } = result
-    else {
-        panic!("a Full access turn keeps the message: {result:?}");
-    };
-    assert_eq!(reason, steering::FULL_ACCESS_REFUSAL);
-    assert_eq!(
-        follow_ups::requested_by(&app.core.reads().unwrap(), &follow_up_id).unwrap(),
-        Some(ana.as_str().to_owned())
-    );
-    assert_eq!(
-        request_state(&app, &fixture.conversation_id, &message),
-        None
-    );
+fn steering_a_turn_that_does_not_ask_keeps_the_message_as_a_follow_up() {
+    for mode in [
+        crate::agent::AgentMode::FullAccess,
+        crate::agent::AgentMode::AutoReview,
+    ] {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let ana = ana(&app);
+        let _turn = cooking(&app, &fixture);
+        frozen_at(
+            &app,
+            &fixture.run_id,
+            crate::agent::Access::new(mode, crate::agent::SpecificationChanges::Review),
+        );
+        let message = received(&app, &fixture.conversation_id, &ana, "Also check 51", None);
+        let result = app.steer_agent_with_message(&message).unwrap();
+        let SteerWithMessage::AddedToFollowUps {
+            reason,
+            follow_up_id,
+        } = result
+        else {
+            panic!("a {mode:?} turn keeps the message: {result:?}");
+        };
+        assert_eq!(reason, steering::unasked_mode_refusal(mode));
+        assert_eq!(
+            follow_ups::requested_by(&app.core.reads().unwrap(), &follow_up_id).unwrap(),
+            Some(ana.as_str().to_owned())
+        );
+        assert_eq!(
+            request_state(&app, &fixture.conversation_id, &message),
+            None
+        );
+    }
 }

@@ -2014,11 +2014,12 @@ pub(crate) fn upgrade_to_47(connection: &Connection) -> Result<(), WorkbenchErro
 
 /// Schema 49 → 50: SPEC-035's one access level of a stored choice becomes the discussion's own
 /// mode and specification changes, in discussions, drafts and design drafts: review changes →
-/// specification changes reviewed; edit automatically → applied directly; full access → the
-/// full access mode with specification changes applied directly. In each case the mode follows
-/// its provider's default unless it was full access. `access` is removed (also when it is `null`,
-/// the discussion following the default); every other member is kept. Rows without `access` and
-/// rows that are not valid JSON are left as they are.
+/// Ask with specification changes reviewed; edit automatically → Ask with them applied directly;
+/// full access → the full access mode with them applied directly (`LegacyAccessLevel::into_pair`).
+/// A chosen level keeps its mode as the discussion's own, so an upgraded `[agent] access` of full
+/// access (every provider's default then) never widens a discussion that chose less. `access` is
+/// removed (also when it is `null`, the discussion following the defaults); every other member is
+/// kept. Rows without `access` and rows that are not valid JSON are left as they are.
 pub(crate) fn upgrade_to_50(connection: &Connection) -> Result<(), WorkbenchError> {
     for (table, column) in [
         ("conversations", "composer_preferences"),
@@ -2029,9 +2030,9 @@ pub(crate) fn upgrade_to_50(connection: &Connection) -> Result<(), WorkbenchErro
             &format!(
                 "UPDATE {table} SET {column}=CASE json_extract({column},'$.access')
                      WHEN 'review_changes' THEN json_set(json_remove({column},'$.access'),
-                         '$.specification_changes','review')
+                         '$.mode','ask','$.specification_changes','review')
                      WHEN 'edit_automatically' THEN json_set(json_remove({column},'$.access'),
-                         '$.specification_changes','apply_directly')
+                         '$.mode','ask','$.specification_changes','apply_directly')
                      WHEN 'full_access' THEN json_set(json_remove({column},'$.access'),
                          '$.mode','full_access','$.specification_changes','apply_directly')
                      ELSE json_remove({column},'$.access') END

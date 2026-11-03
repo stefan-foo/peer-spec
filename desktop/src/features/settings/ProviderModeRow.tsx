@@ -4,7 +4,7 @@ import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Icon, PopUpButton } from "../../components";
 import type { AgentMode, ProviderKind } from "../../generated/bindings";
 import { providerMode, saveProviderMode } from "../../ipc/agentSettings";
-import { describeFailure } from "../../ipc/host";
+import { describeFailure, hasHost } from "../../ipc/host";
 import { modeChoice, modeChoices } from "./accessChoices";
 import { useSavedChoice } from "./savedChoice";
 import { SettingsRow } from "./SettingsRow";
@@ -35,6 +35,7 @@ export function ProviderModeRow({ provider }: { provider: ProviderKind }): React
   });
   const { load } = choice;
   useEffect(() => {
+    if (!hasHost()) return;
     let current = true;
     providerMode(provider).then(
       (modes) => {

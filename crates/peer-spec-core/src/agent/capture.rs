@@ -2094,16 +2094,6 @@ pub(super) fn freeze_prepared(
             specification_id,
         )?;
     }
-    // The discussion's own mode and specification changes, else the defaults; an auto review the
-    // model's provider does not offer refuses the turn. Another person's request asks (below):
-    // their message may not run commands on this device unasked.
-    let access = super::persistence::settings(&state.store)?.access(
-        &crate::conversations::preferences::for_conversation(
-            &state.store.connection,
-            conversation_id,
-        )?,
-        configuration.model.provider,
-    )?;
     // The owner's message may post another person's request kept as a follow-up.
     let posts_request: bool = state.store.connection.query_row(
         "SELECT requested_by IS NOT NULL FROM messages WHERE id=?1",
@@ -2111,10 +2101,20 @@ pub(super) fn freeze_prepared(
         |row| row.get(0),
     )?;
     let another_persons_request = trigger.author != Some(CapturedPerson::Owner) || posts_request;
+    // The discussion's own mode and specification changes, else the defaults. Another person's
+    // request asks: their message may not run commands on this device unasked. That cap comes
+    // first, so only the owner's own turn is refused for an auto review the model's provider
+    // does not offer.
+    let settings = super::persistence::settings(&state.store)?;
+    let preferences =
+        crate::conversations::preferences::for_conversation(&state.store.connection, conversation_id)?;
+    let provider = configuration.model.provider;
     let access = if another_persons_request {
-        access.for_another_persons_request()
+        settings
+            .resolved(&preferences, provider)
+            .for_another_persons_request()
     } else {
-        access
+        settings.access(&preferences, provider)?
     };
     Ok(FrozenInput {
         submitted_at: Some(state.store.connection.query_row(
@@ -3669,6 +3669,39 @@ mod prompt_tests {
             matches!(&refused, WorkbenchError::InvalidInput(reason)
                 if reason == "OpenCode has no automatic reviewer. Choose Ask or Full access."),
             "{refused:?}"
+        );
+        // Another person's request there is capped to Ask first, so it runs instead of being
+        // refused for the owner's auto review.
+        {
+            let state = app.writer().unwrap();
+            let ana = crate::people::upsert_remote(
+                &state.store.connection,
+                &crate::collaboration::identity::KeyPin::from([3; 32]),
+                "Ana",
+            )
+            .unwrap();
+            crate::conversations::mark_requested_by(
+                &state.store.connection,
+                &selected.id,
+                ana.as_str(),
+            )
+            .unwrap();
+        }
+        let capped = freeze(
+            &app.writer().unwrap(),
+            &fixture.conversation_id,
+            1,
+            &opencode,
+            None,
+            (AgentActionIntent::RequestEdit, &selected.id),
+        )
+        .unwrap();
+        assert_eq!(
+            capped.identity().access(),
+            Access::new(
+                crate::agent::AgentMode::Ask,
+                crate::agent::SpecificationChanges::Review
+            )
         );
         app.writer().unwrap().store.connection.execute(
             r#"UPDATE conversations SET composer_preferences='{"to":{"kind":"own_agent"},"model":null,"mode":"yes"}' WHERE id=?1"#,

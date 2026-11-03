@@ -233,13 +233,9 @@ impl Workbench {
             }),
             "default_specification_changes": section(self.default_specification_changes(), |changes| json!(changes)),
             "provider_modes": section(
-                [
-                    crate::agent::ProviderKind::Codex,
-                    crate::agent::ProviderKind::ClaudeCode,
-                    crate::agent::ProviderKind::OpenCode,
-                ]
-                .into_iter()
-                .map(|provider| Ok((provider.id(), self.provider_mode(provider)?.mode)))
+                crate::agent::ProviderKind::all()
+                    .iter()
+                    .map(|provider| Ok((provider.id(), self.provider_mode(*provider)?.mode)))
                 .collect::<Result<std::collections::BTreeMap<_, _>, WorkbenchError>>(),
                 |modes| json!(modes),
             ),

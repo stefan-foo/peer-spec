@@ -1,6 +1,9 @@
 //! Test-only `Workbench` shortcuts for state the interfaces reach through other commands.
 use crate::agent::run_summaries::WORKER_RUN;
-use crate::agent::{AgentActionIntent, AgentRun, RunContainment};
+use crate::agent::{
+    Access, AgentActionIntent, AgentMode, AgentRun, ProviderKind, RunContainment,
+    SpecificationChanges,
+};
 use crate::preferences::InlineChatDefaults;
 use crate::{Workbench, WorkbenchError};
 use rusqlite::OptionalExtension;
@@ -13,7 +16,31 @@ pub(crate) struct AgentRunSummary {
     pub creation_proposal_id: Option<String>,
 }
 
+/// SPEC-035's three levels as pairs, which tests name.
+impl Access {
+    /// Ask, reviewing specification changes.
+    pub(crate) const REVIEW: Self = Self::new(AgentMode::Ask, SpecificationChanges::Review);
+    /// Ask, applying specification changes directly.
+    pub(crate) const APPLY_DIRECTLY: Self =
+        Self::new(AgentMode::Ask, SpecificationChanges::ApplyDirectly);
+    /// Full access, which applies specification changes directly.
+    pub(crate) const FULL: Self =
+        Self::new(AgentMode::FullAccess, SpecificationChanges::ApplyDirectly);
+}
+
 impl Workbench {
+    /// `access` as the defaults: the mode of every provider that offers it (the test provider
+    /// always asks) and the specification changes.
+    pub(crate) fn save_default_access(&self, access: Access) -> Result<(), WorkbenchError> {
+        for provider in ProviderKind::all() {
+            if *provider != ProviderKind::Fake && provider.mode_unavailable(access.mode()).is_none()
+            {
+                self.save_provider_mode(*provider, access.mode())?;
+            }
+        }
+        self.save_default_specification_changes(access.specification_changes())
+    }
+
     /// The specification's editing queue revision (`EditingActivity::revision`), read without
     /// reconstructing the activity.
     pub(crate) fn editing_queue_revision(&self, id: &str) -> Result<i64, WorkbenchError> {

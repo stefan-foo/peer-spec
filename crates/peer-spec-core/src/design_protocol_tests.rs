@@ -866,7 +866,7 @@ fn step_boxes_are_bounded_and_name_their_steps() {
 /// with a bounded, non-negative rectangle.
 #[test]
 fn a_drag_is_an_area_in_the_viewport_while_a_tool_is_active() {
-    let drag = json!({ "x": 10, "y": 20.5, "width": 120, "height": 44, "done": true, "shift": true });
+    let drag = json!({ "x": 10, "y": 20.5, "width": 120, "height": 44, "done": true, "cancelled": false, "shift": true });
     assert_eq!(
         parse_frame_message(&envelope("drag", drag.clone()), true),
         FrameMessage::Drag {
@@ -877,6 +877,7 @@ fn a_drag_is_an_area_in_the_viewport_while_a_tool_is_active() {
                 height: 44.0,
             },
             done: true,
+            cancelled: false,
             shift: true,
         }
     );
@@ -888,7 +889,7 @@ fn a_drag_is_an_area_in_the_viewport_while_a_tool_is_active() {
         parse_frame_message(
             &envelope(
                 "drag",
-                json!({ "x": -1, "y": 0, "width": 1, "height": 1, "done": false, "shift": false })
+                json!({ "x": -1, "y": 0, "width": 1, "height": 1, "done": false, "cancelled": false, "shift": false })
             ),
             true
         ),

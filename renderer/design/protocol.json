@@ -193,6 +193,9 @@
     },
     "drag": {
       "fields": {
+        "cancelled": {
+          "type": "boolean"
+        },
         "done": {
           "type": "boolean"
         },
@@ -220,7 +223,7 @@
           "type": "number"
         }
       },
-      "purpose": "With Select, the person pressed and moved at least 4 CSS pixels: the rectangle from the press to the pointer, inside the viewport, in CSS pixels, at most once per animation frame while dragging (done false) and once when released (done true, with whether Shift was held). The click that ends a drag picks nothing; the host draws the rectangle and keeps the released one as an area."
+      "purpose": "With Select, the person pressed and moved at least 4 CSS pixels: the rectangle from the press to the pointer, inside the viewport, in CSS pixels, at most once per animation frame while dragging (done false) and once when released (done true, with whether Shift was held). A drag the browser cancelled, or whose release the frame never saw, ends with done and cancelled true (the rectangle all zero). The click that ends a drag picks nothing; the host draws the rectangle, keeps the released one as an area and forgets a cancelled one."
     },
     "hover": {
       "fields": {

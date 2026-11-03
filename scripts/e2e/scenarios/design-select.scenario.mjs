@@ -6,8 +6,9 @@
 // another size reads "1 not shown at this size", Ctrl+J hides and shows the tray, Esc closes the dialog
 // first and then design mode, and the kept places and their words survive Done, another document and a
 // restart. The dialog and the tray stay inside the window at 1600, 1200 and 900 px, light and dark.
-// SCN-486 (REQ-189.1): a design script posts a forged pick whose offset is not a start tag of the design;
-// the core refuses it and nothing is selected (no dialog, no outline); a real click still selects.
+// SCN-486 (REQ-189.1): a design script posts a forged pick whose offset is not a start tag of the design,
+// which the core refuses, and a forged drawn area, which the app ignores without the person's gesture;
+// nothing is selected (no dialog, no outline, no area); a real click still selects.
 
 import { randomUUID } from "node:crypto";
 
@@ -41,7 +42,7 @@ import {
 
 export const name = "design-select";
 export const description =
-  "the request opens with the selection and the \"…\" menu (Select parent and Select child included), closing the selection keeps its draft, Another place and Shift-click keep places in the tray, script-made elements select their source element, places follow the size, Ctrl+J and Esc, and the draft survives Done, another document and a restart; a forged pick from a design script selects nothing while a real click still selects";
+  "the request opens with the selection and the \"…\" menu (Select parent and Select child included), closing the selection keeps its draft, Another place and Shift-click keep places in the tray, script-made elements select their source element, places follow the size, Ctrl+J and Esc, and the draft survives Done, another document and a restart; a forged pick or area from a design script selects nothing while a real click still selects";
 
 const FORGED = "designs/forged.html";
 
@@ -248,7 +249,7 @@ export async function run(app) {
   check(chips[0].title === "Make it the main action" || chips[0].label.length > 0, `After the restart the tray holds ${JSON.stringify(chips)}.`);
   await restarted.screenshot("10-after-restart");
 
-  // SCN-486: the forged design's script forges a pick every 400 ms; wait through several.
+  // SCN-486: the forged design's script forges a pick and a drawn area every 400 ms; wait through several.
   await restarted.press("Escape");
   await restarted.waitUntil("design mode to end before the forged design", () =>
     restarted.evaluate(`document.querySelector(${JSON.stringify(DESIGN_BAR)}) === null`));
@@ -258,8 +259,9 @@ export async function run(app) {
   const forged = await restarted.evaluate(`({
     dialog: document.querySelector(${JSON.stringify(DIALOG)}) !== null,
     selection: document.querySelector('.design-mark[data-kind="selection"]') !== null,
+    area: document.querySelector('.design-mark[data-area]') !== null,
   })`);
-  check(!forged.dialog && !forged.selection, `A forged pick selected something: ${JSON.stringify(forged)}.`);
+  check(!forged.dialog && !forged.selection && !forged.area, `A forged pick or area selected something: ${JSON.stringify(forged)}.`);
   await restarted.screenshot("11-forged");
   await pickElement(restarted, "#real", "the dialog on the real button", () => dialogOpen(restarted));
   await restarted.screenshot("12-real");
