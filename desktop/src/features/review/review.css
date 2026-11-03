@@ -234,18 +234,17 @@
   font-size: var(--font-size-caption);
 }
 
-/* The files an in-place turn changed outside the specification: rows without a diff, under the list. */
-.proposal-review-outside-files {
+/* The files an in-place turn changed outside the specification: static rows after the list's own, as tall as theirs. */
+.proposal-review-files .proposal-review-outside-row {
   flex: none;
-  padding: var(--space-2);
-  margin: 0;
-  list-style: none;
-  border-top: 1px solid var(--color-separator);
-}
-
-.proposal-review-outside-files li {
+  align-self: stretch;
   padding: 3px var(--space-3);
   font-size: var(--font-size-caption);
+}
+
+.proposal-review-files .ps-list-empty {
+  align-items: stretch;
+  justify-content: flex-start;
 }
 
 .proposal-review-file-row {

@@ -306,9 +306,8 @@
 /* The Access chip: the model chip's sibling; Full access is tinted as a caution. */
 .composer-access {
   display: inline-flex;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   align-items: center;
-  min-width: 6rem;
 }
 
 .composer-chip[data-caution] {

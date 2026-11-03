@@ -1156,3 +1156,11 @@
   outline: var(--size-focus-ring) solid var(--color-focus-ring);
   outline-offset: 0;
 }
+
+/* The icon of the access level the pop-up shows, before it. */
+.settings-access-choice {
+  display: inline-flex;
+  gap: var(--space-3);
+  align-items: center;
+  color: var(--color-text-secondary);
+}

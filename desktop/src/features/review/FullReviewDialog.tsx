@@ -77,7 +77,7 @@ export function FullReviewDialog({
   proposalId,
   view,
   review,
-  title = "Suggested changes",
+  title,
   initialPath = null,
   onUndoFile,
   onClose,
@@ -85,6 +85,7 @@ export function FullReviewDialog({
   proposalId: string;
   view: ReviewView;
   review: DiscussionReview;
+  /** Defaults to "Agent change" (as Version history names it) for a change made in place, else "Suggested changes". */
   title?: string;
   /** The file to show first; the first file when `null` or not part of the suggestion. */
   initialPath?: string | null;
@@ -106,7 +107,10 @@ export function FullReviewDialog({
 
   return (
     <ModalDialog
-      title={title}
+      title={
+        title ??
+        (presentation?.detail.summary.applied_in_place === true ? "Agent change" : "Suggested changes")
+      }
       onCancel={onClose}
       busy={busy}
       dismissOnOutsidePress
@@ -308,6 +312,19 @@ function ReviewContent({
         }
       : undefined);
 
+  // The files an in-place turn changed outside the specification: plain rows after the others.
+  const outsideRows =
+    presentation.outside_files.length === 0
+      ? null
+      : presentation.outside_files.map((file) => (
+          <div key={file.relative_path} role="presentation" className="proposal-review-outside-row">
+            <span className="proposal-review-file-row">
+              <ChangedFileName path={file.relative_path} />
+              <KindMark kind={outsideKind(file.change)} />
+            </span>
+          </div>
+        ));
+
   return (
     <>
       {inPlace && <UndoQuestionDialog review={review} asker={undoAsker} />}
@@ -346,6 +363,8 @@ function ReviewContent({
           <div className="proposal-review-files">
             <SelectableList
               label="Changed files"
+              emptyContent={outsideRows}
+              trailing={outsideRows}
               items={entries}
               getId={(candidate: ReviewEntry) => candidate.path}
               selectedId={current.path}
@@ -364,21 +383,6 @@ function ReviewContent({
                 </span>
               )}
             />
-            {presentation.outside_files.length > 0 && (
-              <ul
-                className="proposal-review-outside-files"
-                aria-label="Files changed outside the specification"
-              >
-                {presentation.outside_files.map((file) => (
-                  <li key={file.relative_path}>
-                    <span className="proposal-review-file-row">
-                      <ChangedFileName path={file.relative_path} />
-                      <KindMark kind={outsideKind(file.change)} />
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
           </div>
           <div className="proposal-review-file">
             {entry !== undefined && (
@@ -424,54 +428,56 @@ function ReviewContent({
                 )}
               </div>
             )}
-            <div className="proposal-review-views">
-              <SegmentedControl
-                label="View"
-                size="small"
-                segments={segments}
-                value={display}
-                onChange={(value) => {
-                  setSelection({ ...current, display: value });
-                }}
-              />
-              {display === "changes" && entry?.kind === "Modified" && (
+            {entry !== undefined && (
+              <div className="proposal-review-views">
                 <SegmentedControl
-                  label="Layout"
+                  label="View"
                   size="small"
-                  segments={[
-                    { value: "unified", label: "Unified" },
-                    { value: "split", label: "Side by side" },
-                  ]}
-                  value={layout}
-                  onChange={setLayout}
+                  segments={segments}
+                  value={display}
+                  onChange={(value) => {
+                    setSelection({ ...current, display: value });
+                  }}
                 />
-              )}
-              <span className="proposal-decisions-spacer" />
-              {display === "preview" ? (
-                screen !== null && (
-                  <SizeControl size={renderedSize.size} scale={1} compact onChange={renderedSize.setSize} />
-                )
-              ) : (
-                <>
-                  <IconButton
-                    label="Zoom out"
-                    icon={<Icon name="zoomOut" size={14} />}
-                    disabled={fontSize <= minimumFontSize}
-                    onClick={() => {
-                      setFontSize((size) => Math.max(minimumFontSize, size - 1));
-                    }}
+                {display === "changes" && entry?.kind === "Modified" && (
+                  <SegmentedControl
+                    label="Layout"
+                    size="small"
+                    segments={[
+                      { value: "unified", label: "Unified" },
+                      { value: "split", label: "Side by side" },
+                    ]}
+                    value={layout}
+                    onChange={setLayout}
                   />
-                  <IconButton
-                    label="Zoom in"
-                    icon={<Icon name="zoomIn" size={14} />}
-                    disabled={fontSize >= maximumFontSize}
-                    onClick={() => {
-                      setFontSize((size) => Math.min(maximumFontSize, size + 1));
-                    }}
-                  />
-                </>
-              )}
-            </div>
+                )}
+                <span className="proposal-decisions-spacer" />
+                {display === "preview" ? (
+                  screen !== null && (
+                    <SizeControl size={renderedSize.size} scale={1} compact onChange={renderedSize.setSize} />
+                  )
+                ) : (
+                  <>
+                    <IconButton
+                      label="Zoom out"
+                      icon={<Icon name="zoomOut" size={14} />}
+                      disabled={fontSize <= minimumFontSize}
+                      onClick={() => {
+                        setFontSize((size) => Math.max(minimumFontSize, size - 1));
+                      }}
+                    />
+                    <IconButton
+                      label="Zoom in"
+                      icon={<Icon name="zoomIn" size={14} />}
+                      disabled={fontSize >= maximumFontSize}
+                      onClick={() => {
+                        setFontSize((size) => Math.min(maximumFontSize, size + 1));
+                      }}
+                    />
+                  </>
+                )}
+              </div>
+            )}
             <div ref={content} className="proposal-review-content">
               {designs.failure !== null && (
                 <p className="proposal-caption">Couldn’t show the designs rendered: {designs.failure}</p>

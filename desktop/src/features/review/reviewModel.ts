@@ -35,8 +35,15 @@ export function proposalStateLabel(summary: Pick<ProposalSummary, "status" | "re
 }
 
 /** Whether Undo applies: the suggestion was accepted and no accepted undo reverts it now. */
-export function canOfferRevert(summary: Pick<ProposalSummary, "status" | "reverted_by">): boolean {
-  return summary.status === "Accepted" && (summary.reverted_by ?? null) === null;
+export function canOfferRevert(
+  summary: Pick<ProposalSummary, "status" | "reverted_by" | "affected_paths">,
+): boolean {
+  // A turn change that changed only files outside the specification has nothing to undo.
+  return (
+    summary.status === "Accepted" &&
+    (summary.reverted_by ?? null) === null &&
+    summary.affected_paths.length > 0
+  );
 }
 
 /** The core's reason Undo is disabled (A12), or `null` while the suggestion can be undone. */

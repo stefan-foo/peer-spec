@@ -27,6 +27,7 @@ export const description =
 const CARD = `${PANEL_THREAD} .proposal-card`;
 const DELETE_REQUEST = "Remove the design document";
 const ELSEWHERE_REQUEST = "Note the retry rules in the project notes";
+const OUTSIDE_ONLY_REQUEST = "Write the project changelog";
 
 export async function run(app) {
   const { window } = app;
@@ -41,6 +42,8 @@ export async function run(app) {
     answers: [
       { contains: DELETE_REQUEST, finalText: "The design is obsolete.\n\nRemoved the design.", workspaceSteps: [{ delete: "design.md" }] },
       // Two folders up from the specification is the project folder: a write there is outside the specification.
+      // A turn that changes nothing in the specification, only a file beside it.
+      { contains: OUTSIDE_ONLY_REQUEST, finalText: "Noted the changes.\n\nWrote the changelog.", workspaceSteps: [{ write: { path: "../../CHANGELOG.md", contents: "# Changes\n" } }] },
       { contains: ELSEWHERE_REQUEST, finalText: "Noted the rules.\n\nWrote the project notes.", workspaceSteps: [{ write: { path: "notes.md", contents: "# Notes\n" } }, { write: { path: "../../project-notes.md", contents: "Retries stop on a hard failure.\n" } }] },
     ],
   });
@@ -119,7 +122,25 @@ export async function run(app) {
 
   // The review's file list shows the same file as a row beside its diff list.
   await window.clickByName("Review", { role: "button" });
-  await window.waitForSelector(".proposal-review-outside-files");
+  await window.waitForSelector(".proposal-review-outside-row");
   await window.screenshot("07-review-changed-elsewhere");
+  await window.press("Escape");
+
+  // Only outside: a turn that changed nothing in the specification still shows its card, with the file, no Undo.
+  await startDiscussion(window);
+  await sendMessage(window, OUTSIDE_ONLY_REQUEST);
+  await transcriptShows(window, "Wrote the changelog.");
+  const [only] = await waitForCards(window, 1, (cards) => cards[0].header.includes("Accepted"), "the card of the turn that changed only a file outside the specification");
+  const onlyFacts = JSON.parse(await window.evaluate(`JSON.stringify({
+    title: document.querySelector(${JSON.stringify(`${CARD} .change-card-title`)})?.textContent ?? null,
+    rows: [...document.querySelectorAll(${JSON.stringify(`${CARD} .change-card-file-row`)})].map((row) => row.innerText.replace(/\\s+/g, " ").trim()),
+  })`));
+  if (only.buttons.includes("Undo") || !only.buttons.includes("Review") || onlyFacts.title !== "1 file changed" || onlyFacts.rows.length !== 1 || !onlyFacts.rows[0].includes("CHANGELOG.md")) {
+    throw new StepFailure(`The outside-only card reads ${JSON.stringify({ only, onlyFacts })}; expected "1 file changed" listing CHANGELOG.md with Review and no Undo.`);
+  }
+  await window.screenshot("08-changed-only-elsewhere");
+  await window.clickByName("Review", { role: "button" });
+  await window.waitForSelector(".proposal-review-outside-row");
+  await window.screenshot("09-review-only-elsewhere");
   await window.press("Escape");
 }

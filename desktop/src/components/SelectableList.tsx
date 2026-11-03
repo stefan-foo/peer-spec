@@ -23,6 +23,8 @@ export interface SelectableListProps<T> {
   startsGroup?: (item: T, index: number) => boolean;
   /** A heading above an item that starts a titled section (for example "Local", or a title with a count); `null` for none. Not selectable. */
   groupHeading?: (item: T, index: number) => ReactNode;
+  /** Static rows after the last item: not options, never selected and skipped by the keyboard. */
+  trailing?: ReactNode;
 }
 
 /**
@@ -42,6 +44,7 @@ export function SelectableList<T>({
   emptyContent,
   startsGroup,
   groupHeading,
+  trailing,
 }: SelectableListProps<T>): ReactElement {
   const listId = useId();
   const rowId = (id: string): string => `${listId}-${id}`;
@@ -106,6 +109,7 @@ export function SelectableList<T>({
           </Fragment>
         );
       })}
+      {trailing}
     </div>
   );
 }
