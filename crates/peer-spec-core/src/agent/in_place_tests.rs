@@ -122,7 +122,10 @@ fn in_place_turns_of_one_specification_run_one_at_a_time() {
     ));
     let other = turns.hold_now("two").unwrap();
     // A Git switch of a held specification's checkout waits for the turn.
-    assert!(matches!(turns.require_free("one"), Err(WorkbenchError::Conflict(_))));
+    assert!(matches!(
+        turns.require_free("one"),
+        Err(WorkbenchError::Conflict(_))
+    ));
     turns.require_free("three").unwrap();
     // A waiting turn that is stopped stops waiting with its stop.
     let stopped = turns.acquire("one", &|| Err(WorkbenchError::Cancelled("stopped".into())));
@@ -236,7 +239,10 @@ fn an_in_place_turn_writes_the_folder_and_undo_restores_it_file_by_file() {
     let run = edit_turn(
         &app,
         &fixture,
-        &[("README.md", "# Agent\n"), ("rules.yaml", "enabled: true\n")],
+        &[
+            ("README.md", "# Agent\n"),
+            ("rules.yaml", "enabled: true\n"),
+        ],
     );
     assert_eq!(run.status, AgentRunStatus::Completed, "{run:?}");
     // No private copy and no pending suggestion: the folder holds the change.
@@ -301,7 +307,10 @@ fn keep_mine_leaves_the_persons_edit_and_undoes_the_rest() {
     let run = edit_turn(
         &app,
         &fixture,
-        &[("README.md", "# Agent\n"), ("rules.yaml", "enabled: true\n")],
+        &[
+            ("README.md", "# Agent\n"),
+            ("rules.yaml", "enabled: true\n"),
+        ],
     );
     let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
     std::fs::write(fixture.root.join("spec/README.md"), "# Mine\n").unwrap();
@@ -345,6 +354,7 @@ fn a_turn_whose_change_cannot_be_recorded_says_so_on_its_run() {
         snapshot: Mutex::new(snapshot),
         generation: AtomicU64::new(0),
         incomplete: AtomicBool::new(false),
+        outside: Outside::Nothing,
     };
     assert!(record(&app.core, &run.run_id, &baseline).is_err());
     record_or_flag(&app.core, &run.run_id, &baseline);
@@ -372,7 +382,10 @@ fn restoring_a_file_that_grew_too_large_to_read_asks_again_instead_of_failing() 
         TurnUndo::Changed { files } => assert_eq!(files, ["README.md"]),
         other => panic!("expected the question, got {other:?}"),
     }
-    assert_eq!(std::fs::read(fixture.root.join("spec/README.md")).unwrap(), big);
+    assert_eq!(
+        std::fs::read(fixture.root.join("spec/README.md")).unwrap(),
+        big
+    );
 }
 
 /// The `DocumentChanged` notices published after `after`, as (path, revision).
@@ -431,7 +444,12 @@ fn writes_beside_an_in_place_turn_stay_out_of_its_change_and_its_undo() {
     fixture.accept(&app, &suggestion).unwrap();
     assert_eq!(read(&fixture, "rules.yaml"), "enabled: true\n");
 
-    let before_end = app.core.changes().notices_after(0).last().map_or(0, |notice| notice.sequence);
+    let before_end = app
+        .core
+        .changes()
+        .notices_after(0)
+        .last()
+        .map_or(0, |notice| notice.sequence);
     let run = finish_edit_turn(&app, run, &[("notes.md", "# Agent notes\n")]);
     assert_eq!(run.status, AgentRunStatus::Completed, "{run:?}");
     let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
@@ -470,7 +488,11 @@ fn a_joined_specifications_turn_works_in_a_copy_and_sends_its_change_to_the_host
     let readme = read(&fixture, "README.md");
     let run = edit_turn(&app, &fixture, &[("README.md", "# Agent\n")]);
     assert_eq!(run.status, AgentRunStatus::Completed, "{run:?}");
-    assert_eq!(read(&fixture, "README.md"), readme, "the host's folder is not written");
+    assert_eq!(
+        read(&fixture, "README.md"),
+        readme,
+        "the host's folder is not written"
+    );
     let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
     assert!(!change.applied_in_place);
     assert_eq!(change.status, ProposalStatus::Pending);
@@ -497,7 +519,12 @@ fn a_write_while_the_snapshot_is_read_waits_for_it_and_stays_out_of_the_change()
         let hold = turns.acquire("specification", &|| Ok(())).unwrap();
         let taking = scope.spawn(|| {
             let (baseline, _) = hold
-                .snapshot_and_track(root.clone(), objects, &Cancellation::new())
+                .snapshot_and_track(
+                    root.clone(),
+                    Outside::Nothing,
+                    objects,
+                    &Cancellation::new(),
+                )
                 .unwrap();
             (hold, baseline)
         });
@@ -529,7 +556,10 @@ fn a_write_while_the_snapshot_is_read_waits_for_it_and_stays_out_of_the_change()
         let (_hold, baseline) = taking.join().unwrap();
         assert_eq!(baseline.generation.load(Ordering::SeqCst), 1);
         let snapshot = crate::execution::recover_lock(&baseline.snapshot);
-        assert_eq!(compare(&root, &snapshot, objects).unwrap(), TurnDiff::default());
+        assert_eq!(
+            compare(&root, &snapshot, objects).unwrap(),
+            TurnDiff::default()
+        );
     });
 }
 
@@ -547,7 +577,12 @@ fn a_write_beside_the_turn_keeps_what_peer_spec_wrote_when_the_agent_writes_over
     let objects = app.core.objects();
     let hold = turns.acquire("specification", &|| Ok(())).unwrap();
     let (baseline, _) = hold
-        .snapshot_and_track(root.clone(), objects, &Cancellation::new())
+        .snapshot_and_track(
+            root.clone(),
+            Outside::Nothing,
+            objects,
+            &Cancellation::new(),
+        )
         .unwrap();
     let before = files::digest(b"before\n");
     let peer = files::digest(b"peer\n");
@@ -624,12 +659,17 @@ fn an_unsettled_in_place_turn_gets_its_turn_change_from_its_capture() {
         stored.status = status;
         persistence::save(db, &stored).unwrap();
         db.execute(
-            &format!("UPDATE agent_runs SET snapshot=json_remove(snapshot,'{SETTLED_KEY}') WHERE id=?1"),
+            &format!(
+                "UPDATE agent_runs SET snapshot=json_remove(snapshot,'{SETTLED_KEY}') WHERE id=?1"
+            ),
             [&run.run_id],
         )
         .unwrap();
-        db.execute("DELETE FROM agent_result_receipts WHERE run_id=?1", [&run.run_id])
-            .unwrap();
+        db.execute(
+            "DELETE FROM agent_result_receipts WHERE run_id=?1",
+            [&run.run_id],
+        )
+        .unwrap();
     };
     unsettle(AgentRunStatus::Completed);
     write(&fixture.root.join("spec/notes.md"), "# Agent notes\n");
@@ -671,4 +711,120 @@ fn an_unsettled_in_place_turn_gets_its_turn_change_from_its_capture() {
     assert!(!fixture.root.join("spec/notes.md").exists());
     run = app.agent_run(&run.run_id).unwrap();
     assert_eq!(run.status, AgentRunStatus::Completed);
+}
+
+/// The baseline of the specification folder now, with `outside` stamped as before a turn.
+fn baseline_now(app: &Workbench, fixture: &ProposalFixture, outside: Outside) -> TurnBaseline {
+    let root = SpecificationRoot {
+        specification_id: fixture.specification_id.clone(),
+        ..root_of(&fixture.root.join("spec"))
+    };
+    let snapshot = take_snapshot(&root, app.core.objects(), &Cancellation::new()).unwrap();
+    TurnBaseline {
+        root,
+        snapshot: Mutex::new(snapshot),
+        generation: AtomicU64::new(0),
+        incomplete: AtomicBool::new(false),
+        outside,
+    }
+}
+
+fn canonical(path: &Path) -> std::path::PathBuf {
+    crate::platform::canonicalize(path).unwrap()
+}
+
+/// Files of the project outside the specification that changed during an in-place turn are
+/// listed on the run without Undo; crowded folders and Peer Spec's data folder (here inside the
+/// project) are left out, and the turn change still covers the specification only.
+#[test]
+fn files_changed_outside_the_specification_are_listed_on_the_run() {
+    let (fixture, app) = in_place_setup();
+    let run = edit_turn(&app, &fixture, &[]);
+    write(&fixture.root.join("src/main.rs"), "fn main() {}\n");
+    write(&fixture.root.join("src/old.rs"), "// old\n");
+    for index in 0..CROWDED_FOLDER_FILES {
+        write(
+            &fixture.root.join(format!("deps/{index}.js")),
+            "dependency\n",
+        );
+    }
+    let scope = OutsideScope::of(
+        &canonical(&fixture.root),
+        &canonical(&fixture.root.join("spec")),
+    );
+    let outside = Outside::before_turn(scope, app.core.directory(), &Cancellation::new()).unwrap();
+    assert!(matches!(outside, Outside::Stamped { .. }));
+    let baseline = baseline_now(&app, &fixture, outside);
+
+    // The turn (or a command it ran) changes the project around the specification too.
+    write(&fixture.root.join("src/main.rs"), "fn main() { run(); }\n");
+    std::fs::remove_file(fixture.root.join("src/old.rs")).unwrap();
+    write(&fixture.root.join("src/new.rs"), "// new\n");
+    write(&fixture.root.join("deps/0.js"), "changed dependency\n");
+    write(&fixture.root.join("spec/notes.md"), "# Notes\n");
+
+    let change = record(&app.core, &run.run_id, &baseline).unwrap().unwrap();
+    let recorded = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+    assert_eq!(recorded.proposal_id, change);
+    assert_eq!(recorded.affected_paths, ["notes.md"]);
+    let run = app.agent_run(&run.run_id).unwrap();
+    let outside: Vec<_> = run
+        .excluded_files
+        .iter()
+        .filter(|file| file.reason == ExcludedReason::OutsideSpecification)
+        .map(|file| file.relative_path.as_str())
+        .collect();
+    assert_eq!(outside, ["src/main.rs", "src/new.rs", "src/old.rs"]);
+    assert_eq!(run.error, None);
+}
+
+/// Outside changes that could not be checked (past the bound, or after a restart) are named on
+/// the run, also when the turn changed nothing in the specification.
+#[test]
+fn unchecked_changes_outside_the_specification_are_named_on_the_run() {
+    let (fixture, app) = in_place_setup();
+    let run = edit_turn(&app, &fixture, &[]);
+    let baseline = baseline_now(&app, &fixture, Outside::Unchecked);
+    assert_eq!(record(&app.core, &run.run_id, &baseline).unwrap(), None);
+    let run = app.agent_run(&run.run_id).unwrap();
+    assert_eq!(run.error.as_deref(), Some(OUTSIDE_UNCHECKED));
+}
+
+/// A Git project is stamped from its working tree without ignored files.
+#[test]
+fn a_git_project_is_stamped_without_its_ignored_files() {
+    let (fixture, app) = in_place_setup();
+    let project = fixture.root.join("repository");
+    write(&project.join("spec/README.md"), "# Specification\n");
+    write(&project.join(".gitignore"), "ignored/\n");
+    write(&project.join("tracked.md"), "tracked\n");
+    write(&project.join("ignored/output.log"), "log\n");
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "tracked.md", ".gitignore"]);
+    let scope = OutsideScope::of(&canonical(&project), &canonical(&project.join("spec")));
+    let outside = Outside::before_turn(scope, app.core.directory(), &Cancellation::new()).unwrap();
+    let Outside::Stamped { files, .. } = &outside else {
+        panic!("a Git project is stamped");
+    };
+    assert_eq!(
+        files.keys().collect::<Vec<_>>(),
+        [".gitignore", "tracked.md"]
+    );
+
+    write(&project.join("tracked.md"), "tracked and changed\n");
+    write(&project.join("untracked.md"), "new\n");
+    write(&project.join("ignored/output.log"), "more log\n");
+    write(&project.join("spec/README.md"), "# Changed specification\n");
+    assert_eq!(
+        outside.changed(app.core.directory()).unwrap(),
+        ["tracked.md", "untracked.md"]
+    );
 }

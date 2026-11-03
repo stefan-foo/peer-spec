@@ -1,6 +1,6 @@
 import type { AgentRun, ExcludedReason, WorkspaceNote } from "../../generated/bindings";
 
-/** Why the turn's suggestion left a workspace file out (SPEC-016 A12). */
+/** Why the turn's suggestion left a workspace file out (SPEC-016 A12), or that an in-place turn changed a file outside the specification (SPEC-035 D5). */
 export function excludedReasonText(reason: ExcludedReason): string {
   switch (reason) {
     case "Link":
@@ -19,6 +19,8 @@ export function excludedReasonText(reason: ExcludedReason): string {
       return "Left out: a file and a folder swapped places";
     case "OutsideCreationFolder":
       return "Left out: outside the specification folder";
+    case "OutsideSpecification":
+      return "Changed elsewhere in the project (no Undo)";
   }
 }
 

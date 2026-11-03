@@ -18,6 +18,7 @@ describe("the files a turn left out", () => {
       Unreadable: "Left out: this entry could not be read",
       FileFolderSwap: "Left out: a file and a folder swapped places",
       OutsideCreationFolder: "Left out: outside the specification folder",
+      OutsideSpecification: "Changed elsewhere in the project (no Undo)",
     };
     for (const [reason, text] of Object.entries(reasons)) {
       expect(excludedReasonText(reason as ExcludedReason)).toBe(text);
