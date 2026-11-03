@@ -42,8 +42,9 @@ pub(in crate::agent) struct McpServer {
     pub transport: McpTransport,
 }
 
-/// How a provider reaches an [`McpServer`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// How a provider reaches an [`McpServer`]. `Debug` prints the bearer token as `<redacted>`, so a
+/// logged or asserted server never discloses it.
+#[derive(Clone, PartialEq, Eq)]
 pub(in crate::agent) enum McpTransport {
     /// The provider starts `command` with `args`, no extra environment.
     Stdio {
@@ -54,6 +55,23 @@ pub(in crate::agent) enum McpTransport {
     },
     /// The provider posts JSON-RPC to `url` with `Authorization: Bearer <token>`.
     Http { url: String, token: String },
+}
+
+impl std::fmt::Debug for McpTransport {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Stdio { command, args } => formatter
+                .debug_struct("Stdio")
+                .field("command", command)
+                .field("args", args)
+                .finish(),
+            Self::Http { url, .. } => formatter
+                .debug_struct("Http")
+                .field("url", url)
+                .field("token", &"<redacted>")
+                .finish(),
+        }
+    }
 }
 
 /// The environment variable a provider process started with an [`McpTransport::Http`] server
@@ -249,6 +267,21 @@ mod tests {
             agent_tools,
             agent_note: agent_note.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn debug_output_of_a_tools_server_redacts_its_bearer_token() {
+        let server = McpServer {
+            name: "peerspec".into(),
+            transport: McpTransport::Http {
+                url: "http://127.0.0.1:1/mcp".into(),
+                token: "secret-token".into(),
+            },
+        };
+        let printed = format!("{server:?}");
+        assert!(!printed.contains("secret-token"), "{printed}");
+        assert!(printed.contains("<redacted>"), "{printed}");
+        assert!(printed.contains("http://127.0.0.1:1/mcp"), "{printed}");
     }
 
     #[test]
