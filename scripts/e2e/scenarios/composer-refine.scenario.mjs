@@ -55,8 +55,14 @@ export async function run(app) {
   await window.click(INPUT);
   await window.type("Make this clearer");
   await window.waitForSelector(REFINE);
-  const focused = await refine(window);
-  if (focused.opacity !== 1 || focused.label !== "Refine prompt" || !focused.besideText || focused.inControls || focused.scrolls) {
+  // The button fades in; read it once the fade ended, as the hover checks below do.
+  let focused = null;
+  try {
+    await window.waitUntil("the Refine prompt button to show", async () => (focused = await refine(window))?.opacity === 1, { timeout: 3000 });
+  } catch {
+    // Reported below with the button's state.
+  }
+  if (focused === null || focused.opacity !== 1 || focused.label !== "Refine prompt" || !focused.besideText || focused.inControls || focused.scrolls) {
     throw new StepFailure(`The focused input shows the Refine prompt button as ${JSON.stringify(focused)}; expected it visible beside the text, outside the control row, with the short draft not scrolling.`);
   }
   await window.screenshot("01-focused");

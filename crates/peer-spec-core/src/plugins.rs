@@ -7,14 +7,16 @@
 //! another active extension. Only active extensions claim file suffixes, validate proposed files
 //! and give agents tools and notes (`Claims`, kept in [`ClaimsCache`] until a registry write) and
 //! serve files ([`Workbench::plugin_asset`]). Installing only unpacks files; an active program
-//! extension's program runs only for a request of its viewer ([`Workbench::plugin_request`]),
-//! a validation of a proposed file (`validation`) or an agent run, never to render a view.
+//! extension's program runs only for a request or an edit of its viewer
+//! ([`Workbench::plugin_request`], [`Workbench::edit_from_viewer`]), a validation of a proposed
+//! file (`validation`) or an agent run, never to render a view.
 //!
 //! Submodules: `manifest` (the `plugin.toml` rules), `package` (zip checks, limits and
 //! extraction), `registry` (`plugins.json` and installed folders), `preferences` (the preferences
 //! viewers save, `plugin-preferences.json`), `program` (one-shot program requests),
-//! `review_preview` (a viewer drawing one side of a changed file on the review page) and
-//! `validation` (the review gate and its cache). Depends on `files` for
+//! `review_preview` (a viewer drawing one side of a changed file on the review page), `asks`
+//! (a viewer's requests for your own agent), `edits` (a viewer's own changes through its
+//! program) and `validation` (the review gate and its cache). Depends on `files` for
 //! handle-relative reads, on `bounded_process` for programs and on the writer section for
 //! registry writes and their change notices.
 use crate::spec_path::SpecPath;
@@ -29,6 +31,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+pub(crate) mod asks;
+mod edits;
 pub(crate) mod manifest;
 mod package;
 mod preferences;
@@ -42,6 +46,11 @@ mod validation;
 #[cfg(test)]
 pub(crate) use validation::Finding;
 pub(crate) use validation::{Findings, Refusal, Validation, ValidationCache, Verdict};
+pub use asks::{
+    MAXIMUM_ASK_CHARACTERS, ViewerAsk, ViewerAskDecisions, ViewerAskReceipt, ViewerAskRequest,
+    ViewerAskResult, ViewerAskTurn, ViewerConversation, ViewerResultState, ViewerUndo,
+};
+pub use edits::ViewerEditReceipt;
 pub use review_preview::{ReviewSide, ReviewViewerFile, ReviewViewers};
 pub use validation::{ModelChange, ModelChangeKind};
 
@@ -113,6 +122,12 @@ pub struct PluginViewer {
     pub entry: String,
     /// Whether the viewer may ask its program ([`Workbench::plugin_request`]).
     pub requests: bool,
+    /// Whether the viewer may change the document as the person's own change through its
+    /// program ([`Workbench::edit_from_viewer`]): its manifest opts in (`edits = true`, which
+    /// needs `requests`) and the own-change rules admit the document now
+    /// (`own_changes::refusal`). Decided for a read document ([`crate::DocumentSnapshot::viewer`]);
+    /// false in inventories and on the review page.
+    pub edits: bool,
 }
 
 /// An active program extension, as viewer requests, validation and agent runs use it
@@ -153,14 +168,25 @@ pub struct PluginAsset {
 /// A value read from the registry and installed folders at one moment. [`ClaimsCache`] keeps the
 /// latest one until a registry change replaces it.
 pub(crate) struct Claims {
-    /// `(suffix, viewer, preview methods)` of each viewer, longest suffix first.
-    viewers: Vec<(String, PluginViewer, Vec<String>)>,
+    /// Each viewer, longest suffix first.
+    viewers: Vec<ViewerClaim>,
     /// `(suffix, extension id)` of each validator.
     validators: Vec<(String, String)>,
     active: Vec<String>,
     /// Sorted by id.
     programs: Vec<ActiveProgram>,
     commands: Vec<CommandClaim>,
+}
+
+/// One active viewer's claim of a suffix in a [`Claims`] snapshot.
+struct ViewerClaim {
+    suffix: String,
+    /// The viewer as documents name it; its `edits` is decided per read document.
+    viewer: PluginViewer,
+    /// The request methods it may ask while it draws one side of a change.
+    preview_methods: Vec<String>,
+    /// Its manifest opts in to edits (`edits = true`).
+    edits: bool,
 }
 
 impl Claims {
@@ -172,24 +198,24 @@ impl Claims {
                 .filter(Evaluated::active)
                 .filter_map(|evaluated| Some((evaluated.entry, evaluated.manifest.ok()?)))
                 .collect();
-        let mut viewers: Vec<(String, PluginViewer, Vec<String>)> = active
+        let mut viewers: Vec<ViewerClaim> = active
             .iter()
             .flat_map(|(_, manifest)| {
-                manifest.viewers.iter().map(|viewer| {
-                    (
-                        viewer.suffix.clone(),
-                        PluginViewer {
-                            plugin_id: manifest.id.clone(),
-                            plugin_name: manifest.name.clone(),
-                            entry: viewer.entry.clone(),
-                            requests: viewer.requests,
-                        },
-                        viewer.preview_methods.clone(),
-                    )
+                manifest.viewers.iter().map(|viewer| ViewerClaim {
+                    suffix: viewer.suffix.clone(),
+                    viewer: PluginViewer {
+                        plugin_id: manifest.id.clone(),
+                        plugin_name: manifest.name.clone(),
+                        entry: viewer.entry.clone(),
+                        requests: viewer.requests,
+                        edits: false,
+                    },
+                    preview_methods: viewer.preview_methods.clone(),
+                    edits: viewer.edits,
                 })
             })
             .collect();
-        viewers.sort_by(|(left, ..), (right, ..)| longest_first(left, right));
+        viewers.sort_by(|left, right| longest_first(&left.suffix, &right.suffix));
         let mut validators: Vec<(String, String)> = active
             .iter()
             .flat_map(|(_, manifest)| {
@@ -248,7 +274,12 @@ impl Claims {
     /// The viewer claiming `relative`'s file name (case-insensitively; the longest claimed suffix
     /// wins), if any.
     pub(crate) fn viewer(&self, relative: &str) -> Option<&PluginViewer> {
-        self.claim(relative).map(|(viewer, _)| viewer)
+        self.claim(relative).map(|claim| &claim.viewer)
+    }
+
+    /// Whether the viewer claiming `relative` opted in to edits in its manifest (`edits = true`).
+    pub(crate) fn viewer_edits(&self, relative: &str) -> bool {
+        self.claim(relative).is_some_and(|claim| claim.edits)
     }
 
     /// The viewer claiming `relative` and the request methods it may ask in a preview of one side
@@ -256,18 +287,18 @@ impl Claims {
     /// requests always can, one that does only when it names preview methods.
     pub(crate) fn previewer(&self, relative: &str) -> Option<(&PluginViewer, &[String])> {
         self.claim(relative)
-            .filter(|(viewer, methods)| !viewer.requests || !methods.is_empty())
+            .filter(|claim| !claim.viewer.requests || !claim.preview_methods.is_empty())
+            .map(|claim| (&claim.viewer, claim.preview_methods.as_slice()))
     }
 
-    fn claim(&self, relative: &str) -> Option<(&PluginViewer, &[String])> {
+    fn claim(&self, relative: &str) -> Option<&ViewerClaim> {
         if self.viewers.is_empty() {
             return None;
         }
         let name = relative.rsplit('/').next()?.to_lowercase();
         self.viewers
             .iter()
-            .find(|(suffix, ..)| name.ends_with(suffix.as_str()))
-            .map(|(_, viewer, methods)| (viewer, methods.as_slice()))
+            .find(|claim| name.ends_with(claim.suffix.as_str()))
     }
 
     /// The program extension that validates `relative`'s file name (case-insensitively; the
@@ -851,48 +882,87 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<serde_json::Value, WorkbenchError> {
         require_request(method, params)?;
+        let (document, program) =
+            self.viewer_program(specification_id, plugin_id, path, cancellation)?;
+        if document.revision != revision {
+            return Err(WorkbenchError::Conflict(format!(
+                "{path} changed. The viewer asks again with the new text."
+            )));
+        }
+        ask_viewer_program(
+            self.core.directory(),
+            &program,
+            method,
+            params,
+            path,
+            &document.source,
+            cancellation,
+        )
+    }
+
+    /// Reads document `path` of `specification_id` for a request or an edit of extension
+    /// `plugin_id`'s viewer, with that extension's program.
+    ///
+    /// Errors: [`WorkbenchError::Conflict`] when extension `plugin_id` no longer draws the
+    /// document or has no active program; [`WorkbenchError::InvalidInput`] for a viewer that does
+    /// not make requests; the errors of reading the document.
+    fn viewer_program(
+        &self,
+        specification_id: &str,
+        plugin_id: &str,
+        path: &str,
+        cancellation: &Cancellation,
+    ) -> Result<(crate::DocumentSnapshot, ActiveProgram), WorkbenchError> {
         let document =
             self.read_document_with_cancellation(specification_id, path, cancellation)?;
+        let no_longer_shown = || {
+            WorkbenchError::Conflict(format!(
+                "{path} is no longer shown by the extension {plugin_id}."
+            ))
+        };
         let viewer = document
             .viewer
             .as_ref()
             .filter(|viewer| viewer.plugin_id == plugin_id)
-            .ok_or_else(|| {
-                WorkbenchError::Conflict(format!(
-                    "{path} is no longer shown by the extension {plugin_id}."
-                ))
-            })?;
+            .ok_or_else(no_longer_shown)?;
         if !viewer.requests {
             return Err(WorkbenchError::InvalidInput(format!(
                 "The viewer of {} does not make requests.",
                 viewer.plugin_name
             )));
         }
-        if document.revision != revision {
-            return Err(WorkbenchError::Conflict(format!(
-                "{path} changed. The viewer asks again with the new text."
-            )));
-        }
-        let claims = self.core.plugin_claims()?;
-        let program = claims.program(plugin_id).ok_or_else(|| {
-            WorkbenchError::Conflict(format!(
-                "{path} is no longer shown by the extension {plugin_id}."
-            ))
-        })?;
-        match program::request(
-            self.core.directory(),
-            program,
-            method,
-            params,
-            Some(program::RequestDocument {
-                path,
-                source: &document.source,
-            }),
-            cancellation,
-        )? {
-            program::Answer::Result(result) => Ok(result),
-            program::Answer::Error(message) => Err(WorkbenchError::InvalidInput(message)),
-        }
+        let program = self
+            .core
+            .plugin_claims()?
+            .program(plugin_id)
+            .cloned()
+            .ok_or_else(no_longer_shown)?;
+        Ok((document, program))
+    }
+}
+
+/// Runs `method` with `params` about document `path` with text `source` in `program` (a viewer's
+/// request or edit) and returns its result. Errors: the error the program answered, as
+/// [`WorkbenchError::InvalidInput`] with its message; those of [`program::request`].
+fn ask_viewer_program(
+    directory: &Path,
+    program: &ActiveProgram,
+    method: &str,
+    params: &serde_json::Value,
+    path: &str,
+    source: &str,
+    cancellation: &Cancellation,
+) -> Result<serde_json::Value, WorkbenchError> {
+    match program::request(
+        directory,
+        program,
+        method,
+        params,
+        Some(program::RequestDocument { path, source }),
+        cancellation,
+    )? {
+        program::Answer::Result(result) => Ok(result),
+        program::Answer::Error(message) => Err(WorkbenchError::InvalidInput(message)),
     }
 }
 

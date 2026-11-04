@@ -43,7 +43,7 @@ const CONTRIBUTION_POINTS: [&str; 5] = [
     "commands",
 ];
 const COMMAND_KEYS: [&str; 3] = ["name", "description", "instructions"];
-const VIEWER_KEYS: [&str; 4] = ["suffix", "entry", "requests", "preview_methods"];
+const VIEWER_KEYS: [&str; 5] = ["suffix", "entry", "requests", "preview_methods", "edits"];
 /// The most methods a viewer may name in `preview_methods`.
 const PREVIEW_METHOD_LIMIT: usize = 16;
 const VALIDATOR_KEYS: [&str; 1] = ["suffix"];
@@ -109,7 +109,8 @@ pub(crate) struct CommandContribution {
 ///
 /// Invariant: `suffix` starts with `.`, is lowercase and is not built in; `entry` is a normalized
 /// package-relative path ending in `.html`; `requests` is true only in a program extension;
-/// `preview_methods` is empty unless `requests` is true, has at most 16 methods and no repeats.
+/// `preview_methods` is empty unless `requests` is true, has at most 16 methods and no repeats;
+/// `edits` is true only with `requests`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ViewerContribution {
     pub suffix: String,
@@ -120,6 +121,9 @@ pub(crate) struct ViewerContribution {
     /// page. Each only reads the document it is sent. Empty means a viewer that makes requests
     /// has no preview there.
     pub preview_methods: Vec<String>,
+    /// Whether the viewer may change the documents it draws as the person's own change through
+    /// its program (`peer-spec/edit`, `edits = true`). Off unless the manifest opts in.
+    pub edits: bool,
 }
 
 /// The `[program]` table: one package-relative program path per system it supports.
@@ -183,6 +187,8 @@ struct RawViewer {
     requests: bool,
     #[serde(default)]
     preview_methods: Vec<String>,
+    #[serde(default)]
+    edits: bool,
 }
 
 #[derive(Deserialize)]
@@ -303,11 +309,19 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
             )));
         }
         let preview_methods = require_preview_methods(&viewer)?;
+        // Edits are computed by the program, so only a viewer that asks it may make them.
+        if viewer.edits && !viewer.requests {
+            return Err(invalid(&format!(
+                "`edits` of the viewer {} needs `requests = true`.",
+                viewer.suffix
+            )));
+        }
         viewers.push(ViewerContribution {
             suffix: viewer.suffix,
             entry: require_entry(&viewer.entry)?,
             requests: viewer.requests,
             preview_methods,
+            edits: viewer.edits,
         });
     }
     let mut validators: Vec<String> = Vec::new();

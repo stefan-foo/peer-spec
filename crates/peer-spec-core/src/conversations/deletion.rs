@@ -171,6 +171,7 @@ impl Workbench {
         // Design request rows name the messages, so they go first; picture rows and attachment
         // links go with each message by trigger.
         crate::design::requests::forget_discussion(&transaction, conversation_id)?;
+        crate::plugins::asks::forget_discussion(&transaction, conversation_id)?;
         for sql in [
             "DELETE FROM submissions WHERE draft_id IN (SELECT id FROM drafts WHERE conversation_id=?1)",
             "DELETE FROM message_versions WHERE message_id IN (SELECT id FROM messages WHERE conversation_id=?1)",
@@ -273,6 +274,38 @@ impl Workbench {
         transaction.execute("DELETE FROM draft_versions WHERE draft_id=?1", [draft_id])?;
         transaction.execute("DELETE FROM drafts WHERE id=?1", [draft_id])?;
         transaction.commit()?;
+        Ok(())
+    }
+
+    /// Discards the unposted draft `draft_id` that a refused submission the core prepared itself
+    /// left behind (a viewer's request, `plugins::asks`): its saved rows go as
+    /// [`Self::delete_draft`] removes them, also for a reply in a posted discussion, and so does
+    /// its live value. Its id is not retired, since no composer ever showed it: a retry with the
+    /// same identity prepares it again. Nothing changes for a posted draft (one with a
+    /// submission) or one never made.
+    pub(crate) fn discard_unposted_draft(&self, draft_id: &str) -> Result<(), WorkbenchError> {
+        let mut state = self.writer()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let posted: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM submissions WHERE draft_id=?1)",
+            [draft_id],
+            |row| row.get(0),
+        )?;
+        if posted {
+            return Ok(());
+        }
+        for sql in [
+            "DELETE FROM discussion_anchors WHERE draft_id=?1",
+            "DELETE FROM draft_versions WHERE draft_id=?1",
+            "DELETE FROM drafts WHERE id=?1",
+        ] {
+            transaction.execute(sql, [draft_id])?;
+        }
+        transaction.commit()?;
+        state.transient_drafts.remove(draft_id);
         Ok(())
     }
 }

@@ -386,6 +386,7 @@ fn claimed_files_are_listed_and_read_as_source_text_with_their_viewer() {
         plugin_name: "C4 viewer".into(),
         entry: "viewer.html".into(),
         requests: false,
+        edits: false,
     };
     assert_eq!(document.viewer, Some(c4.clone()));
     assert_eq!(fixture.entry("system.c4x").viewer, Some(c4));

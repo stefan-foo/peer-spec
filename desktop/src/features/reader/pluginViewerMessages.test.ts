@@ -3,11 +3,18 @@ import { describe, expect, it } from "vitest";
 import {
   isViewerReady,
   isViewerRequest,
+  maxAskTextLength,
+  readViewerDecision,
+  readViewerFullScreen,
+  readViewerOpenDiscussion,
   readViewerPreferences,
   readViewerRequest,
   readViewerPointerMode,
   readViewerSelection,
+  readViewerUndoEdit,
   readViewerViewState,
+  viewerAgentAsks,
+  viewerAgentClosedMessage,
   viewerErrorResponse,
   viewerLoadMessage,
   viewerResultResponse,
@@ -30,10 +37,12 @@ describe("extension viewer messages", () => {
       version: 1,
       document,
       appearance: "dark",
-      capabilities: { reference: false, refine: false },
+      capabilities: { reference: false, refine: false, ask: false, fullScreen: false, edit: false },
       pointerMode: null,
       viewState: null,
       preferences: null,
+      fullScreen: false,
+      asks: [],
     });
     expect(viewerLoadMessage(document, "light", undefined, null, { zoom: 2 }, { grid: true })).toMatchObject({
       viewState: { zoom: 2 },
@@ -192,4 +201,115 @@ it("accepts preferences only as a JSON object of at most 16 KiB", () => {
     expect(readViewerPreferences({ type: "peer-spec/preferences", preferences })).toBeNull();
   }
   expect(readViewerPreferences({ type: "peer-spec/view-state", preferences: {} })).toBeNull();
+});
+
+it("forwards a background request's text and conversation, bounded only for transport", () => {
+  const document = { path: "list.inventory.json", revision: "r1", source: '{"rooms": []}\n' };
+  const ask = {
+    type: "peer-spec/selection",
+    id: "a1",
+    action: "ask",
+    path: document.path,
+    revision: document.revision,
+    selection: { start_utf16: 1, end_utf16: 8 },
+    text: "  Move the item  ",
+    conversation: "continue",
+  };
+  expect(readViewerSelection(ask, document)).toEqual({
+    id: "a1",
+    action: "ask",
+    selection: { start_utf16: 1, end_utf16: 8, kind: "Text" },
+    text: "  Move the item  ",
+    conversation: "continue",
+  });
+  // Blank or overlong text is the core's to refuse; the frame only bounds what it forwards.
+  expect(readViewerSelection({ ...ask, text: "   " }, document)).toMatchObject({ text: "   " });
+  expect(readViewerSelection({ ...ask, text: "x".repeat(maxAskTextLength) }, document)).toMatchObject({
+    action: "ask",
+  });
+  expect(readViewerSelection({ ...ask, text: "x".repeat(maxAskTextLength + 1) }, document)).toEqual(
+    viewerErrorResponse("a1", "The request text is missing or too long to send."),
+  );
+  expect(readViewerSelection({ ...ask, text: 42 }, document)).toEqual(
+    viewerErrorResponse("a1", "The request text is missing or too long to send."),
+  );
+  expect(readViewerSelection({ ...ask, conversation: "latest" }, document)).toMatchObject({
+    error: { message: "Say whether the request continues the discussion or starts a new one." },
+  });
+  expect(readViewerSelection({ ...ask, revision: "r0" }, document)).toMatchObject({
+    error: { message: "The document changed. Select the element again in the current model." },
+  });
+  // An empty range goes to the core, which takes it as the whole of an empty document.
+  const empty = { path: "new.inventory.json", revision: "r0", source: "" };
+  const whole = { ...ask, path: empty.path, revision: empty.revision, selection: { start_utf16: 0, end_utf16: 0 } };
+  expect(readViewerSelection(whole, empty)).toMatchObject({
+    action: "ask",
+    selection: { start_utf16: 0, end_utf16: 0, kind: "Text" },
+  });
+  expect(readViewerSelection({ ...whole, selection: { start_utf16: 1, end_utf16: 0 } }, empty)).toEqual(
+    viewerErrorResponse("a1", "Select a nonempty passage of the displayed document."),
+  );
+});
+
+it("reads open-discussion, full-screen, undo-edit and decision messages", () => {
+  const document = { path: "list.inventory.json", revision: "r1", source: "{}\n" };
+  expect(readViewerOpenDiscussion({ type: "peer-spec/open-discussion", discussion: "c1" })).toEqual({
+    discussion: "c1",
+  });
+  expect(readViewerOpenDiscussion({ type: "peer-spec/open-discussion", discussion: "" })).toBeNull();
+  const fullScreen = { type: "peer-spec/full-screen", on: true, path: document.path };
+  expect(readViewerFullScreen(fullScreen, document)).toEqual({ on: true });
+  expect(readViewerFullScreen({ ...fullScreen, on: "yes" }, document)).toBeNull();
+  // A request about another document (or none) is ignored, as selections are refused.
+  expect(readViewerFullScreen({ ...fullScreen, path: "other.inventory.json" }, document)).toBeNull();
+  expect(readViewerFullScreen({ type: "peer-spec/full-screen", on: true }, document)).toBeNull();
+  const undo = { type: "peer-spec/undo-edit", id: "u1", path: document.path, change: 3 };
+  expect(readViewerUndoEdit(undo, document)).toEqual({ id: "u1", change: 3 });
+  expect(readViewerUndoEdit({ ...undo, path: "other.inventory.json" }, document)).toEqual(
+    viewerErrorResponse("u1", "The document changed. Undo the change in its own document."),
+  );
+  expect(readViewerUndoEdit({ ...undo, change: 0 }, document)).toEqual(
+    viewerErrorResponse("u1", "Name the change to undo."),
+  );
+  expect(readViewerDecision({ type: "peer-spec/decision", id: "d1", discussion: "c1", decision: "undo" })).toEqual({
+    id: "d1",
+    discussion: "c1",
+    decision: "undo",
+  });
+  expect(readViewerDecision({ type: "peer-spec/decision", id: "d1", discussion: "c1", decision: "accept" })).toEqual(
+    viewerErrorResponse("d1", "This decision is not supported."),
+  );
+  expect(readViewerDecision({ type: "peer-spec/decision", discussion: "c1", decision: "keep" })).toBeNull();
+});
+
+it("tells the frame each discussion's turn, change and whether the core offers Undo", () => {
+  const none = { keep: false, discard: false, undo: null };
+  expect(
+    viewerAgentAsks([
+      { conversation_id: "c1", turn: "cooking", result: null, decisions: none },
+      {
+        conversation_id: "c2",
+        turn: "done",
+        result: { proposal_id: "p1", state: "applied", other_files: false },
+        decisions: { ...none, undo: "undo_turn" },
+      },
+      {
+        conversation_id: "c3",
+        turn: "done",
+        result: { proposal_id: "p2", state: "ready", other_files: true },
+        decisions: { ...none, discard: true },
+      },
+    ]),
+  ).toEqual([
+    { discussion: "c1", state: "cooking", result: null, undo: false },
+    { discussion: "c2", state: "done", result: { state: "applied", otherFiles: false }, undo: true },
+    { discussion: "c3", state: "done", result: { state: "ready", otherFiles: true }, undo: false },
+  ]);
+  expect(viewerAgentClosedMessage("c4")).toEqual({
+    type: "peer-spec/agent",
+    discussion: "c4",
+    state: "closed",
+    result: null,
+    undo: false,
+  });
 });

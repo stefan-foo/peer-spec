@@ -33,3 +33,33 @@
   margin: var(--ps-space-1) 0 0;
   font-family: var(--ps-font-mono);
 }
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ps-space-2);
+  margin-bottom: var(--ps-space-3);
+}
+
+.bar[hidden] {
+  display: none;
+}
+
+.bar input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.bar .end {
+  margin-left: auto;
+}
+
+.chip {
+  border-radius: 999px;
+}
+
+.card[aria-pressed="true"] {
+  outline: 2px solid var(--ps-accent);
+  outline-offset: 1px;
+}

@@ -26,6 +26,7 @@ import type { CatalogSelection } from "../features/projects/treeModel";
 import { DesignModeProvider, useDesignMode } from "../features/design/DesignMode";
 import { ReaderControlsProvider, type ReaderDocument } from "../features/reader/ReaderControls";
 import { ReaderPlaceholder } from "../features/reader/ReaderPlaceholder";
+import { ViewerFullScreenProvider, useViewerFullScreen } from "../features/reader/ViewerFullScreen";
 import { SettingsView } from "../features/settings/SettingsView";
 import { type HostState, loadHostState } from "../ipc/appInfo";
 import type { DiscussionInboxRow, DiscussionOwner, SubmitReceipt } from "../generated/bindings";
@@ -132,6 +133,7 @@ function WindowContent({ appearance }: { appearance: AppearanceModel }) {
           <JoinRequestsProvider onOpenSpecification={openSpecification}>
             <ReaderControlsProvider document={readerDocument}>
               <DesignModeProvider>
+                <ViewerFullScreenProvider>
                 <ActivityPresenterProvider>
                   <Workbench
                     appearance={appearance}
@@ -146,6 +148,7 @@ function WindowContent({ appearance }: { appearance: AppearanceModel }) {
                     onOpenDocument={openDocument}
                   />
                 </ActivityPresenterProvider>
+                </ViewerFullScreenProvider>
               </DesignModeProvider>
             </ReaderControlsProvider>
           </JoinRequestsProvider>
@@ -224,19 +227,29 @@ function Workbench({
     peekNavigator,
     closeNavigatorPeek,
     togglePanel,
+    setPanelAside,
     setExpanded,
   } = layout;
   const navigatorPinned = effective?.navigator.pinned ?? true;
   // A design in full screen hides the navigator and the Discussions panel (SPEC-024 REQ-175.3).
   const { fullScreen: designFullScreen, designMode } = useDesignMode();
+  // A viewer in full screen hides them too, and the panel then floats over the viewer when open.
+  const { fullScreen: viewerFullScreen } = useViewerFullScreen();
+  const fullScreen = designFullScreen || viewerFullScreen;
   const navigatorState: RegionState =
-    designFullScreen || !navigatorVisible ? "hidden" : navigatorPinned ? "column" : "overlay";
+    fullScreen || !navigatorVisible ? "hidden" : navigatorPinned ? "column" : "overlay";
   const panelState: RegionState =
     designFullScreen || !panelAvailable || !panelOpen
       ? "hidden"
-      : (effective?.panel.pinned ?? true)
-        ? "column"
-        : "overlay";
+      : viewerFullScreen || !(effective?.panel.pinned ?? true)
+        ? "overlay"
+        : "column";
+  // A viewer's full screen sets the open panel aside, so the viewer is not covered, without saving it
+  // closed or collapsing its thread; leaving full screen shows it again. Opening the panel meanwhile
+  // (a discussion shown, the toggle) shows it over the viewer.
+  useEffect(() => {
+    setPanelAside(viewerFullScreen);
+  }, [viewerFullScreen, setPanelAside]);
   const threadExpanded = expanded && panelState !== "hidden";
 
   // The commands of the keymap (Ctrl+B shows or hides the navigator, Ctrl+Shift+D the panel) reach
@@ -441,7 +454,7 @@ function Workbench({
           onCommit={layout.commitNavigatorWidth}
         />
       )}
-      {!navigatorPinned && navigatorState === "hidden" && !designFullScreen && (
+      {!navigatorPinned && navigatorState === "hidden" && !fullScreen && (
         <div
           className="shell-navigator-edge"
           aria-hidden="true"
@@ -478,7 +491,7 @@ function Workbench({
         )}
         <div className="shell-body">
           <div className="shell-content" inert={threadExpanded}>
-            {!designFullScreen && (
+            {!fullScreen && (
               <DocumentBar
                 selected={shownEntry}
                 onSelect={onSelectionChange}

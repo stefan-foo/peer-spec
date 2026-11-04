@@ -53,7 +53,7 @@ export class CdpConnection {
         this.#pending.delete(id);
         reject(new CdpError(`${method} was not answered within ${COMMAND_TIMEOUT_MS} ms.`));
       }, COMMAND_TIMEOUT_MS);
-      this.#pending.set(id, { resolve, reject, method, timer });
+      this.#pending.set(id, { resolve, reject, method, timer, sessionId });
       this.#socket.send(JSON.stringify(message));
     });
   }
@@ -81,7 +81,18 @@ export class CdpConnection {
       }
       return;
     }
+    if (message.method === "Target.detachedFromTarget") this.#rejectSession(message.params.sessionId);
     for (const listener of this.#listeners) listener(message.method, message.params, message.sessionId);
+  }
+
+  /** A detached session never answers what it was still asked (a frame that reloaded in another process). */
+  #rejectSession(sessionId) {
+    for (const [id, { reject, method, timer, sessionId: target }] of this.#pending) {
+      if (target !== sessionId) continue;
+      clearTimeout(timer);
+      this.#pending.delete(id);
+      reject(new CdpError(`${method}: its session detached before answering.`));
+    }
   }
 }
 

@@ -1,4 +1,4 @@
-import type { DocumentSelection } from "../../generated/bindings";
+import type { DocumentSelection, ViewerAsk } from "../../generated/bindings";
 
 /** The document an extension viewer is asked to draw. */
 export interface ViewerDocument {
@@ -27,6 +27,10 @@ export interface ViewerLoadMessage {
    * hosts.
    */
   preferences?: ViewerPreferences | null;
+  /** Whether the viewer fills the window (full screen); absent in older hosts. */
+  fullScreen?: boolean;
+  /** The open discussions this viewer asked in on the document, newest first; absent in older hosts. */
+  asks?: ViewerAgentAsk[];
 }
 
 /** An extension's saved preferences: a JSON object. */
@@ -42,13 +46,105 @@ export interface ViewerViewState {
 export interface ViewerCapabilities {
   reference: boolean;
   refine: boolean;
+  /** `peer-spec/selection` with action `ask`: a request for your own agent in the background. */
+  ask: boolean;
+  /** `peer-spec/full-screen`: the viewer may fill the window. */
+  fullScreen: boolean;
+  /**
+   * `peer-spec/edit` and `peer-spec/undo-edit`: the viewer may change the document as the person's
+   * own change through its program (the core decides, `PluginViewer.edits`).
+   */
+  edit: boolean;
 }
 
+/** Which discussion a viewer's request goes to. */
+export type ViewerConversation = "continue" | "new";
+
 /** A source-bound action initiated from an extension viewer. */
-export interface ViewerSelectionRequest {
+export type ViewerSelectionRequest =
+  | { id: string; action: "reference" | "refine"; selection: DocumentSelection }
+  | {
+      id: string;
+      action: "ask";
+      selection: DocumentSelection;
+      /** The person's request as the viewer wrote it; the core refuses blank or overlong text. */
+      text: string;
+      conversation: ViewerConversation;
+    };
+
+/**
+ * The longest request text the frame forwards, in UTF-16 code units: a transport bound well above
+ * the core's limit on the request itself, which the core checks.
+ */
+export const maxAskTextLength = 64 * 1024;
+
+/** What the viewer is told about one discussion it asked in (`peer-spec/agent`). */
+export interface ViewerAgentAsk {
+  discussion: string;
+  /** The agent's turns: one runs or waits, or how the latest ended. */
+  state: "cooking" | "done" | "failed" | "stopped";
+  /** The newest change of the discussion, or `null` before the agent made one. */
+  result: {
+    state: "ready" | "applied" | "kept" | "discarded" | "undone";
+    /** It changes other files too, so Keep opens its review instead. */
+    otherFiles: boolean;
+  } | null;
+  /** The core says the newest change can be taken back with `decide(…, "undo")`. */
+  undo: boolean;
+}
+
+/** The frame's form of the core's viewer asks; the decisions are the core's. */
+export function viewerAgentAsks(asks: readonly ViewerAsk[]): ViewerAgentAsk[] {
+  return asks.map((ask) => ({
+    discussion: ask.conversation_id,
+    state: ask.turn,
+    result: ask.result === null ? null : { state: ask.result.state, otherFiles: ask.result.other_files },
+    undo: ask.decisions.undo !== null,
+  }));
+}
+
+/** What `peer-spec/agent` tells the frame: a listed discussion's state, or that it left the list. */
+export type ViewerAgentMessage =
+  | ({ type: "peer-spec/agent" } & ViewerAgentAsk)
+  | { type: "peer-spec/agent"; discussion: string; state: "closed"; result: null; undo: false };
+
+/** Host to frame: the state of one discussion the viewer asked in changed. */
+export function viewerAgentMessage(ask: ViewerAgentAsk): ViewerAgentMessage {
+  return { type: "peer-spec/agent", ...ask };
+}
+
+/**
+ * Host to frame: a discussion the viewer was told about is no longer listed (resolved, deleted, or
+ * older than the listed ones), so the viewer drops it.
+ */
+export function viewerAgentClosedMessage(discussion: string): ViewerAgentMessage {
+  return { type: "peer-spec/agent", discussion, state: "closed", result: null, undo: false };
+}
+
+/** Host to frame: the viewer entered or left full screen. */
+export function viewerFullScreenMessage(on: boolean): { type: "peer-spec/full-screen"; on: boolean } {
+  return { type: "peer-spec/full-screen", on };
+}
+
+/** A decision a viewer asks for on the newest change of one of its discussions. */
+export interface ViewerDecisionRequest {
   id: string;
-  action: "reference" | "refine";
-  selection: DocumentSelection;
+  discussion: string;
+  decision: "keep" | "discard" | "undo";
+}
+
+/** A viewer's edit: its program computes the person's own change of the document at `revision`. */
+export interface ViewerEditRequest {
+  id: string;
+  revision: string;
+  method: string;
+  params: unknown;
+}
+
+/** A viewer's undo of the own change `change` (a local history entry) it made in the shown document. */
+export interface ViewerUndoEditRequest {
+  id: string;
+  change: number;
 }
 
 /** A viewer's question for its extension's program (SPEC-031 §3). */
@@ -102,10 +198,12 @@ export function isViewerReady(data: unknown): boolean {
 export function viewerLoadMessage(
   document: ViewerDocument,
   appearance: ViewerLoadMessage["appearance"],
-  capabilities: ViewerCapabilities = { reference: false, refine: false },
+  capabilities: ViewerCapabilities = { reference: false, refine: false, ask: false, fullScreen: false, edit: false },
   pointerMode: ViewerLoadMessage["pointerMode"] = null,
   viewState: unknown = null,
   preferences: ViewerPreferences | null = null,
+  fullScreen = false,
+  asks: ViewerAgentAsk[] = [],
 ): ViewerLoadMessage {
   return {
     type: "peer-spec/load",
@@ -116,6 +214,8 @@ export function viewerLoadMessage(
     pointerMode,
     viewState,
     preferences,
+    fullScreen,
+    asks,
   };
 }
 
@@ -170,13 +270,14 @@ export function readViewerPointerMode(
 /**
  * Reads a viewer action against the exact source it was shown. The frame cannot supply another
  * document or invented source text; the core checks this revision again when creating the anchor.
+ * Only an ask may carry an empty range; the core accepts one only on an empty document.
  */
 export function readViewerSelection(
   data: unknown,
   document: ViewerDocument,
 ): ViewerSelectionRequest | ViewerResponseMessage | null {
   if (typeof data !== "object" || data === null) return null;
-  const { type, id, action, path, revision, selection } = data as Record<string, unknown>;
+  const { type, id, action, path, revision, selection, text, conversation } = data as Record<string, unknown>;
   if (
     type !== "peer-spec/selection" ||
     typeof id !== "string" ||
@@ -185,7 +286,7 @@ export function readViewerSelection(
   ) {
     return null;
   }
-  if (action !== "reference" && action !== "refine") {
+  if (action !== "reference" && action !== "refine" && action !== "ask") {
     return viewerErrorResponse(id, "This viewer action is not supported.");
   }
   if (path !== document.path || revision !== document.revision) {
@@ -206,14 +307,103 @@ export function readViewerSelection(
     !Number.isSafeInteger(start) ||
     !Number.isSafeInteger(end) ||
     start < 0 ||
-    end <= start ||
+    end < start ||
+    (end === start && action !== "ask") ||
     end > document.source.length ||
     splitsSurrogate(start) ||
     splitsSurrogate(end)
   ) {
     return viewerErrorResponse(id, "Select a nonempty passage of the displayed document.");
   }
-  return { id, action, selection: { start_utf16: start, end_utf16: end, kind: "Text" } };
+  const checked: DocumentSelection = { start_utf16: start, end_utf16: end, kind: "Text" };
+  if (action !== "ask") return { id, action, selection: checked };
+  if (typeof text !== "string" || text.length > maxAskTextLength) {
+    return viewerErrorResponse(id, "The request text is missing or too long to send.");
+  }
+  if (conversation !== "continue" && conversation !== "new") {
+    return viewerErrorResponse(id, "Say whether the request continues the discussion or starts a new one.");
+  }
+  return { id, action, selection: checked, text, conversation };
+}
+
+/** Reads a `peer-spec/open-discussion` message: the discussion the viewer wants shown. */
+export function readViewerOpenDiscussion(data: unknown): { discussion: string } | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { type, discussion } = data as Record<string, unknown>;
+  if (type !== "peer-spec/open-discussion" || typeof discussion !== "string" || discussion === "") return null;
+  return { discussion };
+}
+
+/**
+ * Reads a `peer-spec/full-screen` message: whether the viewer asks to fill the window while it
+ * shows `document`. `null` for any other message, or one about another document.
+ */
+export function readViewerFullScreen(data: unknown, document: ViewerDocument): { on: boolean } | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { type, on, path } = data as Record<string, unknown>;
+  if (type !== "peer-spec/full-screen" || typeof on !== "boolean" || path !== document.path) return null;
+  return { on };
+}
+
+/**
+ * Reads a `peer-spec/decision` message: Keep, Discard or Undo of the newest change of a discussion
+ * the viewer asked in. `null` without a usable `id`; a malformed decision becomes its error answer.
+ */
+export function readViewerDecision(data: unknown): ViewerDecisionRequest | ViewerResponseMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { type, id, discussion, decision } = data as Record<string, unknown>;
+  if (type !== "peer-spec/decision" || typeof id !== "string" || id === "" || id.length > maxRequestIdLength) {
+    return null;
+  }
+  if (typeof discussion !== "string" || discussion === "") {
+    return viewerErrorResponse(id, "Name the discussion of the change.");
+  }
+  if (decision !== "keep" && decision !== "discard" && decision !== "undo") {
+    return viewerErrorResponse(id, "This decision is not supported.");
+  }
+  return { id, discussion, decision };
+}
+
+/**
+ * Reads a `peer-spec/edit` message: the program method, its parameters and the revision the viewer
+ * changes. `null` without a usable `id`; a malformed edit becomes its error answer. The core checks
+ * the revision, the method and the parameters again.
+ */
+export function readViewerEdit(data: unknown): ViewerEditRequest | ViewerResponseMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { type, id, revision, method, params } = data as Record<string, unknown>;
+  if (type !== "peer-spec/edit" || typeof id !== "string" || id === "" || id.length > maxRequestIdLength) {
+    return null;
+  }
+  if (typeof revision !== "string" || revision === "") {
+    return viewerErrorResponse(id, "Name the revision of the document the edit changes.");
+  }
+  const request = readViewerRequest({ type: "peer-spec/request", id, method, params });
+  if (request === null || !isViewerRequest(request)) return request;
+  return { id, revision, method: request.method, params: request.params };
+}
+
+/**
+ * Reads a `peer-spec/undo-edit` message: the local history entry of an edit of `document` to undo.
+ * `null` without a usable `id`; a malformed undo, or one about another document, becomes its error
+ * answer.
+ */
+export function readViewerUndoEdit(
+  data: unknown,
+  document: ViewerDocument,
+): ViewerUndoEditRequest | ViewerResponseMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { type, id, change, path } = data as Record<string, unknown>;
+  if (type !== "peer-spec/undo-edit" || typeof id !== "string" || id === "" || id.length > maxRequestIdLength) {
+    return null;
+  }
+  if (path !== document.path) {
+    return viewerErrorResponse(id, "The document changed. Undo the change in its own document.");
+  }
+  if (typeof change !== "number" || !Number.isSafeInteger(change) || change < 1) {
+    return viewerErrorResponse(id, "Name the change to undo.");
+  }
+  return { id, change };
 }
 
 /**

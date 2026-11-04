@@ -208,7 +208,8 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let settings = MenuItem::with_id(app, OPEN_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?;
     let zoom_actual =
         MenuItem::with_id(app, ZOOM_ACTUAL, "Actual size", true, Some("CmdOrCtrl+0"))?;
-    // Full screen of a design (SPEC-024 REQ-175.3): F11 on Windows and Linux, Ctrl+Cmd+F on macOS.
+    // Full screen of a design (SPEC-024 REQ-175.3) or an extension viewer: F11 on Windows and
+    // Linux, Ctrl+Cmd+F on macOS.
     #[cfg(target_os = "macos")]
     let design_full_screen_accelerator = "Ctrl+Cmd+F";
     #[cfg(not(target_os = "macos"))]
@@ -216,7 +217,7 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let design_full_screen = MenuItem::with_id(
         app,
         TOGGLE_DESIGN_FULL_SCREEN,
-        "Design full screen",
+        "Full screen",
         true,
         Some(design_full_screen_accelerator),
     )?;

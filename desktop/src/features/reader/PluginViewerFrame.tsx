@@ -5,26 +5,39 @@ import { Button, InlineNotice, LoadingStatus } from "../../components";
 import type { DocumentSelection, PluginViewer, ReviewSide } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import {
+  editFromViewer,
   pluginPreferences,
   pluginRequest,
   pluginReviewRequest,
   pluginViewerUrl,
   savePluginPreferences,
+  undoEditFromViewer,
 } from "../../ipc/plugins";
 import { useResolvedTheme } from "../../theme/useResolvedTheme";
 import {
   isViewerReady,
   isViewerRequest,
   maxRequestsInFlight,
+  readViewerDecision,
+  readViewerEdit,
+  readViewerFullScreen,
+  readViewerOpenDiscussion,
   readViewerPreferences,
   readViewerRequest,
   readViewerPointerMode,
   readViewerSelection,
+  readViewerUndoEdit,
   readViewerViewState,
+  type ViewerAgentAsk,
+  type ViewerConversation,
+  type ViewerDecisionRequest,
   type ViewerDocument,
   type ViewerPreferences,
   type ViewerResponseMessage,
+  viewerAgentClosedMessage,
+  viewerAgentMessage,
   viewerErrorResponse,
+  viewerFullScreenMessage,
   viewerLoadMessage,
   viewerResultResponse,
 } from "./pluginViewerMessages";
@@ -61,6 +74,34 @@ export interface PluginViewerFrameProps {
   onReference?: ((selection: DocumentSelection) => Promise<void>) | undefined;
   /** Opens an unsent agent draft anchored to a checked source passage. */
   onRefine?: ((selection: DocumentSelection) => Promise<void>) | undefined;
+  /**
+   * Sends the person's request about a checked passage to their own agent in the background,
+   * without opening a composer or the Discussions panel; resolves with the discussion it went to.
+   */
+  onAsk?:
+    | ((
+        selection: DocumentSelection,
+        text: string,
+        conversation: ViewerConversation,
+      ) => Promise<{ discussion: string; conversation: "continued" | "started" }>)
+    | undefined;
+  /**
+   * The open discussions this viewer asked in on the document, newest first; the frame is told
+   * each change (`peer-spec/agent`). Only these can be opened from the frame; `undefined` while
+   * they are not known for the shown document.
+   */
+  asks?: ViewerAgentAsk[] | undefined;
+  /** Shows a discussion the viewer asked in, in the Discussions panel. */
+  onOpenDiscussion?: ((discussion: string) => void) | undefined;
+  /**
+   * Keep, Discard or Undo of the newest change of a discussion the viewer asked in; refuses any
+   * other discussion.
+   */
+  onDecide?: ((discussion: string, decision: ViewerDecisionRequest["decision"]) => Promise<void>) | undefined;
+  /** Whether the viewer fills the window; the frame is told each change (`peer-spec/full-screen`). */
+  fullScreen?: boolean;
+  /** Takes the viewer's request to enter or leave full screen; the reader decides. */
+  onFullScreenRequest?: ((on: boolean) => void) | undefined;
 }
 
 /**
@@ -70,6 +111,20 @@ export interface PluginViewerFrameProps {
  * appearance, and again for every new revision or appearance. A viewer whose extension allows it
  * may also post `peer-spec/request`; the interface forwards it to the core for the revision shown
  * (at most {@link maxRequestsInFlight} at once) and answers `peer-spec/response` (SPEC-031 §3).
+ *
+ * Source actions (`peer-spec/selection`: reference, refine and ask) and decisions
+ * (`peer-spec/decision`) go to the reader's callbacks and are answered the same way; ask sends the
+ * person's request to their own agent in the background. The frame is told the state of each
+ * discussion it asked in (`peer-spec/agent`, with state `closed` once a discussion leaves the list)
+ * and full screen (`peer-spec/full-screen`) as they change, without a new load; each load carries
+ * both, so only what differs from the last load or message is told again. It may ask to open one of
+ * those discussions or to enter or leave full screen for the document it shows, and the reader
+ * decides.
+ *
+ * Edits (`peer-spec/edit`) and their undo (`peer-spec/undo-edit`) go to the core, which runs the
+ * extension's program and writes the person's own change, when the core says the viewer may edit
+ * the document (`viewer.edits`) and the frame is not in review mode; the new revision arrives as
+ * the usual new load.
  *
  * The frame has no storage of its own, so the interface keeps two kinds of state for it. A
  * `peer-spec/view-state` message keeps a JSON value for the document at its `path` in memory for
@@ -95,6 +150,12 @@ export function PluginViewerFrame({
   onPointerModeRequest,
   onReference,
   onRefine,
+  onAsk,
+  asks,
+  onOpenDiscussion,
+  onDecide,
+  fullScreen = false,
+  onFullScreenRequest,
 }: PluginViewerFrameProps): ReactElement {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const appearance = useResolvedTheme();
@@ -123,6 +184,12 @@ export function PluginViewerFrame({
     onReference,
     onRefine,
     onPointerModeRequest,
+    onAsk,
+    asks,
+    onOpenDiscussion,
+    onDecide,
+    fullScreen,
+    onFullScreenRequest,
   });
   useEffect(() => {
     requestTarget.current = {
@@ -133,8 +200,28 @@ export function PluginViewerFrame({
       onReference,
       onRefine,
       onPointerModeRequest,
+      onAsk,
+      asks,
+      onOpenDiscussion,
+      onDecide,
+      fullScreen,
+      onFullScreenRequest,
     };
-  }, [specificationId, viewer, document, review, onReference, onRefine, onPointerModeRequest]);
+  }, [
+    specificationId,
+    viewer,
+    document,
+    review,
+    onReference,
+    onRefine,
+    onPointerModeRequest,
+    onAsk,
+    asks,
+    onOpenDiscussion,
+    onDecide,
+    fullScreen,
+    onFullScreenRequest,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -194,10 +281,102 @@ export function PluginViewerFrame({
         }
         return;
       }
+      const fullScreenRequest = readViewerFullScreen(event.data, target.document);
+      if (fullScreenRequest !== null) {
+        target.onFullScreenRequest?.(fullScreenRequest.on);
+        return;
+      }
+      const opening = readViewerOpenDiscussion(event.data);
+      if (opening !== null) {
+        // Only a discussion this viewer asked in on the shown document can be opened.
+        if (target.asks?.some((ask) => ask.discussion === opening.discussion) === true) {
+          target.onOpenDiscussion?.(opening.discussion);
+        }
+        return;
+      }
+      // Runs a source action or a decision, at most `maxRequestsInFlight` at once, and answers it.
+      const settle = (id: string, act: () => Promise<unknown>): void => {
+        if (inFlight >= maxRequestsInFlight) {
+          answer(viewerErrorResponse(id, "Too many requests at once. Wait for an answer and try again."));
+          return;
+        }
+        inFlight += 1;
+        Promise.resolve()
+          .then(act)
+          .then(
+            (result) => {
+              answer(viewerResultResponse(id, result ?? null));
+            },
+            (error: unknown) => {
+              answer(viewerErrorResponse(id, describeFailure(error)));
+            },
+          )
+          .finally(() => {
+            inFlight -= 1;
+          });
+      };
+      const decision = readViewerDecision(event.data);
+      if (decision !== null) {
+        if ("type" in decision) {
+          answer(decision);
+          return;
+        }
+        const decide = target.onDecide;
+        if (decide === undefined) {
+          answer(viewerErrorResponse(decision.id, "Changes can’t be decided from this view."));
+          return;
+        }
+        settle(decision.id, () => decide(decision.discussion, decision.decision));
+        return;
+      }
+      const edit = readViewerEdit(event.data);
+      if (edit !== null) {
+        if ("type" in edit) {
+          answer(edit);
+          return;
+        }
+        if (target.review !== undefined || !target.viewer.edits) {
+          answer(viewerErrorResponse(edit.id, "This viewer can’t change the document right now."));
+          return;
+        }
+        settle(edit.id, () =>
+          editFromViewer(
+            target.specificationId,
+            target.viewer.plugin_id,
+            target.document.path,
+            edit.revision,
+            edit.method,
+            edit.params,
+          ),
+        );
+        return;
+      }
+      const undoEdit = readViewerUndoEdit(event.data, target.document);
+      if (undoEdit !== null) {
+        if ("type" in undoEdit) {
+          answer(undoEdit);
+          return;
+        }
+        if (target.review !== undefined) {
+          answer(viewerErrorResponse(undoEdit.id, "Changes can’t be undone from this view."));
+          return;
+        }
+        settle(undoEdit.id, () => undoEditFromViewer(target.specificationId, target.document.path, undoEdit.change));
+        return;
+      }
       const selection = readViewerSelection(event.data, target.document);
       if (selection !== null) {
         if ("type" in selection) {
           answer(selection);
+          return;
+        }
+        if (selection.action === "ask") {
+          const ask = target.onAsk;
+          if (ask === undefined) {
+            answer(viewerErrorResponse(selection.id, "Your agent can’t be asked from this document right now."));
+            return;
+          }
+          settle(selection.id, () => ask(selection.selection, selection.text, selection.conversation));
           return;
         }
         const action = selection.action === "reference" ? target.onReference : target.onRefine;
@@ -212,26 +391,7 @@ export function PluginViewerFrame({
           );
           return;
         }
-        if (inFlight >= maxRequestsInFlight) {
-          answer(
-            viewerErrorResponse(selection.id, "Too many requests at once. Wait for an answer and try again."),
-          );
-          return;
-        }
-        inFlight += 1;
-        Promise.resolve()
-          .then(() => action(selection.selection))
-          .then(
-            () => {
-              answer(viewerResultResponse(selection.id, null));
-            },
-            (error: unknown) => {
-              answer(viewerErrorResponse(selection.id, describeFailure(error)));
-            },
-          )
-          .finally(() => {
-            inFlight -= 1;
-          });
+        settle(selection.id, () => action(selection.selection));
         return;
       }
       const read = readViewerRequest(event.data);
@@ -290,21 +450,34 @@ export function PluginViewerFrame({
   // Only availability reaches the viewer; new callback identities must not resend the load.
   const canReference = onReference !== undefined;
   const canRefine = onRefine !== undefined;
+  const canAsk = onAsk !== undefined;
+  const canFullScreen = onFullScreenRequest !== undefined;
+  const canEdit = review === undefined && viewer.edits;
+  // What the frame was last told of full screen and of each discussion (by the last load or a
+  // message since), so a change is told once and a load's state is not told again.
+  const toldFullScreen = useRef(false);
+  const toldAsks = useRef(new Map<string, string>());
   useEffect(() => {
     if (readySignals === 0) return;
     const target = requestTarget.current;
+    const asks = target.asks ?? [];
+    toldFullScreen.current = target.fullScreen;
+    toldAsks.current = new Map(asks.map((ask) => [ask.discussion, JSON.stringify(ask)]));
     // The frame has an opaque origin, so "*" is the only target origin that reaches it.
     frameRef.current?.contentWindow?.postMessage(
       viewerLoadMessage(
         { path, source, revision },
         appearance,
-        { reference: canReference, refine: canRefine },
+        { reference: canReference, refine: canRefine, ask: canAsk, fullScreen: canFullScreen, edit: canEdit },
         canRefine ? pointerMode : null,
         // Read at send time, not a dependency: saving a view state must not send a load.
         target.review === undefined
           ? savedViewState(target.viewer.plugin_id, target.specificationId, path)
           : null,
         preferences.current.value,
+        // Read at send time too: their changes have messages of their own, which keep the view.
+        target.fullScreen,
+        asks,
       ),
       "*",
     );
@@ -317,8 +490,38 @@ export function PluginViewerFrame({
     appearance,
     canReference,
     canRefine,
+    canAsk,
+    canFullScreen,
+    canEdit,
     pointerMode,
   ]);
+
+  // Full screen and the viewer's discussions reach a ready frame as they change, without a load:
+  // full screen when it differs from what the frame was told, one `peer-spec/agent` for each
+  // discussion whose state differs, and one with state `closed` for each that left the list. The
+  // asks of another document are not known yet (`undefined`), so nothing is told until they are.
+  const started = readySignals > 0;
+  useEffect(() => {
+    if (!started || toldFullScreen.current === fullScreen) return;
+    toldFullScreen.current = fullScreen;
+    frameRef.current?.contentWindow?.postMessage(viewerFullScreenMessage(fullScreen), "*");
+  }, [started, fullScreen]);
+  useEffect(() => {
+    if (!started || asks === undefined) return;
+    const told = toldAsks.current;
+    const listed = new Set(asks.map((ask) => ask.discussion));
+    for (const discussion of [...told.keys()]) {
+      if (listed.has(discussion)) continue;
+      told.delete(discussion);
+      frameRef.current?.contentWindow?.postMessage(viewerAgentClosedMessage(discussion), "*");
+    }
+    for (const ask of asks) {
+      const text = JSON.stringify(ask);
+      if (told.get(ask.discussion) === text) continue;
+      told.set(ask.discussion, text);
+      frameRef.current?.contentWindow?.postMessage(viewerAgentMessage(ask), "*");
+    }
+  }, [started, asks]);
 
   // A viewer that has not said ready by the timeout is reported once; its ready signal still wins.
   useEffect(() => {

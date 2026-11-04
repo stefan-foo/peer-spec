@@ -1,11 +1,13 @@
 //! Extensions (SPEC-022, SPEC-031): the package dialog, and installing, listing, turning on or
 //! off and uninstalling extensions in the core, and forwarding a viewer's requests to its
-//! program, for a document or for one side of a change on the review page (SPEC-035 T14). The
+//! program, for a document or for one side of a change on the review page (SPEC-035 T14), and
+//! its edits, which the core writes as the person's own changes. The
 //! viewer files themselves are served by [`crate::content`]'s extension protocol, not through a
 //! command.
 
 use peer_spec_core::{
-    InstalledPlugin, Lane, PluginPackagePreview, ReviewSide, ReviewViewers, WorkbenchFailure,
+    InstalledPlugin, Lane, OwnChangeReceipt, PluginPackagePreview, ReviewSide, ReviewViewers,
+    ViewerAsk, ViewerAskReceipt, ViewerAskRequest, ViewerEditReceipt, WorkbenchFailure,
 };
 use tauri::{Runtime, State, WebviewWindow};
 
@@ -107,6 +109,83 @@ pub async fn plugin_request(
             &params,
             &cancellation,
         )
+    })
+    .await
+}
+
+/// Changes document `path` (in specification `specification_id`) at `revision` as the person's
+/// own change computed by the program of extension `plugin_id` (`method` with `params`), on the
+/// external lane. The core checks the viewer, the revision and the own-change rules, runs the
+/// program once and writes its answer when it changed the document.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn edit_from_viewer(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    plugin_id: String,
+    path: String,
+    revision: String,
+    method: String,
+    params: serde_json::Value,
+) -> Result<ViewerEditReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |cancellation| {
+        workbench.edit_from_viewer(
+            &specification_id,
+            &plugin_id,
+            &path,
+            &revision,
+            &method,
+            &params,
+            &cancellation,
+        )
+    })
+    .await
+}
+
+/// Undoes the person's own change `change` of document `path` from the viewer that shows it;
+/// refused for a change of another document.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn undo_edit_from_viewer(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    path: String,
+    change: i64,
+) -> Result<OwnChangeReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.undo_edit_from_viewer(&specification_id, &path, change)
+    })
+    .await
+}
+
+/// Sends a viewer's request about a passage to your own agent in the background: the next
+/// message of the viewer's ongoing discussion of the document, or a new discussion applied
+/// directly. Idempotent by `submission_id`; refused when the document changed or another
+/// extension draws it, and with every refusal of `submit_and_act`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ask_from_viewer(
+    launched: State<'_, LaunchedWorkbench>,
+    request: ViewerAskRequest,
+) -> Result<ViewerAskReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |cancellation| {
+        workbench.ask_from_viewer(request, &cancellation)
+    })
+    .await
+}
+
+/// The open discussions the viewer of `plugin_id` started on `relative_path`, newest first, with
+/// their agent's turns and newest change. Reads only.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn viewer_asks(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    relative_path: String,
+    plugin_id: String,
+) -> Result<Vec<ViewerAsk>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.viewer_asks(&specification_id, &relative_path, &plugin_id)
     })
     .await
 }

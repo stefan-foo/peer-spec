@@ -10,6 +10,7 @@ const viewer: PluginViewer = {
   plugin_name: "Event demo",
   entry: "viewer.html",
   requests: true,
+  edits: false,
 };
 const viewers: ReviewViewers = {
   specification_id: "s1",

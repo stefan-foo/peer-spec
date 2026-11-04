@@ -1066,6 +1066,13 @@ pub(super) fn record(
             },
         )?;
         recorded = Some(summary.proposal_id);
+        // The turn change is part of its discussion, recorded after the turn's end was announced:
+        // a new discussion version makes `publish_run` below announce the discussion again, so
+        // readers that saw the ended turn without its change (a viewer's ask state) read it.
+        transaction.execute(
+            "UPDATE conversations SET version=version+1 WHERE id=?1",
+            [&run.conversation_id],
+        )?;
         if baseline.incomplete.load(Ordering::SeqCst) {
             run.error = Some(INCOMPLETE.to_owned());
         }

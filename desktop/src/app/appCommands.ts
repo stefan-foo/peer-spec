@@ -110,7 +110,7 @@ export const appCommandLabels: Readonly<Record<AppCommand, string>> = {
   zoom_in: "Zoom in",
   zoom_out: "Zoom out",
   zoom_actual: "Actual size",
-  toggle_design_full_screen: "Design full screen",
+  toggle_design_full_screen: "Full screen",
   toggle_design_tray: "Design tray",
   version_history: "Version history…",
   design_properties: "Design properties",

@@ -6,6 +6,10 @@ import type {
   PluginViewer,
   ReviewSide,
   ReviewViewers,
+  ViewerAsk,
+  ViewerAskReceipt,
+  ViewerAskRequest,
+  ViewerEditReceipt,
 } from "../generated/bindings";
 import { call } from "./host";
 
@@ -83,6 +87,48 @@ export function pluginRequest(
     method,
     params,
   });
+}
+
+/**
+ * `edit_from_viewer`: changes the document at `revision` as the person's own change that the
+ * program of extension `pluginId` computes for `method` with `params`. The core writes it in local
+ * history when the program says it changed the document; `change` names that entry.
+ */
+export function editFromViewer(
+  specificationId: string,
+  pluginId: string,
+  path: string,
+  revision: string,
+  method: string,
+  params: unknown,
+): Promise<ViewerEditReceipt> {
+  return call("edit_from_viewer", {
+    specification_id: specificationId,
+    plugin_id: pluginId,
+    path,
+    revision,
+    method,
+    params,
+  });
+}
+
+/** `undo_edit_from_viewer`: undoes the person's own change `change` of the document at `path`. */
+export async function undoEditFromViewer(specificationId: string, path: string, change: number): Promise<void> {
+  await call("undo_edit_from_viewer", { specification_id: specificationId, path, change });
+}
+
+/**
+ * `ask_from_viewer`: sends a viewer's request about a passage to your own agent in the background,
+ * continuing the viewer's ongoing discussion of the document or starting one applied directly.
+ * Idempotent by `request.submission_id`.
+ */
+export function askFromViewer(request: ViewerAskRequest): Promise<ViewerAskReceipt> {
+  return call("ask_from_viewer", { request });
+}
+
+/** `viewer_asks`: the open discussions the viewer of `pluginId` started on the document, newest first. */
+export function viewerAsks(specificationId: string, relativePath: string, pluginId: string): Promise<ViewerAsk[]> {
+  return call("viewer_asks", { specification_id: specificationId, relative_path: relativePath, plugin_id: pluginId });
 }
 
 /**

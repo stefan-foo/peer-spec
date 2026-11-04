@@ -85,6 +85,9 @@ vi.mock("../review/useReaderReview", () => ({
 vi.mock("../design/DesignMode", () => ({
   useDesignMode: () => ({ fullScreen: false, designMode: false, setFullScreen: vi.fn(), done: vi.fn() }),
 }));
+vi.mock("./ViewerFullScreen", () => ({
+  useViewerFullScreen: () => ({ available: false, fullScreen: false, setFullScreen: vi.fn() }),
+}));
 vi.mock("./ReaderControls", () => ({
   useReaderControls: () => ({
     mode: mocks.readerMode,
@@ -103,6 +106,7 @@ vi.mock("../../ipc/plugins", () => ({
   // happy-dom cannot load the app's own scheme, so the frame is a blank page.
   pluginViewerUrl: () => "about:blank",
   pluginPreferences: () => Promise.resolve(null),
+  viewerAsks: () => Promise.resolve([]),
 }));
 vi.mock("./LazySourceView", () => ({
   LazySourceView: (props: { text: string }) => h("pre", { className: "source-view" }, props.text),
@@ -827,7 +831,7 @@ describe("reader extension viewer", () => {
     relative_path: "card.hello.json",
     source: '{"hello":"world"}',
     html: "",
-    viewer: { plugin_id: "hello-viewer", plugin_name: "Hello viewer", entry: "viewer.html", requests: false },
+    viewer: { plugin_id: "hello-viewer", plugin_name: "Hello viewer", entry: "viewer.html", requests: false, edits: false },
   };
   const element = () =>
     h(

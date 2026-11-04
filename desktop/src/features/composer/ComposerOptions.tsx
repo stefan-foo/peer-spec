@@ -12,6 +12,7 @@ import { providerNames } from "../settings/providerState";
 import { useAgentModels } from "./AgentModels";
 import type { ComposerSession } from "./composerSession";
 import { useComposerSnapshot } from "./ComposerSessions";
+import { shortModelName } from "./modelLabel";
 import { selectedModel } from "./selectedModel";
 
 /**
@@ -69,10 +70,23 @@ export function ComposerOptions({ session }: { session: ComposerSession }): Reac
     : level === ""
       ? fullName
       : `${fullName} · ${level}`;
-  // On screen the model name gives way first, and the reasoning level is never cut.
+  // On screen the model name gives way first, and the reasoning level is never cut. A narrow control row
+  // shows the family name without its vendor word (modelLabel.ts); the CSS picks one of the two spans.
+  const shortName = shortModelName(name);
   const chipLabel = (
     <>
-      <span className="composer-chip-name">{models.discovering ? "Loading models…" : name}</span>
+      {models.discovering || shortName === name ? (
+        <span className="composer-chip-name">{models.discovering ? "Loading models…" : name}</span>
+      ) : (
+        <>
+          <span className="composer-chip-name" data-name="full">
+            {name}
+          </span>
+          <span className="composer-chip-name" data-name="short">
+            {shortName}
+          </span>
+        </>
+      )}
       {!models.discovering && level !== "" && (
         <>
           {" "}
@@ -199,7 +213,7 @@ export function ComposerOptions({ session }: { session: ComposerSession }): Reac
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Model: ${chipText}`}
-        title="Model and reasoning effort"
+        title={`Model and reasoning effort: ${chipText}`}
         onClick={() => {
           setOpen((shown) => !shown);
         }}

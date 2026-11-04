@@ -79,6 +79,9 @@ export async function run(app) {
   await invoke(window, "discover_agent", { operation_id: randomUUID() });
   const catalog = await invoke(window, "catalog_view", { sort: { projects: "LastUpdate", specifications: "LastUpdate", manual_project_order: [] }, query: "", visibility: "Complete" });
   const specification = catalog.projects.flatMap((project) => project.specifications).find((candidate) => candidate.relative_path.endsWith("E2E-001-reading-fixture"));
+  // Wide enough that the design beside the navigator and the pinned panel is over 600 px: narrower, the
+  // fixture hides its #side panel, the colour sampled below.
+  await window.emulateViewport(1400, 820);
   await openDesign(window, SELECT);
   await showDiscussionsPanel(window);
   await pinDiscussionsPanel(window);
@@ -125,7 +128,8 @@ export async function run(app) {
 
   // A colour of the picture matches the same point of a window capture (and the fixture's CSS).
   const bytes = readFileSync(join(app.runDirectory, "data", "objects", attachment.digest.slice(0, 2), attachment.digest));
-  const side = await inDesign(window, `(() => { const rect = document.getElementById("side").getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height - 4 }; })()`);
+  const side = await inDesign(window, `(() => { const rect = document.getElementById("side").getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height - 4, shown: rect.width > 0 }; })()`);
+  check(side.shown, `The design hides #side at ${String(frame.width)} CSS px; the sampled colour needs it.`);
   const inPicture = await samplePixel(window, bytes, side.x, side.y);
   const { data: windowCapture } = await window.send("Page.captureScreenshot", { format: "png" });
   const inWindow = await samplePixel(window, Buffer.from(windowCapture, "base64"), (frame.x + side.x * frame.scale) * frame.ratio, (frame.y + side.y * frame.scale) * frame.ratio);
@@ -152,11 +156,14 @@ export async function run(app) {
     const rect = image.getBoundingClientRect();
     return { label: tile.getAttribute("aria-label"), width: rect.width, height: rect.height, naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight };
   })()`), { timeout: 20_000 });
-  const fit = Math.min(1, 240 / attachment.width, 180 / attachment.height);
   console.log(`    thumbnail ${JSON.stringify(tile)}`);
   check(tile.naturalWidth === attachment.width && tile.naturalHeight === attachment.height, `The thumbnail's image is ${String(tile.naturalWidth)} x ${String(tile.naturalHeight)}.`);
-  check(Math.abs(tile.width - attachment.width * fit) <= 1 && Math.abs(tile.height - attachment.height * fit) <= 1,
-    `The thumbnail is drawn at ${String(tile.width)} x ${String(tile.height)}; expected the picture fitted into 240 x 180.`);
+  // The screen picture and the places' close-ups are a grid of 132 x 96 tiles (1 px border); a single
+  // picture would be fitted into 240 x 180.
+  const fit = Math.min(1, 240 / attachment.width, 180 / attachment.height);
+  const expected = message.attachments.length > 1 ? { width: 130, height: 94 } : { width: attachment.width * fit, height: attachment.height * fit };
+  check(Math.abs(tile.width - expected.width) <= 1 && Math.abs(tile.height - expected.height) <= 1,
+    `The thumbnail is drawn at ${String(tile.width)} x ${String(tile.height)}; expected ${String(expected.width)} x ${String(expected.height)}.`);
   await window.screenshot("02-thumbnail");
 
   // SCN-487: a failed capture still sends; the message and the agent context say which picture is missing.
@@ -180,7 +187,9 @@ export async function run(app) {
   await restarted.waitUntil("the second turn", () => turnStarts(requests).length === 2, { timeout: 60_000 });
   const failed = await newestRequestMessage(restarted, specification.id);
   check(failed.attachments.length === 0, "A failed capture attached a picture.");
-  check(JSON.stringify(failed.design_pictures) === JSON.stringify([{ screen_path: SELECT, variant: null, role: "Request", content: { Missing: { reason: "the capture failed (simulated)" } } }]),
+  // The screen picture and the place's close-up are both missing.
+  const missing = (place) => ({ screen_path: SELECT, variant: null, place, role: "Request", content: { Missing: { reason: "the capture failed (simulated)" } } });
+  check(JSON.stringify(failed.design_pictures) === JSON.stringify([missing(null), missing(1)]),
     `The failed request's pictures are ${JSON.stringify(failed.design_pictures)}.`);
   check(JSON.stringify(turnStarts(requests)[1]).includes(FAILURE_LINE), `The agent context does not say "${FAILURE_LINE}".`);
   await restarted.waitForSelector(`${PANEL} .discussions-panel-thread`, { timeout: 20_000 }).catch(() => undefined);

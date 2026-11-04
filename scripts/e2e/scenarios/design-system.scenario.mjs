@@ -33,7 +33,7 @@ const MENU = '[role="menu"]';
 const STAGE = ".canvas-stage";
 const BUTTON_FRAME = '.canvas-screen[data-node-id="peerspec-components-ps-button"]';
 const HOME_FRAME = '.canvas-screen[data-node-id="home"] iframe';
-const FIT = '.canvas-bar button[title="Fit (Shift+1)"]';
+const ZOOM = ".canvas-bar .canvas-zoom-level";
 
 const check = (condition, message) => {
   if (!condition) throw new StepFailure(message);
@@ -96,7 +96,10 @@ const showComponents = (window) => showSection(window, "Components");
 async function screenshotCanvas(window, appearance, width) {
   await window.emulateViewport(width, 800);
   await window.setAppearance(appearance);
-  await window.click(FIT);
+  // Fit is an entry of the zoom menu.
+  await window.click(ZOOM);
+  await window.waitForSelector(MENU);
+  await chooseMenuEntry(window, "Fit");
   await pause(window, 900);
   await window.screenshot(`${appearance.toLowerCase()}-${String(width)}-canvas`);
   await showComponents(window);
