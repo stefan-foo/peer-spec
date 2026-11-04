@@ -66,7 +66,7 @@ impl DesignRequestState {
 }
 
 /// SQL predicate: discussion `c` is cooking (see [`DesignRequestState::Cooking`]).
-static COOKING: LazyLock<String> = LazyLock::new(|| {
+pub(crate) static COOKING: LazyLock<String> = LazyLock::new(|| {
     use crate::agent::{ACTIVE_RUN, scheduling::WORKING_JOB};
     format!(
         "(EXISTS(SELECT 1 FROM agent_runs r WHERE r.conversation_id=c.id AND {ACTIVE_RUN})

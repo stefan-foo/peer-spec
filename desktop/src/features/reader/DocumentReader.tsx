@@ -29,6 +29,7 @@ import {
 import { reattachDiscussion, resolveRenderedSelection } from "../../ipc/discussions";
 import { describeImage, listDocuments, readDocument } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
+import { askFromViewer } from "../../ipc/plugins";
 import { openDocumentExternally, openExternalLink } from "../../ipc/references";
 import { isCollaborating } from "../collaboration/collaborationModel";
 import { useOwnKeyPin, useSavedDisplayName, useSharing } from "../collaboration/useSharing";
@@ -64,6 +65,9 @@ import { useReaderControls } from "./ReaderControls";
 import { LazySourceView } from "./LazySourceView";
 import { NativeAppActions } from "./NativeAppActions";
 import { PluginViewerFrame } from "./PluginViewerFrame";
+import { type ViewerConversation, type ViewerDecisionRequest, viewerAgentAsks } from "./pluginViewerMessages";
+import { useViewerFullScreen } from "./ViewerFullScreen";
+import { decideViewerAsk, useViewerAsks } from "./viewerAsks";
 import { UnsupportedFileView } from "./UnsupportedFileView";
 import { useDocumentDiscussions } from "./useDocumentDiscussions";
 import { useFileReference } from "./useFileReference";
@@ -127,6 +131,18 @@ export function DocumentReader({
     canFind,
   } = controls;
   const design = useDesignMode();
+  const viewerFullScreen = useViewerFullScreen();
+  // Entering or leaving a viewer's full screen from the page (F11, the menu) leaves the focus on a
+  // control that went away: the reader takes it, so Escape reaches it. A focus in the viewer stays.
+  const readerSection = useRef<HTMLElement>(null);
+  const shownFullScreen = useRef(viewerFullScreen.fullScreen);
+  useEffect(() => {
+    if (shownFullScreen.current === viewerFullScreen.fullScreen) return;
+    shownFullScreen.current = viewerFullScreen.fullScreen;
+    const active = window.document.activeElement;
+    if (active instanceof HTMLIFrameElement && readerSection.current?.contains(active) === true) return;
+    readerSection.current?.focus({ preventScroll: true });
+  }, [viewerFullScreen.fullScreen]);
   const {
     fullScreen: designFullScreen,
     designMode,
@@ -634,6 +650,46 @@ export function DocumentReader({
     },
     [shownRevision, canComment, reattaching, specification.id, path, beginInlineDraft, openDraft],
   );
+  // Ask your agent from a viewer: the request goes to the viewer's discussion of this document in the
+  // background; no composer and no panel opens. The core checks the revision and the extension.
+  const viewerPluginId =
+    result?.kind === "text" && result.snapshot.viewer !== null && mode === "read"
+      ? result.snapshot.viewer.plugin_id
+      : null;
+  const viewerAskRows = useViewerAsks(specification.id, path, viewerPluginId);
+  const frameAsks = useMemo(() => (viewerAskRows === null ? undefined : viewerAgentAsks(viewerAskRows)), [viewerAskRows]);
+  // Offered only while a viewer draws the shown revision; the frame gets it only while comments are
+  // possible.
+  const askViewerSelection = useMemo(
+    () =>
+      viewerPluginId === null || shownRevision === null
+        ? undefined
+        : async (selection: DocumentSelection, text: string, conversation: ViewerConversation) => {
+            const receipt = await askFromViewer({
+              submission_id: crypto.randomUUID(),
+              specification_id: specification.id,
+              plugin_id: viewerPluginId,
+              relative_path: path,
+              expected_revision: shownRevision,
+              selection,
+              text,
+              conversation,
+            });
+            return {
+              discussion: receipt.conversation_id,
+              conversation: receipt.continued ? ("continued" as const) : ("started" as const),
+            };
+          },
+    [shownRevision, viewerPluginId, specification.id, path],
+  );
+  const decideViewerChange = useCallback(
+    async (discussion: string, decision: ViewerDecisionRequest["decision"]) => {
+      const ask = viewerAskRows?.find((row) => row.conversation_id === discussion);
+      if (ask === undefined) throw new Error("This viewer didn’t ask in that discussion.");
+      await decideViewerAsk(ask, decision);
+    },
+    [viewerAskRows],
+  );
   // One repair request per saved diagram; another click focuses its retained draft or discussion.
   const repairDrafts = useRef(new Map<string, string>());
   const repairStarting = useRef(false);
@@ -963,6 +1019,7 @@ export function DocumentReader({
 
   return (
     <section
+      ref={readerSection}
       className="document-reader"
       aria-label={document.title}
       tabIndex={0}
@@ -1013,6 +1070,9 @@ export function DocumentReader({
           if (design.fullScreen) {
             event.preventDefault();
             design.setFullScreen(false);
+          } else if (viewerFullScreen.fullScreen) {
+            event.preventDefault();
+            viewerFullScreen.setFullScreen(false);
           } else if (pointerMode !== null) {
             event.preventDefault();
             setPointerMode(null);
@@ -1160,6 +1220,12 @@ export function DocumentReader({
               canComment && reattaching === null && openId !== null ? referenceViewerSelection : undefined
             }
             onRefine={canComment && reattaching === null ? refineViewerSelection : undefined}
+            onAsk={canComment && reattaching === null ? askViewerSelection : undefined}
+            asks={frameAsks}
+            onOpenDiscussion={openDiscussion}
+            onDecide={decideViewerChange}
+            fullScreen={viewerFullScreen.fullScreen}
+            onFullScreenRequest={viewerFullScreen.available ? viewerFullScreen.setFullScreen : undefined}
           />
         )}
         {showsSource && (

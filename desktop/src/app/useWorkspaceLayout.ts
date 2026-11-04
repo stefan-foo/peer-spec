@@ -61,7 +61,7 @@ export interface WorkspaceLayout {
   effective: EffectiveLayout | null;
   /** The navigator is shown: beside the document and open, or opened over the content. */
   navigatorVisible: boolean;
-  /** The Discussions panel is open (saved). */
+  /** The Discussions panel is open (saved) and not set aside for now ({@link setPanelAside}). */
   panelOpen: boolean;
   /** The open thread takes the document area (REQ-086.4). */
   expanded: boolean;
@@ -77,9 +77,17 @@ export interface WorkspaceLayout {
   peekNavigator: () => void;
   /** Closes a navigator that is open over the content. */
   closeNavigatorPeek: () => void;
+  /** Opens or closes the panel; a panel set aside for now is shown again instead, without saving. */
   togglePanel: () => void;
+  /** Opens the panel, or shows a panel set aside for now again, without saving. */
   openPanel: () => void;
   closePanel: () => void;
+  /**
+   * Sets an open panel aside for now, or shows it again: it is hidden without saving and without
+   * collapsing an expanded thread (a viewer in full screen). Opening or toggling it shows it again;
+   * until it is shown again for good (`false`), closing it only sets it aside again.
+   */
+  setPanelAside: (aside: boolean) => void;
   toggleExpanded: () => void;
   setExpanded: (expanded: boolean) => void;
   /** Takes a width a divider settled on: shown at once, saved after a pause. */
@@ -104,6 +112,13 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
   const [navigatorShown, setNavigatorShown] = useState(true);
   const [peek, setPeek] = useState(false);
   const [expanded, setExpandedState] = useState(false);
+  // The panel is hidden for now (`panelAside`), and closing it only hides it for now (`panelHeld`).
+  const [panelAside, setPanelAsideNow] = useState(false);
+  const [panelHeld, setPanelHeld] = useState(false);
+  const setPanelAside = useCallback((aside: boolean) => {
+    setPanelHeld(aside);
+    setPanelAsideNow(aside);
+  }, []);
   const width = useSyncExternalStore(subscribeToResize, windowWidth);
   const { navigator: navigatorRegion, main: mainRegion, panel: panelRegion } = regions;
   const pendingMove = useRef<{
@@ -207,17 +222,29 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
 
   const setPanelOpen = useCallback(
     (open: boolean) => {
-      if (saved === null || saved.inline_chat_rail_expanded === open) return;
+      if (saved === null) return;
+      const savedOpen = saved.inline_chat_rail_expanded;
+      // Closing a held panel sets it aside again: leaving full screen shows it as it was saved.
+      if (panelHeld && savedOpen && !open) {
+        if (panelAside) return;
+        move();
+        setPanelAsideNow(true);
+        return;
+      }
+      if (savedOpen === open && !(open && panelAside)) return;
       move();
+      setPanelAsideNow(false);
+      // Showing a panel set aside again is not a new choice to save.
+      if (savedOpen === open) return;
       setSaved({ ...saved, inline_chat_rail_expanded: open });
       if (!open) setExpandedState(false);
       save({ inline_chat_rail_expanded: open });
     },
-    [saved, move, save],
+    [saved, panelAside, panelHeld, move, save],
   );
   const togglePanel = useCallback(() => {
-    if (saved !== null) setPanelOpen(!saved.inline_chat_rail_expanded);
-  }, [saved, setPanelOpen]);
+    if (saved !== null) setPanelOpen(!saved.inline_chat_rail_expanded || panelAside);
+  }, [saved, panelAside, setPanelOpen]);
   const openPanel = useCallback(() => {
     setPanelOpen(true);
   }, [setPanelOpen]);
@@ -271,7 +298,7 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
   return {
     effective,
     navigatorVisible,
-    panelOpen: (saved?.inline_chat_rail_expanded ?? false) && panelAvailable,
+    panelOpen: (saved?.inline_chat_rail_expanded ?? false) && panelAvailable && !panelAside,
     expanded,
     panelAvailable,
     failure,
@@ -283,6 +310,7 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
     togglePanel,
     openPanel,
     closePanel,
+    setPanelAside,
     toggleExpanded,
     setExpanded,
     commitNavigatorWidth,

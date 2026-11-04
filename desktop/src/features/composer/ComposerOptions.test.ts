@@ -77,7 +77,10 @@ describe("composer model control", () => {
     state.models.pickable.models = [astra, model];
     const container = render();
     const chip = query(container, "button.composer-chip");
-    expect(chip.textContent).toBe("Claude Opus 5.5 Fast · High");
+    // Both forms are in the chip; the composer's width decides which one shows.
+    expect(query(chip, '[data-name="full"]').textContent).toBe("Claude Opus 5.5 Fast");
+    expect(query(chip, '[data-name="short"]').textContent).toBe("Opus 5.5 Fast");
+    expect(query(chip, ".composer-chip-level").textContent).toBe("· High");
     expect(chip.getAttribute("aria-label")).toContain(model.display_name);
     click(chip);
     const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(

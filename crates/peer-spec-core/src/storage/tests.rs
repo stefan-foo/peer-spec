@@ -833,6 +833,8 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "sqlite_autoindex_agent_looks_1",
             "agent_looks_digest",
             "agent_looks_deleted",
+            "sqlite_autoindex_viewer_discussions_1",
+            "viewer_discussions_document",
         ]
         .map(str::to_owned),
     );

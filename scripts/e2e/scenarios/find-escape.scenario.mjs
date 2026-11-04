@@ -73,6 +73,9 @@ export async function run(app) {
   await clickIntoReader(window);
   await window.press("Escape");
   await window.press("Escape");
+  // The frame reports Escape to the page by message, after the key press returned: let both arrive
+  // before the checks, or a late one closes the find bar Ctrl+F opens below.
+  await new Promise((resolve) => setTimeout(resolve, 500));
   if (!(await exists(window, PANEL_THREAD))) {
     throw new StepFailure("Escape in the document returned the open discussion to the list.");
   }

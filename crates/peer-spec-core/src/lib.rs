@@ -111,7 +111,9 @@ pub use operations::OperationId;
 pub use own_changes::{OwnChangeKind, OwnChangeReceipt};
 pub use plugins::{
     InstalledPlugin, PluginAsset, PluginPackagePreview, PluginViewer, ReviewSide, ReviewViewerFile,
-    ReviewViewers,
+    ReviewViewers, ViewerAsk, ViewerAskDecisions, ViewerAskReceipt, ViewerAskRequest,
+    ViewerAskResult, ViewerAskTurn, ViewerConversation, ViewerEditReceipt, ViewerResultState,
+    ViewerUndo,
 };
 pub use recovery::{RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope};
 use std::path::{Path, PathBuf};
@@ -594,7 +596,7 @@ impl Workbench {
     /// Renders a saved document without any lock and without storing anything: images are
     /// referenced by specification, path and content digest and served by [`Self::read_asset`].
     /// A file whose suffix an enabled extension claims is read as source text and names that
-    /// extension's viewer.
+    /// extension's viewer, with whether the viewer may edit it now.
     pub fn read_document_with_cancellation(
         &self,
         specification_id: &str,
@@ -612,6 +614,16 @@ impl Workbench {
             cancellation,
         )?;
         snapshot.viewer = claims.viewer(relative_path).cloned();
+        if let Some(viewer) = snapshot.viewer.as_mut() {
+            viewer.edits = claims.viewer_edits(relative_path)
+                && own_changes::refusal(
+                    &self.core,
+                    &claims,
+                    specification_id,
+                    &spec_path::SpecPath::parse(relative_path)?,
+                )?
+                .is_none();
+        }
         Ok(snapshot)
     }
     /// Reports the revision [`Self::read_document`] would report for the saved bytes, from one
