@@ -20,6 +20,10 @@
 //! and the original is no longer kept, so its entry is appended without a blocker (at once, or at
 //! the next start when even that failed).
 //!
+//! Besides text documents and design assets, a file claimed by an active extension's viewer whose
+//! manifest opts in to edits (`edits = true`) takes own changes, which that viewer makes through
+//! its program (`plugins::edits`).
+//!
 //! The person is always this device's own person ([`crate::people::SELF_PERSON_ID`]); guests make
 //! no own changes. A design whose agent result is on screen in a registered view is refused as
 //! `ResultShown` (D51, `design::results::shows_result`), so a stale panel cannot write the
@@ -27,7 +31,7 @@
 //!
 //! Dependency direction: uses `review` (file replacement, reservation and recovery publication),
 //! `local_history`, `journal`, `files` and the object store; used by `design` edits (T3.2),
-//! canvas arrangement and the recovery blocker list.
+//! canvas arrangement, extension viewer edits and the recovery blocker list.
 use crate::journal::Writer as Journal;
 use crate::local_history::{self, HistoryKind, NewEntry};
 use crate::people::SELF_PERSON_ID;
@@ -160,21 +164,11 @@ pub(crate) fn write_own_change(
     }
     let outside = || refused(OwnChangeRefusal::OutsideSpecification, relative_path);
     let path = SpecPath::parse(relative_path).map_err(|_| outside())?;
-    // Text documents, and the design assets a design's token edit writes (design §25).
-    if !files::is_editable_text(path.as_str()) {
-        return Err(outside());
+    let claims = core.plugin_claims()?;
+    if let Some(refusal) = refusal(core, &claims, specification_id, &path)? {
+        return Err(refused(refusal, relative_path));
     }
-    let root_path = {
-        let reads = core.reads()?;
-        if local_history::is_guest_replica(&reads, specification_id)? {
-            return Err(refused(OwnChangeRefusal::NotForGuests, relative_path));
-        }
-        drop(reads);
-        if crate::design::results::shows_result(core, specification_id, &path)? {
-            return Err(refused(OwnChangeRefusal::ResultShown, relative_path));
-        }
-        crate::specification(&core.catalog(), specification_id)?.path
-    };
+    let root_path = crate::specification(&core.catalog(), specification_id)?.path;
     let root = core.specification_root(specification_id)?;
     if files::inventory_entry(&root, &path, &Cancellation::new())?.is_none() {
         return Err(outside());
@@ -266,7 +260,32 @@ fn simulated_disk_error(relative_path: &str) -> Result<(), WorkbenchError> {
     }
 }
 
-fn refused(refusal: OwnChangeRefusal, relative_path: &str) -> WorkbenchError {
+/// Why the person can make no own change of `path` in `specification_id` now, judged before
+/// its file is read with the extension `claims` the caller holds; `None` when these rules admit
+/// one. Refused are a file that is neither text, a design asset a token edit writes (design §25)
+/// nor claimed by an active extension's viewer that opts in to edits (`OutsideSpecification`), a
+/// guest's replica (`NotForGuests`, D60) and a design whose agent result is on screen
+/// (`ResultShown`, D51). [`write_own_change`] applies them first; a read document's extension
+/// viewer learns from them whether it may edit ([`crate::PluginViewer::edits`]).
+pub(crate) fn refusal(
+    core: &CoreState,
+    claims: &crate::plugins::Claims,
+    specification_id: &str,
+    path: &SpecPath,
+) -> Result<Option<OwnChangeRefusal>, WorkbenchError> {
+    if !files::is_editable_text(path.as_str()) && !claims.viewer_edits(path.as_str()) {
+        return Ok(Some(OwnChangeRefusal::OutsideSpecification));
+    }
+    if local_history::is_guest_replica(&*core.reads()?, specification_id)? {
+        return Ok(Some(OwnChangeRefusal::NotForGuests));
+    }
+    if crate::design::results::shows_result(core, specification_id, path)? {
+        return Ok(Some(OwnChangeRefusal::ResultShown));
+    }
+    Ok(None)
+}
+
+pub(crate) fn refused(refusal: OwnChangeRefusal, relative_path: &str) -> WorkbenchError {
     WorkbenchError::OwnChangeRefused {
         refusal,
         detail: relative_path.to_owned(),

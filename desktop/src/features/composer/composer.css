@@ -172,6 +172,7 @@
  * The recipient keeps its name; the end group wraps before its controls run out of room.
  */
 .composer-controls {
+  container-type: inline-size;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-2-5);
@@ -202,7 +203,7 @@
   width: auto;
   max-width: 100%;
   height: 100%;
-  padding-inline: var(--space-4) var(--space-3);
+  padding-inline: var(--space-3-5) var(--space-2-5);
   color: var(--color-text);
   background: var(--color-segment-track);
   border-radius: 0;
@@ -402,6 +403,21 @@
   margin-block: calc(-1 * var(--clip-bleed));
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The family name replaces the full name when the control row is narrow. */
+.composer-chip-name[data-name="short"] {
+  display: none;
+}
+
+@container (max-width: 30rem) {
+  .composer-chip-name[data-name="full"] {
+    display: none;
+  }
+
+  .composer-chip-name[data-name="short"] {
+    display: block;
+  }
 }
 
 .composer-chip-level {

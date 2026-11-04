@@ -8,6 +8,15 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
+  <div id="bar" class="bar" hidden>
+    <input id="ask-text" type="text" maxlength="4000" placeholder="Ask your agent about the selected card" aria-label="Request for your agent">
+    <button id="ask" type="button" disabled>Ask</button>
+    <button id="ask-new" type="button" disabled>Ask in new discussion</button>
+    <button id="agent-chip" class="chip" type="button" title="Open the discussion" hidden></button>
+    <button id="undo" type="button" hidden>Undo</button>
+    <span id="ask-status" class="ps-muted" role="status"></span>
+    <button id="full-screen" class="end" type="button" hidden>Full screen</button>
+  </div>
   <main id="root"></main>
   <script src="viewer.js"></script>
   <script src="app.js"></script>

@@ -282,6 +282,13 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::conversations::upgrade_to_50,
         rebuilds_tables: false,
     },
+    // Viewer asks: the discussions an extension viewer started on a document, so its next
+    // request continues the same discussion after a restart; a new table and index only. A
+    // schema 50 build refuses the upgraded store.
+    Upgrade {
+        apply: crate::plugins::asks::upgrade_to_51,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

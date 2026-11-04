@@ -37,6 +37,7 @@ fn a_valid_manifest_parses() {
             entry: "viewer.html".into(),
             requests: false,
             preview_methods: Vec::new(),
+            edits: false,
         }]
     );
     assert_eq!(manifest.program, None);
@@ -202,6 +203,22 @@ preview_methods = {methods}"),
 preview_methods = [\"analyze\"]",
     ));
     assert!(message.contains("needs `requests = true`"), "{message}");
+}
+
+#[test]
+fn a_viewer_edits_only_when_its_manifest_opts_in_with_requests() {
+    assert!(!parse(PROGRAM).unwrap().viewers[0].edits);
+    let opted = PROGRAM.replace("requests = true", "requests = true\nedits = true");
+    assert!(parse(&opted).unwrap().viewers[0].edits);
+    // Edits are computed by the program, so a viewer that asks it nothing makes none.
+    let message = refusal(&VALID.replace(
+        "entry = \"viewer.html\"",
+        "entry = \"viewer.html\"\nedits = true",
+    ));
+    assert!(
+        message.contains("`edits`") && message.contains("needs `requests = true`"),
+        "{message}"
+    );
 }
 
 #[test]

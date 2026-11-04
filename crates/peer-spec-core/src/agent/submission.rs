@@ -278,7 +278,7 @@ impl Workbench {
 
     /// The body of [`Self::submit_and_act`]; `posted_hook` records what belongs to the posted
     /// message inside the submission's transaction.
-    fn submit_posting(
+    pub(crate) fn submit_posting(
         &self,
         request: SubmitRequest,
         posted_hook: &mut dyn FnMut(

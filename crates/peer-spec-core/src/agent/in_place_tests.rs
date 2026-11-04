@@ -329,6 +329,30 @@ fn keep_mine_leaves_the_persons_edit_and_undoes_the_rest() {
     assert_eq!(read(&fixture, "rules.yaml"), "enabled: false\n");
 }
 
+/// The turn change is recorded after the turn's end was announced; its discussion is announced
+/// again afterwards, so a reader of the ended turn (a viewer's ask state) also reads its change.
+#[test]
+fn recording_a_turn_change_announces_its_discussion_again() {
+    let (fixture, app) = in_place_setup();
+    let run = edit_turn(&app, &fixture, &[("README.md", "# Agent\n")]);
+    assert!(app.agent_run_proposal(&run.run_id).unwrap().is_some());
+    let notices = app.core.changes().notices_after(0);
+    let last = |matches: &dyn Fn(&crate::ChangeKind) -> bool| {
+        notices.iter().rposition(|notice| matches(&notice.kind))
+    };
+    let document = last(&|kind| matches!(kind, crate::ChangeKind::DocumentChanged { .. }))
+        .expect("the turn's document is announced");
+    let discussion = last(&|kind| {
+        matches!(kind, crate::ChangeKind::ConversationChanged { conversation_id, .. }
+            if *conversation_id == run.conversation_id)
+    })
+    .expect("the discussion is announced");
+    assert!(
+        discussion > document,
+        "the discussion was last announced before its turn change was recorded: {notices:?}"
+    );
+}
+
 #[test]
 fn a_turn_that_changes_nothing_records_no_change() {
     let (fixture, app) = in_place_setup();

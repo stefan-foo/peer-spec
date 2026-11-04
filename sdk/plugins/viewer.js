@@ -8,7 +8,7 @@
  *   2. accepts {type: "peer-spec/load", version: 1, document, appearance} only
  *      from the parent window, and calls the onLoad callbacks with
  *      {document: {path, source, revision}, appearance, capabilities, pointerMode,
- *      viewState, preferences};
+ *      viewState, preferences, fullScreen, asks};
  *   3. sets document.documentElement.dataset.appearance to "light" or "dark";
  *   4. sends PeerSpecViewer.request(method, params) as {type: "peer-spec/request",
  *      id, method, params} and settles its promise with the parent's
@@ -21,18 +21,52 @@
  *   7. sends PeerSpecViewer.savePreferences(preferences) as
  *      {type: "peer-spec/preferences", preferences}: the host saves the object for
  *      the extension (all its documents and windows, across restarts, until it is
- *      uninstalled) and returns it as preferences in every load.
+ *      uninstalled) and returns it as preferences in every load;
+ *   8. sends PeerSpecViewer.ask(selection, text, options) as a "peer-spec/selection"
+ *      with action "ask", text and conversation: the host sends the request to the
+ *      person's own agent in the background and answers {discussion, conversation:
+ *      "continued" | "started"}. It then posts {type: "peer-spec/agent", discussion,
+ *      state, result, undo} whenever the state of a discussion the viewer asked in on
+ *      the document changes, and state "closed" once it is no longer listed (resolved,
+ *      deleted or older than the listed ones), which drops it from asks (onAgent
+ *      callbacks; every load lists them as asks);
+ *   9. sends PeerSpecViewer.openDiscussion(discussion) as
+ *      {type: "peer-spec/open-discussion", discussion} and
+ *      PeerSpecViewer.decide(discussion, "keep" | "discard" | "undo") as
+ *      {type: "peer-spec/decision", id, discussion, decision};
+ *  10. sends PeerSpecViewer.setFullScreen(on) as {type: "peer-spec/full-screen", on, path};
+ *      the host decides and posts {type: "peer-spec/full-screen", on} when it changes
+ *      (onFullScreen callbacks; every load carries it as fullScreen). Keys pressed in
+ *      the frame never reach the host: a viewer that offers full screen handles F11
+ *      (Ctrl+Cmd+F on macOS) and Escape itself and calls setFullScreen.
+ *  11. sends PeerSpecViewer.edit(method, params) as {type: "peer-spec/edit", id,
+ *      revision, method, params}: the extension's program answers {source, changed,
+ *      summary?} and the host writes a changed source as the person's own change,
+ *      answering {changed, change, summary}; PeerSpecViewer.undoEdit(change) sends
+ *      {type: "peer-spec/undo-edit", id, path, change} and is answered null.
  * Every other message is ignored. The host sends a load message again for each
- * new revision or appearance, so callbacks must be able to redraw.
+ * new revision or appearance, so callbacks must be able to redraw; full screen and
+ * the agent's states arrive without a load.
  */
 (function () {
   "use strict";
 
   var callbacks = [];
+  var agentCallbacks = [];
+  var fullScreenCallbacks = [];
   var latest = null;
   // Requests waiting for their response, by id.
   var pending = {};
+  // The page prefix keeps a reloaded page from taking a response meant for the page before it.
+  var requestPrefix = Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + "-";
   var nextRequestId = 1;
+  var noCapabilities = { reference: false, refine: false, ask: false, fullScreen: false, edit: false };
+  var unavailable = {
+    reference: "Open a discussion or draft before referencing this element in chat.",
+    refine: "This document cannot start an agent draft right now.",
+    ask: "Your agent can’t be asked from this document right now.",
+    edit: "This viewer can’t change the document right now.",
+  };
 
   function isLoad(data) {
     return (
@@ -62,27 +96,65 @@
     );
   }
 
+  function isAgentAsk(ask) {
+    return ask !== null && typeof ask === "object" && typeof ask.discussion === "string" && typeof ask.state === "string";
+  }
+
+  function agentAsk(data) {
+    return {
+      discussion: data.discussion,
+      state: data.state,
+      result: isPlainObject(data.result) ? data.result : null,
+      undo: data.undo === true,
+    };
+  }
+
   window.addEventListener("message", function (event) {
     if (event.source !== window.parent) return;
-    if (isResponse(event.data)) {
-      var waiting = pending[event.data.id];
-      delete pending[event.data.id];
-      var error = event.data.error;
+    var data = event.data;
+    if (isResponse(data)) {
+      var waiting = pending[data.id];
+      delete pending[data.id];
+      var error = data.error;
       if (error !== null && typeof error === "object") {
         waiting.reject(new Error(typeof error.message === "string" ? error.message : "The request failed."));
       } else {
-        waiting.resolve(event.data.result);
+        waiting.resolve(data.result);
       }
       return;
     }
-    if (!isLoad(event.data)) return;
+    if (data !== null && typeof data === "object" && data.type === "peer-spec/agent" && isAgentAsk(data)) {
+      var ask = agentAsk(data);
+      if (latest !== null) {
+        var others = latest.asks.filter(function (known) {
+          return known.discussion !== ask.discussion;
+        });
+        // A closed discussion leaves the list; any other state puts it first.
+        latest.asks = ask.state === "closed" ? others : [ask].concat(others);
+      }
+      agentCallbacks.forEach(function (callback) {
+        callback(ask);
+      });
+      return;
+    }
+    if (data !== null && typeof data === "object" && data.type === "peer-spec/full-screen" && typeof data.on === "boolean") {
+      var on = data.on;
+      if (latest !== null) latest.fullScreen = on;
+      fullScreenCallbacks.forEach(function (callback) {
+        callback(on);
+      });
+      return;
+    }
+    if (!isLoad(data)) return;
     latest = {
-      document: event.data.document,
-      appearance: event.data.appearance,
-      capabilities: event.data.capabilities || { reference: false, refine: false },
-      pointerMode: event.data.pointerMode === "own_agent" ? "own_agent" : null,
-      viewState: event.data.viewState === undefined ? null : event.data.viewState,
-      preferences: isPlainObject(event.data.preferences) ? event.data.preferences : null,
+      document: data.document,
+      appearance: data.appearance,
+      capabilities: data.capabilities || noCapabilities,
+      pointerMode: data.pointerMode === "own_agent" ? "own_agent" : null,
+      viewState: data.viewState === undefined ? null : data.viewState,
+      preferences: isPlainObject(data.preferences) ? data.preferences : null,
+      fullScreen: data.fullScreen === true,
+      asks: Array.isArray(data.asks) ? data.asks.filter(isAgentAsk).map(agentAsk) : [],
     };
     document.documentElement.dataset.appearance = latest.appearance;
     callbacks.forEach(function (callback) {
@@ -90,27 +162,35 @@
     });
   });
 
-  /** Requests a source action in the containing reader without posting a message or starting an agent. */
-  function selectionAction(action, selection) {
+  /** Posts `message` with a new id and settles the promise with the host's response. */
+  function exchange(message) {
     return new Promise(function (resolve, reject) {
-      if (latest === null || latest.capabilities[action] !== true) {
-        reject(new Error(action === "reference"
-          ? "Open a discussion or draft before referencing this element in chat."
-          : "This document cannot start an agent draft right now."));
-        return;
-      }
-      var id = String(nextRequestId++);
+      var id = requestPrefix + nextRequestId++;
       pending[id] = { resolve: resolve, reject: reject };
+      message.id = id;
       try {
-        window.parent.postMessage({
-          type: "peer-spec/selection", id: id, action: action,
-          path: latest.document.path, revision: latest.document.revision, selection: selection,
-        }, "*");
+        window.parent.postMessage(message, "*");
       } catch (error) {
         delete pending[id];
         reject(error);
       }
     });
+  }
+
+  /** Requests a source action in the containing reader; `extra` holds an ask's text and conversation. */
+  function selectionAction(action, selection, extra) {
+    if (latest === null || latest.capabilities[action] !== true) {
+      return Promise.reject(new Error(unavailable[action]));
+    }
+    var message = {
+      type: "peer-spec/selection", action: action,
+      path: latest.document.path, revision: latest.document.revision, selection: selection,
+    };
+    if (extra) {
+      message.text = extra.text;
+      message.conversation = extra.conversation;
+    }
+    return exchange(message);
   }
 
   window.PeerSpecViewer = {
@@ -145,6 +225,63 @@
     },
 
     /**
+     * Sends `text` (the person's request, at most 4000 characters) about the source
+     * passage ({start_utf16, end_utf16}) to the person's own agent in the background;
+     * no composer or panel opens. `options.conversation` is "continue" (the default:
+     * the viewer's ongoing discussion of this document, or a new one when there is
+     * none) or "new". Resolves with {discussion, conversation: "continued" | "started"};
+     * rejects with an Error that says why nothing was sent. Needs capabilities.ask.
+     */
+    ask: function (selection, text, options) {
+      var conversation = options && options.conversation === "new" ? "new" : "continue";
+      return selectionAction("ask", selection, { text: text, conversation: conversation });
+    },
+
+    /**
+     * Registers a callback for each state change of a discussion the viewer asked in
+     * on the document: {discussion, state: "cooking" | "done" | "failed" | "stopped",
+     * result: null | {state, otherFiles}, undo}, or state "closed" (result null, undo
+     * false) once the discussion is no longer listed. The load's `asks` lists the open
+     * ones, newest first.
+     */
+    onAgent: function (callback) {
+      if (typeof callback !== "function") throw new TypeError("onAgent needs a function");
+      agentCallbacks.push(callback);
+    },
+
+    /** Shows a discussion the viewer asked in, in the Discussions panel. */
+    openDiscussion: function (discussion) {
+      if (typeof discussion !== "string" || discussion === "") throw new TypeError("openDiscussion needs a discussion id");
+      window.parent.postMessage({ type: "peer-spec/open-discussion", discussion: discussion }, "*");
+    },
+
+    /**
+     * Keeps or discards the change a discussion the viewer asked in waits with
+     * (result "ready"), or undoes the one in the files ("applied" or "kept"). Resolves
+     * when it is done; rejects with an Error that says why not (for example: open the
+     * discussion to review a change of several files).
+     */
+    decide: function (discussion, decision) {
+      return exchange({ type: "peer-spec/decision", discussion: discussion, decision: decision });
+    },
+
+    /**
+     * Asks the host to show the viewer full screen, or to leave it; onFullScreen
+     * callbacks hear what the host decided. Does nothing without capabilities.fullScreen.
+     */
+    setFullScreen: function (on) {
+      if (typeof on !== "boolean") throw new TypeError("setFullScreen needs true or false");
+      if (latest === null || latest.capabilities.fullScreen !== true) return;
+      window.parent.postMessage({ type: "peer-spec/full-screen", on: on, path: latest.document.path }, "*");
+    },
+
+    /** Registers a callback for each change of full screen, called with true or false. */
+    onFullScreen: function (callback) {
+      if (typeof callback !== "function") throw new TypeError("onFullScreen needs a function");
+      fullScreenCallbacks.push(callback);
+    },
+
+    /**
      * Keeps `state` (JSON, at most 256 KiB) for the document shown until the app
      * quits; that document's later loads return it as `viewState`. Replaces what
      * was kept before. Does nothing before the first load.
@@ -176,14 +313,40 @@
      * says why there is none. At most 4 requests wait at once.
      */
     request: function (method, params) {
-      return new Promise(function (resolve, reject) {
-        var id = String(nextRequestId++);
-        pending[id] = { resolve: resolve, reject: reject };
-        window.parent.postMessage(
-          { type: "peer-spec/request", id: id, method: method, params: params === undefined ? null : params },
-          "*",
-        );
+      return exchange({ type: "peer-spec/request", method: method, params: params === undefined ? null : params });
+    },
+
+    /**
+     * Changes the document shown as the person's own change, at once and with
+     * no agent turn: the extension's program answers `method` with `params`
+     * (the same rules and limits as request) about the document with
+     * {source, changed, summary?}, and a changed source is written in local
+     * history. Resolves with {changed, change, summary}: `change` is the
+     * history entry for undoEdit, or null when nothing changed; a new load
+     * with the new revision follows. Rejects with an Error that says why
+     * nothing was written (for example the document changed). Needs
+     * capabilities.edit.
+     */
+    edit: function (method, params) {
+      if (latest === null || latest.capabilities.edit !== true) {
+        return Promise.reject(new Error(unavailable.edit));
+      }
+      return exchange({
+        type: "peer-spec/edit", revision: latest.document.revision,
+        method: method, params: params === undefined ? null : params,
       });
+    },
+
+    /**
+     * Undoes the own change `change` (from edit's answer) of the document
+     * shown, as Undo in the app does. Resolves with null; rejects with an
+     * Error that says why not (for example the document changed since, or
+     * another document is shown now).
+     */
+    undoEdit: function (change) {
+      if (typeof change !== "number") throw new TypeError("undoEdit needs a change from edit");
+      if (latest === null) return Promise.reject(new Error(unavailable.edit));
+      return exchange({ type: "peer-spec/undo-edit", path: latest.document.path, change: change });
     },
   };
 

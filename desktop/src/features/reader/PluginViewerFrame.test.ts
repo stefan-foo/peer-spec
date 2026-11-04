@@ -26,7 +26,7 @@ vi.mock("../../ipc/plugins", () => ({
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
 
 const document = { path: "order.demo.yaml", source: "order: value\n", revision: "r1" };
-const viewer = { plugin_id: "event-demo", plugin_name: "Event demo", entry: "viewer.html", requests: true };
+const viewer = { plugin_id: "event-demo", plugin_name: "Event demo", entry: "viewer.html", requests: true, edits: false };
 const request = {
   type: "peer-spec/selection",
   id: "s1",
@@ -94,7 +94,7 @@ it("advertises available actions and bounds pending source actions", async () =>
     );
   });
   expect(reply).toHaveBeenCalledWith(
-    expect.objectContaining({ capabilities: { reference: false, refine: true } }),
+    expect.objectContaining({ capabilities: { reference: false, refine: true, ask: false, fullScreen: false, edit: false } }),
     "*",
   );
   await act(async () => {
@@ -154,7 +154,7 @@ it("updates agent pointing without reloading the document and disables it when s
   );
   view.rerender(h(PluginViewerFrame, { ...props, pointerMode: "own_agent", onRefine: undefined }));
   expect(reply).toHaveBeenLastCalledWith(
-    expect.objectContaining({ pointerMode: null, capabilities: { reference: false, refine: false } }),
+    expect.objectContaining({ pointerMode: null, capabilities: { reference: false, refine: false, ask: false, fullScreen: false, edit: false } }),
     "*",
   );
   view.unmount();
@@ -337,4 +337,130 @@ it("covers a viewer that never says ready with a failure line and Retry, and dro
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("asks the agent in the background, tells the frame its discussions and full screen, and opens only those", async () => {
+  const ask = vi.fn(() => Promise.resolve({ discussion: "c1", conversation: "started" as const }));
+  const open = vi.fn();
+  // The reader refuses a discussion the viewer did not ask in.
+  const decide = vi.fn((discussion: string) =>
+    discussion === "c1" ? Promise.resolve() : Promise.reject(new Error("This viewer didn’t ask in that discussion.")),
+  );
+  const fullScreenRequest = vi.fn();
+  const cooking = { discussion: "c1", state: "cooking" as const, result: null, undo: false };
+  const props = {
+    specificationId: "s1",
+    viewer,
+    title: "Order",
+    document,
+    onAsk: ask,
+    onOpenDiscussion: open,
+    onDecide: decide,
+    onFullScreenRequest: fullScreenRequest,
+  };
+  const view = mount(h(PluginViewerFrame, { ...props, asks: [cooking] }));
+  const frame = query(view.container, "iframe") as HTMLIFrameElement;
+  const target = frame.contentWindow;
+  if (target === null) throw new Error("The viewer has no window.");
+  const reply = vi.spyOn(target, "postMessage");
+  const post = async (data: unknown) => {
+    await act(async () => {
+      await Promise.resolve();
+      window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data }));
+      await Promise.resolve();
+    });
+  };
+  await post({ type: "peer-spec/ready" });
+  expect(reply).toHaveBeenCalledWith(
+    expect.objectContaining({
+      capabilities: { reference: false, refine: false, ask: true, fullScreen: true, edit: false },
+      fullScreen: false,
+      asks: [cooking],
+    }),
+    "*",
+  );
+  // The load carried the discussions and full screen; neither is told again after it.
+  expect(reply).not.toHaveBeenCalledWith(expect.objectContaining({ type: "peer-spec/agent" }), "*");
+  expect(reply).not.toHaveBeenCalledWith(expect.objectContaining({ type: "peer-spec/full-screen" }), "*");
+
+  await post({ ...request, id: "a1", action: "ask", text: "Make it two", conversation: "new" });
+  expect(ask).toHaveBeenCalledWith({ start_utf16: 0, end_utf16: 5, kind: "Text" }, "Make it two", "new");
+  expect(reply).toHaveBeenCalledWith(
+    { type: "peer-spec/response", id: "a1", result: { discussion: "c1", conversation: "started" } },
+    "*",
+  );
+
+  await post({ type: "peer-spec/open-discussion", discussion: "other" });
+  await post({ type: "peer-spec/open-discussion", discussion: "c1" });
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(open).toHaveBeenCalledWith("c1");
+  await post({ type: "peer-spec/decision", id: "d0", discussion: "other", decision: "undo" });
+  expect(reply).toHaveBeenCalledWith(
+    { type: "peer-spec/response", id: "d0", error: { message: "This viewer didn’t ask in that discussion." } },
+    "*",
+  );
+  await post({ type: "peer-spec/decision", id: "d1", discussion: "c1", decision: "undo" });
+  expect(decide).toHaveBeenCalledWith("c1", "undo");
+  expect(reply).toHaveBeenCalledWith({ type: "peer-spec/response", id: "d1", result: null }, "*");
+
+  await post({ type: "peer-spec/full-screen", on: true, path: "other.demo.yaml" });
+  expect(fullScreenRequest).not.toHaveBeenCalled();
+  await post({ type: "peer-spec/full-screen", on: true, path: document.path });
+  expect(fullScreenRequest).toHaveBeenCalledWith(true);
+  reply.mockClear();
+  const applied = { discussion: "c1", state: "done" as const, result: { state: "applied" as const, otherFiles: false }, undo: true };
+  act(() => {
+    view.rerender(h(PluginViewerFrame, { ...props, asks: [applied], fullScreen: true }));
+  });
+  expect(reply).toHaveBeenCalledWith({ type: "peer-spec/full-screen", on: true }, "*");
+  expect(reply).toHaveBeenCalledWith({ type: "peer-spec/agent", ...applied }, "*");
+  // Neither change reloads the document.
+  expect(reply).not.toHaveBeenCalledWith(expect.objectContaining({ type: "peer-spec/load" }), "*");
+
+  // A discussion that leaves the list (resolved, deleted, pushed off) is told closed once.
+  reply.mockClear();
+  act(() => {
+    view.rerender(h(PluginViewerFrame, { ...props, asks: [], fullScreen: true }));
+  });
+  expect(reply).toHaveBeenCalledWith(
+    { type: "peer-spec/agent", discussion: "c1", state: "closed", result: null, undo: false },
+    "*",
+  );
+  expect(reply).toHaveBeenCalledTimes(1);
+  view.unmount();
+});
+
+it("tells the discussions of each document the frame shows, also back on the first one", async () => {
+  const a = { path: "a.demo.yaml", source: "a: 1\n", revision: "ra" };
+  const b = { path: "b.demo.yaml", source: "b: 1\n", revision: "rb" };
+  const onA = { discussion: "ca", state: "done" as const, result: null, undo: false };
+  const props = { specificationId: "s1", viewer, title: "Flow", onAsk: vi.fn() };
+  const view = mount(h(PluginViewerFrame, { ...props, document: a, asks: [onA] }));
+  const frame = query(view.container, "iframe") as HTMLIFrameElement;
+  const target = frame.contentWindow;
+  if (target === null) throw new Error("The viewer has no window.");
+  const reply = vi.spyOn(target, "postMessage");
+  await act(async () => {
+    window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: { type: "peer-spec/ready" } }));
+    await Promise.resolve();
+  });
+  const show = (document: typeof a, asks: (typeof onA)[] | undefined) => {
+    act(() => {
+      view.rerender(h(PluginViewerFrame, { ...props, document, asks }));
+    });
+  };
+  // Another document's discussions are not known yet: its load carries none.
+  show(b, undefined);
+  expect(reply).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "peer-spec/load", document: b, asks: [] }),
+    "*",
+  );
+  show(b, []);
+  reply.mockClear();
+  // Back on the first document, its load carries none until they are read, then each is told.
+  show(a, undefined);
+  expect(reply).toHaveBeenCalledWith(expect.objectContaining({ type: "peer-spec/load", document: a, asks: [] }), "*");
+  show(a, [onA]);
+  expect(reply).toHaveBeenLastCalledWith({ type: "peer-spec/agent", ...onA }, "*");
+  view.unmount();
 });

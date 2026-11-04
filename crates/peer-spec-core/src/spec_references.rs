@@ -592,14 +592,7 @@ impl SpecificationText {
                 result.push(candidate);
             }
         }
-        result.extend(self.files.iter().map(|path| {
-            ReferenceCandidate::new(
-                SpecReferenceTarget::File(path.clone()),
-                path.file_name(),
-                "",
-                path,
-            )
-        }));
+        result.extend(self.files.iter().map(ReferenceCandidate::file));
         result.truncate(MAXIMUM_CANDIDATES);
         Ok(result)
     }
@@ -637,6 +630,11 @@ impl ReferenceCandidate {
             title: title.to_owned(),
             path: path.as_str().to_owned(),
         }
+    }
+
+    /// The reference to the whole file `path`, as the `#` list offers it.
+    pub(crate) fn file(path: &SpecPath) -> Self {
+        Self::new(SpecReferenceTarget::File(path.clone()), path.file_name(), "", path)
     }
 }
 

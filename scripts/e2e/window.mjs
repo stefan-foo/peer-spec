@@ -174,7 +174,9 @@ export class AppWindow {
     await this.send("Runtime.releaseObject", { objectId: result.objectId });
     const frameId = node.frameId;
     if (frameId === undefined) throw new StepFailure(`${JSON.stringify(iframeSelector)} has no document yet.`);
-    const child = [...this.#frames.entries()].find(([, frame]) => frame.targetId === frameId);
+    // A frame that reloaded in a new process is attached again under the same target id before its
+    // old session detaches, and the old one may never answer: take the latest session.
+    const child = [...this.#frames.entries()].findLast(([, frame]) => frame.targetId === frameId);
     if (child !== undefined) return this.#evaluateIn(child[0], expression);
     const contextId = this.#frameContexts.get(frameId);
     if (contextId === undefined) throw new StepFailure(`${JSON.stringify(iframeSelector)} has no script context yet.`);

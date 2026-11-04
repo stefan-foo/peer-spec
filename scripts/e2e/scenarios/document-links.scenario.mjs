@@ -206,7 +206,7 @@ export async function run(app) {
   await window.clickByName("Open in external app", { role: "menuitem" });
   await window.waitUntil("Open in external app to reach the host", async () => (await invocations(window)).length === 1);
   const [external] = await invocations(window);
-  if (external.command !== "open_document_externally" || external.args.relative_path !== "design.md" || external.args.reveal !== false) {
+  if (external.command !== "open_document_externally" || external.args.relative_path !== "design.md" || external.args.destination !== "preferred_editor") {
     throw new StepFailure(`Open in external app sent ${JSON.stringify(external)}.`);
   }
   await window.waitUntil("the menu to close after a choice", async () => (await menuEntries(window)) === null);

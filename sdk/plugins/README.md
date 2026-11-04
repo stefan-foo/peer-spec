@@ -56,6 +56,7 @@ suffix = ".hello.json"
 entry = "viewer/viewer.html"
 requests = true                # optional, default false: the viewer may call PeerSpecViewer.request
 preview_methods = ["analyze"]  # optional, needs requests: the methods answered while the viewer draws one side of a change
+edits = true                   # optional, default false, needs requests: the viewer may change the document (PeerSpecViewer.edit)
 
 [[contributes.validators]]     # Accept waits until the program finds no error in a proposed file
 suffix = ".hello.json"          # must also be claimed by one of this extension's viewers
@@ -67,6 +68,8 @@ text = "This project uses the example viewer (*.hello.json)."   # 1 to 1,000 cha
 ```
 
 - `preview_methods` is a one-line array of at most 16 distinct request methods and needs `requests = true`; see [Review previews](#review-previews).
+- `edits = true` lets the viewer change the documents it draws through its program and needs `requests = true`; see
+  [Changing the document](#changing-the-document). Without it the viewer never edits.
 - `[program]`, `requests = true`, `validators`, `agent_tools` and `agent_notes` need `kind = "program"`. A program
   extension needs `[program]`; viewers are optional.
 - The program for the computer that installs the package must be in it. A package without a program for that computer
@@ -139,7 +142,7 @@ you:
 
 1. The frame posts `{type: "peer-spec/ready"}` to its parent when `viewer.js` starts.
 2. Peer Spec answers with `{type: "peer-spec/load", version: 1, document: {path, source, revision}, appearance, capabilities,
-   pointerMode, viewState, preferences}`, where `appearance` is `"light"` or `"dark"`, and sends it again whenever the
+   pointerMode, viewState, preferences, fullScreen, asks}`, where `appearance` is `"light"` or `"dark"`, and sends it again whenever the
    file's revision or the appearance changes.
 
 ```js
@@ -151,7 +154,7 @@ PeerSpecViewer.onLoad(({ document, appearance }) => {
 
 Messages from any window other than the parent, with another type or another version, are ignored. A callback
 registered after a load already arrived is called at once with the latest one. The load payload is the only input; the
-viewer cannot edit or save the file.
+viewer cannot write the file itself, only change it through its program ([Changing the document](#changing-the-document)).
 
 ### Requests
 
@@ -167,6 +170,41 @@ method, the params and the document's saved text, and answers `{type: "peer-spec
 carrying the message. `method` matches `^[a-z][a-z0-9_.-]{0,63}$`, `params` is JSON of at most 1 MiB, and at most four
 requests wait at once; more are refused at once. A request made while the file changes is refused; ask again after the
 next load.
+
+### Changing the document
+
+A viewer of a program extension that opts in with `edits = true` in its `[[contributes.viewers]]` entry can change the
+document it shows as the person's own change: written at once, with no agent turn, kept in Version history and undoable
+like any edit the person makes in the app. The program computes the new text:
+
+```js
+PeerSpecViewer.onLoad(({ capabilities }) => {
+  renameButton.disabled = !capabilities.edit;
+});
+const { changed, change, summary } = await PeerSpecViewer.edit("rename", { from: "Order", to: "Purchase" });
+// later, for an Undo of your own:
+if (change !== null) await PeerSpecViewer.undoEdit(change);
+```
+
+- `edit(method, params)` posts `{type: "peer-spec/edit", id, revision, method, params}` with the shown revision. Peer
+  Spec runs the program's `request` with that method, the params and the document's saved text, exactly as for
+  `request` (same limits and sandbox). Its `result` must be `{source, changed, summary?}`: the document's whole new text,
+  whether it differs from the text sent, and an optional summary for Version history (at most 200 characters are kept;
+  without one it reads "Changed in ‹extension›"). Any other result is refused with a readable message.
+- When `changed` is true, Peer Spec writes `source` as the person's own change at the shown revision and answers
+  `{changed: true, change, summary}`, where `change` is the Version history entry. A new load with the new revision
+  follows, as for any change of the file. When `changed` is false nothing is written and the answer is
+  `{changed: false, change: null, summary}` (the program's summary or `null`).
+- `undoEdit(change)` posts `{type: "peer-spec/undo-edit", id, path, change}` with the shown document's path and
+  resolves with `null` once the change is undone. It is accepted only for an own change of the shown document; one sent
+  for a document no longer shown is refused.
+- Both reject with a readable message when nothing was written: the document changed since the load (load again and
+  retry), the program's error, a malformed answer, a change already undone. Own changes are not checked by the
+  extension's validator; that review gate applies to agent proposals.
+- Check `capabilities.edit` first. It is true when the viewer opts in with `edits = true` (which needs a program and
+  `requests = true`) and the document takes the person's own changes now; it is false without the opt-in, on older
+  hosts, during a review preview, on a guest's copy of a shared specification and while an agent result for the file is
+  on screen.
 
 ### Review previews
 
@@ -206,8 +244,8 @@ Both default to `null` with an older host.
 ### Referencing source in chat
 
 Viewers can offer source actions for a selected element. The load callback also receives
-`capabilities: {reference, refine}`; use these booleans to enable the corresponding controls. They can change while
-the document revision stays the same. An older host omitting them makes both false.
+`capabilities: {reference, refine, ask, fullScreen}`; use these booleans to enable the corresponding controls. They can
+change while the document revision stays the same. An older host omitting them makes them false.
 
 The load callback also receives optional `pointerMode: "own_agent" | null`. When it is `"own_agent"`,
 activating a diagram element should call `refine` with its source range. Normal selection should continue
@@ -234,6 +272,91 @@ for the normal `peer-spec/response`. The host accepts only its own viewer frame,
 revision, and a nonempty in-bounds UTF-16 range that does not split a surrogate pair. The core validates the source
 revision again before creating a reference or draft. The viewer supplies no quoted text or destination path. These
 actions do not require program requests or grant the frame access to the parent window.
+
+### Asking the agent in the background
+
+`ask` sends the person's request about a passage to their own agent without opening a composer or the Discussions
+panel, so they can keep working in the view while the agent cooks:
+
+```js
+const { discussion, conversation } = await PeerSpecViewer.ask(
+  { start_utf16: start, end_utf16: end },
+  "Move the selected card to the end",
+  { conversation: "continue" }, // or "new"
+);
+// conversation: "continued" (the next message of the ongoing discussion) or "started"
+```
+
+- `"continue"` (the default) goes to the viewer's ongoing discussion of the document: the newest discussion your viewer
+  started on it with `ask` that is not resolved or deleted. The request becomes its next message, with a `#` reference
+  to the passage, so the agent keeps the context. Without one, or after it was resolved, a new discussion starts.
+  `"new"` always starts one. Which discussions a viewer started is kept by Peer Spec, also across restarts.
+- A new discussion is anchored on the passage, goes to the person's own agent with their default model and applies the
+  agent's changes directly (Apply directly); the person undoes them from the change card or from your viewer. A continued
+  discussion keeps its own settings.
+- An empty document has no passage: ask with the empty range `{start_utf16: 0, end_utf16: 0}` to ask about the
+  document as a whole. A new discussion is then a discussion of the specification whose message has a `#` reference to
+  the document instead of an anchor. An empty range in a document with text is refused.
+- `text` must not be blank and has at most 4000 characters. The promise rejects with a readable message when nothing was
+  sent: no agent set up, the document changed, the extension no longer draws it, the person cannot ask the agent in this
+  specification, a turn still cooking in that discussion. Check `capabilities.ask` first; it is false on older hosts,
+  during a review preview and while the person cannot ask the agent.
+- The SDK posts `{type: "peer-spec/selection", id, action: "ask", path, revision, selection, text, conversation}`; the
+  answer's `result` is `{discussion, conversation}`.
+
+Peer Spec then tells the frame about every discussion the viewer asked in on the document:
+
+```js
+PeerSpecViewer.onLoad(({ asks }) => drawChips(asks)); // newest first
+PeerSpecViewer.onAgent((ask) => updateChip(ask));
+// ask: {discussion, state: "cooking" | "done" | "failed" | "stopped" | "closed",
+//       result: null | {state: "ready" | "applied" | "kept" | "discarded" | "undone", otherFiles}, undo}
+```
+
+`peer-spec/agent` (`{type: "peer-spec/agent", discussion, state, result, undo}`) arrives whenever one of them changes
+from what the last load or message said; it never comes with a load, and a load's `asks` is not repeated as messages.
+`state` is the agent's turns: `cooking` while one runs or waits, otherwise how the latest ended. `result` is the
+discussion's newest change: `applied` when the agent changed the files directly, `ready` when it waits for Keep or
+Discard (the person switched the discussion to Review first), then `kept`, `discarded` or `undone`. `undo` is true while
+Peer Spec can take that change back from the files. State `closed` (with `result: null`, `undo: false`) says the
+discussion is no longer listed: it was resolved or deleted, or newer ones pushed it off the list. The SDK then drops it
+from the latest load's `asks`; drop its chip too.
+
+```js
+PeerSpecViewer.openDiscussion(discussion); // shows it in the Discussions panel (the person's choice)
+await PeerSpecViewer.decide(discussion, "undo"); // or "keep" / "discard" for a ready change
+```
+
+`openDiscussion` posts `{type: "peer-spec/open-discussion", discussion}`; `decide` posts `{type: "peer-spec/decision", id,
+discussion, decision}` and resolves with `null`. Both work only for discussions the viewer asked in on the shown
+document. `decide` rejects with the reason when the change has to be decided in the discussion instead: a change of
+several files, a file edited since the agent's turn (Undo then asks Keep mine or Restore there), or one already decided.
+
+### Full screen
+
+A viewer can offer full screen, as design mode does: the window then shows only the viewer, without the navigator, the
+document bar and the docked Discussions panel, which floats over the viewer when opened (title bar button,
+Ctrl+Shift+D, or `openDiscussion`).
+
+```js
+let isFullScreen = false;
+PeerSpecViewer.onLoad(({ capabilities, fullScreen }) => {
+  isFullScreen = fullScreen;
+  fullScreenButton.hidden = !capabilities.fullScreen;
+});
+PeerSpecViewer.onFullScreen((on) => {
+  isFullScreen = on;
+});
+fullScreenButton.onclick = () => PeerSpecViewer.setFullScreen(!isFullScreen);
+```
+
+`setFullScreen(on)` posts `{type: "peer-spec/full-screen", on, path}` with the shown document's path (one for a document
+no longer shown is ignored); Peer Spec decides and answers `{type: "peer-spec/full-screen", on}` when it changes from
+what the last load said (`onFullScreen`), and every load carries `fullScreen`. The host's full screen command (F11 on
+Windows and Linux, Ctrl+Cmd+F on macOS) and Escape outside the frame work too, but keys pressed inside the frame never
+reach Peer Spec: handle F11 and Ctrl+Cmd+F yourself with `setFullScreen(!fullScreen)`, and Escape with
+`setFullScreen(false)` after your own menus and dialogs have taken it. Full screen ends when the person shows another
+document or its source. It does nothing without `capabilities.fullScreen`.
 
 ### peer-spec.css
 

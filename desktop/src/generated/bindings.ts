@@ -4531,6 +4531,14 @@ export type PluginViewer = {
 	entry: string,
 	/**  Whether the viewer may ask its program ([`Workbench::plugin_request`]). */
 	requests: boolean,
+	/**
+	 *  Whether the viewer may change the document as the person's own change through its
+	 *  program ([`Workbench::edit_from_viewer`]): its manifest opts in (`edits = true`, which
+	 *  needs `requests`) and the own-change rules admit the document now
+	 *  (`own_changes::refusal`). Decided for a read document ([`crate::DocumentSnapshot::viewer`]);
+	 *  false in inventories and on the review page.
+	 */
+	edits: boolean,
 };
 
 /**
@@ -6899,6 +6907,118 @@ export type VersionHistory = {
 	entries: VersionEntry[],
 	oldest: OldestVersion | null,
 };
+
+/**  One open discussion a viewer started on a document. */
+export type ViewerAsk = {
+	conversation_id: string,
+	turn: ViewerAskTurn,
+	/**  `None` until the agent made a change. */
+	result: ViewerAskResult | null,
+	/**  What the viewer may decide on `result` now. */
+	decisions: ViewerAskDecisions,
+};
+
+/**  The decisions a viewer may ask for on the newest change of one of its discussions. */
+export type ViewerAskDecisions = {
+	/**
+	 *  Keep: the change waits for review and changes only the viewer's document (a change of
+	 *  other files is reviewed in the discussion).
+	 */
+	keep: boolean,
+	/**  Discard: the change waits for review. */
+	discard: boolean,
+	/**  Undo, and how: the change is in the files; `None` when there is nothing to undo. */
+	undo: ViewerUndo | null,
+};
+
+/**  What a viewer's request did. */
+export type ViewerAskReceipt = {
+	conversation_id: string,
+	/**  The request was the next message of an existing discussion, not a new discussion's first. */
+	continued: boolean,
+	submission: SubmitReceipt,
+};
+
+/**
+ *  A viewer's request for your own agent about a passage of the document it shows.
+ * 
+ *  On the interface wire every field is required and unknown fields are refused.
+ */
+export type ViewerAskRequest = {
+	/**  A UUID the interface chooses; repeating it with the same request returns the same receipt. */
+	submission_id: string,
+	specification_id: string,
+	/**  The extension whose viewer shows the document. */
+	plugin_id: string,
+	relative_path: string,
+	/**  The revision the viewer shows; another one is refused. */
+	expected_revision: string,
+	/**
+	 *  A nonempty passage of that revision, or the empty range at the start of an empty document
+	 *  for the document as a whole.
+	 */
+	selection: DocumentSelection,
+	/**  The person's request: not blank, at most [`MAXIMUM_ASK_CHARACTERS`]. */
+	text: string,
+	conversation: ViewerConversation,
+};
+
+/**  The newest change of a viewer's discussion. */
+export type ViewerAskResult = {
+	proposal_id: string,
+	state: ViewerResultState,
+	/**  It changes files other than the viewer's document, so Keep opens its review first. */
+	other_files: boolean,
+};
+
+/**  The agent's turns of a viewer's discussion, as the viewer shows them. */
+export type ViewerAskTurn = 
+/**  A turn runs or waits in the queue. */
+"cooking" | 
+/**  The latest turn completed, or none ran. */
+"done" | 
+/**  The latest turn failed or was interrupted. */
+"failed" | 
+/**  The person stopped the latest turn. */
+"stopped";
+
+/**  Which discussion a viewer's request goes to. */
+export type ViewerConversation = 
+/**  The viewer's ongoing discussion of the document, or a new one when there is none. */
+"continue" | 
+/**  Always a new discussion. */
+"new";
+
+/**  What a viewer's edit did. */
+export type ViewerEditReceipt = {
+	/**  The program changed the document and the change was written. */
+	changed: boolean,
+	/**
+	 *  The local history entry of the written change, for `undo_edit_from_viewer`; `None` when
+	 *  nothing changed.
+	 */
+	change: number | null,
+	/**  The entry's summary when the document changed; otherwise the program's summary, if any. */
+	summary: string | null,
+};
+
+/**  What became of the newest change of a viewer's discussion. */
+export type ViewerResultState = 
+/**  It waits for Keep or Discard (Review first). */
+"ready" | 
+/**  The agent applied it in place (Apply directly); Undo takes it back. */
+"applied" | 
+/**  It was accepted after review. */
+"kept" | "discarded" | 
+/**  It was undone or reverted. */
+"undone";
+
+/**  How the newest change of a viewer's discussion is taken back from the files. */
+export type ViewerUndo = 
+/**  Undo of the agent's turn: the change was applied in place ([`ViewerResultState::Applied`]). */
+"undo_turn" | 
+/**  A revert of the change kept after review ([`ViewerResultState::Kept`]). */
+"revert";
 
 /**  The web engine this build runs, for About and diagnostics (D31). */
 export type WebEngineInfo = {
