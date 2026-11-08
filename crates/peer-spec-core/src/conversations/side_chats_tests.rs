@@ -135,6 +135,65 @@ fn version(fixture: &Fixture, conversation_id: &str) -> i64 {
     )
 }
 
+#[test]
+fn side_chats_use_the_last_model_choice_even_from_an_older_parent() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let parent = fixture.discussion("Parent question");
+    let reply = app
+        .start_reply_draft(&parent.conversation_id, &id())
+        .unwrap();
+    let parent_model = InlineChatDefaults {
+        model: ModelRef::codex("parent-model"),
+        reasoning_effort: "high".into(),
+    };
+    app.save_composer_preferences(
+        &reply.id,
+        ComposerPreferences {
+            model: Some(parent_model.clone()),
+            mode: Some(crate::agent::AgentMode::AutoReview),
+            ..reply.composer_preferences
+        },
+    )
+    .unwrap();
+    let earlier = side_chat(app, &parent);
+    let another = fixture.discussion("Another question");
+    let reply = app
+        .start_reply_draft(&another.conversation_id, &id())
+        .unwrap();
+    let last_model = InlineChatDefaults {
+        model: ModelRef::codex("last-model"),
+        reasoning_effort: "low".into(),
+    };
+    app.save_composer_preferences(
+        &reply.id,
+        ComposerPreferences {
+            model: Some(last_model.clone()),
+            ..reply.composer_preferences
+        },
+    )
+    .unwrap();
+    let latest = side_chat(app, &parent);
+    assert_eq!(latest.composer_preferences.model, Some(last_model));
+    assert_eq!(
+        latest.composer_preferences.mode,
+        Some(crate::agent::AgentMode::AutoReview)
+    );
+    assert_eq!(
+        app.read_draft(&earlier.id)
+            .unwrap()
+            .composer_preferences
+            .model,
+        Some(parent_model.clone())
+    );
+    // An older store may have a parent's explicit model without a discussion seed yet.
+    std::fs::remove_file(fixture.root.join("state/inline-chat-defaults.json")).unwrap();
+    assert_eq!(
+        side_chat(app, &parent).composer_preferences.model,
+        Some(parent_model)
+    );
+}
+
 /// REQ-253.2–4, D21: a side chat starts as a live composer of the parent's specification with
 /// your agent and the parent's model and automatic-apply choice; while empty it is stored
 /// nowhere; the first non-blank save keeps its link, a blank save forgets it again and the next

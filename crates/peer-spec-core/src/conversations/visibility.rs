@@ -246,7 +246,7 @@ impl Workbench {
             visibility,
             ..draft
         };
-        // A side chat keeps its choices: it goes to your agent with the parent's model (REQ-253.2).
+        // A side chat keeps its recipient, model and inherited access choices when visibility changes.
         if !side_chat {
             changed.composer_preferences = self.new_draft_preferences(&transaction, &changed)?;
         }
