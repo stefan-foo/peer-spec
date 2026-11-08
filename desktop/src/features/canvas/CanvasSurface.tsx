@@ -15,7 +15,7 @@ import { postToDesignFrame } from "../../ipc/design";
 import { AreaLayer } from "../design/AreaLayer";
 import { useDesignMode } from "../design/DesignMode";
 import { elementOf } from "../design/designSelection";
-import { CookingMarker, ResultBar } from "../design/ResultBar";
+import { ResultBar } from "../design/ResultBar";
 import { SelectionDialog } from "../design/SelectionDialog";
 import type { SelectionAction } from "../design/SelectionMenu";
 import { Tray } from "../design/Tray";
@@ -907,7 +907,6 @@ function CanvasView({
             sides={{ side: result.side, onSide: result.setSide }}
           />
         )}
-        {result.cooking && <CookingMarker style={cookingStyle} />}
         {history.historyOpen && (
           <VersionHistoryPanel
             documentName={path}
@@ -1012,8 +1011,6 @@ const resultBarStyle: CSSProperties = {
   marginInline: "auto",
   width: "fit-content",
 };
-/** The "Cooking" marker of a request sent from the canvas, where its result will show. */
-const cookingStyle: CSSProperties = { ...resultBarStyle, top: 20 };
 const noVariant = (): void => undefined;
 
 const noScreens: never[] = [];

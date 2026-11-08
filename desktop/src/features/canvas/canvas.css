@@ -856,7 +856,7 @@
 }
 
 .canvas-stage[data-capturing] .canvas-result-marks,
-.canvas-body[data-capturing] :is(.design-result-bar, .design-result-failure, .design-cooking) {
+.canvas-body[data-capturing] :is(.design-result-bar, .design-result-failure) {
   visibility: hidden;
 }
 

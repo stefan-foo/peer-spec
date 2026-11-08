@@ -462,8 +462,9 @@ impl CaptureWindow {
         };
         // The device scale is emulated as 1, so the clip's scale gives the CSS size.
         let plan = super::CapturePlan::new(&clip, 1.0)?;
+        let surface = self.engine.surface()?;
         Ok(super::capture_screen(&plan, |request| {
-            self.engine.screenshot(request)
+            surface.screenshot(request)
         })?)
     }
 

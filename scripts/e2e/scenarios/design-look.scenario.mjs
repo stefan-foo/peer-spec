@@ -62,7 +62,12 @@ export async function run(app) {
   check(text?.text === `${SELECT} at 800 × 600`, `The look's text reads ${JSON.stringify(text)}.`);
 
   // The settled work line lists the look with the stored picture's thumbnail.
-  await window.evaluateInFrame(TRANSCRIPT, `document.querySelector(".discussion-work-toggle").click()`);
+  await window.waitUntil("the settled work control", () => window.evaluateInFrame(TRANSCRIPT, `(() => {
+    const toggle = document.querySelector(".discussion-work-toggle");
+    if (toggle === null) return false;
+    if (!document.querySelector(".discussion-work.is-expanded")) toggle.click();
+    return true;
+  })()`).catch(() => false), { timeout: 20_000 });
   const row = await window.waitUntil("the look row with its thumbnail", async () => window.evaluateInFrame(TRANSCRIPT, `(() => {
     const item = document.querySelector(".discussion-work.is-expanded li.work-look");
     const button = item?.querySelector(":scope > button.work-look-image");
