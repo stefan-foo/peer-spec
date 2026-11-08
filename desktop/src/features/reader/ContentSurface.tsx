@@ -475,6 +475,7 @@ export function ContentSurface({
   // message, or a composer that grows and shrinks the view, does not push the end out of sight.
   // Set by the reader's scrolling in the shown document; a newly shown document starts unset.
   const followingEnd = useRef(false);
+  const viewportHeight = useRef<number | null>(null);
   const followsEnd = startAt === "end";
   const keepEndInView = useCallback(() => {
     const scroller = scrollerRef.current;
@@ -548,7 +549,7 @@ export function ContentSurface({
         updateTrailingSpace();
       }
       // A transcript read at its end follows what was added to it.
-      if (height !== null && restoring.current === null && followingEnd.current) {
+      if (restoring.current === null && followingEnd.current) {
         keepEndInView();
         return;
       }
@@ -574,8 +575,10 @@ export function ContentSurface({
     const scroller = scrollerRef.current;
     const shown = renderedRef.current;
     const gate = renderGate.current;
-    // Also while a render settles: opening a transcript at its end is such a scroll.
-    if (scroller !== null) followingEnd.current = followsEnd && atScrollEnd(scroller);
+    // A resize can emit a scroll before ResizeObserver keeps the end in view. Preserve the
+    // follow state until it handles that layout change instead of treating it as reader input.
+    if (scroller !== null && scroller.clientHeight === viewportHeight.current)
+      followingEnd.current = followsEnd && atScrollEnd(scroller);
     if (
       scroller !== null &&
       shown !== null &&
@@ -636,6 +639,7 @@ export function ContentSurface({
     const scroller = scrollerRef.current;
     if (scroller === null) return;
     const observer = new ResizeObserver(() => {
+      viewportHeight.current = scroller.clientHeight;
       updateTrailingSpace();
       keepEndInView();
       syncViewport();
@@ -1443,7 +1447,9 @@ export function ContentSurface({
         {/* A new frame takes a moment to start before it draws anything. */}
         {!hidden && content !== null && rendered === null && (
           <div className="content-surface-loading">
-            <LoadingStatus>{readingKind === "discussion" ? "Loading discussion…" : "Loading document…"}</LoadingStatus>
+            <LoadingStatus>
+              {readingKind === "discussion" ? "Loading discussion…" : "Loading document…"}
+            </LoadingStatus>
           </div>
         )}
         {discussions !== undefined && !hidden && (
