@@ -639,22 +639,31 @@ fn wait_for_steering(
 /// `end_turn` response delivers it: the follow-up is posted into the discussion.
 #[test]
 fn steer_mid_turn_is_delivered_by_its_end_turn_response() {
+    let shot = crate::agent::capture::attachments::tests::png(64, 64);
     let marker = std::env::temp_dir().join(format!("peer-acp-steer-{}", uuid::Uuid::new_v4()));
-    let provider = FakeAgent::new(steering_script(
-        &marker,
-        json!([
-            chunk("First. "),
-            {"read":"frame"},
-            chunk("Steered."),
-            {"emit":{"id":5,"result":{"stopReason":"end_turn"}}},
-            {"respond":{"stopReason":"end_turn"}}
-        ]),
+    let provider = FakeAgent::new(with_image_prompts(
+        steering_script(
+            &marker,
+            json!([
+                chunk("First. "),
+                {"read":"frame"},
+                chunk("Steered."),
+                {"emit":{"id":5,"result":{"stopReason":"end_turn"}}},
+                {"respond":{"stopReason":"end_turn"}}
+            ]),
+        ),
+        true,
     ));
     let run_id = running_turn(&provider);
     let request = uuid::Uuid::new_v4().to_string();
     let receipt = provider
         .app
-        .steer_text(&run_id, &request, "Also check the README.")
+        .steer_attached_text(
+            &run_id,
+            &request,
+            "Also check the README.",
+            &[("shot.png", &shot), ("notes.md", b"# Notes")],
+        )
         .unwrap();
     let finished = provider.wait(&run_id, |run| !run.status.is_active());
     assert_eq!(
@@ -666,6 +675,16 @@ fn steer_mid_turn_is_delivered_by_its_end_turn_response() {
     let delivered = provider.app.agent_steering(&request).unwrap().unwrap();
     assert_eq!(delivered.status, AgentSteeringStatus::Delivered);
     let prompts = prompts(&provider);
+    assert_eq!(
+        prompts[1]["params"]["prompt"][1],
+        json!({"type":"image","mimeType":"image/png","data":crate::agent::providers::base64::encode(&shot)})
+    );
+    assert!(
+        prompts[1]["params"]["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("2-notes.md")
+    );
     assert_eq!(prompts[1]["params"]["sessionId"], "oc-session");
     assert!(
         prompts[1]["params"]["prompt"][0]["text"]
@@ -677,9 +696,13 @@ fn steer_mid_turn_is_delivered_by_its_end_turn_response() {
         .app
         .list_messages(&provider.fixture.conversation_id, 0)
         .unwrap();
-    assert!(messages.iter().any(
-        |message| message.id == receipt.message_id && message.body == "Also check the README."
-    ));
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.id == receipt.message_id
+                && message.body == "Also check the README."
+                && message.attachments.len() == 2)
+    );
     assert!(
         messages
             .iter()
@@ -716,6 +739,54 @@ fn the_first_prompt_of_a_context_carries_the_stable_instructions() {
     );
     assert!(texts[0].contains(crate::agent::continuity::DEVELOPER_INSTRUCTIONS));
     assert!(!texts[1].contains("peerspec_instructions"), "{}", texts[1]);
+}
+
+#[test]
+fn steering_an_image_to_a_session_without_image_support_is_definitely_unsent() {
+    let provider = FakeAgent::new(script(
+        json!([chunk("Working."), {"read":"frame"}, {"stall":true}]),
+    ));
+    let run_id = running_turn(&provider);
+    let request = uuid::Uuid::new_v4().to_string();
+    let shot = crate::agent::capture::attachments::tests::png(64, 64);
+    let receipt = provider
+        .app
+        .steer_attached_text(&run_id, &request, "Look", &[("shot.png", &shot)])
+        .unwrap();
+    let rejected = wait_for_steering(&provider, &request, AgentSteeringStatus::Rejected);
+    assert!(
+        rejected
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("can't read images")
+    );
+    assert_eq!(
+        prompts(&provider).len(),
+        1,
+        "only the original prompt reached the provider"
+    );
+    let messages = provider
+        .app
+        .list_messages(&provider.fixture.conversation_id, 0)
+        .unwrap();
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.id == receipt.message_id)
+    );
+    let follow_ups = provider
+        .app
+        .list_follow_ups(&provider.fixture.conversation_id)
+        .unwrap();
+    assert_eq!(
+        follow_ups.follow_ups[0].state,
+        crate::agent::FollowUpState::Waiting
+    );
+    assert_eq!(follow_ups.follow_ups[0].attachments.len(), 1);
+    provider.app.stop_agent(&run_id).unwrap();
+    let stopped = provider.wait(&run_id, |run| !run.status.is_active());
+    assert_eq!(stopped.status, AgentRunStatus::Stopped);
 }
 
 /// An error response to the steer prompt means the agent did not take it: the request is

@@ -308,6 +308,7 @@ pub(in crate::agent) fn turn(
         dirty: false,
         interrupt: None,
         steering: Steering::default(),
+        image_input,
         initialized: false,
         own_started: false,
         acknowledged: false,
@@ -407,8 +408,16 @@ fn user_message(
 /// (its bytes inline, base64), then the text. Files that are not images are only listed in the
 /// text, by path.
 fn content(capture: &Capture, text: String) -> Result<Vec<Value>, WorkbenchError> {
+    image_content(&capture.image_inputs()?, text)
+}
+
+/// Images precede text in both a new turn and a steering message.
+fn image_content(
+    images: &[crate::agent::capture::attachments::ImageInput],
+    text: String,
+) -> Result<Vec<Value>, WorkbenchError> {
     let mut blocks = Vec::new();
-    for image in capture.image_inputs()? {
+    for image in images {
         let bytes = std::fs::read(&image.path)?;
         blocks.push(image_block(&image.media_type, &bytes));
     }
@@ -777,6 +786,8 @@ struct Live<'a> {
     /// When the interrupt was sent, with the stop that caused it.
     interrupt: Option<(Instant, WorkbenchError)>,
     steering: Steering,
+    /// The selected model's discovered image support, retained for later steering messages.
+    image_input: InputSupport,
     /// This turn's `system/init` was verified (it repeats every turn of a process).
     initialized: bool,
     /// The turn's message reported `started`, or the `result` named it: the delivery evidence.
@@ -1466,11 +1477,39 @@ impl Live<'_> {
                 Some(steering::Pulled::Send(delivery)) => delivery,
             };
             let id = delivery.receipt.request_id;
+            let content = (|| {
+                let folder = turn_folder::folder(state.directory(), &run.context_id)?;
+                let files = crate::agent::capture::attachments::prepare_steering(
+                    state.directory(),
+                    &folder.context.join("steering").join(&id),
+                    &delivery.body,
+                    &delivery.attachments,
+                )?;
+                if !files.images.is_empty() && self.image_input == InputSupport::Unsupported {
+                    return Err(crate::agent::images_unreadable(
+                        "The selected Claude Code model",
+                    ));
+                }
+                image_content(&files.images, files.text)
+            })();
+            let content = match content {
+                Ok(content) => content,
+                Err(error) => {
+                    self.settle(
+                        state,
+                        run,
+                        &id,
+                        AgentSteeringStatus::Rejected,
+                        &error.to_string(),
+                    );
+                    continue;
+                }
+            };
             let message = json!({
                 "type": "user",
                 "uuid": id,
                 "priority": "next",
-                "message": {"role": "user", "content": [{"type": "text", "text": delivery.body}]},
+                "message": {"role": "user", "content": content},
                 "parent_tool_use_id": null,
                 "session_id": "",
             });

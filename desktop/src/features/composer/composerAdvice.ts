@@ -106,12 +106,14 @@ export function attachmentsBlockedReason(snapshot: Pick<ComposerSnapshot, "state
 /**
  * Why the selected model cannot read the images the draft holds, or `null` (the core's `image_input` is
  * `Unsupported` only when it knows; `Unknown` does not block). Such a message to your agent is not sent, and the
- * image tiles show this as a warning. `modelName` is the selected model's name.
+ * image tiles show this as a warning. A running turn validates its own model on delivery: the
+ * composer's selection only applies to a later turn. `modelName` is the selected model's name.
  */
 export function imagesBlockedReason(
-  snapshot: Pick<ComposerSnapshot, "draft" | "state">,
+  snapshot: ComposerSnapshot,
   modelName: string,
 ): string | null {
+  if (steersTurn(snapshot) && !asksBesideTurn(snapshot)) return null;
   const unreadable =
     snapshot.state?.image_input === "Unsupported" && snapshot.draft.attachments.some(isImageAttachment);
   return unreadable ? `${modelName} can’t read images` : null;
@@ -139,7 +141,7 @@ export function discussionTurnRunId(
 
 /**
  * Whether the next message to your agent meets the discussion’s turn in progress: it then waits for
- * the turn as a follow-up (Enter) or steers it (Steer now) instead of starting or queuing another,
+ * the turn as a follow-up or steers it instead of starting or queuing another,
  * whatever the editing mode.
  */
 export function steersTurn(snapshot: ComposerSnapshot): boolean {
@@ -263,7 +265,7 @@ function helpFor(snapshot: ComposerSnapshot, reason: string | null): string {
 
 /**
  * Whether the message can steer the discussion’s running turn now instead of waiting for it
- * (the primary modifier with Enter): while a send is possible, the message is no ask (an ask
+ * (Enter or Send): while a send is possible, the message is no ask (an ask
  * runs beside the turn) and the turn’s session takes
  * messages (`steerUnavailable` is the reason it does not: the core’s, or that a stop is under
  * way). A turn not taking messages yet refuses in the core, which keeps the draft.
@@ -278,8 +280,7 @@ export function canSteerNow(
     !advice.resume &&
     steersTurn(snapshot) &&
     !asksBesideTurn(snapshot) &&
-    steerUnavailable === null &&
-    snapshot.draft.attachments.length === 0
+    steerUnavailable === null
   );
 }
 
@@ -287,16 +288,16 @@ export function canSteerNow(
 export interface SendKeys {
   /** Enter on its own (Return on a Mac). */
   enter: string;
-  /** The primary modifier with Enter, which steers the running turn. */
-  steer: string;
+  /** The primary modifier with Enter, which queues behind the running turn. */
+  queue: string;
   /** Shift with Enter, which adds a line. */
   lineBreak: string;
 }
 
 /**
- * Send's tooltip. During the discussion’s turn it names both actions: the message is queued for the
- * next turn, and, when the turn takes messages now (`steerable`), it can steer the turn instead.
- * Attachments say why they only queue. A disabled Send says why, in the advice's own words.
+ * Send's tooltip. During the discussion’s turn it names both actions: the message steers the
+ * turn when it takes messages now (`steerable`), or queues for the next turn with the modifier.
+ * A disabled Send says why, in the advice's own words.
  */
 export function sendTooltip(
   advice: SendAdvice,
@@ -308,10 +309,8 @@ export function sendTooltip(
   if (advice.resume) return `${advice.help} (${keys.enter})`;
   if (!steersTurn(snapshot) || asksBesideTurn(snapshot))
     return `${advice.help} (${keys.enter}); ${keys.lineBreak} adds a line`;
-  const lines = [`${advice.help} (${keys.enter})`];
-  if (steerable) lines.push(`Steer now (${keys.steer})`);
-  else if (snapshot.draft.attachments.length > 0) lines.push("Attachments can’t steer a running turn");
-  return lines.join("\n");
+  if (steerable) return `Steer now (${keys.enter})\nQueue for the next turn (${keys.queue})`;
+  return `${advice.help} (${keys.enter})`;
 }
 
 const resumeHelp = "Continue conversation: your agent responds to what was written since";
