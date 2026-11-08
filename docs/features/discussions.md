@@ -138,6 +138,12 @@ Validation: from `desktop/`, `npx vitest run src/features/discussions src/featur
 
 ## Desktop message box
 
+Changing a discussion's model or reasoning level also sets the initial choice for new discussions
+on this device, including project chats, specification chats and inline discussions. The choice
+survives restarting the app. Existing discussions and saved drafts keep their own choices; side
+chats still start with their parent's choices. Access settings remain independent.
+Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core conversations::preferences::tests`.
+
 One **To** control decides who the next message goes to. There is no Comment, Ask or Edit control, no agent tag and no "@ Agent" button, and nothing else decides whether an agent runs. It is the grey part of the send pill (see **The composer row**): a compact text button with a menu headed **Send to**: **Chat** (named **Note** while only you read the discussion), **Your agent** and, in a shared discussion, every other person's agent ("Anna's agent"). Another person's agent is always listed; while it cannot be reached it is greyed out with the reason ("Anna is offline", "Anna has not brought an agent here yet"), and a message to it is refused with that reason. Agent chips use their owner's colour only in shared discussions. In a discussion only you read, Your agent is neutral like the agent's messages; Chat/Note is always neutral. Agents are named in text, never with an avatar. While To is an agent, **Answer only** (the menu form of `/ask`) is a checkbox under the list, and Send shows a question mark in place of the arrow while it is on. A project discussion always goes to your agent, so its chip offers nothing else; the start composers of Home and project pages have no chip.
 
 The agent decides whether a message asks or instructs. A clear instruction goes straight to a change card; a question gets an answer, which may offer the change as a suggested reply (see **Suggested replies**). No tag or mode decides this: `/ask` is the one way to say "answer only, never change".
