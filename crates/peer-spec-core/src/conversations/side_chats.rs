@@ -415,7 +415,8 @@ impl Workbench {
     /// discussion `parent_conversation_id`, about `excerpt` (REQ-253), without creating durable
     /// data: it stays in memory until its first non-blank save, which saves its link with it
     /// (D21). The side chat belongs to the parent's specification or project, has no document
-    /// anchor, goes to your agent with the parent's model and automatic-apply choice, and is
+    /// anchor, goes to your agent with the last saved discussion model (the parent's when no
+    /// model seed has been saved) and the parent's access choices, and is
     /// visible to you only when the specification offers the choice or the parent is visible to
     /// you only (D10); otherwise it is visible to everyone. The core names the new draft.
     ///
@@ -461,7 +462,8 @@ impl Workbench {
         let mut draft = Draft {
             composer_preferences: ComposerPreferences {
                 to: ComposerRecipient::OwnAgent,
-                model: parent_preferences.model,
+                model: crate::preferences::inline_chat_defaults_at(self.core.directory())?
+                    .or(parent_preferences.model),
                 // The mode and specification changes carry over; "Allow for this discussion"
                 // belongs to the parent.
                 mode: parent_preferences.mode,
