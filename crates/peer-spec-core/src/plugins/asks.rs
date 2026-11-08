@@ -20,8 +20,9 @@
 //!   chosen is still the viewer's ongoing one, so two requests sent at once never start two.
 //! - **Refusals.** A refused request leaves nothing behind: the draft it prepared is discarded.
 //! - **State.** [`Workbench::viewer_asks`] derives what the viewer shows for each such
-//!   discussion from its runs and its newest proposal, with the decisions the viewer may ask for
-//!   on that change; nothing of it is stored.
+//!   discussion from its latest discussion turn and that turn's committed result, with the
+//!   decisions the viewer may ask for on that change; nothing of it is stored. Answer-only asks
+//!   beside a turn do not replace its result.
 //!
 //! Dependency direction: uses `conversations` (drafts and preferences), `agent::submission`
 //! (posting and acting), `ask_context` (original selected source), `review` (proposal records)
@@ -173,7 +174,7 @@ pub enum ViewerResultState {
     Undone,
 }
 
-/// The newest change of a viewer's discussion.
+/// The change committed by the latest turn of a viewer's discussion.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -237,7 +238,7 @@ impl ViewerAskDecisions {
 pub struct ViewerAsk {
     pub conversation_id: String,
     pub turn: ViewerAskTurn,
-    /// `None` until the agent made a change.
+    /// `None` while a request runs or waits, or when its latest discussion turn made no change.
     pub result: Option<ViewerAskResult>,
     /// What the viewer may decide on `result` now.
     pub decisions: ViewerAskDecisions,
@@ -555,8 +556,9 @@ impl Workbench {
     }
 
     /// The open discussions the viewer of extension `plugin_id` started on `relative_path`,
-    /// newest first (at most eight), each with its agent's turns and its newest change. Reads
-    /// only.
+    /// newest first (at most eight), each with its latest discussion turn and that turn's
+    /// committed change, if any. A running or queued request exposes no earlier change.
+    /// Answer-only asks beside a turn do not replace its result. Reads only.
     pub fn viewer_asks(
         &self,
         specification_id: &str,
@@ -568,14 +570,17 @@ impl Workbench {
             "SELECT v.conversation_id, ({cooking} OR EXISTS(
                     SELECT 1 FROM discussion_follow_ups f WHERE f.conversation_id=c.id
                     AND f.hold_reason IS NULL)),
-                    (SELECT json_extract(r.snapshot,'$.status') FROM agent_runs r
-                      WHERE r.conversation_id=c.id ORDER BY r.ordinal DESC LIMIT 1),
-                    (SELECT p.id FROM proposals p WHERE p.conversation_id=c.id AND p.origin<>'revert'
-                      ORDER BY p.ordinal DESC LIMIT 1)
+                    json_extract(latest_run.snapshot,'$.status'), p.id
              FROM viewer_discussions v JOIN conversations c ON c.id=v.conversation_id
+             LEFT JOIN agent_runs latest_run ON latest_run.id=(
+                 SELECT r.id FROM agent_runs r WHERE r.conversation_id=c.id AND {discussion_turn}
+                 ORDER BY r.ordinal DESC LIMIT 1)
+             LEFT JOIN agent_result_receipts result ON result.run_id=latest_run.id
+             LEFT JOIN proposals p ON p.id=result.proposal_id AND p.origin<>'revert'
              WHERE {OPEN_VIEWER_DISCUSSION}
              ORDER BY v.ordinal DESC LIMIT {LISTED_ASKS}",
             cooking = *crate::design::results::COOKING,
+            discussion_turn = crate::agent::DISCUSSION_TURN,
         ))?;
         let rows = query
             .query_map(params![specification_id, relative_path, plugin_id], |row| {
@@ -599,6 +604,7 @@ impl Workbench {
                     }
                 };
                 let result = proposal
+                    .filter(|_| !cooking)
                     .map(|proposal_id| {
                         let (summary, entries) =
                             crate::review::proposal_record(&reads, &proposal_id)?;
