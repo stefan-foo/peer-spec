@@ -5,7 +5,10 @@
 //! test-only fake provider, which asks a question and takes its answer as an edit script.
 use super::*;
 use crate::ProjectTrust;
-use crate::agent::{AgentAnswer, AgentRun, AgentRunStatus, ModelRef, ProviderKind, SubmitAction};
+use crate::agent::{
+    AgentAnswer, AgentRun, AgentRunStatus, EditingMode, ModelRef, ProviderKind, SubmitAction,
+    SubmitReceipt,
+};
 use crate::domain::SourceSpanKind;
 use crate::plugins::package::tests::{TestEntry, manifest_text, zip_of};
 use crate::preferences::InlineChatDefaults;
@@ -157,7 +160,11 @@ impl Fixture {
     }
 
     /// A request about the empty document as a whole: the empty range at its start.
-    fn empty_document_request(&self, text: &str, conversation: ViewerConversation) -> ViewerAskRequest {
+    fn empty_document_request(
+        &self,
+        text: &str,
+        conversation: ViewerConversation,
+    ) -> ViewerAskRequest {
         ViewerAskRequest {
             relative_path: EMPTY_DOCUMENT.into(),
             expected_revision: self
@@ -182,7 +189,7 @@ impl Fixture {
             .unwrap()
             .query_row(
                 "SELECT body FROM message_versions WHERE message_id=?1 ORDER BY version DESC LIMIT 1",
-                [&receipt.submission.message_id],
+                [&submitted(receipt).message_id],
                 |row| row.get(0),
             )
             .unwrap()
@@ -201,9 +208,21 @@ impl Fixture {
     /// Answers the fake's question of the turn `receipt` started with the edit `script` and
     /// waits for every worker to finish.
     fn finish(&self, receipt: &ViewerAskReceipt, script: Value) {
-        let SubmitAction::TurnStarted { run_id } = &receipt.submission.action else {
-            panic!("no turn started: {receipt:?}");
+        let run_id = match &submitted(receipt).action {
+            SubmitAction::TurnStarted { run_id } => run_id,
+            SubmitAction::Queued { job_id, .. } => job_id,
+            _ => panic!("no turn admitted: {receipt:?}"),
         };
+        self.finish_run(run_id, script);
+        assert!(
+            self.app
+                .wait_for_agents_to_stop(Duration::from_secs(20))
+                .unwrap()
+        );
+    }
+
+    /// Ends one fake turn without waiting for a queued follow-up's worker to finish.
+    fn finish_run(&self, run_id: &str, script: Value) {
         let run = await_run(&self.app, run_id, |run| {
             run.status == AgentRunStatus::WaitingForAnswers
         });
@@ -229,12 +248,14 @@ impl Fixture {
             .unwrap();
         let ended = await_run(&self.app, run_id, |run| !run.status.is_active());
         assert_eq!(ended.status, AgentRunStatus::Completed, "{:?}", ended.error);
-        assert!(
-            self.app
-                .wait_for_agents_to_stop(Duration::from_secs(20))
-                .unwrap()
-        );
     }
+}
+
+fn submitted(receipt: &ViewerAskReceipt) -> &SubmitReceipt {
+    let FollowUpReceipt::Submitted { receipt } = &receipt.submission else {
+        panic!("request did not post immediately: {receipt:?}");
+    };
+    receipt
 }
 
 impl Drop for Fixture {
@@ -306,7 +327,10 @@ fn a_viewer_ask_starts_an_applied_discussion_that_later_asks_continue() {
         .into_iter()
         .map(|ask| ask.conversation_id)
         .collect();
-    assert_eq!(listed, [separate.conversation_id.clone(), first.conversation_id]);
+    assert_eq!(
+        listed,
+        [separate.conversation_id.clone(), first.conversation_id]
+    );
 }
 
 #[test]
@@ -316,7 +340,10 @@ fn a_resolved_discussion_is_not_continued_and_a_replay_returns_the_receipt() {
     let first = fixture.ask(request.clone()).unwrap();
     assert_eq!(fixture.ask(request).unwrap(), first, "the same submission");
     fixture.finish(&first, json!({"write": []}));
-    let conversation = fixture.app.read_conversation(&first.conversation_id).unwrap();
+    let conversation = fixture
+        .app
+        .read_conversation(&first.conversation_id)
+        .unwrap();
     fixture
         .app
         .set_conversation_resolved(
@@ -326,7 +353,10 @@ fn a_resolved_discussion_is_not_continued_and_a_replay_returns_the_receipt() {
             true,
         )
         .unwrap();
-    assert!(fixture.asks().is_empty(), "a resolved discussion is not listed");
+    assert!(
+        fixture.asks().is_empty(),
+        "a resolved discussion is not listed"
+    );
     let next = fixture
         .ask(fixture.request("Again", ViewerConversation::Continue))
         .unwrap();
@@ -335,17 +365,237 @@ fn a_resolved_discussion_is_not_continued_and_a_replay_returns_the_receipt() {
 }
 
 #[test]
+fn a_viewer_follow_up_keeps_its_selected_passage_and_delivers_once_after_the_running_turn() {
+    for mode in [EditingMode::ParallelSessions, EditingMode::SingleWorker] {
+        let fixture = Fixture::new();
+        if mode == EditingMode::SingleWorker {
+            let activity = fixture
+                .app
+                .editing_activity(&fixture.specification_id)
+                .unwrap();
+            fixture
+                .app
+                .select_editing_mode(&fixture.specification_id, activity.revision, mode)
+                .unwrap();
+        }
+        let first = fixture
+            .ask(fixture.request("First request", ViewerConversation::Continue))
+            .unwrap();
+        let first_run = match &submitted(&first).action {
+            SubmitAction::TurnStarted { run_id } => run_id,
+            SubmitAction::Queued { job_id, .. } => job_id,
+            action => panic!("unexpected first action: {action:?}"),
+        };
+        await_run(&fixture.app, first_run, |run| {
+            run.status == AgentRunStatus::WaitingForAnswers
+        });
+
+        let request = fixture.request(
+            "Make the selected value bigger",
+            ViewerConversation::Continue,
+        );
+        let second = fixture.ask(request.clone()).unwrap();
+        assert!(second.continued);
+        assert_eq!(second.conversation_id, first.conversation_id);
+        let FollowUpReceipt::Queued { follow_up_id, .. } = &second.submission else {
+            panic!("the active discussion did not queue the request: {second:?}");
+        };
+        let follow_ups = fixture.app.list_follow_ups(&first.conversation_id).unwrap();
+        assert_eq!(follow_ups.follow_ups.len(), 1);
+        assert_eq!(follow_ups.follow_ups[0].id, *follow_up_id);
+        let body = &follow_ups.follow_ups[0].body;
+        assert!(body.starts_with("Make the selected value bigger\n\n"));
+        let references = crate::spec_references::decode(body);
+        let crate::spec_references::SpecReferenceTarget::Passage {
+            path,
+            quote,
+            before,
+            after,
+        } = &references[0].target
+        else {
+            panic!("the follow-up lost its passage reference");
+        };
+        assert_eq!(path.as_str(), DOCUMENT);
+        assert_eq!(quote, "\"hello\"");
+        assert_eq!(before, "{");
+        assert_eq!(after, ": 1}\n");
+        assert_eq!(fixture.asks()[0].turn, ViewerAskTurn::Cooking);
+        assert!(fixture.unposted_drafts().is_empty());
+
+        // A retry replays its acknowledgement before reading the new source; its selected quote
+        // and context remain those of the displayed revision rather than new offsets.
+        std::fs::write(
+            fixture.root.join("project/specs/model").join(DOCUMENT),
+            "{\"different\": 10}\n",
+        )
+        .unwrap();
+        assert_eq!(fixture.ask(request.clone()).unwrap(), second);
+        let mut changed = request.clone();
+        changed.text = "Other instructions".into();
+        assert!(matches!(
+            fixture.ask(changed),
+            Err(WorkbenchError::InvalidInput(_))
+        ));
+        let mut stale = request.clone();
+        stale.submission_id = uuid::Uuid::new_v4().to_string();
+        assert!(matches!(
+            fixture.ask(stale),
+            Err(WorkbenchError::Conflict(_))
+        ));
+        assert_eq!(
+            fixture
+                .app
+                .list_follow_ups(&first.conversation_id)
+                .unwrap()
+                .follow_ups,
+            follow_ups.follow_ups
+        );
+
+        fixture.finish_run(first_run, json!({"write": []}));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let next = loop {
+            let runs = fixture.app.list_agent_runs(&first.conversation_id).unwrap();
+            if let Some(run) = runs.into_iter().find(|run| run.run_id != *first_run) {
+                break run;
+            }
+            assert!(Instant::now() < deadline, "follow-up was never delivered");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        fixture.finish_run(&next.run_id, json!({"write": []}));
+        assert!(
+            fixture
+                .app
+                .wait_for_agents_to_stop(Duration::from_secs(20))
+                .unwrap()
+        );
+        assert!(
+            fixture
+                .app
+                .list_follow_ups(&first.conversation_id)
+                .unwrap()
+                .follow_ups
+                .is_empty()
+        );
+        let messages = fixture
+            .app
+            .list_messages(&first.conversation_id, 0)
+            .unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|message| message.body.starts_with("Make the selected value bigger"))
+                .count(),
+            1
+        );
+        assert_eq!(fixture.ask(request).unwrap(), second);
+        assert_eq!(
+            fixture
+                .app
+                .list_agent_runs(&first.conversation_id)
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+}
+
+#[test]
+fn a_viewer_follow_up_can_be_edited_or_removed_without_running_it() {
+    let fixture = Fixture::new();
+    let first = fixture
+        .ask(fixture.request("First request", ViewerConversation::Continue))
+        .unwrap();
+    let SubmitAction::TurnStarted { run_id } = &submitted(&first).action else {
+        panic!("first request did not start");
+    };
+    await_run(&fixture.app, run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let edit = fixture
+        .ask(fixture.request("Edit this request", ViewerConversation::Continue))
+        .unwrap();
+    let remove = fixture
+        .ask(fixture.request("Remove this request", ViewerConversation::Continue))
+        .unwrap();
+    let follow_ups = fixture
+        .app
+        .list_follow_ups(&first.conversation_id)
+        .unwrap()
+        .follow_ups;
+    assert_eq!(follow_ups.len(), 2);
+    let draft = fixture
+        .app
+        .start_reply_draft(&first.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let restored = fixture
+        .app
+        .edit_follow_up(
+            &follow_ups[0].id,
+            follow_ups[0].version,
+            &draft.id,
+            draft.revision,
+        )
+        .unwrap();
+    assert_eq!(restored.body, follow_ups[0].body);
+    fixture
+        .app
+        .remove_follow_up(&follow_ups[1].id, follow_ups[1].version)
+        .unwrap();
+    assert!(
+        fixture
+            .app
+            .list_follow_ups(&first.conversation_id)
+            .unwrap()
+            .follow_ups
+            .is_empty()
+    );
+    fixture.finish(&first, json!({"write": []}));
+    assert_eq!(
+        fixture
+            .app
+            .list_agent_runs(&first.conversation_id)
+            .unwrap()
+            .len(),
+        1
+    );
+    let messages = fixture
+        .app
+        .list_messages(&first.conversation_id, 0)
+        .unwrap();
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.body.starts_with("Edit this request")
+                || message.body.starts_with("Remove this request"))
+    );
+    assert!(matches!(edit.submission, FollowUpReceipt::Queued { .. }));
+    assert!(matches!(remove.submission, FollowUpReceipt::Queued { .. }));
+}
+
+#[test]
 fn a_viewer_ask_is_refused_for_another_revision_viewer_or_blank_text() {
     let fixture = Fixture::new();
     let mut stale = fixture.request("Make it two", ViewerConversation::New);
     stale.expected_revision = "0".repeat(64);
-    assert!(matches!(fixture.ask(stale), Err(WorkbenchError::Conflict(_))));
+    assert!(matches!(
+        fixture.ask(stale),
+        Err(WorkbenchError::Conflict(_))
+    ));
     let mut other = fixture.request("Make it two", ViewerConversation::New);
     other.plugin_id = "other-viewer".into();
-    assert!(matches!(fixture.ask(other), Err(WorkbenchError::Conflict(_))));
+    assert!(matches!(
+        fixture.ask(other),
+        Err(WorkbenchError::Conflict(_))
+    ));
     let blank = fixture.request("  ", ViewerConversation::New);
-    assert!(matches!(fixture.ask(blank), Err(WorkbenchError::InvalidInput(_))));
-    let long = fixture.request(&"x".repeat(MAXIMUM_ASK_CHARACTERS + 1), ViewerConversation::New);
+    assert!(matches!(
+        fixture.ask(blank),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    let long = fixture.request(
+        &"x".repeat(MAXIMUM_ASK_CHARACTERS + 1),
+        ViewerConversation::New,
+    );
     assert!(matches!(fixture.ask(long), Err(WorkbenchError::Limit(_))));
     assert!(fixture.asks().is_empty());
 }
@@ -462,7 +712,10 @@ fn the_core_says_which_decisions_a_change_allows() {
         of(ViewerResultState::Applied, false).undo,
         Some(ViewerUndo::UndoTurn)
     );
-    assert_eq!(of(ViewerResultState::Kept, true).undo, Some(ViewerUndo::Revert));
+    assert_eq!(
+        of(ViewerResultState::Kept, true).undo,
+        Some(ViewerUndo::Revert)
+    );
     for state in [ViewerResultState::Discarded, ViewerResultState::Undone] {
         assert_eq!(of(state, false), ViewerAskDecisions::default());
     }
@@ -480,9 +733,18 @@ fn an_ask_on_an_empty_document_is_about_the_document_and_an_empty_range_elsewher
 
     assert!(!first.continued);
     // No passage to anchor on: a specification discussion that names the document.
-    let conversation = fixture.app.read_conversation(&first.conversation_id).unwrap();
-    assert_eq!(conversation.scope, crate::conversations::DiscussionScope::Global);
-    assert_eq!(fixture.posted_body(&first), format!("Make this flat\n\n{reference}"));
+    let conversation = fixture
+        .app
+        .read_conversation(&first.conversation_id)
+        .unwrap();
+    assert_eq!(
+        conversation.scope,
+        crate::conversations::DiscussionScope::Global
+    );
+    assert_eq!(
+        fixture.posted_body(&first),
+        format!("Make this flat\n\n{reference}")
+    );
     let listed = fixture
         .app
         .viewer_asks(&fixture.specification_id, EMPTY_DOCUMENT, PLUGIN)
@@ -496,13 +758,19 @@ fn an_ask_on_an_empty_document_is_about_the_document_and_an_empty_range_elsewher
         .unwrap();
     assert!(next.continued);
     assert_eq!(next.conversation_id, first.conversation_id);
-    assert_eq!(fixture.posted_body(&next), format!("And a balcony\n\n{reference}"));
+    assert_eq!(
+        fixture.posted_body(&next),
+        format!("And a balcony\n\n{reference}")
+    );
 
     // A document with text keeps the rule: an empty range is no passage.
     let mut empty_range = fixture.request("Make it two", ViewerConversation::New);
     empty_range.selection.start_utf16 = 0;
     empty_range.selection.end_utf16 = 0;
-    assert!(matches!(fixture.ask(empty_range), Err(WorkbenchError::InvalidInput(_))));
+    assert!(matches!(
+        fixture.ask(empty_range),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
     assert!(fixture.asks().is_empty());
     assert!(fixture.unposted_drafts().is_empty());
 }

@@ -16,7 +16,7 @@ import type { ViewerDecisionRequest } from "./pluginViewerMessages";
 
 /**
  * The open discussions the viewer of `pluginId` asked in on the document (`viewer_asks`), read
- * again whenever a discussion, a turn or a decision of the specification changes, or the document
+ * again whenever a discussion, a follow-up, a turn or a decision changes, or the document
  * does. `null` while nothing is followed (`pluginId` is `null`) or before the first read; a failed
  * read keeps the last list, so the viewer is never told its discussions vanished.
  */
@@ -26,12 +26,14 @@ export function useViewerAsks(
   pluginId: string | null,
 ): ViewerAsk[] | null {
   const [state, setState] = useState<{ key: string; asks: ViewerAsk[] } | null>(null);
+  const key = `${specificationId}\u0000${path}\u0000${pluginId ?? ""}`;
+  const followed = state?.key === key ? state.asks : [];
   const changes = useEntityRevision(
     entityKeys.conversations,
     entityKeys.editing(specificationId),
     entityKeys.document(specificationId, path),
+    ...followed.map((ask) => entityKeys.followUps(ask.conversation_id)),
   );
-  const key = `${specificationId}\u0000${path}\u0000${pluginId ?? ""}`;
   useEffect(() => {
     if (pluginId === null) return;
     let active = true;
@@ -56,7 +58,10 @@ export function useViewerAsks(
  * rejects it; Undo takes back a change applied in place, or reverts one kept after review, as the
  * core names it. Rejects with the reason a decision is not possible, worded for the person.
  */
-export async function decideViewerAsk(ask: ViewerAsk, decision: ViewerDecisionRequest["decision"]): Promise<void> {
+export async function decideViewerAsk(
+  ask: ViewerAsk,
+  decision: ViewerDecisionRequest["decision"],
+): Promise<void> {
   const { result, decisions } = ask;
   if (result === null) throw new Error("Your agent hasn’t changed anything in this discussion yet.");
   if (decision === "undo") {
@@ -103,7 +108,8 @@ export async function decideViewerAsk(ask: ViewerAsk, decision: ViewerDecisionRe
     throw new Error(
       presentation.decisions.accept_all !== "Available"
         ? decisionHelp(presentation.decisions.accept_all, "")
-        : (presentation.detail.acceptance_diagnostic ?? "This change can’t be kept now. Open the discussion to review it."),
+        : (presentation.detail.acceptance_diagnostic ??
+            "This change can’t be kept now. Open the discussion to review it."),
     );
   }
   await acceptReviewedProposal(shown, acceptance);
