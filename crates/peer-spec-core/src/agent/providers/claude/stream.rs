@@ -343,6 +343,7 @@ impl Stream {
                                 started: false,
                                 ended: true,
                                 append_detail: true,
+                                subagents: None,
                             })
                         })
                         .collect()
@@ -499,6 +500,7 @@ fn reasoning_step(id: &str, text: Option<&str>, ended: bool) -> StepUpdate {
         started: !ended,
         ended,
         append_detail: true,
+        subagents: None,
     }
 }
 
@@ -584,6 +586,7 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
         started,
         ended: false,
         append_detail: false,
+        subagents: None,
     })
 }
 

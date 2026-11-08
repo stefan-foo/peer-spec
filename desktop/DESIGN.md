@@ -1460,6 +1460,17 @@ src/features/reader/UnsupportedFileView.test.ts src/features/reader/useExternalO
     from `desktop/`, `cargo test -p peer-spec-desktop`; on screen: `node scripts/e2e/run.mjs
 other-files`.
 
+90. **An inline agent response timeline** (2026-11-08). Commentary stays between commands and
+    other work while the turn runs. The first live activity opens the timeline; a person's fold is
+    remembered, and a new failure still opens its actionable reason. The command itself opens its
+    retained metadata. Stable core step identities preserve disclosures, focus and selected text
+    when earlier commentary is inserted. Codex collaboration calls show explicit child-state
+    observations, with no implied completion from the parent. This follows the compact inline
+    activity pattern of [T3 Code](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/chat/MessagesTimeline.tsx)
+    and [OpenCode](https://github.com/anomalyco/opencode/blob/dev/packages/session-ui/src/tools/tool-renderer.tsx)
+    while keeping Peer Spec's exclusion of raw command output. Focused checks are listed under
+    [Work display](../docs/features/agent-and-proposals.md#work-display-and-failure-guidance-in-the-desktop-app).
+
 ## Implementation map
 
 | File                                          | Role                                                                                                                                                       |

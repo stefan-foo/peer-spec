@@ -50,7 +50,7 @@
 
 .agent-work-line ol {
   display: grid;
-  gap: 5px;
+  gap: var(--space-2-5);
   padding: 0 0 0 12px;
   margin: 4px 0 0 5px;
   list-style: none;
@@ -72,19 +72,15 @@
   color: var(--text-3);
 }
 
-/* A long command wraps to two lines at most; the whole label is the tooltip. */
+/* Commands and identities wrap rather than losing the invocation at narrow widths. */
 .agent-work-line li code {
-  display: -webkit-box;
   flex: 1 1 160px;
   min-width: 0;
-  overflow: hidden;
-  font: 11.5px var(--font-family-mono);
+  font: var(--font-size-caption) var(--font-family-mono);
   line-height: 1.5;
   color: var(--text);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 /*
@@ -132,15 +128,58 @@
 }
 
 .agent-work-response pre {
+  max-height: 200px;
+  overflow: auto;
   margin: var(--space-1) 0;
   padding: var(--space-2-5);
-  font: 11.5px var(--font-family-mono);
+  font: var(--font-size-caption) var(--font-family-mono);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
   background: var(--surface-paper);
   border-radius: var(--radius-small);
+}
+
+.agent-work-tool > summary {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface-hover);
+  border-radius: var(--radius-small);
+  list-style: none;
+}
+
+.agent-work-tool > summary::before {
+  content: "›";
+  flex: none;
+}
+.agent-work-tool[open] > summary::before {
+  content: "⌄";
+}
+.agent-work-tool > summary code {
+  flex: 1 1 0;
+}
+.agent-work-tool > summary small {
+  flex: none;
+}
+.agent-work-subagents {
+  display: grid;
+  flex: 1 1 100%;
+  min-width: 0;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-left: 2px solid var(--accent);
+}
+.agent-work-subagent {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: var(--space-1) var(--space-2);
+}
+.agent-work-subagent small {
+  flex: 1 1 100%;
 }
 
 /* The failed state: "Failed" and its reason, the last row, in the error colour; no icon. */
@@ -159,7 +198,7 @@
 }
 
 .agent-work-line li small {
-  font-size: 11.5px;
+  font-size: var(--font-size-caption);
   color: var(--color-text-tertiary);
 }
 

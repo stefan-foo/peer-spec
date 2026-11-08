@@ -1401,6 +1401,55 @@ mod tests {
     }
 
     #[test]
+    fn subagent_evidence_only_accepts_the_owned_thread_and_turn() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        let executable = crate::test_support::fake_provider::install(
+            &fixture.root,
+            "subagent-provider",
+            &json!({"rules":[{"method":"initialize","steps":[{"respond":{}}]}],"default":[]}),
+        );
+        let stop = StopCheckpoint::from(&Cancellation::new());
+        let transport =
+            Transport::spawn(&executable, &fixture.root, &fixture.root, &[], &stop, false).unwrap();
+        let work_steps = crate::agent::work_steps::begin(&app.core, &run.run_id).unwrap();
+        let mut session = TurnSession::new(transport, "thread".into(), 1, work_steps);
+        session.acknowledge("turn".into());
+        let event = |thread: &str, turn: &str| {
+            serde_json::from_value(json!({
+            "method":"item/completed", "params":{
+                "threadId":thread, "turnId":turn,
+                "item":{"id":"collab", "type":"collabAgentToolCall", "tool":"spawnAgent",
+                    "receiverThreadIds":["child"], "agentsStates":{"child":{"status":"running"}}}
+            }
+        })).unwrap()
+        };
+        session
+            .handle_provider_frame(&app.core, &mut run, event("foreign", "turn"))
+            .unwrap();
+        session
+            .handle_provider_frame(&app.core, &mut run, event("thread", "foreign"))
+            .unwrap();
+        assert!(
+            app.run_work_steps(&fixture.run_id)
+                .unwrap()
+                .unwrap()
+                .is_empty()
+        );
+        session
+            .handle_provider_frame(&app.core, &mut run, event("thread", "turn"))
+            .unwrap();
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].subagents.as_ref().unwrap()[0].thread_id, "child");
+        assert_eq!(
+            steps[0].subagents.as_ref().unwrap()[0].status,
+            Some(RunSubagentStatus::Running)
+        );
+    }
+
+    #[test]
     fn codex_error_guidance_is_safe_and_only_terminal_events_fail_the_owned_turn() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();

@@ -257,7 +257,7 @@ body {
 .discussion-work-clock { font-variant-numeric: tabular-nums; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .discussion-work-steps {
-  display: none; gap: 5px; list-style: none; font-size: 12px;
+  display: none; gap: 10px; list-style: none; font-size: 12px;
   border-left: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); color: color-mix(in srgb, CanvasText 60%, Canvas);
 }
 .discussion-work.is-expanded .discussion-work-steps { display: grid; }
@@ -285,8 +285,8 @@ body {
 .discussion-transcript .discussion-message-body .discussion-work-steps li div.work-text > :last-child { margin-bottom: 0; }
 .discussion-transcript .discussion-message-body .discussion-work-steps li div.work-text :is(ul, ol) { padding-left: 18px; }
 .discussion-work-steps .work-verb { flex: none; min-width: 58px; }
-.discussion-work-steps li code { padding: 0; font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; background: none; color: inherit; }
-.discussion-work-steps small { font-size: 11.5px; }
+.discussion-work-steps li code { padding: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: none; color: inherit; }
+.discussion-work-steps small { font-size: 12px; }
 /* A look at a design (SPEC-035 D7): "Viewed an image" and the picture's thumbnail, its aspect inside 120 x 90 as the
    markup sized it; the renderer makes the thumbnail a button that opens the full picture. */
 .discussion-work-steps li.work-look { align-items: flex-start; }
@@ -300,8 +300,20 @@ body {
 .work-look-image:focus-visible { outline: 2px solid LinkText; outline-offset: 2px; }
 .work-look-image.is-failed { width: 120px; height: 90px; }
 .work-look-image.is-failed img { display: none; }
-.discussion-work-steps .work-response { flex-basis: 100%; margin-left: 64px; }
-.discussion-work-steps .work-response pre { padding: 8px; margin-block: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.discussion-work-steps .work-response { flex: 1 1 100%; min-width: 0; }
+.work-tool > summary { display: flex; gap: 6px; align-items: baseline; padding: 5px 8px; cursor: pointer; list-style: none; border-radius: 5px; background: color-mix(in srgb, CanvasText 4%, Canvas); }
+.work-tool > summary::-webkit-details-marker { display: none; }
+.work-tool > summary::before { content: "›"; flex: none; }
+.work-tool[open] > summary::before { content: "⌄"; }
+.work-tool > summary code { flex: 1 1 0; min-width: 0; }
+.work-tool > summary small { flex: none; }
+.work-tool > summary:hover { background: color-mix(in srgb, CanvasText 8%, Canvas); }
+.work-tool > summary:focus-visible { outline: 2px solid LinkText; outline-offset: 2px; }
+.discussion-work-steps .work-response pre { max-height: 200px; overflow: auto; padding: 8px; margin-block: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.work-subagents { display: grid; flex: 1 1 100%; gap: 4px; min-width: 0; padding: 6px 8px; border-left: 2px solid color-mix(in srgb, LinkText 45%, Canvas); }
+.work-subagent { display: flex; flex-wrap: wrap; gap: 2px 6px; min-width: 0; }
+.work-subagent code { flex: 1 1 100px; min-width: 0; }
+.work-subagent small { flex: 1 1 100%; }
 /* The failed state of your agent's turn: "Failed" and the error in the error colour, no icon; the renderer's
    Retry, Open settings and Dismiss under the error, quiet text buttons whose labels line up with it. */
 .discussion-work.is-failed .discussion-work-summary,

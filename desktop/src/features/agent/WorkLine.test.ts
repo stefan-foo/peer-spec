@@ -20,6 +20,49 @@ const step = (kind: RunWorkStep["kind"], label: string, detail: string | null): 
 });
 
 describe("work evidence disclosure", () => {
+  it("keeps an open command and its focused summary when late commentary is inserted before it", () => {
+    const command = { ...step("Command", "cargo test", "Exit status: 0"), id: "cmd" };
+    evidence.steps = [command];
+    const view = mount(h(WorkLine, { run }));
+    try {
+      const details = queryOf(view.container, ".agent-work-tool", HTMLDetailsElement);
+      const row = details.closest("li");
+      const summary = query(details, "summary");
+      details.open = true;
+      fire(details, "toggle");
+      summary.focus();
+
+      evidence.steps = [{ ...step("Commentary", "Agent message", "Checking the result."), id: "c" }, command];
+      view.rerender(h(WorkLine, { run }));
+
+      expect(view.container.querySelectorAll("li")[0]?.textContent).toBe("Checking the result.");
+      expect(view.container.querySelectorAll("li")[1]).toBe(row);
+      expect(queryOf(view.container, ".agent-work-tool", HTMLDetailsElement)).toBe(details);
+      expect(details.open).toBe(true);
+      expect(query(details, "summary")).toBe(summary);
+      expect(document.activeElement).toBe(summary);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("uses the command as its disclosure and displays reported child status inline", () => {
+    evidence.steps = [
+      step("Commentary", "Agent message", "Checking the source."),
+      step("Command", "cargo test", "Exit status: 0"),
+      {
+        ...step("ToolCall", "Spawn subagent", null),
+        subagents: [{ thread_id: "child<1>", status: "Running" }],
+      },
+    ];
+    const view = mount(h(WorkLine, { run }));
+    expect(query(view.container, ".agent-work-tool > summary").textContent).toBe("Rancargo test");
+    expect(query(view.container, ".agent-work-subagent code").textContent).toBe("child<1>");
+    expect(query(view.container, ".agent-work-subagent small").textContent).toBe("Last reported: running");
+    expect(query(view.container, ".agent-work-text").textContent).toBe("Checking the source.");
+    view.unmount();
+  });
+
   it("interleaves reasoning with commands and keeps each response folded until chosen", () => {
     evidence.steps = [
       step("ReasoningSummary", "Reasoning summary", "I’ll inspect the requirements."),

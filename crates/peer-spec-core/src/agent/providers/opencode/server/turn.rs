@@ -614,7 +614,7 @@ impl Live {
             self.steps.flush_due(state, &run.run_id)?;
             self.usage.flush_due(state, &run.run_id);
             if self.last_persisted.elapsed() >= Duration::from_millis(250) {
-                run.provisional_text = without_trailer(&self.text.joined()).to_owned();
+                run.provisional_text = without_trailer(self.text.answer()).to_owned();
                 persist(state, run)?;
                 self.last_persisted = Instant::now();
             }
@@ -769,6 +769,7 @@ impl Live {
                         started: true,
                         ended: false,
                         append_detail: false,
+                        subagents: None,
                     }],
                 )?;
             }
@@ -790,6 +791,7 @@ impl Live {
                         started: false,
                         ended: true,
                         append_detail: false,
+                        subagents: None,
                     }],
                 )?;
             }
@@ -884,6 +886,7 @@ impl Live {
                 started: true,
                 ended,
                 append_detail: true,
+                subagents: None,
             }],
         )
     }

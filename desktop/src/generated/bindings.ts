@@ -1336,10 +1336,11 @@ export type ComponentUsage = {
 };
 
 /**
- *  Durable discussion choices (SPEC-035 D2): they belong to the discussion, and changing them
- *  never affects another one. An absent model uses the saved discussion defaults, an absent mode
- *  the default of the provider of the discussion's model, and absent specification changes the
- *  `[agent] specification_changes` default, until one is chosen; a new discussion chooses none.
+ *  Durable discussion choices (SPEC-035 D2). Changing the model also updates the seed for new
+ *  discussions without replacing existing choices. An absent model uses the provider settings
+ *  default, an absent mode the default of the model's provider, and absent specification changes
+ *  the `[agent] specification_changes` default. A new discussion copies the saved model seed and
+ *  follows the mode and specification changes defaults.
  *  `to` is required in the stored JSON: a missing or unknown recipient makes the stored value
  *  unreadable (a typed error), never a silent default.
  */
@@ -5742,8 +5743,29 @@ export type RunFailureKind =
 /**  Any other failure. */
 "Other";
 
+/**
+ *  A receiving child agent named by a provider's collaboration tool call. Its opaque identity
+ *  is kept without the prompt, child answer or transcript; an absent status was not recognized
+ *  or reported and must not be inferred from the tool call's completion.
+ */
+export type RunSubagent = {
+	thread_id: string,
+	status: RunSubagentStatus | null,
+};
+
+/**
+ *  The last state a provider explicitly reported for a child agent. A parent tool call ending
+ *  or a turn settling never advances this state; it is an observation, not a live subscription.
+ */
+export type RunSubagentStatus = "PendingInit" | "Running" | "Interrupted" | "Completed" | "Errored" | "Shutdown" | "NotFound";
+
 /**  Provider-reported work metadata: reasoning summaries and streamed thinking, but no raw reasoning, tool output or file contents. */
 export type RunWorkStep = {
+	/**
+	 *  Stable provider-item identity, joined from its retained record when read. Older captures
+	 *  have the identity in their record too; absent only in standalone or synthetic evidence.
+	 */
+	id?: string | null,
 	kind: RunWorkStepKind,
 	label: string,
 	detail: string | null,
@@ -5765,6 +5787,11 @@ export type RunWorkStep = {
 	 *  and `None` for a look that failed and for every other kind.
 	 */
 	picture?: LookedPicture | null,
+	/**
+	 *  Bounded child identities and their last reported states for a collaboration tool call.
+	 *  `None` for other work and older records; `Some([])` before a collaboration call names a child.
+	 */
+	subagents?: RunSubagent[] | null,
 };
 
 /**
@@ -6918,7 +6945,7 @@ export type VersionHistory = {
 export type ViewerAsk = {
 	conversation_id: string,
 	turn: ViewerAskTurn,
-	/**  `None` until the agent made a change. */
+	/**  `None` while a request runs or waits, or when its latest discussion turn made no change. */
 	result: ViewerAskResult | null,
 	/**  What the viewer may decide on `result` now. */
 	decisions: ViewerAskDecisions,
@@ -6978,7 +7005,7 @@ export type ViewerAskRequest = {
 	context?: ViewerAskContext | null,
 };
 
-/**  The newest change of a viewer's discussion. */
+/**  The change committed by the latest turn of a viewer's discussion. */
 export type ViewerAskResult = {
 	proposal_id: string,
 	state: ViewerResultState,

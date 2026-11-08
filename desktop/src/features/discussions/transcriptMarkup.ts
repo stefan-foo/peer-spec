@@ -125,16 +125,26 @@ function workStepMarkup(step: WorkLineModel["steps"][number], active: boolean): 
         ? `<div class="work-text">${step.html}</div>`
         : `<p class="work-text">${escapeText(step.detail ?? step.label)}</p>`
       : `<span class="work-verb">${escapeText(step.verb)}</span><code>${escapeText(step.label)}</code>`;
+  const completion = step.completion === null ? "" : `<small>${escapeText(step.completion)}</small>`;
+  const children =
+    step.subagents === null
+      ? ""
+      : `<div class="work-subagents" aria-label="Subagents">${step.subagents
+          .map(
+            (agent) =>
+              `<div class="work-subagent"><span>Subagent</span><code>${escapeText(agent.threadId)}</code><small>${escapeText(agent.status)}</small></div>`,
+          )
+          .join("")}</div>`;
   const response =
     thought || commentary || step.detail === null
       ? ""
-      : `<details class="work-response"><summary>${step.kind === "Command" ? "Command details" : "Details"}</summary><pre>${escapeText(step.detail)}</pre></details>`;
-  const kind = thought ? ' class="work-thought"' : commentary ? ' class="work-commentary"' : "";
-  return (
-    `<li${kind}>${text}` +
-    (step.completion === null ? "" : `<small>${escapeText(step.completion)}</small>`) +
-    `${response}</li>`
-  );
+      : `<details class="work-response work-tool"><summary>${text}${completion}</summary><pre>${escapeText(step.detail)}</pre></details>`;
+  const classes = [
+    thought ? "work-thought" : commentary ? "work-commentary" : "",
+    step.id === null ? "" : `work-step-${encodeURIComponent(step.id)}`,
+  ].filter(Boolean);
+  const kind = classes.length === 0 ? "" : ` class="${escapeText(classes.join(" "))}"`;
+  return `<li${kind}>${response === "" ? text + completion : response}${children}</li>`;
 }
 
 /** The labels of the failed work line's actions; the renderer turns each into a button that posts `runFailureAction`. */
