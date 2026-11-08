@@ -68,6 +68,7 @@ pub(super) struct Delivery {
     pub receipt: AgentSteering,
     pub body: String,
     pub source_body: String,
+    pub attachments: Vec<crate::attachments::Attachment>,
     pub thread_id: String,
     pub turn_id: String,
 }
@@ -242,8 +243,7 @@ fn not_accepting() -> WorkbenchError {
 /// Admits one steering request for `run_id` inside the caller's open transaction: an equal retry
 /// returns its receipt, a terminal run returns [`SteeringAdmission::Ended`], and an active run that
 /// cannot take the message (a session without message delivery, stopping, waiting for answers other
-/// than an approval its provider takes messages during) is refused with the reason, as is a follow-up with attachments
-/// ([`crate::attachments::steer_refusal`]) and another person's request into a turn whose mode is
+/// than an approval its provider takes messages during) is refused with the reason, as is another person's request into a turn whose mode is
 /// not Ask ([`unasked_mode_refusal`]). The steering text states the follow-up's excerpt
 /// replies as Markdown quotes with their notes before its text; the caller checked their sources.
 /// The request carries the follow-up row
@@ -274,10 +274,6 @@ pub(super) fn admit(
     crate::conversations::deletion::require_live(db, &run.conversation_id)?;
     if !run.status.is_active() && run.status != AgentRunStatus::Queued {
         return Ok(SteeringAdmission::Ended);
-    }
-    if !crate::attachments::list(db, crate::attachments::Holder::FollowUp(follow_up_id))?.is_empty()
-    {
-        return Err(crate::attachments::steer_refusal());
     }
     if let Some(reason) = unavailable_reason(db, run_id)? {
         return Err(WorkbenchError::Conflict(reason));
@@ -356,11 +352,7 @@ pub(super) fn admit(
     let body = super::prompts::prepend(&prepared.instructions, &body);
     // A steered `/word` would otherwise reach the provider as one of its own commands.
     let body = super::capture::provider_prompt(body);
-    if body.len() > 256 * 1024 {
-        return Err(WorkbenchError::Limit(
-            "A steering message, including its context, is limited to 256 KiB.".into(),
-        ));
-    }
+    check_text_limit(&body)?;
     db.execute("INSERT INTO agent_steering(request_id,run_id,message_id,message_version,body,thread_id,turn_id,status) VALUES(?1,?2,?3,1,?4,?5,?6,'Queued')",params![request_id,run_id,follow_up_id,body,thread,turn])?;
     db.execute(
         "UPDATE discussion_follow_ups SET version=version+1 WHERE id=?1",
@@ -369,6 +361,16 @@ pub(super) fn admit(
     load(db, request_id)?
         .ok_or_else(|| WorkbenchError::Storage("Steering receipt was not retained.".into()))?;
     Ok(SteeringAdmission::Admitted)
+}
+
+/// Bounds the complete steering text, including context appended during provider preparation.
+pub(super) fn check_text_limit(text: &str) -> Result<(), WorkbenchError> {
+    if text.len() > 256 * 1024 {
+        return Err(WorkbenchError::Limit(
+            "A steering message, including its context, is limited to 256 KiB.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// The refusal to change or send again a follow-up that is being sent.
@@ -410,11 +412,16 @@ pub(super) fn claim(db: &Connection, run_id: &str) -> Result<Option<Delivery>, W
         )
         .optional()?
         .ok_or_else(|| WorkbenchError::Storage("The steered message is missing.".into()))?;
+    let attachments = crate::attachments::list(
+        &tx,
+        crate::attachments::Holder::FollowUp(&receipt.message_id),
+    )?;
     tx.commit()?;
     Ok(Some(Delivery {
         receipt,
         body,
         source_body,
+        attachments,
         thread_id,
         turn_id,
     }))
@@ -701,6 +708,34 @@ pub(super) fn finish(db: &Connection, run_id: &str) -> Result<(), WorkbenchError
 
 #[cfg(test)]
 impl Workbench {
+    /// Exercises composer admission and attachment retention for provider steering fixtures.
+    pub(crate) fn steer_attached_text(
+        &self,
+        run_id: &str,
+        request_id: &str,
+        body: &str,
+        files: &[(&str, &[u8])],
+    ) -> Result<AgentSteering, WorkbenchError> {
+        let run = self.agent_run(run_id)?;
+        let mut draft =
+            self.start_reply_draft(&run.conversation_id, &uuid::Uuid::new_v4().to_string())?;
+        draft = self.save_draft(&draft.id, draft.revision, &draft.title, body)?;
+        for (name, bytes) in files {
+            draft = self.add_draft_attachment(&draft.id, draft.revision, name, bytes)?;
+        }
+        self.queue_follow_up(super::FollowUpRequest {
+            draft_id: draft.id,
+            draft_revision: draft.revision,
+            submission_id: request_id.to_owned(),
+            content_digest: crate::files::digest(body.as_bytes()),
+            answer_only: true,
+            choice: None,
+            steer: true,
+        })?;
+        self.agent_steering(request_id)?
+            .ok_or_else(|| WorkbenchError::Storage("Steering receipt is missing.".into()))
+    }
+
     /// Test Steer now of `body`: a new follow-up row of the run's discussion handed to the run as
     /// steering request `request_id`, as `queue_follow_up` with `steer` does. An equal retry
     /// returns the stored receipt; an ended run is refused.

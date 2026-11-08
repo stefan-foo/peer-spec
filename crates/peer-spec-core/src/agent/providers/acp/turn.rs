@@ -392,7 +392,7 @@ impl Live {
                     Command::Steering => self.steering.pull.wake(),
                 }
             }
-            self.deliver(state, run)?;
+            self.deliver(state, run, capture)?;
             let frame = match self
                 .client
                 .process
@@ -512,7 +512,12 @@ impl Live {
     /// turn waits for an answer (other than an approval its provider takes prompts during), or
     /// after the primary prompt answered. A message that could not
     /// be written is `Uncertain`: part of it may have reached the agent.
-    fn deliver(&mut self, state: &Arc<CoreState>, run: &AgentRun) -> Result<(), WorkbenchError> {
+    fn deliver(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        capture: &Capture,
+    ) -> Result<(), WorkbenchError> {
         // An open approval does not hold a steer back when the provider takes prompts then.
         let awaiting_approval =
             self.open.is_some() && steering::awaits_approval_taking_messages(run);
@@ -544,9 +549,35 @@ impl Live {
             Some(steering::Pulled::Send(delivery)) => delivery,
         };
         let id = delivery.receipt.request_id;
+        let blocks = (|| {
+            let files = crate::agent::capture::attachments::prepare_steering(
+                state.directory(),
+                &capture.directory.join("steering").join(&id),
+                &delivery.body,
+                &delivery.attachments,
+            )?;
+            prompt_blocks(
+                &files.text,
+                &files.images,
+                self.client.images(),
+                self.client.provider(),
+            )
+        })();
+        let blocks = match blocks {
+            Ok(blocks) => blocks,
+            Err(error) => {
+                return steering::settle(
+                    state,
+                    &run.run_id,
+                    &id,
+                    AgentSteeringStatus::Rejected,
+                    Some(&error.to_string()),
+                );
+            }
+        };
         let sent = self.client.send(
             "session/prompt",
-            json!({"sessionId":self.session_id,"prompt":[{"type":"text","text":delivery.body}]}),
+            json!({"sessionId":self.session_id,"prompt":blocks}),
             &Cancellation::new(),
         );
         match sent {

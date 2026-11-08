@@ -988,10 +988,9 @@ fn follow_ups_carry_attachments_to_the_message_they_post() {
     );
 }
 
-/// Steer now refuses a message with attachments, from the list and from the composer; the row
-/// and the draft stay as they were.
+/// Both list and composer steering retain attachments through claim and confirmed posting.
 #[test]
-fn steer_now_refuses_a_message_with_attachments() {
+fn steer_now_delivers_a_message_with_attachments() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let _turn = steerable(&app, &fixture);
@@ -1006,13 +1005,27 @@ fn steer_now_refuses_a_message_with_attachments() {
         .unwrap(),
     );
     let version = listed(&app, &fixture, &id).unwrap().version;
-    let error = app.send_follow_up_now(&id, version).unwrap_err();
-    assert!(matches!(error, WorkbenchError::Unavailable(_)), "{error}");
+    app.send_follow_up_now(&id, version).unwrap();
     let kept = listed(&app, &fixture, &id).unwrap();
-    assert_eq!(
-        (kept.state, kept.version),
-        (FollowUpState::Waiting, version)
-    );
+    assert_eq!(kept.state, FollowUpState::Sending);
+    let claimed = steering::claim(&app.writer().unwrap().store.connection, &fixture.run_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.attachments, draft.attachments);
+    steering::settle(
+        &app.core,
+        &fixture.run_id,
+        &claimed.receipt.request_id,
+        crate::agent::AgentSteeringStatus::Delivered,
+        None,
+    )
+    .unwrap();
+    let posted = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(posted.id, id);
+    assert_eq!(posted.attachments, draft.attachments);
 
     let cleared = app.read_draft(&draft.id).unwrap();
     let typed = app
@@ -1025,14 +1038,21 @@ fn steer_now_refuses_a_message_with_attachments() {
         FollowUpMode::Agent,
     );
     steer.steer = true;
-    let error = app.queue_follow_up(steer).unwrap_err();
-    assert!(matches!(error, WorkbenchError::Unavailable(_)), "{error}");
-    assert_eq!(
-        app.read_draft(&typed.id).unwrap(),
-        typed,
-        "the draft is kept"
+    app.queue_follow_up(steer).unwrap();
+    assert!(app.read_draft(&typed.id).unwrap().attachments.is_empty());
+    deliver(
+        &app,
+        &fixture,
+        crate::agent::AgentSteeringStatus::Delivered,
+        None,
     );
-    assert_eq!(follow_ups(&app, &fixture).len(), 1);
+    let posted = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(posted.body, "Steer this");
+    assert_eq!(posted.attachments, typed.attachments);
+    assert!(follow_ups(&app, &fixture).is_empty());
 }
 
 /// SPEC-033 REQ-251.6: a queued follow-up keeps its draft's excerpt replies (its text may be

@@ -278,13 +278,15 @@ export function transcriptWorkUpdates(
 /**
  * The name-line metadata of an agent answer: the model, its reasoning level and, once the turn settled
  * with reported steps, how long it worked ("Sonnet 5.5 · Low · Worked for 1m 12s", SPEC-034 D5), which
- * the renderer turns into the toggle of the steps and the agent's earlier messages.
+ * the renderer turns into the toggle of the steps and the agent's earlier messages. An answer
+ * whose work was placed before steering keeps this metadata as text; the separate work article
+ * owns its disclosure.
  */
-function workMeta(meta: string, model: WorkLineModel): string {
+function workMeta(meta: string, model: WorkLineModel, toggle = true): string {
   if (model.active || !model.visible || model.stopped !== null)
     return `<span class="discussion-message-meta">${escapeText(meta)}</span>`;
   const text = model.elapsed === null ? meta : `${meta} · Worked for ${model.elapsed}`;
-  return `<span class="discussion-message-meta discussion-work-toggle">${escapeText(text)}</span>`;
+  return `<span class="discussion-message-meta${toggle ? " discussion-work-toggle" : ""}">${escapeText(text)}</span>`;
 }
 
 /** Consecutive messages of one author within this many minutes are one run (REQ-113.1). */
@@ -313,6 +315,8 @@ export interface TranscriptMarkers {
    * REQ-113.3). Another person's answers have none until the message carries it.
    */
   reasoning?: ReadonlyMap<string, string> | undefined;
+  /** Confirmed in-turn messages by run, which keep the run's work before its first steering message. */
+  steeredMessages?: ReadonlyMap<string, readonly string[]> | undefined;
   /** Submitted question forms keyed by their human message, read from retained run evidence. */
   questionAnswers?: ReadonlyMap<string, readonly AgentQuestionAnswer[]> | undefined;
   /** This device's own key pin (`own_key_pin`), which colours your own messages in a shared specification. */
@@ -596,6 +600,7 @@ function messageMarkup(
   checkouts: ReadonlyMap<string, string> | undefined,
   modelNames: ReadonlyMap<string, string> | undefined,
   questionAnswers: readonly AgentQuestionAnswer[] | undefined,
+  separateWork: boolean,
 ): string {
   // Peer Spec's own messages (stored by the removed look-again pass, REQ-185.6) sit unboxed like an agent's answer, with
   // a quiet name line and none of an agent's work, model or instructions.
@@ -650,7 +655,7 @@ function messageMarkup(
   const agentWork = work.get(message.id) ?? unknownWork;
   const header =
     `<header title="${escapeText(authorTitle)}"><strong>${escapeText(author)}</strong>${replyingMarkup}` +
-    (model === null ? "" : workMeta(model, agentWork)) +
+    (model === null ? "" : workMeta(model, agentWork, !separateWork)) +
     `${syncMarkup}${label}</header>`;
   // A request or steer says where it stands in its own bubble (REQ-115.7, SPEC-020 D6); only the owner's
   // decision is a card under the message.
@@ -672,7 +677,7 @@ function messageMarkup(
   // The quote cards follow an agent's work (which the renderer expects first) and lead the text; the links to
   // side chats end the body.
   const body =
-    `<div class="discussion-message-body">${agent ? staticWorkMarkup(message.id, agentWork) : ""}` +
+    `<div class="discussion-message-body">${agent && !separateWork ? staticWorkMarkup(message.id, agentWork) : ""}` +
     `${viewerContextsMarkup(message.viewer_contexts)}${excerptRepliesMarkup(message.excerpt_replies)}${messageBody}${sideChatsMarkup(message.id, message.side_chats)}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed under their name; people's messages are bubbles with the avatar beside.
@@ -716,7 +721,9 @@ function peerTurnMarkup(turn: PeerAgentTurn): string {
 }
 
 /**
- * The transcript of `messages` in their given (submission) order, with the agents' `work` by message. `shared` says the specification is shared or
+ * The transcript of `messages` in their given (submission) order, with the agents' `work` by message.
+ * A run with confirmed steering keeps its work before the first such message, also after completion.
+ * `shared` says the specification is shared or
  * joined. Saved messages from other people retain the same colours, avatars, grouping and reply labels
  * after sharing ends.
  * `markers` adds the labels of messages to an agent, the turn in progress and the reasoning levels.
@@ -730,26 +737,41 @@ export function transcriptMarkup(
 ): string {
   const showPeople = shared || hasOtherParticipants(messages);
   const byId = new Map(messages.map((message) => [message.id, message]));
+  const workBefore = new Map<string, string[]>();
+  const separateWork = new Set<string>();
+  for (const [runId, steeredMessages] of markers.steeredMessages ?? []) {
+    const firstSteer = messages.find((message) => steeredMessages.includes(message.id));
+    const live = markers.working?.runId === runId ? markers.working : null;
+    const model = live?.work ?? work.get(runId);
+    if (firstSteer === undefined || model?.visible !== true) continue;
+    const articles = workBefore.get(firstSteer.id) ?? [];
+    articles.push(workingMarkup(runId, model, live?.actions));
+    workBefore.set(firstSteer.id, articles);
+    separateWork.add(runId);
+  }
   const articles = messages
-    .map((message, index) =>
-      messageMarkup(
-        message,
-        messages[index - 1],
-        showPeople,
-        markers.ownPin ?? null,
-        work,
-        messageSpans.get(message.id),
-        markers.reasoning?.get(message.id),
-        byId,
-        markers.checkouts,
-        markers.modelNames,
-        markers.questionAnswers?.get(message.id),
-      ),
+    .map(
+      (message, index) =>
+        (workBefore.get(message.id) ?? []).join("") +
+        messageMarkup(
+          message,
+          workBefore.has(message.id) ? undefined : messages[index - 1],
+          showPeople,
+          markers.ownPin ?? null,
+          work,
+          messageSpans.get(message.id),
+          markers.reasoning?.get(message.id),
+          byId,
+          markers.checkouts,
+          markers.modelNames,
+          markers.questionAnswers?.get(message.id),
+          separateWork.has(message.id),
+        ),
     )
     .join("");
   const peers = (markers.peerTurns ?? []).map(peerTurnMarkup).join("");
   const working =
-    markers.working === null
+    markers.working === null || separateWork.has(markers.working.runId)
       ? ""
       : workingMarkup(markers.working.runId, markers.working.work, markers.working.actions);
   return `<section class="discussion-transcript">${articles}${peers}${working}</section>`;
