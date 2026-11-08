@@ -282,24 +282,31 @@ describe("attachments", () => {
   });
 
   it("names what Send does during a turn in the platform's keys, and steers only when the turn can be", () => {
-    const keys = { enter: "Return", steer: "⌘Return", lineBreak: "⇧Return" };
+    const keys = { enter: "Return", queue: "⌘Return", lineBreak: "⇧Return" };
     const running = { activeRunId: "r1", state: duringTurn };
     const tooltip = (overrides: Partial<ComposerSnapshot>, steers: boolean) =>
       sendTooltip(advise(overrides), snapshot(overrides), steers, keys);
-    expect(tooltip(running, true)).toBe("Queue for the next turn (Return)\nSteer now (⌘Return)");
+    expect(tooltip(running, true)).toBe("Steer now (Return)\nQueue for the next turn (⌘Return)");
     // Stopping, or a session that takes no messages: only queueing is named.
     expect(tooltip(running, false)).toBe("Queue for the next turn (Return)");
-    expect(tooltip({ ...running, ...withFiles(screenshot) }, false)).toBe(
-      "Queue for the next turn (Return)\nAttachments can’t steer a running turn",
-    );
+    expect(tooltip({ ...running, ...withFiles(screenshot) }, false)).toBe("Queue for the next turn (Return)");
     expect(tooltip({ state: readyState }, false)).toContain("⇧Return adds a line");
   });
 
-  it("does not offer Play beside attachments, and refuses to steer a turn with them", () => {
+  it("does not offer Play beside attachments, and allows them to steer a turn", () => {
     expect(advise({ ...empty, latestHuman: comment, ...withFiles(screenshot) }).resume).toBe(false);
     const running = { activeRunId: "r1", state: duringTurn };
     expect(steerable(running)).toBe(true);
-    expect(steerable({ ...running, ...withFiles(screenshot) })).toBe(false);
+    expect(steerable({ ...running, ...withFiles(screenshot) })).toBe(true);
+  });
+
+  it("leaves image steering to the active model even when a text-only model is selected for later", () => {
+    const state = { ...duringTurn, image_input: "Unsupported" as const };
+    const attached = { activeRunId: "r1", state, ...withFiles(screenshot) };
+    expect(steerable(attached)).toBe(true);
+    expect(advise(attached).canSend).toBe(true);
+    // An ask beside a work turn uses the newly selected model and still refuses its images.
+    expect(advise({ ...attached, answerOnly: true }).canSend).toBe(false);
   });
 });
 

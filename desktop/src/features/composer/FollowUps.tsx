@@ -121,8 +121,6 @@ export function FollowUpList({
     // While the turn runs every other row, waiting or held, can only steer it (DD-13a); an ask runs
     // beside the turn instead.
     const steers = running && !isAsk;
-    // The core does not hand attachments to a running turn; they go with the message when the turn ends.
-    const attachmentsHold = steers && attachments !== null;
     const sendingTitle = sent
       ? "Sent into the running turn; waiting for the agent"
       : "Being sent into the running turn";
@@ -161,15 +159,13 @@ export function FollowUpList({
         title: sending
           ? sendingTitle
           : steers
-            ? attachmentsHold
-              ? "Attachments can’t steer a running turn; this follow-up is sent when the turn ends"
-              : (steerUnavailable ?? "Steer the running turn with this follow-up at its next step")
+            ? (steerUnavailable ?? "Steer the running turn with this follow-up at its next step")
             : running
               ? "Ask your agent this now; the turn continues"
               : "Send this follow-up now",
         kind: "text",
         text: steers ? "Steer" : running ? "Ask now" : "Send now",
-        disabled: sending || attachmentsHold || (steers && steerUnavailable !== null),
+        disabled: sending || (steers && steerUnavailable !== null),
         onSelect: () => {
           // An ask beside the running turn waits for an ask already being answered instead of failing.
           if (running && isAsk) onAskNow(followUp);

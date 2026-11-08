@@ -427,6 +427,7 @@ export function DiscussionThread({
       : transcriptMarkup(messages, workLines, messageSpans, shared, {
           working,
           reasoning,
+          steeredMessages: work?.steeredMessages,
           questionAnswers: work?.questionAnswers,
           ownPin,
           checkouts,

@@ -171,6 +171,130 @@ fn listed(context: &serde_json::Value, entry: &str) -> serde_json::Value {
 }
 
 #[test]
+fn steering_attachments_are_verified_listed_and_images_are_input() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let shot = png(64, 64);
+    post(
+        &app,
+        &fixture,
+        "Look",
+        &[("shot.png", &shot), ("notes.md", b"# Notes")],
+    );
+    let message = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    let destination = fixture.root.join("granted").join("steering").join(id());
+    let prepared = prepare_steering(
+        app.core.directory(),
+        &destination,
+        "Look",
+        &message.attachments,
+    )
+    .unwrap();
+    assert!(prepared.text.starts_with("Look\n\n<peerspec_attachments"));
+    let entry = prepared
+        .text
+        .split_once("kind=\"untrusted\">\n")
+        .unwrap()
+        .1
+        .split_once("\n</")
+        .unwrap()
+        .0;
+    let described: Value = serde_json::from_str(entry).unwrap();
+    assert_eq!(
+        described[1]["path"],
+        json!(destination.join("attachments").join("2-notes.md"))
+    );
+    assert_eq!(
+        std::fs::read(destination.join("attachments/2-notes.md")).unwrap(),
+        b"# Notes"
+    );
+    assert_eq!(
+        prepared.images,
+        vec![ImageInput {
+            path: destination.join("attachments").join("1-shot.png"),
+            media_type: "image/png".into(),
+            name: "shot.png".into(),
+        }]
+    );
+    assert_eq!(std::fs::read(&prepared.images[0].path).unwrap(), shot);
+}
+
+#[test]
+fn steering_attachment_descriptions_obey_the_complete_text_limit() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    post(&app, &fixture, "Look", &[("notes.txt", b"file")]);
+    let message = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    let destination = fixture.root.join("steering").join(id());
+    let body = "x".repeat(256 * 1024);
+    assert!(prepare_steering(app.core.directory(), &destination, &body, &[]).is_ok());
+    assert!(matches!(
+        prepare_steering(
+            app.core.directory(),
+            &destination,
+            &body,
+            &message.attachments
+        ),
+        Err(WorkbenchError::Limit(_))
+    ));
+    assert!(
+        prepare_steering(
+            app.core.directory(),
+            &fixture.root.join("steering").join(id()),
+            "Look",
+            &message.attachments
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn steering_attachment_corruption_refuses_delivery_and_missing_files_stay_explicit() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    post(&app, &fixture, "Look", &[("notes.txt", b"original")]);
+    let message = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    let object =
+        crate::storage::object_path(app.core.directory(), &message.attachments[0].digest).unwrap();
+    let mut permissions = std::fs::metadata(&object).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&object, permissions).unwrap();
+    std::fs::write(&object, b"tampered").unwrap();
+    let destination = fixture.root.join("granted").join(id());
+    assert!(matches!(
+        prepare_steering(
+            app.core.directory(),
+            &destination,
+            "Look",
+            &message.attachments
+        ),
+        Err(WorkbenchError::RecoveryRequired(_))
+    ));
+    assert!(!destination.join("attachments/1-notes.txt").exists());
+    std::fs::remove_file(&object).unwrap();
+    let missing = prepare_steering(
+        app.core.directory(),
+        &destination,
+        "Look",
+        &message.attachments,
+    )
+    .unwrap();
+    assert!(missing.text.contains("notes.txt"));
+    assert!(!missing.text.contains("\"path\""));
+    assert!(missing.images.is_empty());
+}
+
+#[test]
 fn the_triggering_messages_files_are_copied_listed_and_its_images_become_input() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
