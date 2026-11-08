@@ -95,6 +95,7 @@ function Probe({
             ...state,
             work: [...state.work],
             reasoning: [...state.reasoning],
+            steeredMessages: [...state.steeredMessages],
             questionAnswers: [...state.questionAnswers],
           },
     ),
@@ -113,7 +114,7 @@ beforeEach(() => {
 });
 
 describe("transcript work and streamed activity", () => {
-  it("associates retained question answers with their posted message independently of the run's reply", async () => {
+  it("retains steering positions and question answers independently of the run's reply", async () => {
     const questions = [{ header: "Scope", question: "Which files?", answers: ["README.md"] }];
     vi.mocked(conversationWorkSteps).mockResolvedValue([
       {
@@ -127,8 +128,10 @@ describe("transcript work and streamed activity", () => {
     await settle();
     const state = JSON.parse(view.container.textContent) as {
       questionAnswers: unknown;
+      steeredMessages: unknown;
     };
     expect(state.questionAnswers).toEqual([["answers-1", questions]]);
+    expect(state.steeredMessages).toEqual([["r1", ["steer-1"]]]);
     view.unmount();
   });
 

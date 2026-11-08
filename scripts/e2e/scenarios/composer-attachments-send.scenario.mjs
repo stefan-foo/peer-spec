@@ -1,7 +1,6 @@
 // Sending composer attachments to the (fake) Codex: a pasted image with text reaches the turn as a
 // `localImage` input item whose file is the pasted bytes; a message of only an image can be sent;
-// during a running turn Send's tooltip says attachments cannot steer while an image is in the draft, the
-// message waits as a follow-up that shows its attachment and reaches the next turn with the image.
+// during a running turn images can steer from the composer or from a queued follow-up.
 // Needs fake-codex.exe.
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,7 +14,7 @@ import { COMPOSER, PAPERCLIP, SEND, pasteFiles, pngBytes, waitForTiles } from ".
 
 export const name = "composer-attachments-send";
 export const description =
-  "a pasted image reaches the fake Codex as a localImage input item holding its bytes, a message of only an image is sent, and during a running turn a draft with an image cannot steer (Send's tooltip says so) while the follow-up shows its attachment and reaches the next turn (needs the fake-codex binary)";
+  "pasted images and image-only messages reach Codex; Ctrl+Enter queues an image and Steer delivers it into the current turn with its bytes and retained attachment";
 
 const ANSWER = "Noted.";
 const MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high"], defaultEffort: "high", inputModalities: ["text", "image"] }];
@@ -112,7 +111,7 @@ export async function run(app) {
     throw new StepFailure(`The second message is ${JSON.stringify(alone)}; expected no text and one attachment.`);
   }
 
-  // During a running turn: a draft with an image cannot steer (Send's tooltip says so); Enter keeps it as a follow-up.
+  // During a running turn: an image offers default steering; the modifier deliberately queues it.
   rmSync(release);
   await window.click(FIELD);
   await window.type("Hold this turn");
@@ -127,12 +126,12 @@ export async function run(app) {
   const send = await window.waitUntil("Send's tooltip", () => window.evaluate(`(() => {
     const button = document.querySelector(${JSON.stringify(`${COMPOSER} button[aria-label="Send"]`)});
     const steer = [...document.querySelectorAll(${JSON.stringify(`${COMPOSER} button`)})].some((candidate) => /steer/i.test(candidate.textContent));
-    return button === null || !button.title.includes("Attachments") ? null : { title: button.title, steer };
+    return button === null || !button.title.includes("Steer now") ? null : { title: button.title, steer };
   })()`));
-  if (send.steer || !send.title.includes("Attachments can’t steer a running turn") || send.title.includes("Steer now")) {
-    throw new StepFailure(`Send reads ${JSON.stringify(send)}; expected the attachment reason and no steering.`);
+  if (send.steer || !send.title.includes("Steer now (Enter)") || !send.title.includes("Queue for the next turn (Ctrl+Enter)")) {
+    throw new StepFailure(`Send reads ${JSON.stringify(send)}; expected steering and explicit queueing.`);
   }
-  await window.screenshot("03-steer-disabled");
+  await window.screenshot("03-attachment-steering");
   // Stop, the paperclip and Send together stay inside the composer box (the row wraps instead of overflowing).
   const outside = await window.evaluate(`(() => {
     const box = document.querySelector(${JSON.stringify(`${COMPOSER} .composer-box`)}).getBoundingClientRect();
@@ -142,7 +141,7 @@ export async function run(app) {
   })()`);
   if (outside.length > 0) throw new StepFailure(`The controls ${JSON.stringify(outside)} leave the composer box while a turn runs.`);
   await window.waitUntil("Send to be enabled", () => sendEnabled(window));
-  await window.press("Enter");
+  await window.press("Enter", { ctrl: true });
   const followUp = await window.waitUntil("the follow-up", () => window.evaluate(`document.querySelector(${JSON.stringify(`${FOLLOW_UPS} li`)})?.textContent ?? null`));
   if (!followUp.includes("And this one afterwards") || !followUp.includes("1 file")) {
     throw new StepFailure(`The follow-up row reads ${JSON.stringify(followUp)}; expected its text and "1 file".`);
@@ -151,13 +150,20 @@ export async function run(app) {
     const button = document.querySelector(${JSON.stringify(`${FOLLOW_UPS} li button[aria-label^="Steer with"]`)});
     return { disabled: button.disabled, title: button.title };
   })()`);
-  if (!rowSteer.disabled) throw new StepFailure(`The follow-up's Steer is ${JSON.stringify(rowSteer)}; expected it disabled.`);
+  if (rowSteer.disabled) throw new StepFailure(`The follow-up's Steer is ${JSON.stringify(rowSteer)}; expected it enabled.`);
   await window.screenshot("04-follow-up");
 
-  // The turn ends; the follow-up becomes the next turn and carries the image.
+  await window.click(`${FOLLOW_UPS} li button[aria-label^="Steer with"]`);
+  await window.waitUntil("the image follow-up sending", () => window.evaluate(`document.querySelector(${JSON.stringify(FOLLOW_UPS)})?.textContent.includes('Sending') || document.querySelector(${JSON.stringify(FOLLOW_UPS)})?.textContent.includes('Sent, waiting')`));
+  // The fake acknowledges the steer after release; it carries the actual image bytes.
   writeFileSync(release, "");
-  expectImage(await newestTurn(window, requests, 4), third.bytes, "Follow-up");
-  // The follow-up's turn finishes; quitting while it still ran would ask to stop it first.
+  const steeredInput = await window.waitUntil("the image steering request", () => {
+    const found = readFileSync(requests, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)).find(request => request.method === "turn/steer");
+    return found?.params.input ?? null;
+  }, { timeout: 60_000 });
+  expectImage(steeredInput, third.bytes, "Steered follow-up");
+  await window.waitUntil("the attached steer posted", async () => (await messages(window, specification.id)).some(message => message.body === "And this one afterwards" && message.attachments.length === 1), { timeout: 60_000 });
+  if (turnStarts(requests).length !== 3) throw new StepFailure("The image steer started another turn.");
   await window.waitUntil("the follow-up's turn to finish", () => window.evaluate(
     `document.querySelector(${JSON.stringify(`${COMPOSER} button[aria-label="Stop"]`)}) === null`,
   ), { timeout: 30_000 });
