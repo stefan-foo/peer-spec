@@ -69,10 +69,19 @@ function segmentsOf(projection: Projection, commands: ReadonlyArray<TextSpan>): 
       end: mention.end,
       mention: {
         title: mention.path,
-        kind: mention.reference !== undefined ? ("reference" as const) : isChip(mention) ? ("token" as const) : ("skill" as const),
+        kind:
+          mention.reference !== undefined
+            ? ("reference" as const)
+            : isChip(mention)
+              ? ("token" as const)
+              : ("skill" as const),
       },
     })),
-    ...commands.map(({ start, end }) => ({ start, end, mention: { title: undefined, kind: "command" as const } })),
+    ...commands.map(({ start, end }) => ({
+      start,
+      end,
+      mention: { title: undefined, kind: "command" as const },
+    })),
   ].sort((first, second) => first.start - second.start);
   for (const { start, end, mention } of marked) {
     if (start > cursor) {
@@ -162,6 +171,7 @@ export function SkillInput({
   catalog,
   catalogKey = "",
   focusRequest,
+  describedBy,
   submitsOnReturn = true,
   onSend,
   onSendAlternate,
@@ -191,6 +201,8 @@ export function SkillInput({
   catalogKey?: string;
   /** Increases to ask for the focus. */
   focusRequest: number;
+  /** Noneditable context associated with the field, outside its draft and suggestions. */
+  describedBy?: string | undefined;
   /** Whether Enter sends (the composers) or adds a line (the refiner's instructions). */
   submitsOnReturn?: boolean;
   /** Enter was pressed outside a composition and the suggestions. */
@@ -500,7 +512,12 @@ export function SkillInput({
     );
   };
 
-  const parts = layerParts(projection, commandWords(projection), token === null ? -1 : token.start, setAnchor);
+  const parts = layerParts(
+    projection,
+    commandWords(projection),
+    token === null ? -1 : token.start,
+    setAnchor,
+  );
 
   return (
     <div className="composer-field">
@@ -511,9 +528,12 @@ export function SkillInput({
         ref={field}
         className="composer-input"
         aria-label={label}
+        aria-describedby={describedBy}
         placeholder={suggestedPrompt ?? placeholder}
         aria-description={
-          suggestedPrompt !== null && projection.text === "" ? "Press Tab to use this suggested reply" : undefined
+          suggestedPrompt !== null && projection.text === ""
+            ? "Press Tab to use this suggested reply"
+            : undefined
         }
         aria-autocomplete="list"
         aria-controls={frame === null ? undefined : popupId}

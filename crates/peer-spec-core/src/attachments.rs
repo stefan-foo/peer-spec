@@ -521,15 +521,6 @@ pub(crate) fn copy(
     Ok(())
 }
 
-/// The refusal of Steer now for a follow-up with attachments: in this increment such a message
-/// waits for the turn to end (the interface disables Steer now).
-pub(crate) fn steer_refusal() -> WorkbenchError {
-    WorkbenchError::Unavailable(
-        "Messages with attachments can't be steered into a running turn yet. Send it after the turn ends."
-            .into(),
-    )
-}
-
 impl Workbench {
     /// Where to read the bytes of attachment `digest` and their media type, for the interface's
     /// attachment route. Served only while a message, a follow-up or a draft's current revision
