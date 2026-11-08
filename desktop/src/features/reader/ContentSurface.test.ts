@@ -13,6 +13,56 @@ const mocks = vi.hoisted(() => ({
 }));
 
 describe("live discussion work", () => {
+  it.each(["end", "top"] as const)(
+    "orders late restoration requests while reading at the %s",
+    async (startAt) => {
+      mocks.call.mockReset().mockResolvedValue({});
+      const props = {
+        title: "Discussion",
+        readingKind: "discussion" as const,
+        content: { document: { specificationId: "spec", path: "discussion" }, markup: "Transcript" },
+        hidden: false,
+        zoom: 1,
+        positions: new ReadingPositions(),
+        reveal: null,
+        onRevealed: vi.fn(),
+        onOpenDocument: vi.fn(),
+        onFindTarget: vi.fn(),
+        startAt,
+      };
+      const view = mount(h(ContentSurface, props));
+      const scroller = query(view.container, ".content-surface-scroller");
+      Object.defineProperties(scroller, { clientHeight: { value: 500 }, scrollHeight: { value: 3000 } });
+      const scroll = vi.spyOn(scroller, "scrollTo").mockImplementation(() => undefined);
+      await act(async () => {
+        mocks.events?.ready();
+        await Promise.resolve();
+      });
+      view.rerender(h(ContentSurface, { ...props, endRequest: 1 }));
+      scroll.mockClear();
+      act(() => {
+        mocks.events?.rendererMessage("documentHeight", {
+          generation: "1",
+          sequence: 6,
+          height: 3000,
+          scrollTo: null,
+          smooth: false,
+        });
+        mocks.events?.rendererMessage("documentHeight", {
+          generation: "1",
+          sequence: 5,
+          height: 2800,
+          scrollTo: 400,
+          smooth: false,
+        });
+      });
+      expect(scroll).toHaveBeenLastCalledWith({ top: startAt === "end" ? 3000 : 400, behavior: "instant" });
+      expect(query(view.container, "iframe").style.height).toBe("3000px");
+      scroll.mockRestore();
+      view.unmount();
+    },
+  );
+
   it("waits for a new conversation's content and discards the previous update's late rejection", async () => {
     let rejectPrevious: ((updated: boolean) => void) | undefined;
     mocks.call.mockReset().mockImplementation((name: string) =>
