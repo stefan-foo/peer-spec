@@ -10,6 +10,12 @@ the new inventory loads. The document bar's tabs and **Documents** pop-up list t
 (see [Reader](reader.md)), as does the navigator's Files view. **Add specification…** is available from
 the navigator's project actions menu, a project's ⋯ menu and Ctrl+N (Cmd+N on macOS), as well as the
 native File menu on macOS and Linux.
+File listing reads names and metadata, without loading file contents. A specification above
+200 MiB or 2,000 files can still be listed, and its small documents opened. The walk remains
+bounded to 10,000 entries and 20 directory levels. Collaboration manifests retain their
+separate 200 MiB and 2,000-file limits; opening a file retains its
+per-file read limit. Focused core regression: `pwsh scripts/test-core.ps1 -p peer-spec-core
+--test reader_selection document_listing`.
 Focused checks from `desktop/`: `npx vitest run src/app/entityCache.test.ts
 src/app/fileStripModel.test.ts src/app/appCommands.test.ts`.
 

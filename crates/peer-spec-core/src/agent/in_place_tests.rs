@@ -233,6 +233,27 @@ fn read(fixture: &ProposalFixture, path: &str) -> String {
 }
 
 #[test]
+fn a_large_incidental_file_does_not_refuse_an_agent_turn() {
+    let (fixture, app) = in_place_setup();
+    let large_size = 201 * 1024 * 1024;
+    std::fs::File::create(fixture.root.join("spec/large.bin"))
+        .unwrap()
+        .set_len(large_size)
+        .unwrap();
+    let run = edit_turn(&app, &fixture, &[("README.md", "# Agent\n")]);
+    assert_eq!(run.status, AgentRunStatus::Completed);
+    assert_eq!(read(&fixture, "README.md"), "# Agent\n");
+    assert_eq!(
+        std::fs::metadata(fixture.root.join("spec/large.bin"))
+            .unwrap()
+            .len(),
+        large_size
+    );
+    let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+    assert_eq!(change.affected_paths, ["README.md"]);
+}
+
+#[test]
 fn an_in_place_turn_writes_the_folder_and_undo_restores_it_file_by_file() {
     let (fixture, app) = in_place_setup();
     let readme = read(&fixture, "README.md");
