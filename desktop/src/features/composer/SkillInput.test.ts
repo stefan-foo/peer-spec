@@ -71,7 +71,7 @@ function offlineSession(): ComposerSession {
   );
 }
 
-function mountInput(send: () => void, submitsOnReturn = true, readOnly = false) {
+function mountInput(send: () => void, submitsOnReturn = true, readOnly = false, alternate?: () => void) {
   return mount(
     h(SkillInput, {
       editor: offlineSession(),
@@ -84,6 +84,7 @@ function mountInput(send: () => void, submitsOnReturn = true, readOnly = false) 
       focusRequest: 0,
       submitsOnReturn,
       onSend: send,
+      ...(alternate === undefined ? {} : { onSendAlternate: alternate }),
       onFailure: () => undefined,
     }),
   );
@@ -250,6 +251,22 @@ describe("SkillInput", () => {
     const view = mountInput(send, false);
     const field = queryOf(view.container, "textarea", HTMLTextAreaElement);
     expect(pressKey(field, "Enter").defaultPrevented).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("uses the alternate send for Ctrl or Command+Enter, preserving newlines and IME", () => {
+    const send = vi.fn();
+    const alternate = vi.fn();
+    const view = mountInput(send, true, false, alternate);
+    const field = queryOf(view.container, "textarea", HTMLTextAreaElement);
+    expect(pressKey(field, "Enter", { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(pressKey(field, "Enter", { metaKey: true }).defaultPrevented).toBe(true);
+    expect(alternate).toHaveBeenCalledTimes(2);
+    expect(pressKey(field, "Enter", { ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+    expect(pressKey(field, "Enter", { metaKey: true, altKey: true }).defaultPrevented).toBe(false);
+    pressKey(field, "Enter", { ctrlKey: true, isComposing: true });
+    expect(alternate).toHaveBeenCalledTimes(2);
     expect(send).not.toHaveBeenCalled();
     view.unmount();
   });

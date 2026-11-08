@@ -5,11 +5,10 @@
 //! form and web access (SPEC-026 D5, D6, SCN-421, SCN-422).
 use super::models::TESTED_VERSION;
 use crate::agent::{
-    AgentActionIntent, AgentChoice, AgentModel, AgentRun, AgentRunStatus,
-    AgentSteeringStatus, ClaudeCodeSettings, ContextState, Enforcement, FollowUpHoldReason,
-    FollowUpReceipt, FollowUpRequest, FollowUpState, InstallState, LimitStatus, LimitsRefresh,
-    LimitsSource, LimitsState, ModelRef, ModelSource, ProviderKind, RunWorkStepKind, SignInState,
-    UsageGap,
+    AgentActionIntent, AgentChoice, AgentModel, AgentRun, AgentRunStatus, AgentSteeringStatus,
+    ClaudeCodeSettings, ContextState, Enforcement, FollowUpHoldReason, FollowUpReceipt,
+    FollowUpRequest, FollowUpState, InstallState, LimitStatus, LimitsRefresh, LimitsSource,
+    LimitsState, ModelRef, ModelSource, ProviderKind, RunWorkStepKind, SignInState, UsageGap,
 };
 use crate::preferences::InlineChatDefaults;
 use crate::review::test_support::ProposalFixture;
@@ -816,6 +815,15 @@ fn real_claude_commands_write_only_the_workspace() {
 /// recorded, a follow-up is queued for it and handed over; the follow-up's id and its steering
 /// request's identity.
 fn steer_follow_up(claude: &Claude, run: &AgentRun, text: &str) -> (String, String) {
+    steer_follow_up_with_files(claude, run, text, &[])
+}
+
+fn steer_follow_up_with_files(
+    claude: &Claude,
+    run: &AgentRun,
+    text: &str,
+    files: &[(&str, &[u8])],
+) -> (String, String) {
     let app = &claude.app;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -844,9 +852,14 @@ fn steer_follow_up(claude: &Claude, run: &AgentRun, text: &str) -> (String, Stri
     let draft = app
         .start_reply_draft(&run.conversation_id, &uuid::Uuid::new_v4().to_string())
         .unwrap();
-    let draft = app
+    let mut draft = app
         .save_draft(&draft.id, draft.revision, &draft.title, text)
         .unwrap();
+    for (name, bytes) in files {
+        draft = app
+            .add_draft_attachment(&draft.id, draft.revision, name, bytes)
+            .unwrap();
+    }
     let receipt = app
         .queue_follow_up(FollowUpRequest {
             draft_id: draft.id.clone(),
@@ -884,9 +897,15 @@ fn lifecycle_script(extra: Value) -> Value {
 /// identity and `priority: "next"`, and its `started` lifecycle event posts it with the row's id.
 #[test]
 fn scn_327_a_claude_session_takes_a_steered_row_and_posts_it_when_started() {
+    let shot = crate::agent::capture::attachments::tests::png(64, 64);
     let claude = Claude::new(lifecycle_script(json!({})));
     let run = claude.ask(AgentActionIntent::Answer);
-    let (follow_up, request) = steer_follow_up(&claude, &run, "Also read the tests");
+    let (follow_up, request) = steer_follow_up_with_files(
+        &claude,
+        &run,
+        "Also read the tests",
+        &[("shot.png", &shot), ("notes.md", b"# Notes")],
+    );
     let finished = claude.await_run(&run.run_id, |run| !run.status.is_active());
     assert_eq!(
         finished.status,
@@ -903,21 +922,37 @@ fn scn_327_a_claude_session_takes_a_steered_row_and_posts_it_when_started() {
         (Some("user"), Some("next"))
     );
     assert!(
-        sent["message"]["content"][0]["text"]
+        sent["message"]["content"][1]["text"]
             .as_str()
             .unwrap()
             .contains("Also read the tests")
+    );
+    assert_eq!(
+        sent["message"]["content"][0],
+        json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":crate::agent::providers::base64::encode(&shot)}})
+    );
+    let folder = super::turn_folder::folder(claude.app.core.directory(), &run.context_id).unwrap();
+    let copy = folder
+        .context
+        .join("steering")
+        .join(&request)
+        .join("attachments")
+        .join("2-notes.md");
+    assert_eq!(std::fs::read(&copy).unwrap(), b"# Notes");
+    assert!(
+        sent["message"]["content"][1]["text"]
+            .as_str()
+            .unwrap()
+            .contains(serde_json::to_string(&copy).unwrap().trim_matches('"'))
     );
     assert_eq!(
         claude.app.agent_steering(&request).unwrap().unwrap().status,
         AgentSteeringStatus::Delivered
     );
     let messages = claude.app.list_messages(&run.conversation_id, 0).unwrap();
-    assert!(
-        messages
-            .iter()
-            .any(|message| message.id == follow_up && message.body == "Also read the tests")
-    );
+    assert!(messages.iter().any(|message| message.id == follow_up
+        && message.body == "Also read the tests"
+        && message.attachments.len() == 2));
     assert!(
         claude
             .app

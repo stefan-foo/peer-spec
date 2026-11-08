@@ -60,7 +60,7 @@ export async function run(app) {
   if (controls.labels.some((label) => /steer/i.test(label))) {
     throw new StepFailure(`The composer controls still offer Steer: ${JSON.stringify(controls.labels)}.`);
   }
-  if (!controls.send.includes("Queue for the next turn (Enter)") || !controls.send.includes("Steer now (Ctrl+Enter)")) {
+  if (!controls.send.includes("Steer now (Enter)") || !controls.send.includes("Queue for the next turn (Ctrl+Enter)")) {
     throw new StepFailure(`Send's tooltip reads ${JSON.stringify(controls.send)}; expected Queue and Steer now with this platform's keys.`);
   }
   if (controls.stop) throw new StepFailure("Stop is still offered beside a draft; the send button should be Send.");
