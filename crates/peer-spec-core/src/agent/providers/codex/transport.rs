@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -31,6 +32,26 @@ fn setup_timeout(method: &str) -> Duration {
         "command/exec" => COMMAND_EXEC_TIMEOUT,
         _ => SETUP_TIMEOUT,
     }
+}
+
+/// Builds an independently launched app-server. A Codex desktop shell can inherit its Core
+/// registration marker, but this child has no registered app identity. Keeping that marker makes
+/// Codex refuse even sandboxed `command/exec` calls; the ordinary elevated sandbox and the
+/// configured permission profile still apply when it is removed.
+fn app_server_command(
+    executable: &Path,
+    overrides: &[(String, String)],
+    environment: &[(&str, String)],
+) -> Command {
+    let mut command = Command::new(executable);
+    command.args(["app-server", "--stdio"]);
+    for (key, value) in overrides {
+        command.arg("-c").arg(format!("{key}={value}"));
+    }
+    command.envs(environment.iter().map(|(name, value)| (name, value)));
+    #[cfg(windows)]
+    command.env_remove("CODEX_WINDOWS_REGISTERED_CORE");
+    command
 }
 /// Typed envelope shared by provider responses, notifications and server requests.
 #[derive(Debug, Deserialize)]
@@ -102,12 +123,7 @@ impl Transport {
             "spawn_requested",
             json!({"executable":executable,"cwd":cwd,"scratch":scratch}),
         )?;
-        let mut command = std::process::Command::new(executable);
-        command.args(["app-server", "--stdio"]);
-        for (key, value) in overrides {
-            command.arg("-c").arg(format!("{key}={value}"));
-        }
-        command.envs(environment.iter().map(|(name, value)| (name, value)));
+        let command = app_server_command(executable, overrides, environment);
         let process = ProviderProcess::spawn(command, cwd, scratch, "Codex")?;
         let mut transport = Self {
             process,
@@ -482,6 +498,39 @@ mod tests {
     use crate::test_support::fake_provider;
     use std::path::PathBuf;
 
+    #[cfg(windows)]
+    #[test]
+    fn an_independent_app_server_does_not_inherit_codex_desktop_registration() {
+        let parent_marker = std::env::var_os("CODEX_WINDOWS_REGISTERED_CORE");
+        let command = app_server_command(
+            Path::new("codex.exe"),
+            &[],
+            &[
+                ("CODEX_WINDOWS_REGISTERED_CORE", "1".into()),
+                ("CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY", "package".into()),
+                ("PEER_SPEC_TOOLS_TOKEN", "token".into()),
+            ],
+        );
+        let environment: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+        assert_eq!(
+            environment.get(std::ffi::OsStr::new("CODEX_WINDOWS_REGISTERED_CORE")),
+            Some(&None)
+        );
+        for (name, value) in [
+            ("CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY", "package"),
+            ("PEER_SPEC_TOOLS_TOKEN", "token"),
+        ] {
+            assert_eq!(
+                environment.get(std::ffi::OsStr::new(name)),
+                Some(&Some(std::ffi::OsStr::new(value)))
+            );
+        }
+        assert_eq!(
+            std::env::var_os("CODEX_WINDOWS_REGISTERED_CORE"),
+            parent_marker
+        );
+    }
+
     #[test]
     fn capacity_message_retains_only_bounded_model_capacity_errors() {
         let message = "The model `gpt-fixture` is currently at capacity. Please try again later.";
@@ -547,11 +596,7 @@ mod tests {
         ] {
             assert_eq!(authentication_failed(&error), signed_out, "{error}");
             let code = classified(rpc_rejection("turn/start", &error), &error).code();
-            assert_eq!(
-                code == "turn_provider_setup",
-                signed_out,
-                "{error}: {code}"
-            );
+            assert_eq!(code == "turn_provider_setup", signed_out, "{error}: {code}");
         }
         for error in [
             json!({"message":"unauthorized SECRET"}),

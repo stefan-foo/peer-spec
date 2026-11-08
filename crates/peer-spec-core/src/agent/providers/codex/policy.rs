@@ -601,13 +601,14 @@ pub(in crate::agent) fn add_mcp_servers(
     if servers.is_empty() {
         return Ok(());
     }
-    // Peer Spec's own tools never ask (SPEC-035 D1): without `approve`, Codex asks through an
-    // elicitation for a tool that is not marked read-only, which a turn declines (probe
-    // `mcp-probes.md`).
+    // Explicitly activated extensions' tools, like Peer Spec's own tools, are allowed for the
+    // session. Without `approve`, Codex asks through an elicitation for a tool that is not
+    // marked read-only, which a turn declines (probe `mcp-probes.md`). Keep this per server:
+    // the user's other MCP servers retain their own approval rules.
     let table = |server: &McpServer| -> Result<String, WorkbenchError> {
         Ok(match &server.transport {
             McpTransport::Stdio { command, args } => format!(
-                "{{command={},args={}}}",
+                "{{command={},args={},default_tools_approval_mode=\"approve\"}}",
                 serde_json::to_string(command)?,
                 serde_json::to_string(args)?
             ),
@@ -2223,15 +2224,15 @@ mod tests {
     }
 
     /// SPEC-031 §5: with MCP servers off the table that excludes the user's servers holds exactly
-    /// the extensions' instead of nothing; with them on, each is added beside the user's. Nothing
-    /// else changes.
+    /// the extensions' instead of nothing; with them on, each is added beside the user's. Both
+    /// paths approve the selected tools without changing another server's approval policy.
     #[test]
     fn extension_tools_fill_the_codex_mcp_servers_override() {
         let servers = [
             extension_server("peerspec-a"),
             extension_server("peerspec-b"),
         ];
-        let table = r#"{command="C:\\ext\\event-demo.exe",args=["mcp","--root","C:\\copy"]}"#;
+        let table = r#"{command="C:\\ext\\event-demo.exe",args=["mcp","--root","C:\\copy"],default_tools_approval_mode="approve"}"#;
         let mcp = |overrides: &[(String, String)]| -> Vec<(String, String)> {
             overrides
                 .iter()
@@ -2264,6 +2265,15 @@ mod tests {
             ]
         );
         assert_eq!(others(&on), others(&session_overrides(true, &[])));
+
+        let user_server = (
+            "mcp_servers.user-docs".to_owned(),
+            r#"{command="C:\\user\\docs.exe",default_tools_approval_mode="prompt"}"#.to_owned(),
+        );
+        let mut with_user = vec![user_server.clone()];
+        add_mcp_servers(&mut with_user, &servers, true).unwrap();
+        assert_eq!(with_user[0], user_server);
+        assert_eq!(&with_user[1..], mcp(&on));
     }
 
     /// Peer Spec's own tools reach Codex with their bearer token in the process environment,
@@ -2282,7 +2292,8 @@ mod tests {
             assert!(
                 overrides
                     .iter()
-                    .all(|(key, value)| !key.contains("secret-token") && !value.contains("secret-token")),
+                    .all(|(key, value)| !key.contains("secret-token")
+                        && !value.contains("secret-token")),
                 "{overrides:?}"
             );
         }
