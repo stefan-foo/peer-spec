@@ -5,6 +5,7 @@ import type { ComposerSnapshot } from "./composerSession";
 import {
   canResumeConversation,
   canSteerNow,
+  canSteerTurn,
   hasContent,
   placeholderFor,
   resumeIntent,
@@ -373,6 +374,27 @@ describe("wording", () => {
     expect(placeholderFor(snapshot({ to: anna }))).toBe("Message");
     expect(placeholderFor(snapshot({ to: chat }))).toBe("Note");
     expect(placeholderFor(snapshot({ activeRunId: "r1", state: duringTurn }))).toBe("Message");
+  });
+
+  it("offers steering guidance before typing without enabling an empty send", () => {
+    const empty = snapshot({ activeRunId: "r1", state: duringTurn, projection: { text: "", mentions: [] } });
+    const advice = sendAdvice({
+      snapshot: empty,
+      discoveringModels: false,
+      modelName: "m",
+      latestRunFailed: false,
+    });
+    expect(advice.canSend).toBe(false);
+    expect(canSteerNow(advice, empty, null)).toBe(false);
+    expect(canSteerTurn(empty, null)).toBe(true);
+    expect(canSteerTurn({ ...empty, to: chat }, null)).toBe(false);
+    expect(canSteerTurn({ ...empty, to: anna }, null)).toBe(false);
+    expect(canSteerTurn({ ...empty, activeRunId: null, state: readyState }, null)).toBe(false);
+    expect(canSteerTurn({ ...empty, answerOnly: true }, null)).toBe(false);
+    expect(canSteerTurn(empty, "The agent is stopping")).toBe(false);
+    expect(
+      canSteerTurn(snapshot({ state: duringWorkerTurn, projection: { text: "", mentions: [] } }), null),
+    ).toBe(true);
   });
 });
 

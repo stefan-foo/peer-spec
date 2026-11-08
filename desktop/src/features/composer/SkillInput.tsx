@@ -171,7 +171,6 @@ export function SkillInput({
   catalog,
   catalogKey = "",
   focusRequest,
-  describedBy,
   submitsOnReturn = true,
   onSend,
   onSendAlternate,
@@ -201,8 +200,6 @@ export function SkillInput({
   catalogKey?: string;
   /** Increases to ask for the focus. */
   focusRequest: number;
-  /** Noneditable context associated with the field, outside its draft and suggestions. */
-  describedBy?: string | undefined;
   /** Whether Enter sends (the composers) or adds a line (the refiner's instructions). */
   submitsOnReturn?: boolean;
   /** Enter was pressed outside a composition and the suggestions. */
@@ -528,7 +525,6 @@ export function SkillInput({
         ref={field}
         className="composer-input"
         aria-label={label}
-        aria-describedby={describedBy}
         placeholder={suggestedPrompt ?? placeholder}
         aria-description={
           suggestedPrompt !== null && projection.text === ""

@@ -99,7 +99,7 @@ describe("provider work line", () => {
     });
     const model = workLineModel("Running", [step("Command", { ended_at: null })], Date.parse(start) + 5000);
     expect(model.summary).toBe("Working · 0:05");
-    expect(model.steps[0]).toMatchObject({ verb: "Ran", live: true });
+    expect(model.steps[0]).toMatchObject({ verb: "Running a command", live: true });
     expect(model.steps[0]?.completion).toBe("In progress");
   });
   it("preserves reported reasoning and metadata without inventing missing detail", () => {
@@ -210,7 +210,7 @@ describe("interim message of a running turn", () => {
       "I’ll inspect the repository instructions.",
     );
     expect(model.interim).toBe("I’ll inspect the repository instructions.");
-    expect(model.steps[0]).toMatchObject({ verb: "Ran", live: true });
+    expect(model.steps[0]).toMatchObject({ verb: "Running a command", live: true });
   });
   it("is shown before the first step is reported, and never as blank text", () => {
     expect(workLineModel("Running", null, Date.parse(start), "Starting.").interim).toBe("Starting.");

@@ -16,7 +16,7 @@ import {
 
 export const name = "agent-timeline";
 export const description =
-  "inline commentary and commands; native command disclosure keeps focus through live updates; a finished spawn reports a running child until a later explicit completion; narrow/wide light/dark layouts";
+  "inline commentary and commands; compact command disclosure keeps focus through live updates; a finished spawn reports a running child until a later explicit completion; narrow/wide light/dark layouts";
 
 const QUESTION = "Inspect the response timeline";
 const FRAME = `${PANEL_THREAD} iframe.content-surface-frame`;
@@ -50,7 +50,7 @@ async function screenshotLayouts(window) {
       await window.emulateViewport(width, 820);
       await new Promise((resolve) => setTimeout(resolve, 400));
       await window.waitUntil(`the timeline at ${String(width)} px`, async () => window.evaluateInFrame(FRAME, `(() => {
-        const work = document.querySelector(".discussion-work.is-expanded");
+        const work = document.querySelector(".discussion-work");
         return work !== null && work.getBoundingClientRect().width > 0;
       })()`).catch(() => false), { timeout: 30_000 });
       const overflow = await window.evaluateInFrame(FRAME, `(() => {
@@ -101,8 +101,8 @@ export async function run(app) {
     `!![...document.querySelectorAll('${PANEL} [role=option]')].find((row) => row.textContent.includes(${JSON.stringify(QUESTION)}))`,
   ), { timeout: 60_000 });
   await window.evaluate(`[...document.querySelectorAll('${PANEL} [role=option]')].find((row) => row.textContent.includes(${JSON.stringify(QUESTION)})).click()`);
-  await window.waitUntil("the automatically expanded timeline and running child", async () => window.evaluateInFrame(FRAME,
-    `document.querySelector(".discussion-work.is-expanded .work-subagent small")?.textContent.includes("running") ?? false`,
+  await window.waitUntil("the inline timeline and running child", async () => window.evaluateInFrame(FRAME,
+    `document.querySelector(".discussion-work .work-subagent small")?.textContent.includes("running") ?? false`,
   ).catch(() => false), { timeout: 60_000 });
 
   const initial = await window.evaluateInFrame(FRAME, `(() => {
@@ -111,25 +111,28 @@ export async function run(app) {
     const text = work.parentElement.textContent;
     const summary = ${commandSummary};
     return { rows: rows.map((row) => row.textContent), firstCount: text.split(${JSON.stringify(FIRST)}).length - 1,
-      secondCount: text.split(${JSON.stringify(SECOND)}).length - 1, command: summary.querySelector("code").textContent,
+      secondCount: text.split(${JSON.stringify(SECOND)}).length - 1, command: summary.parentElement.querySelector("pre").textContent,
+      caption: summary.textContent, globalToggle: work.querySelector('[role="button"], [aria-expanded]') !== null,
       tag: summary.tagName, folded: !summary.parentElement.open, child: work.querySelector(".work-subagent").textContent,
       privateText: text.includes("PRIVATE") };
   })()`);
   check(initial.rows.length === 4 && initial.rows[0].includes(FIRST) && initial.rows[1].includes(COMMAND)
     && initial.rows[2].includes(SECOND) && initial.rows[3].includes(CHILD),
   `The timeline is not chronological: ${JSON.stringify(initial)}.`);
-  check(initial.firstCount === 1 && initial.secondCount === 1 && initial.command === COMMAND
+  check(initial.firstCount === 1 && initial.secondCount === 1 && initial.command.startsWith(COMMAND)
+    && initial.caption.includes("Running a command") && !initial.caption.includes(COMMAND) && !initial.globalToggle
     && initial.tag === "SUMMARY" && initial.folded && initial.child.includes("running")
     && !initial.child.includes("completed") && !initial.privateText,
   `The live timeline duplicated prose, lost its invocation or inferred child completion: ${JSON.stringify(initial)}.`);
 
-  // The invocation itself is the keyboard-reachable native disclosure.
+  await screenshotLayouts(window);
+  // The compact command label is a keyboard-reachable native disclosure.
   await window.evaluateInFrame(FRAME, `${commandSummary}.focus()`);
   await window.press("Enter");
   await window.waitUntil("the command's keyboard-opened metadata", async () => window.evaluateInFrame(FRAME,
     `${commandSummary}.parentElement.open`,
   ), { timeout: 10_000 });
-  await screenshotLayouts(window);
+  await window.screenshot("01-command-expanded");
   await window.evaluateInFrame(FRAME, `window.timelineSummary = ${commandSummary}; window.timelineSummary.focus()`);
   writeFileSync(updateFile, "update");
   await window.waitUntil("the explicit child completion report", async () => window.evaluateInFrame(FRAME,
@@ -141,26 +144,27 @@ export async function run(app) {
     const range = document.createRange(); range.selectNodeContents(pre);
     const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
     return { same: summary === window.timelineSummary, focused: document.activeElement === summary,
-      open: summary.parentElement.open, metadata: pre.textContent, selection: selection.toString(),
+      open: summary.parentElement.open, caption: summary.textContent, metadata: pre.textContent, selection: selection.toString(),
       privateText: document.querySelector(".discussion-work").parentElement.textContent.includes("PRIVATE") };
   })()`);
-  check(updated.same && updated.focused && updated.open && updated.metadata.includes("Exit status: 0")
+  check(updated.same && updated.focused && updated.open && updated.caption === "Ran a command" && updated.metadata.includes(COMMAND) && updated.metadata.includes("Exit status: 0")
     && updated.selection === updated.metadata && !updated.privateText,
   `The live update lost disclosure/focus, selectable metadata or privacy: ${JSON.stringify(updated)}.`);
   await window.screenshot("02-explicit-completion");
 
-  // A person's fold survives settlement; the answer stays outside the folded work.
-  await window.evaluateInFrame(FRAME, `getSelection().removeAllRanges(); document.querySelector(".discussion-work-toggle").click()`);
+  // The timeline stays visible on settlement and the command keeps its own disclosure choice.
+  await window.evaluateInFrame(FRAME, `getSelection().removeAllRanges()`);
   writeFileSync(finishFile, "finish");
   await window.waitUntil("the posted final answer", async () => window.evaluateInFrame(FRAME,
     `document.querySelector("article.discussion-message.is-agent[id^='message-'] .discussion-message-body h2")?.textContent === "Review complete"`,
   ).catch(() => false), { timeout: 60_000 });
   const posted = await window.evaluateInFrame(FRAME, `(() => {
     const work = document.querySelector(".discussion-work");
-    return { expanded: work.classList.contains("is-expanded"), states: [...work.querySelectorAll(".work-subagent small")].map((state) => state.textContent),
+    return { visible: getComputedStyle(work.querySelector('.discussion-work-steps')).display !== 'none', commandOpen: work.querySelector('details.work-tool').open,
+      states: [...work.querySelectorAll(".work-subagent small")].map((state) => state.textContent),
       privateText: work.parentElement.textContent.includes("PRIVATE") };
   })()`);
-  check(!posted.expanded && posted.states.some((state) => state.includes("completed")) && !posted.privateText,
-    `The posted answer lost the fold or retained child evidence: ${JSON.stringify(posted)}.`);
-  await window.screenshot("03-posted-folded");
+  check(posted.visible && posted.commandOpen && posted.states.some((state) => state.includes("completed")) && !posted.privateText,
+    `The posted answer lost visible work, command disclosure or child privacy: ${JSON.stringify(posted)}.`);
+  await window.screenshot("03-posted-inline");
 }

@@ -71,10 +71,10 @@ export async function run(app) {
   // reason and the actions in it; the composer shows no failure, model caption or placeholder box.
   const shape = await window.evaluateInFrame(TRANSCRIPT_FRAME, `(() => {
     const work = document.querySelector(${JSON.stringify(FAILED)});
-    const toggle = work.querySelector(".discussion-work-toggle");
+    const toggle = work.querySelector(".discussion-work-status");
     const reason = work.querySelector("li.work-failure > p.work-text");
     return {
-      expanded: work.classList.contains("is-expanded"),
+      expanded: getComputedStyle(work.querySelector('.discussion-work-steps')).display !== 'none',
       label: toggle.textContent.trim(),
       icons: work.querySelectorAll("svg, img").length,
       cooking: document.body.textContent.includes("Cooking"),

@@ -64,14 +64,26 @@ export function WorkLine({ run }: { run: AgentRun }) {
                   >
                     {thought || commentary ? (
                       <p className="agent-work-text">{step.detail ?? step.label}</p>
-                    ) : step.detail !== null ? (
+                    ) : step.kind === "Command" || step.detail !== null ? (
                       <details className="agent-work-response agent-work-tool">
                         <summary>
-                          <span className="agent-work-verb">{step.verb}</span>
-                          <code>{step.label}</code>
-                          {step.completion !== null && <small>{step.completion}</small>}
+                          {step.kind === "Command" ? (
+                            <span>{step.verb}</span>
+                          ) : (
+                            <>
+                              <span className="agent-work-verb">{step.verb}</span>
+                              <code>{step.label}</code>
+                            </>
+                          )}
+                          {step.completion !== null && !(step.kind === "Command" && model.active) && (
+                            <small>{step.completion}</small>
+                          )}
                         </summary>
-                        <pre>{step.detail}</pre>
+                        <pre>
+                          {step.kind === "Command"
+                            ? `${step.label}${step.detail === null ? "" : `\n\n${step.detail}`}`
+                            : step.detail}
+                        </pre>
                       </details>
                     ) : (
                       <>
