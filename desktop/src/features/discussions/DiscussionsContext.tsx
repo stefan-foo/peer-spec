@@ -383,7 +383,7 @@ function DiscussionsStateProvider({
       return current?.kind === "draft" ? current.id : null;
     };
     // A composer that was never written in is forgotten once nothing shows it, as the native app does.
-    // A mode or model chosen in it and not saved yet does not keep it: only text or attachments, here or saved, do.
+    // A mode or model choice does not keep it; text, attachments and retained selection context do.
     const discardIfEmpty = (draftId: string) => {
       const state = registry.peek(draftId);
       if (
@@ -392,6 +392,7 @@ function DiscussionsStateProvider({
         state.draft.body.trim() === "" &&
         state.draft.attachments.length === 0 &&
         state.draft.excerpt_replies.length === 0 &&
+        state.draft.viewer_contexts.length === 0 &&
         state.pendingAttachments.length === 0 &&
         !state.posting
       ) {

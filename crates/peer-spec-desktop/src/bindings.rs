@@ -149,6 +149,7 @@ fn types() -> Types {
         .register::<peer_spec_core::ReviewSide>()
         .register::<peer_spec_core::ReviewViewers>()
         .register::<peer_spec_core::ViewerAskRequest>()
+        .register::<peer_spec_core::ViewerDraftRequest>()
         .register::<peer_spec_core::ViewerAskReceipt>()
         .register::<peer_spec_core::ViewerAsk>()
         .register::<peer_spec_core::ViewerEditReceipt>()

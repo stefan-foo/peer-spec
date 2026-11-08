@@ -72,6 +72,7 @@ macro_rules! application_commands {
             plugins::edit_from_viewer,
             plugins::undo_edit_from_viewer,
             plugins::ask_from_viewer,
+            plugins::start_viewer_draft,
             plugins::viewer_asks,
             plugins::review_viewers,
             plugins::plugin_review_request,

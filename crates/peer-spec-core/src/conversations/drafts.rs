@@ -148,6 +148,35 @@ pub(super) fn publish_transient(
     Ok(())
 }
 
+/// Publishes an unsent viewer draft's empty text, original anchor and context atomically. The
+/// caller installed the verified source first and owns the transaction; nothing enters live
+/// draft state until that transaction succeeds.
+pub(crate) fn publish_viewer_draft(
+    transaction: &Connection,
+    transient: &TransientDraft,
+    installed: &str,
+    context: &crate::plugins::ask_context::ViewerRequestContext,
+) -> Result<Draft, WorkbenchError> {
+    let draft = &transient.draft;
+    publish_transient(
+        transaction,
+        transient,
+        Some(installed),
+        draft.revision,
+        &draft.title,
+        &draft.body,
+    )?;
+    crate::plugins::ask_context::append(
+        transaction,
+        Holder::Draft {
+            draft_id: &draft.id,
+            revision: draft.revision,
+        },
+        std::slice::from_ref(context),
+    )?;
+    required_draft(transaction, &draft.id)
+}
+
 /// Refuses an unposted live draft whose identity was deleted or became durable elsewhere.
 fn require_unpublished(transaction: &Connection, draft_id: &str) -> Result<(), WorkbenchError> {
     deletion::require_draft_identity(transaction, draft_id)?;

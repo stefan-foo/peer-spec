@@ -9,7 +9,7 @@
 //! message body and existing discussion anchor, without a per-message viewer selection label.
 use crate::attachments::Holder;
 use crate::{WorkbenchError, spec_path::SpecPath};
-use rusqlite::{Connection, params_from_iter, types::Value};
+use rusqlite::{Connection, OptionalExtension, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 
 /// The longest readable selection label, in Unicode scalar values.
@@ -81,6 +81,24 @@ pub(crate) enum ViewerSourceSelection {
 }
 
 impl ViewerRequestContext {
+    /// Uses verified immutable source evidence, with the same selection limits as a discussion.
+    pub(crate) fn for_anchor(
+        plugin_id: &str,
+        anchor: &crate::anchors::SourceAnchor,
+        context: &ViewerAskContext,
+    ) -> Result<Self, WorkbenchError> {
+        Self::new(
+            plugin_id,
+            anchor.relative_path(),
+            anchor.original_revision(),
+            ViewerSourceSelection::Passage {
+                quote: anchor.selected_source().to_owned(),
+                before: anchor.context().before().to_owned(),
+                after: anchor.context().after().to_owned(),
+            },
+            Some(context),
+        )
+    }
     pub(super) fn new(
         plugin_id: &str,
         relative_path: &str,
@@ -108,6 +126,17 @@ impl ViewerRequestContext {
             relative_path: self.relative_path.clone(),
         }
     }
+}
+
+/// Original viewer draft context, retained across saved revisions and later posting.
+pub(crate) fn original_draft_context(
+    connection: &Connection,
+    draft_id: &str,
+) -> Result<Option<ViewerRequestContext>, WorkbenchError> {
+    let stored: Option<String> = connection.query_row("SELECT context FROM draft_viewer_contexts WHERE draft_id=?1 ORDER BY revision,ordinal LIMIT 1", [draft_id], |row| row.get(0)).optional()?;
+    stored
+        .map(|text| serde_json::from_str(&text).map_err(Into::into))
+        .transpose()
 }
 
 /// Schema 51 → 52: context holders and deletion triggers only; existing authored text is untouched.

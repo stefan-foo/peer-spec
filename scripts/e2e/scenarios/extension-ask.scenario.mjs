@@ -178,6 +178,9 @@ export async function run(app) {
   await invoke(window, "remove_follow_up", { follow_up_id: followUp.id, expected_version: followUp.version });
   await window.waitUntil("the cancelled viewer request to leave the queue", async () =>
     (await invoke(window, "list_follow_ups", { conversation_id: cooking.discussion })).follow_ups.length === 0);
+  await window.waitUntil("the cancelled request to leave the visible queue", () => window.evaluate(`
+    [...document.querySelectorAll(".pending-request")].every((row) => !row.textContent.includes(${JSON.stringify(queuedText)}))
+  `));
 
   // The turn changes the file directly: the viewer redraws it and the chip reads Applied with Undo.
   writeFileSync(release, "");
@@ -235,4 +238,34 @@ export async function run(app) {
   await window.press("Escape");
   await waitForBar(window, "Escape to leave full screen", (bar) => bar.fullScreen === "Full screen");
   check((await chrome(window)).documentBar, "Escape on the page did not bring the document bar back.");
+
+  // Point-to-chat creates an unsent draft with the same readable context boundary.
+  await window.evaluateInFrame(VIEWER_FRAME, `PeerSpecViewer.refine(
+    { start_utf16: ${selectionStart}, end_utf16: ${selectionStart + '"greeting"'.length} },
+    { context: { label: "Greeting card", instructions: ${JSON.stringify(privateContext)} } }
+  )`);
+  await window.waitForSelector(".discussion-unposted-empty");
+  check(await window.evaluate(`document.querySelector(".discussion-passage-quote")?.textContent === "Greeting card"`),
+    "The unsent viewer draft showed raw source instead of its selection label.");
+  await window.waitUntil("the unsent draft's context chip", () => window.evaluate(`
+    [...document.querySelectorAll(".composer .viewer-context-chip")].some((chip) => chip.textContent === "Greeting card")
+  `));
+  check(!(await window.evaluate(`document.querySelector("#shell-panel").innerText`)).includes(privateContext),
+    "The unsent draft displayed private viewer instructions.");
+  await window.screenshot("07-unsent-context-light");
+  await window.setAppearance("Dark");
+  await window.screenshot("08-unsent-context-dark");
+  try {
+    await window.emulateViewport(900, 760);
+    check(await window.evaluate(`(() => {
+      const chip = document.querySelector(".composer .viewer-context-chip");
+      const composer = document.querySelector(".composer");
+      if (!chip || !composer) return false;
+      const shown = chip.getBoundingClientRect(), bounds = composer.getBoundingClientRect();
+      return shown.width > 0 && shown.left >= bounds.left && shown.right <= bounds.right;
+    })()`), "The context chip overflowed the narrow composer.");
+    await window.screenshot("09-unsent-context-900-dark");
+  } finally {
+    await window.emulateViewport(null);
+  }
 }

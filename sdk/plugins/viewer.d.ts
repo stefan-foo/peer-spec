@@ -20,6 +20,8 @@ export interface PeerSpecCapabilities {
   reference: boolean;
   /** `refine` and agent pointing: an unsent agent draft can be opened. */
   refine: boolean;
+  /** `refine` accepts separate agent context; older hosts omit this capability. */
+  refineContext?: boolean;
   /** `ask`: a request can go to the person's own agent in the background. */
   ask: boolean;
   /** `ask` accepts separate agent context; older hosts omit this capability. */
@@ -171,7 +173,8 @@ export type PeerSpecSelectionMessage = {
   revision: string;
   selection: PeerSpecSelection;
 } & (
-  | { action: "reference" | "refine" }
+  | { action: "reference" }
+  | { action: "refine"; context?: PeerSpecAskContext }
   | { action: "ask"; text: string; conversation: PeerSpecConversation; context?: PeerSpecAskContext }
 );
 
@@ -272,8 +275,12 @@ export interface PeerSpecViewerApi {
   /** Inserts a source passage into the open chat composer (needs `capabilities.reference`). */
   reference(selection: PeerSpecSelection): Promise<null>;
 
-  /** Opens an unsent agent draft anchored to the source passage (needs `capabilities.refine`). */
-  refine(selection: PeerSpecSelection): Promise<null>;
+  /**
+   * Opens an unsent agent draft anchored to the source passage (needs `capabilities.refine`).
+   * Optional private `context` is retained with the draft and requires `refineContext`;
+   * unsupported hosts reject instead of discarding the context. No message or turn is sent.
+   */
+  refine(selection: PeerSpecSelection, options?: { context?: PeerSpecAskContext }): Promise<null>;
 
   /**
    * Sends `text` about the source passage to the person's own agent in the background; no

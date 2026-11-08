@@ -18,7 +18,13 @@ import { editProjectionAt } from "./mentionProjection";
 import { chat, ownAgent, personAgent } from "./recipient";
 
 const draft: Draft = {
-  composer_preferences: { to: ownAgent, model: null, mode: null, specification_changes: null, commands_allowed: false },
+  composer_preferences: {
+    to: ownAgent,
+    model: null,
+    mode: null,
+    specification_changes: null,
+    commands_allowed: false,
+  },
   scope: "Global",
   visibility: "Everyone",
   id: "d1",
@@ -659,12 +665,22 @@ describe("the Access chip", () => {
   it("shows what the core says the next turn runs in until the discussion chooses its own, and saves the choice", async () => {
     const { session, preferences } = await accessSession({ ...state, mode: "auto_review" });
     expect(session.getSnapshot().mode).toBeNull();
-    expect(session.getSnapshot().knownAccess).toMatchObject({ mode: "auto_review", specification_changes: "review" });
+    expect(session.getSnapshot().knownAccess).toMatchObject({
+      mode: "auto_review",
+      specification_changes: "review",
+    });
     session.setMode("full_access");
     session.setSpecificationChanges("apply_directly");
-    expect(session.getSnapshot()).toMatchObject({ mode: "full_access", specificationChanges: "apply_directly" });
+    expect(session.getSnapshot()).toMatchObject({
+      mode: "full_access",
+      specificationChanges: "apply_directly",
+    });
     await session.save();
-    expect(preferences.at(-1)).toMatchObject({ mode: "full_access", specification_changes: "apply_directly", commands_allowed: false });
+    expect(preferences.at(-1)).toMatchObject({
+      mode: "full_access",
+      specification_changes: "apply_directly",
+      commands_allowed: false,
+    });
     session.followDefaults();
     await session.save();
     expect(preferences.at(-1)).toMatchObject({ mode: null, specification_changes: null });
@@ -836,7 +852,13 @@ describe("the To chip", () => {
     expect(session.getProjection()).toEqual({ text: "look", mentions: [] });
     session.setTo(chat);
     await session.save();
-    expect(preferences.at(-1)).toEqual({ to: chat, model: null, mode: null, specification_changes: null, commands_allowed: false });
+    expect(preferences.at(-1)).toEqual({
+      to: chat,
+      model: null,
+      mode: null,
+      specification_changes: null,
+      commands_allowed: false,
+    });
   });
 
   it("takes your agent silently when the core moved To from an unreachable person's agent (D10, SPEC-035 A12)", async () => {

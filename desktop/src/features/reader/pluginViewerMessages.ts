@@ -46,6 +46,8 @@ export interface ViewerViewState {
 export interface ViewerCapabilities {
   reference: boolean;
   refine: boolean;
+  /** An unsent viewer draft can retain private source context. */
+  refineContext?: boolean;
   /** `peer-spec/selection` with action `ask`: a request for your own agent in the background. */
   ask: boolean;
   /** Separate private context on an ask, without adding it to the person's message. */
@@ -64,7 +66,8 @@ export type ViewerConversation = "continue" | "new";
 
 /** A source-bound action initiated from an extension viewer. */
 export type ViewerSelectionRequest =
-  | { id: string; action: "reference" | "refine"; selection: DocumentSelection }
+  | { id: string; action: "reference"; selection: DocumentSelection }
+  | { id: string; action: "refine"; selection: DocumentSelection; context?: ViewerAskContext }
   | {
       id: string;
       action: "ask";
@@ -201,7 +204,13 @@ export function isViewerReady(data: unknown): boolean {
 export function viewerLoadMessage(
   document: ViewerDocument,
   appearance: ViewerLoadMessage["appearance"],
-  capabilities: ViewerCapabilities = { reference: false, refine: false, ask: false, fullScreen: false, edit: false },
+  capabilities: ViewerCapabilities = {
+    reference: false,
+    refine: false,
+    ask: false,
+    fullScreen: false,
+    edit: false,
+  },
   pointerMode: ViewerLoadMessage["pointerMode"] = null,
   viewState: unknown = null,
   preferences: ViewerPreferences | null = null,
@@ -322,14 +331,8 @@ export function readViewerSelection(
     return viewerErrorResponse(id, "Select a nonempty passage of the displayed document.");
   }
   const checked: DocumentSelection = { start_utf16: start, end_utf16: end, kind: "Text" };
-  if (action !== "ask") return { id, action, selection: checked };
-  if (typeof text !== "string" || text.length > maxAskTextLength) {
-    return viewerErrorResponse(id, "The request text is missing or too long to send.");
-  }
-  if (conversation !== "continue" && conversation !== "new") {
-    return viewerErrorResponse(id, "Say whether the request continues the discussion or starts a new one.");
-  }
-  if (context !== undefined && context !== null) {
+  let checkedContext: ViewerAskContext | undefined;
+  if (action !== "reference" && context !== undefined && context !== null) {
     if (typeof context !== "object" || Array.isArray(context))
       return viewerErrorResponse(id, "The agent context is invalid.");
     const { label, instructions } = context as Record<string, unknown>;
@@ -346,16 +349,26 @@ export function readViewerSelection(
         "Agent context needs a readable label (at most 160 characters) and instructions (at most 16 KiB).",
       );
     }
-    return { id, action, selection: checked, text, conversation, context: { label, instructions } };
+    checkedContext = { label, instructions };
   }
-  return { id, action, selection: checked, text, conversation };
+  const extra = checkedContext === undefined ? {} : { context: checkedContext };
+  if (action === "reference") return { id, action, selection: checked };
+  if (action === "refine") return { id, action, selection: checked, ...extra };
+  if (typeof text !== "string" || text.length > maxAskTextLength) {
+    return viewerErrorResponse(id, "The request text is missing or too long to send.");
+  }
+  if (conversation !== "continue" && conversation !== "new") {
+    return viewerErrorResponse(id, "Say whether the request continues the discussion or starts a new one.");
+  }
+  return { id, action, selection: checked, text, conversation, ...extra };
 }
 
 /** Reads a `peer-spec/open-discussion` message: the discussion the viewer wants shown. */
 export function readViewerOpenDiscussion(data: unknown): { discussion: string } | null {
   if (typeof data !== "object" || data === null) return null;
   const { type, discussion } = data as Record<string, unknown>;
-  if (type !== "peer-spec/open-discussion" || typeof discussion !== "string" || discussion === "") return null;
+  if (type !== "peer-spec/open-discussion" || typeof discussion !== "string" || discussion === "")
+    return null;
   return { discussion };
 }
 
@@ -377,7 +390,12 @@ export function readViewerFullScreen(data: unknown, document: ViewerDocument): {
 export function readViewerDecision(data: unknown): ViewerDecisionRequest | ViewerResponseMessage | null {
   if (typeof data !== "object" || data === null) return null;
   const { type, id, discussion, decision } = data as Record<string, unknown>;
-  if (type !== "peer-spec/decision" || typeof id !== "string" || id === "" || id.length > maxRequestIdLength) {
+  if (
+    type !== "peer-spec/decision" ||
+    typeof id !== "string" ||
+    id === "" ||
+    id.length > maxRequestIdLength
+  ) {
     return null;
   }
   if (typeof discussion !== "string" || discussion === "") {
@@ -419,7 +437,12 @@ export function readViewerUndoEdit(
 ): ViewerUndoEditRequest | ViewerResponseMessage | null {
   if (typeof data !== "object" || data === null) return null;
   const { type, id, change, path } = data as Record<string, unknown>;
-  if (type !== "peer-spec/undo-edit" || typeof id !== "string" || id === "" || id.length > maxRequestIdLength) {
+  if (
+    type !== "peer-spec/undo-edit" ||
+    typeof id !== "string" ||
+    id === "" ||
+    id.length > maxRequestIdLength
+  ) {
     return null;
   }
   if (path !== document.path) {

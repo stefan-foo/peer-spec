@@ -4,15 +4,38 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('./viewer.js', import.meta.url), 'utf8');
-function viewer(askContext) {
+function viewer(askContext, refineContext = false) {
   const sent = [], listeners = [];
   const parent = { postMessage(message) { sent.push(message); } };
   const window = { parent, addEventListener(name, callback) { if (name === 'message') listeners.push(callback); } };
   const context = vm.createContext({ window, document: { documentElement: { dataset: {} } }, TextEncoder });
   vm.runInContext(source, context);
-  listeners[0]({ source: parent, data: { type: 'peer-spec/load', version: 1, document: { path: 'list.inventory.json', revision: 'r1', source: '{}' }, appearance: 'light', capabilities: { ask: true, ...(askContext ? { askContext: true } : {}) } } });
-  return { sent, run: (code) => vm.runInContext(code, context), answer: (id) => listeners[0]({ source: parent, data: { type: 'peer-spec/response', id, result: { discussion: 'c1', conversation: 'started' } } }) };
+  listeners[0]({ source: parent, data: { type: 'peer-spec/load', version: 1, document: { path: 'list.inventory.json', revision: 'r1', source: '{}' }, appearance: 'light', capabilities: { ask: true, refine: true, ...(askContext ? { askContext: true } : {}), ...(refineContext ? { refineContext: true } : {}) } } });
+  return { sent, run: (code) => vm.runInContext(code, context), answer: (id, result = { discussion: 'c1', conversation: 'started' }) => listeners[0]({ source: parent, data: { type: 'peer-spec/response', id, result } }) };
 }
+
+test('a pointed unsent draft retains context without inventing human text or starting an ask', async () => {
+  const v = viewer(true, true);
+  const pending = v.run(`window.PeerSpecViewer.refine({start_utf16:0,end_utf16:2},{context:{label:'Item · Stock shelf',instructions:'[sel=L17 view=list at=120,140 box={"pad":60}]'}})`);
+  const request = v.sent.at(-1);
+  assert.equal(request.action, 'refine');
+  assert.equal(request.context.label, 'Item · Stock shelf');
+  assert.equal(Object.hasOwn(request, 'text'), false);
+  v.answer(request.id, null);
+  assert.equal(await pending, null);
+});
+
+test('context-bearing refine refuses unsupported hosts while context-free refine remains usable', async () => {
+  const v = viewer(true);
+  await assert.rejects(v.run(`window.PeerSpecViewer.refine({start_utf16:0,end_utf16:2},{context:{label:'Item',instructions:'sel=L17'}})`), /Update Peer Spec/);
+  assert.equal(v.sent.length, 1);
+  const pending = v.run(`window.PeerSpecViewer.refine({start_utf16:0,end_utf16:2})`);
+  const request = v.sent.at(-1);
+  assert.equal(request.action, 'refine');
+  assert.equal(Object.hasOwn(request, 'context'), false);
+  v.answer(request.id, null);
+  await pending;
+});
 
 test('ask keeps literal human text distinct from bounded private context', async () => {
   const v = viewer(true);
