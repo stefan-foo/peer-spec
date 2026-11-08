@@ -35,7 +35,12 @@ export async function run(app) {
   await addFixtureProject(app);
   const specification = await fixtureSpecification(window);
   const release = join(app.runDirectory, "release");
-  await installFakeProvider(app, "Finished the adjusted work.", { workSteps: true, releaseFile: release });
+  const finish = join(app.runDirectory, "finish");
+  await installFakeProvider(app, "Finished the adjusted work.", {
+    workSteps: true, releaseFile: release,
+    workspaceSteps: [{ read: "frame" }, { respond: { turnId: "fixture-turn" } }, { wait_file: finish }],
+    answers: [{ contains: QUEUED, finalText: "Finished the queued work." }],
+  });
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
   const turn = await ask(window, specification.id, "Start work for steering");
   await openDiscussionRow(window, "Start work for steering");
@@ -81,14 +86,20 @@ export async function run(app) {
   writeFileSync(release, "release");
   await window.waitUntil("the steer posted", async () => (await invoke(window, "message_page", { conversation_id: turn.conversation_id, after: 0 })).messages.some(message => message.body === STEERED), { timeout: 60_000 });
   await assertWorkBeforeSteer(window, STEERED);
+  await window.screenshot("03-live-steering-order");
+  writeFileSync(finish, "finish");
   await window.waitUntil("the original turn completed", async () => (await runStatus(window, turn.submission_id)) === "Completed", { timeout: 60_000 });
   await assertWorkBeforeSteer(window, STEERED);
-  await window.screenshot("03-completed-steering-order");
+  await window.screenshot("04-completed-steering-order");
   await window.waitUntil("queued work completed", () => window.evaluate(`document.querySelector(${JSON.stringify(`${COMPOSER} button[aria-label="Stop"]`)}) === null && document.querySelector('ul[aria-label="Follow-ups"]') === null`), { timeout: 60_000 });
 
   // A second held turn exercises pointer parity, including a real Ctrl-modified mouse click.
   const pointerRelease = join(app.runDirectory, "pointer-release");
-  await installFakeProvider(app, "Finished pointer steering.", { workSteps: true, releaseFile: pointerRelease, fileName: "pointer-provider" });
+  await installFakeProvider(app, "Finished pointer steering.", {
+    workSteps: true, releaseFile: pointerRelease, fileName: "pointer-provider",
+    workspaceSteps: [{ read: "frame" }, { respond: { turnId: "fixture-turn" } }],
+    answers: [{ contains: "Queued by modified Send", finalText: "Finished the pointer queue." }],
+  });
   const pointerTurn = await ask(window, specification.id, "Start work for pointer steering");
   await openDiscussionRow(window, "Start work for pointer steering");
   await window.waitUntil("the pointer provider ready", async () => (await invoke(window, "run_work_steps", { run_id: pointerTurn.submission_id })).length > 0, { timeout: 30_000 });

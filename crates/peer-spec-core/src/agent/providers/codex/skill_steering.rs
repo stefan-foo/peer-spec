@@ -226,7 +226,8 @@ mod tests {
                     .directory
                     .join("steering")
                     .join(request_id)
-                    .join("attachments/1-shot.png");
+                    .join("attachments")
+                    .join("1-shot.png");
                 assert_eq!(
                     prepared.inputs,
                     vec![json!({"type":"localImage","path":path})]

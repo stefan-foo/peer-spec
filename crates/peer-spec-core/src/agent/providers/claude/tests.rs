@@ -936,7 +936,8 @@ fn scn_327_a_claude_session_takes_a_steered_row_and_posts_it_when_started() {
         .context
         .join("steering")
         .join(&request)
-        .join("attachments/2-notes.md");
+        .join("attachments")
+        .join("2-notes.md");
     assert_eq!(std::fs::read(&copy).unwrap(), b"# Notes");
     assert!(
         sent["message"]["content"][1]["text"]
