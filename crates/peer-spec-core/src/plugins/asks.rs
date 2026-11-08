@@ -6,7 +6,8 @@
 //!   discussion of the document or starts a new one anchored on the passage. A started
 //!   discussion goes to your own agent with **Apply directly** and the discussion defaults
 //!   (model, mode); a continued one keeps the discussion's own choices and names the passage
-//!   with a `#` reference in the message.
+//!   with a `#` reference in the message. While its turn runs, the request waits as an editable,
+//!   removable follow-up with the selected passage's original quote and surrounding context.
 //! - **An empty document** has no passage to anchor on: a request about it (the empty range at
 //!   its start) is about the document as a whole. A new discussion is then a specification
 //!   discussion whose message names the document with a `#` file reference, which also makes it
@@ -26,7 +27,7 @@
 //! Dependency direction: uses `conversations` (drafts and preferences), `agent::submission`
 //! (posting and acting), `spec_references` (the passage reference), `review` (proposal records)
 //! and the design results' cooking rule.
-use crate::agent::{SpecificationChanges, SubmitReceipt, SubmitRequest};
+use crate::agent::{FollowUpReceipt, FollowUpRequest, SpecificationChanges, SubmitRequest};
 use crate::anchors::{AnchorKind, Utf16Range};
 use crate::conversations::{ComposerRecipient, DiscussionOwner, Submission};
 use crate::digest::DigestEncoder;
@@ -104,7 +105,8 @@ pub struct ViewerAskReceipt {
     pub conversation_id: String,
     /// The request was the next message of an existing discussion, not a new discussion's first.
     pub continued: bool,
-    pub submission: SubmitReceipt,
+    /// Posted now, or kept in the discussion's follow-up queue until its running turn ends.
+    pub submission: FollowUpReceipt,
 }
 
 /// The agent's turns of a viewer's discussion, as the viewer shows them.
@@ -284,7 +286,7 @@ impl Workbench {
     /// revision changed, or when another request changed the viewer's ongoing discussion while
     /// this one was prepared; those of [`Self::start_inline_discussion_draft`],
     /// [`Self::start_reply_draft`], [`Self::passage_reference`] and [`Self::submit_and_act`]
-    /// (for example no agent configured, or a turn already running in the discussion).
+    /// (for example no agent configured). A running turn keeps a continued request as a follow-up.
     pub fn ask_from_viewer(
         &self,
         request: ViewerAskRequest,
@@ -293,7 +295,12 @@ impl Workbench {
         request.validate()?;
         let digest = request.digest();
         if let Some(submission) = self.submission_replay(&request.submission_id, &digest)? {
-            return self.viewer_receipt(submission);
+            return self.viewer_receipt(FollowUpReceipt::Submitted {
+                receipt: submission,
+            });
+        }
+        if let Some(receipt) = self.queued_follow_up_replay(&request.submission_id, &digest)? {
+            return self.viewer_receipt(receipt);
         }
         let document = self.read_document_with_cancellation(
             &request.specification_id,
@@ -317,10 +324,22 @@ impl Workbench {
         }
         let place = request.asked_place(&document.source)?;
         let posted = self.post_viewer_ask(&request, place, &digest, cancellation);
-        if posted.is_err() && self.submission_replay(&request.submission_id, &digest)?.is_none() {
+        if posted.is_err()
+            && self
+                .submission_replay(&request.submission_id, &digest)?
+                .is_none()
+            && self
+                .queued_follow_up_replay(&request.submission_id, &digest)?
+                .is_none()
+        {
             self.discard_unposted_draft(&request.submission_id)?;
         }
-        self.viewer_receipt(posted?)
+        let posted = posted?;
+        if matches!(posted, FollowUpReceipt::Queued { .. }) {
+            // Only the queue owns these words now; no composer ever used this temporary draft.
+            self.discard_unposted_draft(&request.submission_id)?;
+        }
+        self.viewer_receipt(posted)
     }
 
     /// The body of [`Self::ask_from_viewer`] after its checks: prepares the draft (a reply in the
@@ -332,7 +351,7 @@ impl Workbench {
         place: AskedPlace,
         digest: &str,
         cancellation: &Cancellation,
-    ) -> Result<SubmitReceipt, WorkbenchError> {
+    ) -> Result<FollowUpReceipt, WorkbenchError> {
         let ongoing = match request.conversation {
             ViewerConversation::Continue => {
                 let reads = self.core.reads()?;
@@ -408,7 +427,7 @@ impl Workbench {
             refinement_id: None,
         };
         let continues = request.conversation == ViewerConversation::Continue;
-        self.submit_posting(submission, &mut |transaction, posted: &Submission| {
+        let check_ongoing = |transaction: &Connection, conversation_id: &str| {
             // Another request may have started or closed the viewer's discussion since it was read.
             if continues
                 && ongoing_discussion(
@@ -417,12 +436,30 @@ impl Workbench {
                     &request.relative_path,
                     &request.plugin_id,
                 )?
-                .is_some_and(|current| current != posted.conversation_id)
+                .is_some_and(|current| current != conversation_id)
             {
                 return Err(WorkbenchError::Conflict(
                     "Another request changed this viewer's discussion. Ask again.".into(),
                 ));
             }
+            Ok(())
+        };
+        if let Some(conversation_id) = &ongoing {
+            return self.queue_follow_up_checked(
+                FollowUpRequest {
+                    draft_id: submission.draft_id,
+                    draft_revision: submission.draft_revision,
+                    submission_id: submission.submission_id,
+                    content_digest: submission.content_digest,
+                    answer_only: submission.answer_only,
+                    choice: submission.choice,
+                    steer: false,
+                },
+                &mut |transaction| check_ongoing(transaction, conversation_id),
+            );
+        }
+        self.submit_posting(submission, &mut |transaction, posted: &Submission| {
+            check_ongoing(transaction, &posted.conversation_id)?;
             if ongoing.is_none() {
                 transaction.execute(
                     "INSERT INTO viewer_discussions(conversation_id,specification_id,relative_path,plugin_id)
@@ -437,6 +474,7 @@ impl Workbench {
             }
             Ok(())
         })
+        .map(|receipt| FollowUpReceipt::Submitted { receipt })
     }
 
     /// The open discussions the viewer of extension `plugin_id` started on `relative_path`,
@@ -450,7 +488,9 @@ impl Workbench {
     ) -> Result<Vec<ViewerAsk>, WorkbenchError> {
         let reads = self.core.reads()?;
         let mut query = reads.prepare(&format!(
-            "SELECT v.conversation_id, {cooking},
+            "SELECT v.conversation_id, ({cooking} OR EXISTS(
+                    SELECT 1 FROM discussion_follow_ups f WHERE f.conversation_id=c.id
+                    AND f.hold_reason IS NULL)),
                     (SELECT json_extract(r.snapshot,'$.status') FROM agent_runs r
                       WHERE r.conversation_id=c.id ORDER BY r.ordinal DESC LIMIT 1),
                     (SELECT p.id FROM proposals p WHERE p.conversation_id=c.id AND p.origin<>'revert'
@@ -516,16 +556,31 @@ impl Workbench {
     }
 
     /// The receipt of a viewer's request from its submission's receipt.
-    fn viewer_receipt(&self, submission: SubmitReceipt) -> Result<ViewerAskReceipt, WorkbenchError> {
+    fn viewer_receipt(
+        &self,
+        submission: FollowUpReceipt,
+    ) -> Result<ViewerAskReceipt, WorkbenchError> {
+        let receipt = match &submission {
+            FollowUpReceipt::Queued {
+                conversation_id, ..
+            } => {
+                return Ok(ViewerAskReceipt {
+                    conversation_id: conversation_id.clone(),
+                    continued: true,
+                    submission,
+                });
+            }
+            FollowUpReceipt::Submitted { receipt } => receipt,
+        };
         let reads = self.core.reads()?;
         let continued: bool = reads.query_row(
             "SELECT EXISTS(SELECT 1 FROM messages earlier WHERE earlier.conversation_id=?1
                 AND earlier.ordinal<(SELECT m.ordinal FROM messages m WHERE m.id=?2))",
-            params![submission.conversation_id, submission.message_id],
+            params![receipt.conversation_id, receipt.message_id],
             |row| row.get(0),
         )?;
         Ok(ViewerAskReceipt {
-            conversation_id: submission.conversation_id.clone(),
+            conversation_id: receipt.conversation_id.clone(),
             continued,
             submission,
         })
