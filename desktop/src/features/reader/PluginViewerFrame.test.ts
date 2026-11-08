@@ -26,7 +26,13 @@ vi.mock("../../ipc/plugins", () => ({
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
 
 const document = { path: "order.demo.yaml", source: "order: value\n", revision: "r1" };
-const viewer = { plugin_id: "event-demo", plugin_name: "Event demo", entry: "viewer.html", requests: true, edits: false };
+const viewer = {
+  plugin_id: "event-demo",
+  plugin_name: "Event demo",
+  entry: "viewer.html",
+  requests: true,
+  edits: false,
+};
 const request = {
   type: "peer-spec/selection",
   id: "s1",
@@ -95,7 +101,15 @@ it("advertises available actions and bounds pending source actions", async () =>
   });
   expect(reply).toHaveBeenCalledWith(
     expect.objectContaining({
-      capabilities: { reference: false, refine: true, ask: false, askContext: false, fullScreen: false, edit: false },
+      capabilities: {
+        reference: false,
+        refine: true,
+        refineContext: true,
+        ask: false,
+        askContext: false,
+        fullScreen: false,
+        edit: false,
+      },
     }),
     "*",
   );
@@ -161,6 +175,7 @@ it("updates agent pointing without reloading the document and disables it when s
       capabilities: {
         reference: false,
         refine: false,
+        refineContext: false,
         ask: false,
         askContext: false,
         fullScreen: false,
@@ -330,7 +345,9 @@ it("covers a viewer that never says ready with a failure line and Retry, and dro
       await vi.advanceTimersByTimeAsync(viewerStartTimeoutMilliseconds);
     });
     expect(view.container.textContent).toContain("Event demo didn’t start");
-    const retry = Array.from(view.container.querySelectorAll("button")).find((button) => button.textContent === "Retry");
+    const retry = Array.from(view.container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Retry",
+    );
     if (retry === undefined) throw new Error("The failure line has no Retry.");
     act(() => {
       retry.click();
@@ -356,7 +373,9 @@ it("asks the agent in the background, tells the frame its discussions and full s
   const open = vi.fn();
   // The reader refuses a discussion the viewer did not ask in.
   const decide = vi.fn((discussion: string) =>
-    discussion === "c1" ? Promise.resolve() : Promise.reject(new Error("This viewer didn’t ask in that discussion.")),
+    discussion === "c1"
+      ? Promise.resolve()
+      : Promise.reject(new Error("This viewer didn’t ask in that discussion.")),
   );
   const fullScreenRequest = vi.fn();
   const cooking = { discussion: "c1", state: "cooking" as const, result: null, undo: false };
@@ -388,6 +407,7 @@ it("asks the agent in the background, tells the frame its discussions and full s
       capabilities: {
         reference: false,
         refine: false,
+        refineContext: false,
         ask: true,
         askContext: true,
         fullScreen: true,
@@ -421,7 +441,11 @@ it("asks the agent in the background, tells the frame its discussions and full s
   expect(open).toHaveBeenCalledWith("c1");
   await post({ type: "peer-spec/decision", id: "d0", discussion: "other", decision: "undo" });
   expect(reply).toHaveBeenCalledWith(
-    { type: "peer-spec/response", id: "d0", error: { message: "This viewer didn’t ask in that discussion." } },
+    {
+      type: "peer-spec/response",
+      id: "d0",
+      error: { message: "This viewer didn’t ask in that discussion." },
+    },
     "*",
   );
   await post({ type: "peer-spec/decision", id: "d1", discussion: "c1", decision: "undo" });
@@ -433,7 +457,12 @@ it("asks the agent in the background, tells the frame its discussions and full s
   await post({ type: "peer-spec/full-screen", on: true, path: document.path });
   expect(fullScreenRequest).toHaveBeenCalledWith(true);
   reply.mockClear();
-  const applied = { discussion: "c1", state: "done" as const, result: { state: "applied" as const, otherFiles: false }, undo: true };
+  const applied = {
+    discussion: "c1",
+    state: "done" as const,
+    result: { state: "applied" as const, otherFiles: false },
+    undo: true,
+  };
   act(() => {
     view.rerender(h(PluginViewerFrame, { ...props, asks: [applied], fullScreen: true }));
   });
@@ -466,7 +495,9 @@ it("tells the discussions of each document the frame shows, also back on the fir
   if (target === null) throw new Error("The viewer has no window.");
   const reply = vi.spyOn(target, "postMessage");
   await act(async () => {
-    window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: { type: "peer-spec/ready" } }));
+    window.dispatchEvent(
+      new MessageEvent("message", { source: frame.contentWindow, data: { type: "peer-spec/ready" } }),
+    );
     await Promise.resolve();
   });
   const show = (document: typeof a, asks: (typeof onA)[] | undefined) => {
@@ -484,7 +515,10 @@ it("tells the discussions of each document the frame shows, also back on the fir
   reply.mockClear();
   // Back on the first document, its load carries none until they are read, then each is told.
   show(a, undefined);
-  expect(reply).toHaveBeenCalledWith(expect.objectContaining({ type: "peer-spec/load", document: a, asks: [] }), "*");
+  expect(reply).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "peer-spec/load", document: a, asks: [] }),
+    "*",
+  );
   show(a, [onA]);
   expect(reply).toHaveBeenLastCalledWith({ type: "peer-spec/agent", ...onA }, "*");
   view.unmount();

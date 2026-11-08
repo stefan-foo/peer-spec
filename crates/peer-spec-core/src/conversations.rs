@@ -28,7 +28,9 @@ pub use agent_requests::{
 };
 pub(crate) use agent_requests::{discussion_people, upgrade_to_31, upgrade_to_32};
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
-pub(crate) use drafts::{TransientDraft, TransientInlineAnchor, append_to_reply};
+pub(crate) use drafts::{
+    TransientDraft, TransientInlineAnchor, append_to_reply, publish_viewer_draft,
+};
 pub use excerpt_replies::{ExcerptReply, MAX_EXCERPT_CHARACTERS, MAX_EXCERPT_REPLIES};
 pub use inbox::{
     DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,

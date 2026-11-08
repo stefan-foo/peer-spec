@@ -14,6 +14,7 @@ import type {
   DocumentEntry,
   DocumentSnapshot,
   DocumentSelection,
+  Draft,
   RenderedSelection,
   SpecificationRow,
   SubmitReceipt,
@@ -30,7 +31,7 @@ import {
 import { reattachDiscussion, resolveRenderedSelection } from "../../ipc/discussions";
 import { describeImage, listDocuments, readDocument } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
-import { askFromViewer } from "../../ipc/plugins";
+import { askFromViewer, startViewerDraft } from "../../ipc/plugins";
 import { openDocumentExternally, openExternalLink } from "../../ipc/references";
 import { isCollaborating } from "../collaboration/collaborationModel";
 import { useOwnKeyPin, useSavedDisplayName, useSharing } from "../collaboration/useSharing";
@@ -620,7 +621,7 @@ export function DocumentReader({
     [shownRevision, canComment, reattaching, openId, specification.id, path, insertInOpenComposer],
   );
   const refineViewerSelection = useCallback(
-    async (selection: DocumentSelection) => {
+    async (selection: DocumentSelection, context?: ViewerAskContext) => {
       if (shownRevision === null || !canComment || reattaching !== null) {
         throw new Error("This document cannot start an agent draft right now.");
       }
@@ -630,13 +631,25 @@ export function DocumentReader({
           throw new Error("The document or its permissions changed. Select the element again.");
         }
       };
-      const draft = await startInlineDiscussionDraft(
-        specification.id,
-        crypto.randomUUID(),
-        path,
-        shownRevision,
-        selection,
-      );
+      const draftId = crypto.randomUUID();
+      const pluginId = result?.kind === "text" ? result.snapshot.viewer?.plugin_id : undefined;
+      let draft: Draft;
+      if (context === undefined) {
+        draft = await startInlineDiscussionDraft(specification.id, draftId, path, shownRevision, selection);
+      } else {
+        if (pluginId === undefined) {
+          throw new Error("This extension no longer shows the document. Select the element again.");
+        }
+        draft = await startViewerDraft({
+          draft_id: draftId,
+          specification_id: specification.id,
+          plugin_id: pluginId,
+          relative_path: path,
+          expected_revision: shownRevision,
+          selection,
+          context,
+        });
+      }
       requireCurrent();
       const preferences = { ...draft.composer_preferences, to: { kind: "own_agent" } as const };
       if (!sameRecipient(preferences.to, draft.composer_preferences.to)) {
@@ -649,7 +662,7 @@ export function DocumentReader({
       setPointedDraft(null);
       openDraft(draft.id);
     },
-    [shownRevision, canComment, reattaching, specification.id, path, beginInlineDraft, openDraft],
+    [shownRevision, canComment, reattaching, specification.id, path, result, beginInlineDraft, openDraft],
   );
   // Ask your agent from a viewer: the request goes to the viewer's discussion of this document in the
   // background; no composer and no panel opens. The core checks the revision and the extension.
@@ -658,7 +671,10 @@ export function DocumentReader({
       ? result.snapshot.viewer.plugin_id
       : null;
   const viewerAskRows = useViewerAsks(specification.id, path, viewerPluginId);
-  const frameAsks = useMemo(() => (viewerAskRows === null ? undefined : viewerAgentAsks(viewerAskRows)), [viewerAskRows]);
+  const frameAsks = useMemo(
+    () => (viewerAskRows === null ? undefined : viewerAgentAsks(viewerAskRows)),
+    [viewerAskRows],
+  );
   // Offered only while a viewer draws the shown revision; the frame gets it only while comments are
   // possible.
   const askViewerSelection = useMemo(

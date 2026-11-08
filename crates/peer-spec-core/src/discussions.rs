@@ -105,6 +105,7 @@ impl Workbench {
                 kind,
                 diagram_place,
             },
+            None,
         )
     }
 
@@ -132,6 +133,30 @@ impl Workbench {
             relative_path,
             expected_revision,
             &Selected::Design(target),
+            None,
+        )
+    }
+
+    /// The viewer-specific entry preserves selection authority here and context ownership in
+    /// `plugins::ask_context`; normal inline draft creation keeps its existing behavior.
+    pub(crate) fn start_viewer_inline_draft(
+        &self,
+        request: &crate::plugins::ViewerDraftRequest,
+    ) -> Result<Draft, WorkbenchError> {
+        self.start_selected_draft(
+            &request.specification_id,
+            &request.draft_id,
+            &request.relative_path,
+            &request.expected_revision,
+            &Selected::Source {
+                selection: Utf16Range::new(
+                    request.selection.start_utf16,
+                    request.selection.end_utf16,
+                ),
+                kind: AnchorKind::from(request.selection.kind),
+                diagram_place: None,
+            },
+            Some(request),
         )
     }
 
@@ -142,6 +167,7 @@ impl Workbench {
         relative_path: &str,
         expected_revision: &str,
         selected: &Selected<'_>,
+        viewer: Option<&crate::plugins::ViewerDraftRequest>,
     ) -> Result<Draft, WorkbenchError> {
         valid_id(draft_id)?;
         {
@@ -185,6 +211,24 @@ impl Workbench {
                         "This discussion identity has different original evidence.".into(),
                     ));
                 }
+                if let Some(viewer) = viewer {
+                    let expected = crate::plugins::ask_context::ViewerRequestContext::for_anchor(
+                        &viewer.plugin_id,
+                        &anchor,
+                        &viewer.context,
+                    )?;
+                    if crate::plugins::ask_context::original_draft_context(
+                        &state.store.connection,
+                        draft_id,
+                    )?
+                    .as_ref()
+                        != Some(&expected)
+                    {
+                        return Err(WorkbenchError::Conflict(
+                            "This draft identity has different original viewer context.".into(),
+                        ));
+                    }
+                }
                 return required_draft(&state.store.connection, draft_id);
             }
             if let Some(existing) = state.transient_drafts.get(draft_id) {
@@ -202,8 +246,16 @@ impl Workbench {
                         "This discussion identity has different original evidence.".into(),
                     ));
                 }
+                if viewer.is_some() {
+                    return Err(WorkbenchError::Conflict(
+                        "This draft identity was created without viewer context.".into(),
+                    ));
+                }
                 return Ok(existing.draft.clone());
             }
+        }
+        if let Some(viewer) = viewer {
+            viewer.require_current_viewer(self)?;
         }
         let snapshot = match selected {
             // A place may be on a shown result's after side (SPEC-024 REQ-229.3).
@@ -223,6 +275,21 @@ impl Workbench {
             .require_revision(expected_revision)
             .map_err(crate::anchor_error)?;
         let anchor = selected.capture(&snapshot).map_err(crate::anchor_error)?;
+        let viewer_context = viewer
+            .map(|viewer| {
+                crate::plugins::ask_context::ViewerRequestContext::for_anchor(
+                    &viewer.plugin_id,
+                    &anchor,
+                    &viewer.context,
+                )
+            })
+            .transpose()?;
+        if viewer_context.is_some() {
+            // The object is installed before the writer; draft, anchor and context publish together.
+            self.core
+                .objects()
+                .install(expected_revision, snapshot.source())?;
+        }
         let mut state = self.writer()?;
         crate::conversations::deletion::require_draft_identity(&state.store.connection, draft_id)?;
         let durable: bool = state.store.connection.query_row(
@@ -231,6 +298,17 @@ impl Workbench {
             |row| row.get(0),
         )?;
         if state.transient_drafts.contains_key(draft_id) || durable {
+            if viewer.is_some() {
+                drop(state);
+                return self.start_selected_draft(
+                    specification_id,
+                    draft_id,
+                    relative_path,
+                    expected_revision,
+                    selected,
+                    viewer,
+                );
+            }
             return Err(WorkbenchError::Conflict(
                 "This draft identity was created while source selection was captured.".into(),
             ));
@@ -252,6 +330,9 @@ impl Workbench {
             side_chat_parent: None,
         };
         draft.composer_preferences = self.new_draft_preferences(&state.store.connection, &draft)?;
+        if viewer.is_some() {
+            draft.composer_preferences.to = crate::conversations::ComposerRecipient::OwnAgent;
+        }
         // A composer left without text stays live; those on one revision share its bytes.
         let source = state
             .transient_drafts
@@ -262,14 +343,28 @@ impl Workbench {
                 || Arc::from(snapshot.source()),
                 |inline| Arc::clone(&inline.source),
             );
-        state.transient_drafts.insert(
-            draft_id.to_owned(),
-            TransientDraft {
-                draft: draft.clone(),
-                durable_revision: None,
-                inline: Some(TransientInlineAnchor { anchor, source }),
-            },
-        );
+        let transient = TransientDraft {
+            draft: draft.clone(),
+            durable_revision: None,
+            inline: Some(TransientInlineAnchor { anchor, source }),
+        };
+        if let Some(context) = viewer_context {
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let saved = crate::conversations::publish_viewer_draft(
+                &transaction,
+                &transient,
+                expected_revision,
+                &context,
+            )?;
+            transaction.commit()?;
+            return Ok(saved);
+        }
+        state
+            .transient_drafts
+            .insert(draft_id.to_owned(), transient);
         Ok(draft)
     }
 

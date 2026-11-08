@@ -113,7 +113,7 @@ pub use plugins::{
     InstalledPlugin, PluginAsset, PluginPackagePreview, PluginViewer, ReviewSide, ReviewViewerFile,
     ReviewViewers, ViewerAsk, ViewerAskContext, ViewerAskDecisions, ViewerAskReceipt,
     ViewerAskRequest, ViewerAskResult, ViewerAskTurn, ViewerContextLabel, ViewerConversation,
-    ViewerEditReceipt, ViewerResultState, ViewerUndo,
+    ViewerDraftRequest, ViewerEditReceipt, ViewerResultState, ViewerUndo,
 };
 pub use recovery::{RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope};
 use std::path::{Path, PathBuf};

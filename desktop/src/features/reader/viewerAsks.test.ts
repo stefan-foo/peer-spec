@@ -38,12 +38,14 @@ it("refreshes a viewer when its follow-up is removed or held, without waiting fo
 
   await act(async () => {
     cache.apply([{ sequence: 1, kind: { FollowUpsChanged: { conversation_id: "c1", version: 1 } } }]);
+    await Promise.resolve();
   });
   expect(mocks.asks).toHaveBeenCalledTimes(2);
   expect(view.container.textContent).toContain('"turn":"done"');
 
   await act(async () => {
     cache.apply([{ sequence: 2, kind: { FollowUpsChanged: { conversation_id: "other", version: 1 } } }]);
+    await Promise.resolve();
   });
   expect(mocks.asks).toHaveBeenCalledTimes(2);
   view.unmount();
@@ -63,11 +65,13 @@ it("follows only the discussions of the shown document after navigation", async 
 
   await act(async () => {
     cache.apply([{ sequence: 1, kind: { FollowUpsChanged: { conversation_id: "c1", version: 1 } } }]);
+    await Promise.resolve();
   });
   expect(mocks.asks).toHaveBeenCalledTimes(2);
   mocks.asks.mockResolvedValue([ask("c2", "done")]);
   await act(async () => {
     cache.apply([{ sequence: 2, kind: { FollowUpsChanged: { conversation_id: "c2", version: 1 } } }]);
+    await Promise.resolve();
   });
   expect(mocks.asks).toHaveBeenCalledTimes(3);
   expect(view.container.textContent).toContain('"turn":"done"');

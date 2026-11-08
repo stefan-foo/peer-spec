@@ -7010,6 +7010,21 @@ export type ViewerConversation =
 /**  Always a new discussion. */
 "new";
 
+/**
+ *  An unsent own-agent draft about a viewer selection, with private context retained atomically.
+ *  Replaying `draft_id` preserves the person's current words; another original selection or
+ *  context under that identity is refused. Creating the draft never starts a provider.
+ */
+export type ViewerDraftRequest = {
+	draft_id: string,
+	specification_id: string,
+	plugin_id: string,
+	relative_path: string,
+	expected_revision: string,
+	selection: DocumentSelection,
+	context: ViewerAskContext,
+};
+
 /**  What a viewer's edit did. */
 export type ViewerEditReceipt = {
 	/**  The program changed the document and the change was written. */

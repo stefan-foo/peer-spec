@@ -73,7 +73,7 @@ export interface PluginViewerFrameProps {
   /** Inserts a checked source passage into the open composer, when one is available. */
   onReference?: ((selection: DocumentSelection) => Promise<void>) | undefined;
   /** Opens an unsent agent draft anchored to a checked source passage. */
-  onRefine?: ((selection: DocumentSelection) => Promise<void>) | undefined;
+  onRefine?: ((selection: DocumentSelection, context?: ViewerAskContext) => Promise<void>) | undefined;
   /**
    * Sends the person's request about a checked passage to their own agent in the background,
    * without opening a composer or the Discussions panel; resolves with the discussion it went to.
@@ -362,7 +362,9 @@ export function PluginViewerFrame({
           answer(viewerErrorResponse(undoEdit.id, "Changes can’t be undone from this view."));
           return;
         }
-        settle(undoEdit.id, () => undoEditFromViewer(target.specificationId, target.document.path, undoEdit.change));
+        settle(undoEdit.id, () =>
+          undoEditFromViewer(target.specificationId, target.document.path, undoEdit.change),
+        );
         return;
       }
       const selection = readViewerSelection(event.data, target.document);
@@ -374,7 +376,9 @@ export function PluginViewerFrame({
         if (selection.action === "ask") {
           const ask = target.onAsk;
           if (ask === undefined) {
-            answer(viewerErrorResponse(selection.id, "Your agent can’t be asked from this document right now."));
+            answer(
+              viewerErrorResponse(selection.id, "Your agent can’t be asked from this document right now."),
+            );
             return;
           }
           settle(selection.id, () =>
@@ -394,7 +398,11 @@ export function PluginViewerFrame({
           );
           return;
         }
-        settle(selection.id, () => action(selection.selection));
+        settle(selection.id, () =>
+          selection.action === "refine" && selection.context !== undefined
+            ? action(selection.selection, selection.context)
+            : action(selection.selection),
+        );
         return;
       }
       const read = readViewerRequest(event.data);
@@ -474,6 +482,7 @@ export function PluginViewerFrame({
         {
           reference: canReference,
           refine: canRefine,
+          refineContext: canRefine,
           ask: canAsk,
           askContext: canAsk,
           fullScreen: canFullScreen,

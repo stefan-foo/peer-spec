@@ -3,7 +3,12 @@ import { type ReactNode, act, createElement as h } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mount } from "../../components/mountForTest";
-import { type DiscussionsState, DiscussionsProvider, useDiscussions, useSideChatId } from "./DiscussionsContext";
+import {
+  type DiscussionsState,
+  DiscussionsProvider,
+  useDiscussions,
+  useSideChatId,
+} from "./DiscussionsContext";
 
 const stubs = vi.hoisted(() => {
   const blockAnchor = {
@@ -177,9 +182,10 @@ describe("the panel's selection of the shown specification", () => {
       attachments: unknown[] = [],
       pendingAttachments: unknown[] = [],
       excerptReplies: unknown[] = [],
+      viewerContexts: unknown[] = [],
     ) => ({
       projection: { text },
-      draft: { body, attachments, excerpt_replies: excerptReplies },
+      draft: { body, attachments, excerpt_replies: excerptReplies, viewer_contexts: viewerContexts },
       pendingAttachments,
       unsaved: true,
       posting: false,
@@ -188,6 +194,10 @@ describe("the panel's selection of the shown specification", () => {
     stubs.composers.set("stored-file", composer("", "", [{ id: "a1" }]));
     stubs.composers.set("uploading-file", composer("", "", [], [{ key: "pending-1" }]));
     stubs.composers.set("quoted", composer("", "", [], [], [{ excerpt: "kept" }]));
+    stubs.composers.set(
+      "pointed",
+      composer("", "", [], [], [], [{ label: "Item", relative_path: "main.inventory.json" }]),
+    );
     stubs.composers.set("typed", composer("A question", ""));
     stubs.composers.set("cleared", composer("", "Saved text"));
     const view = mount(provider("s1"));
@@ -198,6 +208,7 @@ describe("the panel's selection of the shown specification", () => {
       discussions.forgetEmptyDraft("stored-file");
       discussions.forgetEmptyDraft("uploading-file");
       discussions.forgetEmptyDraft("quoted");
+      discussions.forgetEmptyDraft("pointed");
     });
     expect(stubs.drafts.remove.mock.calls).toEqual([["empty"]]);
     view.unmount();

@@ -10,6 +10,8 @@ import type {
   ViewerAskReceipt,
   ViewerAskRequest,
   ViewerEditReceipt,
+  ViewerDraftRequest,
+  Draft,
 } from "../generated/bindings";
 import { call } from "./host";
 
@@ -113,7 +115,11 @@ export function editFromViewer(
 }
 
 /** `undo_edit_from_viewer`: undoes the person's own change `change` of the document at `path`. */
-export async function undoEditFromViewer(specificationId: string, path: string, change: number): Promise<void> {
+export async function undoEditFromViewer(
+  specificationId: string,
+  path: string,
+  change: number,
+): Promise<void> {
   await call("undo_edit_from_viewer", { specification_id: specificationId, path, change });
 }
 
@@ -126,9 +132,22 @@ export function askFromViewer(request: ViewerAskRequest): Promise<ViewerAskRecei
   return call("ask_from_viewer", { request });
 }
 
+/** Opens an unsent own-agent draft with its original selection and private viewer context. */
+export function startViewerDraft(request: ViewerDraftRequest): Promise<Draft> {
+  return call("start_viewer_draft", { request });
+}
+
 /** `viewer_asks`: the open discussions the viewer of `pluginId` started on the document, newest first. */
-export function viewerAsks(specificationId: string, relativePath: string, pluginId: string): Promise<ViewerAsk[]> {
-  return call("viewer_asks", { specification_id: specificationId, relative_path: relativePath, plugin_id: pluginId });
+export function viewerAsks(
+  specificationId: string,
+  relativePath: string,
+  pluginId: string,
+): Promise<ViewerAsk[]> {
+  return call("viewer_asks", {
+    specification_id: specificationId,
+    relative_path: relativePath,
+    plugin_id: pluginId,
+  });
 }
 
 /**
