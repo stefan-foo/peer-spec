@@ -18,7 +18,6 @@ use std::path::{Component, Path, PathBuf};
 pub(crate) const TEXT_LIMIT: u64 = 2 * 1024 * 1024;
 pub(crate) const ASSET_LIMIT: u64 = 20 * 1024 * 1024;
 pub(crate) const INVENTORY_LIMIT: usize = 2_000;
-pub(crate) const INVENTORY_BYTES: u64 = 200 * 1024 * 1024;
 
 /// A regular inventory entry with identity retained independently from its path.
 pub(crate) struct InventoryFile {
@@ -29,6 +28,13 @@ pub(crate) struct InventoryFile {
 pub(crate) struct VerifiedFile {
     pub bytes: Vec<u8>,
     pub identity: String,
+}
+/// The digest, identity and length of bytes streamed from one stable source file. Contents are
+/// held only by the caller's destination, never by this result.
+pub(crate) struct StreamedFile {
+    pub digest: String,
+    pub identity: String,
+    pub size: u64,
 }
 pub(crate) fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -181,16 +187,13 @@ const REPLACE_STAGE_PREFIX: &str = ".peer-spec-stage-";
 /// Errors: file-system failures (`Io`); `parent` keeps its old file unchanged when one occurs.
 pub(crate) fn replace_file(parent: &File, name: &str, bytes: &[u8]) -> Result<(), WorkbenchError> {
     let stage = format!("{REPLACE_STAGE_PREFIX}{}.tmp", uuid::Uuid::new_v4());
-    let mut staged = platform::create_new_child_file(
-        parent,
-        stage.as_ref(),
-        platform::AccessMode::SHARED_FILE,
-    )?;
+    let mut staged =
+        platform::create_new_child_file(parent, stage.as_ref(), platform::AccessMode::SHARED_FILE)?;
     let written = staged.write_all(bytes).and_then(|()| staged.sync_all());
     drop(staged);
-    if let Err(error) = written.and_then(|()| {
-        platform::rename_replace(parent, stage.as_ref(), parent, name.as_ref())
-    }) {
+    if let Err(error) = written
+        .and_then(|()| platform::rename_replace(parent, stage.as_ref(), parent, name.as_ref()))
+    {
         // The stage is ours; the write's or rename's error is the one to report.
         let _removed = remove_entry(parent, &stage, false);
         return Err(error.into());
@@ -405,8 +408,8 @@ pub(crate) fn mime(path: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-/// The bounded specification inventory and the entries that were skipped, each with a warning
-/// naming it (REQ-048.6, REQ-048.7). Limits and cancellation still fail the whole walk.
+/// Metadata-only specification inventory and warnings naming skipped entries (REQ-048.6,
+/// REQ-048.7). Traversal bounds and cancellation still fail the whole walk; content size does not.
 pub(crate) struct Inventory {
     pub files: Vec<InventoryFile>,
     pub warnings: Vec<String>,
@@ -435,16 +438,7 @@ pub(crate) fn inventory_with_cancellation(
         warnings: Vec::new(),
     };
     let mut entries = 0;
-    let mut bytes = 0;
-    walk(
-        root,
-        None,
-        0,
-        &mut entries,
-        &mut bytes,
-        &mut inventory,
-        cancellation,
-    )?;
+    walk(root, None, 0, &mut entries, &mut inventory, cancellation)?;
     inventory.files.sort_by(|a, b| a.relative.cmp(&b.relative));
     Ok(inventory)
 }
@@ -475,7 +469,6 @@ fn walk(
     prefix: Option<&SpecPath>,
     depth: usize,
     entries: &mut usize,
-    bytes: &mut u64,
     output: &mut Inventory,
     cancellation: &Cancellation,
 ) -> Result<(), WorkbenchError> {
@@ -547,19 +540,10 @@ fn walk(
                 Some(&relative),
                 depth + 1,
                 entries,
-                bytes,
                 output,
                 cancellation,
             )?
         } else if metadata.is_file() {
-            *bytes = bytes
-                .checked_add(metadata.len())
-                .ok_or_else(|| WorkbenchError::Limit("Inventory size overflow.".into()))?;
-            if output.files.len() >= INVENTORY_LIMIT || *bytes > INVENTORY_BYTES {
-                return Err(WorkbenchError::Limit(
-                    "The specification exceeds 2,000 files or 200 MiB.".into(),
-                ));
-            }
             output.files.push(InventoryFile { relative, metadata });
         }
     }
@@ -917,6 +901,72 @@ pub(crate) fn read_verified_with_cancellation(
     cancellation: &Cancellation,
 ) -> Result<Vec<u8>, WorkbenchError> {
     Ok(read_verified_file_with_cancellation(root, relative, limit, cancellation)?.bytes)
+}
+
+/// Streams a regular file below the held root into `output`, using a fixed-size buffer and
+/// checking cancellation between chunks. Reads at most the initial length plus one byte, so a
+/// growing source cannot keep the stream running indefinitely. The same identity, length and
+/// modification-time checks as a verified read establish that the source stayed stable.
+///
+/// Errors leave partial bytes in `output`; a caller writing a stage must discard it rather than
+/// publish it. This function neither flushes nor publishes the destination. A sink can be used
+/// when only the digest and identity are needed.
+pub(crate) fn stream_verified_with_cancellation(
+    root: &File,
+    relative: &SpecPath,
+    output: &mut impl Write,
+    cancellation: &Cancellation,
+) -> Result<StreamedFile, WorkbenchError> {
+    cancellation.check()?;
+    let file = open_relative(root, relative, false)?;
+    let before = file.metadata()?;
+    let before_identity = identity(&file)?;
+    if !before.is_file() {
+        return Err(WorkbenchError::InvalidInput(
+            "Only ordinary files can be read.".into(),
+        ));
+    }
+    let read_limit = before.len().checked_add(1).ok_or_else(|| {
+        WorkbenchError::Limit("The file size exceeds the streaming verification range.".into())
+    })?;
+    let mut reader = (&file).take(read_limit);
+    let mut hash = Sha256::new();
+    let mut size = 0u64;
+    let mut chunk = [0; 64 * 1024];
+    loop {
+        cancellation.check()?;
+        let read = reader.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        output.write_all(&chunk[..read])?;
+        hash.update(&chunk[..read]);
+        size += read as u64;
+    }
+    let after = file.metadata()?;
+    let current_file = open_relative(root, relative, false)?;
+    let current = current_file.metadata()?;
+    let current_identity = identity(&current_file)?;
+    if before_identity != current_identity
+        || after.len() != current.len()
+        || platform::modified_time(&after) != platform::modified_time(&current)
+        || before.len() != after.len()
+        || platform::modified_time(&before) != platform::modified_time(&after)
+        || after.len() != size
+    {
+        return Err(WorkbenchError::Conflict(
+            "The source changed while it was being read. Refresh to read a stable version.".into(),
+        ));
+    }
+    Ok(StreamedFile {
+        digest: hash
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+        identity: current_identity,
+        size,
+    })
 }
 
 pub(crate) fn read_verified_file_with_cancellation(

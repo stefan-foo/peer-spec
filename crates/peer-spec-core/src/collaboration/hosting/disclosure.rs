@@ -26,6 +26,53 @@ use crate::conversations::{Actor as Author, VISIBLE_TO_EVERYONE};
 use crate::{Cancellation, CoreState, WorkbenchError, files};
 use rusqlite::{Connection, OptionalExtension, params};
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::review::test_support::ProposalFixture;
+
+    #[test]
+    fn shared_manifest_limits_remain_separate_from_local_listing() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let source = b"New source must not be installed for a refused manifest.\n";
+        std::fs::write(fixture.root.join("spec/000-fresh.md"), source).unwrap();
+        let large = fixture.root.join("spec/large.bin");
+        std::fs::File::create(&large)
+            .unwrap()
+            .set_len(201 * 1024 * 1024)
+            .unwrap();
+        assert!(app.list_documents(&fixture.specification_id).is_ok());
+        let refused = read_manifest(&app.core, &fixture.specification_id);
+        assert!(
+            matches!(refused, Err(WorkbenchError::Limit(message)) if message.contains("collaboration"))
+        );
+        assert!(
+            !crate::storage::object_path(app.core.directory(), &files::digest(source))
+                .unwrap()
+                .exists()
+        );
+
+        std::fs::remove_file(large).unwrap();
+        for index in 0..1_998 {
+            std::fs::File::create(fixture.root.join(format!("spec/file-{index:04}.md"))).unwrap();
+        }
+        assert_eq!(
+            app.list_documents(&fixture.specification_id).unwrap().len(),
+            2_001
+        );
+        let refused = read_manifest(&app.core, &fixture.specification_id);
+        assert!(
+            matches!(refused, Err(WorkbenchError::Limit(message)) if message.contains("collaboration"))
+        );
+        assert!(
+            !crate::storage::object_path(app.core.directory(), &files::digest(source))
+                .unwrap()
+                .exists()
+        );
+    }
+}
+
 /// Reads the specification's complete inventory, installs every file's bytes in the object
 /// store and returns the manifest sorted by path. Runs without the writer. Entries the inventory
 /// skipped (unreadable or not a specification path) are not part of the manifest.
@@ -36,6 +83,19 @@ pub(super) fn read_manifest(
     let cancellation = Cancellation::new();
     let root = core.specification_root(specification_id)?;
     let inventory = files::inventory_with_cancellation(&root, &cancellation)?;
+    // A shared manifest retains every file as an object. Its existing capture bounds are
+    // independent of metadata listing and local agent workspaces.
+    let bytes = inventory
+        .files
+        .iter()
+        .try_fold(0u64, |bytes, file| bytes.checked_add(file.metadata.len()));
+    if inventory.files.len() > files::INVENTORY_LIMIT
+        || bytes.is_none_or(|bytes| bytes > 200 * 1024 * 1024)
+    {
+        return Err(WorkbenchError::Limit(
+            "The specification exceeds 2,000 files or 200 MiB for collaboration.".into(),
+        ));
+    }
     let mut manifest = Vec::with_capacity(inventory.files.len());
     for file in inventory.files {
         let bytes = files::read_verified_with_cancellation(
