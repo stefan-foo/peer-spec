@@ -25,6 +25,7 @@ const message = (id: string, ordinal: number, html: string, human = false): Mess
   attachments: [],
   design_pictures: [],
   excerpt_replies: [],
+  viewer_contexts: [],
   side_chats: [],
 });
 

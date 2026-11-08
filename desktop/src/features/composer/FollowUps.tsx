@@ -15,6 +15,7 @@ import { describeFailure, failureCode } from "../../ipc/host";
 import { instructionExcerpt } from "../editing/editingModel";
 import { type PendingItem, type PendingItemAction, PendingItemList } from "../editing/PendingRequests";
 import { failureWording } from "./submitFlow";
+import { ViewerContextChips } from "./ViewerContextChips";
 
 /** The badge of every held follow-up; why it is held is in the badge's tooltip. */
 const heldBadgeLabel = "Not sent";
@@ -198,6 +199,7 @@ export function FollowUpList({
     return {
       id: followUp.id,
       text,
+      context: <ViewerContextChips contexts={followUp.viewer_contexts} />,
       status: attachments === null ? status : `${status} · ${attachments}`,
       ...(held === null
         ? {}

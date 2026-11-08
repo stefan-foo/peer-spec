@@ -68,6 +68,7 @@ const answer: Message = {
   attachments: [],
   design_pictures: [],
   excerpt_replies: [],
+  viewer_contexts: [],
   side_chats: [],
   recorded_at: "2026-10-16T10:00:02Z",
 };

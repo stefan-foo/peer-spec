@@ -56,6 +56,7 @@ const replyDraft = (id: string, conversationId: string): Draft => ({
   body: "",
   attachments: [],
   excerpt_replies: [],
+  viewer_contexts: [],
   side_chat_parent: null,
 });
 

@@ -19,10 +19,40 @@ function followUp(id: string, body: string, state: FollowUp["state"]): FollowUp 
     state,
     attachments: [],
     excerpt_replies: [],
+    viewer_contexts: [],
   };
 }
 
 describe("FollowUpList", () => {
+  it("shows retained context labels separately from the clean queued request", () => {
+    const request = {
+      ...followUp("context", "Move it under the window", "Waiting"),
+      viewer_contexts: [{ label: "Item · Stock shelf", relative_path: "list.inventory.json" }],
+    };
+    const view = mount(
+      h(FollowUpList, {
+        followUps: [request],
+        ask: null,
+        running: false,
+        turnAnswersOnly: false,
+        steerUnavailable: null,
+        busy: false,
+        onEdit: vi.fn(),
+        onSendNow: vi.fn(),
+        onAskNow: vi.fn(),
+        onStopAsk: vi.fn(),
+        onRemove: vi.fn(),
+      }),
+    );
+    expect(view.container.querySelector(".viewer-context-chip")?.textContent).toBe("Item · Stock shelf");
+    expect(view.container.querySelector(".pending-request-text")?.textContent).toBe(
+      "Move it under the window",
+    );
+    expect(view.container.querySelector(".pending-request")?.getAttribute("title")).toBe(
+      "Move it under the window",
+    );
+    view.unmount();
+  });
   const waiting = followUp("f1", "Then check the README", "Waiting");
   const held = followUp("f2", "And the rules", {
     Held: { reason: "DeliveryRefused", detail: "Four agent conversations are already active." },

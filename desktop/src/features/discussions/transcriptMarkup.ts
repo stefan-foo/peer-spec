@@ -10,6 +10,7 @@ import type {
   PersonRef,
   RunCorrection,
   SideChatLink,
+  ViewerContextLabel,
 } from "../../generated/bindings";
 import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
@@ -542,6 +543,17 @@ export function excerptRepliesMarkup(replies: ReadonlyArray<ExcerptReply>): stri
   return `<div class="discussion-excerpt-replies">${cards.join("")}</div>`;
 }
 
+/** Only the readable context summary enters chat markup; the core retains instructions and source separately. */
+function viewerContextsMarkup(contexts: readonly ViewerContextLabel[]): string {
+  if (contexts.length === 0) return "";
+  return `<div class="discussion-viewer-contexts" aria-label="Request context">${contexts
+    .map(
+      (context) =>
+        `<span class="discussion-viewer-context" title="${escapeText(context.relative_path)}">${escapeText(context.label)}</span>`,
+    )
+    .join("")}</div>`;
+}
+
 /** Side-chat links shown below a message; the rest wait behind "N more side chats" (REQ-256.1). */
 const shownSideChatLinks = 3;
 
@@ -660,7 +672,7 @@ function messageMarkup(
   // side chats end the body.
   const body =
     `<div class="discussion-message-body">${agent ? staticWorkMarkup(message.id, agentWork) : ""}` +
-    `${excerptRepliesMarkup(message.excerpt_replies)}${messageBody}${sideChatsMarkup(message.id, message.side_chats)}</div>`;
+    `${viewerContextsMarkup(message.viewer_contexts)}${excerptRepliesMarkup(message.excerpt_replies)}${messageBody}${sideChatsMarkup(message.id, message.side_chats)}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed under their name; people's messages are bubbles with the avatar beside.
   return `${open}${avatar}${attachmentsMarkup(message.attachments, pictureScreens(message))}<div class="discussion-bubble">${header}${body}${missingPicturesMarkup(message)}${status}</div>${actions}</article>`;

@@ -282,26 +282,40 @@ panel, so they can keep working in the view while the agent cooks:
 const { discussion, conversation } = await PeerSpecViewer.ask(
   { start_utf16: start, end_utf16: end },
   "Move the selected card to the end",
-  { conversation: "continue" }, // or "new"
+  {
+    conversation: "continue", // or "new"
+    context: {
+      label: "Card · Overview",
+      instructions: "Selected card C17; the active tab and selected range go here.",
+    },
+  },
 );
 // conversation: "continued" (the next message of the ongoing discussion) or "started"
 ```
 
 - `"continue"` (the default) goes to the viewer's ongoing discussion of the document: the newest discussion your viewer
-  started on it with `ask` that is not resolved or deleted. The request becomes its next message, with a `#` reference
-  to the passage, so the agent keeps the context. Without one, or after it was resolved, a new discussion starts.
+  started on it with `ask` that is not resolved or deleted. The host retains the exact source passage separately for
+  the agent; the person's message contains only `text`. Without an ongoing discussion, a new discussion starts.
   `"new"` always starts one. Which discussions a viewer started is kept by Peer Spec, also across restarts.
 - A new discussion is anchored on the passage, goes to the person's own agent with their default model and applies the
   agent's changes directly (Apply directly); the person undoes them from the change card or from your viewer. A continued
   discussion keeps its own settings.
 - An empty document has no passage: ask with the empty range `{start_utf16: 0, end_utf16: 0}` to ask about the
-  document as a whole. A new discussion is then a discussion of the specification whose message has a `#` reference to
-  the document instead of an anchor. An empty range in a document with text is refused.
+  document as a whole. A new discussion is then a discussion of the specification with the document retained as agent
+  context instead of an anchor. An empty range in a document with text is refused.
+- Optional `context` separates machine instructions from the person's words. `label` is a nonblank human description
+  of at most 160 Unicode characters; `instructions` is nonblank and at most 16 KiB of UTF-8. The host stores these with
+  its own validated source reference, preserves them through queueing, editing and retries, and freezes them as untrusted
+  agent context. Chat, drafts and queued follow-ups show only the label. Do not put source JSON, camera data or tool commands
+  into `text`. The viewer cannot replace the source captured by the host.
+- Context needs `capabilities.askContext === true`. The SDK rejects a context-bearing request on an older host with an
+  update message; it never silently discards context. Existing calls without `context` continue to work. This is an additive
+  extension of the version 1 transport; old stored messages are not rewritten.
 - `text` must not be blank and has at most 4000 characters. The promise rejects with a readable message when nothing was
   sent: no agent set up, the document changed, the extension no longer draws it, the person cannot ask the agent in this
-  specification, a turn still cooking in that discussion. Check `capabilities.ask` first; it is false on older hosts,
+  specification. A request during the discussion's turn is queued for the same agent. Check `capabilities.ask` first; it is false on older hosts,
   during a review preview and while the person cannot ask the agent.
-- The SDK posts `{type: "peer-spec/selection", id, action: "ask", path, revision, selection, text, conversation}`; the
+- The SDK posts `{type: "peer-spec/selection", id, action: "ask", path, revision, selection, text, conversation, context?}`; the
   answer's `result` is `{discussion, conversation}`.
 
 Peer Spec then tells the frame about every discussion the viewer asked in on the document:

@@ -94,7 +94,9 @@ it("advertises available actions and bounds pending source actions", async () =>
     );
   });
   expect(reply).toHaveBeenCalledWith(
-    expect.objectContaining({ capabilities: { reference: false, refine: true, ask: false, fullScreen: false, edit: false } }),
+    expect.objectContaining({
+      capabilities: { reference: false, refine: true, ask: false, askContext: false, fullScreen: false, edit: false },
+    }),
     "*",
   );
   await act(async () => {
@@ -154,7 +156,17 @@ it("updates agent pointing without reloading the document and disables it when s
   );
   view.rerender(h(PluginViewerFrame, { ...props, pointerMode: "own_agent", onRefine: undefined }));
   expect(reply).toHaveBeenLastCalledWith(
-    expect.objectContaining({ pointerMode: null, capabilities: { reference: false, refine: false, ask: false, fullScreen: false, edit: false } }),
+    expect.objectContaining({
+      pointerMode: null,
+      capabilities: {
+        reference: false,
+        refine: false,
+        ask: false,
+        askContext: false,
+        fullScreen: false,
+        edit: false,
+      },
+    }),
     "*",
   );
   view.unmount();
@@ -373,7 +385,14 @@ it("asks the agent in the background, tells the frame its discussions and full s
   await post({ type: "peer-spec/ready" });
   expect(reply).toHaveBeenCalledWith(
     expect.objectContaining({
-      capabilities: { reference: false, refine: false, ask: true, fullScreen: true, edit: false },
+      capabilities: {
+        reference: false,
+        refine: false,
+        ask: true,
+        askContext: true,
+        fullScreen: true,
+        edit: false,
+      },
       fullScreen: false,
       asks: [cooking],
     }),
@@ -383,8 +402,14 @@ it("asks the agent in the background, tells the frame its discussions and full s
   expect(reply).not.toHaveBeenCalledWith(expect.objectContaining({ type: "peer-spec/agent" }), "*");
   expect(reply).not.toHaveBeenCalledWith(expect.objectContaining({ type: "peer-spec/full-screen" }), "*");
 
-  await post({ ...request, id: "a1", action: "ask", text: "Make it two", conversation: "new" });
-  expect(ask).toHaveBeenCalledWith({ start_utf16: 0, end_utf16: 5, kind: "Text" }, "Make it two", "new");
+  const context = { label: "Selected step", instructions: "Exact machine context" };
+  await post({ ...request, id: "a1", action: "ask", text: "Make it two", conversation: "new", context });
+  expect(ask).toHaveBeenCalledWith(
+    { start_utf16: 0, end_utf16: 5, kind: "Text" },
+    "Make it two",
+    "new",
+    context,
+  );
   expect(reply).toHaveBeenCalledWith(
     { type: "peer-spec/response", id: "a1", result: { discussion: "c1", conversation: "started" } },
     "*",

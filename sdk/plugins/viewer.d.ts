@@ -22,6 +22,8 @@ export interface PeerSpecCapabilities {
   refine: boolean;
   /** `ask`: a request can go to the person's own agent in the background. */
   ask: boolean;
+  /** `ask` accepts separate agent context; older hosts omit this capability. */
+  askContext?: boolean;
   /** `setFullScreen`: the viewer can fill the window. */
   fullScreen: boolean;
   /**
@@ -38,6 +40,14 @@ export type PeerSpecPointerMode = "own_agent" | null;
 export interface PeerSpecSelection {
   start_utf16: number;
   end_utf16: number;
+}
+
+/** Private agent instructions about the selected source; only the readable label appears in chat. */
+export interface PeerSpecAskContext {
+  /** A nonblank human label, at most 160 Unicode characters. */
+  label: string;
+  /** Nonblank untrusted context, at most 16 KiB of UTF-8. Never part of the person's message text. */
+  instructions: string;
 }
 
 /** Which discussion a request goes to: the viewer's ongoing one of the document, or a new one. */
@@ -162,7 +172,7 @@ export type PeerSpecSelectionMessage = {
   selection: PeerSpecSelection;
 } & (
   | { action: "reference" | "refine" }
-  | { action: "ask"; text: string; conversation: PeerSpecConversation }
+  | { action: "ask"; text: string; conversation: PeerSpecConversation; context?: PeerSpecAskContext }
 );
 
 /** Host to frame: the state of one discussion the viewer asked in changed, or it closed. */
@@ -272,11 +282,13 @@ export interface PeerSpecViewerApi {
    * none. A new discussion applies the agent's changes directly. Needs `capabilities.ask`;
    * rejects with an `Error` that says why nothing was sent (no agent set up, the document
    * changed, a turn still cooking in that discussion…).
+   * Optional `context` is retained as private untrusted agent input; its readable label alone
+   * appears in chat. It requires `capabilities.askContext`, and is never silently discarded.
    */
   ask(
     selection: PeerSpecSelection,
     text: string,
-    options?: { conversation?: PeerSpecConversation },
+    options?: { conversation?: PeerSpecConversation; context?: PeerSpecAskContext },
   ): Promise<PeerSpecAskReceipt>;
 
   /**

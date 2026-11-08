@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import { Button, Icon, IconButton, type IconName } from "../../components";
 import type { EditingJob } from "../../generated/bindings";
@@ -23,6 +23,8 @@ export interface PendingItem {
   id: string;
   /** The full text, shown on hover; the row shows an excerpt. */
   text: string;
+  /** Readable context attached to this item, separate from its editable text. */
+  context?: ReactNode;
   /** Where it waits (“Queued · 2”), or why it is held. */
   status: string;
   /** It waits for the person, not for its turn: the status is a badge, with why on hover. */
@@ -51,7 +53,10 @@ export function PendingItemList({
     <ul className="pending-requests" aria-label={label}>
       {items.map((item) => (
         <li key={item.id} className="pending-request" title={item.text}>
-          <span className="pending-request-text">{instructionExcerpt(item.text, 120)}</span>
+          <span className="pending-request-content">
+            {item.context}
+            <span className="pending-request-text">{instructionExcerpt(item.text, 120)}</span>
+          </span>
           <span
             className="pending-request-position"
             data-held={item.badge === undefined ? undefined : "true"}

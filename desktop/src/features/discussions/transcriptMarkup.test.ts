@@ -35,12 +35,33 @@ const message = (overrides: Partial<Message>): Message => ({
   attachments: [],
   design_pictures: [],
   excerpt_replies: [],
+  viewer_contexts: [],
   side_chats: [],
   recorded_at: "2026-10-05T10:42:00.000Z",
   ...overrides,
 });
 
 describe("transcriptMarkup", () => {
+  it("shows only readable viewer context labels and preserves literal human context-like text", () => {
+    const markup = transcriptMarkup(
+      [
+        message({
+          body: "Keep [sel=L17 view=list] in my words",
+          html: "<p>Keep [sel=L17 view=list] in my words</p>",
+          viewer_contexts: [{ label: "Item <wide> · Stock shelf", relative_path: 'flat".inventory.json' }],
+        }),
+      ],
+      new Map(),
+      new Map(),
+      false,
+    );
+    expect(markup).toContain(
+      'class="discussion-viewer-context" title="flat&quot;.inventory.json">Item &lt;wide&gt; · Stock shelf</span>',
+    );
+    expect(markup).toContain("<p>Keep [sel=L17 view=list] in my words</p>");
+    expect(markup).not.toContain("box=");
+    expect(markup).not.toContain("start_utf16");
+  });
   it("uses regular message bubbles for in-turn input and keeps ongoing work after chronological messages", () => {
     const markup = transcriptMarkup(
       [message({ id: "prompt" }), message({ id: "steer", html: "<p>Check rollback too</p>" })],
