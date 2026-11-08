@@ -88,6 +88,8 @@ pub(in crate::agent) fn verify(
         }
         if contract.skills {
             validate_skill_input(&schema)?;
+        }
+        if contract.skills || contract.steering_images {
             let mut bytes = Vec::new();
             std::fs::File::open(directory.join("v2/TurnSteerParams.json"))?
                 .take(2 * 1024 * 1024 + 1)
@@ -97,7 +99,13 @@ pub(in crate::agent) fn verify(
                     "Codex skill protocol schema exceeds its limit.",
                 ));
             }
-            validate_skill_input(&serde_json::from_slice(&bytes)?)?;
+            let schema = serde_json::from_slice(&bytes)?;
+            if contract.skills {
+                validate_skill_input(&schema)?;
+            }
+            if contract.steering_images {
+                validate_local_image_input(&schema)?;
+            }
         }
         if contract.compaction {
             let mut bytes = Vec::new();
@@ -164,7 +172,7 @@ fn validate_skill_input(schema: &Value) -> Result<(), WorkbenchError> {
     ))
 }
 
-/// Requires the `localImage` user input (`{"type":"localImage","path":…}`) of the turn start.
+/// Requires a `localImage` user input (`{"type":"localImage","path":…}`) in the supplied prompt schema.
 fn validate_local_image_input(schema: &Value) -> Result<(), WorkbenchError> {
     if schema["definitions"]["UserInput"]["oneOf"]
         .as_array()

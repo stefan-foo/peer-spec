@@ -83,6 +83,10 @@ export const FULL_ACCESS_APPROVALS = { policy: "never" };
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
 function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null, accountRules = [], approval = null, approvals, requests = null, localImages = false, answers = [], fork = null }) {
+  const imageInputs = { UserInput: { oneOf: [
+    { properties: { type: { enum: ["text"] }, text: { type: "string" } } },
+    { properties: { type: { enum: ["localImage"] }, path: { type: "string" } } },
+  ] } };
   // A started thread gets an id of its own (a request id and the turn's workspace), as Codex gives
   // each thread one: the core keeps one provider thread per agent context. A resumed thread is the one asked for.
   const boundary = (threadId) => ({
@@ -115,12 +119,10 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
         AdditionalContextEntry: { properties: { value: { type: "string" }, kind: { $ref: "#/definitions/AdditionalContextKind" } } },
         AdditionalContextKind: { enum: ["untrusted", "application"] },
         // The turn input a message with an image needs (composer attachments).
-        ...(localImages ? { UserInput: { oneOf: [
-          { properties: { type: { enum: ["text"] }, text: { type: "string" } } },
-          { properties: { type: { enum: ["localImage"] }, path: { type: "string" } } },
-        ] } } : {}),
+        ...(localImages ? imageInputs : {}),
       },
     },
+    ...(localImages ? { "TurnSteerParams.json": { definitions: imageInputs } } : {}),
     // The compaction request Compact now verifies before it starts (`/compact`).
     "ThreadCompactStartParams.json": { properties: { threadId: { type: "string" } } },
     // `thread/fork` of a side chat's first context (SPEC-033): listed only when a scenario asks for it.
