@@ -2,6 +2,142 @@
 use super::*;
 
 #[test]
+fn the_last_model_choice_seeds_new_discussions_everywhere_and_survives_restart() {
+    let fixture = crate::review::test_support::ProposalFixture::new();
+    let app = fixture.app();
+    let id = || uuid::Uuid::new_v4().to_string();
+    let owner = super::super::DiscussionOwner::specification(&fixture.specification_id);
+    crate::agent::output::action_tests::configure(&fixture);
+    let reply = app
+        .start_reply_draft(&fixture.conversation_id, &id())
+        .unwrap();
+    let selected = InlineChatDefaults {
+        model: crate::agent::ModelRef {
+            provider: crate::agent::ProviderKind::ClaudeCode,
+            model_id: "selected-model".into(),
+        },
+        reasoning_effort: "high".into(),
+    };
+    app.save_composer_preferences(
+        &reply.id,
+        ComposerPreferences {
+            model: Some(selected.clone()),
+            ..reply.composer_preferences
+        },
+    )
+    .unwrap();
+    assert_eq!(app.inline_chat_defaults().unwrap(), Some(selected.clone()));
+
+    let specification_chat = app.start_chat_draft(&owner, &id()).unwrap();
+    std::fs::create_dir_all(fixture.root.join("project")).unwrap();
+    let project = app
+        .add_project(
+            fixture.root.join("project").to_str().unwrap(),
+            "Another project",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap();
+    let project_chat = app
+        .start_chat_draft(
+            &super::super::DiscussionOwner::project(&project.project_id),
+            &id(),
+        )
+        .unwrap();
+    std::fs::create_dir_all(fixture.root.join("another-spec")).unwrap();
+    std::fs::write(
+        fixture.root.join("another-spec/README.md"),
+        "# Another\nPassage\n",
+    )
+    .unwrap();
+    let another_spec = app
+        .open_specification(fixture.root.join("another-spec").to_str().unwrap())
+        .unwrap();
+    let document = app.read_document(&another_spec.id, "README.md").unwrap();
+    let inline = app
+        .start_discussion_draft(
+            &another_spec.id,
+            &id(),
+            "README.md",
+            &document.revision,
+            crate::anchors::Utf16Range::new(10, 17),
+        )
+        .unwrap();
+    for draft in [&specification_chat, &project_chat, &inline] {
+        assert_eq!(draft.composer_preferences.model, Some(selected.clone()));
+        let selection = app
+            .composer_state_for_draft(&draft.id)
+            .unwrap()
+            .selection
+            .unwrap();
+        assert_eq!(selection.model, selected.model);
+        assert_eq!(selection.reasoning_effort, selected.reasoning_effort);
+    }
+    // Retain a draft with content: later defaults must not replace its captured choice.
+    app.save_draft(
+        &specification_chat.id,
+        specification_chat.revision,
+        "Draft",
+        "Keep this draft",
+    )
+    .unwrap();
+    drop(app);
+
+    let app = fixture.app();
+    let next = app.start_chat_draft(&owner, &id()).unwrap();
+    assert_eq!(next.composer_preferences.model, Some(selected.clone()));
+    // Choosing only another reasoning level also becomes the next discussion's seed.
+    let changed = InlineChatDefaults {
+        reasoning_effort: "low".into(),
+        ..selected.clone()
+    };
+    app.save_composer_preferences(
+        &next.id,
+        ComposerPreferences {
+            model: Some(changed.clone()),
+            ..next.composer_preferences
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        app.start_chat_draft(&owner, &id())
+            .unwrap()
+            .composer_preferences
+            .model,
+        Some(changed)
+    );
+    assert_eq!(
+        app.read_draft(&specification_chat.id)
+            .unwrap()
+            .composer_preferences
+            .model,
+        Some(selected.clone())
+    );
+    assert_eq!(
+        for_conversation(
+            &app.writer().unwrap().store.connection,
+            &fixture.conversation_id
+        )
+        .unwrap()
+        .model,
+        Some(selected)
+    );
+}
+
+#[test]
+fn a_new_discussion_reports_invalid_model_defaults_instead_of_replacing_them() {
+    let fixture = crate::review::test_support::ProposalFixture::new();
+    let app = fixture.app();
+    std::fs::write(fixture.root.join("state/inline-chat-defaults.json"), "{").unwrap();
+    assert!(matches!(
+        app.start_chat_draft(
+            &super::super::DiscussionOwner::specification(&fixture.specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        ),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+}
+
+#[test]
 fn the_recipient_is_stored_by_kind_and_round_trips() {
     for (to, kind) in [
         (ComposerRecipient::Chat, serde_json::json!({"kind": "chat"})),

@@ -26,10 +26,11 @@ pub enum ComposerRecipient {
     PersonAgent { person_id: String },
 }
 
-/// Durable discussion choices (SPEC-035 D2): they belong to the discussion, and changing them
-/// never affects another one. An absent model uses the saved discussion defaults, an absent mode
-/// the default of the provider of the discussion's model, and absent specification changes the
-/// `[agent] specification_changes` default, until one is chosen; a new discussion chooses none.
+/// Durable discussion choices (SPEC-035 D2). Changing the model also updates the seed for new
+/// discussions without replacing existing choices. An absent model uses the provider settings
+/// default, an absent mode the default of the model's provider, and absent specification changes
+/// the `[agent] specification_changes` default. A new discussion copies the saved model seed and
+/// follows the mode and specification changes defaults.
 /// `to` is required in the stored JSON: a missing or unknown recipient makes the stored value
 /// unreadable (a typed error), never a silent default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,7 +112,8 @@ pub(crate) fn allow_commands(connection: &Connection, id: &str) -> Result<(), Wo
 impl Workbench {
     /// The choices the unposted `draft` starts with (SPEC-020 D3), by its audience
     /// ([`Workbench::audience`]): your agent while only you read it, Chat when others do. A
-    /// posted discussion's reply keeps the discussion's stored choices.
+    /// posted discussion's reply keeps the discussion's stored choices. A new discussion copies
+    /// the last model and reasoning choice saved on this device, across projects and specifications.
     pub(crate) fn new_draft_preferences(
         &self,
         connection: &Connection,
@@ -123,6 +125,7 @@ impl Workbench {
             draft.visibility,
         )?;
         Ok(ComposerPreferences {
+            model: crate::preferences::inline_chat_defaults_at(self.core.directory())?,
             to: match audience {
                 super::DiscussionAudience::Shared => ComposerRecipient::Chat,
                 super::DiscussionAudience::Solo => ComposerRecipient::OwnAgent,
