@@ -548,7 +548,7 @@ describe("Copy controls", () => {
 });
 
 describe("Failed agent turn", () => {
-  it("opens the failed work line by itself and turns its actions into buttons that ask the host", async () => {
+  it("keeps the failure reason inline and turns its actions into buttons that ask the host", async () => {
     const post = vi.fn();
     const bridgePost = rendererWindow.peerSpecPostToHost;
     rendererWindow.peerSpecPostToHost = post;
@@ -567,10 +567,10 @@ ${markup}`,
         {},
       );
       const work = renderedElement(".discussion-work.is-failed");
-      expect(work.classList.contains("is-expanded")).toBe(true);
-      const toggle = renderedElement(".discussion-work-toggle");
-      expect(toggle.textContent).toBe("Failed");
-      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      const status = renderedElement(".discussion-work-status");
+      expect(status.textContent).toBe("Failed");
+      expect(status.matches("[role=button], [tabindex], [aria-expanded]")).toBe(false);
+      expect(work.querySelector(".work-failure")?.closest("details")).toBeNull();
       expect(renderedElement("li.work-failure > p.work-text").textContent).toBe(
         "Codex could not authenticate.",
       );
@@ -591,8 +591,7 @@ ${markup}`,
           action,
         })),
       );
-      // Folded by the person, it stays folded when the transcript renders again in place.
-      toggle.click();
+      status.click();
       await rendererWindow.peerSpecRender(
         `
 ${markup}`,
@@ -600,7 +599,10 @@ ${markup}`,
         {},
         true,
       );
-      expect(renderedElement(".discussion-work.is-failed").classList.contains("is-expanded")).toBe(false);
+      expect(renderedElement("li.work-failure > p.work-text").textContent).toBe(
+        "Codex could not authenticate.",
+      );
+      expect(documentRoot().querySelectorAll("button.discussion-work-action")).toHaveLength(3);
     } finally {
       rendererWindow.peerSpecPostToHost = bridgePost;
     }

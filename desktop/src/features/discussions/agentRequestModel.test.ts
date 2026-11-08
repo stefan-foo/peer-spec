@@ -172,7 +172,7 @@ describe("another person's agent cooking in the transcript", () => {
       },
     );
     expect(markup).toContain(
-      `<div class="discussion-work is-running" id="work-peer-pin"><p class="discussion-work-summary"><span class="discussion-work-toggle" aria-hidden="true">Jana's agent · <span class="discussion-work-label">Cooking</span> · <time class="discussion-work-clock" datetime="2026-10-16T10:00:00.000Z" aria-hidden="true"></time></span><span class="visually-hidden" role="status">Jana's agent is cooking</span></p><ol class="discussion-work-steps"></ol></div>`,
+      `<div class="discussion-work is-running" id="work-peer-pin"><p class="discussion-work-summary"><span class="discussion-work-status" aria-hidden="true">Jana's agent · <span class="discussion-work-label">Cooking</span> · <time class="discussion-work-clock" datetime="2026-10-16T10:00:00.000Z" aria-hidden="true"></time></span><span class="visually-hidden" role="status">Jana's agent is cooking</span></p><ol class="discussion-work-steps"></ol></div>`,
     );
     // It follows the messages, where the answer will be added.
     expect(markup.indexOf("work-peer-pin")).toBeGreaterThan(markup.indexOf("message-m2"));

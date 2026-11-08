@@ -1461,9 +1461,10 @@ src/features/reader/UnsupportedFileView.test.ts src/features/reader/useExternalO
 other-files`.
 
 90. **An inline agent response timeline** (2026-11-08). Commentary stays between commands and
-    other work while the turn runs. The first live activity opens the timeline; a person's fold is
-    remembered, and a new failure still opens its actionable reason. The command itself opens its
-    retained metadata. Stable core step identities preserve disclosures, focus and selected text
+    other work while the turn runs. The timeline stays visible during work and after the answer. Cooking is status text; each
+    command uses a compact Running a command / Ran a command disclosure, with the full invocation
+    and retained metadata inside. Steering shortcuts live in the empty field’s placeholder and
+    disappear when typing starts. Internal traces remain owner-only in shared discussions. Stable core step identities preserve disclosures, focus and selected text
     when earlier commentary is inserted. Codex collaboration calls show explicit child-state
     observations, with no implied completion from the parent. This follows the compact inline
     activity pattern of [T3 Code](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/chat/MessagesTimeline.tsx)

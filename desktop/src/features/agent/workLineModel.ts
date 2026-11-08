@@ -82,7 +82,7 @@ const stepVerbs: Readonly<Record<RunWorkStepKind, string>> = {
   ReasoningSummary: "Thought",
   FileRead: "Read",
   Search: "Searched",
-  Command: "Ran",
+  Command: "Ran a command",
   FileEdit: "Edited",
   ToolCall: "Used",
   WebSearch: "Searched the web",
@@ -265,7 +265,12 @@ export function workLineModel(
     steps: reported.map((step, index) => ({
       id: step.id ?? null,
       kind: step.kind,
-      verb: stepVerbs[step.kind],
+      verb:
+        step.kind === "Command" && step.ended_at === null
+          ? active
+            ? "Running a command"
+            : "Command"
+          : stepVerbs[step.kind],
       label: step.label,
       detail:
         step.kind === "Command" && step.detail?.startsWith(`${step.label}\n`) === true

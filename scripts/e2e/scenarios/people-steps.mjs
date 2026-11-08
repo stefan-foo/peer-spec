@@ -132,7 +132,7 @@ export function peerCookingLine(window, present = true, timeout = 60_000) {
       const messages = [...document.querySelectorAll("article.discussion-message[id^='message-']")];
       const rect = work.getBoundingClientRect();
       return {
-        text: work.querySelector(".discussion-work-toggle").textContent,
+        text: work.querySelector(".discussion-work-status").textContent,
         afterMessages: messages.every((message) => message.compareDocumentPosition(article) & Node.DOCUMENT_POSITION_FOLLOWING),
         box: { left: rect.left, right: rect.right },
       };

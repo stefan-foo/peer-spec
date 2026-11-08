@@ -131,13 +131,11 @@ describe("transcriptMarkup", () => {
     expect(completed.indexOf('id="work-run"')).toBeLessThan(completed.indexOf('id="message-steer"'));
     expect(completed.indexOf('id="message-steer"')).toBeLessThan(completed.indexOf('id="message-run"'));
     expect(completed.match(/id="work-run"/g)).toHaveLength(1);
-    expect(completed).toContain(
-      '<span class="discussion-message-meta discussion-work-toggle">Work · Worked for 3s</span>',
-    );
+    expect(completed).toContain('<span class="discussion-message-meta">Work · Worked for 3s</span>');
     const answer = completed.slice(completed.indexOf('<article id="message-run"'));
     expect(answer).toContain('<span class="discussion-message-meta">fixture · Worked for 3s</span>');
     expect(answer).toContain("<p>Final answer</p>");
-    expect(answer).not.toContain("discussion-work-toggle");
+    expect(answer).not.toContain("discussion-work-status");
     expect(answer).not.toContain('id="work-run"');
   });
 
@@ -336,7 +334,7 @@ describe("transcriptMarkup", () => {
     );
     expect(markup.indexOf("cat requirements.md")).toBeLessThan(markup.indexOf("Now decide"));
     expect(markup).toContain(
-      '<details class="work-response work-tool"><summary><span class="work-verb">Ran</span><code>cat requirements.md</code><small>Completion not reported</small></summary><pre>Exit status: 0</pre></details>',
+      '<details class="work-response work-tool"><summary><span>Command</span><small>Completion not reported</small></summary><pre>cat requirements.md\n\nExit status: 0</pre></details>',
     );
     expect(markup).not.toContain('<span class="work-verb">Thought</span>');
   });
@@ -495,7 +493,7 @@ describe("transcriptMarkup in a shared specification", () => {
     expect(grouped).toEqual([false, true, false, false, false]);
   });
 
-  it("folds a settled turn's duration into the name line, which toggles its steps, SCN-341", () => {
+  it("folds a settled turn's duration into the name line, beside its inline steps, SCN-341", () => {
     const steps = [
       {
         kind: "ReasoningSummary" as const,
@@ -516,16 +514,17 @@ describe("transcriptMarkup in a shared specification", () => {
     const [own, other] = articles(
       render(
         [message({ id: "own", author: provider }), message({ id: "other", person: jana, author: provider })],
-        new Map([["own", model]]),
+        new Map([
+          ["own", model],
+          ["other", model],
+        ]),
       ),
     ) as [string, string];
-    expect(own).toContain(
-      '<span class="discussion-message-meta discussion-work-toggle">gpt · Worked for 1m 12s</span>',
-    );
+    expect(own).toContain('<span class="discussion-message-meta">gpt · Worked for 1m 12s</span>');
     expect(own).toContain('<div class="discussion-work" id="work-own"><ol class="discussion-work-steps">');
     expect(own).toContain("Found the list in REQ-012");
     expect(own).not.toContain("Cooking");
-    // Another person's agent has no run here, so no steps: its name line is the plain model.
+    // Even an accidentally supplied peer work model must never expose another person's traces.
     expect(other).toContain('<span class="discussion-message-meta">gpt</span>');
     expect(other).not.toContain("discussion-work");
   });
@@ -603,7 +602,7 @@ describe("transcriptMarkup in a shared specification", () => {
       Date.now(),
     );
     const [own] = articles(render([message({ id: "own", author: provider })], new Map([["own", model]])));
-    expect(own).toContain('<span class="discussion-message-meta discussion-work-toggle">gpt</span>');
+    expect(own).toContain('<span class="discussion-message-meta">gpt</span>');
   });
 
   it("keeps a message the host has not confirmed marked next to its author", () => {
@@ -758,7 +757,7 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     );
     const [update] = transcriptWorkUpdates(new Map(), working);
     expect(update?.markup).toContain(
-      '<span class="discussion-work-toggle"><span class="discussion-work-label">Cooking…</span> ' +
+      '<span class="discussion-work-status"><span class="discussion-work-label">Cooking…</span> ' +
         '<time class="discussion-work-clock" datetime="2026-10-05T10:00:00.000Z" aria-hidden="true"></time></span></p>',
     );
     expect(markup).toContain('<span class="visually-hidden" role="status">The agent is cooking</span>');
@@ -834,7 +833,7 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(markup).toContain(
       '<article class="discussion-message is-agent is-own"><div class="discussion-bubble"><header><strong>Agent</strong></header>' +
         '<div class="discussion-message-body"><div class="discussion-work is-failed" id="work-run-1">' +
-        '<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">Failed</span></span></p>' +
+        '<p class="discussion-work-summary"><span class="discussion-work-status"><span class="discussion-work-label">Failed</span></span></p>' +
         '<span class="visually-hidden" role="status">The agent’s turn failed</span><ol class="discussion-work-steps">' +
         '<li class="work-failure"><p class="work-text">Sign in &lt;again&gt;.</p><p class="discussion-work-actions">' +
         '<span class="discussion-work-action action-retry">Retry</span>' +
@@ -862,7 +861,7 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(without).toContain(
       '<article class="discussion-message is-agent is-own"><div class="discussion-bubble"><header><strong>Agent</strong></header>' +
         '<div class="discussion-message-body"><div class="discussion-work is-stopped" id="work-run-1">' +
-        '<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">Stopped</span></span></p>',
+        '<p class="discussion-work-summary"><span class="discussion-work-status"><span class="discussion-work-label">Stopped</span></span></p>',
     );
     expect(without).not.toContain("is-failed");
     expect(without).not.toContain("work-failure");
@@ -911,10 +910,10 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(active).toContain(
       '<div class="discussion-work is-running" id="work-run"><p class="discussion-work-summary">',
     );
-    expect(active.match(/discussion-work-toggle/g)).toHaveLength(1);
+    expect(active.match(/discussion-work-status/g)).toHaveLength(1);
     const completed = render("Completed");
     expect(completed).toContain(
-      '<strong>Agent</strong><span class="discussion-message-meta discussion-work-toggle">gpt · Worked for 3s</span></header>',
+      '<strong>Agent</strong><span class="discussion-message-meta">gpt · Worked for 3s</span></header>',
     );
     expect(completed).not.toContain("discussion-work-summary");
     expect(completed).not.toContain("Cooking…");

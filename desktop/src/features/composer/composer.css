@@ -64,27 +64,6 @@
   padding-inline: var(--space-2-5);
 }
 
-.composer-steering-hint {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  margin: var(--space-2-5) var(--space-2-5) 0;
-  padding: var(--space-2) var(--space-3);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-caption);
-  background: var(--color-control);
-  border-radius: var(--radius-small);
-}
-
-.composer-steering-hint span {
-  white-space: nowrap;
-}
-
-.composer-steering-hint kbd {
-  font: inherit;
-  color: var(--color-text);
-}
-
 /* Home's start composer is itself the card, so its box draws nothing. */
 .composer[data-presentation="start"] .composer-box {
   padding: 0;

@@ -562,7 +562,7 @@ The desktop app (`desktop/`, [Discussions in the desktop app](discussions.md#dis
 
 - **Run line.** The composer keeps actionable active states such as preparing, waiting for answers and applying changes, plus retained interrupted partial text (a stopped turn keeps its partial text in its transcript line). Running work and completed answers belong to the transcript. Failed turns keep their reason and actions in the transcript's failed work line. Completed turns add no result caption or info button above the composer.
 - **Questions.** A turn that asks shows the question form: **The agent is waiting for your answer**, **Answer when ready · agent is continuing** or **Answer requested**, one question at a time with "n of m" in its header, the provider's options as numbered rows (keys 1 to 9 choose), **Something else…** as the next numbered row when the question takes free text, which opens the answer field, and **Previous** on the left with **Next** on the right once the question is answered (Enter in a nonempty answer also advances, never during IME composition). Answers are saved after a 150 ms pause through the core and kept through navigation; **Retry save** appears after a failed save. **Send answers** (or **Post answers**, when the turn ended and an asynchronous question's answers become a comment) sends exactly the saved revision, **Stop** stops the turn, and the caption says where the answers stand (queued, delivered, delivery uncertain, posted).
-- **Stop and steering.** While the discussion's turn runs (its own run, or One session's worker running the request it queued, also after **Resume**) and nothing is written or attached, the round send button is **Stop** (a square, tooltip "Stop" with Esc); as soon as there is something to send it is Send again, so stopping and sending both stay one button away. There is no separate Stop or Steer button beside the composer. Enter (Return on macOS) and Send steer the running turn by default. Ctrl+Enter (⌘Return), or holding Ctrl/Command while clicking Send, keeps the message for the next turn. Where steering is unavailable (the provider session takes no messages or a stop is under way), sending queues instead. A compact card inside the composer names both shortcuts while a draft can steer; it is separate from the editable message and is never inserted by Tab or submitted. Shift+Enter still adds a line. Once Stop is pressed, or the core has a stop pending, Stop shows "Stopping…" disabled and steering is unavailable. Stopping is a regular ending and shows as one neutral line in the transcript ("Stopped after 41s", or "Stopped" under a second), never as an error, with the partial answer the agent had written muted below it and any files it had changed as a suggestion. A stopped request offers no Retry above the composer: continuing (Enter) is the way on. When the turn ends while a steer or Send now was being prepared, the message is judged again against the discussion as it is then (a new turn, or the next one) instead of being refused. A steer the turn cannot take yet (stopping, ending, not ready) shows a short information notice and keeps the draft. Its row reads **Sending** until the agent confirms it; a delivery that was not confirmed is held and never sent again automatically. A refused Stop shows the core's reason.
+- **Stop and steering.** While the discussion's turn runs (its own run, or One session's worker running the request it queued, also after **Resume**) and nothing is written or attached, the round send button is **Stop** (a square, tooltip "Stop" with Esc); as soon as there is something to send it is Send again, so stopping and sending both stay one button away. There is no separate Stop or Steer button beside the composer. Enter (Return on macOS) and Send steer the running turn by default. Ctrl+Enter (⌘Return), or holding Ctrl/Command while clicking Send, keeps the message for the next turn. Where steering is unavailable (the provider session takes no messages or a stop is under way), sending queues instead. The empty field’s placeholder names both shortcuts while the draft can steer. It disappears as soon as you type, adds no extra row, and is never inserted by Tab or submitted. Shift+Enter still adds a line. Once Stop is pressed, or the core has a stop pending, Stop shows "Stopping…" disabled and steering is unavailable. Stopping is a regular ending and shows as one neutral line in the transcript ("Stopped after 41s", or "Stopped" under a second), never as an error, with the partial answer the agent had written muted below it and any files it had changed as a suggestion. A stopped request offers no Retry above the composer: continuing (Enter) is the way on. When the turn ends while a steer or Send now was being prepared, the message is judged again against the discussion as it is then (a new turn, or the next one) instead of being refused. A steer the turn cannot take yet (stopping, ending, not ready) shows a short information notice and keeps the draft. Its row reads **Sending** until the agent confirms it; a delivery that was not confirmed is held and never sent again automatically. A refused Stop shows the core's reason.
 - **Continue conversation.** With To on Your agent and an empty draft, **Continue conversation** (a play button) replaces Send: it asks your agent to respond to what was written since its last turn without posting another message, under its own run identity. Nothing is retained in the interface: while the core admits it the play button is busy, and a refusal (for example while the discussion's turn or a compaction still runs) is shown above the composer and can be dismissed; refusals read "Not possible now: …". The core's state says whether a turn runs.
 - **Instructions sent.** Each own-agent message has a hover-only control beside Copy that opens its exact recorded input and explains what is sent on session setup, on every turn and when changed (see [Instructions sent](discussions.md#instructions-sent)).
 - **Refusals.** A turn the core refuses is shown with its text and never retried around: Codex not set up, an untrusted project, or the property of the containment policy that failed its probe. On Windows a real turn passes containment only with Codex's elevated sandbox (see Agent file access).
@@ -846,18 +846,18 @@ On macOS run `./scripts/test-core.sh -p peer-spec-core review::creation`. Histor
 The title-bar button reads **3 need you · 3 working** and opens **Agent work** (all projects). The popover reads the durable inbox and bell. **NeedsInput** alone counts as "needs you" in the button, on Home, the bell and specification marks; the popover's **Needs you** section lists those questions together with the changes ready for review. Unread human comments do not count as agent replies. Pending review and unread agent replies survive reopening the same data directory. Attention disappears when its cause is resolved; **Mark replies read** acknowledges the displayed versions atomically, so a newer reply remains unread. Resolved discussions never appear. Nothing is dismissed just by opening the status popover.
 
 In a discussion transcript your agent's work appears as an inline timeline under its name, with
-**Cooking… 0:42 ›** while the turn runs. The clock ticks live. The first activity opens the timeline;
-clicking the status, or Enter or Space on it, folds or reopens it. That choice stays through updates.
+**Cooking… 0:42** while the turn runs. The clock ticks live; it is status text, not a disclosure.
+The timeline stays visible while working and after the answer is posted.
 Commentary and reasoning sit between compact command and activity rows on a thin left hairline.
-The command itself opens its retained details. When the turn settles, the duration joins the name
-line's metadata (**Sonnet 5.5 · Low · Worked for 1m 12s ›**), which controls the same timeline above
-the answer. Only provider-reported activity is shown; it updates with run notices.
+Each command has a compact **Running a command** or **Ran a command** disclosure; opening it
+shows the full invocation and retained metadata. When the turn settles, duration joins the name
+line’s metadata (**Sonnet 5.5 · Low · Worked for 1m 12s**) above the timeline and answer. Only provider-reported activity is shown; it updates with run notices.
 
 Only the agent's **last** message of a turn becomes the posted answer (SPEC-034 D5). Earlier messages
 are commentary steps (`RunWorkStepKind::Commentary`, without a reply trailer, up to 16 KiB each),
 shown in order between other steps, with rendered Markdown and no italics, verb or status.
 During the turn, recorded commentary stays in the timeline and only the current message streams
-below it. A stopped or failed turn opens its steps; a stopped turn keeps its partial message muted
+below it. A stopped or failed turn keeps its steps visible; a stopped turn keeps its partial message muted
 below its line. Except for Codex's explicit commentary phase, a message becomes commentary once a
 later message has text; whitespace alone is neither an answer nor commentary.
 
@@ -870,8 +870,8 @@ commentary message is a row. The reply trailer is read from the last message onl
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core segments`, then the filters `acp::tests`,
 `opencode::server::tests`, `claude::stream`, `codex::work_steps` and `codex::output_items`; from
 `desktop/`, `npx vitest run src/features/discussions/transcriptMarkup.test.ts src/features/agent`;
-on screen `node scripts/e2e/run.mjs agent-timeline streaming-answer stop-turn`.
-The renderer makes the toggle keyboard reachable with `aria-expanded` and announces the running
+on screen `node scripts/e2e/run.mjs agent-timeline default-steering streaming-answer stop-turn`.
+Native command disclosures are keyboard reachable. The renderer announces the running
 state once, excluding the ticking clock. The clock starts at the first reported step; duration is
 the span of reported step observation times, since the core has no turn timestamps. Missing
 capture, duration and step completion stay explicit. Remote replies have no local work evidence.
@@ -928,10 +928,14 @@ Failed-request cancellation regressions: `./scripts/test-core.sh -p peer-spec-co
 ### Work display and failure guidance in the desktop app
 
 The response shows commentary, reasoning summaries, commands and other activity in reported order
-while the agent works. Work opens when the first activity arrives; you can fold it, and that choice
-stays through updates and the posted answer. The current message streams below the timeline without
-repeating commentary already recorded there. The command itself opens its retained metadata, such as
-the reported exit status. Long commands wrap to the pane’s width; raw command output is not retained.
+while the agent works. The timeline stays visible through updates and the posted answer, with no
+extra disclosure behind Cooking. The current message streams below the timeline without
+repeating commentary already recorded there. Commands appear as compact **Running a command** / **Ran a command** rows. Enter, Space or a click
+opens each command’s full invocation and retained metadata, such as the reported exit status.
+Commands without a completion report say **Command**. Long invocations wrap inside the opened
+details; raw command output is not retained. Open command details survive live updates and
+transcript refreshes. Internal traces remain local and visible only to the agent owner; shared
+participants see presence and posted answers, never another person’s commands or reasoning.
 
 Codex collaboration calls show the child agents they name and each child's last reported status.
 A completed spawn or wait call does not imply a child completed. Missing or unknown states say
@@ -963,7 +967,7 @@ src/features/discussions/transcriptMarkup.test.ts
 src/features/reader/workToggle.test.ts`.
 Subagent evidence and preview ownership: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib --
 subagent_evidence output::segments providers::codex::output_items`.
-Real Windows window: `node scripts/e2e/run.mjs agent-timeline streaming-answer stop-turn`.
+Real Windows window: `node scripts/e2e/run.mjs agent-timeline default-steering streaming-answer stop-turn`.
 Core: `CARGO_BIN="$(command -v cargo)" ./scripts/test-core.sh -p peer-spec-core
 codex_error_guidance --lib`. Real-window scrolling, wrapping and hover controls must also be
 checked in the rebuilt Tauri app.

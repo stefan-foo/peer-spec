@@ -272,13 +272,12 @@ export function canSteerNow(
   snapshot: ComposerSnapshot,
   steerUnavailable: string | null,
 ): boolean {
-  return (
-    advice.canSend &&
-    !advice.resume &&
-    steersTurn(snapshot) &&
-    !asksBesideTurn(snapshot) &&
-    steerUnavailable === null
-  );
+  return advice.canSend && !advice.resume && canSteerTurn(snapshot, steerUnavailable);
+}
+
+/** Whether this turn takes steering, including before the person starts an empty draft. */
+export function canSteerTurn(snapshot: ComposerSnapshot, steerUnavailable: string | null): boolean {
+  return steersTurn(snapshot) && !asksBesideTurn(snapshot) && steerUnavailable === null;
 }
 
 /** The keys Send's tooltip names, as this platform spells them. */

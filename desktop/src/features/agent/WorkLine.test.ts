@@ -56,7 +56,8 @@ describe("work evidence disclosure", () => {
       },
     ];
     const view = mount(h(WorkLine, { run }));
-    expect(query(view.container, ".agent-work-tool > summary").textContent).toBe("Rancargo test");
+    expect(query(view.container, ".agent-work-tool > summary").textContent).toBe("Ran a command");
+    expect(query(view.container, ".agent-work-tool pre").textContent).toBe("cargo test\n\nExit status: 0");
     expect(query(view.container, ".agent-work-subagent code").textContent).toBe("child<1>");
     expect(query(view.container, ".agent-work-subagent small").textContent).toBe("Last reported: running");
     expect(query(view.container, ".agent-work-text").textContent).toBe("Checking the source.");
@@ -84,7 +85,7 @@ describe("work evidence disclosure", () => {
     fire(first, "toggle");
     expect(first.open).toBe(true);
     expect(responses[1]?.open).toBe(false);
-    expect(query(first, "pre").textContent).toBe("Exit status: 0");
+    expect(query(first, "pre").textContent).toBe("cat /long/path/to/requirements.md\n\nExit status: 0");
     view.unmount();
   });
 

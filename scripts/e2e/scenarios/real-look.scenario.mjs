@@ -77,7 +77,6 @@ export async function run(app) {
       if (run.status === "Failed") throw new StepFailure(`${provider}'s run failed: ${run.error ?? "no error"}.`);
       if (["Running", "Preparing", "Queued"].includes(run.status)) return null;
       return window.evaluateInFrame(TRANSCRIPT, `(() => {
-        document.querySelector(".discussion-work-toggle:not(.is-expanded)")?.click();
         const item = document.querySelector(".discussion-work li.work-look");
         const image = item?.querySelector("img");
         if (!image?.complete || image.naturalWidth === 0) return null;
