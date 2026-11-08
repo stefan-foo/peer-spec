@@ -79,11 +79,13 @@ import {
   unsentMessages,
 } from "./transcriptMarkup";
 import { useAgentModels } from "../composer/AgentModels";
+import { useSpecificationEditing } from "../editing/useEditing";
 import { useReadAcknowledgement } from "./useReadAcknowledgement";
 import { useThreadColumnStyle } from "./useThreadColumnStyle";
 import { useTranscript } from "./useTranscript";
 import { useTranscriptFailure } from "./useTranscriptFailure";
 import { useTranscriptWork } from "./useTranscriptWork";
+import { useResumedWork } from "./useResumedWork";
 
 /** The part of an original revision digest the native app shows. */
 const shownRevisionCharacters = 8;
@@ -526,13 +528,24 @@ export function DiscussionThread({
     [discussions.owner, onOpenDocument, revealCitedLine, openReference],
   );
   const noReveal = useCallback(() => undefined, []);
-  // Sending a message brings the transcript to its end, wherever the reader had scrolled to.
+  // Sending a message or resuming its queue reveals the discussion's newest work.
   const [endRequest, setEndRequest] = useState(0);
+  const revealEnd = useCallback(() => {
+    setEndRequest((count) => count + 1);
+  }, []);
+  const queueEditing = useSpecificationEditing(specificationId);
+  useResumedWork(
+    selectedId,
+    shown,
+    queueEditing.activity,
+    working?.work.active === true ? working.runId : null,
+    revealEnd,
+  );
   const reloadTranscript = state.reload;
   const posted = useCallback(() => {
-    setEndRequest((count) => count + 1);
+    revealEnd();
     reloadTranscript();
-  }, [reloadTranscript]);
+  }, [revealEnd, reloadTranscript]);
   // An agent answer's options (SPEC-034 D10): a choice goes back as the person's next message, which
   // the core words and checks; "Something else…" hands the focus to the composer.
   const chooseOptions = useCallback(
