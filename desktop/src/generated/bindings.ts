@@ -2990,6 +2990,8 @@ export type Draft = {
 	 *  them with its text, and the revision after a submission has none.
 	 */
 	excerpt_replies: ExcerptReply[],
+	/**  Readable selections attached by a viewer; private agent context stays in storage. */
+	viewer_contexts: ViewerContextLabel[],
 	/**  Where the side chat this draft starts or replies in came from; `None` for any other draft. */
 	side_chat_parent: SideChatParent | null,
 };
@@ -3295,6 +3297,8 @@ export type FollowUp = {
 	attachments: Attachment[],
 	/**  The excerpts it replies to, in order; posted with its text. */
 	excerpt_replies: ExcerptReply[],
+	/**  Readable original selections; private viewer instructions stay outside the body. */
+	viewer_contexts: ViewerContextLabel[],
 };
 
 /**  What [`Workbench::ask_follow_up_now`] did. */
@@ -4062,6 +4066,8 @@ export type Message = {
 	attachments: Attachment[],
 	/**  The excerpts the message replies to, in order; immutable, every version has them (D16). */
 	excerpt_replies: ExcerptReply[],
+	/**  Original viewer selections, as readable labels without private agent instructions. */
+	viewer_contexts: ViewerContextLabel[],
 	/**
 	 *  The posted side chats of this message its reader may see, newest activity first
 	 *  ([`SideChatLink`]); empty for every other message.
@@ -6918,6 +6924,12 @@ export type ViewerAsk = {
 	decisions: ViewerAskDecisions,
 };
 
+/**  Optional viewer-authored context: a readable label and private, untrusted agent instructions. */
+export type ViewerAskContext = {
+	label: string,
+	instructions: string,
+};
+
 /**  The decisions a viewer may ask for on the newest change of one of its discussions. */
 export type ViewerAskDecisions = {
 	/**
@@ -6936,7 +6948,8 @@ export type ViewerAskReceipt = {
 	conversation_id: string,
 	/**  The request was the next message of an existing discussion, not a new discussion's first. */
 	continued: boolean,
-	submission: SubmitReceipt,
+	/**  Posted now, or kept in the discussion's follow-up queue until its running turn ends. */
+	submission: FollowUpReceipt,
 };
 
 /**
@@ -6961,6 +6974,8 @@ export type ViewerAskRequest = {
 	/**  The person's request: not blank, at most [`MAXIMUM_ASK_CHARACTERS`]. */
 	text: string,
 	conversation: ViewerConversation,
+	/**  Optional private agent context; omitted by viewers built before context attachments. */
+	context?: ViewerAskContext | null,
 };
 
 /**  The newest change of a viewer's discussion. */
@@ -6981,6 +6996,12 @@ export type ViewerAskTurn =
 "failed" | 
 /**  The person stopped the latest turn. */
 "stopped";
+
+/**  The readable selection attached to a draft, follow-up or message; contains no private context. */
+export type ViewerContextLabel = {
+	label: string,
+	relative_path: string,
+};
 
 /**  Which discussion a viewer's request goes to. */
 export type ViewerConversation = 
