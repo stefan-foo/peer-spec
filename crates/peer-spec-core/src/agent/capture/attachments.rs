@@ -50,6 +50,51 @@ pub(in crate::agent) struct ImageInput {
     pub name: String,
 }
 
+/// One steering message's verified files and image inputs, owned by its provider preparation.
+/// The destination remains readable for the lifetime of the active provider context.
+pub(in crate::agent) struct SteeringAttachments {
+    pub text: String,
+    pub images: Vec<ImageInput>,
+}
+
+/// Copies a steered message's files beneath a unique, already granted provider destination.
+/// Missing local objects remain explicitly listed without a path; corrupt objects refuse delivery.
+/// Call outside the SQLite writer and before writing anything to the provider transport.
+pub(in crate::agent) fn prepare_steering(
+    storage: &Path,
+    destination: &Path,
+    body: &str,
+    attachments: &[Attachment],
+) -> Result<SteeringAttachments, WorkbenchError> {
+    let mut images = Vec::new();
+    let mut descriptions = Vec::new();
+    let root = destination.join(FOLDER);
+    for (index, attachment) in attachments.iter().enumerate() {
+        let path = file_name(index, &attachment.name);
+        let copied = copy(storage, destination, attachment, &path)?;
+        descriptions.push(described(
+            attachment,
+            copied.then_some(path.as_str()),
+            &root,
+        ));
+        if copied && attachment.is_image() {
+            images.push(ImageInput {
+                path: root.join(path),
+                media_type: attachment.media_type.clone(),
+                name: attachment.name.clone(),
+            });
+        }
+    }
+    let mut text = body.to_owned();
+    if !descriptions.is_empty() {
+        text.push_str("\n\n<peerspec_attachments kind=\"untrusted\">\n");
+        text.push_str(&Value::Array(descriptions).to_string());
+        text.push_str("\n</peerspec_attachments>");
+    }
+    crate::agent::steering::check_text_limit(&text)?;
+    Ok(SteeringAttachments { text, images })
+}
+
 /// Copies the files of `messages` that the turn states into `capture`'s attachments folder (see
 /// the module documentation) and returns what it copied.
 pub(super) fn deliver(
@@ -141,14 +186,14 @@ fn copy(
 
 /// One attachment as the agent reads it: name, type, size and, when the turn copied it, the path
 /// under `root`.
-fn described(attachment: &Attachment, copy: Option<&TurnFile>, root: &Path) -> Value {
+fn described(attachment: &Attachment, path: Option<&str>, root: &Path) -> Value {
     let mut entry = json!({
         "name": attachment.name,
         "type": attachment.media_type,
         "size": attachment.bytes,
     });
-    if let Some(copy) = copy {
-        entry["path"] = json!(root.join(&copy.path));
+    if let Some(path) = path {
+        entry["path"] = json!(root.join(path));
     }
     entry
 }
@@ -167,7 +212,7 @@ pub(super) fn described_message(
                 .turn_files
                 .iter()
                 .find(|file| file.message_id == message.id && file.attachment_id == attachment.id);
-            described(attachment, copy, root)
+            described(attachment, copy.map(|file| file.path.as_str()), root)
         })
         .collect()
 }

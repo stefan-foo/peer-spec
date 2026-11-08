@@ -268,6 +268,7 @@ pub(in crate::agent) fn turn(
             enabled: PROVIDER.steer_turn(&[]) == Capability::Available,
             ..Steering::default()
         },
+        image_input: model.model.image_input,
     };
     let result = live.drive(state, run, capture, stop, commands);
     // A turn that ends without an answer keeps its last message as the partial answer; the
@@ -292,6 +293,14 @@ fn model_reference(model: &CatalogModel, effort: &str) -> Value {
 /// refuse the turn (a design request's pictures are then named by path only, SPEC-024 REQ-184.2).
 fn attachments(capture: &Capture, support: InputSupport) -> Result<Vec<Value>, WorkbenchError> {
     let images = capture.image_inputs()?;
+    image_attachments(&images, support)
+}
+
+/// Encodes images identically for ordinary prompts and messages steered into an active session.
+fn image_attachments(
+    images: &[crate::agent::capture::attachments::ImageInput],
+    support: InputSupport,
+) -> Result<Vec<Value>, WorkbenchError> {
     if !images.is_empty() && support != InputSupport::Supported {
         return Err(images_unreadable(PROVIDER.display_name()));
     }
@@ -512,6 +521,8 @@ struct Live {
     /// The answered form awaiting OpenCode's confirmation: its form ID and request ID.
     answered: Option<(String, String)>,
     steering: Steering,
+    /// The selected model's discovered support, also applied to later steering images.
+    image_input: InputSupport,
 }
 
 impl Live {
@@ -565,7 +576,7 @@ impl Live {
                     Command::Steering => self.steering.pull.wake(),
                 }
             }
-            self.deliver(state, run)?;
+            self.deliver(state, run, capture)?;
             match self.events.recv_timeout(Duration::from_millis(50)) {
                 Ok(Ok(StreamItem::Event(event))) => {
                     self.last_item = Instant::now();
@@ -1282,7 +1293,12 @@ impl Live {
     /// for answers to a question form, or once the turn has completed. An open approval does not
     /// hold a steer back: OpenCode records it in the session's inbox meanwhile and delivers it
     /// at the loop's next step ([`steering::awaits_approval_taking_messages`]).
-    fn deliver(&mut self, state: &Arc<CoreState>, run: &AgentRun) -> Result<(), WorkbenchError> {
+    fn deliver(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        capture: &Capture,
+    ) -> Result<(), WorkbenchError> {
         let awaiting_approval = matches!(self.open, Some(Ask::Permission { .. }))
             && steering::awaits_approval_taking_messages(run);
         if !self.steering.enabled
@@ -1312,12 +1328,36 @@ impl Live {
             Some(steering::Pulled::Send(delivery)) => delivery,
         };
         let id = delivery.receipt.request_id;
+        let prepared = (|| {
+            let files = crate::agent::capture::attachments::prepare_steering(
+                state.directory(),
+                &capture.directory.join("steering").join(&id),
+                &delivery.body,
+                &delivery.attachments,
+            )?;
+            Ok::<_, WorkbenchError>((
+                files.text,
+                image_attachments(&files.images, self.image_input)?,
+            ))
+        })();
+        let (text, files) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                return steering::settle(
+                    state,
+                    &run.run_id,
+                    &id,
+                    AgentSteeringStatus::Rejected,
+                    Some(&error.to_string()),
+                );
+            }
+        };
         let message = message_id();
         let sent = self.lease.server.http().request(
             Method::Post,
             &format!("/api/session/{}/prompt", segment(&self.session_id)?),
             &[],
-            Some(&json!({"id":message,"text":delivery.body,"delivery":"steer"})),
+            Some(&json!({"id":message,"text":text,"files":files,"delivery":"steer"})),
         );
         match sent {
             Ok(reply) if reply.succeeded() => {
