@@ -43,6 +43,7 @@ use serde::Deserialize;
 /// 90 to 200 ms (evidence `t4.1-capture-probe.md`).
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The JPEG quality used when a PNG exceeds the byte limit (REQ-183.1: "JPEG at high quality").
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 const JPEG_QUALITY: u8 = 90;
 /// The longest reason the core records for a missing picture.
 const MAXIMUM_REASON_CHARS: usize = 256;
@@ -157,7 +158,15 @@ impl DesignCapture {
     ) -> Result<impl Fn(&ScreenshotRequest) -> Result<Vec<u8>, CaptureFailure>, CaptureFailure>
     {
         let engine = cef::Engine::observe(webview, &self.replies, &self.observed)?;
-        Ok(move |request: &ScreenshotRequest| engine.screenshot(request))
+        // One frozen surface serves the screen, every close-up and any format/scale retry.
+        let surface = std::cell::OnceCell::new();
+        Ok(move |request: &ScreenshotRequest| {
+            let captured = surface.get_or_init(|| engine.surface());
+            match captured {
+                Ok(surface) => surface.screenshot(request),
+                Err(failure) => Err(failure.clone()),
+            }
+        })
     }
 
     /// How to take one screenshot of the app's WebKit view, without screen-recording access.
@@ -245,7 +254,7 @@ impl fmt::Display for CaptureFailure {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ImageFormat {
     Png,
-    /// At [`JPEG_QUALITY`].
+    /// At high quality.
     Jpeg,
 }
 
@@ -262,34 +271,10 @@ pub(crate) struct ClipRect {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScreenshotRequest {
     pub clip: ClipRect,
-    /// The DevTools clip scale. The engine multiplies it by the window's device scale, so
+    /// The output scale relative to the window's device scale, so
     /// `1 / (frame scale × device scale)` gives the design's CSS size (T4.1 probe).
     pub scale: f64,
     pub format: ImageFormat,
-}
-
-impl ScreenshotRequest {
-    /// The DevTools protocol message for this request under `id`, which must come from the
-    /// runtime's shared allocator. `fromSurface` keeps the composited frame and overlay.
-    pub(crate) fn devtools_message(&self, id: i32) -> String {
-        let clip = serde_json::json!({
-            "x": self.clip.x,
-            "y": self.clip.y,
-            "width": self.clip.width,
-            "height": self.clip.height,
-            "scale": self.scale,
-        });
-        let params = match self.format {
-            ImageFormat::Png => {
-                serde_json::json!({"format": "png", "clip": clip, "fromSurface": true})
-            }
-            ImageFormat::Jpeg => serde_json::json!({
-                "format": "jpeg", "quality": JPEG_QUALITY, "clip": clip, "fromSurface": true
-            }),
-        };
-        serde_json::json!({"id": id, "method": "Page.captureScreenshot", "params": params})
-            .to_string()
-    }
 }
 
 /// What to capture for one screen: its clip, the scale that gives the design's CSS size (reduced
@@ -464,22 +449,6 @@ impl PendingReplies {
         // The map holds plain senders; a panic while it was locked cannot leave it inconsistent.
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
-}
-
-/// The image bytes of a `Page.captureScreenshot` reply. Errors: [`CaptureFailure::Refused`] with
-/// the engine's message for an error reply, [`CaptureFailure::Unreadable`] for a result without
-/// base64 `data`.
-pub(crate) fn screenshot_bytes(reply: &DevToolsReply) -> Result<Vec<u8>, CaptureFailure> {
-    #[derive(Deserialize)]
-    struct Screenshot {
-        data: String,
-    }
-    if !reply.success {
-        return Err(refusal(reply));
-    }
-    let screenshot: Screenshot =
-        serde_json::from_slice(&reply.result).map_err(|_| CaptureFailure::Unreadable)?;
-    decode_base64(&screenshot.data).ok_or(CaptureFailure::Unreadable)
 }
 
 /// The refusal of an error reply, with the engine's message.

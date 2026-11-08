@@ -1,7 +1,6 @@
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 
 import type {
-  CookingRequest,
   DesignResult,
   DesignResults,
   DesignViewport,
@@ -9,14 +8,12 @@ import type {
 } from "../../generated/bindings";
 import { type DrawnBox, drawnBox, regionBox } from "./designSelection";
 import type { PlaceMark, PlaceReports } from "./PlaceOverlay";
-import { CookingMarker, ResultBar } from "./ResultBar";
+import { ResultBar } from "./ResultBar";
 import type { StagePlacement } from "./useStagePlacement";
 
 /** The gap between a place and the bar under it, and the bar's margin from the stage's edges. */
 const gap = 6;
 const margin = 8;
-/** How far right of a place's corner the cooking marker starts, clear of the place's number badge. */
-const badgeClearance = 12;
 
 /** The element offset of a place, when it is on an element. */
 function placeOffset(place: ResultPlace): number | null {
@@ -28,19 +25,14 @@ function placeOffset(place: ResultPlace): number | null {
  * while a kept version is viewed), the older ones for the bar's menu, the automatically applied
  * edits that can be reverted (the design bar's Applied chip, SPEC-034 D6; outlined while
  * `appliedOpen`, its popover, is open), the elements to outline and the places the frame measures
- * for the bar and the cooking markers.
+ * for the bar.
  */
 export function useShownResult(results: DesignResults, viewing: boolean, appliedOpen: boolean) {
   const shown = viewing ? null : (results.results[0] ?? null);
   const older = viewing ? [] : results.results.slice(1);
   const applied = viewing ? null : results.applied;
   const outlined = shown?.changed_elements ?? (appliedOpen ? applied?.changed_elements : undefined) ?? [];
-  // A cooking request's place is in the saved design, so its marker shows only while that is shown.
-  const cooking = viewing || shown !== null ? [] : results.cooking;
-  const measured = [
-    ...(shown === null ? [] : [placeOffset(shown.place)]),
-    ...cooking.map((request) => placeOffset(request.place)),
-  ].filter((offset): offset is number => offset !== null);
+  const measured = (shown === null ? [] : [placeOffset(shown.place)]).filter((offset): offset is number => offset !== null);
   const marks: PlaceMark[] = outlined.map((offset) => ({
     key: `result-${String(offset)}`,
     at: { offset },
@@ -48,7 +40,7 @@ export function useShownResult(results: DesignResults, viewing: boolean, applied
     label: "Changed by your agent",
   }));
   const stillCooking = shown !== null && results.cooking.some((request) => request.conversation_id === shown.summary.conversation_id);
-  return { shown, older, applied, cooking, stillCooking, marks, offsets: [...measured, ...outlined] };
+  return { shown, older, applied, stillCooking, marks, offsets: [...measured, ...outlined] };
 }
 
 /** Where a place is in the frame's CSS pixels, or `null` when it is not drawn at this size. */
@@ -62,11 +54,9 @@ function boxOf(place: ResultPlace, reports: PlaceReports, viewport: Pick<DesignV
 /**
  * The results' controls over the design: the result bar under the request's first place, kept
  * inside the stage and clear of the floating Discussions panel, at the top of the design when the
- * place is not drawn; and a "Cooking" marker at the first place of each request the agent cooks
- * (D66). Applied edits have the design bar's chip instead (SPEC-034 D6).
+ * place is not drawn. Applied edits have the design bar's chip instead (SPEC-034 D6).
  */
 export function DesignResultLayer({
-  cooking,
   stillCooking,
   shown,
   older,
@@ -80,7 +70,6 @@ export function DesignResultLayer({
   variant,
   onVariant,
 }: {
-  cooking: readonly CookingRequest[];
   /** A turn of the shown result's discussion runs. */
   stillCooking: boolean;
   shown: DesignResult | null;
@@ -148,17 +137,6 @@ export function DesignResultLayer({
 
   return (
     <>
-      {cooking.map((request) => {
-        const box = boxOf(request.place, reports, viewport);
-        const at = box === null ? { left: origin.left + margin, top: origin.top + margin } : inStage(box);
-        return (
-          <CookingMarker
-            key={request.conversation_id}
-            // Beside the place's number badge on its top-left corner, not over it.
-            style={{ left: Math.max(margin, at.left + badgeClearance), top: Math.max(margin + 9, at.top) }}
-          />
-        );
-      })}
       {shown !== null && (
         <ResultBar
           key={shown.summary.proposal_id}
