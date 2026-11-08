@@ -4,6 +4,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -81,7 +82,7 @@ import "./composer.css";
 
 /** The keys the composer names in its tooltips, as this platform spells them. */
 const enterKey = keyLabel("enter", currentPlatform);
-const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
+const queueShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
 const lineBreakShortcut = shiftedKeyLabel("enter", currentPlatform);
 
 /**
@@ -317,12 +318,13 @@ export function Composer({
   const stopping = snapshot.stopping || snapshot.state?.stop_requested === true;
   const steerUnavailable = stopping ? "The agent is stopping" : followUps.steerUnavailable;
   const steerable = canSteerNow(advice, snapshot, steerUnavailable);
+  const steeringHintId = useId();
 
   const stop = () => {
     if (compacting) session.cancelCompaction();
     else void session.stopRun();
   };
-  const send = () => {
+  const send = (queueOnly = false) => {
     if (
       !starting &&
       compactsOnSend &&
@@ -337,12 +339,10 @@ export function Composer({
       session.continueConversation();
       return;
     }
-    void session.submit("default");
+    void session.submit(steerable && !queueOnly ? "steer" : "default");
   };
-  // The primary modifier with Enter steers the turn when it can be steered, and sends as Enter does otherwise.
-  const steer = () => {
-    if (steerable) void session.submit("steer");
-    else send();
+  const queue = () => {
+    send(true);
   };
   const modeLocked = busy || snapshot.submissionPending;
   // The paperclip, the drop target and the pasted files; why they are unavailable is the core's answer.
@@ -588,6 +588,16 @@ export function Composer({
             setReturnedFocus((count) => count + 1);
           }}
         />
+        {steerable && (
+          <div className="composer-steering-hint" id={steeringHintId}>
+            <span>
+              <kbd>{enterKey}</kbd> to steer
+            </span>
+            <span>
+              <kbd>{queueShortcut}</kbd> to queue
+            </span>
+          </div>
+        )}
         <div className="composer-input-host">
           <SkillInput
             editor={session}
@@ -595,13 +605,16 @@ export function Composer({
             disabled={!snapshot.loaded}
             readOnly={busy}
             label="Message"
+            describedBy={steerable ? steeringHintId : undefined}
             suggestedPrompt={snapshot.to.kind === "own_agent" && !running ? suggestedPrompt : null}
             placeholder={placeholder ?? placeholderFor(snapshot)}
             catalog={(operationId) => discoverSkills(operationId, owner, chosen?.provider ?? null)}
             catalogKey={chosen?.provider ?? ""}
             focusRequest={focusRequest + returnedFocus}
-            onSend={send}
-            onSendAlternate={steer}
+            onSend={() => {
+              send();
+            }}
+            onSendAlternate={queue}
             onRecall={() => {
               // Up in the empty composer takes the newest follow-up back, as Claude Code does.
               const newest = followUps.followUps.at(-1);
@@ -753,17 +766,19 @@ export function Composer({
                   title={`${advice.help} (${enterKey})`}
                   icon={<span className="agent-play-glyph" />}
                   disabled={!advice.canSend}
-                  onClick={send}
+                  onClick={() => {
+                    send();
+                  }}
                 />
               ) : (
-                // An icon-only Send; what it does for To, and queueing behind a turn, is in the tooltip.
+                // Holding the primary modifier queues, as the alternate keyboard shortcut does.
                 <IconButton
                   variant="prominent"
                   size="small"
                   label="Send"
                   title={sendTooltip(advice, snapshot, steerable, {
                     enter: enterKey,
-                    steer: steerShortcut,
+                    queue: queueShortcut,
                     lineBreak: lineBreakShortcut,
                   })}
                   icon={
@@ -774,7 +789,9 @@ export function Composer({
                   }
                   data-answer-only={snapshot.answerOnly ? "true" : undefined}
                   disabled={!advice.canSend}
-                  onClick={send}
+                  onClick={(event) => {
+                    send(event.ctrlKey || event.metaKey);
+                  }}
                 />
               )}
             </span>

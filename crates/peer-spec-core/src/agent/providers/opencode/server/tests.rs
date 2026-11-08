@@ -423,7 +423,11 @@ fn a_command_waits_for_approval_and_a_denial_lets_the_turn_continue() {
 
 #[test]
 fn a_steer_is_confirmed_when_opencode_records_it_and_lands_in_the_turn() {
+    let shot = crate::agent::capture::attachments::tests::png(64, 64);
     let server = FakeServer::new(json!({
+        "models":[{"id":"free","providerID":"opencode","name":"Fake free","enabled":true,
+            "variants":[{"id":"low"},{"id":"high"}],"capabilities":{"tools":true,"input":["text","image"],"output":["text"]},
+            "limit":{"context":200000,"output":32000},"cost":[]}],
         "turns":[[{"text":"First."},{"wait_steer":true}]],
         "steer_steps":[{"sleep":1500},{"text":"Steered."}]
     }));
@@ -434,7 +438,12 @@ fn a_steer_is_confirmed_when_opencode_records_it_and_lands_in_the_turn() {
     let request = uuid::Uuid::new_v4().to_string();
     let receipt = server
         .app
-        .steer_text(&run.run_id, &request, "Also check the README.")
+        .steer_attached_text(
+            &run.run_id,
+            &request,
+            "Also check the README.",
+            &[("shot.png", &shot), ("notes.md", b"# Notes")],
+        )
         .unwrap();
     assert!(eventually(|| server
         .app
@@ -461,7 +470,22 @@ fn a_steer_is_confirmed_when_opencode_records_it_and_lands_in_the_turn() {
     );
     let prompts = server.requests("POST", "/prompt");
     assert_eq!(prompts[1]["body"]["delivery"], "steer");
-    assert_eq!(prompts[1]["body"]["text"], "Also check the README.");
+    assert!(
+        prompts[1]["body"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Also check the README.")
+    );
+    assert!(
+        prompts[1]["body"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("2-notes.md")
+    );
+    assert_eq!(
+        prompts[1]["body"]["files"],
+        json!([{"uri":format!("data:image/png;base64,{}", crate::agent::providers::base64::encode(&shot)),"name":"shot.png"}])
+    );
     let messages = server
         .app
         .list_messages(&server.fixture.conversation_id, 0)
@@ -469,12 +493,10 @@ fn a_steer_is_confirmed_when_opencode_records_it_and_lands_in_the_turn() {
     assert!(
         messages
             .iter()
-            .any(|message| message.id == receipt.message_id)
+            .any(|message| message.id == receipt.message_id && message.attachments.len() == 2)
     );
     assert!(
-        messages
-            .iter()
-            .any(|message| message.body == "Steered."),
+        messages.iter().any(|message| message.body == "Steered."),
         "{messages:?}"
     );
     assert_eq!(commentary(&server, &run.run_id), ["First."]);
@@ -528,10 +550,16 @@ fn earlier_text_parts_are_commentary_and_the_last_is_the_answer() {
     );
     let messages = server.messages();
     assert!(
-        messages.iter().any(|body| body == "I refined the stock shelf."),
+        messages
+            .iter()
+            .any(|body| body == "I refined the stock shelf."),
         "{messages:?}"
     );
-    assert!(!messages.iter().any(|body| body.contains("Reading the plan.")));
+    assert!(
+        !messages
+            .iter()
+            .any(|body| body.contains("Reading the plan."))
+    );
 }
 
 /// A message steered while an approval card waits is sent at once (it is Sent, not held back as
