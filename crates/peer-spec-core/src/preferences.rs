@@ -107,13 +107,23 @@ pub(crate) const DISCUSSION_DEFAULTS_FILE: &str = "inline-chat-defaults.json";
 fn discussion_defaults_at(
     store: &crate::storage::Store,
 ) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
-    let path = store.directory.join(DISCUSSION_DEFAULTS_FILE);
+    match inline_chat_defaults_at(&store.directory)? {
+        Some(defaults) => Ok(Some(defaults)),
+        None => crate::agent::saved_default_model(store),
+    }
+}
+
+/// Reads the explicit discussion seed without acquiring the writer or starting a provider.
+pub(crate) fn inline_chat_defaults_at(
+    directory: &std::path::Path,
+) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
+    let path = directory.join(DISCUSSION_DEFAULTS_FILE);
     if path.try_exists()? {
         let defaults = InlineChatDefaults::read_stored(&path)?;
         defaults.validate()?;
         return Ok(Some(defaults));
     }
-    crate::agent::saved_default_model(store)
+    Ok(None)
 }
 
 /// Whether the desktop app checks its update feed by itself (SPEC-013 D8, REQ-262.1): a personal
@@ -729,13 +739,7 @@ impl Workbench {
     /// Invalid saved data is reported rather than silently replaced.
     pub fn inline_chat_defaults(&self) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
         let state = self.writer()?;
-        let path = state.store.directory.join(DISCUSSION_DEFAULTS_FILE);
-        if !path.try_exists()? {
-            return Ok(None);
-        }
-        let defaults = InlineChatDefaults::read_stored(&path)?;
-        defaults.validate()?;
-        Ok(Some(defaults))
+        inline_chat_defaults_at(&state.store.directory)
     }
 
     /// Atomically saves chat defaults independently of appearance and transient agent configuration.
