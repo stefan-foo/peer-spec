@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+pub(crate) mod ask_context;
 pub(crate) mod asks;
 mod edits;
 pub(crate) mod manifest;
@@ -43,15 +44,16 @@ mod review_preview;
 pub(crate) mod test_support;
 mod validation;
 
-#[cfg(test)]
-pub(crate) use validation::Finding;
-pub(crate) use validation::{Findings, Refusal, Validation, ValidationCache, Verdict};
+pub use ask_context::{ViewerAskContext, ViewerContextLabel};
 pub use asks::{
     MAXIMUM_ASK_CHARACTERS, ViewerAsk, ViewerAskDecisions, ViewerAskReceipt, ViewerAskRequest,
     ViewerAskResult, ViewerAskTurn, ViewerConversation, ViewerResultState, ViewerUndo,
 };
 pub use edits::ViewerEditReceipt;
 pub use review_preview::{ReviewSide, ReviewViewerFile, ReviewViewers};
+#[cfg(test)]
+pub(crate) use validation::Finding;
+pub(crate) use validation::{Findings, Refusal, Validation, ValidationCache, Verdict};
 pub use validation::{ModelChange, ModelChangeKind};
 
 /// The problem of a program extension whose package has no program for this computer.

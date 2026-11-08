@@ -235,6 +235,8 @@ pub struct FollowUp {
     pub attachments: Vec<Attachment>,
     /// The excerpts it replies to, in order; posted with its text.
     pub excerpt_replies: Vec<ExcerptReply>,
+    /// Readable original selections; private viewer instructions stay outside the body.
+    pub viewer_contexts: Vec<crate::plugins::ViewerContextLabel>,
 }
 
 /// A discussion's follow-ups in delivery order, at the version a `FollowUpsChanged` notice names.
@@ -539,6 +541,11 @@ impl Workbench {
         )?;
         crate::attachments::append(&transaction, Holder::FollowUp(&follow_up_id), &attachments)?;
         excerpt_replies::append(&transaction, Holder::FollowUp(&follow_up_id), &replies)?;
+        crate::plugins::ask_context::copy(
+            &transaction,
+            draft_holder,
+            Holder::FollowUp(&follow_up_id),
+        )?;
         // A turn that ended meanwhile leaves the row waiting: its end delivers it.
         let steered = match steering {
             Some((target, prepared)) => matches!(
@@ -630,6 +637,7 @@ impl Workbench {
             &follow_up.body,
             &follow_up.attachments,
             &follow_up.excerpt_replies,
+            &crate::plugins::ask_context::list(&transaction, Holder::FollowUp(follow_up_id))?,
         )?;
         transaction.execute(
             "DELETE FROM discussion_follow_ups WHERE id=?1",
@@ -1521,6 +1529,7 @@ fn decode(row: Row, position: i64) -> Result<FollowUp, WorkbenchError> {
         state,
         attachments: Vec::new(),
         excerpt_replies: Vec::new(),
+        viewer_contexts: Vec::new(),
     })
 }
 
@@ -1548,6 +1557,8 @@ fn load_all(
     for follow_up in &mut follow_ups {
         follow_up.attachments = attachments.remove(&follow_up.id).unwrap_or_default();
         follow_up.excerpt_replies = replies.remove(&follow_up.id).unwrap_or_default();
+        follow_up.viewer_contexts =
+            crate::plugins::ask_context::labels(connection, Holder::FollowUp(&follow_up.id))?;
     }
     Ok(follow_ups)
 }
@@ -1572,6 +1583,8 @@ fn load_one(connection: &Connection, follow_up_id: &str) -> Result<FollowUp, Wor
     let mut follow_up = decode(row.0, row.1)?;
     follow_up.attachments = crate::attachments::list(connection, Holder::FollowUp(&follow_up.id))?;
     follow_up.excerpt_replies = excerpt_replies::list(connection, Holder::FollowUp(&follow_up.id))?;
+    follow_up.viewer_contexts =
+        crate::plugins::ask_context::labels(connection, Holder::FollowUp(&follow_up.id))?;
     Ok(follow_up)
 }
 

@@ -772,6 +772,7 @@ impl Workbench {
                     body: String::new(),
                     attachments: Vec::new(),
                     excerpt_replies: Vec::new(),
+                    viewer_contexts: Vec::new(),
                     side_chat_parent: None,
                 };
                 draft.composer_preferences = match &design {

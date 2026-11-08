@@ -156,6 +156,7 @@ impl Fixture {
             },
             text: text.into(),
             conversation,
+            context: None,
         }
     }
 
@@ -334,6 +335,102 @@ fn a_viewer_ask_starts_an_applied_discussion_that_later_asks_continue() {
 }
 
 #[test]
+fn viewer_context_is_private_and_literal_human_prefixes_are_not_removed() {
+    let fixture = Fixture::new();
+    let text = "[sel=L17 view=list] are words I chose to write";
+    let mut request = fixture.request(text, ViewerConversation::New);
+    request.context = Some(ViewerAskContext {
+        label: "Item in the stock shelf".into(),
+        instructions: "Private camera context: {\"sel\":\"L17\",\"view\":\"walk\"}".into(),
+    });
+    let sent = fixture.ask(request.clone()).unwrap();
+    let messages = fixture.app.list_messages(&sent.conversation_id, 0).unwrap();
+    let message = &messages[0];
+    assert_eq!(message.body, text);
+    assert_eq!(
+        message.viewer_contexts,
+        vec![crate::ViewerContextLabel {
+            label: "Item in the stock shelf".into(),
+            relative_path: DOCUMENT.into()
+        }]
+    );
+    assert!(message.html.contains("are words I chose to write"));
+    let visible = serde_json::to_string(message).unwrap();
+    assert!(!visible.contains("Private camera context"));
+    assert!(!visible.contains("source_revision"));
+    let stored = ask_context::list(
+        &*fixture.app.core.reads().unwrap(),
+        crate::attachments::Holder::Message(&message.id),
+    )
+    .unwrap();
+    assert_eq!(
+        stored[0].instructions.as_deref(),
+        request
+            .context
+            .as_ref()
+            .map(|context| context.instructions.as_str())
+    );
+    fixture.finish(&sent, json!({"write": []}));
+}
+
+#[test]
+fn invalid_or_oversized_private_viewer_context_is_refused_without_a_draft() {
+    let fixture = Fixture::new();
+    for context in [
+        ViewerAskContext {
+            label: " ".into(),
+            instructions: "Position".into(),
+        },
+        ViewerAskContext {
+            label: "Item".into(),
+            instructions: " ".into(),
+        },
+        ViewerAskContext {
+            label: "x".repeat(161),
+            instructions: "Position".into(),
+        },
+        ViewerAskContext {
+            label: "Item".into(),
+            instructions: "x".repeat(16 * 1024 + 1),
+        },
+    ] {
+        let mut request = fixture.request("Move it", ViewerConversation::Continue);
+        request.context = Some(context);
+        assert!(matches!(
+            fixture.ask(request),
+            Err(WorkbenchError::InvalidInput(_) | WorkbenchError::Limit(_))
+        ));
+    }
+    assert!(fixture.unposted_drafts().is_empty());
+    assert!(fixture.asks().is_empty());
+}
+
+#[test]
+fn a_viewer_context_keeps_large_initial_selections_within_the_existing_anchor_limit() {
+    let fixture = Fixture::new();
+    let source = format!("{{\"large\":\"{}\"}}\n", "x".repeat(8 * 1024));
+    std::fs::write(
+        fixture.root.join("project/specs/model").join(DOCUMENT),
+        &source,
+    )
+    .unwrap();
+    let mut request = fixture.request("Inspect the whole model", ViewerConversation::New);
+    request.selection.start_utf16 = 0;
+    request.selection.end_utf16 = source.encode_utf16().count() as u64;
+    let sent = fixture.ask(request).unwrap();
+    let contexts = ask_context::list(
+        &*fixture.app.core.reads().unwrap(),
+        crate::attachments::Holder::Message(&submitted(&sent).message_id),
+    )
+    .unwrap();
+    let ask_context::ViewerSourceSelection::Passage { quote, .. } = &contexts[0].selection else {
+        panic!("selected source was lost");
+    };
+    assert_eq!(quote, &source);
+    fixture.finish(&sent, json!({"write": []}));
+}
+
+#[test]
 fn a_resolved_discussion_is_not_continued_and_a_replay_returns_the_receipt() {
     let fixture = Fixture::new();
     let request = fixture.request("Make it two", ViewerConversation::Continue);
@@ -390,10 +487,14 @@ fn a_viewer_follow_up_keeps_its_selected_passage_and_delivers_once_after_the_run
             run.status == AgentRunStatus::WaitingForAnswers
         });
 
-        let request = fixture.request(
+        let mut request = fixture.request(
             "Make the selected value bigger",
             ViewerConversation::Continue,
         );
+        request.context = Some(ViewerAskContext {
+            label: "Selected value".into(),
+            instructions: "[sel=L17 view=list] Keep its original position.".into(),
+        });
         let second = fixture.ask(request.clone()).unwrap();
         assert!(second.continued);
         assert_eq!(second.conversation_id, first.conversation_id);
@@ -404,18 +505,33 @@ fn a_viewer_follow_up_keeps_its_selected_passage_and_delivers_once_after_the_run
         assert_eq!(follow_ups.follow_ups.len(), 1);
         assert_eq!(follow_ups.follow_ups[0].id, *follow_up_id);
         let body = &follow_ups.follow_ups[0].body;
-        assert!(body.starts_with("Make the selected value bigger\n\n"));
-        let references = crate::spec_references::decode(body);
-        let crate::spec_references::SpecReferenceTarget::Passage {
-            path,
+        assert_eq!(body, "Make the selected value bigger");
+        assert_eq!(
+            follow_ups.follow_ups[0].viewer_contexts,
+            vec![crate::plugins::ViewerContextLabel {
+                label: "Selected value".into(),
+                relative_path: DOCUMENT.into()
+            }]
+        );
+        assert!(
+            !serde_json::to_string(&follow_ups)
+                .unwrap()
+                .contains("sel=L17")
+        );
+        let contexts = ask_context::list(
+            &*fixture.app.core.reads().unwrap(),
+            crate::attachments::Holder::FollowUp(follow_up_id),
+        )
+        .unwrap();
+        let ask_context::ViewerSourceSelection::Passage {
             quote,
             before,
             after,
-        } = &references[0].target
+        } = &contexts[0].selection
         else {
             panic!("the follow-up lost its passage reference");
         };
-        assert_eq!(path.as_str(), DOCUMENT);
+        assert_eq!(contexts[0].relative_path, DOCUMENT);
         assert_eq!(quote, "\"hello\"");
         assert_eq!(before, "{");
         assert_eq!(after, ": 1}\n");
@@ -431,7 +547,7 @@ fn a_viewer_follow_up_keeps_its_selected_passage_and_delivers_once_after_the_run
         .unwrap();
         assert_eq!(fixture.ask(request.clone()).unwrap(), second);
         let mut changed = request.clone();
-        changed.text = "Other instructions".into();
+        changed.context.as_mut().unwrap().instructions = "Other instructions".into();
         assert!(matches!(
             fixture.ask(changed),
             Err(WorkbenchError::InvalidInput(_))
@@ -461,6 +577,34 @@ fn a_viewer_follow_up_keeps_its_selected_passage_and_delivers_once_after_the_run
             assert!(Instant::now() < deadline, "follow-up was never delivered");
             std::thread::sleep(Duration::from_millis(5));
         };
+        await_run(&fixture.app, &next.run_id, |run| {
+            run.status == AgentRunStatus::WaitingForAnswers
+        });
+        let turn_context: Value = serde_json::from_slice(
+            &std::fs::read(
+                fixture
+                    .root
+                    .join("state/agent-runs")
+                    .join(&next.run_id)
+                    .join("capture/turn-context.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let selected = turn_context["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|message| message["body"] == "Make the selected value bigger")
+            .unwrap();
+        assert_eq!(
+            selected["viewer_contexts"][0]["instructions"],
+            "[sel=L17 view=list] Keep its original position."
+        );
+        assert_eq!(
+            selected["viewer_contexts"][0]["selection"]["quote"],
+            "\"hello\""
+        );
         fixture.finish_run(&next.run_id, json!({"write": []}));
         assert!(
             fixture
@@ -537,9 +681,50 @@ fn a_viewer_follow_up_can_be_edited_or_removed_without_running_it() {
         )
         .unwrap();
     assert_eq!(restored.body, follow_ups[0].body);
+    assert_eq!(restored.viewer_contexts, follow_ups[0].viewer_contexts);
+    let saved = fixture
+        .app
+        .save_draft(
+            &restored.id,
+            restored.revision,
+            &restored.title,
+            "A revised request",
+        )
+        .unwrap();
+    assert_eq!(saved.viewer_contexts, restored.viewer_contexts);
+    let saved = fixture
+        .app
+        .edit_follow_up(
+            &follow_ups[1].id,
+            follow_ups[1].version,
+            &saved.id,
+            saved.revision,
+        )
+        .unwrap();
+    assert_eq!(saved.viewer_contexts.len(), 2);
+    let requeued = fixture
+        .app
+        .queue_follow_up(crate::agent::FollowUpRequest {
+            draft_id: saved.id,
+            draft_revision: saved.revision,
+            submission_id: uuid::Uuid::new_v4().to_string(),
+            content_digest: "revised-viewer-request".into(),
+            answer_only: false,
+            choice: None,
+            steer: false,
+        })
+        .unwrap();
+    assert!(matches!(requeued, FollowUpReceipt::Queued { .. }));
+    let revised = fixture
+        .app
+        .list_follow_ups(&first.conversation_id)
+        .unwrap()
+        .follow_ups;
+    assert_eq!(revised.len(), 1);
+    assert_eq!(revised[0].viewer_contexts.len(), 2);
     fixture
         .app
-        .remove_follow_up(&follow_ups[1].id, follow_ups[1].version)
+        .remove_follow_up(&revised[0].id, revised[0].version)
         .unwrap();
     assert!(
         fixture
@@ -570,6 +755,71 @@ fn a_viewer_follow_up_can_be_edited_or_removed_without_running_it() {
     );
     assert!(matches!(edit.submission, FollowUpReceipt::Queued { .. }));
     assert!(matches!(remove.submission, FollowUpReceipt::Queued { .. }));
+}
+
+#[test]
+fn taking_back_a_waiting_viewer_job_keeps_its_private_context() {
+    let fixture = Fixture::new();
+    let activity = fixture
+        .app
+        .editing_activity(&fixture.specification_id)
+        .unwrap();
+    fixture
+        .app
+        .select_editing_mode(
+            &fixture.specification_id,
+            activity.revision,
+            EditingMode::SingleWorker,
+        )
+        .unwrap();
+    let activity = fixture
+        .app
+        .editing_activity(&fixture.specification_id)
+        .unwrap();
+    fixture
+        .app
+        .pause_editing_queue(&fixture.specification_id, activity.revision)
+        .unwrap();
+    let mut request = fixture.request("Move the item", ViewerConversation::New);
+    request.context = Some(ViewerAskContext {
+        label: "Item".into(),
+        instructions: "[sel=L17 view=list]".into(),
+    });
+    let sent = fixture.ask(request).unwrap();
+    let activity = fixture
+        .app
+        .editing_activity(&fixture.specification_id)
+        .unwrap();
+    let job = &activity.jobs[0];
+    let draft = fixture
+        .app
+        .start_reply_draft(&sent.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let restored = fixture
+        .app
+        .take_back_queued_edit(&job.job_id, job.version, &draft.id, draft.revision)
+        .unwrap();
+    assert_eq!(restored.body, "Move the item");
+    assert_eq!(restored.viewer_contexts[0].label, "Item");
+    let contexts = ask_context::list(
+        &*fixture.app.core.reads().unwrap(),
+        crate::attachments::Holder::Draft {
+            draft_id: &restored.id,
+            revision: restored.revision,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        contexts[0].instructions.as_deref(),
+        Some("[sel=L17 view=list]")
+    );
+    assert!(
+        fixture
+            .app
+            .list_messages(&sent.conversation_id, 0)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -725,7 +975,6 @@ fn the_core_says_which_decisions_a_change_allows() {
 #[test]
 fn an_ask_on_an_empty_document_is_about_the_document_and_an_empty_range_elsewhere_is_refused() {
     let fixture = Fixture::new();
-    let reference = "[#empty.hello.json](peer-ref:file/empty.hello.json)";
 
     let first = fixture
         .ask(fixture.empty_document_request("Make this flat", ViewerConversation::New))
@@ -741,10 +990,7 @@ fn an_ask_on_an_empty_document_is_about_the_document_and_an_empty_range_elsewher
         conversation.scope,
         crate::conversations::DiscussionScope::Global
     );
-    assert_eq!(
-        fixture.posted_body(&first),
-        format!("Make this flat\n\n{reference}")
-    );
+    assert_eq!(fixture.posted_body(&first), "Make this flat");
     let listed = fixture
         .app
         .viewer_asks(&fixture.specification_id, EMPTY_DOCUMENT, PLUGIN)
@@ -758,10 +1004,7 @@ fn an_ask_on_an_empty_document_is_about_the_document_and_an_empty_range_elsewher
         .unwrap();
     assert!(next.continued);
     assert_eq!(next.conversation_id, first.conversation_id);
-    assert_eq!(
-        fixture.posted_body(&next),
-        format!("And a balcony\n\n{reference}")
-    );
+    assert_eq!(fixture.posted_body(&next), "And a balcony");
 
     // A document with text keeps the rule: an empty range is no passage.
     let mut empty_range = fixture.request("Make it two", ViewerConversation::New);

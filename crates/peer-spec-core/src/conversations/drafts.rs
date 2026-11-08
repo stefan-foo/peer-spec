@@ -216,6 +216,7 @@ pub(super) fn clear_durable(
             body: body.to_owned(),
             attachments: Vec::new(),
             excerpt_replies: Vec::new(),
+            viewer_contexts: Vec::new(),
             ..draft
         },
         inline,
@@ -241,6 +242,7 @@ pub(crate) fn append_to_reply(
     text: &str,
     attachments: &[Attachment],
     replies: &[ExcerptReply],
+    viewer_contexts: &[crate::plugins::ask_context::ViewerRequestContext],
 ) -> Result<Draft, WorkbenchError> {
     deletion::require_draft_identity(transaction, draft_id)?;
     let durable = load_draft(transaction, draft_id)?;
@@ -293,6 +295,15 @@ pub(crate) fn append_to_reply(
     crate::attachments::append(transaction, holder, attachments)?;
     excerpt_replies::append(transaction, holder, &current.excerpt_replies)?;
     excerpt_replies::append(transaction, holder, replies)?;
+    crate::plugins::ask_context::copy(
+        transaction,
+        Holder::Draft {
+            draft_id,
+            revision: current.revision,
+        },
+        holder,
+    )?;
+    crate::plugins::ask_context::append(transaction, holder, viewer_contexts)?;
     transaction.execute(
         "UPDATE drafts SET revision=?2 WHERE id=?1",
         params![draft_id, revision],
@@ -432,6 +443,17 @@ pub(super) fn next_revision(
         without,
     )?;
     excerpt_replies::copy(
+        transaction,
+        Holder::Draft {
+            draft_id: &draft.id,
+            revision: draft.revision,
+        },
+        Holder::Draft {
+            draft_id: &draft.id,
+            revision,
+        },
+    )?;
+    crate::plugins::ask_context::copy(
         transaction,
         Holder::Draft {
             draft_id: &draft.id,
@@ -589,7 +611,11 @@ impl Workbench {
             return Err(not_listed());
         }
         let last_attachment = draft.attachments.len() == 1;
-        if draft.body.trim().is_empty() && last_attachment && draft.excerpt_replies.is_empty() {
+        if draft.body.trim().is_empty()
+            && last_attachment
+            && draft.excerpt_replies.is_empty()
+            && draft.viewer_contexts.is_empty()
+        {
             let revision = super::next_version(draft.revision)?;
             let (title, body) = (draft.title.clone(), draft.body.clone());
             let live = clear_durable(&state.store, &transaction, draft, revision, &title, &body)?;
