@@ -66,7 +66,12 @@ export async function run(app) {
   const requests = join(app.runDirectory, "codex-requests.jsonl");
   const release = join(app.runDirectory, "release");
   writeFileSync(release, "");
-  await installFakeProvider(app, ANSWER, { models: MODELS, localImages: true, requests, releaseFile: release });
+  await installFakeProvider(app, ANSWER, {
+    models: MODELS, localImages: true, requests, releaseFile: release,
+    answers: [{ contains: "Hold this turn", finalText: ANSWER, workspaceSteps: [
+      { wait_file: release }, { read: "frame" }, { respond: { turnId: "fixture-turn" } },
+    ] }],
+  });
   // The launch discovers the models, so the composer knows which of them read images.
   await app.restart();
   ({ window } = app);

@@ -352,11 +352,7 @@ pub(super) fn admit(
     let body = super::prompts::prepend(&prepared.instructions, &body);
     // A steered `/word` would otherwise reach the provider as one of its own commands.
     let body = super::capture::provider_prompt(body);
-    if body.len() > 256 * 1024 {
-        return Err(WorkbenchError::Limit(
-            "A steering message, including its context, is limited to 256 KiB.".into(),
-        ));
-    }
+    check_text_limit(&body)?;
     db.execute("INSERT INTO agent_steering(request_id,run_id,message_id,message_version,body,thread_id,turn_id,status) VALUES(?1,?2,?3,1,?4,?5,?6,'Queued')",params![request_id,run_id,follow_up_id,body,thread,turn])?;
     db.execute(
         "UPDATE discussion_follow_ups SET version=version+1 WHERE id=?1",
@@ -365,6 +361,16 @@ pub(super) fn admit(
     load(db, request_id)?
         .ok_or_else(|| WorkbenchError::Storage("Steering receipt was not retained.".into()))?;
     Ok(SteeringAdmission::Admitted)
+}
+
+/// Bounds the complete steering text, including context appended during provider preparation.
+pub(super) fn check_text_limit(text: &str) -> Result<(), WorkbenchError> {
+    if text.len() > 256 * 1024 {
+        return Err(WorkbenchError::Limit(
+            "A steering message, including its context, is limited to 256 KiB.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// The refusal to change or send again a follow-up that is being sent.
