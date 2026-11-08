@@ -29,6 +29,52 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn document_listing_and_small_reads_ignore_total_content_size() {
+    let fixture = Fixture::new();
+    fixture.write("README.md", b"# Readable\n");
+    let large_size = 201 * 1024 * 1024;
+    std::fs::File::create(fixture.root.join("spec/large.json"))
+        .unwrap()
+        .set_len(large_size)
+        .unwrap();
+    let (app, spec) = fixture.app();
+    let entries = app.list_documents(&spec).unwrap();
+    assert_eq!(entries.len(), 2);
+    let large = entries
+        .iter()
+        .find(|entry| entry.relative_path == "large.json")
+        .unwrap();
+    assert_eq!(large.size, large_size);
+    assert!(matches!(large.kind, DocumentKind::SourceText));
+    assert_eq!(
+        app.read_document(&spec, "README.md").unwrap().source,
+        "# Readable\n"
+    );
+    assert!(matches!(
+        app.read_document(&spec, "large.json"),
+        Err(WorkbenchError::Limit(_))
+    ));
+}
+
+#[test]
+fn document_listing_and_small_reads_ignore_capture_file_count() {
+    let fixture = Fixture::new();
+    fixture.write("README.md", b"# Readable\n");
+    for index in 0..2_000 {
+        fixture.write(&format!("file-{index:04}.md"), b"");
+    }
+    let (app, spec) = fixture.app();
+    let entries = app.list_documents(&spec).unwrap();
+    assert_eq!(entries.len(), 2_001);
+    assert_eq!(entries.first().unwrap().relative_path, "README.md");
+    assert_eq!(entries.last().unwrap().relative_path, "file-1999.md");
+    assert_eq!(
+        app.read_document(&spec, "README.md").unwrap().source,
+        "# Readable\n"
+    );
+}
+
+#[test]
 fn configuration_files_keep_exact_source_and_inert_content() {
     let fixture = Fixture::new();
     let json = "\u{feff}{\"title\":\"🚀\",\"html\":\"<script>x()</script>\"}\r\n";
