@@ -120,19 +120,14 @@ impl OutputStream {
             return answer.to_owned();
         }
 
-        let commentary = self
-            .order
+        // Completed commentary is already retained in its chronological work row.
+        self.order
             .iter()
             .filter_map(|id| self.items.get(id))
-            .filter(|item| item.phase.as_deref() == Some("commentary"))
+            .filter(|item| item.phase.as_deref() == Some("commentary") && !item.completed)
             .map(|item| item.text.as_str())
             .collect::<Vec<_>>()
-            .join("\n\n");
-        if commentary.is_empty() {
-            "Preparing response and suggested changes…".into()
-        } else {
-            commentary
-        }
+            .join("\n\n")
     }
     /// What a turn that ended without an answer keeps as its partial answer: the final answer
     /// it began, else its last unfinished commentary, without a trailer. Completed commentary is
@@ -180,11 +175,14 @@ mod tests {
             .completed(&item("c1", "commentary", "Reading."))
             .unwrap();
         assert_eq!(stream.partial(), "");
+        assert_eq!(stream.provisional(), "");
         stream.started(&item("c2", "commentary", "")).unwrap();
         stream.delta("c2", "Now the room").unwrap();
         assert_eq!(stream.partial(), "Now the room");
+        assert_eq!(stream.provisional(), "Now the room");
         stream.started(&item("f", "final_answer", "")).unwrap();
         stream.delta("f", "Done\n<!-- peer").unwrap();
         assert_eq!(stream.partial(), "Done");
+        assert_eq!(stream.provisional(), "Done");
     }
 }

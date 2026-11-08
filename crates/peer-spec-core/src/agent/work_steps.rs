@@ -11,6 +11,8 @@ pub(super) const STEP_LIMIT: usize = 200;
 /// query and URL (SPEC-026 D6).
 pub(super) const WEB_STEP_LIMIT: usize = 500;
 pub(super) const DETAIL_LIMIT: usize = 4096;
+pub(super) const SUBAGENT_LIMIT: usize = 32;
+pub(super) const SUBAGENT_ID_LIMIT: usize = 256;
 /// The longest commentary detail kept: the agent's own words are larger than a reasoning summary
 /// and are read in full, but stay bounded so a run's evidence does not grow with its text
 /// (SPEC-034 D5). The posted answer keeps its own, larger bound.
@@ -46,6 +48,30 @@ pub enum RunWorkStepKind {
     Notice,
 }
 
+/// The last state a provider explicitly reported for a child agent. A parent tool call ending
+/// or a turn settling never advances this state; it is an observation, not a live subscription.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum RunSubagentStatus {
+    PendingInit,
+    Running,
+    Interrupted,
+    Completed,
+    Errored,
+    Shutdown,
+    NotFound,
+}
+
+/// A receiving child agent named by a provider's collaboration tool call. Its opaque identity
+/// is kept without the prompt, child answer or transcript; an absent status was not recognized
+/// or reported and must not be inferred from the tool call's completion.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct RunSubagent {
+    pub thread_id: String,
+    pub status: Option<RunSubagentStatus>,
+}
+
 impl RunWorkStepKind {
     /// Web steps count against [`WEB_STEP_LIMIT`] instead of [`STEP_LIMIT`].
     fn is_web(self) -> bool {
@@ -57,6 +83,10 @@ impl RunWorkStepKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RunWorkStep {
+    /// Stable provider-item identity, joined from its retained record when read. Older captures
+    /// have the identity in their record too; absent only in standalone or synthetic evidence.
+    #[serde(default)]
+    pub id: Option<String>,
     pub kind: RunWorkStepKind,
     pub label: String,
     pub detail: Option<String>,
@@ -76,6 +106,10 @@ pub struct RunWorkStep {
     /// and `None` for a look that failed and for every other kind.
     #[serde(default)]
     pub picture: Option<crate::design::look::LookedPicture>,
+    /// Bounded child identities and their last reported states for a collaboration tool call.
+    /// `None` for other work and older records; `Some([])` before a collaboration call names a child.
+    #[serde(default)]
+    pub subagents: Option<Vec<RunSubagent>>,
 }
 
 impl RunWorkStep {
@@ -131,6 +165,7 @@ pub(super) struct StepUpdate {
     pub ended: bool,
     /// Summary deltas append; authoritative completed-item summaries replace them.
     pub append_detail: bool,
+    pub subagents: Option<Vec<RunSubagent>>,
 }
 
 /// UTF-8 byte bounds include an explicit marker when reported text is shortened.
@@ -221,7 +256,11 @@ fn presented(
 ) -> Vec<RunWorkStep> {
     let mut steps: Vec<RunWorkStep> = steps
         .into_iter()
-        .map(|record| record.step.presented())
+        .map(|record| {
+            let mut step = record.step;
+            step.id = (!record.id.is_empty()).then_some(record.id);
+            step.presented()
+        })
         .collect();
     if let Some(pictures) = pictures {
         crate::design::look::attach_pictures(&mut steps, pictures);
@@ -344,6 +383,7 @@ impl TurnWorkSteps {
                 }
             {
                 let mut step = RunWorkStep {
+                    id: None,
                     kind: update.kind,
                     label: String::new(),
                     detail: None,
@@ -351,6 +391,7 @@ impl TurnWorkSteps {
                     ended_at: None,
                     html: None,
                     picture: None,
+                    subagents: None,
                 };
                 // The update moves into the step: a commentary detail is the whole message.
                 let id = update.id.clone();
@@ -368,6 +409,7 @@ impl TurnWorkSteps {
                 steps.push(RecordedStep {
                     id: String::new(),
                     step: RunWorkStep {
+                        id: None,
                         kind: RunWorkStepKind::Truncated,
                         label: "Further work steps were not retained".into(),
                         detail: None,
@@ -375,6 +417,7 @@ impl TurnWorkSteps {
                         ended_at: None,
                         html: None,
                         picture: None,
+                        subagents: None,
                     },
                 });
                 self.dirty = true;
@@ -403,6 +446,7 @@ impl TurnWorkSteps {
             self.steps.push(RecordedStep {
                 id: String::new(),
                 step: RunWorkStep {
+                    id: None,
                     kind: RunWorkStepKind::Notice,
                     label,
                     detail: None,
@@ -410,6 +454,7 @@ impl TurnWorkSteps {
                     ended_at: None,
                     html: None,
                     picture: None,
+                    subagents: None,
                 },
             });
             self.dirty = true;
@@ -469,9 +514,26 @@ fn apply(step: &mut RunWorkStep, update: StepUpdate, now: &str) {
     if update.started && step.started_at.is_none() {
         step.started_at = Some(now.to_owned());
     }
+    if let Some(subagents) = update.subagents {
+        step.subagents = Some(
+            subagents
+                .into_iter()
+                .filter(|agent| valid_subagent_id(&agent.thread_id))
+                .take(SUBAGENT_LIMIT)
+                .collect(),
+        );
+    }
     if update.ended && step.ended_at.is_none() {
         step.ended_at = Some(now.to_owned());
     }
+}
+
+pub(super) fn valid_subagent_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= SUBAGENT_ID_LIMIT
+        && !id
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
 }
 
 #[cfg(test)]
@@ -479,6 +541,53 @@ mod tests {
     use super::*;
     use crate::agent::AgentRunStatus;
     use crate::review::test_support::ProposalFixture;
+
+    #[test]
+    fn subagent_evidence_is_additive_to_older_work_snapshots() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let old = serde_json::json!([{"id":"old","step":{
+            "kind":"ToolCall", "label":"existing tool", "detail":null,
+            "started_at":null, "ended_at":null, "html":null, "picture":null
+        }}]);
+        fixture.database().execute(
+            "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.work_steps',json(?2)) WHERE id=?1",
+            params![fixture.run_id, old.to_string()],
+        ).unwrap();
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        assert_eq!(steps[0].subagents, None);
+        assert_eq!(steps[0].id.as_deref(), Some("old"));
+        assert!(serde_json::to_value(&steps[0]).unwrap()["subagents"].is_null());
+        let mut capture = begin(&app.core, &fixture.run_id).unwrap();
+        let mut update = update(1, "tool metadata");
+        update.kind = RunWorkStepKind::ToolCall;
+        update.ended = true;
+        update.subagents = Some(vec![RunSubagent {
+            thread_id: "child".into(),
+            status: Some(RunSubagentStatus::Running),
+        }]);
+        capture
+            .record(&app.core, &fixture.run_id, vec![update])
+            .unwrap();
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        assert_eq!(
+            steps[1].subagents.as_ref().unwrap()[0].status,
+            Some(RunSubagentStatus::Running)
+        );
+        let record: serde_json::Value = serde_json::from_str(
+            &fixture
+                .database()
+                .query_row(
+                    "SELECT json_extract(snapshot,'$.work_steps') FROM agent_runs WHERE id=?1",
+                    [&fixture.run_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(record[1]["step"]["kind"], "ToolCall");
+        assert_eq!(record[1]["step"]["subagents"][0]["status"], "Running");
+    }
 
     fn update(id: usize, detail: &str) -> StepUpdate {
         StepUpdate {
@@ -489,6 +598,7 @@ mod tests {
             started: true,
             ended: false,
             append_detail: false,
+            subagents: None,
         }
     }
 
@@ -536,6 +646,7 @@ mod tests {
             started: true,
             ended: true,
             append_detail: false,
+            subagents: None,
         };
         assert_eq!(capture.len(), 1);
         capture
@@ -564,6 +675,7 @@ mod tests {
             started: true,
             ended: true,
             append_detail: false,
+            subagents: None,
         };
         capture
             .record(
@@ -585,7 +697,10 @@ mod tests {
             assert!(html.contains("<ul>\n<li>one</li>"), "{html}");
             assert!(!html.contains("<script"), "{html}");
             assert!(html.contains("&lt;script&gt;"), "{html}");
-            assert!(html.contains("<pre><code class=\"language-peer-spec-options\">"), "{html}");
+            assert!(
+                html.contains("<pre><code class=\"language-peer-spec-options\">"),
+                "{html}"
+            );
             assert!(!html.contains("peer-option"), "{html}");
             assert!(!html.contains("<input"), "{html}");
         }
@@ -593,7 +708,10 @@ mod tests {
         let conversation = app
             .conversation_work_steps(&app.agent_run(&fixture.run_id).unwrap().conversation_id)
             .unwrap();
-        assert_eq!(conversation[0].steps.as_ref().unwrap()[1].html, steps[1].html);
+        assert_eq!(
+            conversation[0].steps.as_ref().unwrap()[1].html,
+            steps[1].html
+        );
         let stored: String = app
             .core
             .reads()

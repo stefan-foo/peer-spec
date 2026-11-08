@@ -14,6 +14,50 @@ const step = (kind: RunWorkStepKind, overrides: Partial<RunWorkStep> = {}): RunW
 });
 
 describe("provider work line", () => {
+  it("keeps commentary in order during a turn and distinguishes child state from tool completion", () => {
+    const model = workLineModel(
+      "Running",
+      [
+        step("Commentary", { detail: "I’ll check the source." }),
+        step("Command"),
+        step("ToolCall", {
+          label: "Spawn subagent",
+          subagents: [
+            { thread_id: "child-1", status: "Running" },
+            { thread_id: "child-2", status: null },
+          ],
+        }),
+        step("Commentary", { detail: "Now checking the tests." }),
+      ],
+      Date.parse(end),
+      "Current message",
+    );
+    expect(model.steps.map((entry) => entry.kind)).toEqual([
+      "Commentary",
+      "Command",
+      "ToolCall",
+      "Commentary",
+    ]);
+    expect(model.steps[2]?.subagents).toEqual([
+      { threadId: "child-1", status: "Last reported: running" },
+      { threadId: "child-2", status: "Status not reported" },
+    ]);
+    expect(model.steps[2]?.completion).toBeNull();
+    expect(model.interim).toBe("Current message");
+    const settled = workLineModel(
+      "Completed",
+      [step("ToolCall", { subagents: [{ thread_id: "child-1", status: "Running" }] })],
+      Date.parse(end),
+    );
+    expect(settled.steps[0]?.subagents?.[0]?.status).toBe("Last reported: running");
+  });
+
+  it("does not show the provider startup placeholder as an inline message", () => {
+    expect(
+      workLineModel("Running", [], Date.parse(start), "Preparing response and suggested changes…").interim,
+    ).toBeNull();
+  });
+
   it("counts only reported activity and uses its observed duration", () => {
     const model = workLineModel(
       "Completed",

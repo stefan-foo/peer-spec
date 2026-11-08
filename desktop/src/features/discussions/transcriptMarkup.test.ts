@@ -336,7 +336,7 @@ describe("transcriptMarkup", () => {
     );
     expect(markup.indexOf("cat requirements.md")).toBeLessThan(markup.indexOf("Now decide"));
     expect(markup).toContain(
-      '<details class="work-response"><summary>Command details</summary><pre>Exit status: 0</pre></details>',
+      '<details class="work-response work-tool"><summary><span class="work-verb">Ran</span><code>cat requirements.md</code><small>Completion not reported</small></summary><pre>Exit status: 0</pre></details>',
     );
     expect(markup).not.toContain('<span class="work-verb">Thought</span>');
   });
@@ -558,12 +558,10 @@ describe("transcriptMarkup in a shared specification", () => {
         '<li><span class="work-verb">Read</span><code>plan.md</code></li>' +
         '<li class="work-commentary"><p class="work-text">Then the room.</p></li></ol>',
     );
-    // While the agent works its interim message carries that text, so the rows wait for the turn to settle.
-    const running = workLineModel("Running", steps, Date.now(), "Now check the variant.\n\nThen the room.");
-    expect(running.steps.map((step) => step.kind)).toEqual(["FileRead"]);
-    expect(transcriptWorkUpdates(new Map([["own", running]]), null)[0]?.markup).not.toContain(
-      "work-commentary",
-    );
+    // Earlier messages remain between the commands while only the current message streams below.
+    const running = workLineModel("Running", steps, Date.now(), "Now checking the last condition.");
+    expect(running.steps.map((step) => step.kind)).toEqual(["Commentary", "FileRead", "Commentary"]);
+    expect(transcriptWorkUpdates(new Map([["own", running]]), null)[0]?.markup).toContain("work-commentary");
   });
 
   it("shows a thought and a commentary row as the Markdown the core rendered", () => {

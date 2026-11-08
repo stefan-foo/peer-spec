@@ -57,25 +57,40 @@ export function WorkLine({ run }: { run: AgentRun }) {
                 const commentary = step.kind === "Commentary";
                 return (
                   <li
-                    key={index}
+                    key={step.id === null ? `position-${String(index)}` : `step-${step.id}`}
                     data-thought={thought || undefined}
                     data-commentary={commentary || undefined}
                     data-live={step.live || undefined}
                   >
                     {thought || commentary ? (
                       <p className="agent-work-text">{step.detail ?? step.label}</p>
+                    ) : step.detail !== null ? (
+                      <details className="agent-work-response agent-work-tool">
+                        <summary>
+                          <span className="agent-work-verb">{step.verb}</span>
+                          <code>{step.label}</code>
+                          {step.completion !== null && <small>{step.completion}</small>}
+                        </summary>
+                        <pre>{step.detail}</pre>
+                      </details>
                     ) : (
                       <>
                         <span className="agent-work-verb">{step.verb}</span>
                         <code title={step.label}>{step.label}</code>
+                        {step.completion !== null && <small>{step.completion}</small>}
                       </>
                     )}
-                    {step.completion !== null && <small>{step.completion}</small>}
-                    {!thought && !commentary && step.detail !== null && (
-                      <details className="agent-work-response">
-                        <summary>{step.kind === "Command" ? "Command details" : "Details"}</summary>
-                        <pre>{step.detail}</pre>
-                      </details>
+                    {(thought || commentary) && step.completion !== null && <small>{step.completion}</small>}
+                    {step.subagents !== null && (
+                      <div className="agent-work-subagents" aria-label="Subagents">
+                        {step.subagents.map((agent) => (
+                          <div className="agent-work-subagent" key={agent.threadId}>
+                            <span>Subagent</span>
+                            <code>{agent.threadId}</code>
+                            <small>{agent.status}</small>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </li>
                 );

@@ -845,9 +845,38 @@ On macOS run `./scripts/test-core.sh -p peer-spec-core review::creation`. Histor
 
 The title-bar button reads **3 need you · 3 working** and opens **Agent work** (all projects). The popover reads the durable inbox and bell. **NeedsInput** alone counts as "needs you" in the button, on Home, the bell and specification marks; the popover's **Needs you** section lists those questions together with the changes ready for review. Unread human comments do not count as agent replies. Pending review and unread agent replies survive reopening the same data directory. Attention disappears when its cause is resolved; **Mark replies read** acknowledges the displayed versions atomically, so a newer reply remains unread. Resolved discussions never appear. Nothing is dismissed just by opening the status popover.
 
-In a discussion transcript your agent's work shows as plain text, never a box. While the turn runs, directly under the agent's name: **Cooking… 0:42 ›** ("Cooking…" shimmers slowly, still with Reduce Motion; the clock ticks live). Clicking it, or Enter or Space on it, opens the steps inline on a thin left hairline in small secondary text with the newest in the text colour and a verb column (Thought, Read, Searched, Ran, Edited, Used); they start folded and stay as left while the discussion is open. When the turn settles the line goes and the duration joins the name line's metadata (**Sonnet 5.5 · Low · Worked for 1m 12s ›**), which opens the same steps above the answer. The steps are only retained provider-reported reasoning summaries, the agent's earlier messages, reads, searches, commands, edits and tool calls, and update with run notices.
+In a discussion transcript your agent's work appears as an inline timeline under its name, with
+**Cooking… 0:42 ›** while the turn runs. The clock ticks live. The first activity opens the timeline;
+clicking the status, or Enter or Space on it, folds or reopens it. That choice stays through updates.
+Commentary and reasoning sit between compact command and activity rows on a thin left hairline.
+The command itself opens its retained details. When the turn settles, the duration joins the name
+line's metadata (**Sonnet 5.5 · Low · Worked for 1m 12s ›**), which controls the same timeline above
+the answer. Only provider-reported activity is shown; it updates with run notices.
 
-Only the agent's **last** message of a turn becomes the posted answer (SPEC-034 D5). The messages it wrote earlier in the turn are commentary steps (`RunWorkStepKind::Commentary`, the text without any reply trailer, up to 16 KiB each), shown in order between the other steps as rows in the text colour, without italics, verb or status, with their Markdown rendered. While the turn runs, its text streams below **Cooking…** as before and the commentary rows wait for the turn to settle; a stopped or failed turn shows its steps open, and a stopped one keeps its last message muted below its line. A message is recorded as commentary once a later message has text, so the last one never is; a message of only whitespace is neither. Where one message ends depends on the provider: OpenCode over ACP ends a message when other output (thinking, a tool call or its update, a plan) follows it or a chunk names another `messageId`; OpenCode 2.x keys each text part; Claude Code starts a message with each text block (the answer is still its `result`); Codex reports `commentary` and `final_answer` messages, and each completed commentary message is a row. The reply trailer is read from the last message only. Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core segments`, then the filters `acp::tests`, `opencode::server::tests`, `claude::stream`, `codex::work_steps` and `codex::output_items`; from `desktop/`, `npx vitest run src/features/discussions/transcriptMarkup.test.ts src/features/agent`; on screen `node scripts/e2e/run.mjs streaming-answer stop-turn`. The renderer makes the toggle itself (`aria-expanded`, keyboard reachable) and announces the running state once, not the ticking clock. The clock counts from the first reported step, so it appears with it. Duration is the span of reported step observation times, since the core has no turn timestamps. Missing capture, duration and step completion stay explicit. Remote replies have no local work evidence. Replies carry their owner's initials and a stable colour; threads with several people also say **for <name>** (the local person is **you**).
+Only the agent's **last** message of a turn becomes the posted answer (SPEC-034 D5). Earlier messages
+are commentary steps (`RunWorkStepKind::Commentary`, without a reply trailer, up to 16 KiB each),
+shown in order between other steps, with rendered Markdown and no italics, verb or status.
+During the turn, recorded commentary stays in the timeline and only the current message streams
+below it. A stopped or failed turn opens its steps; a stopped turn keeps its partial message muted
+below its line. Except for Codex's explicit commentary phase, a message becomes commentary once a
+later message has text; whitespace alone is neither an answer nor commentary.
+
+Message boundaries follow the provider: OpenCode over ACP ends a message when other output
+(thinking, a tool call or its update, a plan) follows it or a chunk names another `messageId`;
+OpenCode 2.x keys each text part; Claude Code starts a message with each text block (the answer is
+still its `result`); Codex reports `commentary` and `final_answer` messages, and each completed
+commentary message is a row. The reply trailer is read from the last message only.
+
+Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core segments`, then the filters `acp::tests`,
+`opencode::server::tests`, `claude::stream`, `codex::work_steps` and `codex::output_items`; from
+`desktop/`, `npx vitest run src/features/discussions/transcriptMarkup.test.ts src/features/agent`;
+on screen `node scripts/e2e/run.mjs agent-timeline streaming-answer stop-turn`.
+The renderer makes the toggle keyboard reachable with `aria-expanded` and announces the running
+state once, excluding the ticking clock. The clock starts at the first reported step; duration is
+the span of reported step observation times, since the core has no turn timestamps. Missing
+capture, duration and step completion stay explicit. Remote replies have no local work evidence.
+Replies carry their owner's initials and a stable colour; threads with several people also say
+**for <name>** (the local person is **you**).
 
 Reasoning (Codex reasoning summaries and Claude Code's thinking) reads in italics in the opened steps of a transcript with its Markdown rendered by the core the way a proposed file is (bold, lists, code; raw HTML stays text and an options block stays a plain code block), at read time and never stored (`RunWorkStep.html`, filled for thoughts and commentary only); compact rows with no extra spacing. Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core thoughts_and_commentary_read_as_rendered_markdown`. The answer streams below the work line as Markdown, rendered by the core like the posted message (headings, lists, code, tables as far as they have arrived), so the posted message replaces it without a visible jump. Validation: `node scripts/e2e/run.mjs streaming-answer` (SCN-428, SCN-429; after `pwsh scripts/run-desktop.ps1 -BuildOnly`).
 
@@ -898,10 +927,18 @@ Failed-request cancellation regressions: `./scripts/test-core.sh -p peer-spec-co
 
 ### Work display and failure guidance in the desktop app
 
-The active run’s status stays at the top while its work evidence scrolls. Reasoning summaries
-appear as paragraphs in the reported order alongside commands and other activity. Long command
-labels wrap to the pane’s width. Each command’s retained response metadata (the command and its
-reported exit status) opens separately under **Command details**; raw command output is not retained.
+The response shows commentary, reasoning summaries, commands and other activity in reported order
+while the agent works. Work opens when the first activity arrives; you can fold it, and that choice
+stays through updates and the posted answer. The current message streams below the timeline without
+repeating commentary already recorded there. The command itself opens its retained metadata, such as
+the reported exit status. Long commands wrap to the pane’s width; raw command output is not retained.
+
+Codex collaboration calls show the child agents they name and each child's last reported status.
+A completed spawn or wait call does not imply a child completed. Missing or unknown states say
+**Status not reported**; stopping or completing the parent never invents a child result. These are
+provider observations, not a background heartbeat. Child prompts, results and transcripts are not
+retained. Older work records have no child information. Claude Code and OpenCode currently do not
+enable child-agent tools in Peer Spec; this display does not change those permissions.
 
 
 Completed turns leave their answer and any suggested changes in the transcript, with no extra composer caption.
@@ -924,6 +961,9 @@ src/features/agent/WorkLine.test.ts src/features/agent/workLineModel.test.ts
 src/features/discussions/useTranscriptFailure.test.ts
 src/features/discussions/transcriptMarkup.test.ts
 src/features/reader/workToggle.test.ts`.
+Subagent evidence and preview ownership: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib --
+subagent_evidence output::segments providers::codex::output_items`.
+Real Windows window: `node scripts/e2e/run.mjs agent-timeline streaming-answer stop-turn`.
 Core: `CARGO_BIN="$(command -v cargo)" ./scripts/test-core.sh -p peer-spec-core
 codex_error_guidance --lib`. Real-window scrolling, wrapping and hover controls must also be
 checked in the rebuilt Tauri app.

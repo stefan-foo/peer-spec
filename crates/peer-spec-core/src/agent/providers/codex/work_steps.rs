@@ -1,6 +1,9 @@
 //! Codex app-server work metadata. Raw reasoning, command output and file diffs never enter evidence.
 use crate::agent::output::segments::commentary_step;
-use crate::agent::work_steps::{DETAIL_LIMIT, RunWorkStepKind as Kind, StepUpdate, bounded};
+use crate::agent::work_steps::{
+    DETAIL_LIMIT, RunSubagent, RunSubagentStatus, RunWorkStepKind as Kind, SUBAGENT_LIMIT,
+    StepUpdate, bounded, valid_subagent_id,
+};
 use serde_json::Value;
 
 /// Decodes only item lifecycle and summary events; the session has already verified turn ownership.
@@ -216,9 +219,80 @@ pub(super) fn notification(method: &str, params: &Value) -> Vec<StepUpdate> {
                 ));
             }
         }
+        Some("collabAgentToolCall") => {
+            let label = match item["tool"].as_str() {
+                Some("spawnAgent") => "Spawn subagent",
+                Some("sendInput") => "Send input to subagent",
+                Some("resumeAgent") => "Resume subagent",
+                Some("wait") => "Wait for subagents",
+                Some("closeAgent") => "Close subagent",
+                Some("sendMessage") => "Send message to subagent",
+                Some("followupTask") => "Follow up with subagent",
+                Some("interruptAgent") => "Interrupt subagent",
+                Some("listAgents") => "List subagents",
+                _ => "Subagent activity",
+            };
+            let (subagents, omitted) = subagents(item);
+            let mut update = step(
+                id,
+                Kind::ToolCall,
+                label,
+                omitted.then(|| "Some subagent identities were not retained.".into()),
+                started,
+                ended,
+                false,
+            );
+            update.subagents = Some(subagents);
+            steps.push(update);
+        }
         _ => {}
     }
     steps
+}
+
+/// The receiver list may precede the state map (or vice versa). Keep their union in provider
+/// order, without copying the prompt or each state's child result message into evidence.
+fn subagents(item: &Value) -> (Vec<RunSubagent>, bool) {
+    let states = item["agentsStates"].as_object();
+    let receivers = item["receiverThreadIds"].as_array();
+    let identities = receivers.into_iter().flatten().map(Value::as_str).chain(
+        states
+            .into_iter()
+            .flat_map(|states| states.keys().map(|id| Some(id.as_str()))),
+    );
+    let mut subagents: Vec<RunSubagent> = Vec::new();
+    let mut omitted = false;
+    for identity in identities {
+        let Some(identity) = identity.filter(|id| valid_subagent_id(id)) else {
+            omitted = true;
+            continue;
+        };
+        if subagents.iter().any(|agent| agent.thread_id == identity) {
+            continue;
+        }
+        if subagents.len() == SUBAGENT_LIMIT {
+            omitted = true;
+            continue;
+        }
+        let status = match states
+            .and_then(|states| states.get(identity))
+            .and_then(|state| state["status"].as_str())
+        {
+            Some("pendingInit") => Some(RunSubagentStatus::PendingInit),
+            Some("running") => Some(RunSubagentStatus::Running),
+            Some("interrupted") => Some(RunSubagentStatus::Interrupted),
+            Some("completed") => Some(RunSubagentStatus::Completed),
+            Some("errored") => Some(RunSubagentStatus::Errored),
+            Some("shutdown") => Some(RunSubagentStatus::Shutdown),
+            Some("notFound") => Some(RunSubagentStatus::NotFound),
+            _ => None,
+        };
+        subagents.push(RunSubagent {
+            thread_id: identity.to_owned(),
+            status,
+        });
+    }
+    (subagents, omitted)
 }
 
 fn step(
@@ -238,6 +312,7 @@ fn step(
         started,
         ended,
         append_detail,
+        subagents: None,
     }
 }
 
@@ -247,6 +322,126 @@ mod tests {
     use crate::review::test_support::ProposalFixture;
     use serde_json::json;
 
+    #[test]
+    fn subagent_evidence_keeps_reported_states_separate_from_tool_completion() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut capture = crate::agent::work_steps::begin(&app.core, &fixture.run_id).unwrap();
+        let event = |tool: &str, status: &str| {
+            json!({"item":{
+                "id":"collab", "type":"collabAgentToolCall", "tool":tool,
+                "status":"completed", "receiverThreadIds":["child"],
+                "agentsStates":{"child":{"status":status,"message":"PRIVATE CHILD RESULT"}},
+                "prompt":"PRIVATE SUBAGENT PROMPT", "output":"PRIVATE OUTPUT"
+            }})
+        };
+        capture
+            .record(
+                &app.core,
+                &fixture.run_id,
+                notification("item/started", &event("spawnAgent", "pendingInit")),
+            )
+            .unwrap();
+        capture.flush(&app.core, &fixture.run_id).unwrap();
+        let read = || {
+            app.run_work_steps(&fixture.run_id)
+                .unwrap()
+                .unwrap()
+                .remove(0)
+        };
+        assert_eq!(
+            read().subagents.unwrap()[0].status,
+            Some(RunSubagentStatus::PendingInit)
+        );
+        assert!(read().ended_at.is_none());
+
+        capture
+            .record(
+                &app.core,
+                &fixture.run_id,
+                notification("item/completed", &event("spawnAgent", "running")),
+            )
+            .unwrap();
+        let running = read();
+        assert!(running.ended_at.is_some(), "the spawn tool finished");
+        assert_eq!(
+            running.subagents.as_ref().unwrap()[0].status,
+            Some(RunSubagentStatus::Running)
+        );
+        assert!(!serde_json::to_string(&running).unwrap().contains("PRIVATE"));
+
+        // Even settling the parent turn does not imply that its child completed.
+        fixture.database().execute("UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Completed') WHERE id=?1", [&fixture.run_id]).unwrap();
+        assert_eq!(
+            read().subagents.unwrap()[0].status,
+            Some(RunSubagentStatus::Running)
+        );
+        capture
+            .record(
+                &app.core,
+                &fixture.run_id,
+                notification("item/completed", &event("wait", "completed")),
+            )
+            .unwrap();
+        assert_eq!(
+            read().subagents.unwrap()[0].status,
+            Some(RunSubagentStatus::Completed)
+        );
+    }
+
+    #[test]
+    fn subagent_evidence_preserves_unknown_statuses_and_bounds_identities() {
+        let item = json!({
+            "receiverThreadIds":["missing", "unknown", "known", "known", "", "has whitespace", 4],
+            "agentsStates":{
+                "unknown":{"status":"futureState"},
+                "known":{"status":"errored"},
+                "state-only":{"status":"interrupted"}
+            }
+        });
+        let (agents, omitted) = subagents(&item);
+        assert!(omitted);
+        assert_eq!(
+            agents,
+            vec![
+                RunSubagent {
+                    thread_id: "missing".into(),
+                    status: None
+                },
+                RunSubagent {
+                    thread_id: "unknown".into(),
+                    status: None
+                },
+                RunSubagent {
+                    thread_id: "known".into(),
+                    status: Some(RunSubagentStatus::Errored)
+                },
+                RunSubagent {
+                    thread_id: "state-only".into(),
+                    status: Some(RunSubagentStatus::Interrupted)
+                },
+            ]
+        );
+        let identities: Vec<_> = (0..SUBAGENT_LIMIT + 2)
+            .map(|index| format!("child-{index}"))
+            .collect();
+        let mut item = json!({"id":"bounded","type":"collabAgentToolCall","tool":"listAgents",
+            "receiverThreadIds":identities,"agentsStates":{}});
+        item["receiverThreadIds"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, json!("x".repeat(257)));
+        let steps = notification("item/completed", &json!({"item":item}));
+        assert_eq!(steps[0].subagents.as_ref().unwrap().len(), SUBAGENT_LIMIT);
+        assert_eq!(steps[0].subagents.as_ref().unwrap()[0].thread_id, "child-0");
+        assert_eq!(
+            steps[0].detail.as_deref(),
+            Some("Some subagent identities were not retained.")
+        );
+        assert_eq!(steps[0].label, "List subagents");
+        assert_eq!(subagents(&json!({})), (vec![], false));
+    }
+
     /// SPEC-034 D5: a completed commentary message is a commentary step without its trailer; a
     /// final answer, an asynchronous message and a message still streaming are not.
     #[test]
@@ -254,7 +449,10 @@ mod tests {
         let message = |phase: &str, text: &str| json!({"item":{"id":phase,"type":"agentMessage","phase":phase,"text":text}});
         let steps = notification(
             "item/completed",
-            &message("commentary", "Now check the variant.\n<!-- peer-spec\nreply: x\n-->"),
+            &message(
+                "commentary",
+                "Now check the variant.\n<!-- peer-spec\nreply: x\n-->",
+            ),
         );
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].kind, Kind::Commentary);

@@ -1256,6 +1256,8 @@
   // opened stay open across renders of the same document (`preservePosition`, which the host sets for it). The
   // running clock counts from the instant in its `datetime`, so the host does not render again for it.
   const openedWork = new Set();
+  // A reader may fold live work; a later failure still gets its own first automatic opening.
+  const shownRunningWork = new Set();
   // At most the latest bounded update is retained for each live work element. Closed disclosures
   // keep their live step DOM untouched until opened; the element's lifetime owns its deferred list.
   const pendingWorkSteps = new WeakMap();
@@ -1295,7 +1297,10 @@
   }
 
   function workStepIdentity(step) {
-    return `${step.className}\n${step.querySelector(":scope > .work-verb")?.textContent ?? ""}\n${step.querySelector(":scope > code")?.textContent ?? step.querySelector(":scope > p")?.textContent ?? ""}`;
+    const identity = Array.from(step.classList).find(name => name.startsWith("work-step-"));
+    if (identity) return identity;
+    const header = step.querySelector(":scope > .work-tool > summary") ?? step;
+    return `${step.className}\n${header.querySelector(":scope > .work-verb")?.textContent ?? ""}\n${header.querySelector(":scope > code")?.textContent ?? header.querySelector(":scope > p")?.textContent ?? ""}`;
   }
 
   function updateWorkText(node, text) {
@@ -1352,11 +1357,22 @@
     if (!list) return;
     const steps = Array.from(next.children);
     steps.forEach((step, index) => {
-      const existing = list.children[index];
+      const identity = workStepIdentity(step);
+      let existing = list.children[index];
+      if (existing && workStepIdentity(existing) !== identity) {
+        const matching = Array.from(list.children).slice(index + 1)
+          .find(candidate => workStepIdentity(candidate) === identity);
+        if (matching) {
+          list.insertBefore(matching, existing);
+          existing = matching;
+        } else {
+          list.insertBefore(step, existing);
+          return;
+        }
+      }
       if (!existing) list.appendChild(step);
       else if (existing.isEqualNode(step)) return;
-      else if (workStepIdentity(existing) === workStepIdentity(step)) patchWorkNode(existing, step);
-      else existing.replaceWith(step);
+      else patchWorkNode(existing, step);
     });
     while (list.children.length > steps.length) list.lastElementChild.remove();
   }
@@ -1503,6 +1519,10 @@
     toggle.tabIndex = 0;
     // A failed turn needs the person and a stopped one shows how far it got (SPEC-034 D5), so their work
     // opens by itself the first time it is shown; a fold is kept.
+    if (work.matches("div.discussion-work.is-running") && !shownRunningWork.has(work.id)) {
+      shownRunningWork.add(work.id);
+      openedWork.add(work.id);
+    }
     if ((ownFailedWork(message, work) || work.matches("div.discussion-work.is-stopped")) && !shownOpenedWork.has(work.id)) {
       shownOpenedWork.add(work.id);
       openedWork.add(work.id);
@@ -1695,6 +1715,7 @@
     installCopyControls(stage);
     if (!preservePosition) {
       openedWork.clear();
+      shownRunningWork.clear();
       shownOpenedWork.clear();
       openedDisclosures.clear();
     }

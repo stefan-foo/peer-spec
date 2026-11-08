@@ -92,22 +92,6 @@ impl TextSegments {
             .map_or("", |index| self.parts[index].text.as_str())
     }
 
-    /// Every message with text joined with a blank line where one does not end a line already:
-    /// the streamed preview of a running turn.
-    pub(in crate::agent) fn joined(&self) -> String {
-        let mut text = String::new();
-        for part in &self.parts {
-            if part.text.trim().is_empty() {
-                continue;
-            }
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push_str("\n\n");
-            }
-            text.push_str(&part.text);
-        }
-        text
-    }
-
     fn part(&mut self, key: &str, steps: usize) -> &mut Part {
         // Text nearly always continues the last message.
         let index = match self.parts.iter().rposition(|part| part.key == key) {
@@ -184,6 +168,7 @@ pub(in crate::agent) fn commentary_step(id: String, text: &str) -> Option<StepUp
         started: true,
         ended: true,
         append_detail: false,
+        subagents: None,
     })
 }
 
@@ -215,8 +200,8 @@ mod tests {
         assert_eq!(steps[0].1.kind, RunWorkStepKind::Commentary);
         assert!(steps[0].1.started && steps[0].1.ended);
         assert!(text.append("3", " the room.", 2).unwrap().is_empty());
+        // Earlier messages are retained as commentary; only the newest remains provisional.
         assert_eq!(text.answer(), "I refined the room.");
-        assert_eq!(text.joined(), "Now check the variant.\n\nI refined the room.");
     }
 
     /// Commentary settles after the work that followed it, so it goes in where its message
@@ -269,7 +254,11 @@ mod tests {
         let mut text = text();
         text.append("1", &"a".repeat(FINAL_LIMIT), 0).unwrap();
         let error = text.append("2", "b", 0).unwrap_err();
-        assert!(error.to_string().contains("OpenCode's answer exceeded 6 MiB."));
+        assert!(
+            error
+                .to_string()
+                .contains("OpenCode's answer exceeded 6 MiB.")
+        );
         assert_eq!(text.length(), FINAL_LIMIT);
     }
 }

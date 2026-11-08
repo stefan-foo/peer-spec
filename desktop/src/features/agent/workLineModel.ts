@@ -4,6 +4,7 @@ import type {
   RunCorrection,
   RunWorkStep,
   RunWorkStepKind,
+  RunSubagentStatus,
 } from "../../generated/bindings";
 import { pluralize } from "../../components/pluralize";
 import { plainReasoning } from "./plainReasoning";
@@ -47,6 +48,7 @@ export interface WorkLineModel {
   /** Whether there is anything to show: a settled run without reported steps, a failure or a stop has none. */
   visible: boolean;
   steps: readonly {
+    id: string | null;
     kind: RunWorkStepKind;
     /** The verb column of the step list ("Thought", "Read", "Searched", "Ran", "Edited"); empty for a notice and commentary. */
     verb: string;
@@ -59,6 +61,8 @@ export interface WorkLineModel {
     picture: LookedPicture | null;
     /** The step the agent is on now: the last reported step of an active run that has not ended. */
     live: boolean;
+    /** Child identities and their last explicit provider report, never inferred from the parent. */
+    subagents: readonly { threadId: string; status: string }[] | null;
   }[];
   /**
    * The agent's interim message of a running turn, shown in chat outside the folded steps, and the
@@ -103,6 +107,16 @@ const stepActivities: Readonly<Record<RunWorkStepKind, string>> = {
   Commentary: "writing",
   Truncated: "",
   Notice: "",
+};
+
+const subagentStatus: Readonly<Record<RunSubagentStatus, string>> = {
+  PendingInit: "starting",
+  Running: "running",
+  Interrupted: "interrupted",
+  Completed: "completed",
+  Errored: "failed",
+  Shutdown: "closed",
+  NotFound: "not found",
 };
 
 /** Retention and run notices state a fact about the record; they are not agent activity. */
@@ -160,11 +174,8 @@ function instant(value: string | null): number | null {
  * A reasoning step's text is plain prose ({@link plainReasoning}); the transcript shows its rendered
  * `html` instead.
  *
- * The agent's messages before its last one of a turn are commentary steps (SPEC-034 D5). While the
- * agent works its streamed interim message stands for its text as before (OpenCode shows every
- * message, Codex its commentary until the answer begins, Claude Code its current text block), so the
- * step list leaves them out until the turn settles; then they are listed in order between the other
- * steps.
+ * Commentary remains in its reported position while the turn runs. Providers expose only the
+ * current unrecorded message as their preview, so earlier commentary is not repeated below it.
  */
 export function workLineModel(
   status: AgentRunStatus | null,
@@ -179,7 +190,7 @@ export function workLineModel(
   const failure = status !== null && isDismissibleFailure(status) ? error : null;
   const stopped = status === "Stopped";
   // A stopped turn keeps the partial answer it streamed; the placeholder is not the agent's text.
-  const keepsInterim = active || (stopped && !isProvisionalPlaceholder(interimText));
+  const keepsInterim = (active || stopped) && !isProvisionalPlaceholder(interimText);
   const reported = steps ?? [];
   const starts = reported.flatMap((step) => {
     const time = instant(step.started_at);
@@ -204,7 +215,6 @@ export function workLineModel(
     const count = reported.filter((step) => step.kind === kind).length;
     return count === 0 ? [] : [pluralize(count, one, many)];
   });
-  const listed = active ? reported.filter((step) => step.kind !== "Commentary") : reported;
   const starting = status === "Preparing";
   const waiting = status === "WaitingForAnswers";
   const heading = starting
@@ -252,7 +262,8 @@ export function workLineModel(
     summary: active ? timing : [timing, ...activities].join(" · "),
     interim: keepsInterim && interimText.trim() !== "" ? interimText : null,
     interimHtml: keepsInterim && interimHtml !== null && interimHtml.trim() !== "" ? interimHtml : null,
-    steps: listed.map((step, index) => ({
+    steps: reported.map((step, index) => ({
+      id: step.id ?? null,
       kind: step.kind,
       verb: stepVerbs[step.kind],
       label: step.label,
@@ -264,7 +275,13 @@ export function workLineModel(
             : step.detail,
       html: step.html ?? null,
       picture: step.picture ?? null,
-      live: active && index === listed.length - 1 && step.ended_at === null && !isNotice(step.kind),
+      subagents:
+        step.subagents?.map((agent) => ({
+          threadId: agent.thread_id,
+          status:
+            agent.status === null ? "Status not reported" : `Last reported: ${subagentStatus[agent.status]}`,
+        })) ?? null,
+      live: active && index === reported.length - 1 && step.ended_at === null && !isNotice(step.kind),
       completion:
         isNotice(step.kind) || step.ended_at !== null
           ? null
