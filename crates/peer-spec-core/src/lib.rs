@@ -111,9 +111,9 @@ pub use operations::OperationId;
 pub use own_changes::{OwnChangeKind, OwnChangeReceipt};
 pub use plugins::{
     InstalledPlugin, PluginAsset, PluginPackagePreview, PluginViewer, ReviewSide, ReviewViewerFile,
-    ReviewViewers, ViewerAsk, ViewerAskDecisions, ViewerAskReceipt, ViewerAskRequest,
-    ViewerAskResult, ViewerAskTurn, ViewerConversation, ViewerEditReceipt, ViewerResultState,
-    ViewerUndo,
+    ReviewViewers, ViewerAsk, ViewerAskContext, ViewerAskDecisions, ViewerAskReceipt,
+    ViewerAskRequest, ViewerAskResult, ViewerAskTurn, ViewerContextLabel, ViewerConversation,
+    ViewerEditReceipt, ViewerResultState, ViewerUndo,
 };
 pub use recovery::{RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope};
 use std::path::{Path, PathBuf};

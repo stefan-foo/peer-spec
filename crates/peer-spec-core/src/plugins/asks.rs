@@ -5,14 +5,13 @@
 //! - **Discussions.** [`Workbench::ask_from_viewer`] either continues the viewer's ongoing
 //!   discussion of the document or starts a new one anchored on the passage. A started
 //!   discussion goes to your own agent with **Apply directly** and the discussion defaults
-//!   (model, mode); a continued one keeps the discussion's own choices and names the passage
-//!   with a `#` reference in the message. While its turn runs, the request waits as an editable,
-//!   removable follow-up with the selected passage's original quote and surrounding context.
+//!   (model, mode); a continued one keeps the discussion's own choices. Original source evidence
+//!   and private viewer instructions are separate context attachments, never authored message
+//!   text. While its turn runs, the request waits as an editable, removable follow-up.
 //! - **An empty document** has no passage to anchor on: a request about it (the empty range at
 //!   its start) is about the document as a whole. A new discussion is then a specification
-//!   discussion whose message names the document with a `#` file reference, which also makes it
-//!   the agent's document (its extension's tools and notes); a continued one names it the same
-//!   way. An empty range in a document with text is refused.
+//!   discussion whose context names the document, which also makes it the agent's document (its
+//!   extension's tools and notes). An empty range in a document with text is refused.
 //! - **Ownership.** Which discussions a viewer started is durable (`viewer_discussions`, written
 //!   in the submission's transaction), so "continue" finds the same discussion after a restart:
 //!   the newest one the viewer of that extension started on the document that is not resolved.
@@ -25,16 +24,15 @@
 //!   on that change; nothing of it is stored.
 //!
 //! Dependency direction: uses `conversations` (drafts and preferences), `agent::submission`
-//! (posting and acting), `spec_references` (the passage reference), `review` (proposal records)
+//! (posting and acting), `ask_context` (original selected source), `review` (proposal records)
 //! and the design results' cooking rule.
+use super::ask_context::{self, ViewerAskContext, ViewerRequestContext};
 use crate::agent::{FollowUpReceipt, FollowUpRequest, SpecificationChanges, SubmitRequest};
 use crate::anchors::{AnchorKind, Utf16Range};
 use crate::conversations::{ComposerRecipient, DiscussionOwner, Submission};
 use crate::digest::DigestEncoder;
 use crate::domain::DocumentSelection;
 use crate::review::ProposalStatus;
-use crate::spec_path::SpecPath;
-use crate::spec_references::ReferenceCandidate;
 use crate::{Cancellation, Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -95,6 +93,9 @@ pub struct ViewerAskRequest {
     /// The person's request: not blank, at most [`MAXIMUM_ASK_CHARACTERS`].
     pub text: String,
     pub conversation: ViewerConversation,
+    /// Optional private agent context; omitted by viewers built before context attachments.
+    #[serde(default)]
+    pub context: Option<ViewerAskContext>,
 }
 
 /// What a viewer's request did.
@@ -225,6 +226,9 @@ impl ViewerAskRequest {
                 "A request has at most {MAXIMUM_ASK_CHARACTERS} characters."
             )));
         }
+        if let Some(context) = &self.context {
+            context.validate()?;
+        }
         Ok(())
     }
 
@@ -245,7 +249,8 @@ impl ViewerAskRequest {
 
     /// The submission's content digest: every field that decides what is posted.
     fn digest(&self) -> String {
-        DigestEncoder::new("peer-spec.viewer-ask")
+        let mut digest = DigestEncoder::new("peer-spec.viewer-ask");
+        digest
             .text(&self.specification_id)
             .text(&self.plugin_id)
             .text(&self.relative_path)
@@ -256,8 +261,15 @@ impl ViewerAskRequest {
             .text(match self.conversation {
                 ViewerConversation::Continue => "continue",
                 ViewerConversation::New => "new",
-            })
-            .finish()
+            });
+        // Preserve historical request identities when no optional context was sent.
+        match &self.context {
+            Some(context) => digest
+                .text(&context.label)
+                .text(&context.instructions)
+                .finish(),
+            None => digest.finish(),
+        }
     }
 }
 
@@ -276,7 +288,7 @@ impl Workbench {
     /// extension `plugin_id` still draws the document at `expected_revision`, then posts the text
     /// as the next message of the viewer's ongoing discussion (`Continue`, when one is open) or as
     /// the first message of a new discussion anchored on the passage (on an empty document, a
-    /// specification discussion that references the document), and acts on it like
+    /// specification discussion whose private context names the document), and acts on it like
     /// [`Self::submit_and_act`]. Idempotent by `submission_id`: the same request returns the
     /// stored receipt, even after the document changed. The draft it posts has the submission's
     /// id; a refused request discards that draft, so a retry with the same id starts afresh.
@@ -365,23 +377,41 @@ impl Workbench {
             ViewerConversation::New => None,
         };
         let draft_id = &request.submission_id;
+        let selection = match place {
+            AskedPlace::Passage(selection) => {
+                let snapshot = self.source_snapshot_with_cancellation(
+                    &request.specification_id,
+                    &request.relative_path,
+                    cancellation,
+                )?;
+                snapshot
+                    .require_revision(&request.expected_revision)
+                    .map_err(crate::anchor_error)?;
+                let anchor = crate::anchors::SourceAnchor::capture_utf16(
+                    &snapshot,
+                    selection,
+                    AnchorKind::from(request.selection.kind),
+                )
+                .map_err(crate::anchor_error)?;
+                ask_context::ViewerSourceSelection::Passage {
+                    quote: anchor.selected_source().to_owned(),
+                    before: anchor.context().before().to_owned(),
+                    after: anchor.context().after().to_owned(),
+                }
+            }
+            AskedPlace::Document => ask_context::ViewerSourceSelection::Document,
+        };
+        let context = ViewerRequestContext::new(
+            &request.plugin_id,
+            &request.relative_path,
+            &request.expected_revision,
+            selection,
+            request.context.as_ref(),
+        )?;
         let draft = match &ongoing {
             Some(conversation_id) => {
-                let reference = match place {
-                    AskedPlace::Passage(selection) => self.passage_reference(
-                        &request.specification_id,
-                        &request.relative_path,
-                        &request.expected_revision,
-                        selection,
-                        cancellation,
-                    )?,
-                    AskedPlace::Document => {
-                        ReferenceCandidate::file(&SpecPath::parse(&request.relative_path)?)
-                    }
-                };
                 let draft = self.start_reply_draft(conversation_id, draft_id)?;
-                let body = format!("{}\n\n{}", request.text.trim(), reference.source);
-                self.save_draft(draft_id, draft.revision, &draft.title, &body)?
+                self.save_draft(draft_id, draft.revision, &draft.title, request.text.trim())?
             }
             None => {
                 let (draft, body) = match place {
@@ -397,17 +427,13 @@ impl Workbench {
                         )?,
                         request.text.trim().to_owned(),
                     ),
-                    AskedPlace::Document => {
-                        let reference =
-                            ReferenceCandidate::file(&SpecPath::parse(&request.relative_path)?);
-                        (
-                            self.start_chat_draft(
-                                &DiscussionOwner::specification(&request.specification_id),
-                                draft_id,
-                            )?,
-                            format!("{}\n\n{}", request.text.trim(), reference.source),
-                        )
-                    }
+                    AskedPlace::Document => (
+                        self.start_chat_draft(
+                            &DiscussionOwner::specification(&request.specification_id),
+                            draft_id,
+                        )?,
+                        request.text.trim().to_owned(),
+                    ),
                 };
                 let mut preferences = draft.composer_preferences.clone();
                 preferences.to = ComposerRecipient::OwnAgent;
@@ -416,6 +442,25 @@ impl Workbench {
                 self.save_draft(draft_id, draft.revision, &draft.title, &body)?
             }
         };
+        {
+            let state = self.writer()?;
+            let transaction = state.store.connection.unchecked_transaction()?;
+            let current = crate::conversations::required_draft(&transaction, &draft.id)?;
+            if current.revision != draft.revision {
+                return Err(WorkbenchError::Conflict(
+                    "The viewer request changed before its context was attached. Ask again.".into(),
+                ));
+            }
+            ask_context::replace(
+                &transaction,
+                crate::attachments::Holder::Draft {
+                    draft_id: &draft.id,
+                    revision: draft.revision,
+                },
+                &[context],
+            )?;
+            transaction.commit()?;
+        }
         let submission = SubmitRequest {
             draft_id: draft.id,
             draft_revision: draft.revision,

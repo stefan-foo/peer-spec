@@ -733,6 +733,7 @@ impl Workbench {
                 &message.body,
                 &message.attachments,
                 &message.excerpt_replies,
+                &message.viewer_contexts,
             )?;
             let specification_id = withdraw_waiting_job(&tx, id, TAKEN_BACK)?;
             crate::conversations::retraction::retract(&tx, message)?;

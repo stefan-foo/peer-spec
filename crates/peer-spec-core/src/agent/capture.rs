@@ -135,6 +135,9 @@ struct CapturedMessage {
     /// Left out of a capture record, like `body`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     excerpt_replies: Vec<CapturedExcerptReply>,
+    /// Private viewer context frozen with this exact message; never part of authored text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    viewer_contexts: Vec<crate::plugins::ask_context::ViewerRequestContext>,
     /// The owner's agent wrote it in an ask beside the discussion's turn (`agent::asks`), in a
     /// context of its own, so the discussion's context has not received it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -197,7 +200,7 @@ struct SideChatContextStart {
 /// The most discussion messages one turn captures (and so sends): the newest, always with the
 /// triggering message.
 const MAX_CAPTURED_MESSAGES: usize = 2000;
-/// The most bytes of message bodies one turn captures.
+/// The most bytes of message bodies and their private viewer contexts one turn captures.
 const MAX_CAPTURED_BYTES: usize = 8 * 1024 * 1024;
 
 /// The readable messages of a discussion older than the newest that fit one turn's limits
@@ -246,13 +249,14 @@ impl CaptureRoom {
     };
 
     /// The room left once `messages` are captured.
-    fn after(self, messages: &[CapturedMessage]) -> Self {
-        Self {
+    fn after(self, messages: &[CapturedMessage]) -> Result<Self, WorkbenchError> {
+        let bytes = messages.iter().try_fold(0, |total, message| {
+            Ok::<_, WorkbenchError>(total + message.capture_bytes()?)
+        })?;
+        Ok(Self {
             messages: self.messages.saturating_sub(messages.len()),
-            bytes: self
-                .bytes
-                .saturating_sub(messages.iter().map(|message| message.body.len()).sum()),
-        }
+            bytes: self.bytes.saturating_sub(bytes),
+        })
     }
 
     /// Takes room for one message of `bytes`; false, taking nothing, when it does not fit.
@@ -266,9 +270,10 @@ impl CaptureRoom {
     }
 
     /// Gives back the room of `message`.
-    fn release(&mut self, message: &CapturedMessage) {
+    fn release(&mut self, message: &CapturedMessage) -> Result<(), WorkbenchError> {
         self.messages += 1;
-        self.bytes += message.body.len();
+        self.bytes += message.capture_bytes()?;
+        Ok(())
     }
 }
 
@@ -279,11 +284,20 @@ struct CapturedWindow {
     omitted: OmittedMessages,
 }
 
-/// The text of captured messages by posted version: their bodies and excerpt replies, which a
+/// The text of captured messages by posted version: bodies, excerpt replies and private contexts, which a
 /// capture record leaves out ([`Manifest::record`]) because its run's admission input
 /// (`agent_admissions.input`) keeps them once.
 #[derive(Default)]
-struct MessageText(HashMap<(String, i64), (String, Vec<CapturedExcerptReply>)>);
+struct MessageText(
+    HashMap<
+        (String, i64),
+        (
+            String,
+            Vec<CapturedExcerptReply>,
+            Vec<crate::plugins::ask_context::ViewerRequestContext>,
+        ),
+    >,
+);
 
 impl MessageText {
     /// The text of every message `manifest` captures, the side chat parent's included.
@@ -294,7 +308,11 @@ impl MessageText {
                 .map(|message| {
                     (
                         (message.id.clone(), message.version),
-                        (message.body.clone(), message.excerpt_replies.clone()),
+                        (
+                            message.body.clone(),
+                            message.excerpt_replies.clone(),
+                            message.viewer_contexts.clone(),
+                        ),
                     )
                 })
                 .collect(),
@@ -451,6 +469,16 @@ impl Manifest {
                 }
             }
         }
+        for message in &self.messages {
+            if message.is_human() {
+                paths.extend(
+                    message
+                        .viewer_contexts
+                        .iter()
+                        .map(|context| context.relative_path.clone()),
+                );
+            }
+        }
         AgentExtensions::read(state, &bodies, current_body, &paths)
     }
 
@@ -499,6 +527,7 @@ impl Manifest {
         for message in record.captured_messages_mut() {
             message.body = String::new();
             message.excerpt_replies = Vec::new();
+            message.viewer_contexts = Vec::new();
         }
         record.message_text_in_admission = true;
         record
@@ -513,7 +542,7 @@ impl Manifest {
             return Ok(());
         }
         for message in self.captured_messages_mut() {
-            let (body, replies) = text
+            let (body, replies, contexts) = text
                 .0
                 .get(&(message.id.clone(), message.version))
                 .ok_or_else(|| {
@@ -523,6 +552,7 @@ impl Manifest {
                 })?;
             message.body.clone_from(body);
             message.excerpt_replies.clone_from(replies);
+            message.viewer_contexts.clone_from(contexts);
         }
         self.message_text_in_admission = false;
         Ok(())
@@ -556,6 +586,15 @@ fn latest_capture(
 }
 
 impl CapturedMessage {
+    /// Context payloads consume the same bounded capture room as authored text.
+    fn capture_bytes(&self) -> Result<usize, WorkbenchError> {
+        self.viewer_contexts
+            .iter()
+            .try_fold(self.body.len(), |total, context| {
+                Ok(total + serde_json::to_vec(context)?.len())
+            })
+    }
+
     fn is_human(&self) -> bool {
         self.actor == crate::conversations::Actor::LocalHuman.to_stored()
     }
@@ -1265,15 +1304,15 @@ impl FrozenInput {
         {
             // The admitted version is no longer the current one: it takes the room of the oldest
             // captured messages it needs.
-            let mut room = CaptureRoom::TURN.after(&window.messages);
-            while !room.take(trigger.body.len()) {
+            let mut room = CaptureRoom::TURN.after(&window.messages)?;
+            while !room.take(trigger.capture_bytes()?) {
                 if window.messages.is_empty() {
                     return Err(WorkbenchError::InvalidInput(
                         "The queued message exceeds what one turn can capture.".into(),
                     ));
                 }
                 let oldest = window.messages.remove(0);
-                room.release(&oldest);
+                room.release(&oldest)?;
                 window.omitted.add(&(oldest.id, oldest.version), &received);
             }
             window.messages.push(trigger);
@@ -1455,7 +1494,7 @@ impl FrozenInput {
                     &link.conversation_id,
                     "",
                     &HashSet::new(),
-                    CaptureRoom::TURN.after(&self.manifest.messages),
+                    CaptureRoom::TURN.after(&self.manifest.messages)?,
                 )?;
                 let parent_delivered = match &start {
                     SideChatStart::Fork { parent_thread_id } => connection
@@ -1488,6 +1527,7 @@ impl FrozenInput {
                                 author: Some(CapturedPerson::from_row(row, 1)?),
                                 attachments: Vec::new(),
                                 excerpt_replies: Vec::new(),
+                                viewer_contexts: Vec::new(),
                                 ask_answer: false,
                             })
                         },
@@ -1631,7 +1671,7 @@ fn capture_messages(
 ) -> Result<CapturedWindow, WorkbenchError> {
     let trigger_bytes: Option<i64> = connection
         .query_row(
-            "SELECT length(CAST(v.body AS BLOB)) FROM messages m
+            "SELECT length(CAST(v.body AS BLOB)) + COALESCE((SELECT SUM(length(CAST(vc.context AS BLOB))) FROM message_viewer_contexts vc WHERE vc.message_id=m.id),0) FROM messages m
              JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
              WHERE m.id=?1 AND m.conversation_id=?2",
             [trigger_message_id, conversation_id],
@@ -1649,7 +1689,7 @@ fn capture_messages(
     let mut query = connection.prepare(
         "SELECT m.id,m.version,v.actor,v.body,p.is_self,p.label,
                 EXISTS(SELECT 1 FROM agent_asks k WHERE k.run_id=m.id),
-                length(CAST(v.body AS BLOB)) FROM messages m
+                length(CAST(v.body AS BLOB)) + COALESCE((SELECT SUM(length(CAST(vc.context AS BLOB))) FROM message_viewer_contexts vc WHERE vc.message_id=m.id),0) FROM messages m
          JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
          JOIN people p ON p.id=v.person_id
          WHERE m.conversation_id=?1
@@ -1680,6 +1720,7 @@ fn capture_messages(
             author: Some(CapturedPerson::from_row(row, 4)?),
             attachments: Vec::new(),
             excerpt_replies: Vec::new(),
+            viewer_contexts: Vec::new(),
             ask_answer: row.get(6)?,
         });
     }
@@ -1692,6 +1733,10 @@ fn capture_messages(
     for message in &mut messages {
         message.attachments = attachments.remove(&message.id).unwrap_or_default();
         message.excerpt_replies = replies.remove(&message.id).unwrap_or_default();
+        message.viewer_contexts = crate::plugins::ask_context::list(
+            connection,
+            crate::attachments::Holder::Message(&message.id),
+        )?;
     }
     Ok(CapturedWindow { messages, omitted })
 }
@@ -2106,8 +2151,10 @@ pub(super) fn freeze_prepared(
     // first, so only the owner's own turn is refused for an auto review the model's provider
     // does not offer.
     let settings = super::persistence::settings(&state.store)?;
-    let preferences =
-        crate::conversations::preferences::for_conversation(&state.store.connection, conversation_id)?;
+    let preferences = crate::conversations::preferences::for_conversation(
+        &state.store.connection,
+        conversation_id,
+    )?;
     let provider = configuration.model.provider;
     let access = if another_persons_request {
         settings
@@ -3284,6 +3331,9 @@ fn untrusted_entries(
                 attachments,
             ));
         }
+        if !message.viewer_contexts.is_empty() {
+            entry["viewer_contexts"] = serde_json::json!(message.viewer_contexts);
+        }
         entry
     };
     // A side chat's context start (SPEC-033 REQ-255): the parent's title and the excerpt, and on
@@ -3316,6 +3366,15 @@ fn untrusted_entries(
         .collect();
     if !background.is_empty() {
         entries.push(("peerspec_discussion", serde_json::to_string(&background)?));
+    }
+    if let Some(trigger) = manifest
+        .trigger_message()
+        .filter(|message| !message.viewer_contexts.is_empty())
+    {
+        entries.push((
+            "peerspec_viewer_request",
+            serde_json::to_string(&trigger.viewer_contexts)?,
+        ));
     }
     if let Some(files) = attachments::trigger_entry(manifest, attachments) {
         entries.push(("peerspec_attachments", files));
@@ -4185,6 +4244,7 @@ Later.
             author: Some(author),
             attachments: Vec::new(),
             excerpt_replies: Vec::new(),
+            viewer_contexts: Vec::new(),
             ask_answer: false,
         };
         let anna = CapturedPerson::Other {
@@ -4442,6 +4502,136 @@ Later.
         let associated = input.manifest.read_extensions(&app.core, true).unwrap();
         assert!(associated.note().unwrap().contains("Flow note."));
         assert_eq!(associated.servers(Path::new("/copy")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn private_viewer_context_is_frozen_as_untrusted_input_and_activates_its_document_tools() {
+        use crate::plugins::ask_context::{self, ViewerRequestContext, ViewerSourceSelection};
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        crate::plugins::test_support::install_program(
+            &app,
+            &fixture.root,
+            "flow",
+            "Flow",
+            ".demo.yaml",
+        );
+        let selected = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        let context = ViewerRequestContext {
+            plugin_id: "flow".into(),
+            relative_path: "models/orders.demo.yaml".into(),
+            source_revision: "original-revision".into(),
+            label: "Order".into(),
+            selection: ViewerSourceSelection::Passage {
+                quote: "order: original".into(),
+                before: "".into(),
+                after: "\n".into(),
+            },
+            instructions: Some("[sel=L17 view=list] Exact original selection".into()),
+        };
+        ask_context::append(
+            &app.writer().unwrap().store.connection,
+            crate::attachments::Holder::Message(&selected.id),
+            &[context.clone()],
+        )
+        .unwrap();
+        let input = frozen_input(&fixture, &app, AgentActionIntent::Answer);
+        assert_eq!(
+            input.manifest.trigger_message().unwrap().body,
+            selected.body
+        );
+        let active = input.manifest.read_extensions(&app.core, true).unwrap();
+        assert!(active.note().unwrap().contains("Flow note."));
+        assert_eq!(active.servers(Path::new("/copy")).unwrap().len(), 1);
+        // Admission owns the original metadata even if the source-side rows later change.
+        app.writer().unwrap().store.connection.execute("UPDATE message_viewer_contexts SET context=json_set(context,'$.instructions','Later context') WHERE message_id=?1", [&selected.id]).unwrap();
+        let capture = build(
+            &fixture.root.join("state"),
+            &uuid::Uuid::new_v4().to_string(),
+            input,
+            None,
+            None,
+            &Cancellation::new(),
+            &|| Ok(()),
+        )
+        .unwrap();
+        capture
+            .write_turn_context(
+                &Continuation::new_context(),
+                false,
+                true,
+                &[],
+                crate::agent::InputSupport::Supported,
+            )
+            .unwrap();
+        let sent = capture
+            .additional_context(EditingMeans::ConfinedCommands, None)
+            .unwrap();
+        assert_eq!(sent["peerspec_viewer_request"]["kind"], "untrusted");
+        let private: serde_json::Value =
+            serde_json::from_str(sent["peerspec_viewer_request"]["value"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(
+            private[0]["instructions"],
+            "[sel=L17 view=list] Exact original selection"
+        );
+        assert_eq!(private[0]["selection"]["quote"], "order: original");
+        assert!(!capture.turn_prompt().unwrap().contains("sel=L17"));
+        let restored = capture.frozen().unwrap();
+        assert_eq!(
+            restored.trigger_message().unwrap().viewer_contexts,
+            vec![context]
+        );
+        // The same frozen metadata accompanies an earlier message when a fresh turn replays it.
+        let mut restored = turn_context(&capture.directory).unwrap();
+        restored.action.trigger_message_id = "another-message".into();
+        let entries = untrusted_entries(&restored, &capture.attachments_directory()).unwrap();
+        let background = entries
+            .iter()
+            .find(|(name, _)| *name == "peerspec_discussion")
+            .unwrap();
+        let background: serde_json::Value = serde_json::from_str(&background.1).unwrap();
+        assert_eq!(
+            background[0]["viewer_contexts"][0]["selection"]["quote"],
+            "order: original"
+        );
+    }
+
+    #[test]
+    fn private_viewer_context_consumes_the_messages_capture_budget() {
+        use crate::plugins::ask_context::{self, ViewerRequestContext, ViewerSourceSelection};
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let selected = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        let context = ViewerRequestContext {
+            plugin_id: "flow".into(),
+            relative_path: "orders.demo.yaml".into(),
+            source_revision: "original".into(),
+            selection: ViewerSourceSelection::Document,
+            label: "Order".into(),
+            instructions: Some("x".repeat(MAX_CAPTURED_BYTES)),
+        };
+        let state = app.writer().unwrap();
+        ask_context::append(
+            &state.store.connection,
+            crate::attachments::Holder::Message(&selected.id),
+            &[context],
+        )
+        .unwrap();
+        let captured = capture_messages(
+            &state.store.connection,
+            &fixture.conversation_id,
+            &selected.id,
+            &HashSet::new(),
+            CaptureRoom::TURN,
+        );
+        assert!(matches!(captured, Err(WorkbenchError::InvalidInput(_))));
     }
 
     #[test]
