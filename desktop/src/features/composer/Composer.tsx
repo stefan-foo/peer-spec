@@ -4,7 +4,6 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -36,6 +35,7 @@ import { runAppCommand } from "../../app/appCommands";
 import { currentPlatform, keyLabel, shiftedKeyLabel, shortcutLabel } from "../../theme/platform";
 import {
   canSteerNow,
+  canSteerTurn,
   attachmentsBlockedReason,
   hasContent,
   hasDiscussionTurn,
@@ -318,7 +318,6 @@ export function Composer({
   const stopping = snapshot.stopping || snapshot.state?.stop_requested === true;
   const steerUnavailable = stopping ? "The agent is stopping" : followUps.steerUnavailable;
   const steerable = canSteerNow(advice, snapshot, steerUnavailable);
-  const steeringHintId = useId();
 
   const stop = () => {
     if (compacting) session.cancelCompaction();
@@ -588,16 +587,6 @@ export function Composer({
             setReturnedFocus((count) => count + 1);
           }}
         />
-        {steerable && (
-          <div className="composer-steering-hint" id={steeringHintId}>
-            <span>
-              <kbd>{enterKey}</kbd> to steer
-            </span>
-            <span>
-              <kbd>{queueShortcut}</kbd> to queue
-            </span>
-          </div>
-        )}
         <div className="composer-input-host">
           <SkillInput
             editor={session}
@@ -605,9 +594,12 @@ export function Composer({
             disabled={!snapshot.loaded}
             readOnly={busy}
             label="Message"
-            describedBy={steerable ? steeringHintId : undefined}
             suggestedPrompt={snapshot.to.kind === "own_agent" && !running ? suggestedPrompt : null}
-            placeholder={placeholder ?? placeholderFor(snapshot)}
+            placeholder={
+              canSteerTurn(snapshot, steerUnavailable)
+                ? `${enterKey} to steer · ${queueShortcut} to queue`
+                : (placeholder ?? placeholderFor(snapshot))
+            }
             catalog={(operationId) => discoverSkills(operationId, owner, chosen?.provider ?? null)}
             catalogKey={chosen?.provider ?? ""}
             focusRequest={focusRequest + returnedFocus}

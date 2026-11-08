@@ -135,8 +135,11 @@ function workStepMarkup(step: WorkLineModel["steps"][number], active: boolean): 
               `<div class="work-subagent"><span>Subagent</span><code>${escapeText(agent.threadId)}</code><small>${escapeText(agent.status)}</small></div>`,
           )
           .join("")}</div>`;
-  const response =
-    thought || commentary || step.detail === null
+  const command = step.kind === "Command";
+  const commandCompletion = step.completion === "In progress" ? "" : completion;
+  const response = command
+    ? `<details class="work-response work-tool"><summary><span>${escapeText(step.verb)}</span>${commandCompletion}</summary><pre>${escapeText(step.label)}${step.detail === null ? "" : `\n\n${escapeText(step.detail)}`}</pre></details>`
+    : thought || commentary || step.detail === null
       ? ""
       : `<details class="work-response work-tool"><summary>${text}${completion}</summary><pre>${escapeText(step.detail)}</pre></details>`;
   const classes = [
@@ -176,7 +179,7 @@ function fixedProblems(correction: RunCorrection): string {
 }
 
 /**
- * A running turn's disclosure below its name, "Starting…" while the provider starts the turn and
+ * A running turn's status below its name, "Starting…" while the provider starts the turn and
  * "Cooking…" after, or what an automatic fix does ("Fixing problems (attempt 1 of 3)"); "Waiting for
  * you" while a question or approval waits for the person. No clock is invented before a step has
  * begun, and none runs while the turn waits for the person.
@@ -194,21 +197,19 @@ function runningSummary(model: WorkLineModel): string {
       : fixing === null
         ? "Cooking…"
         : `Fixing ${fixedProblems(fixing)}`;
-  return `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${label}</span>${clock}</span></p>`;
+  return `<p class="discussion-work-summary"><span class="discussion-work-status"><span class="discussion-work-label">${label}</span>${clock}</span></p>`;
 }
 
 /**
- * The work of an agent turn: the steps it reported, hidden until the renderer's toggle opens them. While
- * the turn starts the toggle is "Starting…", then while it runs "Cooking… ‹clock›" below the agent's name; the clock counts from
- * the first reported step and the renderer ticks it. Progress text stays visible below the folded work.
- * Once the turn settled the toggle is the name line's
- * metadata ({@link workMeta}) instead. `runId` names the container, which the renderer remembers open.
+ * The owner's reported work stays visible in order, with per-command disclosures. The status is
+ * "Starting…", then "Cooking… ‹clock›" below the agent's name; the clock counts from the first
+ * reported step and the renderer ticks it. Once settled, duration joins the name-line metadata.
  * The status span is the one polite announcement; the ticking clock stays out of it.
  *
  * A turn that ended with an error (`model.failure`) is the line's failed state in the same place: the
- * toggle reads "Failed" instead of "Cooking…" (the renderer opens it by itself and colours it), and the
+ * status reads "Failed" instead of "Cooking…", and the
  * last row is the error with `actions`. A stopped turn (`model.stopped`) is a neutral muted line in the
- * same place, "Stopped after 41s", which is the steps' toggle when it reported any, with the partial
+ * same place, "Stopped after 41s", with the partial
  * answer it kept muted below; it is not a failure.
  */
 function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFailureAction[] = []): string {
@@ -234,7 +235,7 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
   const summary = model.active
     ? runningSummary(model)
     : settledLabel !== null
-      ? `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${escapeText(settledLabel)}</span></span></p>`
+      ? `<p class="discussion-work-summary"><span class="discussion-work-status"><span class="discussion-work-label">${escapeText(settledLabel)}</span></span></p>`
       : "";
   // The streamed answer is the core's rendering of its Markdown, which the renderer sanitizes like a
   // message. A stopped turn keeps its partial answer, muted below its line (`.is-stopped + …`).
@@ -287,16 +288,13 @@ export function transcriptWorkUpdates(
 
 /**
  * The name-line metadata of an agent answer: the model, its reasoning level and, once the turn settled
- * with reported steps, how long it worked ("Sonnet 5.5 · Low · Worked for 1m 12s", SPEC-034 D5), which
- * the renderer turns into the toggle of the steps and the agent's earlier messages. An answer
- * whose work was placed before steering keeps this metadata as text; the separate work article
- * owns its disclosure.
+ * with reported steps, how long it worked ("Sonnet 5.5 · Low · Worked for 1m 12s", SPEC-034 D5).
  */
-function workMeta(meta: string, model: WorkLineModel, toggle = true): string {
+function workMeta(meta: string, model: WorkLineModel): string {
   if (model.active || !model.visible || model.stopped !== null)
     return `<span class="discussion-message-meta">${escapeText(meta)}</span>`;
   const text = model.elapsed === null ? meta : `${meta} · Worked for ${model.elapsed}`;
-  return `<span class="discussion-message-meta${toggle ? " discussion-work-toggle" : ""}">${escapeText(text)}</span>`;
+  return `<span class="discussion-message-meta">${escapeText(text)}</span>`;
 }
 
 /** Consecutive messages of one author within this many minutes are one run (REQ-113.1). */
@@ -662,10 +660,10 @@ function messageMarkup(
   const replying = agent && shared ? replyingLabel(message, byId) : null;
   const replyingMarkup =
     replying === null ? "" : `<span class="discussion-replying">${escapeText(replying)}</span>`;
-  const agentWork = work.get(message.id) ?? unknownWork;
+  const agentWork = (message.person.is_self ? work.get(message.id) : undefined) ?? unknownWork;
   const header =
     `<header title="${escapeText(authorTitle)}"><strong>${escapeText(author)}</strong>${replyingMarkup}` +
-    (model === null ? "" : workMeta(model, agentWork, !separateWork)) +
+    (model === null ? "" : workMeta(model, agentWork)) +
     `${syncMarkup}${label}</header>`;
   // A request or steer says where it stands in its own bubble (REQ-115.7, SPEC-020 D6); only the owner's
   // decision is a card under the message.
@@ -724,7 +722,7 @@ function peerTurnMarkup(turn: PeerAgentTurn): string {
   return (
     `<article class="discussion-message is-agent"><div class="discussion-bubble"><div class="discussion-message-body">` +
     `<div class="discussion-work is-running" id="work-peer-${escapeText(turn.key)}"><p class="discussion-work-summary">` +
-    `<span class="discussion-work-toggle" aria-hidden="true">${name} · <span class="discussion-work-label">Cooking</span>${clock}</span>` +
+    `<span class="discussion-work-status" aria-hidden="true">${name} · <span class="discussion-work-label">Cooking</span>${clock}</span>` +
     `<span class="visually-hidden" role="status">${name} is cooking</span></p><ol class="discussion-work-steps"></ol></div>` +
     `</div></div></article>`
   );
@@ -750,6 +748,7 @@ export function transcriptMarkup(
   const workBefore = new Map<string, string[]>();
   const separateWork = new Set<string>();
   for (const [runId, steeredMessages] of markers.steeredMessages ?? []) {
+    if (byId.get(runId)?.person.is_self === false) continue;
     const firstSteer = messages.find((message) => steeredMessages.includes(message.id));
     const live = markers.working?.runId === runId ? markers.working : null;
     const model = live?.work ?? work.get(runId);

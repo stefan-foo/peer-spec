@@ -1250,17 +1250,10 @@
   }
 
   // --- Agent work -----------------------------------------------------------------------------------------------
-  // An agent's work steps (`.discussion-work`, emitted with the steps hidden) are opened by a control the renderer
-  // makes of text the host emitted, because content carries no buttons: the line "Cooking… 0:42" while the turn runs,
-  // the model line of the answer once it has settled. The container's id names its message; the ones the person
-  // opened stay open across renders of the same document (`preservePosition`, which the host sets for it). The
-  // running clock counts from the instant in its `datetime`, so the host does not render again for it.
-  const openedWork = new Set();
-  // A reader may fold live work; a later failure still gets its own first automatic opening.
-  const shownRunningWork = new Set();
-  // At most the latest bounded update is retained for each live work element. Closed disclosures
-  // keep their live step DOM untouched until opened; the element's lifetime owns its deferred list.
+  // The owner's timeline stays inline. Per-command native disclosures retain their state during
+  // bounded updates. A staged structural refresh carries the latest evidence until it is installed.
   const pendingWorkSteps = new WeakMap();
+  const openedCommands = new Set();
   // A thought's or commentary's text arrives as the Markdown the core rendered (`div.work-text`, SPEC-034 D5): its
   // blocks and inline formatting are display-only too.
   const workStepTags = new Set([
@@ -1290,17 +1283,11 @@
     }
   }
 
-  function showWorkOpen(toggle, work, open) {
-    if (open) applyPendingWorkSteps(work);
-    work.classList.toggle("is-expanded", open);
-    toggle.setAttribute("aria-expanded", String(open));
-  }
-
   function workStepIdentity(step) {
     const identity = Array.from(step.classList).find(name => name.startsWith("work-step-"));
     if (identity) return identity;
     const header = step.querySelector(":scope > .work-tool > summary") ?? step;
-    return `${step.className}\n${header.querySelector(":scope > .work-verb")?.textContent ?? ""}\n${header.querySelector(":scope > code")?.textContent ?? header.querySelector(":scope > p")?.textContent ?? ""}`;
+    return `${step.className}\n${header.querySelector(":scope > .work-verb")?.textContent ?? ""}\n${header.querySelector(":scope > code")?.textContent ?? step.querySelector(":scope > .work-tool > pre")?.textContent?.split("\n\n")[0] ?? header.querySelector(":scope > p")?.textContent ?? ""}`;
   }
 
   function updateWorkText(node, text) {
@@ -1377,6 +1364,33 @@
     while (list.children.length > steps.length) list.lastElementChild.remove();
   }
 
+  // A settling turn can briefly leave the DOM while its posted answer and evidence load separately.
+  // Keep per-command choices for this document, even across that gap.
+  function retainWorkDisclosures(stage) {
+    let focusedKey = null;
+    documentRoot.querySelectorAll("article.is-agent.is-own .discussion-work").forEach(work => {
+      work.querySelectorAll(":scope > .discussion-work-steps > li").forEach(step => {
+        const details = step.querySelector(":scope > .work-tool");
+        if (!details) return;
+        const key = `${work.id}\n${workStepIdentity(step)}`;
+        if (details.open) openedCommands.add(key);
+        else openedCommands.delete(key);
+        if (document.activeElement === details.querySelector(":scope > summary")) focusedKey = key;
+      });
+    });
+    let focused = null;
+    stage.querySelectorAll("article.is-agent.is-own .discussion-work").forEach(work => {
+      work.querySelectorAll(":scope > .discussion-work-steps > li").forEach(step => {
+        const details = step.querySelector(":scope > .work-tool");
+        if (!details) return;
+        const key = `${work.id}\n${workStepIdentity(step)}`;
+        details.open = openedCommands.has(key);
+        if (focusedKey === key) focused = details.querySelector(":scope > summary");
+      });
+    });
+    return focused;
+  }
+
   function ownRunningWork(work, root, runID) {
     const body = work?.parentElement;
     const bubble = body?.parentElement;
@@ -1391,10 +1405,10 @@
   }
 
   function updateWorkClock(work, next) {
-    const clock = next.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle > time.discussion-work-clock");
+    const clock = next.querySelector(":scope > .discussion-work-summary > .discussion-work-status > time.discussion-work-clock");
     const start = clock?.getAttribute("datetime");
     if (!start || !Number.isFinite(Date.parse(start))) return;
-    const toggle = work.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle");
+    const toggle = work.querySelector(":scope > .discussion-work-summary > .discussion-work-status");
     if (!toggle) return;
     const existing = toggle.querySelector(":scope > time.discussion-work-clock");
     if (existing) {
@@ -1457,12 +1471,12 @@
     const next = stage.firstElementChild;
     const interim = next?.nextElementSibling;
     if (!next?.matches("div.discussion-work.is-running") || next.id !== work.id
-      || !next.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle")
+      || !next.querySelector(":scope > .discussion-work-summary > .discussion-work-status")
       || stage.children.length > (interim ? 2 : 1)
       || (interim && !interim.matches("div.discussion-work-interim"))) return false;
     const steps = next.querySelector(":scope > ol.discussion-work-steps");
     if (!steps || Array.from(steps.children).some(step => step.tagName !== "LI")) return false;
-    const clock = next.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle > time.discussion-work-clock");
+    const clock = next.querySelector(":scope > .discussion-work-summary > .discussion-work-status > time.discussion-work-clock");
     if (clock && !Number.isFinite(Date.parse(clock.getAttribute("datetime") ?? ""))) return false;
     // Work is display-only text, notices and command disclosures, without links, references,
     // application-owned identities or executable attributes. A file citation in a rendered thought keeps its words
@@ -1493,51 +1507,16 @@
       installCopyControls(interim);
       patchInterim(preview, interim);
     } else previousInterim?.remove();
-    const message = work.parentElement.parentElement.parentElement;
-    installWorkToggle(message, work);
+    applyPendingWorkSteps(work);
     updateWorkClocks(documentRoot);
     return true;
   };
-
-  function installWorkToggle(message, work) {
-    const toggle = work.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle")
-      ?? message.querySelector(":scope > .discussion-bubble > header > .discussion-work-toggle");
-    if (!toggle) return;
-    const steps = pendingWorkSteps.get(work) ?? work.querySelector(":scope > .discussion-work-steps");
-    if (!steps?.querySelector(":scope > li")) {
-      if (work.classList.contains("is-expanded")) applyPendingWorkSteps(work);
-      delete toggle.peerSpecWork;
-      toggle.removeAttribute("role");
-      toggle.removeAttribute("tabindex");
-      toggle.removeAttribute("aria-expanded");
-      work.classList.remove("is-expanded");
-      openedWork.delete(work.id);
-      return;
-    }
-    toggle.peerSpecWork = work;
-    toggle.setAttribute("role", "button");
-    toggle.tabIndex = 0;
-    // A failed turn needs the person and a stopped one shows how far it got (SPEC-034 D5), so their work
-    // opens by itself the first time it is shown; a fold is kept.
-    if (work.matches("div.discussion-work.is-running") && !shownRunningWork.has(work.id)) {
-      shownRunningWork.add(work.id);
-      openedWork.add(work.id);
-    }
-    if ((ownFailedWork(message, work) || work.matches("div.discussion-work.is-stopped")) && !shownOpenedWork.has(work.id)) {
-      shownOpenedWork.add(work.id);
-      openedWork.add(work.id);
-    }
-    showWorkOpen(toggle, work, openedWork.has(work.id));
-  }
 
   // The failed state of the person's own agent turn that has not answered (`.discussion-work.is-failed` in the
   // turn's article, which has no message id yet): "Failed" and the error as its last row, with the actions the
   // host offers as `span.discussion-work-action` marked `action-<name>`. Content carries no buttons, so the
   // renderer makes them; a click posts runFailureAction for the run the element names, and the host acts on it.
   const failureActionNames = ["retry", "newSession", "openSettings", "dismiss"];
-  // Failed and stopped work the renderer opened by itself, so a fold the person made is kept.
-  const shownOpenedWork = new Set();
-
   function ownFailedWork(message, work) {
     return work.matches("div.discussion-work.is-failed[id^='work-']")
       && message.matches("article.discussion-message.is-agent.is-own") && message.id === ""
@@ -1572,39 +1551,16 @@
     window.peerSpecPostToHost("runFailureAction", { generation: sourceGeneration, runID, action });
   });
 
-  function installWorkToggles(root) {
+  function installWork(root) {
     root.querySelectorAll(":scope > .discussion-transcript > article.discussion-message").forEach(message => {
       const work = message.querySelector(":scope > .discussion-bubble > .discussion-message-body > .discussion-work");
       if (!work) return;
-      installWorkToggle(message, work);
+      applyPendingWorkSteps(work);
       installFailureActions(message, work);
       installLookPictures(message, work);
     });
     updateWorkClocks(root);
   }
-
-  function toggleWork(toggle) {
-    const work = toggle.peerSpecWork;
-    if (!work) return;
-    const open = !work.classList.contains("is-expanded");
-    showWorkOpen(toggle, work, open);
-    if (open) openedWork.add(work.id);
-    else openedWork.delete(work.id);
-  }
-
-  const workToggleOf = event => event.target instanceof Element ? event.target.closest(".discussion-work-toggle") : null;
-  documentRoot.addEventListener("click", event => {
-    const toggle = workToggleOf(event);
-    if (toggle) toggleWork(toggle);
-  });
-  documentRoot.addEventListener("keydown", event => {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-    const toggle = workToggleOf(event);
-    if (!toggle) return;
-    event.preventDefault();
-    toggleWork(toggle);
-  });
 
   // A message's time in its hover row reads relative to now ("5 minutes ago"); the host gives the instant
   // (`datetime`) and the full date and time (`title`). The words are drawn when the row shows (the pointer enters the
@@ -1714,16 +1670,15 @@
     if (generation !== renderGeneration) return { generation, superseded: true };
     installCopyControls(stage);
     if (!preservePosition) {
-      openedWork.clear();
-      shownRunningWork.clear();
-      shownOpenedWork.clear();
       openedDisclosures.clear();
+      openedCommands.clear();
     }
     else carryRunningWork(stage);
     stage.querySelectorAll("details.discussion-question-answer, details.discussion-side-chats-more").forEach(card => {
       card.open = openedDisclosures.has(card.id);
     });
-    installWorkToggles(stage);
+    installWork(stage);
+    const focusedCommand = preservePosition ? retainWorkDisclosures(stage) : null;
     installSuggestedReplies(stage);
     installAttachments(stage);
     installQuoteCards(stage);
@@ -1750,20 +1705,14 @@
     renderedSourceBlocks = Array.from(stage.children, (node, index) => ({ node, key: blockKeys[index] }));
     const content = document.createDocumentFragment();
     while (stage.firstChild) content.appendChild(stage.firstChild);
-    // A work toggle that had focus is replaced with the rest of the transcript and takes focus again.
-    const focusedWork = document.activeElement?.closest?.(".discussion-work-toggle")?.peerSpecWork?.id;
     const focusedQuestion = preservePosition
       ? document.activeElement?.closest?.("details.discussion-question-answer > summary")?.parentElement?.id
       : null;
     documentRoot.replaceChildren(content);
     restoreMessageSelection(retainedMessageSelection);
+    focusedCommand?.focus({ preventScroll: true });
     if (focusedQuestion) {
       document.getElementById(focusedQuestion)?.querySelector(":scope > summary")?.focus({ preventScroll: true });
-    }
-    if (focusedWork) {
-      for (const toggle of documentRoot.querySelectorAll(".discussion-work-toggle")) {
-        if (toggle.peerSpecWork?.id === focusedWork) toggle.focus({ preventScroll: true });
-      }
     }
     invalidateSourceElements();
     // The pointer target was an element of the replaced document; the mode itself stays.

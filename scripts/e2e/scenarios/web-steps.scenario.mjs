@@ -72,12 +72,11 @@ export async function run(app) {
   // On by default: both web tools are offered and the work line lists what the agent searched and fetched.
   const [first] = toolLists(log);
   if (!first.includes("WebSearch") || !first.includes("WebFetch")) throw new StepFailure(`The first turn offered ${first.join(",")}; expected WebSearch and WebFetch.`);
-  await window.evaluateInFrame(TRANSCRIPT, `document.querySelector(".discussion-work-toggle").click()`);
   await window.waitUntil("the work steps to list the query and the address", async () => window.evaluateInFrame(TRANSCRIPT, `(() => {
-    const steps = document.querySelector(".discussion-work.is-expanded .discussion-work-steps")?.innerText ?? "";
+    const steps = document.querySelector(".discussion-work .discussion-work-steps")?.innerText ?? "";
     return steps.includes(${JSON.stringify(QUERY)}) && steps.includes(${JSON.stringify(URL_FETCHED)});
   })()`).catch(() => false), { timeout: 30_000 });
-  const steps = await window.evaluateInFrame(TRANSCRIPT, `document.querySelector(".discussion-work.is-expanded .discussion-work-steps").innerText`);
+  const steps = await window.evaluateInFrame(TRANSCRIPT, `document.querySelector(".discussion-work .discussion-work-steps").innerText`);
   if (!/Searched the web/.test(steps) || !/Fetched/.test(steps)) throw new StepFailure(`The work steps read ${JSON.stringify(steps)}; expected "Searched the web" and "Fetched".`);
   await window.screenshot("01-web-steps-light");
   await window.setAppearance("Dark");

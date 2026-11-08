@@ -243,24 +243,15 @@ body {
 .person-5 { --person: var(--person-5, LinkText); }
 .person-6 { --person: var(--person-6, LinkText); }
 .person-7 { --person: var(--person-7, LinkText); }
-/* An agent's work: the steps on a thin hairline under the name, opened by a toggle the renderer makes of the
-   "Cooking… 0:42" line (while the turn runs) or of the name line's metadata (once it settled). */
+/* The owner's timeline stays visible; individual command details are independently folded. */
 .discussion-work-summary { font-size: 12px; line-height: 1.5; color: color-mix(in srgb, CanvasText 60%, Canvas); }
-.discussion-work-toggle[role="button"] { cursor: default; border-radius: 3px; }
-.discussion-work-toggle[role="button"]:hover { color: CanvasText; }
-.discussion-work-toggle[role="button"]:focus-visible { outline: 2px solid LinkText; outline-offset: 2px; }
-.discussion-work-toggle[aria-expanded]::after {
-  content: ""; display: inline-block; width: 4px; height: 4px; margin: 0 2px 1px 5px;
-  border-top: 1.5px solid currentColor; border-right: 1.5px solid currentColor; transform: rotate(45deg);
-}
-.discussion-work-toggle[aria-expanded="true"]::after { transform: rotate(135deg); }
 .discussion-work-clock { font-variant-numeric: tabular-nums; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .discussion-work-steps {
-  display: none; gap: 10px; list-style: none; font-size: 12px;
+  display: grid; gap: 6px; list-style: none; font-size: 12px;
   border-left: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); color: color-mix(in srgb, CanvasText 60%, Canvas);
 }
-.discussion-work.is-expanded .discussion-work-steps { display: grid; }
+.discussion-work-steps:empty { display: none; }
 /* The streamed answer is laid out as the posted message will be: the blocks of its body, the last one without a margin. */
 .discussion-work-interim { overflow-wrap: anywhere; }
 .discussion-work.is-stopped + .discussion-work-interim { color: color-mix(in srgb, CanvasText 60%, Canvas); }
@@ -301,7 +292,7 @@ body {
 .work-look-image.is-failed { width: 120px; height: 90px; }
 .work-look-image.is-failed img { display: none; }
 .discussion-work-steps .work-response { flex: 1 1 100%; min-width: 0; }
-.work-tool > summary { display: flex; gap: 6px; align-items: baseline; padding: 5px 8px; cursor: pointer; list-style: none; border-radius: 5px; background: color-mix(in srgb, CanvasText 4%, Canvas); }
+.work-tool > summary { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; cursor: pointer; list-style: none; border-radius: 3px; }
 .work-tool > summary::-webkit-details-marker { display: none; }
 .work-tool > summary::before { content: "›"; flex: none; }
 .work-tool[open] > summary::before { content: "⌄"; }
@@ -317,7 +308,6 @@ body {
 /* The failed state of your agent's turn: "Failed" and the error in the error colour, no icon; the renderer's
    Retry, Open settings and Dismiss under the error, quiet text buttons whose labels line up with it. */
 .discussion-work.is-failed .discussion-work-summary,
-.discussion-work.is-failed .discussion-work-toggle[role="button"]:hover,
 .discussion-work-steps li.work-failure p.work-text { color: var(--error-accent); }
 /* The error and its actions each take the row's whole width: beside each other the error would be squeezed. */
 .discussion-work-steps li.work-failure p.work-text { flex-basis: 100%; font-style: normal; }

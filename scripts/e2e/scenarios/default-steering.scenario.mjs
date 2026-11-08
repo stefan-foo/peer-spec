@@ -1,4 +1,4 @@
-// Real composer shortcuts during a held turn; the hint stays outside editable/submitted text.
+// Real composer shortcuts during a held turn; the placeholder never becomes draft text.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -8,7 +8,7 @@ import { ask, installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject, openFixtureDocument, PANEL_THREAD } from "./fixture-project.mjs";
 
 export const name = "default-steering";
-export const description = "Enter and Send steer; Ctrl+Enter and Ctrl+Send queue; the shortcut card is not draft text or a Tab completion, and delivered steering stays after existing work through completion";
+export const description = "Enter and Send steer; Ctrl+Enter and Ctrl+Send queue; shortcuts appear only in the empty field's placeholder, never as draft text or a Tab completion, and delivered steering stays after existing work through completion";
 
 const COMPOSER = `${PANEL_THREAD} .composer`;
 const SEND = `${COMPOSER} button[aria-label="Send"]`;
@@ -20,6 +20,23 @@ async function typeDraft(window, text) {
   await window.click(FIELD);
   await window.type(text);
   await window.waitUntil("Send enabled", () => window.evaluate(`document.querySelector(${JSON.stringify(SEND)})?.disabled === false`));
+}
+
+async function screenshotComposer(window, state) {
+  for (const appearance of ["Light", "Dark"]) {
+    await window.setAppearance(appearance);
+    for (const [width, height] of [[1200, 800], [900, 600]]) {
+      await window.emulateViewport(width, height);
+      const fits = await window.evaluate(`(() => {
+        const field = document.querySelector(${JSON.stringify(FIELD)}).getBoundingClientRect();
+        const box = document.querySelector(${JSON.stringify(`${COMPOSER} .composer-box`)}).getBoundingClientRect();
+        return field.left >= box.left && field.right <= box.right && field.top >= box.top && field.bottom <= box.bottom;
+      })()`);
+      if (!fits) throw new StepFailure(`The ${state} field overflows the composer at ${String(width)} px.`);
+      await window.screenshot(`01-${state}-${appearance.toLowerCase()}-${String(width)}`);
+    }
+  }
+  await window.emulateViewport(1200, 800);
 }
 
 async function assertWorkBeforeSteer(window, text) {
@@ -46,34 +63,30 @@ export async function run(app) {
   await openDiscussionRow(window, "Start work for steering");
   await window.waitUntil("the provider ready", async () => (await invoke(window, "run_work_steps", { run_id: turn.submission_id })).length > 0, { timeout: 30_000 });
 
+  await window.waitUntil("steering shortcuts in the placeholder", () => window.evaluate(`(() => {
+    const field = document.querySelector(${JSON.stringify(FIELD)});
+    return field?.placeholder.includes("Enter to steer") && field.placeholder.includes("Ctrl+Enter to queue");
+  })()`));
   await window.click(FIELD);
   await window.press("Tab");
-  const empty = await window.evaluate(`document.querySelector(${JSON.stringify(FIELD)}).value`);
-  if (empty !== "") throw new StepFailure(`Tab inserted text during work: ${JSON.stringify(empty)}`);
+  const empty = await window.evaluate(`(() => {
+    const field = document.querySelector(${JSON.stringify(FIELD)});
+    return { value: field.value, placeholderShown: field.matches(':placeholder-shown'), card: document.querySelector(${JSON.stringify(HINT)}) !== null };
+  })()`);
+  if (empty.value !== "" || !empty.placeholderShown || empty.card) {
+    throw new StepFailure(`The empty composer lost its placeholder or Tab inserted text: ${JSON.stringify(empty)}`);
+  }
+  await screenshotComposer(window, "empty");
   await typeDraft(window, QUEUED);
-  await window.waitForSelector(HINT);
   await window.press("Tab");
   const draft = await window.evaluate(`(() => {
     const field = document.querySelector(${JSON.stringify(FIELD)});
-    const hint = document.querySelector(${JSON.stringify(HINT)});
-    return { value: field.value, hint: hint.textContent, described: field.getAttribute('aria-describedby') === hint.id, editable: hint.matches('textarea, input, [contenteditable=true]') };
+    return { value: field.value, placeholderShown: field.matches(':placeholder-shown'), card: document.querySelector(${JSON.stringify(HINT)}) !== null };
   })()`);
-  if (draft.value !== QUEUED || !draft.hint.includes("Enter to steer") || !draft.hint.includes("Ctrl+Enter to queue") || !draft.described || draft.editable) {
-    throw new StepFailure(`Shortcut hint or draft incorrect: ${JSON.stringify(draft)}`);
+  if (draft.value !== QUEUED || draft.placeholderShown || draft.card) {
+    throw new StepFailure(`The typed composer still shows shortcut help or changed the draft: ${JSON.stringify(draft)}`);
   }
-  for (const appearance of ["Light", "Dark"]) {
-    await window.setAppearance(appearance);
-    await window.screenshot(`01-hint-${appearance.toLowerCase()}`);
-  }
-  await window.emulateViewport(900, 600);
-  const fits = await window.evaluate(`(() => {
-    const hint = document.querySelector(${JSON.stringify(HINT)}).getBoundingClientRect();
-    const box = document.querySelector(${JSON.stringify(`${COMPOSER} .composer-box`)}).getBoundingClientRect();
-    return hint.left >= box.left && hint.right <= box.right && hint.bottom <= box.bottom;
-  })()`);
-  if (!fits) throw new StepFailure("The hint overflows the composer at minimum window size.");
-  await window.screenshot("02-hint-minimum");
-  await window.emulateViewport(1200, 800);
+  await screenshotComposer(window, "typed");
   await window.click(FIELD);
   await window.press("Enter", { ctrl: true });
   await window.waitUntil("Ctrl+Enter queued the message", () => window.evaluate(`document.querySelector('ul[aria-label="Follow-ups"]')?.textContent.includes(${JSON.stringify(QUEUED)}) === true`));

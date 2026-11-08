@@ -84,8 +84,7 @@ export async function run(app) {
   }
 
   // SCN-428: the reasoning summary reads without Markdown markers under the opened work line, rendered (SPEC-034).
-  await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work.is-expanded") === null && document.querySelector(".discussion-work-toggle").click()`);
-  await window.waitUntil("the reasoning step", async () => window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work.is-expanded .work-thought") !== null`), { timeout: 30_000 });
+  await window.waitUntil("the reasoning step", async () => window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work .work-thought") !== null`), { timeout: 30_000 });
   const reasoning = await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work .work-thought .work-text").innerText`);
   const bold = await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work .work-thought .work-text strong")?.textContent ?? null`);
   if (!reasoning.startsWith("Checking the retry rules") || !reasoning.includes("The timeout rule applies to every attempt.") || /[*`#]/.test(reasoning) || bold !== "Checking the retry rules") {
@@ -128,12 +127,11 @@ export async function run(app) {
   if (!/ · Worked for \d/.test(meta) || body.includes(COMMENTARY)) {
     throw new StepFailure(`The posted answer's name line reads ${JSON.stringify(meta)} and its body ${JSON.stringify(body)}.`);
   }
-  // The steps opened while the turn ran stay open on the posted answer; open them otherwise.
-  await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work.is-expanded") === null && document.querySelector("${ANSWER_ARTICLE} .discussion-work-toggle").click()`);
-  await window.waitUntil("the commentary row", async () => window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work.is-expanded .work-commentary") !== null`), { timeout: 30_000 });
+  // Commentary remains inline on the posted answer without opening another disclosure.
+  await window.waitUntil("the commentary row", async () => window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work .work-commentary") !== null`), { timeout: 30_000 });
   const row = await window.evaluateInFrame(TRANSCRIPT_FRAME, `(() => {
-    const rows = [...document.querySelectorAll(".discussion-work.is-expanded .discussion-work-steps > li")];
-    const text = document.querySelector(".discussion-work.is-expanded .work-commentary .work-text");
+    const rows = [...document.querySelectorAll(".discussion-work .discussion-work-steps > li")];
+    const text = document.querySelector(".discussion-work .work-commentary .work-text");
     return { order: rows.map((row) => ({ commentary: row.classList.contains("work-commentary"), thought: row.classList.contains("work-thought") })), text: text.innerText, style: getComputedStyle(text).fontStyle };
   })()`);
   if (row.text !== COMMENTARY || row.style !== "normal" || !row.order[0]?.commentary || !row.order[1]?.thought) {

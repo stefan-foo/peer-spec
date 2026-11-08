@@ -63,13 +63,12 @@ export async function run(app) {
 
   // The settled work line lists the look with the stored picture's thumbnail.
   await window.waitUntil("the settled work control", () => window.evaluateInFrame(TRANSCRIPT, `(() => {
-    const toggle = document.querySelector(".discussion-work-toggle");
+    const toggle = document.querySelector(".discussion-work-status");
     if (toggle === null) return false;
-    if (!document.querySelector(".discussion-work.is-expanded")) toggle.click();
     return true;
   })()`).catch(() => false), { timeout: 20_000 });
   const row = await window.waitUntil("the look row with its thumbnail", async () => window.evaluateInFrame(TRANSCRIPT, `(() => {
-    const item = document.querySelector(".discussion-work.is-expanded li.work-look");
+    const item = document.querySelector(".discussion-work li.work-look");
     const button = item?.querySelector(":scope > button.work-look-image");
     const image = button?.querySelector("img");
     if (!image?.complete || image.naturalWidth === 0) return null;
