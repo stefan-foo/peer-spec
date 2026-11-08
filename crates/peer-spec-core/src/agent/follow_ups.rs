@@ -342,7 +342,17 @@ impl Workbench {
     /// as an ask beside that turn (`agent::asks`).
     pub fn queue_follow_up(
         &self,
+        request: FollowUpRequest,
+    ) -> Result<FollowUpReceipt, WorkbenchError> {
+        self.queue_follow_up_checked(request, &mut |_| Ok(()))
+    }
+
+    /// Keeps a follow-up with a caller's ownership check in the queue transaction, or in the
+    /// posting transaction when the turn ended. The check must only read the supplied connection.
+    pub(crate) fn queue_follow_up_checked(
+        &self,
         mut request: FollowUpRequest,
+        check: &mut dyn FnMut(&Connection) -> Result<(), WorkbenchError>,
     ) -> Result<FollowUpReceipt, WorkbenchError> {
         let submission = request.submission();
         submission.validate()?;
@@ -380,13 +390,12 @@ impl Workbench {
             };
             let steering = target
                 .map(|target| {
-                    PreparedSteering::prepare(&self.core)
-                        .map(|prepared| (target, prepared))
+                    PreparedSteering::prepare(&self.core).map(|prepared| (target, prepared))
                 })
                 .transpose()?;
             let committed = {
                 let _in_flight = self.agents.begin_submission(&request.submission_id);
-                self.commit_follow_up(&request, &submission, steering.as_ref())?
+                self.commit_follow_up(&request, &submission, steering.as_ref(), check)?
             };
             match committed {
                 Committed::TurnChanged if attempts < TURN_CHANGE_ATTEMPTS => continue,
@@ -403,9 +412,20 @@ impl Workbench {
         match queued {
             Some(receipt) => Ok(receipt),
             None => Ok(FollowUpReceipt::Submitted {
-                receipt: self.submit_and_act(submission)?,
+                receipt: self.submit_posting(submission, &mut |connection, _| check(connection))?,
             }),
         }
+    }
+
+    /// Replays a queued follow-up before its caller reads current source or rebuilds a draft.
+    /// The receipt remains after delivery or removal; a reused identity with other content fails.
+    pub(crate) fn queued_follow_up_replay(
+        &self,
+        submission_id: &str,
+        content_digest: &str,
+    ) -> Result<Option<FollowUpReceipt>, WorkbenchError> {
+        valid_id(submission_id)?;
+        stored_follow_up_receipt(&*self.core.reads()?, submission_id, content_digest)
     }
 
     /// The queue transaction. `steering` is the turn a steer was prepared for.
@@ -414,6 +434,7 @@ impl Workbench {
         request: &FollowUpRequest,
         submission: &SubmitRequest,
         steering: Option<&(String, PreparedSteering)>,
+        check: &mut dyn FnMut(&Connection) -> Result<(), WorkbenchError>,
     ) -> Result<Committed, WorkbenchError> {
         let state = self.writer()?;
         let transaction = rusqlite::Transaction::new_unchecked(
@@ -423,6 +444,7 @@ impl Workbench {
         if let Some(receipt) = replayed(&transaction, request, submission)? {
             return Ok(Committed::Queued(receipt));
         }
+        check(&transaction)?;
         let reused: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM submissions WHERE id=?1)",
             [&request.submission_id],
@@ -753,7 +775,10 @@ impl Workbench {
         if let Err(error) = self.start_automatic_retry(run_id, stopped) {
             crate::diagnostics_log::warning(
                 "agent.retries",
-                format_args!("no automatic retry followed run {run_id} ({})", error.code()),
+                format_args!(
+                    "no automatic retry followed run {run_id} ({})",
+                    error.code()
+                ),
             );
         }
         if !side_ask && self.settle_lane(run_id, stopped, phase, Lane::Turn)? == Settled::Held {
@@ -1255,17 +1280,11 @@ fn replayed(
     request: &FollowUpRequest,
     submission: &SubmitRequest,
 ) -> Result<Option<FollowUpReceipt>, WorkbenchError> {
-    let stored = connection
-        .query_row(
-            "SELECT content_digest,receipt FROM discussion_follow_up_receipts WHERE submission_id=?1",
-            [&request.submission_id],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-        )
-        .optional()?;
-    if let Some((digest, receipt)) = stored {
-        let receipt: FollowUpReceipt = serde_json::from_str(&receipt)?;
+    if let Some(receipt) =
+        stored_follow_up_receipt(connection, &request.submission_id, &request.content_digest)?
+    {
         let same_draft = matches!(&receipt, FollowUpReceipt::Queued { draft_id, .. } if *draft_id == request.draft_id);
-        if digest != request.content_digest || !same_draft {
+        if !same_draft {
             return Err(WorkbenchError::InvalidInput(
                 "Submission reused with different content. Use a new submission identity for new text.".into(),
             ));
@@ -1274,6 +1293,31 @@ fn replayed(
     }
     Ok(stored_receipt(connection, submission)?
         .map(|receipt| FollowUpReceipt::Submitted { receipt }))
+}
+
+/// The immutable acknowledgement of a queued message, independent of its current draft head.
+fn stored_follow_up_receipt(
+    connection: &Connection,
+    submission_id: &str,
+    content_digest: &str,
+) -> Result<Option<FollowUpReceipt>, WorkbenchError> {
+    let stored = connection
+        .query_row(
+            "SELECT content_digest,receipt FROM discussion_follow_up_receipts WHERE submission_id=?1",
+            [submission_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    if let Some((digest, receipt)) = stored {
+        let receipt: FollowUpReceipt = serde_json::from_str(&receipt)?;
+        if digest != content_digest {
+            return Err(WorkbenchError::InvalidInput(
+                "Submission reused with different content. Use a new submission identity for new text.".into(),
+            ));
+        }
+        return Ok(Some(receipt));
+    }
+    Ok(None)
 }
 
 fn require_size(body: &str) -> Result<(), WorkbenchError> {
