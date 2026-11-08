@@ -237,6 +237,15 @@ it("forwards a background request's text and conversation, bounded only for tran
     error: { message: "Say whether the request continues the discussion or starts a new one." },
   });
   const context = { label: "Item · Stock shelf", instructions: '[sel=L17 view=list box={"pad":60}]' };
+  expect(readViewerSelection({ ...ask, action: "refine", text: undefined, context }, document)).toEqual({
+    id: "a1",
+    action: "refine",
+    selection: { start_utf16: 1, end_utf16: 8, kind: "Text" },
+    context,
+  });
+  expect(
+    readViewerSelection({ ...ask, action: "refine", context: { ...context, instructions: " " } }, document),
+  ).toHaveProperty("error");
   expect(
     readViewerSelection({ ...ask, text: "Keep [sel=L17 view=list] in my words", context }, document),
   ).toMatchObject({
@@ -256,7 +265,12 @@ it("forwards a background request's text and conversation, bounded only for tran
   });
   // An empty range goes to the core, which takes it as the whole of an empty document.
   const empty = { path: "new.inventory.json", revision: "r0", source: "" };
-  const whole = { ...ask, path: empty.path, revision: empty.revision, selection: { start_utf16: 0, end_utf16: 0 } };
+  const whole = {
+    ...ask,
+    path: empty.path,
+    revision: empty.revision,
+    selection: { start_utf16: 0, end_utf16: 0 },
+  };
   expect(readViewerSelection(whole, empty)).toMatchObject({
     action: "ask",
     selection: { start_utf16: 0, end_utf16: 0, kind: "Text" },
@@ -286,14 +300,16 @@ it("reads open-discussion, full-screen, undo-edit and decision messages", () => 
   expect(readViewerUndoEdit({ ...undo, change: 0 }, document)).toEqual(
     viewerErrorResponse("u1", "Name the change to undo."),
   );
-  expect(readViewerDecision({ type: "peer-spec/decision", id: "d1", discussion: "c1", decision: "undo" })).toEqual({
+  expect(
+    readViewerDecision({ type: "peer-spec/decision", id: "d1", discussion: "c1", decision: "undo" }),
+  ).toEqual({
     id: "d1",
     discussion: "c1",
     decision: "undo",
   });
-  expect(readViewerDecision({ type: "peer-spec/decision", id: "d1", discussion: "c1", decision: "accept" })).toEqual(
-    viewerErrorResponse("d1", "This decision is not supported."),
-  );
+  expect(
+    readViewerDecision({ type: "peer-spec/decision", id: "d1", discussion: "c1", decision: "accept" }),
+  ).toEqual(viewerErrorResponse("d1", "This decision is not supported."));
   expect(readViewerDecision({ type: "peer-spec/decision", discussion: "c1", decision: "keep" })).toBeNull();
 });
 

@@ -47,7 +47,8 @@ mod validation;
 pub use ask_context::{ViewerAskContext, ViewerContextLabel};
 pub use asks::{
     MAXIMUM_ASK_CHARACTERS, ViewerAsk, ViewerAskDecisions, ViewerAskReceipt, ViewerAskRequest,
-    ViewerAskResult, ViewerAskTurn, ViewerConversation, ViewerResultState, ViewerUndo,
+    ViewerAskResult, ViewerAskTurn, ViewerConversation, ViewerDraftRequest, ViewerResultState,
+    ViewerUndo,
 };
 pub use edits::ViewerEditReceipt;
 pub use review_preview::{ReviewSide, ReviewViewerFile, ReviewViewers};

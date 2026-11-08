@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   defaults: vi.fn(),
   resolve: vi.fn(),
   start: vi.fn(),
+  viewerDraft: vi.fn(),
   anchor: vi.fn(),
   begin: vi.fn(),
   openDraft: vi.fn(),
@@ -107,6 +108,7 @@ vi.mock("../../ipc/plugins", () => ({
   pluginViewerUrl: () => "about:blank",
   pluginPreferences: () => Promise.resolve(null),
   viewerAsks: () => Promise.resolve([]),
+  startViewerDraft: mocks.viewerDraft,
 }));
 vi.mock("./LazySourceView", () => ({
   LazySourceView: (props: { text: string }) => h("pre", { className: "source-view" }, props.text),
@@ -428,7 +430,11 @@ describe("reader document links", () => {
       follow("diagrams/flow.png", null);
       await Promise.resolve();
     });
-    expect(mocks.openDocumentExternally).toHaveBeenLastCalledWith("s1", "diagrams/flow.png", "preferred_editor");
+    expect(mocks.openDocumentExternally).toHaveBeenLastCalledWith(
+      "s1",
+      "diagrams/flow.png",
+      "preferred_editor",
+    );
     expect(onOpenDocument).not.toHaveBeenCalled();
     view.unmount();
   });
@@ -832,7 +838,13 @@ describe("reader extension viewer", () => {
     relative_path: "card.hello.json",
     source: '{"hello":"world"}',
     html: "",
-    viewer: { plugin_id: "hello-viewer", plugin_name: "Hello viewer", entry: "viewer.html", requests: false, edits: false },
+    viewer: {
+      plugin_id: "hello-viewer",
+      plugin_name: "Hello viewer",
+      entry: "viewer.html",
+      requests: false,
+      edits: false,
+    },
   };
   const element = () =>
     h(
@@ -867,7 +879,12 @@ describe("reader extension viewer", () => {
     mocks.insertInOpenComposer.mockResolvedValue(undefined);
   });
 
-  const sendSelection = async (container: HTMLElement, action: "reference" | "refine", revision = "v1") => {
+  const sendSelection = async (
+    container: HTMLElement,
+    action: "reference" | "refine",
+    revision = "v1",
+    context?: { label: string; instructions: string },
+  ) => {
     const frame = query(container, "iframe.plugin-viewer-frame") as HTMLIFrameElement;
     await act(async () => {
       window.dispatchEvent(
@@ -880,6 +897,7 @@ describe("reader extension viewer", () => {
             path: "card.hello.json",
             revision,
             selection: { start_utf16: 0, end_utf16: 5 },
+            ...(context === undefined ? {} : { context }),
           },
         }),
       );
@@ -908,6 +926,40 @@ describe("reader extension viewer", () => {
     expect(mocks.openDraft).toHaveBeenCalledWith(repairDraft.id);
     expect(mocks.resolve).not.toHaveBeenCalled();
     expect(mocks.session).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("opens a pointed viewer draft through the core context operation without sending human text", async () => {
+    const context = {
+      label: "Item · Stock shelf",
+      instructions: '[sel=L17 view=list at=120,140 box={"pad":60}]',
+    };
+    const draft = {
+      ...repairDraft,
+      body: "",
+      viewer_contexts: [{ label: context.label, relative_path: "card.hello.json" }],
+      composer_preferences: { ...repairDraft.composer_preferences, to: { kind: "own_agent" } as const },
+    };
+    mocks.viewerDraft.mockResolvedValue(draft);
+    mocks.read.mockResolvedValue(viewerSnapshot);
+    const view = mount(element());
+    await settle();
+    await sendSelection(view.container, "refine", "v1", context);
+    expect(mocks.viewerDraft.mock.calls[0]?.[0]).toHaveProperty("draft_id", expect.any(String));
+    expect(mocks.viewerDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        specification_id: "s1",
+        plugin_id: "hello-viewer",
+        relative_path: "card.hello.json",
+        expected_revision: "v1",
+        selection: { start_utf16: 0, end_utf16: 5, kind: "Text" },
+        context,
+      }),
+    );
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.begin).toHaveBeenCalledWith(draft, null);
+    expect(mocks.openDraft).toHaveBeenCalledWith(draft.id);
+    expect(draft.body).toBe("");
     view.unmount();
   });
 

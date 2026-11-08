@@ -69,6 +69,7 @@
     "allow-edit-from-viewer",
     "allow-undo-edit-from-viewer",
     "allow-ask-from-viewer",
+    "allow-start-viewer-draft",
     "allow-viewer-asks",
     "allow-review-viewers",
     "allow-plugin-review-request",

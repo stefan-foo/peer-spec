@@ -98,6 +98,36 @@ pub struct ViewerAskRequest {
     pub context: Option<ViewerAskContext>,
 }
 
+/// An unsent own-agent draft about a viewer selection, with private context retained atomically.
+/// Replaying `draft_id` preserves the person's current words; another original selection or
+/// context under that identity is refused. Creating the draft never starts a provider.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ViewerDraftRequest {
+    pub draft_id: String,
+    pub specification_id: String,
+    pub plugin_id: String,
+    pub relative_path: String,
+    pub expected_revision: String,
+    pub selection: DocumentSelection,
+    pub context: ViewerAskContext,
+}
+
+impl ViewerDraftRequest {
+    /// A new draft needs the currently selected viewer and source; an existing draft replays
+    /// its original evidence first, independently of later file changes.
+    pub(crate) fn require_current_viewer(&self, app: &Workbench) -> Result<(), WorkbenchError> {
+        let document = app.read_document(&self.specification_id, &self.relative_path)?;
+        require_viewer(
+            &document,
+            &self.relative_path,
+            &self.plugin_id,
+            &self.expected_revision,
+        )
+    }
+}
+
 /// What a viewer's request did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(Deserialize))]
@@ -279,11 +309,24 @@ enum AskedPlace {
     /// A nonempty passage: a new discussion is anchored on it.
     Passage(Utf16Range),
     /// The whole document, which is empty: a new discussion is a specification discussion that
-    /// names the document with a file reference.
+    /// retains the document as private agent context.
     Document,
 }
 
 impl Workbench {
+    /// Starts an empty, unsent own-agent draft with the viewer's original selection and private
+    /// context in one transaction. A replay returns its current head without replacing typed
+    /// words. Errors: invalid context/id, an unavailable viewer, stale source or different
+    /// original input under the same draft identity. No provider or discussion is started.
+    pub fn start_viewer_draft(
+        &self,
+        request: ViewerDraftRequest,
+    ) -> Result<crate::conversations::Draft, WorkbenchError> {
+        crate::conversations::valid_id(&request.draft_id)?;
+        request.context.validate()?;
+        self.start_viewer_inline_draft(&request)
+    }
+
     /// Sends a viewer's request to your own agent (see the module documentation): checks that the
     /// extension `plugin_id` still draws the document at `expected_revision`, then posts the text
     /// as the next message of the viewer's ongoing discussion (`Continue`, when one is open) or as
@@ -297,7 +340,7 @@ impl Workbench {
     /// with text or a non-UUID id; `Conflict` when another extension (or none) draws the document now or its
     /// revision changed, or when another request changed the viewer's ongoing discussion while
     /// this one was prepared; those of [`Self::start_inline_discussion_draft`],
-    /// [`Self::start_reply_draft`], [`Self::passage_reference`] and [`Self::submit_and_act`]
+    /// [`Self::start_reply_draft`], source capture and [`Self::submit_and_act`]
     /// (for example no agent configured). A running turn keeps a continued request as a follow-up.
     pub fn ask_from_viewer(
         &self,
@@ -319,21 +362,12 @@ impl Workbench {
             &request.relative_path,
             cancellation,
         )?;
-        if document
-            .viewer
-            .as_ref()
-            .is_none_or(|viewer| viewer.plugin_id != request.plugin_id)
-        {
-            return Err(WorkbenchError::Conflict(format!(
-                "{} is no longer shown by the extension {}.",
-                request.relative_path, request.plugin_id
-            )));
-        }
-        if document.revision != request.expected_revision {
-            return Err(WorkbenchError::Conflict(
-                "The document changed. Select the element again in the current model.".into(),
-            ));
-        }
+        require_viewer(
+            &document,
+            &request.relative_path,
+            &request.plugin_id,
+            &request.expected_revision,
+        )?;
         let place = request.asked_place(&document.source)?;
         let posted = self.post_viewer_ask(&request, place, &digest, cancellation);
         if posted.is_err()
@@ -505,8 +539,7 @@ impl Workbench {
         }
         self.submit_posting(submission, &mut |transaction, posted: &Submission| {
             check_ongoing(transaction, &posted.conversation_id)?;
-            if ongoing.is_none() {
-                transaction.execute(
+            transaction.execute(
                     "INSERT INTO viewer_discussions(conversation_id,specification_id,relative_path,plugin_id)
                      VALUES(?1,?2,?3,?4)",
                     params![
@@ -515,8 +548,7 @@ impl Workbench {
                         request.relative_path,
                         request.plugin_id
                     ],
-                )?;
-            }
+            )?;
             Ok(())
         })
         .map(|receipt| FollowUpReceipt::Submitted { receipt })
@@ -630,6 +662,30 @@ impl Workbench {
             submission,
         })
     }
+}
+
+/// Viewer ownership and revision validation shared by background requests and unsent drafts.
+fn require_viewer(
+    document: &crate::domain::DocumentSnapshot,
+    path: &str,
+    plugin_id: &str,
+    revision: &str,
+) -> Result<(), WorkbenchError> {
+    if document
+        .viewer
+        .as_ref()
+        .is_none_or(|viewer| viewer.plugin_id != plugin_id)
+    {
+        return Err(WorkbenchError::Conflict(format!(
+            "{path} is no longer shown by the extension {plugin_id}."
+        )));
+    }
+    if document.revision != revision {
+        return Err(WorkbenchError::Conflict(
+            "The document changed. Select the element again in the current model.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// The SQL condition on `v` (a `viewer_discussions` row) and `c` (its discussion) for an open

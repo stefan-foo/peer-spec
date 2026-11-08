@@ -5,9 +5,11 @@
 //! viewer files themselves are served by [`crate::content`]'s extension protocol, not through a
 //! command.
 
+use peer_spec_core::conversations::Draft;
 use peer_spec_core::{
     InstalledPlugin, Lane, OwnChangeReceipt, PluginPackagePreview, ReviewSide, ReviewViewers,
-    ViewerAsk, ViewerAskReceipt, ViewerAskRequest, ViewerEditReceipt, WorkbenchFailure,
+    ViewerAsk, ViewerAskReceipt, ViewerAskRequest, ViewerDraftRequest, ViewerEditReceipt,
+    WorkbenchFailure,
 };
 use tauri::{Runtime, State, WebviewWindow};
 
@@ -170,6 +172,20 @@ pub async fn ask_from_viewer(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |cancellation| {
         workbench.ask_from_viewer(request, &cancellation)
+    })
+    .await
+}
+
+/// Opens an unsent own-agent draft with the viewer's checked selection and private context.
+/// The core retains all draft evidence atomically and starts no provider.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn start_viewer_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    request: ViewerDraftRequest,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.start_viewer_draft(request)
     })
     .await
 }

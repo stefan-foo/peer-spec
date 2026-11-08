@@ -430,7 +430,9 @@ describe("transcriptMarkup in a shared specification", () => {
         new Map([["own", model]]),
       ),
     ) as [string, string];
-    expect(own).toContain('<span class="discussion-message-meta discussion-work-toggle">gpt · Worked for 1m 12s</span>');
+    expect(own).toContain(
+      '<span class="discussion-message-meta discussion-work-toggle">gpt · Worked for 1m 12s</span>',
+    );
     expect(own).toContain('<div class="discussion-work" id="work-own"><ol class="discussion-work-steps">');
     expect(own).toContain("Found the list in REQ-012");
     expect(own).not.toContain("Cooking");
@@ -442,12 +444,26 @@ describe("transcriptMarkup in a shared specification", () => {
   it("lists the agent's earlier messages as plain rows between the steps once the turn settled, SPEC-034 D5", () => {
     const at = (second: number) => `2026-10-05T10:00:0${String(second)}.000Z`;
     const steps = [
-      { kind: "Commentary" as const, label: "Agent message", detail: "Now check <the> variant.", started_at: at(0), ended_at: at(0) },
+      {
+        kind: "Commentary" as const,
+        label: "Agent message",
+        detail: "Now check <the> variant.",
+        started_at: at(0),
+        ended_at: at(0),
+      },
       { kind: "FileRead" as const, label: "plan.md", detail: null, started_at: at(1), ended_at: at(2) },
-      { kind: "Commentary" as const, label: "Agent message", detail: "Then the room.", started_at: at(3), ended_at: at(3) },
+      {
+        kind: "Commentary" as const,
+        label: "Agent message",
+        detail: "Then the room.",
+        started_at: at(3),
+        ended_at: at(3),
+      },
     ];
     const answer = message({ id: "own", author: provider });
-    const settled = articles(render([answer], new Map([["own", workLineModel("Completed", steps, Date.now())]])))[0];
+    const settled = articles(
+      render([answer], new Map([["own", workLineModel("Completed", steps, Date.now())]])),
+    )[0];
     expect(settled).toContain(
       '<ol class="discussion-work-steps"><li class="work-commentary"><p class="work-text">Now check &lt;the&gt; variant.</p></li>' +
         '<li><span class="work-verb">Read</span><code>plan.md</code></li>' +
@@ -456,16 +472,37 @@ describe("transcriptMarkup in a shared specification", () => {
     // While the agent works its interim message carries that text, so the rows wait for the turn to settle.
     const running = workLineModel("Running", steps, Date.now(), "Now check the variant.\n\nThen the room.");
     expect(running.steps.map((step) => step.kind)).toEqual(["FileRead"]);
-    expect(transcriptWorkUpdates(new Map([["own", running]]), null)[0]?.markup).not.toContain("work-commentary");
+    expect(transcriptWorkUpdates(new Map([["own", running]]), null)[0]?.markup).not.toContain(
+      "work-commentary",
+    );
   });
 
   it("shows a thought and a commentary row as the Markdown the core rendered", () => {
     const at = "2026-10-05T10:00:00.000Z";
     const steps = [
-      { kind: "ReasoningSummary" as const, label: "Thought", detail: "**Plan**", html: "<p><strong>Plan</strong></p>\n", started_at: at, ended_at: at },
-      { kind: "Commentary" as const, label: "Agent message", detail: "- one", html: "<ul>\n<li>one</li>\n</ul>\n", started_at: at, ended_at: at },
+      {
+        kind: "ReasoningSummary" as const,
+        label: "Thought",
+        detail: "**Plan**",
+        html: "<p><strong>Plan</strong></p>\n",
+        started_at: at,
+        ended_at: at,
+      },
+      {
+        kind: "Commentary" as const,
+        label: "Agent message",
+        detail: "- one",
+        html: "<ul>\n<li>one</li>\n</ul>\n",
+        started_at: at,
+        ended_at: at,
+      },
     ];
-    const settled = articles(render([message({ id: "own", author: provider })], new Map([["own", workLineModel("Completed", steps, Date.now())]])))[0];
+    const settled = articles(
+      render(
+        [message({ id: "own", author: provider })],
+        new Map([["own", workLineModel("Completed", steps, Date.now())]]),
+      ),
+    )[0];
     expect(settled).toContain(
       '<li class="work-thought"><div class="work-text"><p><strong>Plan</strong></p>\n</div></li>' +
         '<li class="work-commentary"><div class="work-text"><ul>\n<li>one</li>\n</ul>\n</div></li>',
@@ -676,7 +713,9 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
       },
     });
     expect(waiting).toContain('<span class="discussion-work-label">Waiting for you</span>');
-    expect(waiting).toContain('<span class="visually-hidden" role="status">The agent is waiting for you</span>');
+    expect(waiting).toContain(
+      '<span class="visually-hidden" role="status">The agent is waiting for you</span>',
+    );
     expect(waiting).toContain('<div class="discussion-work is-running is-waiting" id="work-run-1">');
     expect(waiting).not.toContain("Cooking…");
     expect(waiting).not.toContain("discussion-work-clock");

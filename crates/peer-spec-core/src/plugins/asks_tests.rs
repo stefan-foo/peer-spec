@@ -5,9 +5,9 @@
 //! test-only fake provider, which asks a question and takes its answer as an edit script.
 use super::*;
 use crate::ProjectTrust;
+use crate::agent::scheduling::EditingMode;
 use crate::agent::{
-    AgentAnswer, AgentRun, AgentRunStatus, EditingMode, ModelRef, ProviderKind, SubmitAction,
-    SubmitReceipt,
+    AgentAnswer, AgentRun, AgentRunStatus, ModelRef, ProviderKind, SubmitAction, SubmitReceipt,
 };
 use crate::domain::SourceSpanKind;
 use crate::plugins::package::tests::{TestEntry, manifest_text, zip_of};
@@ -198,6 +198,25 @@ impl Fixture {
 
     fn ask(&self, request: ViewerAskRequest) -> Result<ViewerAskReceipt, WorkbenchError> {
         self.app.ask_from_viewer(request, &Cancellation::new())
+    }
+
+    fn viewer_draft_request(&self) -> ViewerDraftRequest {
+        ViewerDraftRequest {
+            draft_id: uuid::Uuid::new_v4().to_string(),
+            specification_id: self.specification_id.clone(),
+            plugin_id: PLUGIN.into(),
+            relative_path: DOCUMENT.into(),
+            expected_revision: self.revision(),
+            selection: DocumentSelection {
+                start_utf16: 1,
+                end_utf16: 8,
+                kind: SourceSpanKind::Text,
+            },
+            context: ViewerAskContext {
+                label: "Selected value".into(),
+                instructions: "[sel=L17 view=list] Keep the point the person selected.".into(),
+            },
+        }
     }
 
     fn asks(&self) -> Vec<ViewerAsk> {
@@ -406,6 +425,106 @@ fn invalid_or_oversized_private_viewer_context_is_refused_without_a_draft() {
 }
 
 #[test]
+fn a_viewer_draft_retains_its_context_without_posting_and_replays_edited_words() {
+    let fixture = Fixture::without_agent();
+    let request = fixture.viewer_draft_request();
+    let draft = fixture.app.start_viewer_draft(request.clone()).unwrap();
+    assert!(draft.body.is_empty());
+    assert!(draft.conversation_id.is_none());
+    assert_eq!(draft.composer_preferences.to, ComposerRecipient::OwnAgent);
+    assert_eq!(draft.viewer_contexts[0].label, "Selected value");
+    let anchor = fixture
+        .app
+        .read_discussion_anchor(&draft.id, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(anchor.original.selected_source(), "\"hello\"");
+    let saved = fixture
+        .app
+        .save_draft(&draft.id, draft.revision, "", "Move it beside the window")
+        .unwrap();
+    std::fs::write(
+        fixture.root.join("project/specs/model").join(DOCUMENT),
+        "{\"different\": 1}\n",
+    )
+    .unwrap();
+    fixture.app.set_plugin_enabled(PLUGIN, false).unwrap();
+    assert_eq!(
+        fixture.app.start_viewer_draft(request.clone()).unwrap(),
+        saved
+    );
+    let mut changed = request;
+    changed.context.instructions = "Different context".into();
+    assert!(matches!(
+        fixture.app.start_viewer_draft(changed),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert!(fixture.asks().is_empty());
+    let runs: i64 = fixture
+        .app
+        .core
+        .reads()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM agent_runs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(runs, 0);
+}
+
+#[test]
+fn a_viewer_draft_refuses_stale_source_or_another_viewer_without_retaining_a_draft() {
+    let fixture = Fixture::without_agent();
+    let mut request = fixture.viewer_draft_request();
+    request.expected_revision = "0".repeat(64);
+    assert!(matches!(
+        fixture.app.start_viewer_draft(request),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    let mut request = fixture.viewer_draft_request();
+    request.plugin_id = "another-viewer".into();
+    assert!(matches!(
+        fixture.app.start_viewer_draft(request),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert!(fixture.unposted_drafts().is_empty());
+}
+
+#[test]
+fn a_viewer_draft_rolls_back_its_anchor_and_draft_when_context_cannot_be_attached() {
+    let fixture = Fixture::without_agent();
+    let request = fixture.viewer_draft_request();
+    fixture.app.writer().unwrap().store.connection.execute_batch("CREATE TRIGGER refuse_viewer_draft_context BEFORE INSERT ON draft_viewer_contexts BEGIN SELECT RAISE(ABORT,'injected context failure'); END;").unwrap();
+    assert!(fixture.app.start_viewer_draft(request.clone()).is_err());
+    assert!(fixture.app.read_draft(&request.draft_id).is_err());
+    assert!(fixture.unposted_drafts().is_empty());
+    let state = fixture.app.writer().unwrap();
+    assert!(!state.transient_drafts.contains_key(&request.draft_id));
+    let anchors: i64 = state
+        .store
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM discussion_anchors WHERE draft_id=?1",
+            [&request.draft_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(anchors, 0);
+    state
+        .store
+        .connection
+        .execute_batch("DROP TRIGGER refuse_viewer_draft_context;")
+        .unwrap();
+    drop(state);
+    assert!(
+        fixture
+            .app
+            .start_viewer_draft(request)
+            .unwrap()
+            .body
+            .is_empty()
+    );
+}
+
+#[test]
 fn a_viewer_context_keeps_large_initial_selections_within_the_existing_anchor_limit() {
     let fixture = Fixture::new();
     let source = format!("{{\"large\":\"{}\"}}\n", "x".repeat(8 * 1024));
@@ -472,7 +591,7 @@ fn a_viewer_follow_up_keeps_its_selected_passage_and_delivers_once_after_the_run
                 .unwrap();
             fixture
                 .app
-                .select_editing_mode(&fixture.specification_id, activity.revision, mode)
+                .select_editing_mode(&fixture.specification_id, mode, activity.revision)
                 .unwrap();
         }
         let first = fixture
@@ -580,18 +699,21 @@ fn a_viewer_follow_up_keeps_its_selected_passage_and_delivers_once_after_the_run
         await_run(&fixture.app, &next.run_id, |run| {
             run.status == AgentRunStatus::WaitingForAnswers
         });
-        let turn_context: Value = serde_json::from_slice(
-            &std::fs::read(
-                fixture
-                    .root
-                    .join("state/agent-runs")
-                    .join(&next.run_id)
-                    .join("capture/turn-context.json"),
+        // Ordinary fake-provider turns do not write a provider turn-context file. The run's
+        // durable admission retains the exact messages and private context actually captured.
+        let captured_input: String = fixture
+            .app
+            .core
+            .reads()
+            .unwrap()
+            .query_row(
+                "SELECT input FROM agent_admissions WHERE run_id=?1",
+                [&next.run_id],
+                |row| row.get(0),
             )
-            .unwrap(),
-        )
-        .unwrap();
-        let selected = turn_context["messages"]
+            .unwrap();
+        let captured_input: Value = serde_json::from_str(&captured_input).unwrap();
+        let selected = captured_input["manifest"]["messages"]
             .as_array()
             .unwrap()
             .iter()
@@ -768,8 +890,8 @@ fn taking_back_a_waiting_viewer_job_keeps_its_private_context() {
         .app
         .select_editing_mode(
             &fixture.specification_id,
-            activity.revision,
             EditingMode::SingleWorker,
+            activity.revision,
         )
         .unwrap();
     let activity = fixture

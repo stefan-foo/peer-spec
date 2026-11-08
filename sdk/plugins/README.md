@@ -244,7 +244,7 @@ Both default to `null` with an older host.
 ### Referencing source in chat
 
 Viewers can offer source actions for a selected element. The load callback also receives
-`capabilities: {reference, refine, ask, fullScreen}`; use these booleans to enable the corresponding controls. They can
+`capabilities: {reference, refine, refineContext, ask, askContext, fullScreen}`; use these booleans to enable the corresponding controls. They can
 change while the document revision stays the same. An older host omitting them makes them false.
 
 The load callback also receives optional `pointerMode: "own_agent" | null`. When it is `"own_agent"`,
@@ -260,14 +260,23 @@ Handle A and Escape after local dialogs and menus, and keep A available for typi
 // Offsets are JavaScript string indices in document.source; the end is exclusive.
 await PeerSpecViewer.reference({ start_utf16: start, end_utf16: end });
 await PeerSpecViewer.refine({ start_utf16: start, end_utf16: end });
+// Optional private context for a pointed selection; requires capabilities.refineContext.
+await PeerSpecViewer.refine(
+  { start_utf16: start, end_utf16: end },
+  { context: { label: "Card · Overview", instructions: "Selected card C17; view=overview; point x=120,y=140." } },
+);
 ```
 
 `reference` adds the core's passage-reference chip to the open chat composer. Open a discussion or draft first.
 Passage references retain the core's 4 KB quote limit; an oversized selection returns an explicit error.
 `refine` opens an unsent draft addressed to the user's agent and anchored to that source passage. It does not send a
 message, start an agent or save edits to the document. Both promises reject with an actionable error when unavailable.
+Optional `context` follows the same label/instruction bounds as `ask` below. The host's `start_viewer_draft` operation
+keeps the validated source and context with the unsent draft; its composer and source header show the readable label.
+The SDK requires `capabilities.refineContext === true` and explicitly rejects context on an older host. A plain
+`refine(selection)` remains compatible with existing hosts.
 
-The SDK posts `{type: "peer-spec/selection", id, action: "reference" | "refine", path, revision, selection}` and waits
+The SDK posts `{type: "peer-spec/selection", id, action: "reference" | "refine", path, revision, selection, context?}` (`context` only for `refine`) and waits
 for the normal `peer-spec/response`. The host accepts only its own viewer frame, the currently displayed path and
 revision, and a nonempty in-bounds UTF-16 range that does not split a surrogate pair. The core validates the source
 revision again before creating a reference or draft. The viewer supplies no quoted text or destination path. These
@@ -307,7 +316,8 @@ const { discussion, conversation } = await PeerSpecViewer.ask(
   of at most 160 Unicode characters; `instructions` is nonblank and at most 16 KiB of UTF-8. The host stores these with
   its own validated source reference, preserves them through queueing, editing and retries, and freezes them as untrusted
   agent context. Chat, drafts and queued follow-ups show only the label. Do not put source JSON, camera data or tool commands
-  into `text`. The viewer cannot replace the source captured by the host.
+  into `text`. The viewer cannot replace the source captured by the host. Context attachments stay on this device; other
+  participants in a shared discussion receive the clean message and original discussion anchor, without per-message labels.
 - Context needs `capabilities.askContext === true`. The SDK rejects a context-bearing request on an older host with an
   update message; it never silently discards context. Existing calls without `context` continue to work. This is an additive
   extension of the version 1 transport; old stored messages are not rewritten.

@@ -115,7 +115,8 @@ function lookStepMarkup(verb: string, picture: LookedPicture): string {
 }
 
 function workStepMarkup(step: WorkLineModel["steps"][number], active: boolean): string {
-  if (step.kind === "ViewedImage" && step.picture !== null && !active) return lookStepMarkup(step.verb, step.picture);
+  if (step.kind === "ViewedImage" && step.picture !== null && !active)
+    return lookStepMarkup(step.verb, step.picture);
   const thought = step.kind === "ReasoningSummary";
   const commentary = step.kind === "Commentary";
   const text =

@@ -60,7 +60,7 @@
   // The page prefix keeps a reloaded page from taking a response meant for the page before it.
   var requestPrefix = Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + "-";
   var nextRequestId = 1;
-  var noCapabilities = { reference: false, refine: false, ask: false, askContext: false, fullScreen: false, edit: false };
+  var noCapabilities = { reference: false, refine: false, refineContext: false, ask: false, askContext: false, fullScreen: false, edit: false };
   var unavailable = {
     reference: "Open a discussion or draft before referencing this element in chat.",
     refine: "This document cannot start an agent draft right now.",
@@ -177,7 +177,7 @@
     });
   }
 
-  /** Requests a source action in the containing reader; `extra` holds an ask's text and conversation. */
+  /** Requests a source action; extras carry human ask text and optional retained private context. */
   function selectionAction(action, selection, extra) {
     if (latest === null || latest.capabilities[action] !== true) {
       return Promise.reject(new Error(unavailable[action]));
@@ -187,11 +187,24 @@
       path: latest.document.path, revision: latest.document.revision, selection: selection,
     };
     if (extra) {
-      message.text = extra.text;
-      message.conversation = extra.conversation;
+      if (extra.text !== undefined) message.text = extra.text;
+      if (extra.conversation !== undefined) message.conversation = extra.conversation;
       if (extra.context !== undefined) message.context = extra.context;
     }
     return exchange(message);
+  }
+
+  /** Both sent requests and unsent drafts must retain private context or refuse explicitly. */
+  function contextError(context, capability) {
+    if (context === undefined) return null;
+    if (!latest || latest.capabilities[capability] !== true) {
+      return new Error("This host cannot retain separate agent context. Update Peer Spec to use this selection.");
+    }
+    if (!isPlainObject(context) || typeof context.label !== "string" || !context.label.trim() || Array.from(context.label).length > 160 ||
+        typeof context.instructions !== "string" || !context.instructions.trim() || new TextEncoder().encode(context.instructions).length > 16 * 1024) {
+      return new Error("Agent context needs a readable label (at most 160 characters) and instructions (at most 16 KiB).");
+    }
+    return null;
   }
 
   window.PeerSpecViewer = {
@@ -221,8 +234,11 @@
     },
 
     /** Opens an unsent agent draft anchored to the source passage ({start_utf16, end_utf16}). */
-    refine: function (selection) {
-      return selectionAction("refine", selection);
+    refine: function (selection, options) {
+      var context = options && options.context;
+      var error = contextError(context, "refineContext");
+      if (error) return Promise.reject(error);
+      return selectionAction("refine", selection, context === undefined ? undefined : { context: context });
     },
 
     /**
@@ -236,15 +252,8 @@
     ask: function (selection, text, options) {
       var conversation = options && options.conversation === "new" ? "new" : "continue";
       var context = options && options.context;
-      if (context !== undefined) {
-        if (!latest || latest.capabilities.askContext !== true) {
-          return Promise.reject(new Error("This host cannot send separate agent context. Update Peer Spec to send this request."));
-        }
-        if (!isPlainObject(context) || typeof context.label !== "string" || !context.label.trim() || Array.from(context.label).length > 160 ||
-            typeof context.instructions !== "string" || !context.instructions.trim() || new TextEncoder().encode(context.instructions).length > 16 * 1024) {
-          return Promise.reject(new Error("Agent context needs a readable label (at most 160 characters) and instructions (at most 16 KiB)."));
-        }
-      }
+      var error = contextError(context, "askContext");
+      if (error) return Promise.reject(error);
       return selectionAction("ask", selection, { text: text, conversation: conversation, context: context });
     },
 

@@ -330,11 +330,6 @@ pub(super) fn admit(
             "/design needs a new turn to load its guide. Queue this message to send after the current turn instead of choosing Steer now.".into(),
         ));
     }
-    if body.len() > 256 * 1024 {
-        return Err(WorkbenchError::Limit(
-            "A steering message is limited to 256 KiB.".into(),
-        ));
-    }
     let count: i64 = db.query_row(
         "SELECT COUNT(*) FROM agent_steering WHERE run_id=?1",
         [run_id],
@@ -361,6 +356,11 @@ pub(super) fn admit(
     let body = super::prompts::prepend(&prepared.instructions, &body);
     // A steered `/word` would otherwise reach the provider as one of its own commands.
     let body = super::capture::provider_prompt(body);
+    if body.len() > 256 * 1024 {
+        return Err(WorkbenchError::Limit(
+            "A steering message, including its context, is limited to 256 KiB.".into(),
+        ));
+    }
     db.execute("INSERT INTO agent_steering(request_id,run_id,message_id,message_version,body,thread_id,turn_id,status) VALUES(?1,?2,?3,1,?4,?5,?6,'Queued')",params![request_id,run_id,follow_up_id,body,thread,turn])?;
     db.execute(
         "UPDATE discussion_follow_ups SET version=version+1 WHERE id=?1",
@@ -833,6 +833,65 @@ mod tests {
         assert_eq!(
             app.list_messages(&run.conversation_id, 0).unwrap().len(),
             before
+        );
+    }
+
+    #[test]
+    fn oversized_viewer_context_refuses_steering_without_changing_the_waiting_follow_up() {
+        use crate::plugins::ask_context::{self, ViewerRequestContext, ViewerSourceSelection};
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = running(&app, &fixture.run_id);
+        let id = uuid::Uuid::new_v4().to_string();
+        {
+            let state = app.writer().unwrap();
+            let transaction = state.store.connection.unchecked_transaction().unwrap();
+            transaction.execute("INSERT INTO discussion_follow_ups(id,conversation_id,body,mode) VALUES(?1,?2,'Move this selection','Agent')", params![id, run.conversation_id]).unwrap();
+            ask_context::append(
+                &transaction,
+                crate::attachments::Holder::FollowUp(&id),
+                &[ViewerRequestContext {
+                    plugin_id: "viewer".into(),
+                    relative_path: "model.json".into(),
+                    source_revision: "original".into(),
+                    label: "Selected model".into(),
+                    selection: ViewerSourceSelection::Passage {
+                        quote: "x".repeat(crate::anchors::SOURCE_ANCHOR_SELECTION_BYTES),
+                        before: String::new(),
+                        after: String::new(),
+                    },
+                    instructions: Some("Keep the selected position.".into()),
+                }],
+            )
+            .unwrap();
+            transaction.commit().unwrap();
+        }
+        let before = app.list_follow_ups(&run.conversation_id).unwrap();
+        let messages = app.list_messages(&run.conversation_id, 0).unwrap().len();
+        let refused = {
+            let prepared = PreparedSteering::prepare(&app.core).unwrap();
+            let state = app.writer().unwrap();
+            let transaction = state.store.connection.unchecked_transaction().unwrap();
+            admit(
+                &transaction,
+                &prepared,
+                &run.run_id,
+                &uuid::Uuid::new_v4().to_string(),
+                &id,
+            )
+            .err()
+            .expect("oversized private context must refuse steering")
+        };
+        assert!(matches!(refused, WorkbenchError::Limit(_)), "{refused}");
+        assert_eq!(app.list_follow_ups(&run.conversation_id).unwrap(), before);
+        assert_eq!(
+            app.list_messages(&run.conversation_id, 0).unwrap().len(),
+            messages
+        );
+        assert!(
+            claim(&app.writer().unwrap().store.connection, &run.run_id)
+                .unwrap()
+                .is_none()
         );
     }
 
