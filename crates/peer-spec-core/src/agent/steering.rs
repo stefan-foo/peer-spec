@@ -353,7 +353,11 @@ pub(super) fn admit(
             crate::attachments::Holder::FollowUp(follow_up_id),
         )?,
     );
-    let body = format!("{quoted}{body}");
+    let context = crate::plugins::ask_context::steering_text(
+        db,
+        crate::attachments::Holder::FollowUp(follow_up_id),
+    )?;
+    let body = format!("{quoted}{body}{context}");
     let body = super::prompts::prepend(&prepared.instructions, &body);
     // A steered `/word` would otherwise reach the provider as one of its own commands.
     let body = super::capture::provider_prompt(body);

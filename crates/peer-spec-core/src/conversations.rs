@@ -370,6 +370,8 @@ pub struct Draft {
     /// The excerpts this revision replies to, in the order they were added; a submission posts
     /// them with its text, and the revision after a submission has none.
     pub excerpt_replies: Vec<ExcerptReply>,
+    /// Readable selections attached by a viewer; private agent context stays in storage.
+    pub viewer_contexts: Vec<crate::plugins::ViewerContextLabel>,
     /// Where the side chat this draft starts or replies in came from; `None` for any other draft.
     pub side_chat_parent: Option<SideChatParent>,
 }
@@ -484,6 +486,8 @@ pub struct Message {
     pub attachments: Vec<crate::attachments::Attachment>,
     /// The excerpts the message replies to, in order; immutable, every version has them (D16).
     pub excerpt_replies: Vec<ExcerptReply>,
+    /// Original viewer selections, as readable labels without private agent instructions.
+    pub viewer_contexts: Vec<crate::plugins::ViewerContextLabel>,
     /// The posted side chats of this message its reader may see, newest activity first
     /// ([`SideChatLink`]); empty for every other message.
     pub side_chats: Vec<SideChatLink>,
@@ -630,6 +634,7 @@ impl Workbench {
             body: String::new(),
             attachments: Vec::new(),
             excerpt_replies: Vec::new(),
+            viewer_contexts: Vec::new(),
             side_chat_parent: None,
         };
         draft.composer_preferences = self.new_draft_preferences(&state.store.connection, &draft)?;
@@ -703,6 +708,7 @@ impl Workbench {
             body: String::new(),
             attachments: Vec::new(),
             excerpt_replies: Vec::new(),
+            viewer_contexts: Vec::new(),
             side_chat_parent: side_chats::of_conversation(connection, conversation_id)?,
         };
         transaction.commit()?;
@@ -829,6 +835,7 @@ impl Workbench {
         if body.trim().is_empty()
             && draft.attachments.is_empty()
             && draft.excerpt_replies.is_empty()
+            && draft.viewer_contexts.is_empty()
         {
             let live =
                 drafts::clear_durable(&state.store, &transaction, draft, revision, title, body)?;
@@ -851,6 +858,14 @@ impl Workbench {
             None,
         )?;
         excerpt_replies::copy(
+            &transaction,
+            crate::attachments::Holder::Draft {
+                draft_id,
+                revision: expected_revision,
+            },
+            crate::attachments::Holder::Draft { draft_id, revision },
+        )?;
+        crate::plugins::ask_context::copy(
             &transaction,
             crate::attachments::Holder::Draft {
                 draft_id,
@@ -1464,7 +1479,7 @@ pub(crate) fn load_draft(
     let draft = connection.query_row(
         "SELECT d.id,d.specification_id,d.conversation_id,d.revision,COALESCE(c.title,v.title),v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences),d.project_id,COALESCE(c.visibility,d.visibility)
          FROM drafts d JOIN draft_versions v ON v.draft_id=d.id AND v.revision=d.revision LEFT JOIN conversations c ON c.id=d.conversation_id WHERE d.id=?1", [id],
-        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,project_id:r.get(8)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)?,visibility:r.get(9)?,attachments:Vec::new(),excerpt_replies:Vec::new(),side_chat_parent:None }),
+        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,project_id:r.get(8)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)?,visibility:r.get(9)?,attachments:Vec::new(),excerpt_replies:Vec::new(),viewer_contexts:Vec::new(),side_chat_parent:None }),
     ).optional()?;
     let Some(mut draft) = draft else {
         return Ok(None);
@@ -1475,6 +1490,7 @@ pub(crate) fn load_draft(
     };
     draft.attachments = crate::attachments::list(connection, holder)?;
     draft.excerpt_replies = excerpt_replies::list(connection, holder)?;
+    draft.viewer_contexts = crate::plugins::ask_context::labels(connection, holder)?;
     draft.side_chat_parent =
         side_chats::of_draft(connection, id, draft.conversation_id.as_deref())?;
     Ok(Some(draft))
@@ -1662,8 +1678,13 @@ fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
 /// ([`crate::design::requests::message_pictures_from_json`]) and its excerpt replies as one, with
 /// whether each source was withdrawn ([`excerpt_replies::from_json`]), and the links of its side
 /// chats ([`side_chats::LINKS`]), each NULL for a message without any.
-pub(super) static MESSAGE_COLUMNS: std::sync::LazyLock<String> =
-    std::sync::LazyLock::new(|| format!("{MESSAGE_OWN_COLUMNS},{}", *side_chats::LINKS));
+pub(super) static MESSAGE_COLUMNS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "{MESSAGE_OWN_COLUMNS},{},{}",
+        *side_chats::LINKS,
+        crate::plugins::ask_context::MESSAGE_LABELS
+    )
+});
 
 /// The columns of [`MESSAGE_COLUMNS`] read from the message's own rows.
 const MESSAGE_OWN_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,p.pin,m.sync,m.addressed_action,a.id,a.label,a.is_self,a.pin,o.outcome,op.id,op.label,op.is_self,op.pin,m.replies_to,
@@ -1801,6 +1822,18 @@ fn message_row(
                 .map_err(|error| {
                     rusqlite::Error::FromSqlConversionFailure(
                         28,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?
+                .unwrap_or_default(),
+            viewer_contexts: r
+                .get::<_, Option<String>>(29)?
+                .map(|listed| serde_json::from_str(&listed))
+                .transpose()
+                .map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        29,
                         rusqlite::types::Type::Text,
                         Box::new(error),
                     )
@@ -2226,7 +2259,8 @@ pub(crate) fn post_attached_message(
     )?;
     let message = crate::attachments::Holder::Message(message_id);
     crate::attachments::copy(connection, from, message, None)?;
-    excerpt_replies::copy(connection, from, message)
+    excerpt_replies::copy(connection, from, message)?;
+    crate::plugins::ask_context::copy(connection, from, message)
 }
 
 /// Posts the own person's message; `attached` says it also carries attachments, which lets its

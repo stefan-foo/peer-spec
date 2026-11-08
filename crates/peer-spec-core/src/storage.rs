@@ -289,6 +289,12 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::plugins::asks::upgrade_to_51,
         rebuilds_tables: false,
     },
+    // Private viewer context follows drafts, follow-ups and messages without changing authored text.
+    // A schema 51 build refuses the upgraded store.
+    Upgrade {
+        apply: crate::plugins::ask_context::upgrade_to_52,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

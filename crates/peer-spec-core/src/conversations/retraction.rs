@@ -32,6 +32,7 @@ pub(crate) struct Retractable {
     pub body: String,
     pub attachments: Vec<Attachment>,
     pub excerpt_replies: Vec<super::ExcerptReply>,
+    pub viewer_contexts: Vec<crate::plugins::ask_context::ViewerRequestContext>,
     /// The discussion's title was made from this message (fallback title of its first message).
     titled_by_message: bool,
 }
@@ -66,23 +67,30 @@ fn own_refusal(
     let Some((actor, person, sync, shared, answered, design)) = row else {
         return Ok(Some("Its message is no longer in the discussion."));
     };
-    Ok(if actor != actor::LOCAL_HUMAN || person != crate::people::SELF_PERSON_ID {
-        Some("Only your own message can be taken back to edit.")
-    } else if shared || sync != "committed" {
-        Some("Others may already have this message, so it stays in the discussion. Remove the request instead.")
-    } else if answered {
-        Some("The agent already answered this message.")
-    } else if design {
-        Some("A design request stays in the discussion. Remove the request instead.")
-    } else {
-        None
-    })
+    Ok(
+        if actor != actor::LOCAL_HUMAN || person != crate::people::SELF_PERSON_ID {
+            Some("Only your own message can be taken back to edit.")
+        } else if shared || sync != "committed" {
+            Some(
+                "Others may already have this message, so it stays in the discussion. Remove the request instead.",
+            )
+        } else if answered {
+            Some("The agent already answered this message.")
+        } else if design {
+            Some("A design request stays in the discussion. Remove the request instead.")
+        } else {
+            None
+        },
+    )
 }
 
 /// Whether [`retractable`] could take `message_id` back, judged from the message and its
 /// discussion only (the presentation's Edit). The command also refuses a message another run,
 /// steer, answer or design check uses.
-pub(crate) fn may_retract(connection: &Connection, message_id: &str) -> Result<bool, WorkbenchError> {
+pub(crate) fn may_retract(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<bool, WorkbenchError> {
     Ok(own_refusal(connection, message_id)?.is_none())
 }
 
@@ -136,7 +144,13 @@ pub(crate) fn retractable(
     Ok(Retractable {
         attachments: crate::attachments::list(connection, Holder::Message(message_id))?,
         excerpt_replies: super::excerpt_replies::list(connection, Holder::Message(message_id))?,
-        titled_by_message: first && title_origin == "fallback" && title == initial_title(&first_body),
+        viewer_contexts: crate::plugins::ask_context::list(
+            connection,
+            Holder::Message(message_id),
+        )?,
+        titled_by_message: first
+            && title_origin == "fallback"
+            && title == initial_title(&first_body),
         message_id: message_id.to_owned(),
         conversation_id,
         body,

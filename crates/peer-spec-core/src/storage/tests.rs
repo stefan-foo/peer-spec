@@ -835,6 +835,12 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "agent_looks_deleted",
             "sqlite_autoindex_viewer_discussions_1",
             "viewer_discussions_document",
+            "sqlite_autoindex_draft_viewer_contexts_1",
+            "sqlite_autoindex_follow_up_viewer_contexts_1",
+            "sqlite_autoindex_message_viewer_contexts_1",
+            "draft_version_viewer_contexts_deleted",
+            "follow_up_viewer_contexts_deleted",
+            "message_viewer_contexts_deleted",
         ]
         .map(str::to_owned),
     );
@@ -3851,12 +3857,18 @@ fn schema_49_upgrade_keeps_follow_ups_as_the_owners_own() {
              PRAGMA user_version=48; COMMIT; PRAGMA foreign_keys=ON;",
         )
         .unwrap();
-        let read = |sql: &str| db.query_row(sql, [], |row| row.get::<_, String>(0)).unwrap();
+        let read = |sql: &str| {
+            db.query_row(sql, [], |row| row.get::<_, String>(0))
+                .unwrap()
+        };
         (read(follow_ups), read(messages))
     };
     let store = scratch.open().unwrap();
     let db = &store.connection;
-    let read = |sql: &str| db.query_row(sql, [], |row| row.get::<_, String>(0)).unwrap();
+    let read = |sql: &str| {
+        db.query_row(sql, [], |row| row.get::<_, String>(0))
+            .unwrap()
+    };
     assert_eq!((read(follow_ups), read(messages)), before);
     let named: i64 = db
         .query_row(
@@ -3869,4 +3881,47 @@ fn schema_49_upgrade_keeps_follow_ups_as_the_owners_own() {
     assert_eq!(named, 0);
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 48).unwrap(), StoreGeneration::Newer);
+}
+
+/// The additive upgrade keeps historical authored text and refuses opening it with an older build.
+#[test]
+fn schema_52_upgrade_keeps_authored_messages_and_adds_empty_viewer_contexts() {
+    let scratch = Scratch::new("viewer-context-upgrade");
+    populated_schema_31(&scratch);
+    let before = {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..51 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        db.execute_batch("UPDATE message_versions SET body='[sel=L17 view=list] Historical words'; PRAGMA user_version=51; COMMIT; PRAGMA foreign_keys=ON;").unwrap();
+        owned_rows(&db)
+    };
+    let store = scratch.open().unwrap();
+    assert_eq!(owned_rows(&store.connection), before);
+    for table in [
+        "draft_viewer_contexts",
+        "follow_up_viewer_contexts",
+        "message_viewer_contexts",
+    ] {
+        let count: i64 = store
+            .connection
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+    assert_eq!(
+        store
+            .connection
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap(),
+        0
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 51).unwrap(), StoreGeneration::Newer);
 }

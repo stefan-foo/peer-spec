@@ -479,6 +479,7 @@ impl Workbench {
             body: String::new(),
             attachments: Vec::new(),
             excerpt_replies: Vec::new(),
+            viewer_contexts: Vec::new(),
             side_chat_parent: Some(link),
         };
         if parent.visibility == DiscussionVisibility::OnlyMe
