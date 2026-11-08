@@ -813,9 +813,10 @@ pub(super) fn context_directory(
 /// A missing or unverifiable copy is recreated, and so is a copy the reset cannot address or
 /// change in place: one deeper or larger than a walk may go, one holding an unreadable entry, or
 /// one in which a folder lost the owner's write permission. Only files whose stamp changed since
-/// the last synchronization are read. Every base object is installed in the store.
+/// the last synchronization are read. Files within the buffered read limit are installed as
+/// objects; larger files are hashed and copied in bounded chunks without retaining an object.
 ///
-/// Errors: the specification folder was replaced (`Conflict`), exceeds the capture limits
+/// Errors: the specification folder was replaced (`Conflict`), exceeds the traversal limits
 /// (`Limit`) or changed while it was copied (`Conflict`); a refinement whose entries cannot all
 /// be applied is refused (`Conflict`, naming the files); cancellation (`Cancelled`). Nothing is
 /// recorded: the caller writes [`Preparation::record`] in its own transaction, then calls
@@ -1165,12 +1166,24 @@ pub(crate) fn derive(
             }) {
                 continue;
             }
-            match read_workspace_file(&root, &file.relative, files::ASSET_LIMIT, cancellation)? {
-                Some(read) if files::digest(&read) == before.digest => continue,
-                Some(read) => bytes = Some(read),
-                None => {
-                    excluded.push(excluded_file(path, ExcludedReason::Unreadable));
-                    continue;
+            if size > files::ASSET_LIMIT {
+                match workspace_digest(&root, &file.relative, cancellation)? {
+                    Some(digest) if digest == before.digest => continue,
+                    Some(_) => {}
+                    None => {
+                        excluded.push(excluded_file(path, ExcludedReason::Unreadable));
+                        continue;
+                    }
+                }
+            } else {
+                match read_workspace_file(&root, &file.relative, files::ASSET_LIMIT, cancellation)?
+                {
+                    Some(read) if files::digest(&read) == before.digest => continue,
+                    Some(read) => bytes = Some(read),
+                    None => {
+                        excluded.push(excluded_file(path, ExcludedReason::Unreadable));
+                        continue;
+                    }
                 }
             }
         }
@@ -1178,7 +1191,11 @@ pub(crate) fn derive(
             excluded.push(excluded_file(path, ExcludedReason::NotText));
             continue;
         }
-        if size > files::TEXT_LIMIT {
+        // A large base was streamed without a review object. Even a small replacement cannot
+        // be reviewed or undone against missing before bytes; leave that file out explicitly.
+        if size > files::TEXT_LIMIT
+            || before.is_some_and(|before| before.size as u64 > files::ASSET_LIMIT)
+        {
             excluded.push(excluded_file(path, ExcludedReason::TooLarge));
             continue;
         }
@@ -1561,10 +1578,29 @@ fn read_workspace_file(
     }
 }
 
+/// Hashes a workspace file without retaining its contents. Like a derivation read, an unstable
+/// or unreadable file is excluded by its caller; cancellation still stops the operation.
+fn workspace_digest(
+    root: &File,
+    relative: &SpecPath,
+    cancellation: &Cancellation,
+) -> Result<Option<String>, WorkbenchError> {
+    match files::stream_verified_with_cancellation(
+        root,
+        relative,
+        &mut std::io::sink(),
+        cancellation,
+    ) {
+        Ok(file) => Ok(Some(file.digest)),
+        Err(error @ WorkbenchError::Cancelled(_)) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
 /// The live specification files: the new base (REQ-100.6), with each file's [`live_stamp`]. The
-/// inventory must be complete and within the capture limits (REQ-100.5). A file whose stamp equals
-/// the one `previous` recorded keeps its entry without being read: its object was installed when
-/// it was read and stays referenced by the record. Every other file is read, hashed and installed.
+/// inventory must be complete. A file whose stamp equals the one `previous` recorded keeps its
+/// verified entry without being read. Large files are hashed in bounded chunks; their bytes
+/// remain on disk and are not installed as review objects.
 fn specification_entries(
     root: &File,
     previous: Option<&WorkspaceRecord>,
@@ -1595,6 +1631,24 @@ fn specification_entries(
             .is_some_and(|recorded| recorded == &stamp);
         let entry = match recorded.get(path.as_str()) {
             Some(entry) if unchanged => (*entry).clone(),
+            _ if file.metadata.len() > files::ASSET_LIMIT => {
+                let streamed = files::stream_verified_with_cancellation(
+                    root,
+                    &file.relative,
+                    &mut std::io::sink(),
+                    cancellation,
+                )?;
+                BaseEntry {
+                    relative_path: path.clone(),
+                    digest: streamed.digest,
+                    identity: streamed.identity,
+                    size: usize::try_from(streamed.size).map_err(|_| {
+                        WorkbenchError::Limit(
+                            "The file size cannot be represented on this host.".into(),
+                        )
+                    })?,
+                }
+            }
             _ => {
                 let verified = files::read_verified_file_with_cancellation(
                     root,
@@ -1794,8 +1848,7 @@ impl Observed {
         if let Some(digest) = self.read.borrow().get(path) {
             return Ok(digest.clone());
         }
-        let digest = read_workspace_file(root, path, files::ASSET_LIMIT, cancellation)?
-            .map(|bytes| files::digest(&bytes));
+        let digest = workspace_digest(root, path, cancellation)?;
         self.read.borrow_mut().insert(path.clone(), digest.clone());
         Ok(digest)
     }
@@ -2013,31 +2066,39 @@ fn write_file(
     objects: &ObjectStore,
     cancellation: &Cancellation,
 ) -> Result<String, WorkbenchError> {
-    let bytes = match file.source {
-        TargetSource::Specification => {
-            let bytes = files::read_verified_with_cancellation(
-                source,
-                path,
-                files::ASSET_LIMIT,
-                cancellation,
-            )?;
-            if files::digest(&bytes) != file.digest {
-                return Err(WorkbenchError::Conflict(
-                    "The specification changed while its agent workspace was prepared. Try again."
-                        .into(),
-                ));
-            }
-            bytes
-        }
-        TargetSource::Object => crate::review::creation::object(objects.directory(), &file.digest)?,
-    };
     let parent = files::create_folders(root, path.parent().as_ref())?;
     let stage = format!("{SYNC_STAGE_PREFIX}{}", uuid::Uuid::new_v4());
     let mut staged =
         platform::create_new_child_file(&parent, stage.as_ref(), AccessMode::SHARED_FILE)?;
-    staged.write_all(&bytes)?;
-    staged.sync_all()?;
+    let copied = (|| {
+        match file.source {
+            TargetSource::Specification => {
+                let streamed = files::stream_verified_with_cancellation(
+                    source,
+                    path,
+                    &mut staged,
+                    cancellation,
+                )?;
+                if streamed.digest != file.digest {
+                    return Err(WorkbenchError::Conflict(
+                    "The specification changed while its agent workspace was prepared. Try again."
+                        .into(),
+                ));
+                }
+            }
+            TargetSource::Object => {
+                let bytes = crate::review::creation::object(objects.directory(), &file.digest)?;
+                staged.write_all(&bytes)?;
+            }
+        }
+        staged.sync_all()?;
+        Ok::<_, WorkbenchError>(())
+    })();
     drop(staged);
+    if let Err(error) = copied {
+        let _removed = files::remove_entry(&parent, &stage, false);
+        return Err(error);
+    }
     platform::rename_no_replace(&parent, stage.as_ref(), &parent, path.file_name().as_ref())?;
     let written = files::open_child(&parent, path.file_name(), false)?;
     Ok(stamp(&written.metadata()?, platform::file_index(&written)?))

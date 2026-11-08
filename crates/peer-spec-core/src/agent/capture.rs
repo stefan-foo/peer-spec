@@ -3905,6 +3905,9 @@ mod prompt_tests {
         )
         .unwrap();
         let workspace = fixture.root.join("workspace");
+        let incidental_text = "Incidental specification contents must stay out of model input.";
+        fs::create_dir_all(&workspace).unwrap();
+        fs::write(workspace.join("incidental.md"), incidental_text).unwrap();
         let built = |workspace: Option<&Path>| {
             let capture = build(
                 &fixture.root.join("state"),
@@ -3913,7 +3916,12 @@ mod prompt_tests {
                 workspace.map(|path: &Path| WorkspaceContext {
                     path: path.to_owned(),
                     notes: Vec::new(),
-                    base: Vec::new(),
+                    base: vec![crate::review::SourceEntry {
+                        relative_path: "incidental.md".into(),
+                        digest: files::digest(incidental_text.as_bytes()),
+                        identity: "incidental-source-identity".into(),
+                        size: incidental_text.len(),
+                    }],
                 }),
                 None,
                 &Cancellation::new(),
@@ -3932,6 +3940,17 @@ mod prompt_tests {
             capture
         };
         let capture = built(Some(&workspace));
+        assert!(capture.manifest.contains("incidental.md"));
+        let model_context = capture
+            .additional_context(EditingMeans::ConfinedCommands, None)
+            .unwrap()
+            .to_string();
+        let turn_context = fs::read_to_string(capture.directory.join("turn-context.json")).unwrap();
+        assert!(!turn_context.contains(incidental_text));
+        for model_input in [capture.turn_prompt().unwrap(), model_context] {
+            assert!(!model_input.contains(incidental_text));
+            assert!(!model_input.contains("incidental.md"));
+        }
         assert_eq!(
             capture.turn_prompt().unwrap(),
             format!("Answer in German.\n\n{}", selected.body)

@@ -2,6 +2,7 @@
 //! all-or-nothing re-apply, recreation, link refusal and the derivation walk's exclusions.
 use super::*;
 use crate::Workbench;
+use std::io::{Read, Seek, SeekFrom};
 
 /// The turn that holds the fixture's workspace when it derives.
 const RUN: &str = "1b2c3d4e-0000-4000-8000-000000000001";
@@ -205,6 +206,90 @@ fn reset_from_empty_copies_the_complete_inventory() {
     assert!(continued.notes.is_empty());
     assert!(continued.trash.is_none());
     assert_eq!(continued.record, preparation.record);
+}
+
+#[test]
+fn large_incidental_files_do_not_block_workspace_preparation_or_text_edits() {
+    let fixture = Fixture::new();
+    let large_size = 201 * 1024 * 1024;
+    let mut large = std::fs::File::create(fixture.spec("large.md")).unwrap();
+    large.write_all(b"large source").unwrap();
+    large.set_len(large_size).unwrap();
+    drop(large);
+
+    let record = fixture.prepare(None, None).record;
+    let entry = record
+        .base
+        .iter()
+        .find(|entry| entry.relative_path == "large.md")
+        .unwrap();
+    assert_eq!(entry.size as u64, large_size);
+    assert!(
+        !crate::storage::object_path(fixture.data(), &entry.digest)
+            .unwrap()
+            .exists()
+    );
+    let mut copied = std::fs::File::open(fixture.workspace("large.md")).unwrap();
+    assert_eq!(copied.metadata().unwrap().len(), large_size);
+    let mut prefix = [0; 12];
+    copied.read_exact(&mut prefix).unwrap();
+    assert_eq!(&prefix, b"large source");
+    drop(copied);
+
+    // An unchanged large file is kept; changing a small file still produces its proposal.
+    let record = fixture.prepare(Some(record), None).record;
+    fixture.write("requirements.md", "# Updated requirements\n");
+    let derivation = fixture.derive(&record);
+    assert!(derivation.excluded.is_empty());
+    let changes = entries(derivation);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].relative_path, "requirements.md");
+
+    // Even a same-size large-file change is classified without loading it into memory.
+    let mut changed = std::fs::OpenOptions::new()
+        .write(true)
+        .open(fixture.workspace("large.md"))
+        .unwrap();
+    changed.seek(SeekFrom::Start(large_size - 1)).unwrap();
+    changed.write_all(b"x").unwrap();
+    drop(changed);
+    let derivation = fixture.derive(&record);
+    assert_eq!(
+        derivation.excluded,
+        [ExcludedFile {
+            relative_path: "large.md".into(),
+            reason: ExcludedReason::TooLarge
+        }]
+    );
+    assert_eq!(entries(derivation).len(), 1);
+
+    // A small replacement must not publish a proposal against unretained large before bytes.
+    fixture.write("large.md", "# Now small\n");
+    let derivation = fixture.derive(&record);
+    assert_eq!(
+        derivation.excluded,
+        [ExcludedFile {
+            relative_path: "large.md".into(),
+            reason: ExcludedReason::TooLarge
+        }]
+    );
+    let changes = entries(derivation);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].relative_path, "requirements.md");
+}
+
+#[test]
+fn incidental_file_count_does_not_block_workspace_preparation() {
+    let fixture = Fixture::new();
+    for index in 0..2_000 {
+        std::fs::File::create(fixture.spec(&format!("file-{index:04}.md"))).unwrap();
+    }
+    let record = fixture.prepare(None, None).record;
+    assert_eq!(record.base.len(), 2_003);
+    fixture.write("requirements.md", "# Updated requirements\n");
+    let changes = entries(fixture.derive(&record));
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].relative_path, "requirements.md");
 }
 
 /// Review finding (T8, performance): a turn start reads and hashes only the live files whose
@@ -567,7 +652,10 @@ fn derivation_keeps_design_assets_and_excludes_non_text_oversized_and_skipped_fo
     // Design assets are no document kind, but text a proposal may add.
     fixture.write("designs/tokens.css", ":root { --accent: #0a6; }\n");
     fixture.write("designs/app.js", "document.body.dataset.ready = '1';\n");
-    fixture.write("designs/logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n");
+    fixture.write(
+        "designs/logo.svg",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n",
+    );
     std::fs::write(fixture.workspace("diagram.png"), [0x89, b'P', b'N', b'G']).unwrap();
     fixture.write("fix.py", "print('helper')\n");
     fixture.write("nul.md", "# Text\0with a null byte\n");

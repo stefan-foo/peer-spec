@@ -38,6 +38,89 @@ fn paths(inventory: &Inventory) -> Vec<&str> {
         .collect()
 }
 
+#[test]
+fn streaming_copies_and_hashes_files_above_the_buffered_read_limit() {
+    let specification = Specification::new();
+    let path = SpecPath::parse("large.bin").unwrap();
+    let mut source = File::create(specification.0.join(path.as_str())).unwrap();
+    let size = ASSET_LIMIT + 1;
+    source.set_len(size).unwrap();
+    source.write_all(b"large source prefix").unwrap();
+    let expected_identity = identity(&source).unwrap();
+    let mut output = File::create(specification.0.join("copy.bin")).unwrap();
+    let streamed = stream_verified_with_cancellation(
+        &specification.root(),
+        &path,
+        &mut output,
+        &Cancellation::new(),
+    )
+    .unwrap();
+    drop(output);
+
+    let expected = std::fs::read(specification.0.join(path.as_str())).unwrap();
+    let copied = std::fs::read(specification.0.join("copy.bin")).unwrap();
+    assert!(copied == expected);
+    assert_eq!(streamed.size, size);
+    assert_eq!(streamed.identity, expected_identity);
+    assert_eq!(streamed.digest, digest(&expected));
+}
+
+#[test]
+fn streaming_refuses_a_growing_source_after_a_bounded_read() {
+    struct GrowingOutput {
+        source: File,
+        written: u64,
+    }
+    impl Write for GrowingOutput {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.written == 0 {
+                self.source.set_len(1024 * 1024)?;
+            }
+            self.written += bytes.len() as u64;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let specification = Specification::new();
+    let path = SpecPath::parse("growing.bin").unwrap();
+    let source = File::create(specification.0.join(path.as_str())).unwrap();
+    let initial_size = 128 * 1024;
+    source.set_len(initial_size).unwrap();
+    let mut output = GrowingOutput { source, written: 0 };
+    let result = stream_verified_with_cancellation(
+        &specification.root(),
+        &path,
+        &mut output,
+        &Cancellation::new(),
+    );
+    assert!(matches!(result, Err(WorkbenchError::Conflict(_))));
+    assert_eq!(output.written, initial_size + 1);
+}
+
+#[test]
+fn streaming_cancellation_stops_between_chunks() {
+    let specification = Specification::new();
+    let path = SpecPath::parse("large.bin").unwrap();
+    File::create(specification.0.join(path.as_str()))
+        .unwrap()
+        .set_len(ASSET_LIMIT + 1)
+        .unwrap();
+    let mut output = Vec::new();
+    let result = stream_verified_with_cancellation(
+        &specification.root(),
+        &path,
+        &mut output,
+        &Cancellation::after_checkpoints(2),
+    );
+    assert!(matches!(result, Err(WorkbenchError::Cancelled(_))));
+    assert!(!output.is_empty());
+    assert!(output.len() <= 64 * 1024);
+}
+
 /// `html` and `htm` files are designs, in any letter case; they are listed like other documents.
 #[test]
 fn html_files_are_designs_and_listed() {
