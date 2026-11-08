@@ -165,6 +165,12 @@ body {
   color: color-mix(in srgb, CanvasText 52%, Canvas); background: color-mix(in srgb, CanvasText 8%, transparent);
 }
 .peer-ref.is-missing { text-decoration: line-through; }
+.discussion-viewer-contexts { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; min-width: 0; }
+.discussion-viewer-context {
+  max-width: 100%; overflow: hidden; padding: 1px 6px; border-radius: 5px;
+  color: color-mix(in srgb, CanvasText 72%, Canvas); background: color-mix(in srgb, CanvasText 8%, Canvas);
+  font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap;
+}
 @media (forced-colors: active) {
   .peer-ref { border: 1px solid LinkText; }
   .peer-ref.is-missing, .peer-ref.is-unreadable { border-color: GrayText; color: GrayText; }

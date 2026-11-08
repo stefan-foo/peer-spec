@@ -1,4 +1,4 @@
-import type { DocumentSelection, ViewerAsk } from "../../generated/bindings";
+import type { DocumentSelection, ViewerAsk, ViewerAskContext } from "../../generated/bindings";
 
 /** The document an extension viewer is asked to draw. */
 export interface ViewerDocument {
@@ -48,6 +48,8 @@ export interface ViewerCapabilities {
   refine: boolean;
   /** `peer-spec/selection` with action `ask`: a request for your own agent in the background. */
   ask: boolean;
+  /** Separate private context on an ask, without adding it to the person's message. */
+  askContext?: boolean;
   /** `peer-spec/full-screen`: the viewer may fill the window. */
   fullScreen: boolean;
   /**
@@ -70,6 +72,7 @@ export type ViewerSelectionRequest =
       /** The person's request as the viewer wrote it; the core refuses blank or overlong text. */
       text: string;
       conversation: ViewerConversation;
+      context?: ViewerAskContext;
     };
 
 /**
@@ -277,7 +280,10 @@ export function readViewerSelection(
   document: ViewerDocument,
 ): ViewerSelectionRequest | ViewerResponseMessage | null {
   if (typeof data !== "object" || data === null) return null;
-  const { type, id, action, path, revision, selection, text, conversation } = data as Record<string, unknown>;
+  const { type, id, action, path, revision, selection, text, conversation, context } = data as Record<
+    string,
+    unknown
+  >;
   if (
     type !== "peer-spec/selection" ||
     typeof id !== "string" ||
@@ -322,6 +328,25 @@ export function readViewerSelection(
   }
   if (conversation !== "continue" && conversation !== "new") {
     return viewerErrorResponse(id, "Say whether the request continues the discussion or starts a new one.");
+  }
+  if (context !== undefined && context !== null) {
+    if (typeof context !== "object" || Array.isArray(context))
+      return viewerErrorResponse(id, "The agent context is invalid.");
+    const { label, instructions } = context as Record<string, unknown>;
+    if (
+      typeof label !== "string" ||
+      !label.trim() ||
+      Array.from(label).length > 160 ||
+      typeof instructions !== "string" ||
+      !instructions.trim() ||
+      new TextEncoder().encode(instructions).length > 16 * 1024
+    ) {
+      return viewerErrorResponse(
+        id,
+        "Agent context needs a readable label (at most 160 characters) and instructions (at most 16 KiB).",
+      );
+    }
+    return { id, action, selection: checked, text, conversation, context: { label, instructions } };
   }
   return { id, action, selection: checked, text, conversation };
 }

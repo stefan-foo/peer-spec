@@ -64,6 +64,7 @@ import { type CompletionItem, addressingSource, commandSource, extensionCommandI
 import { useAddressablePeople } from "./addressablePeople";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { ExcerptReplyChips } from "./ExcerptReplyChips";
+import { ViewerContextChips } from "./ViewerContextChips";
 import { draftOwner } from "./composerSession";
 import { chooseCompact, compactUnavailableText, isCompactCommand } from "./compactCommand";
 import { AccessChip } from "./AccessChip";
@@ -563,6 +564,7 @@ export function Composer({
         ref={box}
         data-drop={drop.over ? "over" : drop.ready ? "ready" : undefined}
       >
+        <ViewerContextChips contexts={snapshot.draft.viewer_contexts} />
         <ExcerptReplyChips
           replies={snapshot.draft.excerpt_replies}
           disabled={busy}

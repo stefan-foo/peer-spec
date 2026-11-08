@@ -924,11 +924,16 @@ export function DiscussionThread({
           onReveal={sideChat === undefined ? undefined : sideChat.onRevealInParent}
         />
       )}
-      {anchor !== undefined && attachment !== undefined && (
+      {anchor !== undefined && attachment !== undefined && messages !== undefined && (
         <PassageHeader
           anchor={anchor}
           attachment={attachment}
           designPlace={designPlace}
+          viewerLabel={
+            messages[0]?.viewer_contexts.find(
+              (context) => context.relative_path === anchor.original.relative_path,
+            )?.label
+          }
           // Showing a passage in its document needs the main window's reader.
           onShowInDocument={showInDocument}
           // Only the Discussions panel is beside the reader.
@@ -1156,6 +1161,7 @@ export function PassageHeader({
   anchor,
   attachment,
   designPlace = null,
+  viewerLabel,
   onShowInDocument,
   tetherId,
 }: {
@@ -1163,6 +1169,8 @@ export function PassageHeader({
   attachment: Attachment;
   /** What the first place of a design request is where it has no element: its quote line names that, not a start tag. */
   designPlace?: DesignPlaceKind | null;
+  /** A retained viewer request's readable label; absent on ordinary and historical discussions. */
+  viewerLabel?: string | undefined;
   /** Absent where the reader is not available (the detached window): the card only quotes. */
   onShowInDocument: (() => void) | undefined;
   /** The discussion (or unposted draft) the card quotes, where the tether may reach it: in the panel. */
@@ -1186,7 +1194,7 @@ export function PassageHeader({
           </span>
         )}
         <span className="discussion-passage-quote" translate="no">
-          {anchor.original.selected_source}
+          {viewerLabel ?? anchor.original.selected_source}
         </span>
       </>
     );

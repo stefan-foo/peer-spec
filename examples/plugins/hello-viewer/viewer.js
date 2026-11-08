@@ -60,7 +60,7 @@
   // The page prefix keeps a reloaded page from taking a response meant for the page before it.
   var requestPrefix = Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + "-";
   var nextRequestId = 1;
-  var noCapabilities = { reference: false, refine: false, ask: false, fullScreen: false, edit: false };
+  var noCapabilities = { reference: false, refine: false, ask: false, askContext: false, fullScreen: false, edit: false };
   var unavailable = {
     reference: "Open a discussion or draft before referencing this element in chat.",
     refine: "This document cannot start an agent draft right now.",
@@ -189,6 +189,7 @@
     if (extra) {
       message.text = extra.text;
       message.conversation = extra.conversation;
+      if (extra.context !== undefined) message.context = extra.context;
     }
     return exchange(message);
   }
@@ -234,7 +235,17 @@
      */
     ask: function (selection, text, options) {
       var conversation = options && options.conversation === "new" ? "new" : "continue";
-      return selectionAction("ask", selection, { text: text, conversation: conversation });
+      var context = options && options.context;
+      if (context !== undefined) {
+        if (!latest || latest.capabilities.askContext !== true) {
+          return Promise.reject(new Error("This host cannot send separate agent context. Update Peer Spec to send this request."));
+        }
+        if (!isPlainObject(context) || typeof context.label !== "string" || !context.label.trim() || Array.from(context.label).length > 160 ||
+            typeof context.instructions !== "string" || !context.instructions.trim() || new TextEncoder().encode(context.instructions).length > 16 * 1024) {
+          return Promise.reject(new Error("Agent context needs a readable label (at most 160 characters) and instructions (at most 16 KiB)."));
+        }
+      }
+      return selectionAction("ask", selection, { text: text, conversation: conversation, context: context });
     },
 
     /**

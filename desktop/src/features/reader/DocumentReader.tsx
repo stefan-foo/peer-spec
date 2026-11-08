@@ -17,6 +17,7 @@ import type {
   RenderedSelection,
   SpecificationRow,
   SubmitReceipt,
+  ViewerAskContext,
 } from "../../generated/bindings";
 import { effectiveDiagramRepairDefaults } from "../../ipc/agentSettings";
 import {
@@ -664,7 +665,12 @@ export function DocumentReader({
     () =>
       viewerPluginId === null || shownRevision === null
         ? undefined
-        : async (selection: DocumentSelection, text: string, conversation: ViewerConversation) => {
+        : async (
+            selection: DocumentSelection,
+            text: string,
+            conversation: ViewerConversation,
+            context?: ViewerAskContext,
+          ) => {
             const receipt = await askFromViewer({
               submission_id: crypto.randomUUID(),
               specification_id: specification.id,
@@ -674,6 +680,7 @@ export function DocumentReader({
               selection,
               text,
               conversation,
+              context: context ?? null,
             });
             return {
               discussion: receipt.conversation_id,

@@ -1,0 +1,22 @@
+.viewer-contexts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.composer-box > .viewer-contexts {
+  padding: var(--space-2) var(--space-3) 0;
+}
+
+.viewer-context-chip {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 1px 6px;
+  border-radius: var(--radius-small);
+  color: var(--color-text-secondary);
+  background: var(--color-accent-soft);
+  font-size: var(--font-size-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -27,6 +27,7 @@ const draft = (conversationId: string | null): Draft => ({
   body: "",
   attachments: [],
   excerpt_replies: [],
+  viewer_contexts: [],
   side_chat_parent: null,
 });
 
@@ -132,6 +133,7 @@ const comment: Message = {
   attachments: [],
   design_pictures: [],
   excerpt_replies: [],
+  viewer_contexts: [],
   side_chats: [],
 };
 
