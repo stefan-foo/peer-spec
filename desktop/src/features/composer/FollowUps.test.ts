@@ -204,7 +204,7 @@ describe("FollowUpList", () => {
     view.unmount();
   });
 
-  it("names a follow-up of only attachments by its files, counts them, and cannot steer a running turn with them", () => {
+  it("names a follow-up of only attachments by its files, counts them, and steers with them", () => {
     const attachment = {
       id: "a1",
       name: "image.png",
@@ -218,6 +218,7 @@ describe("FollowUpList", () => {
       ...followUp("f3", "", "Waiting"),
       attachments: [attachment, { ...attachment, id: "a2", name: "notes.pdf" }],
     };
+    const sendNow = vi.fn();
     const view = mount(
       h(FollowUpList, {
         followUps: [files],
@@ -227,7 +228,7 @@ describe("FollowUpList", () => {
         ask: null,
         turnAnswersOnly: false,
         onEdit: vi.fn(),
-        onSendNow: vi.fn(),
+        onSendNow: sendNow,
         onAskNow: vi.fn(),
         onStopAsk: vi.fn(),
         onRemove: vi.fn(),
@@ -237,8 +238,9 @@ describe("FollowUpList", () => {
     expect(row.textContent).toContain("image.png, notes.pdf");
     expect(row.textContent).toContain("Queued · 2 files");
     const steer = query(row, "button[aria-label^='Steer with']") as HTMLButtonElement;
-    expect(steer.disabled).toBe(true);
-    expect(steer.title).toMatch(/Attachments can’t steer a running turn/);
+    expect(steer.disabled).toBe(false);
+    click(steer);
+    expect(sendNow).toHaveBeenCalledExactlyOnceWith(files);
     view.unmount();
   });
 });

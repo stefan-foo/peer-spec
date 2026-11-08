@@ -92,6 +92,8 @@ pub(in crate::agent) struct ProtocolContract {
     pub skills: bool,
     /// `localImage` input items.
     pub images: bool,
+    /// `localImage` items accepted by `turn/steer`, independently of initial-turn support.
+    pub steering_images: bool,
     /// Worker context compaction.
     pub compaction: bool,
 }
