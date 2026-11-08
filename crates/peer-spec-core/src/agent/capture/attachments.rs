@@ -91,6 +91,7 @@ pub(in crate::agent) fn prepare_steering(
         text.push_str(&Value::Array(descriptions).to_string());
         text.push_str("\n</peerspec_attachments>");
     }
+    crate::agent::steering::check_text_limit(&text)?;
     Ok(SteeringAttachments { text, images })
 }
 

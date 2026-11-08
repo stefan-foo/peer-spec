@@ -109,10 +109,7 @@ export function attachmentsBlockedReason(snapshot: Pick<ComposerSnapshot, "state
  * image tiles show this as a warning. A running turn validates its own model on delivery: the
  * composer's selection only applies to a later turn. `modelName` is the selected model's name.
  */
-export function imagesBlockedReason(
-  snapshot: ComposerSnapshot,
-  modelName: string,
-): string | null {
+export function imagesBlockedReason(snapshot: ComposerSnapshot, modelName: string): string | null {
   if (steersTurn(snapshot) && !asksBesideTurn(snapshot)) return null;
   const unreadable =
     snapshot.state?.image_input === "Unsupported" && snapshot.draft.attachments.some(isImageAttachment);

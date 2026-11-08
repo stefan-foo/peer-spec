@@ -1121,7 +1121,13 @@ fn steer_with_a_skill_selection_is_refused_before_sending() {
 
 /// `script` whose agent reports `image` as its `promptCapabilities.image`.
 fn with_image_prompts(mut script: Value, image: bool) -> Value {
-    script["rules"][0]["steps"][0]["respond"]["agentCapabilities"]["promptCapabilities"] =
+    let initialize = script["rules"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|rule| rule["method"] == "initialize")
+        .unwrap();
+    initialize["steps"][0]["respond"]["agentCapabilities"]["promptCapabilities"] =
         json!({"image": image});
     script
 }

@@ -205,7 +205,7 @@ fn steering_attachments_are_verified_listed_and_images_are_input() {
     let described: Value = serde_json::from_str(entry).unwrap();
     assert_eq!(
         described[1]["path"],
-        json!(destination.join("attachments/2-notes.md"))
+        json!(destination.join("attachments").join("2-notes.md"))
     );
     assert_eq!(
         std::fs::read(destination.join("attachments/2-notes.md")).unwrap(),
@@ -214,12 +214,44 @@ fn steering_attachments_are_verified_listed_and_images_are_input() {
     assert_eq!(
         prepared.images,
         vec![ImageInput {
-            path: destination.join("attachments/1-shot.png"),
+            path: destination.join("attachments").join("1-shot.png"),
             media_type: "image/png".into(),
             name: "shot.png".into(),
         }]
     );
     assert_eq!(std::fs::read(&prepared.images[0].path).unwrap(), shot);
+}
+
+#[test]
+fn steering_attachment_descriptions_obey_the_complete_text_limit() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    post(&app, &fixture, "Look", &[("notes.txt", b"file")]);
+    let message = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    let destination = fixture.root.join("steering").join(id());
+    let body = "x".repeat(256 * 1024);
+    assert!(prepare_steering(app.core.directory(), &destination, &body, &[]).is_ok());
+    assert!(matches!(
+        prepare_steering(
+            app.core.directory(),
+            &destination,
+            &body,
+            &message.attachments
+        ),
+        Err(WorkbenchError::Limit(_))
+    ));
+    assert!(
+        prepare_steering(
+            app.core.directory(),
+            &fixture.root.join("steering").join(id()),
+            "Look",
+            &message.attachments
+        )
+        .is_ok()
+    );
 }
 
 #[test]
