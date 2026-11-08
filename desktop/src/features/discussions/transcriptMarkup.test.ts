@@ -62,23 +62,112 @@ describe("transcriptMarkup", () => {
     expect(markup).not.toContain("box=");
     expect(markup).not.toContain("start_utf16");
   });
-  it("uses regular message bubbles for in-turn input and keeps ongoing work after chronological messages", () => {
+  it("keeps ongoing work before its confirmed steering messages without regrouping them with the prompt", () => {
     const markup = transcriptMarkup(
-      [message({ id: "prompt" }), message({ id: "steer", html: "<p>Check rollback too</p>" })],
+      [
+        message({ id: "prompt" }),
+        message({ id: "steer", html: "<p>Check rollback too</p>" }),
+        message({ id: "steer-2" }),
+      ],
+      new Map(),
+      new Map(),
+      true,
+      {
+        working: { runId: "live", work: workLineModel("Running", [], Date.now()) },
+        steeredMessages: new Map([["live", ["steer-2", "steer"]]]),
+      },
+    );
+    expect(markup).toContain('<article id="message-prompt" class="discussion-message is-own');
+    expect(markup).toContain('<article id="message-steer" class="discussion-message is-own');
+    expect(markup).toContain('<div class="discussion-message-body"><p>Check rollback too</p></div>');
+    expect(markup).not.toContain("is-steering");
+    expect(markup).not.toContain("Steered the agent");
+    expect(markup.indexOf('id="message-prompt"')).toBeLessThan(markup.indexOf('id="work-live"'));
+    expect(markup.indexOf('id="work-live"')).toBeLessThan(markup.indexOf('id="message-steer"'));
+    expect(markup.indexOf('id="message-steer"')).toBeLessThan(markup.indexOf('id="message-steer-2"'));
+    expect(markup.match(/id="work-live"/g)).toHaveLength(1);
+    expect(markup).toContain('<article id="message-steer" class="discussion-message is-own person-');
+    expect(markup).not.toMatch(/<article id="message-steer"[^>]*is-continued/);
+  });
+
+  it("preserves the work position through updates, completion and a reloaded transcript", () => {
+    const steps = [
+      {
+        kind: "ReasoningSummary" as const,
+        label: "Thinking",
+        detail: "Checked the original request.",
+        started_at: "2026-10-05T10:00:00.000Z",
+        ended_at: "2026-10-05T10:00:03.000Z",
+      },
+    ];
+    const messages = [message({ id: "prompt" }), message({ id: "steer" })];
+    const steeredMessages = new Map([["run", ["steer"]]]);
+    const working = { runId: "run", work: workLineModel("Running", steps, Date.now(), "Earlier progress") };
+    const active = transcriptMarkup(messages, new Map(), new Map(), false, { working, steeredMessages });
+    expect(
+      transcriptMarkup(messages, new Map(), new Map(), false, {
+        working: { ...working, work: workLineModel("Running", steps, Date.now(), "Later progress") },
+        steeredMessages,
+      }),
+    ).toBe(active);
+    const completedMessages = [
+      ...messages,
+      message({
+        id: "run",
+        author: { Provider: { provider: "codex", model: "fixture" } },
+        html: "<p>Final answer</p>",
+      }),
+    ];
+    const renderCompleted = () =>
+      transcriptMarkup(
+        completedMessages,
+        new Map([["run", workLineModel("Completed", steps, Date.now())]]),
+        new Map(),
+        false,
+        { working: null, steeredMessages },
+      );
+    const completed = renderCompleted();
+    expect(completed.indexOf('id="message-prompt"')).toBeLessThan(completed.indexOf('id="work-run"'));
+    expect(completed.indexOf('id="work-run"')).toBeLessThan(completed.indexOf('id="message-steer"'));
+    expect(completed.indexOf('id="message-steer"')).toBeLessThan(completed.indexOf('id="message-run"'));
+    expect(completed.match(/id="work-run"/g)).toHaveLength(1);
+    expect(completed).toContain(
+      '<span class="discussion-message-meta discussion-work-toggle">Work · Worked for 3s</span>',
+    );
+    const answer = completed.slice(completed.indexOf('<article id="message-run"'));
+    expect(answer).toContain('<span class="discussion-message-meta">fixture · Worked for 3s</span>');
+    expect(answer).toContain("<p>Final answer</p>");
+    expect(answer).not.toContain("discussion-work-toggle");
+    expect(answer).not.toContain('id="work-run"');
+  });
+
+  it.each(["Failed", "Stopped"] as const)("keeps %s work above steering and retains its state", (status) => {
+    const markup = transcriptMarkup(
+      [message({ id: "prompt" }), message({ id: "steer" })],
       new Map(),
       new Map(),
       false,
       {
-        working: { runId: "live", work: workLineModel("Running", [], Date.now()) },
+        working: {
+          runId: "run",
+          work: workLineModel(status, null, 0, "Partial answer", "Provider failed"),
+          actions: ["retry"],
+        },
+        steeredMessages: new Map([["run", ["steer"]]]),
       },
     );
-    expect(markup).toContain('<article id="message-prompt" class="discussion-message is-own"');
-    expect(markup).toContain('<article id="message-steer" class="discussion-message is-own"');
-    expect(markup).toContain('<div class="discussion-message-body"><p>Check rollback too</p></div>');
-    expect(markup).not.toContain("is-steering");
-    expect(markup).not.toContain("Steered the agent");
-    expect(markup.indexOf('id="message-prompt"')).toBeLessThan(markup.indexOf('id="message-steer"'));
-    expect(markup.indexOf('id="message-steer"')).toBeLessThan(markup.indexOf('id="work-live"'));
+    expect(markup.indexOf('id="work-run"')).toBeLessThan(markup.indexOf('id="message-steer"'));
+    expect(markup.match(/id="work-run"/g)).toHaveLength(1);
+    expect(markup).toContain(status === "Failed" ? "action-retry" : "is-stopped");
+  });
+
+  it("leaves work in its ordinary position when no confirmed steer is on the loaded page", () => {
+    const markup = transcriptMarkup([message({ id: "unrelated" })], new Map(), new Map(), false, {
+      working: { runId: "run", work: workLineModel("Running", null, 0) },
+      steeredMessages: new Map([["run", ["off-page"]]]),
+    });
+    expect(markup.indexOf('id="message-unrelated"')).toBeLessThan(markup.indexOf('id="work-run"'));
+    expect(markup.match(/id="work-run"/g)).toHaveLength(1);
   });
   it("presents submitted questions as compact disclosures with full escaped questions and answers", () => {
     const markup = transcriptMarkup(
