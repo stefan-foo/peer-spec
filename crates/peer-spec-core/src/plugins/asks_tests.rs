@@ -354,6 +354,203 @@ fn a_viewer_ask_starts_an_applied_discussion_that_later_asks_continue() {
 }
 
 #[test]
+fn an_answer_beside_a_viewer_turn_does_not_replace_the_turns_result() {
+    for mode in [EditingMode::ParallelSessions, EditingMode::SingleWorker] {
+        let fixture = Fixture::new();
+        let activity = fixture
+            .app
+            .editing_activity(&fixture.specification_id)
+            .unwrap();
+        fixture
+            .app
+            .select_editing_mode(&fixture.specification_id, mode, activity.revision)
+            .unwrap();
+        let sent = fixture
+            .ask(fixture.request("Make it two", ViewerConversation::Continue))
+            .unwrap();
+        let run_id = match &submitted(&sent).action {
+            SubmitAction::TurnStarted { run_id } => run_id,
+            SubmitAction::Queued { job_id, .. } => job_id,
+            action => panic!("the viewer request did not start a turn: {action:?}"),
+        };
+        await_run(&fixture.app, run_id, |run| {
+            run.status == AgentRunStatus::WaitingForAnswers
+        });
+
+        let draft = fixture
+            .app
+            .start_reply_draft(&sent.conversation_id, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let draft = fixture
+            .app
+            .save_draft(
+                &draft.id,
+                draft.revision,
+                &draft.title,
+                "What are you changing?",
+            )
+            .unwrap();
+        let posted = fixture
+            .app
+            .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let version = fixture
+            .app
+            .read_conversation(&sent.conversation_id)
+            .unwrap()
+            .message_version;
+        // An explicit Answer action has its own ask lane beside the queued editing worker.
+        let side_run = fixture
+            .app
+            .begin_agent_action(
+                &sent.conversation_id,
+                &uuid::Uuid::new_v4().to_string(),
+                version,
+                &posted.message_id,
+                crate::agent::AgentActionIntent::Answer,
+                None,
+            )
+            .unwrap()
+            .run_id;
+        assert!(
+            fixture
+                .app
+                .core
+                .reads()
+                .unwrap()
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM agent_asks WHERE run_id=?1)",
+                    [&side_run],
+                    |row| row.get::<_, bool>(0),
+                )
+                .unwrap(),
+            "the answer runs beside the discussion turn"
+        );
+        fixture.finish_run(&side_run, json!({"write": []}));
+        fixture.finish(
+            &sent,
+            json!({"write": [{"path": DOCUMENT, "text": "{\"hello\": 2}\n"}]}),
+        );
+
+        let expected = fixture.app.agent_run_proposal(run_id).unwrap().unwrap();
+        assert!(fixture.app.agent_run_proposal(&side_run).unwrap().is_none());
+        let completed = fixture.asks();
+        assert_eq!(completed[0].turn, ViewerAskTurn::Done);
+        assert_eq!(
+            completed[0].result.as_ref().unwrap().proposal_id,
+            expected.proposal_id,
+            "{mode:?}: the later side answer does not hide the turn's change"
+        );
+    }
+}
+
+#[test]
+fn a_viewer_follow_up_without_changes_does_not_reuse_an_earlier_result() {
+    let fixture = Fixture::new();
+    let first = fixture
+        .ask(fixture.request("Make it two", ViewerConversation::Continue))
+        .unwrap();
+    fixture.finish(
+        &first,
+        json!({"write": [{"path": DOCUMENT, "text": "{\"hello\": 2}\n"}]}),
+    );
+    let earlier = fixture.asks()[0].result.clone().unwrap();
+    assert_eq!(earlier.state, ViewerResultState::Applied);
+
+    let next = fixture
+        .ask(fixture.request("Explain the change", ViewerConversation::Continue))
+        .unwrap();
+    assert_eq!(next.conversation_id, first.conversation_id);
+    let cooking = fixture.asks();
+    assert_eq!(cooking[0].turn, ViewerAskTurn::Cooking);
+    assert!(cooking[0].result.is_none());
+    assert_eq!(cooking[0].decisions, ViewerAskDecisions::default());
+
+    fixture.finish(&next, json!({"write": []}));
+
+    let completed = fixture.asks();
+    assert_eq!(completed[0].turn, ViewerAskTurn::Done);
+    assert!(completed[0].result.is_none());
+    assert_eq!(completed[0].decisions, ViewerAskDecisions::default());
+    assert_eq!(
+        fixture
+            .app
+            .read_proposal(&earlier.proposal_id)
+            .unwrap()
+            .summary
+            .status,
+        ProposalStatus::Accepted,
+        "the earlier change remains available in its own review history"
+    );
+}
+
+#[test]
+fn a_stopped_viewer_follow_up_does_not_reuse_an_earlier_result() {
+    let fixture = Fixture::new();
+    let first = fixture
+        .ask(fixture.request("Make it two", ViewerConversation::Continue))
+        .unwrap();
+    fixture.finish(
+        &first,
+        json!({"write": [{"path": DOCUMENT, "text": "{\"hello\": 2}\n"}]}),
+    );
+    assert!(fixture.asks()[0].result.is_some());
+
+    let next = fixture
+        .ask(fixture.request("Change it again", ViewerConversation::Continue))
+        .unwrap();
+    let run_id = match &submitted(&next).action {
+        SubmitAction::TurnStarted { run_id } => run_id,
+        SubmitAction::Queued { job_id, .. } => job_id,
+        action => panic!("the continued request did not start a turn: {action:?}"),
+    };
+    await_run(&fixture.app, run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    fixture.app.stop_agent(run_id).unwrap();
+    assert!(
+        fixture
+            .app
+            .wait_for_agents_to_stop(Duration::from_secs(20))
+            .unwrap()
+    );
+
+    let stopped = fixture.asks();
+    assert_eq!(stopped[0].turn, ViewerAskTurn::Stopped);
+    assert!(stopped[0].result.is_none());
+    assert_eq!(stopped[0].decisions, ViewerAskDecisions::default());
+}
+
+#[test]
+fn an_undone_viewer_result_still_belongs_to_its_completed_run() {
+    let fixture = Fixture::new();
+    let sent = fixture
+        .ask(fixture.request("Make it two", ViewerConversation::Continue))
+        .unwrap();
+    fixture.finish(
+        &sent,
+        json!({"write": [{"path": DOCUMENT, "text": "{\"hello\": 2}\n"}]}),
+    );
+    let applied = fixture.asks()[0].result.clone().unwrap();
+
+    fixture
+        .app
+        .undo_turn_change(
+            &applied.proposal_id,
+            &[],
+            &crate::review::UndoChoices::default(),
+        )
+        .unwrap();
+
+    let undone = fixture.asks();
+    assert_eq!(undone[0].turn, ViewerAskTurn::Done);
+    let result = undone[0].result.as_ref().unwrap();
+    assert_eq!(result.proposal_id, applied.proposal_id);
+    assert_eq!(result.state, ViewerResultState::Undone);
+    assert_eq!(undone[0].decisions, ViewerAskDecisions::default());
+}
+
+#[test]
 fn viewer_context_is_private_and_literal_human_prefixes_are_not_removed() {
     let fixture = Fixture::new();
     let text = "[sel=L17 view=list] are words I chose to write";
