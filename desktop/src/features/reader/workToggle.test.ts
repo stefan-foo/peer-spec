@@ -69,6 +69,23 @@ const toggle = () => document.querySelector<HTMLElement>(".discussion-work-toggl
 const work = () => document.querySelector(".discussion-work");
 
 describe("an agent's work toggle", () => {
+  it("opens a new failure even when the reader folded its running work", async () => {
+    await rendererWindow.peerSpecRender(transcript(running("")), "working-before-failure", {});
+    toggle()?.click();
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+    const failed = article(
+      '<header><strong>Agent</strong></header><div class="discussion-message-body">' +
+        '<div class="discussion-work is-failed" id="work-r1"><p class="discussion-work-summary"><span class="discussion-work-toggle">Failed</span></p>' +
+        '<ol class="discussion-work-steps"><li class="work-failure"><p class="work-text">Connection lost</p></li></ol></div></div>',
+    );
+    await rendererWindow.peerSpecRender(transcript(failed), "failed-after-fold", {}, true);
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+    expect(work()?.textContent).toContain("Connection lost");
+    toggle()?.click();
+    await rendererWindow.peerSpecRender(transcript(failed), "failure-refresh", {}, true);
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("retains expanded question-answer cards across transcript refreshes and resets them for another document", async () => {
     const card =
       '<details id="question-answer-m1-0" class="discussion-question-answer"><summary>1 · Scope</summary><p>Full question and answer</p></details>';
@@ -121,15 +138,22 @@ describe("an agent's work toggle", () => {
     expect(work()?.nextElementSibling?.textContent).toBe("Inspecting the passage.");
   });
 
-  it("makes the running line a keyboard toggle that opens the steps and stays open across renders", async () => {
+  it("opens running work once and preserves keyboard disclosure choices across renders", async () => {
     await rendererWindow.peerSpecRender(transcript(running("")), "discussion-1", {});
     expect(toggle()?.getAttribute("role")).toBe("button");
     expect(toggle()?.closest(".discussion-work-summary")).not.toBeNull();
     expect(toggle()?.closest("header")).toBeNull();
     expect(toggle()?.tabIndex).toBe(0);
-    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
     toggle()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     toggle()?.focus();
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+    expect(work()?.classList.contains("is-expanded")).toBe(false);
+    // A reader's fold survives a structural update instead of reopening live work.
+    await rendererWindow.peerSpecRender(transcript(running("")), "discussion-folded", {}, true);
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle());
+    toggle()?.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
     expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
     expect(work()?.classList.contains("is-expanded")).toBe(true);
     // The next step arrives: the transcript is drawn again and stays open.
@@ -184,6 +208,10 @@ describe("an agent's work toggle", () => {
     expect(
       rendererWindow.peerSpecSetDiscussionWork("r1", workFragment(steps, "Reading a.md", clock), "live"),
     ).toBe(true);
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+    expect(work()?.querySelectorAll("li")).toHaveLength(1);
+    toggle()?.click();
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
     const originalClock = document.querySelector("time.discussion-work-clock");
     const originalProgress = work()?.nextElementSibling;
     const latest = steps.replace(
@@ -201,7 +229,8 @@ describe("an agent's work toggle", () => {
     expect(work()?.nextElementSibling).toBe(originalProgress);
     expect(originalProgress?.textContent).toBe("Reading b.md");
     expect(window.getSelection()?.anchorNode).toBe(name);
-    expect(work()?.querySelectorAll("li")).toHaveLength(0);
+    expect(work()?.querySelectorAll("li")).toHaveLength(1);
+    expect(work()?.querySelector("li")?.textContent).toBe("Reada.md");
     expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
     toggle()?.focus();
     toggle()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
@@ -247,14 +276,14 @@ describe("an agent's work toggle", () => {
 
   it("preserves expanded command details, focused summaries and unchanged step nodes", async () => {
     const command =
-      '<li><span class="work-verb">Ran</span><code>cargo test</code><small>In progress</small><details class="work-response"><summary>Command details</summary><pre>Running</pre></details></li>';
+      '<li><details class="work-response work-tool"><summary><span class="work-verb">Ran</span><code>cargo test</code><small>In progress</small></summary><pre>Status: inProgress</pre></details></li>';
     await rendererWindow.peerSpecRender(transcript(running("")), "expanded", {});
     rendererWindow.peerSpecSetDiscussionWork(
       "r1",
       workFragment(`<ol class="discussion-work-steps">${command}</ol>`),
       "expanded",
     );
-    toggle()?.click();
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
     const item = work()?.querySelector("li");
     const details = work()?.querySelector("details");
     const summary = details?.querySelector("summary");
@@ -265,7 +294,7 @@ describe("an agent's work toggle", () => {
     rendererWindow.peerSpecSetDiscussionWork(
       "r1",
       workFragment(
-        `<ol class="discussion-work-steps">${command.replace("<small>In progress</small>", "").replace("Running</pre>", "Passed</pre>")}</ol>`,
+        `<ol class="discussion-work-steps">${command.replace("<small>In progress</small>", "").replace("Status: inProgress</pre>", "Exit status: 0</pre>")}</ol>`,
         "All checks passed",
       ),
       "expanded",
@@ -275,7 +304,109 @@ describe("an agent's work toggle", () => {
     expect(details.open).toBe(true);
     expect(details.querySelector("summary")).toBe(summary);
     expect(document.activeElement).toBe(summary);
-    expect(details.querySelector("pre")?.textContent).toBe("Passed");
+    expect(summary.querySelector("small")).toBeNull();
+    expect(details.querySelector("pre")?.textContent).toBe("Exit status: 0");
+  });
+
+  it("patches reported subagent status in place without turning spawn completion into child completion", async () => {
+    const update = (status: "Running" | "Completed") => {
+      const model = workLineModel(
+        "Running",
+        [
+          {
+            kind: "ToolCall",
+            label: "Spawn subagent",
+            detail: null,
+            started_at: "2026-10-05T10:00:00Z",
+            ended_at: "2026-10-05T10:00:01Z",
+            subagents: [{ thread_id: "child-1", status }],
+          },
+        ],
+        Date.parse("2026-10-05T10:00:42Z"),
+      );
+      const update = transcriptWorkUpdates(new Map(), { runId: "r1", work: model })[0];
+      if (update === undefined) throw new Error("Missing live subagent work update");
+      return update;
+    };
+    await rendererWindow.peerSpecRender(transcript(running("")), "subagents", {});
+    const started = update("Running");
+    expect(rendererWindow.peerSpecSetDiscussionWork("r1", started.markup, "subagents")).toBe(true);
+    const child = work()?.querySelector(".work-subagent");
+    const identity = child?.querySelector("code");
+    const status = child?.querySelector("small");
+    expect(identity?.textContent).toBe("child-1");
+    expect(status?.textContent).toBe("Last reported: running");
+    const completed = update("Completed");
+    expect(rendererWindow.peerSpecSetDiscussionWork("r1", completed.markup, "subagents")).toBe(true);
+    expect(work()?.querySelector(".work-subagent")).toBe(child);
+    expect(child?.querySelector("code")).toBe(identity);
+    expect(child?.querySelector("small")).toBe(status);
+    expect(status?.textContent).toBe("Last reported: completed");
+  });
+
+  it("retains an open command and focus when late commentary precedes it and child activity follows it", async () => {
+    const command = {
+      id: "cmd",
+      kind: "Command" as const,
+      label: "cargo test",
+      detail: "Exit status: 0",
+      started_at: "2026-10-05T10:00:00Z",
+      ended_at: "2026-10-05T10:00:01Z",
+    };
+    const update = (withCommentary: boolean, childStatus: "Running" | "Completed" = "Running") => {
+      const steps = withCommentary
+        ? [
+            {
+              ...command,
+              id: "c",
+              kind: "Commentary" as const,
+              label: "Agent message",
+              detail: "Checking the result.",
+            },
+            command,
+            {
+              ...command,
+              id: "spawn",
+              kind: "ToolCall" as const,
+              label: "Spawn subagent",
+              detail: null,
+              subagents: [{ thread_id: "child-1", status: childStatus }],
+            },
+          ]
+        : [command];
+      const model = workLineModel("Running", steps, Date.parse("2026-10-05T10:00:42Z"));
+      const update = transcriptWorkUpdates(new Map(), { runId: "r1", work: model })[0];
+      if (update === undefined) throw new Error("Missing live work update");
+      expect(rendererWindow.peerSpecSetDiscussionWork("r1", update.markup, "late-commentary")).toBe(true);
+    };
+    await rendererWindow.peerSpecRender(transcript(running("")), "late-commentary", {});
+    update(false);
+    const row = work()?.querySelector(".work-step-cmd");
+    const details = row?.querySelector("details");
+    const summary = details?.querySelector("summary");
+    if (details === null || details === undefined || summary === null || summary === undefined)
+      throw new Error("Missing command details");
+    details.open = true;
+    summary.focus();
+
+    update(true);
+    expect(work()?.querySelectorAll(".discussion-work-steps > li")[0]?.textContent).toBe(
+      "Checking the result.",
+    );
+    expect(work()?.querySelectorAll(".discussion-work-steps > li")[1]).toBe(row);
+    expect(row?.querySelector("details")).toBe(details);
+    expect(details.querySelector("summary")).toBe(summary);
+    expect(details.open).toBe(true);
+    expect(document.activeElement).toBe(summary);
+    const child = work()?.querySelector(".work-subagent");
+    expect(child?.querySelector("small")?.textContent).toBe("Last reported: running");
+
+    update(true, "Completed");
+    expect(work()?.querySelector(".work-step-cmd")).toBe(row);
+    expect(details.open).toBe(true);
+    expect(document.activeElement).toBe(summary);
+    expect(work()?.querySelector(".work-subagent")).toBe(child);
+    expect(child?.querySelector("small")?.textContent).toBe("Last reported: completed");
   });
 
   it("rejects stale, missing, foreign and oversized targets, and sanitizes live step content", async () => {
@@ -332,7 +463,7 @@ describe("an agent's work toggle", () => {
         "secure",
       ),
     ).toBe(true);
-    toggle()?.click();
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
     expect(
       work()?.querySelector("script, iframe, [onclick], [style], [data-ps-source], #intruder"),
     ).toBeNull();

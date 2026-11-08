@@ -129,7 +129,9 @@ pub use types::*;
 pub use usage::{
     ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,
 };
-pub use work_steps::{ConversationRunWorkSteps, RunWorkStep, RunWorkStepKind};
+pub use work_steps::{
+    ConversationRunWorkSteps, RunSubagent, RunSubagentStatus, RunWorkStep, RunWorkStepKind,
+};
 pub use workspace::{ExcludedFile, ExcludedReason, OutsideChange, WorkspaceNote};
 
 /// A provider, process or storage resource the agent needs is unavailable.
