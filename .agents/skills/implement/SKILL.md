@@ -24,6 +24,20 @@ authorization.
   changes into the task without resetting, stashing or overwriting someone else's work.
 - Briefly identify the authorized scope, validation and useful independent responsibilities.
 
+## Keep a durable task record
+
+For substantial work, maintain a concise task Markdown file in the retained checkout, for example
+`.local/tasks/<task>.md`. Create it during setup and include the authorized scope, stable task IDs,
+user decisions, owners, dependencies, base/branches/worktrees, completed and remaining work,
+validation commands and results, blockers, and the next concrete action. Keep implementation
+progress separate from approval: a proposed task is not authorization to perform it.
+
+Update the record after meaningful decisions, completed slices, review findings, validation runs
+and integrations, and before a handoff or context reset. Read it when resuming and verify it against
+Git and current files. Do not rely on chat memory or a stale checkbox; mark work complete only with
+evidence. Keep the final record accessible after task-worktree cleanup and link it in the report.
+Do not include credentials, private provider output or unrelated user data.
+
 ## Delegate when useful
 
 The agent is free to spawn subagents, especially when the task has multiple responsibilities
