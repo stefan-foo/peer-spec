@@ -129,8 +129,6 @@ export function useCanvasResult({
     /** A turn of the shown result's discussion runs (a follow-up revises it). */
     stillCooking:
       shown !== null && cooking.some((request) => request.conversation_id === shown.summary.conversation_id),
-    /** A request sent from this canvas is being cooked and has no result yet. */
-    cooking: shown === null && cooking.length > 0,
     failure: reading.failure,
     refresh: reading.refresh,
   };

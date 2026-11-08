@@ -1,9 +1,9 @@
 // SPEC-024 T5.6 (REQ-229, SCN-552, SCN-553, SCN-574, SCN-577, SCN-582, SCN-584, SCN-585, SCN-587 cooking): an
-// agent's result in place. A design request to your agent shows a "Cooking" marker at its place and the row
-// reads Cooking while the turn runs; its result then shows on the screen with the changed element outlined and
+// agent's result in place. A design request's row reads Cooking while the turn runs, without a
+// cooking overlay on the design; its result then shows on the screen with the changed element outlined and
 // Keep and Discard (Try again and Changes are in the bar's "…" menu), the row reads Ready, and Undo is off with "Keep or discard the result
 // first" (SCN-574). Keep writes the file (SCN-552); Discard leaves it (row "· Discarded"); Try again rejects the
-// result, shows the marker again and starts exactly one turn on the same request without a new message, whose
+// result and starts exactly one turn on the same request without a new message, whose
 // proposal shows as a new result (SCN-585). A newer result rejected in its change card leaves the screen and the
 // older one shows again; after a restart it still shows (SCN-582). With the file changed since, Keep opens the
 // refreshed change ("Keep the refreshed change") and keeps both edits (SCN-577, the change made outside the app
@@ -47,7 +47,7 @@ import {
 
 export const name = "design-result";
 export const description =
-  "an agent's result in place: cooking marker, Keep, Discard, Try again (in the bar's … menu), a result rejected in its card, restart, Keep of a changed file and of other files, the Applied chip with Undo";
+  "an agent's result in place: the running status stays in Discussions without a cooking overlay; Keep, Discard, Try again (in the bar's … menu), a result rejected in its card, restart, Keep of a changed file and of other files, the Applied chip with Undo";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "design-select", "designs", "select.html");
 const ORIGINAL = readFileSync(FIXTURE, "utf8");
@@ -56,7 +56,6 @@ const CHANGED = ORIGINAL.replace(
   '<button id="pay" type="button" style="background:#2563eb;color:#fff;border:0;border-radius:8px">Pay</button>',
 );
 const BAR = ".design-result-bar";
-const MARKER = ".design-cooking";
 const CARD = `${PANEL_THREAD} .proposal-card`;
 const KEPT_ELSEWHERE = '<h1 id="title">Checkout now</h1>';
 
@@ -115,9 +114,12 @@ async function openApplied(window) {
   }, { timeout: 20_000 });
 }
 
-/** Waits for a cooking marker on the design (it takes no clicks, so it is found by its selector). */
-const waitForMarker = (window) =>
-  window.waitUntil("the cooking marker", () => window.evaluate(`document.querySelector(${JSON.stringify(MARKER)}) !== null`), { timeout: 30_000 });
+/** A running request leaves its status in Discussions rather than covering the design. */
+const assertNoCookingOverlay = async (window) => {
+  check(await window.evaluate(`document.querySelector(".design-cooking") === null`), "A cooking overlay covers the design.");
+  check(await window.evaluate(`[...document.querySelectorAll('.design-mark[data-kind="discussion"]:not([data-area])')].every((mark) => getComputedStyle(mark).borderTopWidth === "0px")`),
+    "A posted comment still frames its element while the agent works.");
+};
 
 /** The window coordinates of the centre of the element `selector`. */
 const centreOf = (window, selector) =>
@@ -259,22 +261,20 @@ export async function run(app) {
   const specification = await fixtureSpecification(window);
   await openSelect(window);
 
-  // SCN-587: while the request cooks, the marker shows at its place and the row reads Cooking.
+  // While the held request cooks, its row shows the status without a cooking overlay on the design.
   await request(window, "#pay", "Button “Pay”", "Make it blue");
-  await waitForMarker(window).catch(async (error) => {
-    await window.screenshot("failed-cooking");
-    const results = await invoke(window, "design_results", { specification_id: specification.id, relative_path: SELECT }).catch((failure) => String(failure));
-    throw new StepFailure(`${error.message} Results: ${JSON.stringify(results)}; rows: ${JSON.stringify(await rows(window))}; turns: ${String(turnStarts(requests).length)}.`);
-  });
   check((await shownBar(window)) === null, "A result bar shows while the request still cooks.");
   await waitForRow(window, "Make it blue", "the row to read Cooking", (row) => row.status === "Cooking");
-  await shotsAtSizes(window, "01-cooking", () => waitForMarker(window));
+  await assertNoCookingOverlay(window);
+  await shotsAtSizes(window, "01-cooking", async () => {
+    await waitForRow(window, "Make it blue", "the row to keep its Cooking status", (row) => row.status === "Cooking");
+    await assertNoCookingOverlay(window);
+  });
 
   // SCN-552: the result shows in place with its outline and bar; the row reads Ready; the file is unchanged.
   writeFileSync(release, "");
   const first = await waitForResult(window, "the first result's bar");
   check(first.inside, "The result bar leaves the window.");
-  check(await window.evaluate(`document.querySelector(${JSON.stringify(MARKER)}) === null`), "The cooking marker stays with the result shown.");
   await window.waitUntil("the agent's version on screen", () => payIsBlue(window), { timeout: 20_000 });
   check((await outlines(window)) > 0, "The changed element is not outlined.");
   check(read() === ORIGINAL, "Showing the result changed the file.");
@@ -316,11 +316,11 @@ export async function run(app) {
   const turnsBefore = turnStarts(requests);
   rmSync(release);
   await chooseBarMenuEntry(window, "Try again");
-  await waitForMarker(window);
-  check((await shownBar(window)) === null, "The rejected result's bar stays after Try again.");
-  // The frame reloads the saved file a moment after the marker appears.
+  // The frame shows the saved file again after the result is rejected.
   await window.waitUntil("the screen to show the saved file after Try again", async () => !(await payIsBlue(window).catch(() => true)), { timeout: 20_000 });
   await waitForRow(window, "Make it a blue pill", "the row to read Cooking again", (row) => row.status === "Cooking");
+  check((await shownBar(window)) === null, "The rejected result's bar stays after Try again.");
+  await assertNoCookingOverlay(window);
   await window.screenshot("03-try-again-cooking");
   writeFileSync(release, "");
   await waitForResult(window, "the new result after Try again");

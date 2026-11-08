@@ -1,6 +1,6 @@
 /*
  * Results in place (SPEC-024 T5.6, REQ-229): the small bar of a shown agent result at the request's
- * first place, the Applied chip's popover and the "Cooking" marker. The bar floats over the
+ * first place and the Applied chip's popover. The bar floats over the
  * stage like the tray, in the popover material; its position comes from the surface.
  */
 .design-result-bar {
@@ -49,7 +49,7 @@
 }
 
 /* A request's pictures (designPictures.ts) show the design and its places, not these controls. */
-.design-stage[data-capturing] :is(.design-result-bar, .design-result-failure, .design-cooking) {
+.design-stage[data-capturing] :is(.design-result-bar, .design-result-failure) {
   opacity: 0;
   transition: none;
 }
@@ -61,34 +61,3 @@
   width: min(360px, calc(100% - 2 * var(--space-3)));
   margin-top: 40px;
 }
-
-/*
- * A request the agent is cooking: a quiet pill at the corner of its first place. Drawn over the
- * design, which is always light, so it keeps its own light colours.
- */
-.design-cooking {
-  /* The pill stays light in a dark window, so its shimmer runs between dark greys. */
-  --shimmer-gradient: linear-gradient(90deg, rgb(0 0 0 / 45%) 0%, #1d1d1f 50%, rgb(0 0 0 / 45%) 100%);
-
-  position: absolute;
-  z-index: var(--z-raised);
-  box-sizing: border-box;
-  display: inline-flex;
-  gap: 5px;
-  align-items: center;
-  height: 18px;
-  padding: 0 7px 0 6px;
-  font-size: 11px;
-  font-weight: var(--font-weight-semibold);
-  line-height: 1;
-  color: #1d1d1f;
-  user-select: none;
-  white-space: nowrap;
-  pointer-events: none;
-  background: rgb(255 255 255 / 92%);
-  border: 0.5px solid rgb(0 0 0 / 18%);
-  border-radius: 9px;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 15%);
-  transform: translateY(-50%);
-}
-

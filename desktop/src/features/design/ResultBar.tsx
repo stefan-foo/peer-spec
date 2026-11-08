@@ -8,7 +8,6 @@ import {
   MenuButton,
   type MenuAction,
   SegmentedControl,
-  WorkingText,
 } from "../../components";
 import type { AppliedResult, DesignResult } from "../../generated/bindings";
 import { FullReviewDialog } from "../review/FullReviewDialog";
@@ -292,14 +291,5 @@ export function AppliedChip({
         </DesignPopover>
       )}
     </>
-  );
-}
-
-/** The quiet "Cooking" marker at the first place of a request whose agent cooks (D66). */
-export function CookingMarker({ style }: { style: CSSProperties }) {
-  return (
-    <span className="design-cooking" role="status" style={style}>
-      <WorkingText>Cooking</WorkingText>
-    </span>
   );
 }

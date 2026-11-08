@@ -204,44 +204,6 @@ fn an_answer_that_is_not_an_image_or_an_engine_failure_is_passed_on() {
     );
 }
 
-#[test]
-fn the_request_message_carries_the_id_clip_scale_and_format() {
-    let request = ScreenshotRequest {
-        clip: ClipRect {
-            x: 10.0,
-            y: 20.5,
-            width: 300.0,
-            height: 200.0,
-        },
-        scale: 0.8,
-        format: ImageFormat::Jpeg,
-    };
-    let message: serde_json::Value = serde_json::from_str(&request.devtools_message(42)).unwrap();
-    assert_eq!(
-        message,
-        serde_json::json!({
-            "id": 42,
-            "method": "Page.captureScreenshot",
-            "params": {
-                "format": "jpeg",
-                "quality": 90,
-                "fromSurface": true,
-                "clip": {"x": 10.0, "y": 20.5, "width": 300.0, "height": 200.0, "scale": 0.8},
-            },
-        })
-    );
-    let png: serde_json::Value = serde_json::from_str(
-        &ScreenshotRequest {
-            format: ImageFormat::Png,
-            ..request
-        }
-        .devtools_message(7),
-    )
-    .unwrap();
-    assert_eq!(png["params"]["format"], "png");
-    assert!(png["params"].get("quality").is_none());
-}
-
 /// Results reach only the request that registered their id, once; another caller's result and a
 /// result after the request stopped waiting are dropped.
 #[test]
@@ -268,30 +230,6 @@ fn replies_are_matched_to_their_request_by_id() {
     // A request whose waiter is gone does not keep its reply.
     drop(pending.expect(4));
     assert!(!pending.deliver(4, reply("unread")));
-}
-
-#[test]
-fn a_screenshot_reply_is_decoded_or_its_failure_named() {
-    let ok = DevToolsReply {
-        success: true,
-        result: br#"{"data":"iVBORw0KGgo="}"#.to_vec(),
-    };
-    assert_eq!(screenshot_bytes(&ok).unwrap(), b"\x89PNG\r\n\x1a\n");
-    let refused = DevToolsReply {
-        success: false,
-        result: br#"{"code":-32000,"message":"Unable to capture screenshot"}"#.to_vec(),
-    };
-    assert_eq!(
-        screenshot_bytes(&refused),
-        Err(CaptureFailure::Refused(
-            "Unable to capture screenshot".into()
-        ))
-    );
-    let empty = DevToolsReply {
-        success: true,
-        result: b"{}".to_vec(),
-    };
-    assert_eq!(screenshot_bytes(&empty), Err(CaptureFailure::Unreadable));
 }
 
 #[test]

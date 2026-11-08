@@ -14,7 +14,7 @@ import { StepFailure } from "../window.mjs";
 import { TRANSCRIPT, transcriptShows } from "./conversation-steps.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { PANEL, addFixtureProject, pinDiscussionsPanel, setRecipient, showDiscussionsPanel, showPanelList } from "./fixture-project.mjs";
-import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, SELECT, TRAY, chooseSelectionMenuEntry, dialogState, enterDesignMode, inDesign, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
+import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, SELECT, TRAY, chooseMenuEntry, chooseSelectionMenuEntry, dialogState, enterDesignMode, inDesign, installSelectFixture, openDesign, pickElement } from "./design-steps.mjs";
 
 export const name = "design-screenshot";
 export const description =
@@ -86,6 +86,10 @@ export async function run(app) {
   await showDiscussionsPanel(window);
   await pinDiscussionsPanel(window);
   await enterDesignMode(window);
+  await window.click('.design-bar .design-bar-text-button[aria-haspopup="menu"]');
+  await window.waitForSelector('[role="menu"]');
+  await chooseMenuEntry(window, "Laptop");
+  await window.waitUntil("the scaled laptop design", () => window.evaluate(`document.querySelector(".design-size-name")?.textContent === "Laptop" && document.querySelector(".design-size-scale") !== null`));
 
   // SCN-476: three places to your agent.
   await select(window, "#pay", "Button “Pay”");
@@ -97,6 +101,34 @@ export async function run(app) {
   await chooseSelectionMenuEntry(window, "Another place");
   await select(window, "#back", "Button “Back”");
   await say(window, "three");
+  // Observe every resize/paint through capture and posting. A clipped Chromium screenshot used
+  // to change the main viewport for each screen/close-up and briefly cover the navigator.
+  await window.evaluate(`(() => {
+    const frame = document.querySelector(${JSON.stringify(DESIGN_FRAME)});
+    const navigator = document.querySelector("#shell-navigator");
+    const sample = () => ({
+      width: innerWidth, height: innerHeight,
+      navigator: navigator.dataset.state,
+      sameFrame: document.querySelector(${JSON.stringify(DESIGN_FRAME)}) === frame && frame.isConnected,
+      frameLeft: document.querySelector(${JSON.stringify(DESIGN_FRAME)})?.getBoundingClientRect().left,
+      frameWidth: document.querySelector(${JSON.stringify(DESIGN_FRAME)})?.getBoundingClientRect().width,
+      src: document.querySelector(${JSON.stringify(DESIGN_FRAME)})?.src,
+    });
+    const initial = sample();
+    const changes = [];
+    const check = () => {
+      const next = sample();
+      if (JSON.stringify(next) !== JSON.stringify(initial)) changes.push(next);
+    };
+    let animation;
+    const paint = () => { check(); animation = requestAnimationFrame(paint); };
+    addEventListener("resize", check);
+    animation = requestAnimationFrame(paint);
+    window.designCaptureLayout = { initial, changes, stop: () => {
+      cancelAnimationFrame(animation); removeEventListener("resize", check); check();
+      return { initial, changes };
+    } };
+  })()`);
   // Where the frame is drawn and the design's CSS size of its part the floating Discussions panel leaves
   // visible, which the picture must match.
   const frame = await window.evaluate(`(() => {
@@ -112,6 +144,13 @@ export async function run(app) {
   await window.press("Enter");
   await window.waitUntil("the request to post", async () => !(await dialogOpen(window)) && (await window.evaluate(`document.querySelector(${JSON.stringify(TRAY)}) === null`)), { timeout: 30_000 });
   await window.waitUntil("the agent's turn", () => turnStarts(requests).length === 1, { timeout: 60_000 });
+  const layout = await window.evaluate(`window.designCaptureLayout.stop()`);
+  check(layout.initial.navigator === "column", `The regression needs a pinned navigator: ${JSON.stringify(layout)}.`);
+  check(layout.changes.length === 0, `Sending a design request changed its viewport, frame or navigator: ${JSON.stringify(layout)}.`);
+  await window.waitUntil("the posted places without element frames", () => window.evaluate(`(() => {
+    const places = [...document.querySelectorAll('.design-mark[data-kind="discussion"]:not([data-area])')];
+    return places.length === 3 && places.every((place) => getComputedStyle(place).borderTopWidth === "0px");
+  })()`), { timeout: 20_000 });
 
   const message = await newestRequestMessage(window, specification.id);
   // One picture of the screen, plus a close-up of each pointed place.

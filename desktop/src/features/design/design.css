@@ -375,7 +375,8 @@
   border: 2px solid var(--color-accent);
 }
 
-.design-mark[data-kind="discussion"] {
+/* Posted element comments keep their number without framing the element; areas need their edge. */
+.design-mark[data-kind="discussion"][data-area] {
   border: 1.5px dashed var(--color-accent);
 }
 
@@ -512,7 +513,6 @@ button.design-badge {
     .design-overlay,
     .design-result-bar,
     .design-result-failure,
-    .design-cooking,
     .design-floating-bar,
     .design-side-panel,
     .design-area-layer

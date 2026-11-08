@@ -314,7 +314,7 @@ export function DesignSurface({
       }),
     [specificationId, path, shownRevision, viewport, selectedAt, keptCount, keptHere, openShown, discussionAnchors, openDiscussion],
   );
-  // The shown result's outlines and the places of its bar and of the cooking markers are measured too.
+  // The shown result's outlines and the place of its bar are measured too.
   // The applied proposal whose chip's popover is open; its edits are outlined meanwhile (SPEC-034 D6).
   const [appliedOpenFor, setAppliedOpenFor] = useState<string | null>(null);
   const appliedOpen = appliedOpenFor !== null && designResults.results.applied?.summary.proposal_id === appliedOpenFor;
@@ -808,7 +808,6 @@ export function DesignSurface({
         )}
         {view !== null && layout !== null && placement !== null && (
           <DesignResultLayer
-            cooking={results.cooking}
             stillCooking={results.stillCooking}
             shown={results.shown}
             older={results.older}
