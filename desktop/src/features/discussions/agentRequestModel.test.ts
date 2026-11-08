@@ -49,6 +49,7 @@ function message(
     attachments: [],
     design_pictures: [],
     excerpt_replies: [],
+    viewer_contexts: [],
     side_chats: [],
     recorded_at: "2026-10-15T10:00:00Z",
   };

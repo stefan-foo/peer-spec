@@ -236,6 +236,21 @@ it("forwards a background request's text and conversation, bounded only for tran
   expect(readViewerSelection({ ...ask, conversation: "latest" }, document)).toMatchObject({
     error: { message: "Say whether the request continues the discussion or starts a new one." },
   });
+  const context = { label: "Item · Stock shelf", instructions: '[sel=L17 view=list box={"pad":60}]' };
+  expect(
+    readViewerSelection({ ...ask, text: "Keep [sel=L17 view=list] in my words", context }, document),
+  ).toMatchObject({
+    text: "Keep [sel=L17 view=list] in my words",
+    context,
+  });
+  for (const invalid of [
+    [],
+    { ...context, label: " " },
+    { ...context, label: "x".repeat(161) },
+    { ...context, instructions: "é".repeat(8193) },
+  ]) {
+    expect(readViewerSelection({ ...ask, context: invalid }, document)).toHaveProperty("error");
+  }
   expect(readViewerSelection({ ...ask, revision: "r0" }, document)).toMatchObject({
     error: { message: "The document changed. Select the element again in the current model." },
   });

@@ -408,6 +408,14 @@
   font-size: var(--font-size-caption);
 }
 
+.pending-request-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
 .pending-request-text {
   flex: 1 1 auto;
   min-width: 0;

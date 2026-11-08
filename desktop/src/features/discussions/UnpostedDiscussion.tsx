@@ -68,6 +68,10 @@ export function UnpostedDiscussion({
         <PassageHeader
           anchor={anchor}
           attachment={attachment}
+          viewerLabel={
+            draft.viewer_contexts.find((context) => context.relative_path === anchor.original.relative_path)
+              ?.label
+          }
           onShowInDocument={showInDocument}
           tetherId={draft.id}
         />

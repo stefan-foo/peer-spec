@@ -2,7 +2,7 @@ import { type ReactElement, useEffect, useRef, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InlineNotice, LoadingStatus } from "../../components";
-import type { DocumentSelection, PluginViewer, ReviewSide } from "../../generated/bindings";
+import type { DocumentSelection, PluginViewer, ReviewSide, ViewerAskContext } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import {
   editFromViewer,
@@ -83,6 +83,7 @@ export interface PluginViewerFrameProps {
         selection: DocumentSelection,
         text: string,
         conversation: ViewerConversation,
+        context?: ViewerAskContext,
       ) => Promise<{ discussion: string; conversation: "continued" | "started" }>)
     | undefined;
   /**
@@ -376,7 +377,9 @@ export function PluginViewerFrame({
             answer(viewerErrorResponse(selection.id, "Your agent can’t be asked from this document right now."));
             return;
           }
-          settle(selection.id, () => ask(selection.selection, selection.text, selection.conversation));
+          settle(selection.id, () =>
+            ask(selection.selection, selection.text, selection.conversation, selection.context),
+          );
           return;
         }
         const action = selection.action === "reference" ? target.onReference : target.onRefine;
@@ -468,7 +471,14 @@ export function PluginViewerFrame({
       viewerLoadMessage(
         { path, source, revision },
         appearance,
-        { reference: canReference, refine: canRefine, ask: canAsk, fullScreen: canFullScreen, edit: canEdit },
+        {
+          reference: canReference,
+          refine: canRefine,
+          ask: canAsk,
+          askContext: canAsk,
+          fullScreen: canFullScreen,
+          edit: canEdit,
+        },
         canRefine ? pointerMode : null,
         // Read at send time, not a dependency: saving a view state must not send a load.
         target.review === undefined

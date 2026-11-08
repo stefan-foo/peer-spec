@@ -528,6 +528,7 @@ const repairDraft: Draft = {
   composer_preferences: { to: { kind: "chat" }, model: null },
   attachments: [],
   excerpt_replies: [],
+  viewer_contexts: [],
   side_chat_parent: null,
 };
 const repairModel = { model: { provider: "codex", model_id: "repair-model" }, reasoning_effort: "high" };
