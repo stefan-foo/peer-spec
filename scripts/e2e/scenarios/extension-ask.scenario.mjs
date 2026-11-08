@@ -149,6 +149,36 @@ export async function run(app) {
   await window.setAppearance("Dark");
   await window.screenshot("02-cooking-dark");
 
+  // The SDK queues a second request in this discussion while its first turn still runs.
+  // Generated selection context is a readable chip, never part of the person's message.
+  const queuedText = "Keep the greeting welcoming";
+  const privateContext = "[sel=greeting view=plan] private viewer context";
+  const selectionStart = ORIGINAL.indexOf('"greeting"');
+  const queued = await window.evaluateInFrame(VIEWER_FRAME, `PeerSpecViewer.ask(
+    { start_utf16: ${selectionStart}, end_utf16: ${selectionStart + '"greeting"'.length} },
+    ${JSON.stringify(queuedText)},
+    { conversation: "continue", context: { label: "Greeting card", instructions: ${JSON.stringify(privateContext)} } }
+  )`);
+  check(queued.discussion === cooking.discussion, "The busy viewer started a different discussion.");
+  const waiting = await invoke(window, "list_follow_ups", { conversation_id: cooking.discussion });
+  const followUp = waiting.follow_ups.find((item) => item.body === queuedText);
+  check(followUp !== undefined, "The second viewer request was not queued with its clean text.");
+  check(followUp.viewer_contexts?.[0]?.label === "Greeting card", "The queued request lost its readable context.");
+  check(!JSON.stringify(followUp).includes(privateContext), "Private viewer instructions leaked into the UI DTO.");
+  await clickInViewer(window, "#agent-chip");
+  await window.waitUntil("the queued request and readable context chip", () => window.evaluate(`
+    [...document.querySelectorAll(".pending-request")].some((row) =>
+      row.textContent.includes(${JSON.stringify(queuedText)}) && row.textContent.includes("Greeting card"))
+  `));
+  check(!(await window.evaluate(`document.querySelector("#shell-panel").innerText`)).includes(privateContext),
+    "The discussion displayed generated viewer context.");
+  await window.screenshot("02-queued-context-dark");
+  await window.setAppearance("Light");
+  await window.screenshot("02-queued-context-light");
+  await invoke(window, "remove_follow_up", { follow_up_id: followUp.id, expected_version: followUp.version });
+  await window.waitUntil("the cancelled viewer request to leave the queue", async () =>
+    (await invoke(window, "list_follow_ups", { conversation_id: cooking.discussion })).follow_ups.length === 0);
+
   // The turn changes the file directly: the viewer redraws it and the chip reads Applied with Undo.
   writeFileSync(release, "");
   const applied = await waitForBar(window, "the chip to read Applied", (bar) => bar.chip === "Applied" && bar.count === "4" && bar.undo);
