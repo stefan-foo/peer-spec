@@ -84,6 +84,7 @@ export async function run(app) {
   }
 
   // SCN-428: the reasoning summary reads without Markdown markers under the opened work line, rendered (SPEC-034).
+  await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelectorAll('.work-group-details').forEach((group) => { if (!group.open) group.querySelector(':scope > summary').click(); })`);
   await window.waitUntil("the reasoning step", async () => window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work .work-thought") !== null`), { timeout: 30_000 });
   const reasoning = await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work .work-thought .work-text").innerText`);
   const bold = await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work .work-thought .work-text strong")?.textContent ?? null`);
@@ -132,7 +133,7 @@ export async function run(app) {
   const row = await window.evaluateInFrame(TRANSCRIPT_FRAME, `(() => {
     const rows = [...document.querySelectorAll(".discussion-work .discussion-work-steps > li")];
     const text = document.querySelector(".discussion-work .work-commentary .work-text");
-    return { order: rows.map((row) => ({ commentary: row.classList.contains("work-commentary"), thought: row.classList.contains("work-thought") })), text: text.innerText, style: getComputedStyle(text).fontStyle };
+    return { order: rows.map((row) => ({ commentary: row.classList.contains("work-commentary"), thought: row.querySelector('.work-thought') !== null })), text: text.innerText, style: getComputedStyle(text).fontStyle };
   })()`);
   if (row.text !== COMMENTARY || row.style !== "normal" || !row.order[0]?.commentary || !row.order[1]?.thought) {
     throw new StepFailure(`The commentary row reads ${JSON.stringify(row)}.`);

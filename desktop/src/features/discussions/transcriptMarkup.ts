@@ -150,6 +150,51 @@ function workStepMarkup(step: WorkLineModel["steps"][number], active: boolean): 
   return `<li${kind}>${response === "" ? text + completion : response}${children}</li>`;
 }
 
+/** Adjacent internal activity shares one disclosure; commentary and record notices remain visible. */
+function workStepsMarkup(steps: WorkLineModel["steps"], active: boolean): string {
+  const rows: string[] = [];
+  let index = 0;
+  while (index < steps.length) {
+    const first = steps[index];
+    if (first === undefined) break;
+    if (first.kind === "Commentary" || first.kind === "Notice" || first.kind === "Truncated") {
+      rows.push(workStepMarkup(first, active));
+      index += 1;
+      continue;
+    }
+    const start = index;
+    const group: WorkLineModel["steps"][number][] = [];
+    while (index < steps.length) {
+      const step = steps[index];
+      if (
+        step === undefined ||
+        step.kind === "Commentary" ||
+        step.kind === "Notice" ||
+        step.kind === "Truncated"
+      )
+        break;
+      group.push(step);
+      index += 1;
+    }
+    const noun = group.every((step) => step.kind === "Command")
+      ? group.length === 1
+        ? "command"
+        : "commands"
+      : group.every((step) => step.kind === "ReasoningSummary")
+        ? group.length === 1
+          ? "thought"
+          : "thoughts"
+        : group.length === 1
+          ? "activity"
+          : "activities";
+    const identity = encodeURIComponent(first.id ?? `index-${String(start)}`);
+    rows.push(
+      `<li class="work-group work-group-${escapeText(identity)}"><details class="work-group-details"><summary><span>${String(group.length)} ${noun}</span></summary><ol class="work-group-steps">${group.map((step) => workStepMarkup(step, active)).join("")}</ol></details></li>`,
+    );
+  }
+  return rows.join("");
+}
+
 /** The labels of the failed work line's actions; the renderer turns each into a button that posts `runFailureAction`. */
 const runFailureActionLabels: Readonly<Record<RunFailureAction, string>> = {
   retry: "Retry",
@@ -201,7 +246,8 @@ function runningSummary(model: WorkLineModel): string {
 }
 
 /**
- * The owner's reported work stays visible in order, with per-command disclosures. The status is
+ * The owner's work stays in order, with adjacent internal activity grouped behind native disclosures.
+ * Commentary stays outside groups, and command details open independently within them. The status is
  * "Starting…", then "Cooking… ‹clock›" below the agent's name; the clock counts from the first
  * reported step and the renderer ticks it. Once settled, duration joins the name-line metadata.
  * The status span is the one polite announcement; the ticking clock stays out of it.
@@ -255,9 +301,7 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
         ? " is-stopped"
         : "";
   const failure = model.failure === null ? "" : failureMarkup(model.failure, actions);
-  return `<div class="discussion-work${state}" id="work-${escapeText(runId)}">${summary}${status}<ol class="discussion-work-steps">${model.steps
-    .map((step) => workStepMarkup(step, model.active))
-    .join("")}${failure}</ol></div>${interim}`;
+  return `<div class="discussion-work${state}" id="work-${escapeText(runId)}">${summary}${status}<ol class="discussion-work-steps">${workStepsMarkup(model.steps, model.active)}${failure}</ol></div>${interim}`;
 }
 
 /** Active work has a stable placeholder; its changing content is sent separately to the renderer. */

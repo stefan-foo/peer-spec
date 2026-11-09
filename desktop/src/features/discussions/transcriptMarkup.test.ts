@@ -339,6 +339,55 @@ describe("transcriptMarkup", () => {
     expect(markup).not.toContain('<span class="work-verb">Thought</span>');
   });
 
+  it("groups adjacent internal activity while commentary and notices split the groups", () => {
+    const step = (
+      kind: "ReasoningSummary" | "Command" | "Commentary" | "Notice" | "Truncated",
+      id: string,
+    ) => ({
+      id,
+      kind,
+      label: id,
+      detail: `Detail ${id}`,
+      started_at: null,
+      ended_at: null,
+    });
+    const model = workLineModel(
+      "Completed",
+      [
+        step("ReasoningSummary", "thought-1"),
+        step("Command", "command-1"),
+        step("Command", "command-2"),
+        step("Commentary", "visible-commentary"),
+        step("Command", "command-3"),
+        step("Notice", "visible-notice"),
+        step("ReasoningSummary", "thought-2"),
+        step("Truncated", "visible-truncation"),
+      ],
+      Date.now(),
+    );
+    const markup = transcriptMarkup(
+      [message({ id: "run", author: { Provider: { provider: "codex", model: "gpt" } } })],
+      new Map([["run", model]]),
+    );
+    const groups = markup.match(/<li class="work-group [\s\S]*?<\/ol><\/details><\/li>/g) ?? [];
+    expect(groups).toHaveLength(3);
+    expect(groups[0]).toContain('class="work-group work-group-thought-1"');
+    expect(groups[0]).toContain("3 activities");
+    expect(groups[0]?.indexOf("Detail thought-1")).toBeLessThan(groups[0]?.indexOf("command-1") ?? 0);
+    expect(groups[0]?.indexOf("command-1")).toBeLessThan(groups[0]?.indexOf("command-2") ?? 0);
+    expect(groups[1]).toContain("1 command");
+    expect(groups[2]).toContain("1 thought");
+    for (const group of groups) {
+      expect(group).not.toContain("visible-commentary");
+      expect(group).not.toContain("visible-notice");
+      expect(group).not.toContain("visible-truncation");
+      expect(group).not.toContain(" open");
+    }
+    expect(markup).toContain("Detail visible-commentary");
+    expect(markup).toContain("visible-notice");
+    expect(markup).toContain("visible-truncation");
+  });
+
   it("adds the reasoning level after the model of your own agent's answers only (REQ-113.3)", () => {
     const provider = { Provider: { provider: "claude", model: "Opus 5.5" } };
     const markup = transcriptMarkup(
@@ -554,7 +603,7 @@ describe("transcriptMarkup in a shared specification", () => {
     )[0];
     expect(settled).toContain(
       '<ol class="discussion-work-steps"><li class="work-commentary"><p class="work-text">Now check &lt;the&gt; variant.</p></li>' +
-        '<li><span class="work-verb">Read</span><code>plan.md</code></li>' +
+        '<li class="work-group work-group-index-1"><details class="work-group-details"><summary><span>1 activity</span></summary><ol class="work-group-steps"><li><span class="work-verb">Read</span><code>plan.md</code></li></ol></details></li>' +
         '<li class="work-commentary"><p class="work-text">Then the room.</p></li></ol>',
     );
     // Earlier messages remain between the commands while only the current message streams below.
@@ -590,7 +639,7 @@ describe("transcriptMarkup in a shared specification", () => {
       ),
     )[0];
     expect(settled).toContain(
-      '<li class="work-thought"><div class="work-text"><p><strong>Plan</strong></p>\n</div></li>' +
+      '<li class="work-thought"><div class="work-text"><p><strong>Plan</strong></p>\n</div></li></ol></details></li>' +
         '<li class="work-commentary"><div class="work-text"><ul>\n<li>one</li>\n</ul>\n</div></li>',
     );
   });

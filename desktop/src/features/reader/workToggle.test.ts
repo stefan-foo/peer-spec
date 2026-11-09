@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
- * The owner's inline activity timeline, command disclosures and live updates. Work stays visible
- * through refreshes; only each command's details fold, and the renderer ticks the clock itself.
+ * The owner's activity groups, independent command disclosures and live updates. Commentary and
+ * failures stay inline, disclosure choices survive refreshes, and the renderer ticks its own clock.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -10,6 +10,7 @@ import viewportSource from "../../../../renderer/diagram-viewport.js?raw";
 import bridgeSource from "../../../../renderer/host-bridge.js?raw";
 import rendererSource from "../../../../renderer/renderer.js?raw";
 import rendererProtocol from "../../../../renderer/protocol.json";
+import type { RunWorkStep } from "../../generated/bindings";
 import { workLineModel } from "../agent/workLineModel";
 import { transcriptMarkup, transcriptWorkUpdates } from "../discussions/transcriptMarkup";
 
@@ -134,6 +135,8 @@ describe("an agent's inline work", () => {
     for (const update of transcriptWorkUpdates(new Map(), working)) {
       expect(rendererWindow.peerSpecSetDiscussionWork(update.runId, update.markup, "produced")).toBe(true);
     }
+    expect(work()?.querySelector<HTMLDetailsElement>(".work-group-details")?.open).toBe(false);
+    expect(work()?.querySelector(".work-group-details > summary")?.textContent).toBe("1 activity");
     expect(work()?.nextElementSibling?.textContent).toBe("Inspecting the passage.");
   });
 
@@ -245,35 +248,50 @@ describe("an agent's inline work", () => {
     expect(rendererWindow.peerSpecSetDiscussionWork("r1", workFragment(), "done")).toBe(false);
   });
 
-  it("retains command details and focus through live updates, structural refresh and settlement", async () => {
+  it("retains independent group and command choices through live updates, refresh, settlement and a loading gap", async () => {
     const command =
       '<li class="work-step-cmd"><details class="work-response work-tool"><summary><span class="work-verb">Running a command</span><small>In progress</small></summary><pre>cargo test\n\nStatus: inProgress</pre></details></li>';
+    const groupedSteps = (step: string) =>
+      `<ol class="discussion-work-steps"><li class="work-group work-group-cmd"><details class="work-group-details"><summary>1 command</summary><ol class="work-group-steps">${step}</ol></details></li></ol>`;
     const completedCommand = command
       .replace("Running a command", "Ran a command")
       .replace("<small>In progress</small>", "")
       .replace("Status: inProgress</pre>", "Exit status: 0</pre>");
     await rendererWindow.peerSpecRender(transcript(running("")), "expanded", {});
-    rendererWindow.peerSpecSetDiscussionWork(
-      "r1",
-      workFragment(`<ol class="discussion-work-steps">${command}</ol>`),
-      "expanded",
-    );
-    const item = work()?.querySelector("li");
-    const details = work()?.querySelector("details");
+    rendererWindow.peerSpecSetDiscussionWork("r1", workFragment(groupedSteps(command)), "expanded");
+    const item = work()?.querySelector(".work-step-cmd");
+    const group = work()?.querySelector<HTMLDetailsElement>(".work-group-details");
+    const details = item?.querySelector<HTMLDetailsElement>("details");
     const summary = details?.querySelector("summary");
-    if (details === null || details === undefined || summary === null || summary === undefined)
+    if (
+      group === null ||
+      group === undefined ||
+      details === null ||
+      details === undefined ||
+      summary === null ||
+      summary === undefined
+    )
       throw new Error("Missing command details");
+    expect(group.open).toBe(false);
+    expect(details.open).toBe(false);
+    group.open = true;
     expect(details.open).toBe(false);
     expect(summary.textContent).toBe("Running a commandIn progress");
     details.open = true;
+    group.open = false;
+    expect(details.open).toBe(true);
+    group.open = true;
+    expect(details.open).toBe(true);
     summary.focus();
     rendererWindow.peerSpecSetDiscussionWork(
       "r1",
-      workFragment(`<ol class="discussion-work-steps">${completedCommand}</ol>`, "All checks passed"),
+      workFragment(groupedSteps(completedCommand), "All checks passed"),
       "expanded",
     );
-    expect(work()?.querySelector("li")).toBe(item);
-    expect(work()?.querySelector("details")).toBe(details);
+    expect(work()?.querySelector(".work-step-cmd")).toBe(item);
+    expect(work()?.querySelector(".work-group-details")).toBe(group);
+    expect(group.open).toBe(true);
+    expect(item?.querySelector("details")).toBe(details);
     expect(details.open).toBe(true);
     expect(details.querySelector("summary")).toBe(summary);
     expect(document.activeElement).toBe(summary);
@@ -282,19 +300,21 @@ describe("an agent's inline work", () => {
 
     await rendererWindow.peerSpecRender(transcript(running("")), "structural-refresh", {}, true);
     const refreshedDetails = work()?.querySelector<HTMLDetailsElement>(".work-step-cmd > details");
+    expect(work()?.querySelector<HTMLDetailsElement>(".work-group-details")?.open).toBe(true);
     expect(refreshedDetails?.open).toBe(true);
     expect(document.activeElement).toBe(refreshedDetails?.querySelector("summary"));
     expect(refreshedDetails?.querySelector("pre")?.textContent).toBe("cargo test\n\nExit status: 0");
 
-    const settledCommand = settled.replace(
-      steps,
-      `<ol class="discussion-work-steps">${completedCommand}</ol>`,
-    );
+    const settledCommand = settled.replace(steps, groupedSteps(completedCommand));
     await rendererWindow.peerSpecRender(transcript(settledCommand), "settled-command", {}, true);
     const settledDetails = work()?.querySelector<HTMLDetailsElement>(".work-step-cmd > details");
     expect(settledDetails?.open).toBe(true);
+    const settledGroup = work()?.querySelector<HTMLDetailsElement>(".work-group-details");
+    expect(settledGroup?.open).toBe(true);
     expect(document.activeElement).toBe(settledDetails?.querySelector("summary"));
     expect(settledDetails?.querySelector("summary")?.textContent).toBe("Ran a command");
+    if (settledGroup === null || settledGroup === undefined) throw new Error("Missing settled group");
+    settledGroup.open = false;
 
     // The posted message can arrive before its separate local work-evidence read.
     await rendererWindow.peerSpecRender(
@@ -304,10 +324,12 @@ describe("an agent's inline work", () => {
       true,
     );
     await rendererWindow.peerSpecRender(transcript(settledCommand), "loaded-evidence", {}, true);
+    expect(work()?.querySelector<HTMLDetailsElement>(".work-group-details")?.open).toBe(false);
     expect(work()?.querySelector<HTMLDetailsElement>(".work-step-cmd > details")?.open).toBe(true);
 
     await rendererWindow.peerSpecRender(transcript(settledCommand), "another-discussion", {}, false);
     const freshDetails = work()?.querySelector<HTMLDetailsElement>(".work-step-cmd > details");
+    expect(work()?.querySelector<HTMLDetailsElement>(".work-group-details")?.open).toBe(false);
     expect(freshDetails?.open).toBe(false);
     expect(document.activeElement).not.toBe(freshDetails?.querySelector("summary"));
   });
@@ -386,10 +408,19 @@ describe("an agent's inline work", () => {
     await rendererWindow.peerSpecRender(transcript(running("")), "late-commentary", {});
     update(false);
     const row = work()?.querySelector(".work-step-cmd");
+    const group = row?.closest<HTMLDetailsElement>("details.work-group-details");
     const details = row?.querySelector("details");
     const summary = details?.querySelector("summary");
-    if (details === null || details === undefined || summary === null || summary === undefined)
+    if (
+      group === null ||
+      group === undefined ||
+      details === null ||
+      details === undefined ||
+      summary === null ||
+      summary === undefined
+    )
       throw new Error("Missing command details");
+    group.open = true;
     details.open = true;
     summary.focus();
 
@@ -397,7 +428,11 @@ describe("an agent's inline work", () => {
     expect(work()?.querySelectorAll(".discussion-work-steps > li")[0]?.textContent).toBe(
       "Checking the result.",
     );
-    expect(work()?.querySelectorAll(".discussion-work-steps > li")[1]).toBe(row);
+    expect(work()?.querySelectorAll(".discussion-work-steps > li")[1]?.querySelector(".work-step-cmd")).toBe(
+      row,
+    );
+    expect(row?.closest("details.work-group-details")).toBe(group);
+    expect(group.open).toBe(true);
     expect(row?.querySelector("details")).toBe(details);
     expect(details.querySelector("summary")).toBe(summary);
     expect(details.open).toBe(true);
@@ -411,6 +446,140 @@ describe("an agent's inline work", () => {
     expect(document.activeElement).toBe(summary);
     expect(work()?.querySelector(".work-subagent")).toBe(child);
     expect(child?.querySelector("small")?.textContent).toBe("Last reported: completed");
+  });
+
+  it("keeps selected command metadata and focus when late commentary splits an open group", async () => {
+    const command: RunWorkStep = {
+      id: "cmd",
+      kind: "Command",
+      label: "cargo test",
+      detail: "Exit status: 0",
+      started_at: "2026-10-05T10:00:00Z",
+      ended_at: "2026-10-05T10:00:01Z",
+    };
+    const thought: RunWorkStep = {
+      ...command,
+      id: "thought",
+      kind: "ReasoningSummary",
+      label: "Thinking",
+      detail: "Inspecting the requirements.",
+    };
+    const commentary: RunWorkStep = {
+      ...command,
+      id: "commentary",
+      kind: "Commentary",
+      label: "Agent message",
+      detail: "The first check is complete.",
+    };
+    const notice: RunWorkStep = {
+      ...command,
+      id: "notice",
+      kind: "Notice",
+      label: "Earlier activity is unavailable",
+      detail: null,
+    };
+    const update = (reported: RunWorkStep[]) => {
+      const model = workLineModel("Running", reported, Date.parse("2026-10-05T10:00:42Z"));
+      const next = transcriptWorkUpdates(new Map(), { runId: "r1", work: model })[0];
+      if (next === undefined) throw new Error("Missing grouped work update");
+      expect(rendererWindow.peerSpecSetDiscussionWork("r1", next.markup, "split-group")).toBe(true);
+    };
+    await rendererWindow.peerSpecRender(transcript(running("")), "split-group", {});
+    update([thought, command]);
+    const group = work()?.querySelector<HTMLDetailsElement>(".work-group-details");
+    const row = work()?.querySelector(".work-step-cmd");
+    const details = row?.querySelector<HTMLDetailsElement>("details.work-tool");
+    const summary = details?.querySelector("summary");
+    const metadata = details?.querySelector("pre")?.firstChild;
+    if (
+      group === null ||
+      group === undefined ||
+      details === null ||
+      details === undefined ||
+      summary === null ||
+      summary === undefined ||
+      metadata === null ||
+      metadata === undefined
+    )
+      throw new Error("Missing grouped command");
+    expect(group.open).toBe(false);
+    expect(group.querySelector("summary")?.textContent).toBe("2 activities");
+    expect(details.open).toBe(false);
+    group.open = true;
+    details.open = true;
+    summary.focus();
+    const range = document.createRange();
+    range.setStart(metadata, 0);
+    range.setEnd(metadata, command.label.length);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    update([thought, commentary, command, notice, { ...command, id: "next-command", label: "git status" }]);
+
+    const rows = [...(work()?.querySelectorAll(":scope > .discussion-work-steps > li") ?? [])];
+    expect(rows).toHaveLength(5);
+    expect(rows[0]?.classList.contains("work-group")).toBe(true);
+    expect(rows[1]?.classList.contains("work-commentary")).toBe(true);
+    expect(rows[1]?.closest("details")).toBeNull();
+    expect(rows[1]?.textContent).toBe(commentary.detail);
+    expect(rows[2]?.querySelector(".work-step-cmd")).toBe(row);
+    expect(rows[3]?.classList.contains("work-step-notice")).toBe(true);
+    expect(rows[3]?.closest("details")).toBeNull();
+    expect(rows[4]?.classList.contains("work-group")).toBe(true);
+    expect(
+      [...document.querySelectorAll<HTMLDetailsElement>(".work-group-details")].map((entry) => entry.open),
+    ).toEqual([true, true, false]);
+    expect(row?.querySelector("details")).toBe(details);
+    expect(details.querySelector("summary")).toBe(summary);
+    expect(details.open).toBe(true);
+    expect(document.activeElement).toBe(summary);
+    expect(window.getSelection()?.anchorNode).toBe(metadata);
+    expect(window.getSelection()?.toString()).toBe(command.label);
+    expect(work()?.querySelectorAll(".work-step-cmd")).toHaveLength(1);
+  });
+
+  it("does not inherit group expansion from matching Markdown list items in unrelated thoughts", async () => {
+    const firstThought: RunWorkStep = {
+      id: "first-thought",
+      kind: "ReasoningSummary",
+      label: "Thinking",
+      detail: "same words",
+      html: "<ul><li>same words</li></ul>",
+      started_at: "2026-10-05T10:00:00Z",
+      ended_at: "2026-10-05T10:00:01Z",
+    };
+    const commentary: RunWorkStep = {
+      ...firstThought,
+      id: "boundary",
+      kind: "Commentary",
+      detail: "A separate check follows.",
+      html: null,
+    };
+    const secondThought: RunWorkStep = { ...firstThought, id: "second-thought" };
+    const update = (reported: RunWorkStep[]) => {
+      const model = workLineModel("Running", reported, Date.parse("2026-10-05T10:00:42Z"));
+      const next = transcriptWorkUpdates(new Map(), { runId: "r1", work: model })[0];
+      if (next === undefined) throw new Error("Missing grouped reasoning update");
+      expect(rendererWindow.peerSpecSetDiscussionWork("r1", next.markup, "markdown-groups")).toBe(true);
+    };
+    await rendererWindow.peerSpecRender(transcript(running("")), "markdown-groups", {});
+    update([firstThought]);
+    const firstGroup = work()?.querySelector<HTMLDetailsElement>(".work-group-details");
+    if (firstGroup === null || firstGroup === undefined) throw new Error("Missing first thought group");
+    expect(firstGroup.querySelector(".work-text li")?.textContent).toBe("same words");
+    firstGroup.open = true;
+
+    update([firstThought, commentary, secondThought]);
+
+    const groups = [...document.querySelectorAll<HTMLDetailsElement>(".work-group-details")];
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toBe(firstGroup);
+    expect(groups[0]?.open).toBe(true);
+    expect(groups[1]?.open).toBe(false);
+    expect(groups[1]?.querySelector(".work-step-second-thought .work-text li")?.textContent).toBe(
+      "same words",
+    );
+    expect(work()?.querySelector(".work-step-boundary")?.closest("details")).toBeNull();
   });
 
   it("rejects stale, missing, foreign and oversized targets, and sanitizes live step content", async () => {
@@ -478,6 +647,12 @@ describe("an agent's inline work", () => {
       {},
     );
     expect(rendererWindow.peerSpecSetDiscussionWork("r1", workFragment(), "foreign")).toBe(false);
+    const foreignDOM = document.getElementById("document")?.innerHTML;
+    const privateGroup =
+      '<ol class="discussion-work-steps"><li class="work-group work-group-secret"><details class="work-group-details"><summary>1 command</summary><ol class="work-group-steps"><li class="work-step-secret"><details class="work-tool"><summary>Ran a command</summary><pre>PRIVATE GROUPED TRACE</pre></details></li></ol></details></li></ol>';
+    expect(rendererWindow.peerSpecSetDiscussionWork("r1", workFragment(privateGroup), "foreign")).toBe(false);
+    expect(document.getElementById("document")?.innerHTML).toBe(foreignDOM);
+    expect(document.body.textContent).not.toContain("PRIVATE GROUPED TRACE");
   });
 
   it("does not treat hovering or focusing an unposted own or peer turn as a posted message", async () => {

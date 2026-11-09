@@ -790,7 +790,7 @@
     const messageID = messageIDOf(message);
     if (messageID === null || work.matches(".is-running")) return;
     const attribute = references.attachment.attribute;
-    work.querySelectorAll(":scope > .discussion-work-steps > li.work-look > span.work-look-image").forEach(item => {
+    work.querySelectorAll("li.work-look > span.work-look-image").forEach(item => {
       const digest = item.querySelector(`:scope > img[${attribute}]`)?.getAttribute(attribute) ?? null;
       if (digest === null) return;
       const button = document.createElement("button");
@@ -1250,10 +1250,10 @@
   }
 
   // --- Agent work -----------------------------------------------------------------------------------------------
-  // The owner's timeline stays inline. Per-command native disclosures retain their state during
+  // The owner's timeline stays inline. Group and command disclosures retain their state during
   // bounded updates. A staged structural refresh carries the latest evidence until it is installed.
   const pendingWorkSteps = new WeakMap();
-  const openedCommands = new Set();
+  const openedWorkDisclosures = new Set();
   // A thought's or commentary's text arrives as the Markdown the core rendered (`div.work-text`, SPEC-034 D5): its
   // blocks and inline formatting are display-only too.
   const workStepTags = new Set([
@@ -1284,7 +1284,7 @@
   }
 
   function workStepIdentity(step) {
-    const identity = Array.from(step.classList).find(name => name.startsWith("work-step-"));
+    const identity = Array.from(step.classList).find(name => name.startsWith("work-step-") || name.startsWith("work-group-"));
     if (identity) return identity;
     const header = step.querySelector(":scope > .work-tool > summary") ?? step;
     return `${step.className}\n${header.querySelector(":scope > .work-verb")?.textContent ?? ""}\n${header.querySelector(":scope > code")?.textContent ?? step.querySelector(":scope > .work-tool > pre")?.textContent?.split("\n\n")[0] ?? header.querySelector(":scope > p")?.textContent ?? ""}`;
@@ -1300,7 +1300,7 @@
 
   // Keep matching nodes (including focused summaries and selected, unchanged text) rather than
   // replacing a step when only a command's output or completion notice changed.
-  function patchWorkNode(current, next) {
+  function patchWorkNode(current, next, retainedSteps = null) {
     if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName) {
       current.replaceWith(next);
       return;
@@ -1318,6 +1318,10 @@
       if (current.tagName === "DETAILS" && attribute.name === "open") continue;
       if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
     }
+    if (retainedSteps && current.matches("ol.discussion-work-steps, ol.work-group-steps")) {
+      patchWorkList(current, next, retainedSteps);
+      return;
+    }
     const children = Array.from(next.childNodes);
     children.forEach((child, index) => {
       let existing = current.childNodes[index];
@@ -1330,8 +1334,12 @@
         } else current.insertBefore(child, existing);
         existing = current.childNodes[index];
       }
-      if (existing) patchWorkNode(existing, child);
-      else current.appendChild(child);
+      if (existing) patchWorkNode(existing, child, retainedSteps);
+      else if (retainedSteps && child instanceof Element) {
+        const created = child.cloneNode(false);
+        current.appendChild(created);
+        patchWorkNode(created, child, retainedSteps);
+      } else current.appendChild(child);
     });
     while (current.childNodes.length > children.length) current.lastChild.remove();
   }
@@ -1342,24 +1350,54 @@
     pendingWorkSteps.delete(work);
     const list = work.querySelector(":scope > .discussion-work-steps");
     if (!list) return;
+    const focused = document.activeElement;
+    const selection = getSelection();
+    const selected = selection && !selection.isCollapsed && work.contains(selection.anchorNode) && work.contains(selection.focusNode)
+      ? { anchor: selection.anchorNode, start: selection.anchorOffset, focus: selection.focusNode, end: selection.focusOffset } : null;
+    const previousSteps = Array.from(list.querySelectorAll("li"))
+      .filter(step => step.parentElement?.matches("ol.discussion-work-steps, ol.work-group-steps"));
+    const retainedSteps = new Map(previousSteps
+      .filter(step => Array.from(step.classList).some(name => name.startsWith("work-step-") || name.startsWith("work-group-")))
+      .map(step => [workStepIdentity(step), step]));
+    const expandedSteps = new Set(previousSteps
+      .filter(step => step.closest("details.work-group-details")?.open)
+      .map(workStepIdentity));
+    patchWorkList(list, next, retainedSteps);
+    // A split inherits the open group that contained its steps, while existing groups keep their choice.
+    list.querySelectorAll("li.work-group").forEach(group => {
+      if (!retainedSteps.has(workStepIdentity(group)) && Array.from(group.querySelectorAll(":scope > details.work-group-details > ol.work-group-steps > li")).some(step => expandedSteps.has(workStepIdentity(step)))) {
+        group.querySelector(":scope > details.work-group-details").open = true;
+      }
+    });
+    if (focused?.isConnected && work.contains(focused) && focused.matches(".work-tool > summary, .work-group-details > summary") && document.activeElement !== focused) focused.focus({ preventScroll: true });
+    if (selected?.anchor.isConnected && selected.focus.isConnected && work.contains(selected.anchor) && work.contains(selected.focus)) {
+      const anchorLength = selected.anchor.nodeType === Node.TEXT_NODE ? selected.anchor.length : selected.anchor.childNodes.length;
+      const focusLength = selected.focus.nodeType === Node.TEXT_NODE ? selected.focus.length : selected.focus.childNodes.length;
+      if (selected.start <= anchorLength && selected.end <= focusLength && (selection.anchorNode !== selected.anchor || selection.anchorOffset !== selected.start || selection.focusNode !== selected.focus || selection.focusOffset !== selected.end))
+        selection.setBaseAndExtent(selected.anchor, selected.start, selected.focus, selected.end);
+    }
+  }
+
+  // Groups can split as late commentary arrives. Move identified steps between lists rather than
+  // replacing their command disclosures, so open state, focus and selected metadata survive.
+  function patchWorkList(list, next, retainedSteps) {
     const steps = Array.from(next.children);
     steps.forEach((step, index) => {
       const identity = workStepIdentity(step);
       let existing = list.children[index];
-      if (existing && workStepIdentity(existing) !== identity) {
-        const matching = Array.from(list.children).slice(index + 1)
+      if (!existing || workStepIdentity(existing) !== identity) {
+        const matching = retainedSteps.get(identity) ?? Array.from(list.children).slice(index + 1)
           .find(candidate => workStepIdentity(candidate) === identity);
         if (matching) {
-          list.insertBefore(matching, existing);
+          list.insertBefore(matching, existing ?? null);
           existing = matching;
         } else {
-          list.insertBefore(step, existing);
-          return;
+          const created = step.cloneNode(false);
+          list.insertBefore(created, existing ?? null);
+          existing = created;
         }
       }
-      if (!existing) list.appendChild(step);
-      else if (existing.isEqualNode(step)) return;
-      else patchWorkNode(existing, step);
+      if (!existing.isEqualNode(step)) patchWorkNode(existing, step, retainedSteps);
     });
     while (list.children.length > steps.length) list.lastElementChild.remove();
   }
@@ -1369,22 +1407,22 @@
   function retainWorkDisclosures(stage) {
     let focusedKey = null;
     documentRoot.querySelectorAll("article.is-agent.is-own .discussion-work").forEach(work => {
-      work.querySelectorAll(":scope > .discussion-work-steps > li").forEach(step => {
-        const details = step.querySelector(":scope > .work-tool");
+      work.querySelectorAll("li").forEach(step => {
+        const details = step.querySelector(":scope > .work-tool, :scope > .work-group-details");
         if (!details) return;
         const key = `${work.id}\n${workStepIdentity(step)}`;
-        if (details.open) openedCommands.add(key);
-        else openedCommands.delete(key);
+        if (details.open) openedWorkDisclosures.add(key);
+        else openedWorkDisclosures.delete(key);
         if (document.activeElement === details.querySelector(":scope > summary")) focusedKey = key;
       });
     });
     let focused = null;
     stage.querySelectorAll("article.is-agent.is-own .discussion-work").forEach(work => {
-      work.querySelectorAll(":scope > .discussion-work-steps > li").forEach(step => {
-        const details = step.querySelector(":scope > .work-tool");
+      work.querySelectorAll("li").forEach(step => {
+        const details = step.querySelector(":scope > .work-tool, :scope > .work-group-details");
         if (!details) return;
         const key = `${work.id}\n${workStepIdentity(step)}`;
-        details.open = openedCommands.has(key);
+        details.open = openedWorkDisclosures.has(key);
         if (focusedKey === key) focused = details.querySelector(":scope > summary");
       });
     });
@@ -1671,7 +1709,7 @@
     installCopyControls(stage);
     if (!preservePosition) {
       openedDisclosures.clear();
-      openedCommands.clear();
+      openedWorkDisclosures.clear();
     }
     else carryRunningWork(stage);
     stage.querySelectorAll("details.discussion-question-answer, details.discussion-side-chats-more").forEach(card => {
