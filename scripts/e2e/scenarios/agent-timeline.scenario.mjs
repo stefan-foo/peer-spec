@@ -16,7 +16,7 @@ import {
 
 export const name = "agent-timeline";
 export const description =
-  "inline commentary and commands; compact command disclosure keeps focus through live updates; a finished spawn reports a running child until a later explicit completion; narrow/wide light/dark layouts";
+  "commentary separates collapsed activity groups; native group and command disclosures are independent and retained through live updates and posting; explicit child status; narrow/wide light/dark layouts";
 
 const QUESTION = "Inspect the response timeline";
 const FRAME = `${PANEL_THREAD} iframe.content-surface-frame`;
@@ -42,8 +42,9 @@ const collaboration = (id, tool, status) => ({
 });
 
 const commandSummary = `document.querySelector(".work-tool > summary")`;
+const groupSummary = `document.querySelector(".work-group-details > summary")`;
 
-async function screenshotLayouts(window) {
+async function screenshotLayouts(window, phase) {
   for (const appearance of ["Light", "Dark"]) {
     await window.setAppearance(appearance);
     for (const width of [1400, 900]) {
@@ -63,7 +64,7 @@ async function screenshotLayouts(window) {
       })()`);
       check(overflow.page <= 1 && overflow.outside.length === 0,
         `The ${appearance} timeline overflows at ${String(width)} px: ${JSON.stringify(overflow)}.`);
-      await window.screenshot(`01-running-${appearance.toLowerCase()}-${String(width)}`);
+      await window.screenshot(`${phase}-${appearance.toLowerCase()}-${String(width)}`);
     }
   }
   await window.emulateViewport(null);
@@ -84,6 +85,7 @@ export async function run(app) {
   await installFakeProvider(app, ANSWER, { workspaceSteps: [
     itemEvent("item/completed", { id: "first-commentary", type: "agentMessage", phase: "commentary", text: FIRST }),
     itemEvent("item/started", { id: "timeline-command", type: "commandExecution", command: COMMAND, status: "inProgress" }),
+    itemEvent("item/completed", { id: "timeline-command-2", type: "commandExecution", command: "pwd", status: "completed", exitCode: 0 }),
     itemEvent("item/completed", { id: "second-commentary", type: "agentMessage", phase: "commentary", text: SECOND }),
     itemEvent("item/completed", collaboration("spawn-reviewer", "spawnAgent", "running")),
     { wait_file: updateFile },
@@ -113,6 +115,7 @@ export async function run(app) {
     return { rows: rows.map((row) => row.textContent), firstCount: text.split(${JSON.stringify(FIRST)}).length - 1,
       secondCount: text.split(${JSON.stringify(SECOND)}).length - 1, command: summary.parentElement.querySelector("pre").textContent,
       caption: summary.textContent, globalToggle: work.querySelector('[role="button"], [aria-expanded]') !== null,
+      groups: [...work.querySelectorAll('details.work-group-details')].map((group) => ({ open: group.open, label: group.querySelector(':scope > summary').textContent })),
       tag: summary.tagName, folded: !summary.parentElement.open, child: work.querySelector(".work-subagent").textContent,
       privateText: text.includes("PRIVATE") };
   })()`);
@@ -121,11 +124,16 @@ export async function run(app) {
   `The timeline is not chronological: ${JSON.stringify(initial)}.`);
   check(initial.firstCount === 1 && initial.secondCount === 1 && initial.command.startsWith(COMMAND)
     && initial.caption.includes("Running a command") && !initial.caption.includes(COMMAND) && !initial.globalToggle
+    && initial.groups.length === 2 && initial.groups.every((group) => !group.open) && initial.groups[0].label === "2 commands"
     && initial.tag === "SUMMARY" && initial.folded && initial.child.includes("running")
     && !initial.child.includes("completed") && !initial.privateText,
   `The live timeline duplicated prose, lost its invocation or inferred child completion: ${JSON.stringify(initial)}.`);
 
-  await screenshotLayouts(window);
+  await screenshotLayouts(window, "00-groups-closed");
+  await window.evaluateInFrame(FRAME, `${groupSummary}.focus()`);
+  await window.press("Enter");
+  check(await window.evaluateInFrame(FRAME, `${groupSummary}.parentElement.open && !${commandSummary}.parentElement.open`), "Opening the group also opened the command.");
+  await screenshotLayouts(window, "01-group-open");
   // The compact command label is a keyboard-reachable native disclosure.
   await window.evaluateInFrame(FRAME, `${commandSummary}.focus()`);
   await window.press("Enter");
@@ -133,6 +141,11 @@ export async function run(app) {
     `${commandSummary}.parentElement.open`,
   ), { timeout: 10_000 });
   await window.screenshot("01-command-expanded");
+  await window.evaluateInFrame(FRAME, `${groupSummary}.focus()`);
+  await window.press("Enter");
+  check(await window.evaluateInFrame(FRAME, `!${groupSummary}.parentElement.open && ${commandSummary}.parentElement.open`), "Closing the group lost its command's choice.");
+  await window.press("Enter");
+  check(await window.evaluateInFrame(FRAME, `${groupSummary}.parentElement.open && ${commandSummary}.parentElement.open`), "Reopening the group lost its command details.");
   await window.evaluateInFrame(FRAME, `window.timelineSummary = ${commandSummary}; window.timelineSummary.focus()`);
   writeFileSync(updateFile, "update");
   await window.waitUntil("the explicit child completion report", async () => window.evaluateInFrame(FRAME,
@@ -161,10 +174,11 @@ export async function run(app) {
   const posted = await window.evaluateInFrame(FRAME, `(() => {
     const work = document.querySelector(".discussion-work");
     return { visible: getComputedStyle(work.querySelector('.discussion-work-steps')).display !== 'none', commandOpen: work.querySelector('details.work-tool').open,
+      groups: [...work.querySelectorAll('details.work-group-details')].map((group) => group.open),
       states: [...work.querySelectorAll(".work-subagent small")].map((state) => state.textContent),
       privateText: work.parentElement.textContent.includes("PRIVATE") };
   })()`);
-  check(posted.visible && posted.commandOpen && posted.states.some((state) => state.includes("completed")) && !posted.privateText,
+  check(posted.visible && posted.commandOpen && posted.groups[0] === true && posted.groups[1] === false && posted.states.some((state) => state.includes("completed")) && !posted.privateText,
     `The posted answer lost visible work, command disclosure or child privacy: ${JSON.stringify(posted)}.`);
   await window.screenshot("03-posted-inline");
 }

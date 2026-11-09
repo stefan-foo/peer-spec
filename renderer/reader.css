@@ -243,7 +243,7 @@ body {
 .person-5 { --person: var(--person-5, LinkText); }
 .person-6 { --person: var(--person-6, LinkText); }
 .person-7 { --person: var(--person-7, LinkText); }
-/* The owner's timeline stays visible; individual command details are independently folded. */
+/* Commentary stays inline. Adjacent internal activity and its commands have independent disclosures. */
 .discussion-work-summary { font-size: 12px; line-height: 1.5; color: color-mix(in srgb, CanvasText 60%, Canvas); }
 .discussion-work-clock { font-variant-numeric: tabular-nums; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -292,14 +292,16 @@ body {
 .work-look-image.is-failed { width: 120px; height: 90px; }
 .work-look-image.is-failed img { display: none; }
 .discussion-work-steps .work-response { flex: 1 1 100%; min-width: 0; }
-.work-tool > summary { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; cursor: pointer; list-style: none; border-radius: 3px; }
-.work-tool > summary::-webkit-details-marker { display: none; }
-.work-tool > summary::before { content: "›"; flex: none; }
-.work-tool[open] > summary::before { content: "⌄"; }
+.work-group-details { flex: 1 1 100%; min-width: 0; }
+.discussion-transcript .discussion-message-body ol.work-group-steps { display: grid; gap: 6px; list-style: none; margin: 4px 0 4px 4px; padding: 0 0 0 12px; border-left: 1px solid color-mix(in srgb, CanvasText 12%, Canvas); }
+.work-tool > summary, .work-group-details > summary { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; cursor: pointer; list-style: none; border-radius: 3px; }
+.work-tool > summary::-webkit-details-marker, .work-group-details > summary::-webkit-details-marker { display: none; }
+.work-tool > summary::before, .work-group-details > summary::before { content: "›"; flex: none; }
+.work-tool[open] > summary::before, .work-group-details[open] > summary::before { content: "⌄"; }
 .work-tool > summary code { flex: 1 1 0; min-width: 0; }
 .work-tool > summary small { flex: none; }
-.work-tool > summary:hover { background: color-mix(in srgb, CanvasText 8%, Canvas); }
-.work-tool > summary:focus-visible { outline: 2px solid LinkText; outline-offset: 2px; }
+.work-tool > summary:hover, .work-group-details > summary:hover { background: color-mix(in srgb, CanvasText 8%, Canvas); }
+.work-tool > summary:focus-visible, .work-group-details > summary:focus-visible { outline: 2px solid LinkText; outline-offset: 2px; }
 .discussion-work-steps .work-response pre { max-height: 200px; overflow: auto; padding: 8px; margin-block: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-subagents { display: grid; flex: 1 1 100%; gap: 4px; min-width: 0; padding: 6px 8px; border-left: 2px solid color-mix(in srgb, LinkText 45%, Canvas); }
 .work-subagent { display: flex; flex-wrap: wrap; gap: 2px 6px; min-width: 0; }

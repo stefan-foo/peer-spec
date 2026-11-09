@@ -61,14 +61,15 @@ export async function run(app) {
     `The look returned ${JSON.stringify(answered).slice(0, 400)}; expected a PNG picture.`);
   check(text?.text === `${SELECT} at 800 × 600`, `The look's text reads ${JSON.stringify(text)}.`);
 
-  // The settled work line lists the look with the stored picture's thumbnail.
-  await window.waitUntil("the settled work control", () => window.evaluateInFrame(TRANSCRIPT, `(() => {
-    const toggle = document.querySelector(".discussion-work-status");
-    if (toggle === null) return false;
-    return true;
+  // The settled activity group lists the look with the stored picture's thumbnail.
+  await window.waitUntil("the settled activity group", () => window.evaluateInFrame(TRANSCRIPT, `(() => {
+    const work = document.querySelector(".discussion-work:not(.is-running)");
+    return work !== null && work.querySelector('details.work-group-details') !== null;
   })()`).catch(() => false), { timeout: 20_000 });
   const row = await window.waitUntil("the look row with its thumbnail", async () => window.evaluateInFrame(TRANSCRIPT, `(() => {
     const item = document.querySelector(".discussion-work li.work-look");
+    const group = item?.closest('details.work-group-details');
+    if (group && !group.open) group.querySelector(':scope > summary').click();
     const button = item?.querySelector(":scope > button.work-look-image");
     const image = button?.querySelector("img");
     if (!image?.complete || image.naturalWidth === 0) return null;

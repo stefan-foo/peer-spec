@@ -847,8 +847,12 @@ The title-bar button reads **3 need you · 3 working** and opens **Agent work** 
 
 In a discussion transcript your agent's work appears as an inline timeline under its name, with
 **Cooking… 0:42** while the turn runs. The clock ticks live; it is status text, not a disclosure.
-The timeline stays visible while working and after the answer is posted.
-Commentary and reasoning sit between compact command and activity rows on a thin left hairline.
+Commentary stays visible and separates groups of consecutive internal activities (thinking,
+commands, file operations and tool calls). Each group starts collapsed under a short count such as
+**2 commands** or **3 activities**. Its native disclosure opens the group; individual command
+disclosures inside it open independently. Notices, failure reasons and required decisions stay
+outside groups. This follows the adjacent-activity pattern in [T3 Code](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/chat/MessagesTimeline.logic.ts)
+and the nested group/tool disclosures in [OpenCode](https://github.com/anomalyco/opencode/blob/dev/packages/session-ui/src/tools/tool-renderer.tsx).
 Each command has a compact **Running a command** or **Ran a command** disclosure; opening it
 shows the full invocation and retained metadata. When the turn settles, duration joins the name
 line’s metadata (**Sonnet 5.5 · Low · Worked for 1m 12s**) above the timeline and answer. Only provider-reported activity is shown; it updates with run notices.
@@ -857,7 +861,7 @@ Only the agent's **last** message of a turn becomes the posted answer (SPEC-034 
 are commentary steps (`RunWorkStepKind::Commentary`, without a reply trailer, up to 16 KiB each),
 shown in order between other steps, with rendered Markdown and no italics, verb or status.
 During the turn, recorded commentary stays in the timeline and only the current message streams
-below it. A stopped or failed turn keeps its steps visible; a stopped turn keeps its partial message muted
+below it. A stopped or failed turn keeps its activity groups and visible status/reason; a stopped turn keeps its partial message muted
 below its line. Except for Codex's explicit commentary phase, a message becomes commentary once a
 later message has text; whitespace alone is neither an answer nor commentary.
 
@@ -870,7 +874,7 @@ commentary message is a row. The reply trailer is read from the last message onl
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core segments`, then the filters `acp::tests`,
 `opencode::server::tests`, `claude::stream`, `codex::work_steps` and `codex::output_items`; from
 `desktop/`, `npx vitest run src/features/discussions/transcriptMarkup.test.ts src/features/agent`;
-on screen `node scripts/e2e/run.mjs agent-timeline default-steering streaming-answer stop-turn`.
+on screen `node scripts/e2e/run.mjs agent-timeline people-trace-privacy default-steering streaming-answer stop-turn`.
 Native command disclosures are keyboard reachable. The renderer announces the running
 state once, excluding the ticking clock. The clock starts at the first reported step; duration is
 the span of reported step observation times, since the core has no turn timestamps. Missing
@@ -928,13 +932,16 @@ Failed-request cancellation regressions: `./scripts/test-core.sh -p peer-spec-co
 ### Work display and failure guidance in the desktop app
 
 The response shows commentary, reasoning summaries, commands and other activity in reported order
-while the agent works. The timeline stays visible through updates and the posted answer, with no
-extra disclosure behind Cooking. The current message streams below the timeline without
+while the agent works. Consecutive internal activities form collapsed groups; commentary separates
+them and stays visible. Group headers show a count and expand/collapse with a click, Enter or Space.
+Cooking remains a turn status, without a global disclosure. The current message streams below the timeline without
 repeating commentary already recorded there. Commands appear as compact **Running a command** / **Ran a command** rows. Enter, Space or a click
 opens each command’s full invocation and retained metadata, such as the reported exit status.
 Commands without a completion report say **Command**. Long invocations wrap inside the opened
-details; raw command output is not retained. Open command details survive live updates and
-transcript refreshes. Internal traces remain local and visible only to the agent owner; shared
+details; raw command output is not retained. Opening a group does not open its commands, and
+closing a group preserves its command choices. Group and command choices survive live updates,
+regrouping around late commentary, transcript refreshes and settlement. A new discussion starts
+collapsed; restoring a group never shares it with another person. Internal traces remain local and visible only to the agent owner; shared
 participants see presence and posted answers, never another person’s commands or reasoning.
 
 Codex collaboration calls show the child agents they name and each child's last reported status.
@@ -967,7 +974,7 @@ src/features/discussions/transcriptMarkup.test.ts
 src/features/reader/workToggle.test.ts`.
 Subagent evidence and preview ownership: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib --
 subagent_evidence output::segments providers::codex::output_items`.
-Real Windows window: `node scripts/e2e/run.mjs agent-timeline default-steering streaming-answer stop-turn`.
+Real Windows window: `node scripts/e2e/run.mjs agent-timeline people-trace-privacy default-steering streaming-answer stop-turn`.
 Core: `CARGO_BIN="$(command -v cargo)" ./scripts/test-core.sh -p peer-spec-core
 codex_error_guidance --lib`. Real-window scrolling, wrapping and hover controls must also be
 checked in the rebuilt Tauri app.

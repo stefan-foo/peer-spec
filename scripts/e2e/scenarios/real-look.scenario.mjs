@@ -78,6 +78,8 @@ export async function run(app) {
       if (["Running", "Preparing", "Queued"].includes(run.status)) return null;
       return window.evaluateInFrame(TRANSCRIPT, `(() => {
         const item = document.querySelector(".discussion-work li.work-look");
+        const group = item?.closest('details.work-group-details');
+        if (group && !group.open) group.querySelector(':scope > summary').click();
         const image = item?.querySelector("img");
         if (!image?.complete || image.naturalWidth === 0) return null;
         return { verb: item.querySelector(".work-verb")?.textContent, natural: [image.naturalWidth, image.naturalHeight] };

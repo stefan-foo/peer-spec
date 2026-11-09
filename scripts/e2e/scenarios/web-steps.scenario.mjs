@@ -73,7 +73,9 @@ export async function run(app) {
   const [first] = toolLists(log);
   if (!first.includes("WebSearch") || !first.includes("WebFetch")) throw new StepFailure(`The first turn offered ${first.join(",")}; expected WebSearch and WebFetch.`);
   await window.waitUntil("the work steps to list the query and the address", async () => window.evaluateInFrame(TRANSCRIPT, `(() => {
-    const steps = document.querySelector(".discussion-work .discussion-work-steps")?.innerText ?? "";
+    const work = document.querySelector('.discussion-work');
+    work?.querySelectorAll('details.work-group-details').forEach((group) => { if (!group.open) group.querySelector(':scope > summary').click(); });
+    const steps = work?.querySelector(".discussion-work-steps")?.innerText ?? "";
     return steps.includes(${JSON.stringify(QUERY)}) && steps.includes(${JSON.stringify(URL_FETCHED)});
   })()`).catch(() => false), { timeout: 30_000 });
   const steps = await window.evaluateInFrame(TRANSCRIPT, `document.querySelector(".discussion-work .discussion-work-steps").innerText`);
