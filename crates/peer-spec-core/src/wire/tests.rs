@@ -897,9 +897,10 @@ fn extension_types_have_a_pinned_shape() {
             requests: true,
             edits: true,
             request_snapshots: true,
+            reveal_artifacts: true,
         },
         json!({"plugin_id": "hello-viewer", "plugin_name": "Hello viewer", "entry": "viewer.html",
-            "requests": true, "edits": true, "request_snapshots": true}),
+            "requests": true, "edits": true, "request_snapshots": true, "reveal_artifacts": true}),
     );
     pinned(
         crate::DocumentEntry {
@@ -914,12 +915,13 @@ fn extension_types_have_a_pinned_shape() {
                 requests: false,
                 edits: false,
                 request_snapshots: false,
+                reveal_artifacts: false,
             }),
         },
         json!({"relative_path": "cards/card.hello.json", "title": "card.hello.json",
             "kind": "SourceText", "size": 10,
             "viewer": {"plugin_id": "hello-viewer", "plugin_name": "Hello viewer",
-                "entry": "viewer.html", "requests": false, "edits": false, "request_snapshots": false}}),
+                "entry": "viewer.html", "requests": false, "edits": false, "request_snapshots": false, "reveal_artifacts": false}}),
     );
     pinned(
         crate::DocumentEntry {

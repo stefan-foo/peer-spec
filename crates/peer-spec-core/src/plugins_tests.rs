@@ -388,6 +388,7 @@ fn claimed_files_are_listed_and_read_as_source_text_with_their_viewer() {
         requests: false,
         edits: false,
         request_snapshots: false,
+        reveal_artifacts: false,
     };
     assert_eq!(document.viewer, Some(c4.clone()));
     assert_eq!(fixture.entry("system.c4x").viewer, Some(c4));

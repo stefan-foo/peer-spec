@@ -15,7 +15,45 @@ use tauri::{Runtime, State, WebviewWindow};
 
 use super::folders::chosen_file_path;
 use super::{failure, submit, workbench};
+use crate::external_launch::ShellAction;
 use crate::state::LaunchedWorkbench;
+
+/// Reveals a core-authorized raster artifact resolved by the installed viewer's program.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn reveal_viewer_artifact(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    plugin_id: String,
+    path: String,
+    revision: String,
+    artifact_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    let artifact = submit(Lane::External, move |cancellation| {
+        workbench.resolve_viewer_artifact(
+            &specification_id,
+            &plugin_id,
+            &path,
+            &revision,
+            &artifact_id,
+            &cancellation,
+        )
+    })
+    .await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        ShellAction::Reveal(artifact).perform().map_err(|error| {
+            failure(peer_spec_core::WorkbenchError::Unavailable(format!(
+                "The artifact could not be shown in the file manager: {error}"
+            )))
+        })
+    })
+    .await
+    .map_err(|error| {
+        failure(peer_spec_core::WorkbenchError::Unavailable(
+            error.to_string(),
+        ))
+    })?
+}
 
 /// Shows the native file dialog, attached to the calling window, for an extension package
 /// (`.zip`), and returns the chosen file's absolute path, or `None` when the user cancelled.
