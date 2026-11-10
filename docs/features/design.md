@@ -92,7 +92,7 @@ On Windows and Linux, screen pictures and close-ups come from one snapshot of th
 Sending keeps the window, navigator, design size and loaded page in place while the pictures are cropped.
 
 - At most 8 pictures per request. Each is at most 3.75 MiB and its longest edge at most 2576 px, scaled down when larger. A PNG is kept when it fits; otherwise it is a JPEG at high quality.
-- A screen that could not be captured does not stop the request. The bubble shows "No picture of ‹screen›: ‹reason›", and the agent is told the reason.
+- A missing picture does not stop the request. The bubble shows "No picture of ‹screen›" for a missing screen picture or "No close-up of place ‹number› on ‹screen›" for a missing close-up. The bubble and agent context both include the reason.
 - Generated pictures are listed with the request, so the agent can choose whether to open them; they are not automatically sent as image input. Later turns do not repeat the list. Images you explicitly attach still reach the model as images (see [Design requests reach the agent](agent-and-proposals.md#design-requests-reach-the-agent)).
 - An area's picture shows the area as drawn.
 - macOS: pictures use a WebKit snapshot of the app’s own design view. They follow the same scaling and attachment limits as other platforms. No whole-desktop capture or Screen Recording permission is needed; the app and design requests also remain usable when a capture fails. The agent's off-screen look at its result remains unavailable on macOS.
