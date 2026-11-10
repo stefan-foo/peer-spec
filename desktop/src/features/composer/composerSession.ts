@@ -363,6 +363,7 @@ export type KnownAccess = Pick<
   | "auto_review_unavailable"
   | "specification_changes"
   | "specification_changes_overridden"
+  | "app_screenshots_allowed"
   | "specification_changes_locked"
 >;
 

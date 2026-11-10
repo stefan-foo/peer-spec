@@ -38,6 +38,26 @@ fn clip(width: f64, height: f64, frame_scale: f64) -> DesignPictureClip {
 
 const LIMIT: usize = peer_spec_core::attachments::MAX_IMAGE_BYTES as usize;
 
+#[test]
+fn a_viewer_capture_uses_jpeg_before_exceeding_its_smaller_tool_budget() {
+    let plan = CapturePlan::new(&clip(320.0, 200.0, 1.0), 1.0).unwrap();
+    let mut formats = Vec::new();
+    let picture = capture_screen_with_limit(
+        &plan,
+        |request| {
+            formats.push(request.format);
+            Ok(match request.format {
+                ImageFormat::Png => png(320, 200, 256),
+                ImageFormat::Jpeg => jpeg(320, 200, 100),
+            })
+        },
+        128,
+    )
+    .unwrap();
+    assert_eq!(formats, [ImageFormat::Png, ImageFormat::Jpeg]);
+    assert_eq!(picture.len(), 100);
+}
+
 /// The T4.1 probe's frame: 952 x 688 CSS px unscaled at a device scale of 1.25 is captured at
 /// scale 0.8 and yields the design's CSS size.
 #[test]
@@ -175,7 +195,12 @@ fn a_jpeg_still_over_the_byte_limit_is_too_large() {
             ImageFormat::Jpeg => jpeg(1200, 2400, LIMIT + 1),
         })
     });
-    assert_eq!(result, Err(CaptureFailure::TooLarge));
+    assert_eq!(
+        result,
+        Err(CaptureFailure::TooLarge {
+            maximum_bytes: LIMIT as u64
+        })
+    );
 }
 
 #[test]
@@ -252,7 +277,9 @@ fn reasons_are_short_sentences() {
         CaptureFailure::TimedOut,
         CaptureFailure::Refused("x".repeat(1000)),
         CaptureFailure::Unreadable,
-        CaptureFailure::TooLarge,
+        CaptureFailure::TooLarge {
+            maximum_bytes: LIMIT as u64,
+        },
         CaptureFailure::TooWide {
             width: 3000,
             height: 100,

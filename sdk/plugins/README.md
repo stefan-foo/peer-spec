@@ -82,6 +82,18 @@ text = "This project uses the example viewer (*.hello.json)."   # 1 to 1,000 cha
   `SystemRoot`, `HOME`, `USERPROFILE` and `LANG` from the environment. Requests are at most 8 MiB, answers at most
   8 MiB, stderr is kept (64 KiB) for the log only, and each run has 10 seconds. Anything else is reported as
   "<name> did not answer".
+- On Windows, `[program] request_mode = "session"` opts viewer requests and edits into a host-owned
+  `<program> serve` process. It first writes `{"id":"ready","answer":{"result":{"ready":1}}}`. Each later line is
+  `{"id":"<host UUID>","request":<the existing v1 request>}` and must receive exactly one
+  `{"id":"<same UUID>","answer":{"result":...}}` (or `answer.error`) line. Calls are serialized with the existing
+  10-second/8-MiB limits. A caller cancellation drains its reply; a timeout or corrupt stream retires the session without
+  replaying the call. EOF, disable, replacement, uninstall and app close end the owned process tree. Background descendants
+  must remain in its job; no process breakaway is allowed. Validators still run as one-shot requests. An older host rejects
+  the unknown opt-in. Sessions currently refuse on platforms without the implemented Windows containment contract.
+- `request_snapshots = true` in a viewer contribution opts requests sent from that viewer into private request-time images.
+  The trusted parent/native host identifies and crops its frame; the sandbox supplies neither crop coordinates nor bytes.
+  Images and explicit failures follow the local request context, not ordinary attachments or shared authored text. They are
+  delivered only through the authenticated `look_at_view` tool when requested; no structured Markdown reply is required.
 - A validator gets method `validate` with the proposed text as `document` and `params: {"base": <current text or
   null>}`, and answers `{"problems": [{"severity": "error" | "warning", "message", "element"?, "line"?, "column"?}]}`.
   Any error, or a program that does not answer, blocks accepting the proposal; warnings do not. When the errors are

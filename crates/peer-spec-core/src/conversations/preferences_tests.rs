@@ -160,7 +160,8 @@ fn the_recipient_is_stored_by_kind_and_round_trips() {
         assert_eq!(
             stored,
             serde_json::json!({"to": kind, "model": null, "mode": null,
-                "specification_changes": null, "commands_allowed": false})
+                "specification_changes": null, "commands_allowed": false,
+                "app_screenshots_allowed": false})
         );
         assert_eq!(
             serde_json::from_value::<ComposerPreferences>(stored).unwrap(),

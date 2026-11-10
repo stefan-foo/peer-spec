@@ -36,6 +36,7 @@ fn a_valid_manifest_parses() {
             suffix: ".hello.json".into(),
             entry: "viewer.html".into(),
             requests: false,
+            request_snapshots: false,
             preview_methods: Vec::new(),
             edits: false,
         }]
@@ -43,6 +44,28 @@ fn a_valid_manifest_parses() {
     assert_eq!(manifest.program, None);
     assert!(manifest.validators.is_empty() && !manifest.agent_tools);
     assert_eq!(manifest.agent_note, None);
+}
+
+#[test]
+fn request_sessions_and_private_snapshots_are_explicit_opt_ins() {
+    let manifest =
+        parse(&PROGRAM.replace("[program]", "[program]\nrequest_mode = \"session\"")).unwrap();
+    assert!(manifest.program.unwrap().request_session);
+    assert!(!parse(PROGRAM).unwrap().program.unwrap().request_session);
+    assert!(
+        refusal(&PROGRAM.replace("[program]", "[program]\nrequest_mode = \"detached\""))
+            .contains("request_mode")
+    );
+    assert!(
+        parse(&(VALID.to_owned() + "request_snapshots = true\n"))
+            .unwrap()
+            .viewers[0]
+            .request_snapshots
+    );
+    assert!(
+        refusal(&(VALID.to_owned() + "request_snapshots = \"yes\"\n"))
+            .contains("request_snapshots")
+    );
 }
 
 #[test]
@@ -178,8 +201,10 @@ fn preview_methods_are_read_methods_of_a_viewer_that_makes_requests() {
     let with = |methods: &str| {
         PROGRAM.replace(
             "requests = true",
-            &format!("requests = true
-preview_methods = {methods}"),
+            &format!(
+                "requests = true
+preview_methods = {methods}"
+            ),
         )
     };
     let manifest = parse(&with(r#"["analyze", "simulate"]"#)).unwrap();
@@ -187,7 +212,11 @@ preview_methods = {methods}"),
         manifest.viewers[0].preview_methods,
         vec!["analyze".to_owned(), "simulate".to_owned()]
     );
-    assert!(parse(PROGRAM).unwrap().viewers[0].preview_methods.is_empty());
+    assert!(
+        parse(PROGRAM).unwrap().viewers[0]
+            .preview_methods
+            .is_empty()
+    );
 
     let message = refusal(&with(r#"["Analyze"]"#));
     assert!(message.contains("`Analyze`"), "{message}");

@@ -115,8 +115,14 @@ function lookStepMarkup(verb: string, picture: LookedPicture): string {
 }
 
 function workStepMarkup(step: WorkLineModel["steps"][number], active: boolean): string {
+  // Keep the generic verb for file names; honor a human observation caption from the core.
+  const label = step.label.trim().replaceAll("\\", "/").replace(/^\.\//, "");
+  const observation =
+    step.kind === "ViewedImage" && step.picture !== null && label !== step.picture.screen_path
+      ? step.label
+      : null;
   if (step.kind === "ViewedImage" && step.picture !== null && !active)
-    return lookStepMarkup(step.verb, step.picture);
+    return lookStepMarkup(observation ?? step.verb, step.picture);
   const thought = step.kind === "ReasoningSummary";
   const commentary = step.kind === "Commentary";
   const text =
@@ -124,7 +130,9 @@ function workStepMarkup(step: WorkLineModel["steps"][number], active: boolean): 
       ? step.html !== null
         ? `<div class="work-text">${step.html}</div>`
         : `<p class="work-text">${escapeText(step.detail ?? step.label)}</p>`
-      : `<span class="work-verb">${escapeText(step.verb)}</span><code>${escapeText(step.label)}</code>`;
+      : observation !== null
+        ? `<span class="work-verb">${escapeText(observation)}</span>`
+        : `<span class="work-verb">${escapeText(step.verb)}</span><code>${escapeText(step.label)}</code>`;
   const completion = step.completion === null ? "" : `<small>${escapeText(step.completion)}</small>`;
   const children =
     step.subagents === null

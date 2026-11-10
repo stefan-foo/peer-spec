@@ -28,10 +28,10 @@ mod launch;
 mod permissions;
 pub(super) mod turn;
 
-use crate::agent::providers::process::ProviderProcess;
 use crate::agent::providers::program_identity::{ProgramDigests, ProgramIdentity};
 use crate::agent::unavailable;
 use crate::execution::recover_lock;
+use crate::json_process::JsonProcess;
 use crate::{Cancellation, WorkbenchError};
 use http::Http;
 use serde_json::Value;
@@ -48,7 +48,7 @@ const START_LIMIT: Duration = Duration::from_secs(30);
 
 /// One running OpenCode server. Its process ends when the last holder drops it.
 pub(in crate::agent) struct Server {
-    process: Mutex<ProviderProcess<Value>>,
+    process: Mutex<JsonProcess<Value>>,
     http: Http,
     program: ProgramIdentity,
     /// The environment changes the launch made; a session's commands get them too.
@@ -71,8 +71,7 @@ impl Server {
             uuid::Uuid::new_v4().simple()
         );
         let (command, launch_environment) = launch::command(executable, directory, &password)?;
-        let mut process =
-            ProviderProcess::<Value>::spawn(command, directory, &scratch, "OpenCode")?;
+        let mut process = JsonProcess::<Value>::spawn(command, directory, &scratch, "OpenCode")?;
         let deadline = Instant::now() + START_LIMIT;
         let origin = loop {
             cancellation.check()?;

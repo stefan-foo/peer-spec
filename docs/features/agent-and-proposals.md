@@ -410,12 +410,13 @@ Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- desig
 
 ## Peer Spec's tools
 
-Every provider's turn in a specification discussion gets one MCP server of Peer Spec's own, `peerspec` (SPEC-035 D7), beside the extensions' servers and also when MCP servers are off. It runs inside the app on `127.0.0.1` with a random port over streamable HTTP (`POST /mcp`, one JSON-RPC message per request, answered as JSON). It accepts only a request with the agent context's bearer token and without a browser origin other than a loopback one. Each agent context gets its own token, kept while the app runs, so a provider session keeps the same server settings, and changing Access, the model or the extensions restarts nothing the session boundary does not already restart. A call acts for the context's one running turn; between turns the tools answer with an error.
+In a specification discussion, Codex, Claude Code and OpenCode over ACP get Peer Spec's own MCP server, `peerspec` (SPEC-035 D7), beside the extensions' servers and also when MCP servers are off. It runs inside the app on `127.0.0.1` with a random port over streamable HTTP (`POST /mcp`, one JSON-RPC message per request, answered as JSON). It accepts only a request with the agent context's bearer token and without a browser origin other than a loopback one. Each agent context gets its own token, kept while the app runs, so a provider session keeps the same server settings, and changing Access, the model or the extensions restarts nothing the session boundary does not already restart. A call acts for the context's one running turn; between turns the tools answer with an error.
 
 - Providers discover the tools through MCP. Each description explains what the tool returns and the scope it can access. The agent decides whether to call it.
 - `look_at_design` renders the working copy. `look_at_request_picture` retrieves a saved image from the current design request. These design tools use the turn's existing design access.
+- `look_at_view` retrieves a private snapshot attached to an extension viewer request. `set_reply_metadata` can suggest a chat title and useful next replies without putting them in the answer.
 - `look_at_peer_spec` requests a picture of the visible main Peer Spec window's content, including its visible panes. It cannot capture other apps, the desktop or a hidden or minimised window. A capture requires a separate grant even in Full access. Approve in the chat or in **Agent work** when you are elsewhere. **Allow** approves one request; **Allow for this chat** also approves later app pictures in that chat. In the composer's **Access** menu, turn off **App screenshots allowed** to revoke it. An agent answering someone else's request cannot reuse or set that chat grant.
-- When the provider reports a successful picture tool result, the settled activity shows the exact returned image beside the call. Select its thumbnail to open the full picture. Captures and their activity are local; they are not posted as chat attachments. A denied, failed or uncorrelated result has no thumbnail.
+- When the provider reports a successful picture tool result, the settled activity shows the returned image beside the call. Select its thumbnail to open the full picture. Tool results and their activity stay local. Saved design pictures keep their existing message sharing rules. A denied, failed or uncorrelated new result has no thumbnail.
 - The OpenCode server (OpenCode 2) does not get Peer Spec tools yet. Viewing the returned image in the model also requires support for image tool results.
 
 Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent::tools agent::observations design::look`; after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs design-look app-view`.
@@ -860,7 +861,7 @@ shows the full invocation and retained metadata. When the turn settles, duration
 line’s metadata (**Sonnet 5.5 · Low · Worked for 1m 12s**) above the timeline and answer. Only provider-reported activity is shown; it updates with run notices.
 
 Only the agent's **last** message of a turn becomes the posted answer (SPEC-034 D5). Earlier messages
-are commentary steps (`RunWorkStepKind::Commentary`, without a reply trailer, up to 16 KiB each),
+are commentary steps (`RunWorkStepKind::Commentary`, up to 16 KiB each),
 shown in order between other steps, with rendered Markdown and no italics, verb or status.
 During the turn, recorded commentary stays in the timeline and only the current message streams
 below it. A stopped or failed turn keeps its activity groups and visible status/reason; a stopped turn keeps its partial message muted
@@ -871,7 +872,7 @@ Message boundaries follow the provider: OpenCode over ACP ends a message when ot
 (thinking, a tool call or its update, a plan) follows it or a chunk names another `messageId`;
 OpenCode 2.x keys each text part; Claude Code starts a message with each text block (the answer is
 still its `result`); Codex reports `commentary` and `final_answer` messages, and each completed
-commentary message is a row. The reply trailer is read from the last message only.
+commentary message is a row. Optional titles and suggested replies arrive through `set_reply_metadata`, separate from answer text. They are bounded, scoped to the live run and frozen before publication. No structured Markdown or metadata comment is required.
 
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core segments`, then the filters `acp::tests`,
 `opencode::server::tests`, `claude::stream`, `codex::work_steps` and `codex::output_items`; from

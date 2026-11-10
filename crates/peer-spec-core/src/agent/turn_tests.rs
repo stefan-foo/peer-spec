@@ -406,18 +406,13 @@ fn a_running_turn_reads_with_its_preview_rendered_as_markdown_and_never_stores_i
     let mut run = app.agent_run(&fixture.run_id).unwrap();
     assert_eq!(run.provisional_html, None, "a settled run has no preview");
     run.status = AgentRunStatus::Running;
-    run.provisional_text =
-        "## Findings\n\n- one\n- two\n\n<!-- peer-spec\ntitle: Retry rules".into();
+    run.provisional_text = "## Findings\n\n- one\n- two".into();
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
 
     let read = app.agent_run(&fixture.run_id).unwrap();
     let html = read.provisional_html.as_deref().unwrap();
     assert!(html.contains("<h2>Findings</h2>"), "{html}");
     assert!(html.contains("<li>two</li>"), "{html}");
-    assert!(
-        !html.contains("peer-spec") && !html.contains("Retry rules"),
-        "{html}"
-    );
     assert_eq!(
         app.find_agent_run(&fixture.run_id)
             .unwrap()

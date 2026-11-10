@@ -24,9 +24,14 @@ fn read(core: &CoreState, turn: &LiveTurn, arguments: &Value) -> Result<Value, W
             )
         })?;
     let (picture, attachment) = {
+        let specification_id = turn.specification_id.as_deref().ok_or_else(|| {
+            WorkbenchError::InvalidInput(
+                "A saved design picture requires a specification discussion.".into(),
+            )
+        })?;
         let reads = core.reads()?;
         require_live_turn(&reads, turn)?;
-        persistence::admission(&reads, &turn.run_id)?.request_picture(&turn.specification_id, id)?
+        persistence::admission(&reads, &turn.run_id)?.request_picture(specification_id, id)?
     };
     let path = crate::storage::object_path(core.directory(), &attachment.digest)?;
     let mut bytes = Vec::new();

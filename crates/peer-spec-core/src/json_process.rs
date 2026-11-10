@@ -1,9 +1,10 @@
-//! Owns a provider process tree that speaks newline-delimited JSON (NDJSON) on stdio, its stdin
+//! Owns a contained process tree that speaks newline-delimited JSON (NDJSON) on stdio, its stdin
 //! writer and bounded pipe readers from spawn through teardown. Shared by every provider that
 //! runs as a child process (Codex's app-server, Claude Code's headless CLI); what the lines mean
-//! (JSON-RPC correlation, stream decoding) and diagnostics stay in each provider's module.
+//! (JSON-RPC correlation, stream decoding) and diagnostics stay with callers. Extension request
+//! sessions reuse this transport; this module depends only on platform containment and errors.
 //!
-//! The provider builds its own [`Command`] (program and arguments); [`ProviderProcess::spawn`]
+//! The provider builds its own [`Command`] (program and arguments); [`JsonProcess::spawn`]
 //! adds what every provider gets: the working directory, `TMPDIR`/`TEMP`/`TMP` pointing at the
 //! run's scratch, piped stdio and the child-exit signal mask.
 //!
@@ -11,7 +12,6 @@
 //! [`INPUT_DEADLINE`], teardown waits at most [`EXIT_GRACE`] for a graceful exit and
 //! [`TEARDOWN_DEADLINE`] for the killed child and each pipe thread. A thread still blocked after
 //! that (a descendant that escaped the tree still holds a pipe) is detached with a diagnostic.
-use crate::agent::unavailable;
 use crate::platform;
 use crate::{Cancellation, WorkbenchError};
 use serde::Serialize;
@@ -26,6 +26,10 @@ use std::sync::{
 };
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+fn unavailable(message: impl Into<String>) -> WorkbenchError {
+    WorkbenchError::Unavailable(message.into())
+}
 
 // A 4 MiB structured proposal can be escaped again inside its JSON-RPC text field.
 const FRAME_LIMIT: u64 = 32 * 1024 * 1024;
@@ -44,23 +48,23 @@ const TEARDOWN_DEADLINE: Duration = Duration::from_secs(2);
 ///
 /// `F` is the provider's line type: each stdout line is decoded into it, and a line that does not
 /// decode ends the stream with an error.
-pub(in crate::agent) struct ProviderProcess<F> {
-    pub(in crate::agent) tree: platform::ProcessTree,
+pub(crate) struct JsonProcess<F> {
+    pub(crate) tree: platform::ProcessTree,
     input: Option<InputWriter>,
-    pub(in crate::agent) receiver: Receiver<Result<F, String>>,
+    pub(crate) receiver: Receiver<Result<F, String>>,
     reader: Option<JoinHandle<()>>,
     stderr_reader: Option<JoinHandle<()>>,
-    pub(in crate::agent) stderr_bytes: Arc<AtomicU64>,
+    pub(crate) stderr_bytes: Arc<AtomicU64>,
     terminated: bool,
     /// What teardown left behind: pipe threads detached after their deadline, or a child that
     /// did not exit after the kill. Empty after a complete teardown.
-    pub(in crate::agent) teardown_incomplete: Vec<&'static str>,
+    pub(crate) teardown_incomplete: Vec<&'static str>,
 }
 
-impl<F: DeserializeOwned + Send + 'static> ProviderProcess<F> {
+impl<F: DeserializeOwned + Send + 'static> JsonProcess<F> {
     /// Starts `command` (the provider's program and arguments) in `cwd` with its temporary files
     /// in `scratch`. `provider` names the provider in the bounded input-deadline failure.
-    pub(in crate::agent) fn spawn(
+    pub(crate) fn spawn(
         mut command: Command,
         cwd: &Path,
         scratch: &Path,
@@ -168,10 +172,10 @@ impl<F: DeserializeOwned + Send + 'static> ProviderProcess<F> {
     }
 }
 
-impl<F> ProviderProcess<F> {
+impl<F> JsonProcess<F> {
     /// Stops queueing the provider's stdout frames: from now on its reader discards them, for a
     /// provider whose later output nobody reads (the OpenCode server after its address).
-    pub(in crate::agent) fn discard_output(&mut self) {
+    pub(crate) fn discard_output(&mut self) {
         let (_, closed) = mpsc::sync_channel(0);
         self.receiver = closed;
     }
@@ -181,7 +185,7 @@ impl<F> ProviderProcess<F> {
     /// cancelled during the wait (a send that starts after cancellation, such as a best-effort
     /// interrupt, still gets the whole deadline). After a failed or unfinished write the stream
     /// may hold a partial frame, so every later send fails.
-    pub(in crate::agent) fn send(
+    pub(crate) fn send(
         &mut self,
         value: &impl Serialize,
         cancellation: &Cancellation,
@@ -197,7 +201,7 @@ impl<F> ProviderProcess<F> {
     /// Closes stdin, gives the provider [`EXIT_GRACE`] to exit, kills its tree, then waits for
     /// the child and joins the pipe threads within [`TEARDOWN_DEADLINE`] each. Whatever is still
     /// running after its deadline is detached and named in [`Self::teardown_incomplete`].
-    pub(in crate::agent) fn terminate(&mut self) {
+    pub(crate) fn terminate(&mut self) {
         if self.terminated {
             return;
         }
@@ -366,7 +370,7 @@ impl InputWriter {
     }
 }
 
-impl<F> Drop for ProviderProcess<F> {
+impl<F> Drop for JsonProcess<F> {
     fn drop(&mut self) {
         self.terminate();
     }
@@ -388,9 +392,9 @@ mod tests {
             std::fs::create_dir(&path).unwrap();
             Self(path)
         }
-        fn spawn(&self, script: serde_json::Value) -> ProviderProcess<serde_json::Value> {
+        fn spawn(&self, script: serde_json::Value) -> JsonProcess<serde_json::Value> {
             let executable = fake_provider::install(&self.0, "provider", &script);
-            ProviderProcess::spawn(
+            JsonProcess::spawn(
                 std::process::Command::new(executable),
                 &self.0,
                 &self.0,
@@ -593,7 +597,7 @@ mod tests {
             let tree = platform::ProcessTree::spawn(&mut command).unwrap();
             let owned = TestChild(tree.child().id());
 
-            let error = ProviderProcess::<serde_json::Value>::from_tree(tree, "Codex")
+            let error = JsonProcess::<serde_json::Value>::from_tree(tree, "Codex")
                 .err()
                 .unwrap();
 
@@ -621,7 +625,7 @@ mod tests {
             sender.send(Err("next frame".into())).unwrap();
         });
         let input = InputWriter::start(tree.child_mut().stdin.take().unwrap(), "Codex").unwrap();
-        let mut process = ProviderProcess {
+        let mut process = JsonProcess {
             input: Some(input),
             tree,
             receiver,
