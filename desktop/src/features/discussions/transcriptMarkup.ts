@@ -552,16 +552,21 @@ function pictureScreens(message: Message): Map<string, string> {
   return screens;
 }
 
-/** "No picture of ‹screen›: ‹reason›" for each picture of a design message that could not be taken (REQ-183.4). */
+/** Names the missing screen picture or close-up and says why it could not be taken (REQ-183.4). */
 function missingPicturesMarkup(message: Message): string {
   return message.design_pictures
-    .map((picture) =>
-      "Missing" in picture.content
-        ? `<p class="discussion-addressed discussion-picture-missing">${escapeText(
-            `No picture of ${picture.screen_path}: ${picture.content.Missing.reason}`,
-          )}</p>`
-        : "",
-    )
+    .map(({ content, screen_path: screen, place }) => {
+      if (!("Missing" in content)) return "";
+
+      const label =
+        place === null ? `No picture of ${screen}` : `No close-up of place ${String(place)} on ${screen}`;
+      // Capture uses the same stored visibility reason for the whole screen and for a close-up's crop.
+      const reason =
+        place !== null && content.Missing.reason === "the screen was not visible in the window"
+          ? "there was no visible area to capture"
+          : content.Missing.reason;
+      return `<p class="discussion-addressed discussion-picture-missing">${escapeText(`${label}: ${reason}`)}</p>`;
+    })
     .join("");
 }
 
