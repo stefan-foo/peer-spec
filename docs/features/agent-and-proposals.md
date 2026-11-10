@@ -314,7 +314,7 @@ When Codex or Claude Code wants to do something outside the rules of its turn (f
 
 ## Access
 
-Each discussion has two access choices. The **mode** decides who answers the agent's requests outside the rules of its turn; **specification changes** decide what happens to the agent's changes of a specification. Both are saved with the discussion's composer choices (`mode` and `specification_changes`, absent while the discussion follows the defaults) and frozen into each run's manifest (`access`, `{"mode": …, "specification_changes": …}`) when the turn is admitted, so a change applies from the next turn.
+Each discussion has two access choices. The **mode** decides how much access the agent starts with and who answers its requests for exceptions; **specification changes** decide what happens to the agent's changes of a specification. Both are saved with the discussion's composer choices (`mode` and `specification_changes`, absent while the discussion follows the defaults) and frozen into each run's manifest (`access`, `{"mode": …, "specification_changes": …}`) when the turn is admitted, so a change applies from the next turn.
 
 Modes:
 
