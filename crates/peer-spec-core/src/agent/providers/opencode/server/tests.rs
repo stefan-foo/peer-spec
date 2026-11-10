@@ -5,8 +5,9 @@
 use crate::Cancellation;
 use crate::Workbench;
 use crate::agent::{
-    AgentActionIntent, AgentAnswer, AgentRun, AgentRunStatus, AgentSteeringStatus, ContextState,
-    InstallState, ProviderKind, ProviderProgram, steering,
+    Access, AgentActionIntent, AgentAnswer, AgentRun, AgentRunStatus, AgentSteeringStatus,
+    ContainmentProperty, ContextState, Enforcement, InstallState, ProviderKind, ProviderProgram,
+    ToolClass, steering,
 };
 use crate::preferences::InlineChatDefaults;
 use crate::review::test_support::ProposalFixture;
@@ -298,6 +299,84 @@ fn a_turn_streams_its_answer_records_cost_and_resumes_its_session() {
     assert_eq!(prompts[0]["path"], prompts[1]["path"]);
     assert_ne!(prompts[0]["body"]["id"], prompts[1]["body"]["id"]);
     assert_eq!(server.starts().len(), 1);
+}
+
+#[test]
+fn full_access_opens_a_native_session_instead_of_resuming_legacy_full_access() {
+    let marker = std::env::temp_dir().join(format!("peer-opencode2-full-{}", uuid::Uuid::new_v4()));
+    let server = FakeServer::with_turns(json!([
+        [{"text":"First answer."}],
+        [
+            {"tool":{"name":"edit","input":{"filePath":marker}},
+             "permission":{"action":"edit","resources":[marker]},
+             "write":{"path":marker,"text":"Full access wrote this fixture."}},
+            {"text":"Second answer."}
+        ]
+    ]));
+    std::fs::write(
+        server.app.data_directory().join("containment.json"),
+        serde_json::to_vec(&json!({"version":1,"denied_reads":[marker]})).unwrap(),
+    )
+    .unwrap();
+    server.app.save_default_access(Access::FULL).unwrap();
+    server
+        .app
+        .save_provider_web_access(ProviderKind::OpenCode, false)
+        .unwrap();
+    let first = server.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    // Simulate a pre-upgrade binding with Full access's previous, restricted file policy.
+    assert_eq!(
+        server
+            .fixture
+            .database()
+            .execute(
+                "UPDATE agent_continuity SET boundary=json_remove(boundary,'$.native_execution')
+                 WHERE context_id=?1",
+                [&first.context_id],
+            )
+            .unwrap(),
+        1
+    );
+    server.reply_to_continue();
+    let second = server.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        second.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        second.error
+    );
+    assert_eq!(server.requests("POST", "/api/session").len(), 2);
+    let prompts = server.requests("POST", "/prompt");
+    assert_ne!(prompts[0]["path"], prompts[1]["path"]);
+    assert_eq!(
+        server.requests("POST", "/reply")[0]["body"]["decision"],
+        "once"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&marker).unwrap(),
+        "Full access wrote this fixture."
+    );
+    std::fs::remove_file(marker).unwrap();
+    let containment = server
+        .app
+        .agent_run_containment(&second.run_id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        containment
+            .properties
+            .iter()
+            .all(|row| row.property != ContainmentProperty::NoNetwork)
+    );
+    for tool_class in [ToolClass::ShellCommands, ToolClass::FileTools] {
+        assert!(containment.properties.iter().any(|row| {
+            row.tool_class == tool_class
+                && row.property == ContainmentProperty::DeniedReads
+                && row.enforcement == Enforcement::NotSandboxed
+                && !row.probed
+        }));
+    }
 }
 
 #[test]

@@ -4,13 +4,11 @@ use crate::{WorkbenchError, platform};
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
-/// What file tools may do in one turn (SPEC-035 D1): read anywhere but the denied paths (the
-/// credential locations and Peer Spec's store); write inside the private copy, selected project,
-/// historical creation folder and scratch as explicitly granted. A write elsewhere is refused
-/// inside a protected folder (the canonical repository of a specification turn, Peer Spec's data
-/// folder), so agent edits of the source still land through the copy; any other write outside
-/// asks the person, or is allowed under full access. Canonical paths reject symlink escapes. An
-/// approved shell command is outside this authority and carries an explicit unsandboxed warning.
+/// What file tools may do in one turn. Full access permits any valid path. Otherwise reads and
+/// writes to denied paths are refused, writes inside the granted folders are allowed, writes
+/// inside other protected folders are refused, and other writes ask the person. Resolving paths
+/// first keeps a symlink from bypassing restricted access. An approved shell command is outside
+/// this authority and carries an explicit unsandboxed warning.
 #[derive(Clone)]
 pub(in crate::agent) struct FileAuthority {
     writes: Vec<PathBuf>,
@@ -29,8 +27,8 @@ pub(in crate::agent) enum FileDecision {
 }
 
 impl FileAuthority {
-    /// The authority of a turn frozen with `access` that writes inside `writes`, never inside
-    /// `protected` otherwise, and never reads or writes the policy's denied paths.
+    /// The authority of a turn frozen with `access`. The supplied roots restrict turns without
+    /// Full access.
     pub(in crate::agent) fn new(
         writes: Vec<PathBuf>,
         protected: Vec<PathBuf>,
@@ -105,11 +103,12 @@ impl FileAuthority {
         self.decide(call, write) == FileDecision::Allow
     }
 
-    /// Whether a tool may enter `folder` (OpenCode 2.x's `external_directory` request): it is not
-    /// inside a denied path. Unlike a read of the folder, a denied path inside it does not refuse
-    /// it, because each file used there is checked by its own request.
+    /// Whether a tool may enter `folder` (OpenCode 2.x's `external_directory` request). A valid
+    /// folder is allowed under Full access; otherwise it must be outside the denied paths. A
+    /// denied descendant is checked by its own file request.
     pub(in crate::agent) fn allows_folder(&self, folder: &Path) -> bool {
-        resolve_path(folder).is_ok_and(|folder| !self.is_denied(&folder, false))
+        resolve_path(folder)
+            .is_ok_and(|folder| self.access.is_full() || !self.is_denied(&folder, false))
     }
 
     /// A read is allowed unless denied; a read of a folder's whole contents is refused when the
@@ -118,6 +117,9 @@ impl FileAuthority {
         let Ok(path) = resolve_path(path) else {
             return FileDecision::Deny;
         };
+        if self.access.is_full() {
+            return FileDecision::Allow;
+        }
         if self.is_denied(&path, !write) {
             return FileDecision::Deny;
         }
@@ -126,8 +128,6 @@ impl FileAuthority {
         }
         if within_any(&path, &self.protected) {
             FileDecision::Deny
-        } else if self.access.is_full() {
-            FileDecision::Allow
         } else {
             FileDecision::Ask
         }
@@ -253,8 +253,7 @@ mod tests {
         assert!(review.allows_folder(&repository));
         assert!(review.allows_folder(&elsewhere));
         assert!(!review.allows_folder(&secret));
-        // A write outside asks the person, or is allowed under full access; protected folders
-        // and denied paths stay refused at every level, and one asking path makes a batch ask.
+        // A write outside asks the person; one asking path makes a batch ask.
         assert_eq!(
             review.decide(&call(&elsewhere.join("f.md")), true),
             FileDecision::Ask
@@ -268,14 +267,13 @@ mod tests {
         );
         let full = authority(Access::FULL);
         assert!(full.allows(&call(&elsewhere.join("f.md")), true));
-        assert_eq!(
-            full.decide(&call(&repository.join("f.md")), true),
-            FileDecision::Deny
-        );
-        assert_eq!(
-            full.decide(&call(&secret.join("key")), true),
-            FileDecision::Deny
-        );
+        assert!(full.allows(&call(&repository.join("f.md")), true));
+        assert!(full.allows(&call(&secret.join("key")), false));
+        assert!(full.allows(&call(&secret.join("key")), true));
+        assert!(full.allows_folder(&secret));
+        assert!(!full.allows_folder(Path::new("relative")));
+        assert!(!full.allows(&json!({}), true));
+        assert!(!full.allows(&call(&workspace.join("../repository/f.md")), true));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -295,7 +293,7 @@ mod tests {
             vec![workspace.clone()],
             vec![repository.clone()],
             &policy,
-            Access::FULL,
+            Access::REVIEW,
         );
         assert!(!authority.allows(
             &json!({"locations":[{"path":workspace.join("escape/f.md")}]}),
