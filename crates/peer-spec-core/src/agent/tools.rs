@@ -18,8 +18,8 @@
 //!   specification and working folder. A tool call while no turn or more than one turn of the
 //!   context runs is a tool error.
 //! - **Methods:** `initialize`, `ping`, `tools/list` and `tools/call`; any other request is a
-//!   JSON-RPC "method not found" error. The tools never ask for approval: each provider's
-//!   configuration allows the server (SPEC-035 D1).
+//!   JSON-RPC "method not found" error. Each provider allows the server (SPEC-035 D1); capturing
+//!   the app window requires a separate Peer Spec approval, independent of provider Full access.
 //!
 //! Ownership: [`PeerSpecTools`] is part of [`CoreState`]; the threads hold it weakly and
 //! [`PeerSpecTools::close`] (the workbench's drop) stops and joins them, after the pending looks
@@ -28,7 +28,9 @@
 //! Dependency direction: `agent` turns and compaction call [`PeerSpecTools::offer`] and
 //! [`PeerSpecTools::hold`]; the tools call into `design::look`.
 
+pub(crate) mod app_view;
 mod http;
+mod request_picture;
 
 use super::extensions::{McpServer, McpTransport};
 use crate::execution::recover_lock;
@@ -47,10 +49,43 @@ use std::time::Duration;
 pub(crate) const SERVER_NAME: &str = "peerspec";
 /// The tool that renders a design screen for the agent (`design::look`).
 pub(crate) const LOOK_TOOL: &str = "look_at_design";
-/// [`LOOK_TOOL`] as Claude Code names it (`mcp__<server>__<tool>`).
-pub(crate) const CLAUDE_LOOK_TOOL: &str = "mcp__peerspec__look_at_design";
-/// [`LOOK_TOOL`] as OpenCode names it over ACP (`<server>_<tool>`, probe `mcp-probes.md`).
-pub(crate) const ACP_LOOK_TOOL: &str = "peerspec_look_at_design";
+pub(crate) const REQUEST_PICTURE_TOOL: &str = "look_at_request_picture";
+pub(crate) const APP_VIEW_TOOL: &str = "look_at_peer_spec";
+
+/// Peer Spec's visual operations. Adapters recognize only names from the built-in server.
+#[derive(Clone, Copy)]
+pub(crate) enum VisualTool {
+    Design,
+    RequestPicture,
+    AppView,
+}
+
+impl VisualTool {
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        match name {
+            LOOK_TOOL => Some(Self::Design),
+            REQUEST_PICTURE_TOOL => Some(Self::RequestPicture),
+            APP_VIEW_TOOL => Some(Self::AppView),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Design => LOOK_TOOL,
+            Self::RequestPicture => REQUEST_PICTURE_TOOL,
+            Self::AppView => APP_VIEW_TOOL,
+        }
+    }
+
+    pub(crate) fn label(self, arguments: &Value) -> &str {
+        match self {
+            Self::Design => arguments["screen"].as_str().unwrap_or("Design"),
+            Self::RequestPicture => "Saved design request picture",
+            Self::AppView => "Peer Spec window",
+        }
+    }
+}
 /// Most connections served at once; a further one is answered 503 at once.
 const MAXIMUM_CONNECTIONS: usize = 16;
 /// The protocol versions the server speaks, newest first; an `initialize` that asks for another
@@ -72,10 +107,29 @@ pub(crate) struct LiveTurn {
     pub cancellation: Cancellation,
 }
 
+/// Checks current run authority before a tool starts or commits visual evidence. Callers that
+/// commit use their writer transaction, so a durable Stop or deletion cannot race the check.
+fn require_live_turn(
+    connection: &rusqlite::Connection,
+    turn: &LiveTurn,
+) -> Result<(), WorkbenchError> {
+    turn.cancellation.check()?;
+    let ended = || WorkbenchError::NotFound("This tool's turn is no longer running.".into());
+    let run = super::persistence::load(connection, &turn.run_id)?.ok_or_else(ended)?;
+    if !run.status.is_active()
+        || super::persistence::cancellation_requested(connection, &turn.run_id)?
+    {
+        return Err(ended());
+    }
+    crate::conversations::deletion::require_live(connection, &run.conversation_id)?;
+    Ok(())
+}
+
 /// Peer Spec's tool server of one workbench: see the module documentation.
 #[derive(Default)]
 pub(crate) struct PeerSpecTools {
     state: Mutex<ToolsState>,
+    app_views: app_view::AppViews,
 }
 
 #[derive(Default)]
@@ -115,6 +169,7 @@ impl Drop for TurnHold<'_> {
                 state.live.remove(&self.context_id);
             }
         }
+        self.tools.app_views.end_run(&self.run_id);
     }
 }
 
@@ -184,6 +239,7 @@ impl PeerSpecTools {
         let listening = {
             let mut state = recover_lock(&self.state);
             state.closed = true;
+            self.app_views.close();
             state.listener.take()
         };
         let Some(mut listening) = listening else {
@@ -352,12 +408,21 @@ fn dispatch(core: &CoreState, token: &str, message: &Value) -> Option<Value> {
     let Some(object) = message.as_object() else {
         return Some(error(Value::Null, -32600, "Invalid Request"));
     };
-    let Some(id) = object.get("id").filter(|id| !id.is_null()).cloned() else {
-        return None;
-    };
     if object.contains_key("result") || object.contains_key("error") {
         return None;
     }
+    let Some(id) = object.get("id").filter(|id| !id.is_null()).cloned() else {
+        if !object.contains_key("id") && message["method"] == "notifications/cancelled" {
+            let tools = core.peer_spec_tools();
+            let state = recover_lock(&tools.state);
+            if let Some(context) = state.tokens.get(token) {
+                tools
+                    .app_views
+                    .cancel(context, &message["params"]["requestId"]);
+            }
+        }
+        return None;
+    };
     let params = &message["params"];
     let result = match message["method"].as_str() {
         Some("initialize") => {
@@ -373,9 +438,11 @@ fn dispatch(core: &CoreState, token: &str, message: &Value) -> Option<Value> {
             })
         }
         Some("ping") => json!({}),
-        Some("tools/list") => json!({"tools": [look_tool()]}),
-        Some("tools/call") => match params["name"].as_str() {
-            Some(LOOK_TOOL) => call_look(core, token, &params["arguments"]),
+        Some("tools/list") => {
+            json!({"tools": [look_tool(), request_picture_tool(), app_view_tool()]})
+        }
+        Some("tools/call") => match params["name"].as_str().and_then(VisualTool::named) {
+            Some(tool) => call_visual(core, token, &id, tool, &params["arguments"]),
             _ => return Some(error(id, -32602, "Unknown tool")),
         },
         _ => return Some(error(id, -32601, "Method not found")),
@@ -390,7 +457,7 @@ fn look_tool() -> Value {
     json!({
         "name": LOOK_TOOL,
         "title": "Look at a design",
-        "description": "Shows a design screen of the specification you are working on as your working folder has it now, and returns a picture of it. Call it when you need to see how a screen looks, for example after changing its layout or styles; a change of words alone does not need it.",
+        "description": "Render an HTML design from your current specification working folder and return its image. Optional visual context; this is a fresh render, not the person's saved request picture.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -405,20 +472,57 @@ fn look_tool() -> Value {
     })
 }
 
-/// The `tools/call` result of a look of the live turn of `token`: the picture and "‹screen› at
-/// W × H", or a tool error.
-fn call_look(core: &CoreState, token: &str, arguments: &Value) -> Value {
-    let seen = core
-        .peer_spec_tools()
-        .live_turn(token)
-        .map_err(str::to_owned)
-        .and_then(|turn| crate::design::look::look_at_design(core, &turn, arguments));
-    match seen {
-        Ok(seen) => json!({"content": [
-            {"type": "image", "mimeType": seen.media_type,
-             "data": crate::base64::encode(&seen.bytes, crate::base64::STANDARD, true)},
-            {"type": "text", "text": format!("{} at {} × {}", seen.screen_path, seen.width, seen.height)},
-        ]}),
+fn request_picture_tool() -> Value {
+    json!({
+        "name": REQUEST_PICTURE_TOOL,
+        "title": "Look at a saved request picture",
+        "description": "Return the saved picture from the design request, as it looked when sent.",
+        "inputSchema": {"type":"object", "properties": {
+            "attachment_id": {"type":"string", "description":"The attachment_id from this design request's images."}
+        }, "required":["attachment_id"], "additionalProperties":false},
+        "annotations": {"readOnlyHint":true,"openWorldHint":false},
+    })
+}
+
+fn app_view_tool() -> Value {
+    json!({
+        "name": APP_VIEW_TOOL,
+        "title": "Look at the Peer Spec window",
+        "description": "Request a screenshot of Peer Spec's visible main window. Requires the person's separate permission. Does not capture the desktop or other apps.",
+        "inputSchema": {"type":"object", "properties": {
+            "reason": {"type":"string", "maxLength":256,"description":"Why the image would help, shown to the person."}
+        }, "additionalProperties":false},
+        "annotations": {"readOnlyHint":true,"openWorldHint":false},
+    })
+}
+
+/// A visual result of the live turn of `token`: native image and receipt, or a tool error.
+fn call_visual(
+    core: &CoreState,
+    token: &str,
+    id: &Value,
+    tool: VisualTool,
+    arguments: &Value,
+) -> Value {
+    let result =
+        core.peer_spec_tools()
+            .live_turn(token)
+            .map_err(str::to_owned)
+            .and_then(|turn| match tool {
+                VisualTool::Design => crate::design::look::look_at_design(core, &turn, arguments)
+                    .map(|seen| {
+                        super::observations::result(
+                            &seen.bytes,
+                            seen.media_type,
+                            seen.number,
+                            &format!("{} at {} × {}", seen.screen_path, seen.width, seen.height),
+                        )
+                    }),
+                VisualTool::RequestPicture => request_picture::call(core, &turn, arguments),
+                VisualTool::AppView => app_view::call(core, token, id, turn, arguments),
+            });
+    match result {
+        Ok(result) => result,
         Err(message) => json!({"content": [{"type": "text", "text": message}], "isError": true}),
     }
 }

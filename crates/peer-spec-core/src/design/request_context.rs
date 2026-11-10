@@ -13,7 +13,8 @@
 //! attachment shows which screen and the screens whose picture could not be taken. The turn copies
 //! the files into its capture like any attachment; [`DesignRequestContext::entry`] then names each
 //! copy by path with its screen and role, and says whether the turn also gave it to the model as
-//! an image (`given_as_image`), which depends on the model the turn runs with.
+//! an image (`given_as_image`). New turns leave that false; the agent chooses whether to open
+//! a picture using its own tools.
 //!
 //! An agent context keeps the request between its turns, so a turn whose context holds it sends
 //! only its message's pictures ([`DesignRequestContext::request_digest`],
@@ -23,10 +24,10 @@ use super::requests::{
     DesignViewport, StoredBlocked, StoredRequestPlace, parse_map, stored_request,
 };
 use super::source_map::SourceMap;
-use crate::design_protocol::PlaceReason;
 use crate::WorkbenchError;
 use crate::agent::AgentActionIntent;
 use crate::anchors::StandIn;
+use crate::design_protocol::PlaceReason;
 use crate::discussions::retained_source;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -166,6 +167,8 @@ struct RequestEntry<'a> {
 /// One picture as the agent reads it.
 #[derive(Serialize)]
 struct ImageEntry<'a> {
+    /// Stable input to the optional request-picture tool.
+    attachment_id: &'a str,
     /// The picture's copy in the turn's capture; `None` when this device does not hold the file.
     path: Option<PathBuf>,
     screen: &'a str,
@@ -278,6 +281,7 @@ impl DesignRequestContext {
             .map(|picture| {
                 let path = copy(picture);
                 ImageEntry {
+                    attachment_id: &picture.attachment_id,
                     given_as_image: as_images && path.is_some(),
                     path,
                     screen: &picture.screen,

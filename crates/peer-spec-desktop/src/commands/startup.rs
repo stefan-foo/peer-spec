@@ -26,6 +26,7 @@ pub async fn retry_open(app: AppHandle) -> Result<(), WorkbenchFailure> {
         launched.retry_open()?;
         launched.discover_provider();
         app.state::<Looks>().start(&app);
+        app.state::<crate::design_capture::AppViews>().start(&app);
         Ok(())
     })
     .await
@@ -43,6 +44,7 @@ pub async fn start_fresh(app: AppHandle) -> Result<FreshStarted, WorkbenchFailur
         if archived.is_ok() {
             launched.discover_provider();
             app.state::<Looks>().start(&app);
+            app.state::<crate::design_capture::AppViews>().start(&app);
         }
         archived
             .and_then(|archived| {

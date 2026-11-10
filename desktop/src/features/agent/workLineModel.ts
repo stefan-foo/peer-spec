@@ -57,7 +57,7 @@ export interface WorkLineModel {
     /** A thought's or commentary's text as the core rendered it from Markdown; `null` for other kinds. */
     html: string | null;
     completion: string | null;
-    /** The picture a look at a design stored (`ViewedImage`); `null` for other kinds and for a look that kept none. */
+    /** The image returned by this call, when the core could match its receipt. */
     picture: LookedPicture | null;
     /** The step the agent is on now: the last reported step of an active run that has not ended. */
     live: boolean;
@@ -87,7 +87,7 @@ const stepVerbs: Readonly<Record<RunWorkStepKind, string>> = {
   ToolCall: "Used",
   WebSearch: "Searched the web",
   WebFetch: "Fetched",
-  ViewedImage: "Viewed an image",
+  ViewedImage: "Requested an image",
   Commentary: "",
   Truncated: "",
   Notice: "",
@@ -103,7 +103,7 @@ const stepActivities: Readonly<Record<RunWorkStepKind, string>> = {
   ToolCall: "using",
   WebSearch: "searching the web for",
   WebFetch: "fetching",
-  ViewedImage: "looking at",
+  ViewedImage: "requesting an image of",
   Commentary: "writing",
   Truncated: "",
   Notice: "",
@@ -122,6 +122,12 @@ const subagentStatus: Readonly<Record<RunSubagentStatus, string>> = {
 /** Retention and run notices state a fact about the record; they are not agent activity. */
 function isNotice(kind: RunWorkStepKind): boolean {
   return kind === "Truncated" || kind === "Notice";
+}
+
+function stepVerb(step: RunWorkStep, active: boolean): string {
+  if (step.kind === "Command" && step.ended_at === null) return active ? "Running a command" : "Command";
+  if (step.kind === "ViewedImage" && step.picture != null) return "Image returned";
+  return stepVerbs[step.kind];
 }
 
 /**
@@ -265,12 +271,7 @@ export function workLineModel(
     steps: reported.map((step, index) => ({
       id: step.id ?? null,
       kind: step.kind,
-      verb:
-        step.kind === "Command" && step.ended_at === null
-          ? active
-            ? "Running a command"
-            : "Command"
-          : stepVerbs[step.kind],
+      verb: stepVerb(step, active),
       label: step.label,
       detail:
         step.kind === "Command" && step.detail?.startsWith(`${step.label}\n`) === true

@@ -409,6 +409,7 @@ fn a_suggested_reply_is_sent_once_and_refused_once_stale() {
             mode: None,
             specification_changes: None,
             commands_allowed: false,
+            app_screenshots_allowed: false,
         },
     )
     .unwrap();

@@ -18,6 +18,7 @@ import { useSpecificationEditing } from "../editing/useEditing";
 import { useHome } from "../home/HomeState";
 import { InboxRow } from "../home/InboxRow";
 import { agentStatusModel, agentStatusSections, replyReadTargets } from "./agentStatusModel";
+import { AppViewApproval, useAppViewApprovals } from "./AppViewApproval";
 import { isActiveStatus } from "./runPresentation";
 import { useAgentRun } from "./useRunData";
 
@@ -32,6 +33,7 @@ export function AgentStatus({
   onOpen: (item: DiscussionInboxRow) => void;
 }) {
   const { waiting } = useHome();
+  const screenshots = useAppViewApprovals();
   const editing = useSpecificationEditing(specificationId);
   const presenter = useActivityPresenter();
   const [open, setOpen] = useState(false);
@@ -60,6 +62,12 @@ export function AgentStatus({
   const model =
     inbox !== null && replies !== null ? agentStatusModel(waiting.count, inbox.counts.working) : null;
   const sections = inbox !== null && replies !== null ? agentStatusSections(inbox, replies) : null;
+  const screenshotCount = screenshots.requests.length;
+  const screenshotLabel =
+    screenshotCount === 0
+      ? ""
+      : `${String(screenshotCount)} screenshot ${screenshotCount === 1 ? "approval" : "approvals"} pending`;
+  const statusLabel = [model?.text, screenshotLabel].filter(Boolean).join(", ");
   const targets = replies === null ? [] : replyReadTargets(replies.items);
   const openRow = (item: DiscussionInboxRow) => {
     close();
@@ -89,16 +97,19 @@ export function AgentStatus({
           type="button"
           className="agent-status-button"
           data-state={model?.kind ?? "loading"}
-          aria-label={`Agent work${model?.text === null || model === null ? "" : `, ${model.text}`}`}
-          title={`Agent work${model === null || model.text === null ? "" : `: ${model.text.replace(" · ", ", ")}`} · ${commandShortcutLabel("show_notifications")}`}
+          data-screenshot-approval={screenshotCount > 0 || undefined}
+          aria-label={`Agent work${statusLabel === "" ? "" : `, ${statusLabel}`}`}
+          title={`Agent work${statusLabel === "" ? "" : `: ${statusLabel.replace(" · ", ", ")}`} · ${commandShortcutLabel("show_notifications")}`}
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={toggle}
         >
           {model === null || model.kind === "idle" ? (
-            <span className="agent-status-glyph">
-              <Icon name="agent" />
-            </span>
+            screenshotCount === 0 && (
+              <span className="agent-status-glyph">
+                <Icon name="agent" />
+              </span>
+            )
           ) : (
             <>
               {model.needsYou > 0 && (
@@ -118,7 +129,15 @@ export function AgentStatus({
               )}
             </>
           )}
+          {screenshotCount > 0 && (
+            <span className="agent-status-screenshot-indicator" aria-hidden="true">
+              <Icon name="image" size={14} />
+            </span>
+          )}
         </button>
+      </span>
+      <span className="ps-visually-hidden" role="status">
+        {screenshotLabel}
       </span>
       {open && (
         <div
@@ -156,10 +175,28 @@ export function AgentStatus({
             <InlineNotice title="Couldn’t read agent status">{waiting.failure}</InlineNotice>
           )}
           {failure !== null && <InlineNotice>{failure}</InlineNotice>}
+          {screenshots.failure !== null && (
+            <InlineNotice title="Couldn’t read screenshot requests">{screenshots.failure}</InlineNotice>
+          )}
+          {screenshotCount > 0 && (
+            <section aria-label="Screenshot approvals">
+              <h3>Screenshot approvals</h3>
+              <div className="agent-status-screenshot-approvals">
+                {screenshots.requests.map((request) => (
+                  <AppViewApproval
+                    key={request.request_id}
+                    request={request}
+                    showConversation
+                    onDecided={screenshots.refresh}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
           {sections === null && waiting.failure === null && <p>Loading agent status…</p>}
           {sections !== null && (
             <>
-              {sections.needsYou.length === 0 && sections.working.length === 0 && (
+              {sections.needsYou.length === 0 && sections.working.length === 0 && screenshotCount === 0 && (
                 <p>Nothing needs your attention</p>
               )}
               {sections.needsYou.length > 0 && (

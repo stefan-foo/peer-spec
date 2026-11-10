@@ -553,6 +553,7 @@ mod tests {
             mode: None,
             specification_changes: None,
             commands_allowed: false,
+            app_screenshots_allowed: false,
         };
         let save = |preferences: &ComposerPreferences| {
             fixture

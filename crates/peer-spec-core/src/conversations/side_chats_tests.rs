@@ -221,6 +221,7 @@ fn side_chats_empty_draft_is_forgotten_and_the_first_save_keeps_the_link() {
             mode: Some(crate::agent::AgentMode::AutoReview),
             specification_changes: Some(crate::agent::SpecificationChanges::Review),
             commands_allowed: false,
+            app_screenshots_allowed: false,
         },
     )
     .unwrap();
@@ -241,6 +242,7 @@ fn side_chats_empty_draft_is_forgotten_and_the_first_save_keeps_the_link() {
             mode: Some(crate::agent::AgentMode::AutoReview),
             specification_changes: Some(crate::agent::SpecificationChanges::Review),
             commands_allowed: false,
+            app_screenshots_allowed: false,
         }
     );
     let link = SideChatParent {

@@ -125,6 +125,7 @@ fn saved_discussion_choice_precedes_the_settings_default() {
             mode: None,
             specification_changes: None,
             commands_allowed: false,
+            app_screenshots_allowed: false,
         },
     )
     .unwrap();

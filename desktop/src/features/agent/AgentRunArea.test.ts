@@ -22,6 +22,7 @@ vi.mock("../../ipc/agentRuns", () => ({
   saveAgentQuestionDraft: vi.fn(),
 }));
 vi.mock("./WorkspaceResult", () => ({ WorkspaceResult: () => null }));
+vi.mock("./AppViewApproval", () => ({ AppViewApprovals: () => null }));
 
 let stored: AgentQuestionDraft;
 let view: Mounted | undefined;

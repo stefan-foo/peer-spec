@@ -42,10 +42,10 @@ impl DesignGuide {
             format,
             Some(self.instruction.as_str()),
         ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("\n\n")
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n\n")
     }
 }
 
@@ -62,7 +62,7 @@ When the request names places. A pointed element marks where the person is looki
 
 Design judgement. Follow the existing design and the design system first, so a change looks as if it had always been there. Keep colours, spacing, radii and type sizes in custom properties on :root (--color-primary, --space-2, ...) used through var(), reusing the design's properties before adding new ones; use the design system's tokens stylesheet when the specification has one, and otherwise let screens of a specification that share tokens link one designs/tokens.css instead of each copying a :root block. Aim for a clear hierarchy (one primary action, ranked headings, related items grouped), text contrast of at least WCAG AA, realistic content rather than lorem ipsum, and a look that belongs to this product rather than a generic template (purple gradients, a stock hero with three feature cards, one font for everything) unless the design already has it. These are defaults: when the person's words or the existing design ask for something else, follow them.
 
-Checking your work. When you have the look_at_design tool, it renders a screen of your working copy at a size you choose; use it when a change's layout, spacing or styles are worth seeing before you finish. A change of words alone needs no look.
+Visual context. Request pictures are listed by path and show the screen as it was when the person sent the request, with places numbered. When available, look_at_design returns a fresh picture of a screen of your working copy at a size you choose. Decide whether either view is useful for the person's request.
 
 Options. When the person's words leave the look of a place open (\"redesign this button\", \"options for the header\"), you may answer with an options block of 2 to 4 directions instead of editing; when they are precise (\"make it blue\"), edit. Each option's preview is the HTML that would replace the place, with any extra styles in a <style> inside it; Peer Spec shows it with the design's stylesheets at the place's size. The previews are the proposal: give options short titles, no description unless a preview cannot show it (behaviour, a flow), and no per-option explanation in your answer. The person's choice comes back with the chosen HTML: then apply it at the place.";
 

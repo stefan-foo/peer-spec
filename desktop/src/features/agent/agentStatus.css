@@ -33,6 +33,10 @@
   .agent-status-button {
     padding-inline: var(--space-2);
   }
+  .agent-status-button[data-screenshot-approval],
+  .agent-status-button[data-screenshot-approval] .agent-status-segment {
+    gap: var(--space-2);
+  }
 }
 /* Sized like the neighbouring toolbar items; the segments appear only while working or needed. */
 .agent-status-button {
@@ -71,6 +75,15 @@
   display: inline-flex;
   gap: var(--space-2-5);
   align-items: center;
+}
+.agent-status-screenshot-indicator {
+  display: inline-flex;
+  flex: none;
+  color: var(--attention);
+}
+.agent-status-screenshot-approvals {
+  display: grid;
+  gap: var(--space-2-5);
 }
 /* Amber text and a dot, no fill: amber means "needs you" and nothing else. */
 .agent-status-segment[data-kind="needs-you"] {
@@ -118,22 +131,23 @@
   font-size: 12px;
   color: var(--text-3);
 }
-.agent-status-popover h3 {
+.agent-status-popover > section > h3,
+.agent-status-section-heading > h3 {
   margin: 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--color-text-secondary);
 }
-.agent-status-popover section {
+.agent-status-popover > section {
   padding: 8px 8px 0;
 }
-.agent-status-popover section > h3,
+.agent-status-popover > section > h3,
 .agent-status-section-heading {
   min-height: 24px;
   padding-left: 6px;
   margin-bottom: 2px;
 }
-.agent-status-popover section > h3 {
+.agent-status-popover > section > h3 {
   display: flex;
   align-items: center;
 }

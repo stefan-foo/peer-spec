@@ -177,6 +177,8 @@ pub enum ChangeKind {
     /// commit (the look is held in memory); the host renders the looks of
     /// `Workbench::pending_looks` and answers each with `Workbench::answer_look`.
     LookRequested { look_id: String },
+    /// A main-window screenshot request appeared, changed phase, or ended; re-read pending app views.
+    AppViewRequested { request_id: String },
     /// Notices were missed or cannot be described; re-read every visible snapshot.
     Resync,
 }

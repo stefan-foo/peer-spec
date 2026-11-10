@@ -1426,6 +1426,7 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
         mode: None,
         specification_changes: Some(peer_spec_core::agent::SpecificationChanges::ApplyDirectly),
         commands_allowed: false,
+        app_screenshots_allowed: false,
         model: Some(InlineChatDefaults {
             model: peer_spec_core::agent::ModelRef::codex("retained-model"),
             reasoning_effort: "high".into(),

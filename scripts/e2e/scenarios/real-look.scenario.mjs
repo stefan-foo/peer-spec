@@ -1,6 +1,6 @@
 // Real agents calling `look_at_design` (opt-in; runs only when named; paid model calls): in a
 // specification with a design, each installed provider is asked to look at the screen once and
-// describe it; the turn's work line must list "Viewed an image" with the stored picture of the
+// describe it; the turn's work line must list "Image returned" with the stored picture of the
 // agent's copy. Proves the app's own launch of each provider reaches Peer Spec's tool server
 // (SPEC-035 D7), which the fake providers do not. Run deliberately with `node scripts/e2e/run.mjs real-look`.
 // PEER_SPEC_E2E_REAL_PROVIDERS (default "claude,codex") picks the providers; PEER_SPEC_REAL_CLAUDE /
@@ -21,7 +21,7 @@ import { addFixtureProject } from "./fixture-project.mjs";
 export const name = "real-look";
 export const explicitOnly = true;
 export const description =
-  "real Claude Code and Codex turns in a design discussion call look_at_design: the work line lists Viewed an image with the stored picture";
+  "real Claude Code and Codex turns in a design discussion call look_at_design: the work line lists Image returned with the stored picture";
 
 const PROVIDERS = {
   claude: {
@@ -85,7 +85,7 @@ export async function run(app) {
         return { verb: item.querySelector(".work-verb")?.textContent, natural: [image.naturalWidth, image.naturalHeight] };
       })()`).catch(() => null);
     }, { timeout: TURN_TIMEOUT });
-    if (row.verb !== "Viewed an image") throw new StepFailure(`${provider}: the look row reads ${JSON.stringify(row)}.`);
+    if (row.verb !== "Image returned") throw new StepFailure(`${provider}: the look row reads ${JSON.stringify(row)}.`);
     if (row.natural[0] !== 800 || row.natural[1] !== 600) throw new StepFailure(`${provider}: the stored picture is ${row.natural.join(" × ")}; expected 800 × 600.`);
     await window.screenshot(`${provider}-01-viewed-an-image`);
   }

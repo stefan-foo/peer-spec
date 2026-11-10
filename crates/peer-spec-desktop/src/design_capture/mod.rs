@@ -18,6 +18,7 @@
 //! Depends on `peer-spec-core` for the limits and image headers; the core decides what it
 //! accepts and checks every picture again.
 
+mod app_view;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod cef;
 mod look;
@@ -27,6 +28,7 @@ mod macos;
 pub(crate) mod no_activate;
 mod page_export;
 
+pub(crate) use app_view::AppViews;
 pub(crate) use look::Looks;
 pub(crate) use page_export::{ExportedPage, PageFailure, unavailable as page_export_unavailable};
 
@@ -85,6 +87,29 @@ pub(crate) struct DesignCapture {
 }
 
 impl DesignCapture {
+    /// Captures bounded application webview content after an explicit core permission grant.
+    /// The caller owns window identity and checks that its geometry stays current.
+    pub(crate) fn capture_app_view(
+        &self,
+        webview: &tauri::Webview,
+        device_scale: f64,
+        width: f64,
+        height: f64,
+    ) -> Result<Vec<u8>, CaptureFailure> {
+        simulated_failure()?;
+        let clip = DesignPictureClip {
+            screen_path: "Peer Spec window".into(),
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+            frame_scale: 1.0,
+            place: None,
+        };
+        let plan = CapturePlan::new(&clip, device_scale)?;
+        capture_screen(&plan, self.engine(webview)?)
+    }
+
     /// Forgets the observers of `window`'s webviews (its own label, which a single-webview
     /// window's webview shares, and any webview it still lists), once the window is destroyed.
     pub(crate) fn forget_window(&self, window: &tauri::Window) {

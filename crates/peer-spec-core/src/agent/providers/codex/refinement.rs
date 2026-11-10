@@ -51,7 +51,6 @@ pub(in crate::agent) fn execute(
             project_directory: None,
             scratch: &scratch,
             contract: ProtocolContract::default(),
-            design_pictures: false,
             policy,
             network: false,
             approvals: super::policy::Approvals::Never,

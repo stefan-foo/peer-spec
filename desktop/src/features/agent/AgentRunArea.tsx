@@ -10,6 +10,7 @@ import { isActiveStatus, isProvisionalPlaceholder } from "./runPresentation";
 
 import "./agent.css";
 import { WorkspaceResult } from "./WorkspaceResult";
+import { AppViewApprovals } from "./AppViewApproval";
 
 /** The tallest the streamed provisional answer grows before it scrolls (`agent.md` §5). */
 const provisionalMaximumHeight = 150;
@@ -99,6 +100,7 @@ export function AgentRunArea({
           }}
         />
       ))}
+      <AppViewApprovals run={run} />
       {runFailureActionFailure !== null && (
         <InlineNotice
           density="compact"

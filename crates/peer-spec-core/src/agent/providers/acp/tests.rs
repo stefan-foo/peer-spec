@@ -1237,15 +1237,20 @@ fn an_agent_without_image_prompts_refuses_a_turn_with_an_image() {
     assert!(prompts(&provider).is_empty());
 }
 
-/// SPEC-024 REQ-184, SCN-478: an agent that takes images receives a design request's picture as
-/// an image block, and the request's entry says so; the next turn gives it again neither as a
-/// block nor in an entry (REQ-184.3).
+/// An image-capable agent receives only explicitly attached images as image blocks. Generated
+/// design pictures are optional files, and the next turn does not repeat their request entry.
 #[test]
-fn a_design_picture_is_an_image_block_for_an_agent_that_takes_images() {
+fn a_design_picture_is_optional_for_an_agent_that_takes_images() {
     use crate::agent::capture::attachments::tests::{design_entry, png, post, post_design_request};
     let provider = FakeAgent::new(with_image_prompts(script(completed("Seen.")), true));
     let picture = png(393, 852);
-    post_design_request(&provider.app, &provider.fixture, &[], &picture);
+    let own = png(320, 200);
+    post_design_request(
+        &provider.app,
+        &provider.fixture,
+        &[("own.png", &own)],
+        &picture,
+    );
     let run = provider.ask(AgentActionIntent::Answer);
     let run = provider.wait(&run.run_id, |run| !run.status.is_active());
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
@@ -1255,10 +1260,16 @@ fn a_design_picture_is_an_image_block_for_an_agent_that_takes_images() {
     assert_eq!(
         blocks[1],
         json!({"type":"image","mimeType":"image/png",
-            "data":crate::agent::providers::base64::encode(&picture)})
+            "data":crate::agent::providers::base64::encode(&own)})
     );
     let entry = design_entry(blocks[0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(entry["images"][0]["given_as_image"], true);
+    assert_eq!(entry["images"][0]["given_as_image"], false);
+    assert!(
+        entry["images"][0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("2-screen-1.png")
+    );
 
     post(&provider.app, &provider.fixture, "Now smaller", &[]);
     let next = provider.ask(AgentActionIntent::Answer);

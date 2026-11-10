@@ -53,6 +53,7 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
             mode: None,
             specification_changes: None,
             commands_allowed: false,
+            app_screenshots_allowed: false,
         },
         selected_mode: effective,
         effective_mode: effective,
@@ -607,6 +608,7 @@ fn composer_state_for_an_unposted_chat_applies_the_same_rules_before_the_first_p
             mode: None,
             specification_changes: None,
             commands_allowed: false,
+            app_screenshots_allowed: false,
         },
     )
     .unwrap();

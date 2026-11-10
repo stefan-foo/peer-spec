@@ -254,7 +254,6 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
             false,
             true,
             &[],
-            crate::agent::InputSupport::Supported,
         )
         .unwrap();
     let context = capture
@@ -319,7 +318,6 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
             true,
             true,
             &[],
-            crate::agent::InputSupport::Supported,
         )
         .unwrap();
     let instructions = resumed
@@ -357,7 +355,6 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
             true,
             true,
             &[],
-            crate::agent::InputSupport::Supported,
         )
         .unwrap();
     assert!(
