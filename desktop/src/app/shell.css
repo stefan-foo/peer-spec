@@ -214,6 +214,16 @@ body {
   left: calc(var(--navigator-width) - var(--size-divider-hit) / 2);
 }
 
+/* Keep the resize target out of the surface used for request-time viewer captures. */
+.shell:has(iframe[data-viewer-capture]) > .region-divider[data-side="start"] {
+  left: calc(var(--navigator-width) - var(--size-divider-hit));
+}
+
+.shell:has(iframe[data-viewer-capture]) > .region-divider[data-side="start"]:focus-visible::after {
+  right: 0;
+  left: auto;
+}
+
 /* Wholly inside the panel: the content's right edge holds the reader's overview track, whose marks take clicks. */
 .region-divider[data-side="end"] {
   right: calc(var(--panel-width) - var(--size-divider-hit));

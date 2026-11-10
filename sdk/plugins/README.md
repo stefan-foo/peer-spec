@@ -41,6 +41,28 @@ Rules (the packager checks the same ones Peer Spec checks when it installs):
 - Unknown keys and contribution points are refused. `plugin.toml` is UTF-8 text of at most 64 KiB. The packager reads
   only strings, integers, `true` and `false` (no arrays or inline tables).
 
+### Revealing generated images
+
+A program viewer can opt in with `reveal_artifacts = true` alongside `requests = true`.
+When `load.capabilities.revealArtifact === true`, call `await PeerSpecViewer.revealArtifact(id)`
+from the person's reveal action. The id contains 1–128 ASCII letters, digits, underscores or
+hyphens. It is opaque to the host: the frame sends only
+`{type: "peer-spec/reveal-artifact", id: requestId, artifactId: id}`; paths, URLs and method
+names are refused. The promise resolves without a value, or rejects with the usual request error.
+It shares the frame's four-request in-flight limit. Older hosts do not advertise the capability;
+the SDK rejects instead of silently ignoring the action. Older hosts also reject a manifest
+containing the new opt-in, so packages using it require a supporting Peer Spec version.
+
+The core checks the current document, revision, enabled viewer and opt-in, then calls the
+installed program's fixed `artifact.resolve` request with `{id}` and the saved document.
+The program must resolve its own artifact namespace and answer exactly `{path: absolutePath}`,
+with no other fields. Normal program request time and output limits apply; the path is at most
+4096 UTF-8 bytes. The core rechecks the document and installation and accepts only a local,
+regular, single-link PNG, JPEG, GIF or WebP file whose signature matches its extension. It
+opens the path component by component without following symlinks or redirecting reparse points,
+and refuses network filesystems. The host reveals the checked file in the native file manager;
+it does not execute or open the image. Review previews never advertise or forward this capability.
+
 ### Program extensions
 
 ```toml
@@ -57,6 +79,7 @@ entry = "viewer/viewer.html"
 requests = true                # optional, default false: the viewer may call PeerSpecViewer.request
 preview_methods = ["analyze"]  # optional, needs requests: the methods answered while the viewer draws one side of a change
 edits = true                   # optional, default false, needs requests: the viewer may change the document (PeerSpecViewer.edit)
+reveal_artifacts = true        # optional, default false, needs requests: reveal program-resolved raster images
 
 [[contributes.validators]]     # Accept waits until the program finds no error in a proposed file
 suffix = ".hello.json"          # must also be claimed by one of this extension's viewers

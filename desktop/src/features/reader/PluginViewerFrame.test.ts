@@ -11,6 +11,7 @@ vi.mock("../../theme/useResolvedTheme", () => ({ useResolvedTheme: () => "light"
 const ipc = vi.hoisted(() => ({
   pluginRequest: vi.fn<(...request: unknown[]) => Promise<unknown>>(),
   pluginReviewRequest: vi.fn<(...request: unknown[]) => Promise<unknown>>(),
+  revealViewerArtifact: vi.fn<(...request: unknown[]) => Promise<void>>(),
   pluginPreferences: vi.fn<(pluginId: string) => Promise<string | null>>(() => Promise.resolve(null)),
   savePluginPreferences: vi.fn<(pluginId: string, preferences: string) => Promise<null>>(() =>
     Promise.resolve(null),
@@ -20,6 +21,7 @@ vi.mock("../../ipc/plugins", () => ({
   pluginViewerUrl: () => "about:blank",
   pluginRequest: ipc.pluginRequest,
   pluginReviewRequest: ipc.pluginReviewRequest,
+  revealViewerArtifact: ipc.revealViewerArtifact,
   pluginPreferences: ipc.pluginPreferences,
   savePluginPreferences: ipc.savePluginPreferences,
 }));
@@ -33,7 +35,68 @@ const viewer = {
   requests: true,
   edits: false,
   request_snapshots: false,
+  reveal_artifacts: false,
 };
+
+it("binds artifact reveal to the current document, bounds requests and refuses review frames", async () => {
+  let complete!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
+  ipc.revealViewerArtifact.mockReset().mockReturnValue(pending);
+  const props = {
+    specificationId: "s1",
+    viewer: { ...viewer, reveal_artifacts: true },
+    title: "Order",
+    document,
+  };
+  const view = mount(h(PluginViewerFrame, props));
+  const frame = query(view.container, "iframe") as HTMLIFrameElement;
+  const target = frame.contentWindow!;
+  const reply = vi.spyOn(target, "postMessage");
+  const send = (data: unknown): void => {
+    window.dispatchEvent(new MessageEvent("message", { source: target, data }));
+  };
+  await act(async () => {
+    send({ type: "peer-spec/ready" });
+  });
+  expect(reply).toHaveBeenCalledWith(
+    expect.objectContaining({ capabilities: expect.objectContaining({ revealArtifact: true }) }),
+    "*",
+  );
+  await act(async () => {
+    send({ type: "peer-spec/reveal-artifact", id: "forged", artifactId: "job1", path: "C:\\render.png" });
+    for (let index = 0; index < 5; index++)
+      send({ type: "peer-spec/reveal-artifact", id: String(index), artifactId: "job1" });
+  });
+  expect(ipc.revealViewerArtifact).toHaveBeenCalledTimes(4);
+  expect(ipc.revealViewerArtifact).toHaveBeenCalledWith("s1", viewer.plugin_id, document.path, "r1", "job1");
+  expect(reply).toHaveBeenCalledWith(expect.objectContaining({ id: "4", error: expect.anything() }), "*");
+  await act(async () => {
+    complete();
+    await pending;
+  });
+  expect(reply).toHaveBeenCalledWith({ type: "peer-spec/response", id: "0", result: null }, "*");
+  act(() => view.rerender(h(PluginViewerFrame, { ...props, review: { proposalId: "p1", side: "after" } })));
+  expect(reply).toHaveBeenLastCalledWith(
+    expect.objectContaining({ capabilities: expect.objectContaining({ revealArtifact: false }) }),
+    "*",
+  );
+  await act(async () => {
+    send({ type: "peer-spec/reveal-artifact", id: "review", artifactId: "job1" });
+  });
+  expect(reply).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "review", error: expect.anything() }),
+    "*",
+  );
+  expect(ipc.revealViewerArtifact).toHaveBeenCalledTimes(4);
+  act(() => view.rerender(h(PluginViewerFrame, { ...props, viewer })));
+  await act(async () => {
+    send({ type: "peer-spec/reveal-artifact", id: "not-opted-in", artifactId: "job1" });
+  });
+  expect(ipc.revealViewerArtifact).toHaveBeenCalledTimes(4);
+  view.unmount();
+});
 
 it("binds an opted-in snapshot to the parent frame and changes its identity with the revision", async () => {
   const ask = vi.fn().mockResolvedValue({ discussion: "c1", conversation: "started" });
@@ -156,6 +219,7 @@ it("advertises available actions and bounds pending source actions", async () =>
         askContext: false,
         fullScreen: false,
         edit: false,
+        revealArtifact: false,
       },
     }),
     "*",
@@ -227,6 +291,7 @@ it("updates agent pointing without reloading the document and disables it when s
         askContext: false,
         fullScreen: false,
         edit: false,
+        revealArtifact: false,
       },
     }),
     "*",
@@ -459,6 +524,7 @@ it("asks the agent in the background, tells the frame its discussions and full s
         askContext: true,
         fullScreen: true,
         edit: false,
+        revealArtifact: false,
       },
       fullScreen: false,
       asks: [cooking],

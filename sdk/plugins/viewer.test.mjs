@@ -4,15 +4,36 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('./viewer.js', import.meta.url), 'utf8');
-function viewer(askContext, refineContext = false) {
+function viewer(askContext, refineContext = false, revealArtifact = false) {
   const sent = [], listeners = [];
   const parent = { postMessage(message) { sent.push(message); } };
   const window = { parent, addEventListener(name, callback) { if (name === 'message') listeners.push(callback); } };
   const context = vm.createContext({ window, document: { documentElement: { dataset: {} } }, TextEncoder });
   vm.runInContext(source, context);
-  listeners[0]({ source: parent, data: { type: 'peer-spec/load', version: 1, document: { path: 'list.inventory.json', revision: 'r1', source: '{}' }, appearance: 'light', capabilities: { ask: true, refine: true, ...(askContext ? { askContext: true } : {}), ...(refineContext ? { refineContext: true } : {}) } } });
+  listeners[0]({ source: parent, data: { type: 'peer-spec/load', version: 1, document: { path: 'list.inventory.json', revision: 'r1', source: '{}' }, appearance: 'light', capabilities: { ask: true, refine: true, ...(askContext ? { askContext: true } : {}), ...(refineContext ? { refineContext: true } : {}), ...(revealArtifact ? { revealArtifact: true } : {}) } } });
   return { sent, run: (code) => vm.runInContext(code, context), answer: (id, result = { discussion: 'c1', conversation: 'started' }) => listeners[0]({ source: parent, data: { type: 'peer-spec/response', id, result } }) };
 }
+
+test('native reveal sends only an opaque artifact id and resolves void', async () => {
+  const v = viewer(false, false, true);
+  const pending = v.run(`window.PeerSpecViewer.revealArtifact('r123456-12345678')`);
+  const request = v.sent.at(-1);
+  assert.deepEqual(Object.keys(request).sort(), ['artifactId', 'id', 'type']);
+  assert.equal(request.type, 'peer-spec/reveal-artifact');
+  assert.equal(request.artifactId, 'r123456-12345678');
+  v.answer(request.id, null);
+  assert.equal(await pending, undefined);
+  for (const id of ['../render.png', 'https://example.com/image.png', '', 'a'.repeat(129)]) {
+    await assert.rejects(v.run(`window.PeerSpecViewer.revealArtifact(${JSON.stringify(id)})`), /artifact id/);
+  }
+  assert.equal(v.sent.length, 2);
+});
+
+test('native reveal refuses unsupported hosts without posting', async () => {
+  const v = viewer(false);
+  await assert.rejects(v.run(`window.PeerSpecViewer.revealArtifact('render1')`), /cannot reveal/);
+  assert.equal(v.sent.length, 1);
+});
 
 test('a pointed unsent draft retains context without inventing human text or starting an ask', async () => {
   const v = viewer(true, true);

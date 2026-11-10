@@ -47,6 +47,14 @@ test("host-owned sessions and request images require explicit valid opt-ins", ()
   assert.throws(() => validate(viewer + 'request_snapshots = "yes"\n'), /request_snapshots/);
 });
 
+test("artifact reveal needs an explicit boolean and program requests", () => {
+  const opted = program.replace('entry = "viewer.html"\n', 'entry = "viewer.html"\nrequests = true\nreveal_artifacts = true\n');
+  assert.doesNotThrow(() => validateProgram(opted));
+  assert.throws(() => validateProgram(opted.replace('requests = true', 'requests = false')), /reveal_artifacts.*needs requests/);
+  assert.throws(() => validateProgram(opted.replace('reveal_artifacts = true', 'reveal_artifacts = "yes"')), /reveal_artifacts.*true or false/);
+  assert.throws(() => validate(viewer + 'reveal_artifacts = true\n'), /reveal_artifacts.*needs requests/);
+});
+
 test("preview methods are read as a one-line array of valid, distinct request methods", () => {
   assert.deepEqual(validateProgram(withPreview('["analyze", "simulate"]')).viewers[0].previewMethods, ["analyze", "simulate"]);
   assert.deepEqual(validateProgram(withPreview("[]")).viewers[0].previewMethods, []);

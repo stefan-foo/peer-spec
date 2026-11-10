@@ -10,6 +10,7 @@ import {
   pluginRequest,
   pluginReviewRequest,
   pluginViewerUrl,
+  revealViewerArtifact,
   savePluginPreferences,
   undoEditFromViewer,
 } from "../../ipc/plugins";
@@ -24,6 +25,7 @@ import {
   readViewerOpenDiscussion,
   readViewerPreferences,
   readViewerRequest,
+  readViewerRevealArtifact,
   readViewerPointerMode,
   readViewerSelection,
   readViewerUndoEdit,
@@ -323,6 +325,27 @@ export function PluginViewerFrame({
             inFlight -= 1;
           });
       };
+      const reveal = readViewerRevealArtifact(event.data);
+      if (reveal !== null) {
+        if ("type" in reveal) {
+          answer(reveal);
+          return;
+        }
+        if (target.review !== undefined || !target.viewer.reveal_artifacts) {
+          answer(viewerErrorResponse(reveal.id, "This viewer cannot reveal artifacts."));
+          return;
+        }
+        settle(reveal.id, () =>
+          revealViewerArtifact(
+            target.specificationId,
+            target.viewer.plugin_id,
+            target.document.path,
+            target.document.revision,
+            reveal.artifactId,
+          ),
+        );
+        return;
+      }
       const decision = readViewerDecision(event.data);
       if (decision !== null) {
         if ("type" in decision) {
@@ -476,6 +499,7 @@ export function PluginViewerFrame({
   const canAsk = onAsk !== undefined;
   const canFullScreen = onFullScreenRequest !== undefined;
   const canEdit = review === undefined && viewer.edits;
+  const canRevealArtifact = review === undefined && viewer.reveal_artifacts === true;
   // What the frame was last told of full screen and of each discussion (by the last load or a
   // message since), so a change is told once and a load's state is not told again.
   const toldFullScreen = useRef(false);
@@ -499,6 +523,7 @@ export function PluginViewerFrame({
           askContext: canAsk,
           fullScreen: canFullScreen,
           edit: canEdit,
+          revealArtifact: canRevealArtifact,
         },
         canRefine ? pointerMode : null,
         // Read at send time, not a dependency: saving a view state must not send a load.
@@ -524,6 +549,7 @@ export function PluginViewerFrame({
     canAsk,
     canFullScreen,
     canEdit,
+    canRevealArtifact,
     pointerMode,
   ]);
 

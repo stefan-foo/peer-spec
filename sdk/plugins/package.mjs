@@ -29,7 +29,7 @@ const SUFFIX_PATTERN = /^\.[a-z0-9._-]+$/;
 const CONTROL_CHARACTER = /\p{Cc}/u;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const TOP_LEVEL_KEYS = ["schema_version", "id", "name", "version", "publisher", "description", "kind"];
-const VIEWER_KEYS = ["suffix", "entry", "requests", "preview_methods", "edits", "request_snapshots"];
+const VIEWER_KEYS = ["suffix", "entry", "requests", "preview_methods", "edits", "request_snapshots", "reveal_artifacts"];
 // As the core: valid request methods, at most 16, none twice.
 const METHOD_PATTERN = /^[a-z][a-z0-9_.-]{0,63}$/;
 const MAX_PREVIEW_METHODS = 16;
@@ -346,6 +346,11 @@ export function validateManifest(parsed, packagePaths) {
     }
     if (table.values.has("request_snapshots") && typeof table.values.get("request_snapshots") !== "boolean") {
       problems.push(`"request_snapshots" in [[contributes.viewers]] (line ${table.line}) must be true or false`);
+    }
+    if (table.values.has("reveal_artifacts") && typeof table.values.get("reveal_artifacts") !== "boolean") {
+      problems.push(`"reveal_artifacts" in [[contributes.viewers]] (line ${table.line}) must be true or false`);
+    } else if (table.values.get("reveal_artifacts") === true && table.values.get("requests") !== true) {
+      problems.push(`"reveal_artifacts" in [[contributes.viewers]] (line ${table.line}) needs requests = true`);
     }
     if (table.values.has("edits") && typeof table.values.get("edits") !== "boolean") {
       problems.push(`"edits" in [[contributes.viewers]] (line ${table.line}) must be true or false`);
