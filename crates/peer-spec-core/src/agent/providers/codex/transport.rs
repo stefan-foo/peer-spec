@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::agent::providers::process::ProviderProcess;
+use crate::json_process::JsonProcess;
 // Thread hydration has a separate cold-start budget from initialization and metadata.
 // A late response belongs to this request, never to an automatically retried launch.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -76,7 +76,7 @@ pub(in crate::agent) enum SetupResponse {
 /// Every synchronous request observes the run's [`StopCheckpoint`] between receive waits, so a
 /// stop (in-memory or durable) interrupts each setup phase that waits on this transport.
 pub(in crate::agent) struct Transport {
-    process: ProviderProcess<Frame>,
+    process: JsonProcess<Frame>,
     next_id: u64,
     stop: StopCheckpoint,
     trace: super::diagnostics::StartupTrace,
@@ -124,7 +124,7 @@ impl Transport {
             json!({"executable":executable,"cwd":cwd,"scratch":scratch}),
         )?;
         let command = app_server_command(executable, overrides, environment);
-        let process = ProviderProcess::spawn(command, cwd, scratch, "Codex")?;
+        let process = JsonProcess::spawn(command, cwd, scratch, "Codex")?;
         let mut transport = Self {
             process,
             next_id: 1,
@@ -153,7 +153,7 @@ impl Transport {
             .and_then(super::executable::version_from_user_agent)
     }
     /// Writes one frame to the provider within the input deadline; a stop during the wait
-    /// interrupts it (see [`ProviderProcess::send`]).
+    /// interrupts it (see [`JsonProcess::send`]).
     pub fn send(&mut self, value: &impl Serialize) -> Result<(), WorkbenchError> {
         self.process.send(value, self.stop.cancellation())
     }
@@ -350,7 +350,7 @@ impl Transport {
             }
         }
     }
-    /// Tears the provider down within bounded waits (see [`ProviderProcess::terminate`]) and
+    /// Tears the provider down within bounded waits (see [`JsonProcess::terminate`]) and
     /// traces any part of the teardown that had to be detached.
     pub fn terminate(&mut self) {
         self.process.terminate();

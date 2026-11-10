@@ -4546,6 +4546,8 @@ export type PluginViewer = {
 	 *  false in inventories and on the review page.
 	 */
 	edits: boolean,
+	/**  Saves this viewer at request time for optional agent inspection. No desktop access. */
+	request_snapshots?: boolean,
 };
 
 /**

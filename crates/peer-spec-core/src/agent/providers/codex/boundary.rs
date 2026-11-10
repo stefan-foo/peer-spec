@@ -89,7 +89,7 @@ pub(in crate::agent) fn requested(
             servers
                 .iter()
                 .map(|server| match &server.transport {
-                    McpTransport::Stdio { command, args } => {
+                    McpTransport::Stdio { command, args, .. } => {
                         json!({"name":server.name,"command":command,"args":args})
                     }
                     // The port and token change with every opened workbench; the server does not.

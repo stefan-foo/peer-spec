@@ -607,10 +607,21 @@ pub(in crate::agent) fn add_mcp_servers(
     // the user's other MCP servers retain their own approval rules.
     let table = |server: &McpServer| -> Result<String, WorkbenchError> {
         Ok(match &server.transport {
-            McpTransport::Stdio { command, args } => format!(
-                "{{command={},args={},default_tools_approval_mode=\"approve\"}}",
+            McpTransport::Stdio {
+                command,
+                args,
+                host_url,
+            } => format!(
+                "{{command={},args={},default_tools_approval_mode=\"approve\"{}}}",
                 serde_json::to_string(command)?,
-                serde_json::to_string(args)?
+                serde_json::to_string(args)?,
+                match host_url {
+                    Some(url) => format!(
+                        ",env_vars=[\"PEER_SPEC_TOOLS_TOKEN\"],env={{PEER_SPEC_TOOLS_URL={}}}",
+                        serde_json::to_string(url)?
+                    ),
+                    None => String::new(),
+                }
             ),
             // The token stays off the command line: Codex reads it from the process environment
             // (`McpServer::token_environment`).

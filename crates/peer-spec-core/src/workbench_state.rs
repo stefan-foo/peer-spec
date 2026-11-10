@@ -115,6 +115,7 @@ pub(crate) struct CoreState {
     design_views: DesignViews,
     /// The active extensions' claims, kept between registry writes (SPEC-022).
     plugin_claims: ClaimsCache,
+    plugin_sessions: crate::plugins::sessions::Sessions,
     /// Extension validators' answers for proposed files (SPEC-031).
     plugin_validations: ValidationCache,
     /// The in-place turns that hold their specification now (SPEC-035 D5).
@@ -260,6 +261,7 @@ impl CoreState {
             provider_limits: ProviderLimitsStore::default(),
             design_views: DesignViews::default(),
             plugin_claims: ClaimsCache::default(),
+            plugin_sessions: Default::default(),
             plugin_validations: ValidationCache::default(),
             in_place_turns: Default::default(),
             peer_spec_tools: Default::default(),
@@ -377,6 +379,7 @@ impl CoreState {
     /// [`WorkbenchError::Closed`]. Idempotent. The caller stops every worker that writes storage
     /// first; a worker still running afterwards receives `Closed` from its next writer section.
     pub(crate) fn close(&self) {
+        self.plugin_sessions.close();
         self.collaboration.close();
         let state = crate::execution::recover_lock(&self.writer).take();
         self.watch.stop_file_events();
@@ -431,6 +434,10 @@ impl CoreState {
     /// The kept claims of the installed extensions; [`CoreState::plugin_claims`] reads through it.
     pub(crate) fn plugin_claims_cache(&self) -> &ClaimsCache {
         &self.plugin_claims
+    }
+
+    pub(crate) fn plugin_sessions(&self) -> &crate::plugins::sessions::Sessions {
+        &self.plugin_sessions
     }
 
     /// The kept answers of extension validators; [`CoreState::validate_proposed`] reads through

@@ -11,6 +11,7 @@ const viewer: PluginViewer = {
   entry: "viewer.html",
   requests: true,
   edits: false,
+  request_snapshots: false,
 };
 const viewers: ReviewViewers = {
   specification_id: "s1",

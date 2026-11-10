@@ -844,6 +844,7 @@ describe("reader extension viewer", () => {
       entry: "viewer.html",
       requests: false,
       edits: false,
+      request_snapshots: false,
     },
   };
   const element = () =>
