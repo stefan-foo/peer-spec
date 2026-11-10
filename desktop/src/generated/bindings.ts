@@ -5701,7 +5701,7 @@ export type RunContainment = {
 	provider: ProviderKind,
 	operating_system: OperatingSystem,
 	policy_version: number,
-	/**  The [`peer_spec_probe::PROBE_VERSION`] whose checks passed. */
+	/**  The probe format version. Each row states whether that property was probed. */
 	probe_version: number,
 	/**  The enforcement matrix: one row per tool class and property. */
 	properties: PropertyRecord[],
