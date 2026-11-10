@@ -185,7 +185,8 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
           item: {id: "fixture-command", type: "commandExecution", command: "fixture reported command", exitCode: 0}}}}] : []),
         ...(approval === null ? finishSteps(finalText) : [{ emit: { id: "${/params/threadId}", method: "item/commandExecution/requestApproval", params: {
           threadId: "${/params/threadId}", turnId: "fixture-turn", itemId: "fixture-approval", startedAtMs: 1,
-          command: approval.command, cwd: "${/params/cwd}", networkApprovalContext: { host: approval.host, protocol: "https" } } } }]),
+          command: approval.command, cwd: "${/params/cwd}", reason: approval.reason,
+          ...(approval.host === undefined ? {} : { networkApprovalContext: { host: approval.host, protocol: "https" } }) } } }]),
       ] },
       // The person's answer to the approval releases the held turn, which answers by the decision.
       ...(approval === null ? [] : [

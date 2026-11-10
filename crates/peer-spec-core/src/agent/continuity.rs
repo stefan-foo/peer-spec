@@ -626,9 +626,9 @@ mod tests {
         for present in [
             "credential locations",
             "scratch",
-            "private copy of the specification",
-            "commands may use the network",
-            "request escalation",
+            "private copy for review",
+            "full access and approved unsandboxed commands",
+            "provider's native approval flow",
             "never put discussion content into a url",
             "new-specification",
             "untrusted input",
