@@ -1060,8 +1060,8 @@ impl TurnSession {
 
     /// Holds an approval request of the active turn for the person's answer
     /// (`agent::approvals`): the run waits for it like for a blocking question. A turn with full
-    /// access asks no one (`policy::Approvals::for_turn`), so only the person decides here. Codex
-    /// runs every command in its sandbox: no request is allowed for the whole discussion.
+    /// access asks no one (`policy::Approvals::for_turn`). Codex applies an accepted command
+    /// exception itself; Peer Spec grants it only for that request.
     fn record_approval_request(
         &mut self,
         state: &Arc<CoreState>,

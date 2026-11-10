@@ -89,6 +89,16 @@ pub(super) fn parse(
     match method {
         COMMAND_EXECUTION => {
             let host = text("/networkApprovalContext/host");
+            let reason = text("/reason");
+            let reason = if host.is_none() {
+                let warning = "Allowing this command can let it run outside the sandbox with your account's file and network access.";
+                Some(match reason {
+                    Some(reason) => format!("{warning}\n{reason}"),
+                    None => warning.to_owned(),
+                })
+            } else {
+                reason
+            };
             Some((
                 ApprovalMethod::CommandExecution,
                 AgentApprovalRequest {
@@ -106,7 +116,7 @@ pub(super) fn parse(
                     cwd: text("/cwd"),
                     paths: Vec::new(),
                     network_host: host,
-                    reason: text("/reason"),
+                    reason,
                 },
             ))
         }
@@ -198,6 +208,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plain.kind, AgentApprovalKind::Command);
+        assert!(plain.reason.unwrap().contains("outside the sandbox"));
 
         let (method, files) = parse(
             "item/fileChange/requestApproval",

@@ -4,7 +4,7 @@
 //! The sequence is: discovery with the turn's integration switches (cached), model and effort
 //! validation against the advertised list (a level the model no longer offers becomes its
 //! default first, SPEC-021 REQ-137.2, so this holds without a cached discovery at admission), the
-//! prompt-protocol contract (cached), the enforcement probe of the session's containment policy
+//! prompt-protocol contract (cached), for sandboxed sessions, the enforcement probe of the containment policy
 //! with the shipped `peer-spec-probe` (cached, giving the enforcement matrix), the policy's
 //! overrides with the extensions' MCP servers, the provider process with its `initialize`
 //! handshake, and the integration settings read on that process (which must report exactly those
@@ -62,6 +62,8 @@ pub(in crate::agent) struct SessionTarget<'a> {
     /// Who answers the session's approval requests: the person or Codex's reviewer for a turn,
     /// nobody (`never`) for a refinement.
     pub approvals: policy::Approvals,
+    /// The execution profile verified on thread creation or resume.
+    pub permissions: policy::Permissions,
     /// The extensions' MCP servers of the session (SPEC-031 §5): a turn's and Compact now's;
     /// none for a refinement.
     pub mcp_servers: &'a [McpServer],
@@ -77,7 +79,7 @@ pub(in crate::agent) struct OpenedSession {
     pub overrides: Vec<(String, String)>,
     /// The redacted integration settings the process reported (`config/read`).
     pub integration_settings: Value,
-    /// The enforcement matrix that passed the probe, for the run's containment record.
+    /// Enforcement available in the turn, including whether exceptions can leave the sandbox.
     pub properties: Vec<PropertyRecord>,
     /// The integrations the process reported, for the run's containment record (D19).
     pub integrations: Vec<IntegrationRecord>,
@@ -126,15 +128,20 @@ pub(in crate::agent) fn open(
     };
     cache.protocol(configuration, contract, target.scratch, stop)?;
     stop.check()?;
-    let properties = cache.runtime(
-        configuration,
-        target.policy,
-        &probe::program()?,
-        target.scratch,
-        stop,
-    )?;
+    let baseline = match target.permissions {
+        policy::Permissions::Sandboxed => cache.runtime(
+            configuration,
+            target.policy,
+            &probe::program()?,
+            target.scratch,
+            stop,
+        )?,
+        policy::Permissions::FullAccess => policy::matrix(target.policy, crate::platform::HOST_OS),
+    };
+    let properties = target.permissions.turn_matrix(baseline, target.approvals);
     stop.check()?;
     let mut overrides = policy::run_overrides(
+        target.permissions,
         policy::base_overrides(target.approvals),
         target.capture,
         target.repository_root,
@@ -161,6 +168,11 @@ pub(in crate::agent) fn open(
         configuration.debug_diagnostics,
     )?;
     let settings = policy::verify_integrations(&mut transport, target.working_directory)?;
+    policy::verify_disabled_integrations(
+        configuration,
+        &settings.integrations,
+        target.mcp_servers.is_empty(),
+    )?;
     policy::verify_mcp_servers(
         &settings.boundary["mcp_servers"],
         target.mcp_servers,

@@ -12,12 +12,12 @@ const webAccessInfo: Readonly<Record<ProviderKind, { title: string; details: str
   codex: {
     title: "About web access",
     details:
-      "Codex may search the web, and its commands may use the network (for example git or glab). Off also turns off Codex apps, which can reach the web.",
+      "Allow web search, Codex apps and network access for sandboxed commands. Commands outside the sandbox can still use the network.",
   },
   claude: {
     title: "About web access",
     details:
-      "Claude Code may search the web and fetch pages, and its commands may use the network. Every query and address is listed in the run's work steps.",
+      "Allow web search, page fetches and network access for sandboxed commands. Commands outside the sandbox can still use the network.",
   },
   opencode: {
     title: "About web access",
@@ -28,8 +28,7 @@ const webAccessInfo: Readonly<Record<ProviderKind, { title: string; details: str
 
 /**
  * "Web access" of one provider (SPEC-026 D6): on unless turned off, saved at once and applied from
- * the provider's next turn. It also decides whether the provider's commands may use the network;
- * off, they have none.
+ * the provider's next turn. It also controls network access in provider sandboxes.
  */
 export function WebAccessRow({ provider }: { provider: ProviderKind }): ReactElement {
   return (

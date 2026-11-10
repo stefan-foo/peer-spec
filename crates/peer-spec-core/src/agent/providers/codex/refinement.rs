@@ -55,6 +55,7 @@ pub(in crate::agent) fn execute(
             policy,
             network: false,
             approvals: super::policy::Approvals::Never,
+            permissions: super::policy::Permissions::Sandboxed,
             mcp_servers: &[],
         },
         &stop,
@@ -112,7 +113,13 @@ pub(in crate::agent) fn start_thread(
     });
     approvals.thread_params(&mut params);
     let response = transport.request("thread/start", params)?;
-    super::policy::verify_thread(&response, configuration, working_directory, approvals)?;
+    super::policy::verify_thread(
+        &response,
+        configuration,
+        working_directory,
+        approvals,
+        super::policy::Permissions::Sandboxed,
+    )?;
     response["thread"]["id"]
         .as_str()
         .filter(|id| !id.is_empty())

@@ -31,7 +31,7 @@ export const modeChoices: ReadonlyArray<AccessOption<AgentMode>> = [
     value: "full_access",
     label: "Full access",
     icon: "accessFull",
-    title: "The agent runs commands and writes outside the project without asking.",
+    title: "The agent uses your account’s file and network access without asking.",
   },
 ];
 

@@ -71,7 +71,7 @@ export function ProtectionStatus({
   return (
     <>
       <div className="settings-protection-line">
-        <span>Sandbox for new agent contexts</span>
+        <span>Sandbox for Ask and Auto review</span>
         {check.kind === "ready" && check.status.expected.weakest_label !== null && (
           <>
             {/* Without Codex's answer the label is the matrix's alone, not a verified result. */}
@@ -117,8 +117,7 @@ function ProtectionResult({ status }: { status: ContainmentStatusView }): ReactE
       )}
       {"Read" in provider && provider.Read.sandbox === "NotElevated" && (
         <InlineNotice severity="warning" title="Codex’s Windows sandbox is not set up in elevated mode">
-          Agent turns are refused until you set up the elevated sandbox in Codex. Peer Spec does not run that
-          setup.
+          Ask and Auto review require the elevated sandbox. Full access runs without it.
         </InlineNotice>
       )}
       <details className="settings-details">

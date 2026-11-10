@@ -191,6 +191,7 @@ mod tests {
             )
             .unwrap();
             let overrides = policy::run_overrides(
+                policy::Permissions::Sandboxed,
                 policy::base_overrides(policy::Approvals::Never),
                 &root.join("capture"),
                 &repository,

@@ -53,23 +53,20 @@ pub(in crate::agent) fn requested(
     // Construct policy with symbolic per-action locations rather than rewriting arbitrary strings.
     let mut stable = overrides.to_vec();
     stable.retain(|(key, _)| key != "permissions" && !PER_TURN_OVERRIDES.contains(&key.as_str()));
-    let normalized = policy::run_overrides(
-        Vec::new(),
-        Path::new("/peer-capture"),
-        &place.repository.root,
-        place.workspace.map(|_| Path::new("/peer-workspace")),
-        place.new_specification,
-        place.project_directory,
-        Path::new("/peer-scratch"),
-        configuration,
-        policy,
-        RECORDED_NETWORK,
-    )?;
-    stable.extend(
-        normalized
-            .into_iter()
-            .filter(|(key, _)| key == "permissions"),
-    );
+    if !place.access.is_full() {
+        let profile = policy::sandbox_profile(
+            Path::new("/peer-capture"),
+            &place.repository.root,
+            place.workspace.map(|_| Path::new("/peer-workspace")),
+            place.new_specification,
+            place.project_directory,
+            Path::new("/peer-scratch"),
+            configuration.skills_enabled,
+            policy,
+            RECORDED_NETWORK,
+        )?;
+        stable.push(("permissions".into(), profile));
+    }
     stable.sort();
     // Debug output is not part of the provider permission or conversation boundary.
     let mut configuration = serde_json::to_value(configuration)?;
@@ -126,7 +123,10 @@ impl Boundary {
         if security_request(&self.requested)? == security_request(requested)? {
             return Ok(false);
         }
-        if without_extension_tools(&self.requested)? == without_extension_tools(requested)?
+        let execution_changed =
+            self.requested[continuity::NATIVE_EXECUTION] != requested[continuity::NATIVE_EXECUTION];
+        if replacement_boundary(&self.requested, execution_changed)?
+            == replacement_boundary(requested, execution_changed)?
             // Between a private copy and editing in place the working folder changes (SPEC-035
             // D5).
             || continuity::writes_directly(&self.requested)
@@ -146,7 +146,13 @@ impl Boundary {
         approvals: policy::Approvals,
     ) -> Result<Self, WorkbenchError> {
         let cwd = place.working_directory();
-        policy::verify_thread(response, configuration, cwd, approvals)?;
+        policy::verify_thread(
+            response,
+            configuration,
+            cwd,
+            approvals,
+            policy::Permissions::for_turn(place.access),
+        )?;
         let runtime_workspace_roots = runtime_workspace_roots(place, configuration)?;
         let thread = &response["thread"];
         if thread["id"].as_str().is_none_or(str::is_empty)
@@ -232,16 +238,19 @@ fn security_request(value: &Value) -> Result<Value, WorkbenchError> {
     Ok(value)
 }
 
-/// Removes only extension overrides explicitly recorded by this app, and full access. User MCP
+/// Omits extension overrides explicitly recorded by this app and the Full access transition.
+/// A native-mode transition replaces the execution profile. User MCP
 /// configuration, integration switches and the rest of the containment boundary remain
 /// comparable. Old records without extension identities are kept intact rather than guessing
 /// which servers they held.
-fn without_extension_tools(requested: &Value) -> Result<Value, WorkbenchError> {
+fn replacement_boundary(
+    requested: &Value,
+    execution_changed: bool,
+) -> Result<Value, WorkbenchError> {
     let mut value = security_request(requested)?;
-    value
-        .as_object_mut()
-        .ok_or_else(refused)?
-        .remove(continuity::FULL_ACCESS);
+    let object = value.as_object_mut().ok_or_else(refused)?;
+    object.remove(continuity::FULL_ACCESS);
+    object.remove(continuity::NATIVE_EXECUTION);
     let servers = requested
         .get("extension_mcp_servers")
         .cloned()
@@ -259,9 +268,15 @@ fn without_extension_tools(requested: &Value) -> Result<Value, WorkbenchError> {
         .collect::<Result<Vec<_>, _>>()?;
     let overrides = value["overrides"].as_array_mut().ok_or_else(refused)?;
     overrides.retain(|entry| {
-        !names
-            .iter()
-            .any(|name| entry[0].as_str() == Some(format!("mcp_servers.{name}").as_str()))
+        let replaces_profile = execution_changed
+            && matches!(
+                entry[0].as_str(),
+                Some("permissions" | "default_permissions")
+            );
+        !replaces_profile
+            && !names
+                .iter()
+                .any(|name| entry[0].as_str() == Some(format!("mcp_servers.{name}").as_str()))
     });
     for entry in overrides {
         if entry[0] != "mcp_servers" {
@@ -343,6 +358,7 @@ mod project_write_tests {
         ));
         assert_eq!(direct.working_directory(), project);
         let overrides = policy::run_overrides(
+            policy::Permissions::Sandboxed,
             vec![],
             &capture,
             &repository.root,
@@ -427,6 +443,7 @@ mod project_write_tests {
             requested(&configuration, &temporary_place, &[], &policy)
                 .expect("a selected user project may live in global temp");
             let private_copy = policy::run_overrides(
+                policy::Permissions::Sandboxed,
                 vec![],
                 &capture,
                 &temporary_repository.root,
@@ -490,6 +507,7 @@ mod project_write_tests {
         };
         let overrides = |workspace: Option<&Path>, project: Option<&Path>| {
             policy::run_overrides(
+                policy::Permissions::Sandboxed,
                 vec![],
                 &capture,
                 &repository.root,
