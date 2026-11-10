@@ -20,6 +20,18 @@ A file whose name ends with a suffix an enabled extension opens is listed in the
 
 Until the viewer says it is ready, a loading line covers its frame. A viewer that has not said so after 15 seconds is covered by "‹extension› didn’t start" with **Retry**, which loads the viewer again; if the viewer says ready later, the cover goes away.
 
+## Showing a generated image in the file manager
+
+An extension can offer **Show in folder** for a generated raster image. This can reveal the original file even when the image is too large to send inline. The viewer supplies only the render-job ID; its installed
+program resolves the file and Peer Spec checks the enabled viewer, current source and local
+image before revealing it. Missing output, unfinished renders, paths outside that job's cache,
+network files, links and directories are refused with an error. Previewing a proposed change
+does not enable this action. Older hosts do not advertise it.
+
+Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib plugins::artifacts`;
+`node --test sdk/plugins/viewer.test.mjs sdk/plugins/package.test.mjs`; from `desktop/`,
+`npx vitest run src/features/reader/pluginViewerMessages.test.ts src/features/reader/PluginViewerFrame.test.ts`.
+
 ## Asking your agent from a viewer
 
 A viewer can offer its own way to ask your agent about the element you selected, for example a request field with **Ask** in its toolbar (the hello-viewer sample has one). The request goes to your own agent in the background: no composer opens and the Discussions panel stays as it was.

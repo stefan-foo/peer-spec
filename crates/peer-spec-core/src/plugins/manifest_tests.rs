@@ -37,6 +37,7 @@ fn a_valid_manifest_parses() {
             entry: "viewer.html".into(),
             requests: false,
             request_snapshots: false,
+            reveal_artifacts: false,
             preview_methods: Vec::new(),
             edits: false,
         }]
@@ -247,6 +248,23 @@ fn a_viewer_edits_only_when_its_manifest_opts_in_with_requests() {
     assert!(
         message.contains("`edits`") && message.contains("needs `requests = true`"),
         "{message}"
+    );
+}
+
+#[test]
+fn artifact_reveal_is_an_explicit_program_request_capability() {
+    assert!(!parse(PROGRAM).unwrap().viewers[0].reveal_artifacts);
+    let opted = PROGRAM.replace(
+        "requests = true",
+        "requests = true\nreveal_artifacts = true",
+    );
+    assert!(parse(&opted).unwrap().viewers[0].reveal_artifacts);
+    assert!(
+        refusal(&opted.replace("requests = true", "requests = false")).contains("reveal_artifacts")
+    );
+    assert!(
+        refusal(&opted.replace("reveal_artifacts = true", "reveal_artifacts = \"yes\""))
+            .contains("boolean")
     );
 }
 

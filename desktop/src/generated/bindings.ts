@@ -4579,6 +4579,8 @@ export type PluginViewer = {
 	edits: boolean,
 	/**  Saves this viewer at request time for optional agent inspection. No desktop access. */
 	request_snapshots?: boolean,
+	/**  Native reveal of program-resolved raster artifacts; false in review and inventories. */
+	reveal_artifacts?: boolean,
 };
 
 /**
