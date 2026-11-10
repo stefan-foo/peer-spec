@@ -10,8 +10,7 @@ import { ProtectionStatus } from "./ProtectionStatus";
  * commands of its runs on this computer, as the core reports it, and nothing the core did not
  * establish. A sandbox the person can ask about (`OnRequest`) has its Check; one verified when a
  * turn starts (`AtTurnStart`) says so and that the turn is refused when the sandbox is unavailable;
- * a provider without a command sandbox says its commands run unconfined; an unsupported one says
- * its turns are refused here.
+ * a provider without a verified command sandbox says so. Full access uses native permissions.
  */
 export function ProviderProtection({ status }: { status: ProviderStatus }): ReactElement {
   const name = status.display_name;
@@ -28,10 +27,10 @@ export function ProviderProtection({ status }: { status: ProviderStatus }): Reac
   if (protection === "Unsupported") {
     return (
       <div className="settings-protection-line">
-        <span>{`${name} is not supported on ${platformLabel(currentPlatform)}`}</span>
+        <span>{`Sandbox unavailable on ${platformLabel(currentPlatform)}`}</span>
         <InfoButton
-          title={`Why ${name} is not supported`}
-          details={`Peer Spec refuses ${name} turns on ${platformLabel(currentPlatform)} because its sandbox is not verified here.`}
+          title={`Why ${name}’s sandbox is unavailable`}
+          details="Ask and Auto review require a verified sandbox. Full access runs without it."
         />
       </div>
     );
@@ -46,7 +45,7 @@ export function ProviderProtection({ status }: { status: ProviderStatus }): Reac
   }
   return (
     <div className="settings-protection-line">
-      <span>{`Commands run in ${name}'s sandbox`}</span>
+      <span>{`Commands run in ${name}'s sandbox by default`}</span>
     </div>
   );
 }

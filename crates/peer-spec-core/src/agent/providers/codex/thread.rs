@@ -14,6 +14,7 @@ use crate::agent::policy::{ContainmentPolicy, RunContainment};
 use crate::agent::{
     capture::{Capture, SessionPlace, attachments::ImageInput},
     instructions,
+    providers::EditingMeans,
     runner::Command,
     side_chat_start::{SideChatStart, TranscriptReason},
     stop::StopCheckpoint,
@@ -69,10 +70,11 @@ pub(in crate::agent) fn turn(
     stop.check()?;
     // Web access is set per thread, not inherited from the user's Codex configuration (SPEC-026
     // D6), and gives commands the network too; it applies from the next turn: each turn starts
-    // its own process. Approvals go to the person, or to no one under full access (SPEC-035 D1).
+    // its own process. In Ask and Auto review, Codex may request a native sandbox exception.
     let settings = persistence::settings_at(state.directory())?;
     let web = settings.codex_web;
     let approvals = policy::Approvals::for_turn(capture.access);
+    let permissions = policy::Permissions::for_turn(capture.access);
     // The turn's images are decided before its context is written, from the admitted message.
     let images_pending = capture.images_pending;
     let mcp_servers = capture.place().mcp_servers()?;
@@ -95,24 +97,11 @@ pub(in crate::agent) fn turn(
             policy: &policy,
             network: web,
             approvals,
+            permissions,
             mcp_servers: &mcp_servers,
         },
         stop,
     )?;
-    {
-        let guard = state.writer()?;
-        persistence::record_containment(
-            &guard.store.connection,
-            &run.run_id,
-            &RunContainment::new(
-                ProviderKind::Codex,
-                &policy,
-                opened.properties.clone(),
-                policy::with_web_access(opened.integrations.clone(), web),
-                web,
-            ),
-        )?;
-    }
     let configuration = &opened.configuration;
     let mut transport = opened.transport;
     capture.repository.verify()?;
@@ -129,6 +118,20 @@ pub(in crate::agent) fn turn(
         approvals,
         &mut transport,
     )?;
+    {
+        let guard = state.writer()?;
+        persistence::record_containment(
+            &guard.store.connection,
+            &run.run_id,
+            &RunContainment::new(
+                ProviderKind::Codex,
+                &policy,
+                opened.properties,
+                policy::with_web_access(opened.integrations, web),
+                web || capture.access.is_full(),
+            ),
+        )?;
+    }
     let thread_id = response["thread"]["id"]
         .as_str()
         .ok_or_else(continuity::refused)?
@@ -150,11 +153,11 @@ pub(in crate::agent) fn turn(
     }
     let prompt = capture.turn_prompt()?;
     let input = turn_input(&prompt, &capture.image_inputs()?, &capture.skill_inputs);
-    // Codex's commands always run in its OS sandbox (DD-08).
-    let additional_context = capture.additional_context(
-        crate::agent::providers::EditingMeans::ConfinedCommands,
-        None,
-    )?;
+    let means = match permissions {
+        policy::Permissions::Sandboxed => EditingMeans::ConfinedCommands,
+        policy::Permissions::FullAccess => EditingMeans::UnconfinedCommands,
+    };
+    let additional_context = capture.additional_context(means, None)?;
     instructions::record_effective_input(capture, &prompt, &additional_context)?;
     {
         let guard = state.writer()?;
@@ -502,7 +505,8 @@ pub(super) fn thread_params(
     approvals: policy::Approvals,
 ) -> Result<Value, WorkbenchError> {
     let mut params = json!({"cwd":place.working_directory(),"model":configuration.model.model_id,
-        "permissions":"peer-ask","developerInstructions":continuity::DEVELOPER_INSTRUCTIONS,
+        "permissions":policy::Permissions::for_turn(place.access).profile(),
+        "developerInstructions":continuity::DEVELOPER_INSTRUCTIONS,
         "runtimeWorkspaceRoots":boundary::runtime_workspace_roots(place, configuration)?,
         "config":policy::thread_config(web)});
     approvals.thread_params(&mut params);

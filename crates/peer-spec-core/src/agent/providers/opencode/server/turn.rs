@@ -112,14 +112,8 @@ pub(in crate::agent) fn turn(
         )?
     };
     let boundary = boundary(&policy, &capture.place());
-    let continuation = continuity::load(&*state.reads()?, run)?;
-    if continuation
-        .boundary
-        .as_ref()
-        .is_some_and(|previous| previous != &boundary)
-    {
-        return Err(continuity::refused());
-    }
+    let continuation =
+        continuity::load(&*state.reads()?, run)?.for_extension_boundary(&boundary)?;
     let server = lease.server.clone();
     let http = server.http();
     let events = http.events()?;
@@ -218,7 +212,7 @@ pub(in crate::agent) fn turn(
         persistence::record_containment(
             &writer.store.connection,
             &run.run_id,
-            &matrix(PROVIDER, &policy, web),
+            &matrix(PROVIDER, &policy, capture.access, web),
         )?;
         if steering::record_session(&writer.store.connection, run, &[], &session_id, &run.run_id)? {
             crate::agent::publish_follow_ups(&writer, &run.conversation_id)?;

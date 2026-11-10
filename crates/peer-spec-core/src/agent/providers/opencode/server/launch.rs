@@ -95,9 +95,9 @@ pub(super) fn command(
     Ok((command, shared))
 }
 
-/// The process environment for a session's shell commands: Peer Spec's own environment with the
-/// launch's changes, without any server password, and the turn's `scratch` as every temporary
-/// folder variable. OpenCode replaces the whole environment of a session's commands with it.
+/// The process environment for a session's shell commands. The server uses its isolated
+/// XDG config directory, but commands keep the user's config lookup (including Git helpers).
+/// The server password stays out and the temporary folders point at `scratch`.
 pub(super) fn session_environment(
     launch: &[(String, String)],
     scratch: &Path,
@@ -113,7 +113,9 @@ pub(super) fn session_environment(
         .map(|(name, value)| (name, Value::String(value)))
         .collect();
     for (name, value) in launch {
-        variables.insert(name.clone(), Value::String(value.clone()));
+        if name != "XDG_CONFIG_HOME" {
+            variables.insert(name.clone(), Value::String(value.clone()));
+        }
     }
     for name in ["TMPDIR", "TEMP", "TMP"] {
         variables.insert(name.into(), Value::String(path_text(scratch)));
@@ -195,6 +197,11 @@ mod tests {
         let scratch = directory.join("scratch");
         let environment = session_environment(&shared, &scratch);
         assert_eq!(environment["TEMP"], json!(scratch.to_string_lossy()));
+        let inherited_config_home = std::env::var("XDG_CONFIG_HOME").ok().map(Value::String);
+        assert!(
+            environment.get("XDG_CONFIG_HOME") == inherited_config_home.as_ref(),
+            "session commands must keep the inherited config directory"
+        );
         assert!(
             environment
                 .keys()

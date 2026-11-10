@@ -654,6 +654,11 @@ pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init
                 mode.unwrap_or("another")
             )));
         }
+        if expected.permission_mode == PermissionMode::Bypass {
+            return refuse(
+                "Claude Code did not enable Full access (bypassPermissions). Check Claude Code's managed permissions or choose Ask or Auto review".into(),
+            );
+        }
         return refuse("its permission mode is not the one Peer Spec passed".into());
     }
     let tools: Vec<&str> = value["tools"]
@@ -919,6 +924,15 @@ mod tests {
                 && error.contains("Choose Ask or Full access for this discussion"),
             "{error}"
         );
+
+        let full = Expected {
+            permission_mode: PermissionMode::Bypass,
+            ..expected()
+        };
+        let error = verify_init(&report, &full).unwrap_err().to_string();
+        assert!(error.contains("did not enable Full access"), "{error}");
+        report["permissionMode"] = json!("bypassPermissions");
+        verify_init(&report, &full).unwrap();
     }
 
     /// SPEC-026 D5, D6: the session must report exactly the turn's tools, the question tool
