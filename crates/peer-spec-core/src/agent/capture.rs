@@ -582,6 +582,20 @@ fn latest_capture(
     Ok(Some(manifest))
 }
 
+/// Reads a request image only from this run's verified, immutable admission input. Capture
+/// records omit message context; current message rows cannot establish historical authority.
+pub(super) fn viewer_snapshot(
+    connection: &rusqlite::Connection,
+    run_id: &str,
+    id: &str,
+) -> Result<crate::plugins::ask_context::ViewerRequestContext, WorkbenchError> {
+    let admission = super::persistence::admission(connection, run_id)?;
+    admission.manifest.captured_messages()
+        .flat_map(|message| &message.viewer_contexts)
+        .find(|context| matches!(&context.snapshot, Some(crate::plugins::snapshots::ViewerSnapshot::Captured { snapshot_id, .. }) if snapshot_id == id))
+        .cloned().ok_or_else(|| WorkbenchError::InvalidInput("This snapshot is not part of the current turn's viewer evidence.".into()))
+}
+
 impl CapturedMessage {
     /// Context payloads consume the same bounded capture room as authored text.
     fn capture_bytes(&self) -> Result<usize, WorkbenchError> {
@@ -1142,13 +1156,13 @@ fn legacy_access(access: Access, legacy_automatic_approval: bool) -> Access {
     }
 }
 impl FrozenInput {
-    /// The chat and authorship authority for a visual tool of this frozen specification turn.
+    /// The chat and authorship authority for a visual tool of this frozen turn.
     /// Never derives scope from the tool arguments or a current mutable discussion.
     pub(super) fn visual_tool_context(
         &self,
-        specification_id: &str,
+        specification_id: Option<&str>,
     ) -> Result<(&str, bool), WorkbenchError> {
-        if self.manifest.specification_id.as_deref() != Some(specification_id) {
+        if self.manifest.specification_id.as_deref() != specification_id {
             return Err(WorkbenchError::InvalidInput(
                 "The visual tool belongs to another specification.".into(),
             ));
@@ -1172,7 +1186,7 @@ impl FrozenInput {
         ),
         WorkbenchError,
     > {
-        self.visual_tool_context(specification_id)?;
+        self.visual_tool_context(Some(specification_id))?;
         let picture = self
             .manifest
             .design_request
@@ -2690,6 +2704,25 @@ impl<'a> SessionPlace<'a> {
     pub(super) fn mcp_servers(&self) -> Result<Vec<McpServer>, WorkbenchError> {
         let mut servers: Vec<McpServer> = self.peer_spec_tools.into_iter().cloned().collect();
         servers.extend(self.extensions.servers(self.working_directory())?);
+        let bridge_url = self
+            .peer_spec_tools
+            .and_then(|server| match &server.transport {
+                super::extensions::McpTransport::Http { url, .. } => Some(url.clone()),
+                _ => None,
+            });
+        for server in &mut servers {
+            if self
+                .extensions
+                .session_ids()
+                .iter()
+                .any(|id| server.name == format!("peerspec-{id}"))
+                && let super::extensions::McpTransport::Stdio { host_url, args, .. } =
+                    &mut server.transport
+            {
+                *host_url = bridge_url.clone();
+                args.push("--host-session".into());
+            }
+        }
         Ok(servers)
     }
 }
@@ -4565,6 +4598,7 @@ Later.
                 after: "\n".into(),
             },
             instructions: Some("[sel=L17 view=list] Exact original selection".into()),
+            snapshot: None,
         };
         ask_context::append(
             &app.writer().unwrap().store.connection,
@@ -4644,6 +4678,7 @@ Later.
             selection: ViewerSourceSelection::Document,
             label: "Order".into(),
             instructions: Some("x".repeat(MAX_CAPTURED_BYTES)),
+            snapshot: None,
         };
         let state = app.writer().unwrap();
         ask_context::append(

@@ -31,6 +31,7 @@
 pub(crate) mod app_view;
 mod http;
 mod request_picture;
+pub(crate) mod view;
 
 use super::extensions::{McpServer, McpTransport};
 use crate::execution::recover_lock;
@@ -51,6 +52,7 @@ pub(crate) const SERVER_NAME: &str = "peerspec";
 pub(crate) const LOOK_TOOL: &str = "look_at_design";
 pub(crate) const REQUEST_PICTURE_TOOL: &str = "look_at_request_picture";
 pub(crate) const APP_VIEW_TOOL: &str = "look_at_peer_spec";
+pub(crate) const VIEW_TOOL: &str = "look_at_view";
 
 /// Peer Spec's visual operations. Adapters recognize only names from the built-in server.
 #[derive(Clone, Copy)]
@@ -58,6 +60,7 @@ pub(crate) enum VisualTool {
     Design,
     RequestPicture,
     AppView,
+    ViewerSnapshot,
 }
 
 impl VisualTool {
@@ -66,6 +69,7 @@ impl VisualTool {
             LOOK_TOOL => Some(Self::Design),
             REQUEST_PICTURE_TOOL => Some(Self::RequestPicture),
             APP_VIEW_TOOL => Some(Self::AppView),
+            VIEW_TOOL => Some(Self::ViewerSnapshot),
             _ => None,
         }
     }
@@ -75,6 +79,7 @@ impl VisualTool {
             Self::Design => LOOK_TOOL,
             Self::RequestPicture => REQUEST_PICTURE_TOOL,
             Self::AppView => APP_VIEW_TOOL,
+            Self::ViewerSnapshot => VIEW_TOOL,
         }
     }
 
@@ -83,6 +88,7 @@ impl VisualTool {
             Self::Design => arguments["screen"].as_str().unwrap_or("Design"),
             Self::RequestPicture => "Saved design request picture",
             Self::AppView => "Peer Spec window",
+            Self::ViewerSnapshot => "Requested view",
         }
     }
 }
@@ -98,12 +104,13 @@ const WAKE_TIMEOUT: Duration = Duration::from_secs(1);
 #[derive(Clone, Debug)]
 pub(crate) struct LiveTurn {
     pub run_id: String,
-    pub specification_id: String,
+    pub specification_id: Option<String>,
     /// The folder the turn's agent works in: its private copy of the specification folder, or the
     /// specification folder itself for an in-place turn.
     pub folder: PathBuf,
     /// The design request's viewport the turn acts on, if any: the default size of a look.
     pub viewport: Option<(u32, u32)>,
+    pub plugin_sessions: Vec<String>,
     pub cancellation: Cancellation,
 }
 
@@ -438,16 +445,46 @@ fn dispatch(core: &CoreState, token: &str, message: &Value) -> Option<Value> {
             })
         }
         Some("ping") => json!({}),
+        Some("extensions/request") => match core
+            .peer_spec_tools()
+            .live_turn(token)
+            .map_err(str::to_owned)
+            .and_then(|turn| {
+                crate::plugins::session_agent_request(core, &turn, params)
+                    .map_err(|e| e.to_string())
+            }) {
+            Ok(result) => json!({"result": result}),
+            Err(message) => json!({"error": {"message": message}}),
+        },
         Some("tools/list") => {
-            json!({"tools": [look_tool(), request_picture_tool(), app_view_tool()]})
+            json!({"tools": [look_tool(), view_tool(), metadata_tool(), request_picture_tool(), app_view_tool()]})
         }
-        Some("tools/call") => match params["name"].as_str().and_then(VisualTool::named) {
-            Some(tool) => call_visual(core, token, &id, tool, &params["arguments"]),
-            _ => return Some(error(id, -32602, "Unknown tool")),
+        Some("tools/call") => match params["name"].as_str() {
+            Some("set_reply_metadata") => match core
+                .peer_spec_tools()
+                .live_turn(token)
+                .map_err(str::to_owned)
+                .and_then(|turn| {
+                    super::reply_metadata::set(core, &turn, &params["arguments"])
+                        .map_err(|e| e.to_string())
+                }) {
+                Ok(result) => result,
+                Err(message) => json!({"content":[{"type":"text","text":message}],"isError":true}),
+            },
+            name => match name.and_then(VisualTool::named) {
+                Some(tool) => call_visual(core, token, &id, tool, &params["arguments"]),
+                None => return Some(error(id, -32602, "Unknown tool")),
+            },
         },
         _ => return Some(error(id, -32601, "Method not found")),
     };
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+fn metadata_tool() -> Value {
+    use super::reply_metadata::{REPLY_COUNT, REPLY_LIMIT, TITLE_LIMIT};
+    json!({"name":"set_reply_metadata","description":"Optionally set a concise discussion title or up to three useful next replies written as the user. Replaces earlier hints for this turn. Keep your answer as ordinary text; no metadata wrapper is needed.",
+        "inputSchema":{"type":"object","properties":{"title":{"type":"string","maxLength":TITLE_LIMIT},"suggested_replies":{"type":"array","maxItems":REPLY_COUNT,"items":{"type":"string","maxLength":REPLY_LIMIT}}},"additionalProperties":false}})
 }
 
 /// The `tools/list` entry of [`LOOK_TOOL`]. Its description is the agent's guidance on when to
@@ -470,6 +507,13 @@ fn look_tool() -> Value {
         },
         "annotations": {"readOnlyHint": true, "openWorldHint": false},
     })
+}
+
+fn view_tool() -> Value {
+    json!({"name":VIEW_TOOL,"title":"Look at the requested view",
+        "description":"Shows the private viewer image captured when the person sent a request. Use a snapshot_id from that request's viewer context when seeing what the person saw would help. Optional: structured facts and ordinary conversation do not require an image. This is historical visual evidence, not a live desktop screenshot or a new render.",
+        "inputSchema":{"type":"object","properties":{"snapshot_id":{"type":"string"}},"required":["snapshot_id"],"additionalProperties":false},
+        "annotations":{"readOnlyHint":true,"openWorldHint":false}})
 }
 
 fn request_picture_tool() -> Value {
@@ -520,6 +564,9 @@ fn call_visual(
                     }),
                 VisualTool::RequestPicture => request_picture::call(core, &turn, arguments),
                 VisualTool::AppView => app_view::call(core, token, id, turn, arguments),
+                VisualTool::ViewerSnapshot => {
+                    view::look(core, &turn, arguments).map_err(|error| error.to_string())
+                }
             });
     match result {
         Ok(result) => result,

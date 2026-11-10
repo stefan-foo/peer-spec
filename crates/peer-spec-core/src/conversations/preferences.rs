@@ -54,7 +54,7 @@ pub struct ComposerPreferences {
     pub commands_allowed: bool,
     /// Consent to capture the main Peer Spec window for this chat. Independent of provider
     /// Full access; only an app-view approval may grant it, and the composer may revoke it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     pub app_screenshots_allowed: bool,
 }
 

@@ -236,7 +236,7 @@ impl AppViews {
     fn register(&self, entry: Entry) -> Result<RegisteredCall<'_>, WorkbenchError> {
         let mut state = recover_lock(&self.state);
         if state.closed {
-            return Err(WorkbenchError::Closed);
+            return Err(crate::workbench_state::closed());
         }
         if state.entries.len() >= MAX_PENDING
             || state.entries.iter().any(|prior| {
@@ -460,7 +460,7 @@ pub(super) fn call(
         let admission =
             persistence::admission(&reads, &turn.run_id).map_err(|error| error.to_string())?;
         let (conversation, another_person) = admission
-            .visual_tool_context(&turn.specification_id)
+            .visual_tool_context(turn.specification_id.as_deref())
             .map_err(|error| error.to_string())?;
         let allowed = !another_person
             && preferences::for_conversation(&reads, conversation)

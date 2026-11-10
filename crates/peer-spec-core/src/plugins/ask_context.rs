@@ -66,6 +66,8 @@ pub(crate) struct ViewerRequestContext {
     pub selection: ViewerSourceSelection,
     pub label: String,
     pub instructions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<super::snapshots::ViewerSnapshot>,
 }
 
 /// The document or exact source passage selected in the revision the viewer showed.
@@ -117,6 +119,7 @@ impl ViewerRequestContext {
                 |context| context.label.clone(),
             ),
             instructions: context.map(|context| context.instructions.clone()),
+            snapshot: None,
         })
     }
 

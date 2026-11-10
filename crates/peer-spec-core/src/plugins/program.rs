@@ -18,15 +18,15 @@ use std::time::Duration;
 /// The largest request written to the program, in bytes.
 pub(crate) const REQUEST_LIMIT: usize = 8 * 1024 * 1024;
 /// The largest answer read from the program, in bytes.
-const ANSWER_LIMIT: u64 = 8 * 1024 * 1024;
+pub(super) const ANSWER_LIMIT: u64 = 8 * 1024 * 1024;
 /// The most stderr kept for the log, in bytes.
 const STDERR_LIMIT: u64 = 64 * 1024;
 /// How long one request may take.
-const TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const TIMEOUT: Duration = Duration::from_secs(10);
 /// The folder of request run folders in the data directory.
 const RUNS_FOLDER: &str = "plugin-runs";
 /// The variables a program keeps from the app's environment; everything else is cleared.
-const KEPT_VARIABLES: [&str; 5] = ["PATH", "SystemRoot", "HOME", "USERPROFILE", "LANG"];
+pub(super) const KEPT_VARIABLES: [&str; 5] = ["PATH", "SystemRoot", "HOME", "USERPROFILE", "LANG"];
 
 /// The document a request is about, sent as the request's `document`.
 #[derive(Serialize)]
@@ -140,11 +140,16 @@ pub(crate) fn request(
     if !finished.success {
         return Err(did_not_answer("it exited with an error."));
     }
-    match serde_json::from_slice::<RawAnswer>(&finished.stdout) {
+    decode_answer(&finished.stdout)
+        .map_err(|_| did_not_answer("its answer is not a result or error object."))
+}
+
+pub(super) fn decode_answer(bytes: &[u8]) -> Result<Answer, WorkbenchError> {
+    match serde_json::from_slice::<RawAnswer>(bytes) {
         Ok(RawAnswer::Result(result)) => Ok(Answer::Result(result)),
         Ok(RawAnswer::Error(error)) => Ok(Answer::Error(error.message)),
-        Err(_) => Err(did_not_answer(
-            "its answer is not a result or error object.",
+        Err(_) => Err(WorkbenchError::Unavailable(
+            "The extension answer is not a result or error object.".into(),
         )),
     }
 }

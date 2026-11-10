@@ -167,11 +167,48 @@ pub async fn undo_edit_from_viewer(
 #[tauri::command(rename_all = "snake_case")]
 pub async fn ask_from_viewer(
     launched: State<'_, LaunchedWorkbench>,
+    capture: State<'_, crate::design_capture::DesignCapture>,
+    window: tauri::Window,
+    webview: tauri::Webview,
     request: ViewerAskRequest,
+    snapshot_target: Option<String>,
 ) -> Result<ViewerAskReceipt, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
+    let snapshot = if let Some(target) = snapshot_target {
+        let reader = workbench.clone();
+        let specification_id = request.specification_id.clone();
+        let relative_path = request.relative_path.clone();
+        let document = submit(Lane::Interactive, move |_| {
+            reader.read_document(&specification_id, &relative_path)
+        })
+        .await?;
+        if !document
+            .viewer
+            .as_ref()
+            .is_some_and(|v| v.plugin_id == request.plugin_id && v.request_snapshots)
+            || document.revision != request.expected_revision
+        {
+            return Err(failure(peer_spec_core::WorkbenchError::Conflict(
+                "The viewer or its source changed before capture.".into(),
+            )));
+        }
+        let scale = window
+            .scale_factor()
+            .map_err(|e| failure(peer_spec_core::WorkbenchError::Unavailable(e.to_string())))?;
+        let capture = capture.inner().clone();
+        let relative = request.relative_path.clone();
+        Some(
+            tauri::async_runtime::spawn_blocking(move || {
+                capture.capture_viewer_request(&webview, scale, &target, &relative)
+            })
+            .await
+            .map_err(|e| failure(peer_spec_core::WorkbenchError::Unavailable(e.to_string())))?,
+        )
+    } else {
+        None
+    };
     submit(Lane::Mutation, move |cancellation| {
-        workbench.ask_from_viewer(request, &cancellation)
+        workbench.ask_from_viewer_with_snapshot(request, snapshot, &cancellation)
     })
     .await
 }

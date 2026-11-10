@@ -11,6 +11,8 @@ use std::collections::HashMap;
 pub(crate) struct Observation {
     pub number: i64,
     pub picture: LookedPicture,
+    /// Existing extension snapshots use their own immutable ID for legacy activity records.
+    snapshot_id: Option<String>,
 }
 
 /// Marks a new visual call whose successful image receipt has not been reported. Unlike old
@@ -60,13 +62,21 @@ pub(crate) fn record(
 /// A native MCP image result with a small typed receipt. Text is included because some
 /// provider adapters forward content blocks but omit MCP structured content.
 pub(crate) fn result(bytes: &[u8], media_type: &str, number: i64, caption: &str) -> Value {
+    with_receipt(
+        [
+            json!({"type":"image","mimeType":media_type,
+            "data":crate::base64::encode(bytes,crate::base64::STANDARD,true)}),
+            json!({"type":"text","text":caption}),
+        ],
+        number,
+    )
+}
+
+/// Adds an observation receipt while preserving the tool's existing content order.
+pub(crate) fn with_receipt([first, second]: [Value; 2], number: i64) -> Value {
     let receipt = json!({"peerspec_observation":number});
-    json!({"structuredContent":receipt,"content":[
-        {"type":"image","mimeType":media_type,
-         "data":crate::base64::encode(bytes,crate::base64::STANDARD,true)},
-        {"type":"text","text":caption},
-        {"type":"text","text":receipt.to_string()}
-    ]})
+    json!({"structuredContent":receipt,"content":[first,second,
+        {"type":"text","text":receipt.to_string()}]})
 }
 
 /// Reads only the bounded typed receipt, never raw image data or general tool output. Call
@@ -117,7 +127,7 @@ pub(crate) fn run_pictures(
 ) -> Result<HashMap<String, Vec<Observation>>, WorkbenchError> {
     let mut pictures = HashMap::new();
     let mut query = connection.prepare_cached(
-        "SELECT number,screen_path,width,height,digest,media_type,bytes FROM agent_looks
+        "SELECT number,screen_path,width,height,digest,media_type,bytes,snapshot_id FROM agent_looks
          WHERE run_id=?1 ORDER BY number",
     )?;
     for run_id in run_ids {
@@ -125,6 +135,7 @@ pub(crate) fn run_pictures(
             .query_map([run_id], |row| {
                 Ok(Observation {
                     number: row.get(0)?,
+                    snapshot_id: row.get(7)?,
                     picture: LookedPicture {
                         screen_path: row.get(1)?,
                         width: row.get(2)?,
@@ -144,7 +155,7 @@ pub(crate) fn run_pictures(
 }
 
 /// New calls join only by their explicit returned receipt. Old persisted records without a
-/// detail retain the former path match, so upgrading does not discard historical thumbnails.
+/// detail retain their path or extension snapshot match across upgrades.
 pub(crate) fn attach_pictures(steps: &mut [super::RunWorkStep], mut pictures: Vec<Observation>) {
     for step in steps
         .iter_mut()
@@ -158,13 +169,20 @@ pub(crate) fn attach_pictures(steps: &mut [super::RunWorkStep], mut pictures: Ve
             None => {
                 let label = step.label.trim().replace('\\', "/");
                 let label = label.strip_prefix("./").unwrap_or(&label);
-                pictures
-                    .iter()
-                    .position(|item| item.picture.screen_path == label)
+                pictures.iter().position(|item| {
+                    item.snapshot_id
+                        .as_deref()
+                        .unwrap_or(&item.picture.screen_path)
+                        == label
+                })
             }
         };
         if let Some(index) = index {
-            step.picture = Some(pictures.remove(index).picture);
+            let observation = pictures.remove(index);
+            if observation.snapshot_id.is_some() {
+                step.label = "Viewed request snapshot".into();
+            }
+            step.picture = Some(observation.picture);
         }
     }
 }
@@ -206,6 +224,7 @@ mod tests {
         };
         let picture = |number, digest: &str| Observation {
             number,
+            snapshot_id: None,
             picture: LookedPicture {
                 digest: digest.into(),
                 media_type: "image/png".into(),

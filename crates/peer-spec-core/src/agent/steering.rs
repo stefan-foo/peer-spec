@@ -896,6 +896,7 @@ mod tests {
                         after: String::new(),
                     },
                     instructions: Some("Keep the selected position.".into()),
+                    snapshot: None,
                 }],
             )
             .unwrap();

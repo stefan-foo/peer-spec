@@ -4,7 +4,7 @@
 //! Providers decide where one message ends and the next begins and name each by a key; this owns
 //! the order, the answer selection, the size bound and the commentary steps with their place
 //! among the turn's other work steps.
-use super::{FINAL_LIMIT, preview::without_trailer};
+use super::{FINAL_LIMIT, preview::text as preview_text};
 use crate::WorkbenchError;
 use crate::agent::work_steps::{RunWorkStepKind, StepUpdate};
 use crate::agent::{ProviderKind, unavailable};
@@ -127,7 +127,7 @@ impl TextSegments {
     }
 
     /// Commentary steps for the changed messages before the last one with text, with their
-    /// positions. A trailer is never part of commentary; it belongs to the answer.
+    /// positions. App metadata is supplied independently through a tool.
     fn commentary(&mut self) -> Vec<(usize, StepUpdate)> {
         let Some(last) = self.last() else {
             return Vec::new();
@@ -156,10 +156,10 @@ impl TextSegments {
 }
 
 /// The commentary step of an agent message that is not the turn's answer: begun and ended at
-/// once, its text without a reply trailer as the detail. A message that is only whitespace has
+/// once, its ordinary text as the detail. A message that is only whitespace has
 /// none.
 pub(in crate::agent) fn commentary_step(id: String, text: &str) -> Option<StepUpdate> {
-    let text = without_trailer(text).trim();
+    let text = preview_text(text).trim();
     (!text.is_empty()).then(|| StepUpdate {
         id,
         kind: RunWorkStepKind::Commentary,
@@ -235,14 +235,17 @@ mod tests {
     }
 
     #[test]
-    fn a_replaced_earlier_message_updates_its_commentary_and_trailers_stay_out() {
+    fn a_replaced_earlier_message_updates_its_commentary_and_preserves_comments() {
         let mut text = text();
         text.append("a", "Reading\n<!-- peer-spec\nreply: Yes\n-->", 0)
             .unwrap();
         let steps = text
             .append("b", "Answer\n<!-- peer-spec\nreply: Yes\n-->", 0)
             .unwrap();
-        assert_eq!(details(&steps), ["Reading"]);
+        assert_eq!(
+            details(&steps),
+            ["Reading\n<!-- peer-spec\nreply: Yes\n-->"]
+        );
         let steps = text.replace("a", "Reading it first.", 1).unwrap();
         assert_eq!(details(&steps), ["Reading it first."]);
         assert_eq!(steps[0].1.id, "opencode-text-a");

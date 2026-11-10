@@ -12,7 +12,14 @@ it("enables agent pointing for extension diagrams and leaves it when entering So
   const diagram: ReaderDocument = {
     key: { specificationId: "s1", path: "model.demo.yaml" },
     kind: "SourceText",
-    viewer: { plugin_id: "event-demo", plugin_name: "Event demo", entry: "viewer.html", requests: true, edits: false },
+    viewer: {
+      plugin_id: "event-demo",
+      plugin_name: "Event demo",
+      entry: "viewer.html",
+      requests: true,
+      edits: false,
+      request_snapshots: false,
+    },
   };
   function SourceButton() {
     const { mode, setMode } = useReaderControls();
