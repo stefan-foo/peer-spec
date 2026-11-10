@@ -21,7 +21,6 @@ vi.mock("../../ipc/agentRuns", () => ({
   readAgentQuestionDraft: vi.fn(),
   saveAgentQuestionDraft: vi.fn(),
 }));
-vi.mock("./WorkspaceResult", () => ({ WorkspaceResult: () => null }));
 vi.mock("./AppViewApproval", () => ({ AppViewApprovals: () => null }));
 
 let stored: AgentQuestionDraft;
@@ -37,7 +36,11 @@ const snapshot = {
   stopping: false,
 } as ComposerSnapshot;
 
-function area(status: AgentRunStatus, capacityRetry: AgentRun["capacity_retry"] = null) {
+function area(
+  status: AgentRunStatus,
+  capacityRetry: AgentRun["capacity_retry"] = null,
+  workspace: Pick<AgentRun, "excluded_files" | "discarded_files" | "workspace_notes"> = {},
+) {
   const run = {
     run_id: "run",
     status,
@@ -45,6 +48,7 @@ function area(status: AgentRunStatus, capacityRetry: AgentRun["capacity_retry"] 
     capacity_retry: capacityRetry,
     question_request: stored.is_live ? stored.request : null,
     provisional_text: "",
+    ...workspace,
   } as AgentRun;
   return h(QuestionSessionsProvider, null, h(AgentRunArea, { session, snapshot, run, readFailure: null }));
 }
@@ -96,6 +100,30 @@ beforeEach(() => {
 afterEach(() => {
   view?.unmount();
   view = undefined;
+});
+
+it("omits excluded and discarded files from a completed run while keeping workspace warnings", async () => {
+  stored = { ...stored, is_live: false };
+  vi.mocked(listAgentQuestionDrafts).mockResolvedValue([]);
+  view = mount(
+    area("Completed", null, {
+      excluded_files: [{ relative_path: "sitemap.xml", reason: "NotText" }],
+      discarded_files: ["scratch.md"],
+      workspace_notes: [
+        { kind: "Recreated" },
+        { kind: "NotReapplied", proposal_id: "p1", blocking: ["design.md"], skipped: ["tasks.md"] },
+      ],
+    }),
+  );
+  await settle();
+
+  const text = view.container.textContent;
+  expect(text).not.toContain("Not included in the suggestion");
+  expect(text).not.toContain("sitemap.xml");
+  expect(text).not.toContain("scratch.md");
+  expect(text).toContain("The agent’s copy was missing and was made again");
+  expect(text).toContain("Not carried over: design.md changed in the specification");
+  expect(text).toContain("Not carried over because another file could not be: tasks.md");
 });
 
 describe("retained questions above the composer", () => {
