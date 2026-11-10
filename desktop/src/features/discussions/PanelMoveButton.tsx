@@ -8,6 +8,7 @@ export function PanelMoveButton({ side, onMove }: { side: PanelSide; onMove: (si
   const drag = useRef<{
     pointer: number;
     panel: HTMLElement;
+    body: HTMLElement;
     start: number;
     minimum: number;
     maximum: number;
@@ -18,6 +19,7 @@ export function PanelMoveButton({ side, onMove }: { side: PanelSide; onMove: (si
     const current = drag.current;
     if (current === null) return;
     current.panel.style.removeProperty("translate");
+    current.body.removeAttribute("data-moving-panel");
     drag.current = null;
   }, []);
   useEffect(() => endDrag, [endDrag]);
@@ -43,11 +45,14 @@ export function PanelMoveButton({ side, onMove }: { side: PanelSide; onMove: (si
         drag.current = {
           pointer: event.pointerId,
           panel,
+          body,
           start: event.clientX,
           minimum: bounds.left - rect.left,
           maximum: bounds.right - rect.right,
           midpoint: (bounds.left + bounds.right) / 2,
         };
+        // Keep CEF from routing a release over the cross-origin design frame into that frame.
+        body.setAttribute("data-moving-panel", "");
       }}
       onPointerMove={(event) => {
         const current = drag.current;
