@@ -120,6 +120,14 @@ body {
   grid-template-columns: minmax(0, 1fr) var(--panel-width);
 }
 
+.shell-body[data-moving-panel]::before {
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-panel-overlay) - 1);
+  content: "";
+  cursor: grabbing;
+}
+
 .shell-content {
   display: flex;
   flex-direction: column;
