@@ -52,6 +52,10 @@ pub struct ComposerPreferences {
     /// composer's Access menu.
     #[serde(default)]
     pub commands_allowed: bool,
+    /// Consent to capture the main Peer Spec window for this chat. Independent of provider
+    /// Full access; only an app-view approval may grant it, and the composer may revoke it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub app_screenshots_allowed: bool,
 }
 
 impl ComposerPreferences {
@@ -102,6 +106,21 @@ pub(crate) fn for_conversation(
 pub(crate) fn allow_commands(connection: &Connection, id: &str) -> Result<(), WorkbenchError> {
     let mut preferences = for_conversation(connection, id)?;
     preferences.commands_allowed = true;
+    connection.execute(
+        "UPDATE conversations SET composer_preferences=?2 WHERE id=?1",
+        params![id, preferences.encoded()?],
+    )?;
+    Ok(())
+}
+
+/// Grants main-window capture for this chat from its live approval only. The caller publishes
+/// the discussion change after committing the writer transaction.
+pub(crate) fn allow_app_screenshots(
+    connection: &Connection,
+    id: &str,
+) -> Result<(), WorkbenchError> {
+    let mut preferences = for_conversation(connection, id)?;
+    preferences.app_screenshots_allowed = true;
     connection.execute(
         "UPDATE conversations SET composer_preferences=?2 WHERE id=?1",
         params![id, preferences.encoded()?],
@@ -188,6 +207,11 @@ impl Workbench {
         if preferences.commands_allowed && !previous.commands_allowed {
             return Err(WorkbenchError::InvalidInput(
                 "Commands are allowed for a discussion only from an approval card.".into(),
+            ));
+        }
+        if preferences.app_screenshots_allowed && !previous.app_screenshots_allowed {
+            return Err(WorkbenchError::InvalidInput(
+                "App screenshots are allowed for a chat only from a screenshot approval.".into(),
             ));
         }
         let encoded = preferences.encoded()?;

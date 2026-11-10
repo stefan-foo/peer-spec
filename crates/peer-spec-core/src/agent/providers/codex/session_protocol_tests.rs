@@ -60,7 +60,6 @@ fn streamed_answer_case(stop: bool) {
             false,
             true,
             &[],
-            crate::agent::InputSupport::Supported,
         )
         .unwrap();
     let events_sent = fixture.root.join("pre-ack-events-sent");
@@ -249,13 +248,7 @@ executable_path = {:?}
         digest: capture.digest.clone(),
     };
     capture
-        .write_turn_context(
-            &continuity::Continuation::new_context(),
-            false,
-            true,
-            &[],
-            InputSupport::Supported,
-        )
+        .write_turn_context(&continuity::Continuation::new_context(), false, true, &[])
         .unwrap();
     let events_sent = fixture.root.join("async-terminal-events-sent");
     let release_ack = fixture.root.join("async-terminal-release-ack");
@@ -500,7 +493,6 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
             false,
             true,
             &[],
-            crate::agent::InputSupport::Supported,
         )
         .unwrap();
     let requests = fixture.root.join("protocol-requests");
@@ -904,7 +896,6 @@ fn a_reported_compaction_clears_what_the_context_received() {
             false,
             true,
             &[],
-            crate::agent::InputSupport::Supported,
         )
         .unwrap();
     let (thread, turn) = ("fixture-thread", "fixture-turn");
@@ -974,12 +965,10 @@ fn a_reported_compaction_clears_what_the_context_received() {
     assert_eq!(delivered, None, "the acknowledged record is cleared");
 }
 
-/// SPEC-024 REQ-184: fake-codex receives a design request's picture as a `localImage` item when
-/// the selected model's `model/list` entry lists `image`, and only its path, in the request's
-/// context entry, when the model lists text alone. Discovery, the selection `opening::open` makes
-/// and the turn's input are the production ones; the session setup around them is not repeated.
+/// Generated design pictures are listed for optional viewing, rather than sent as `localImage`
+/// input, whether the selected Codex model supports images or only text.
 #[test]
-fn a_design_picture_reaches_codex_as_a_local_image_only_for_a_model_listing_image() {
+fn a_design_picture_is_optional_for_codex_regardless_of_model_image_support() {
     use crate::agent::capture::attachments::tests::{png, post_design_request};
     for (modalities, as_image) in [(json!(["text", "image"]), true), (json!(["text"]), false)] {
         let fixture = ProposalFixture::new();
@@ -1017,7 +1006,7 @@ fn a_design_picture_reaches_codex_as_a_local_image_only_for_a_model_listing_imag
             let guard = app.writer().unwrap();
             capture::prepare(&guard, &run.conversation_id, version, &run.run_id, &config).unwrap()
         };
-        assert!(!capture.images_pending && capture.design_pictures_pending);
+        assert!(!capture.images_pending);
         let cancellation = Cancellation::new();
         let stop = StopCheckpoint::from(&cancellation);
         let models = policy::discover(
@@ -1030,13 +1019,13 @@ fn a_design_picture_reaches_codex_as_a_local_image_only_for_a_model_listing_imag
         .unwrap()
         .models;
         let image_input = opening::selected_image_input(&models, &config.model);
+        assert_eq!(image_input == InputSupport::Supported, as_image);
         capture
             .write_turn_context(
                 &crate::agent::continuity::Continuation::new_context(),
                 false,
                 true,
                 &[],
-                image_input,
             )
             .unwrap();
         let mut transport = Transport::spawn(
@@ -1084,7 +1073,7 @@ fn a_design_picture_reaches_codex_as_a_local_image_only_for_a_model_listing_imag
         )
         .unwrap();
         let picture = &entry["images"][0];
-        assert_eq!(picture["given_as_image"], as_image, "{modalities}");
+        assert_eq!(picture["given_as_image"], false, "{modalities}");
         assert!(
             picture["path"]
                 .as_str()
@@ -1092,12 +1081,7 @@ fn a_design_picture_reaches_codex_as_a_local_image_only_for_a_model_listing_imag
                 .ends_with("1-screen-1.png"),
             "{picture}"
         );
-        if as_image {
-            assert_eq!(images.len(), 1, "{sent}");
-            assert_eq!(images[0]["path"], picture["path"]);
-        } else {
-            assert!(images.is_empty(), "{sent}");
-        }
+        assert!(images.is_empty(), "{sent}");
     }
 }
 
@@ -1153,13 +1137,7 @@ fn async_answers_queued_during_capacity_retry_continue_without_replaying_deliver
         digest: capture.digest.clone(),
     };
     capture
-        .write_turn_context(
-            &continuity::Continuation::new_context(),
-            false,
-            true,
-            &[],
-            InputSupport::Supported,
-        )
+        .write_turn_context(&continuity::Continuation::new_context(), false, true, &[])
         .unwrap();
     let requests = fixture.root.join("capacity-answer-requests");
     let first_seen = fixture.root.join("capacity-answer-first-seen");
@@ -1393,13 +1371,7 @@ fn capacity_retry_case(mode: &str) {
         digest: capture.digest.clone(),
     };
     capture
-        .write_turn_context(
-            &continuity::Continuation::new_context(),
-            false,
-            true,
-            &[],
-            InputSupport::Supported,
-        )
+        .write_turn_context(&continuity::Continuation::new_context(), false, true, &[])
         .unwrap();
     let message = "The model `fixture` is currently at capacity. Please try again later.";
     let requests = fixture.root.join("capacity-requests");

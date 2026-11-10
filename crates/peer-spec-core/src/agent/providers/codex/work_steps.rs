@@ -4,6 +4,7 @@ use crate::agent::work_steps::{
     DETAIL_LIMIT, RunSubagent, RunSubagentStatus, RunWorkStepKind as Kind, SUBAGENT_LIMIT,
     StepUpdate, bounded, valid_subagent_id,
 };
+use crate::agent::{observations, tools};
 use serde_json::Value;
 
 /// Decodes only item lifecycle and summary events; the session has already verified turn ownership.
@@ -177,24 +178,29 @@ pub(super) fn notification(method: &str, params: &Value) -> Vec<StepUpdate> {
                 steps.push(step(id, Kind::FileRead, path, None, started, ended, false));
             }
         }
-        Some("mcpToolCall")
-            if item["server"] == crate::agent::tools::SERVER_NAME
-                && item["tool"] == crate::agent::tools::LOOK_TOOL =>
-        {
-            // Peer Spec's own look at a design (SPEC-035 D7): the transcript joins its picture.
-            let screen = item["arguments"]["screen"].as_str().unwrap_or("design");
-            steps.push(step(
-                id,
-                Kind::ViewedImage,
-                screen,
-                None,
-                started,
-                ended,
-                false,
-            ));
-        }
         Some("mcpToolCall") => {
             if let (Some(server), Some(tool)) = (item["server"].as_str(), item["tool"].as_str()) {
+                if let Some(visual) = (server == tools::SERVER_NAME)
+                    .then(|| tools::VisualTool::named(tool))
+                    .flatten()
+                {
+                    let receipt = (ended
+                        && item["status"] == "completed"
+                        && item["error"].is_null()
+                        && item["result"]["isError"] != true)
+                        .then(|| observations::receipt(&item["result"]))
+                        .flatten();
+                    steps.push(step(
+                        id,
+                        Kind::ViewedImage,
+                        visual.label(&item["arguments"]),
+                        Some(receipt.unwrap_or_else(|| observations::PENDING.into())),
+                        started,
+                        ended,
+                        false,
+                    ));
+                    return steps;
+                }
                 steps.push(step(
                     id,
                     Kind::ToolCall,

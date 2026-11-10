@@ -284,6 +284,8 @@ export interface ComposerSnapshot {
    * Only an approval card turns it on; the composer can only turn it off.
    */
   commandsAllowed: boolean;
+  /** A screenshot approval granted app-window capture for this chat; this control can revoke it. */
+  appScreenshotsAllowed: boolean;
   /** The core's answer for the choices shown now; `null` while unknown (not yet read, or a choice just changed). */
   state: ComposerState | null;
   /** Why the core's answer could not be read. */
@@ -375,6 +377,7 @@ function preferencesKey(preferences: ComposerPreferences): string {
     preferences.mode ?? null,
     preferences.specification_changes ?? null,
     preferences.commands_allowed ?? false,
+    preferences.app_screenshots_allowed ?? false,
   ]);
 }
 
@@ -405,6 +408,7 @@ export class ComposerSession {
   private stateRead: { promise: Promise<void>; again: boolean } | null = null;
   /** Turning the allowance off is unsaved: a state read before the save must not turn it back on. */
   private allowanceTurnedOff = false;
+  private screenshotAllowanceTurnedOff = false;
   private stateChoices: string | null = null;
   private state: ComposerState | null = null;
   /** The newest comment of a person as last read, with the discussion revision it was read at. */
@@ -458,6 +462,7 @@ export class ComposerSession {
       specificationChanges: draft.composer_preferences.specification_changes ?? null,
       knownAccess: null,
       commandsAllowed: draft.composer_preferences.commands_allowed ?? false,
+      appScreenshotsAllowed: draft.composer_preferences.app_screenshots_allowed ?? false,
       state: null,
       stateFailure: null,
       activeRunId: null,
@@ -653,6 +658,7 @@ export class ComposerSession {
         mode: changed.composer_preferences.mode ?? null,
         specificationChanges: changed.composer_preferences.specification_changes ?? null,
         commandsAllowed: changed.composer_preferences.commands_allowed ?? false,
+        appScreenshotsAllowed: changed.composer_preferences.app_screenshots_allowed ?? false,
         failure: null,
       });
       this.patch({ unsaved: this.hasUnsaved() });
@@ -705,6 +711,15 @@ export class ComposerSession {
     this.requestState();
   }
 
+  /** Revokes the app-window screenshot grant; only a capture approval can grant it. */
+  turnOffAppScreenshotsAllowed(): void {
+    if (this.current.posting || !this.current.appScreenshotsAllowed) return;
+    this.screenshotAllowanceTurnedOff = true;
+    this.patch({ appScreenshotsAllowed: false });
+    this.patch({ unsaved: this.hasUnsaved() });
+    void this.save();
+  }
+
   /** Prepares an empty, unposted inline composer for the explicitly requested diagram repair.
    * Its title, prompt and choices use the ordinary save and durable submission path; failures
    * retain the input, and an existing request or a person's text is never replaced.
@@ -740,6 +755,7 @@ export class ComposerSession {
       mode: this.current.mode,
       specification_changes: this.current.specificationChanges,
       commands_allowed: this.current.commandsAllowed,
+      app_screenshots_allowed: this.current.appScreenshotsAllowed,
     };
   }
 
@@ -798,6 +814,7 @@ export class ComposerSession {
           await api.saveComposerPreferences(this.draftId, preferences);
           this.savedPreferences = preferences;
           this.allowanceTurnedOff = false;
+          this.screenshotAllowanceTurnedOff = false;
           this.patch({ saveFailure: null, unsaved: this.hasUnsaved() });
           this.requestState();
         } catch (error: unknown) {
@@ -1053,11 +1070,25 @@ export class ComposerSession {
       this.state = state;
       // The allowance changes in the core when an approval card is answered, so the answer
       // describes the stored choices with the allowance it states.
-      this.stateChoices = preferencesKey({ ...saved, commands_allowed: state.commands_allowed });
+      this.stateChoices = preferencesKey({
+        ...saved,
+        commands_allowed: state.commands_allowed,
+        app_screenshots_allowed: state.app_screenshots_allowed,
+      });
       // A turn-off still waiting to be saved is the person’s newer word.
       if (!this.allowanceTurnedOff && state.commands_allowed !== this.current.commandsAllowed) {
         this.savedPreferences = { ...this.savedPreferences, commands_allowed: state.commands_allowed };
         this.patch({ commandsAllowed: state.commands_allowed });
+      }
+      if (
+        !this.screenshotAllowanceTurnedOff &&
+        state.app_screenshots_allowed !== this.current.appScreenshotsAllowed
+      ) {
+        this.savedPreferences = {
+          ...this.savedPreferences,
+          app_screenshots_allowed: state.app_screenshots_allowed,
+        };
+        this.patch({ appScreenshotsAllowed: state.app_screenshots_allowed });
       }
       this.patch({
         knownAccess: state,

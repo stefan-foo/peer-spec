@@ -100,7 +100,7 @@ export function unsentMessages(messages: ReadonlyArray<Message>): Message[] {
 const lookThumbnailBox = { width: 120, height: 90 };
 
 /**
- * A look at a design of a settled turn with its stored picture: "Viewed an image" and a small thumbnail, which
+ * A settled image call with its stored picture: "Image returned" and a small thumbnail, which
  * the renderer makes a button that opens the full picture. A running turn's steps travel through the bounded live
  * update, which carries no references, so its look is a plain row until the turn settles.
  */

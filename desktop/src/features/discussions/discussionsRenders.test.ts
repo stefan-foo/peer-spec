@@ -167,6 +167,7 @@ const composerState: ComposerState = {
   specification_changes_overridden: false,
   specification_changes_locked: null,
   commands_allowed: false,
+  app_screenshots_allowed: false,
   to_notice: null,
   to_unavailable: null,
   attachments_unavailable: null,

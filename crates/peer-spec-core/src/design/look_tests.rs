@@ -168,6 +168,7 @@ fn a_look_renders_the_working_copy_and_returns_and_keeps_the_picture() {
         result["content"][1],
         json!({"type":"text","text":"designs/home.html at 390 × 844"})
     );
+    let receipt = crate::agent::observations::receipt(&result).unwrap();
     // The look ended: nothing is pending, the copy is no longer shown and a second answer is late.
     assert!(looking.app.pending_looks().is_empty());
     assert!(matches!(
@@ -187,8 +188,8 @@ fn a_look_renders_the_working_copy_and_returns_and_keeps_the_picture() {
     let object = looking.app.referenced_attachment(&digest).unwrap();
     assert_eq!(object.media_type, "image/png");
     assert_eq!(std::fs::read(&object.path).unwrap(), picture);
-    let step = |id: &str, label: &str| {
-        json!({"id": id, "step": {"kind": "ViewedImage", "label": label, "detail": null,
+    let step = |id: &str, detail: &str| {
+        json!({"id": id, "step": {"kind": "ViewedImage", "label": SCREEN, "detail": detail,
             "started_at": null, "ended_at": null}})
     };
     looking
@@ -199,8 +200,8 @@ fn a_look_renders_the_working_copy_and_returns_and_keeps_the_picture() {
             rusqlite::params![
                 looking.fixture.run_id,
                 json!([
-                    step("a", "designs/other.html"),
-                    step("b", "./designs/home.html")
+                    step("a", crate::agent::observations::PENDING),
+                    step("b", &receipt)
                 ])
                 .to_string()
             ],
@@ -211,9 +212,9 @@ fn a_look_renders_the_working_copy_and_returns_and_keeps_the_picture() {
         .run_work_steps(&looking.fixture.run_id)
         .unwrap()
         .unwrap();
-    // A step of a screen that stored no picture keeps none, even while another look's picture is
-    // not joined yet; the reported screen is matched as a relative path.
+    // An unsuccessful call for the same screen cannot take the later successful call's image.
     assert_eq!(steps[0].picture, None);
+    assert!(steps.iter().all(|step| step.detail.is_none()));
     assert_eq!(
         steps[1].picture,
         Some(LookedPicture {

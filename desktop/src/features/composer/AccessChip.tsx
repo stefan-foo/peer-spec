@@ -12,9 +12,9 @@ import { useComposerSnapshot } from "./ComposerSessions";
  * Specification changes, only in a specification's discussion: Review first or Apply directly
  * (disabled with the core's reason while they cannot be chosen). While commands are allowed for
  * the discussion (“Allow for this discussion” on an approval card), a checked “Commands allowed”
- * row follows; choosing it turns the allowance off. “Use default” appears while the discussion has
- * its own choice and makes it follow the Settings defaults again. A change applies from the next
- * turn.
+ * row follows; choosing it turns the allowance off. A separate checked row revokes a chat’s app
+ * screenshot grant and stays checked until the core confirms the revocation. “Use default” appears
+ * while the discussion has its own mode or specification changes choice and follows Settings again.
  *
  * Everything the chip shows is the core's last answer (`composer_state`); a choice shows once the
  * core has read it back.
@@ -80,6 +80,20 @@ export function AccessChip({ session }: { session: ComposerSession }): ReactElem
       },
     });
   }
+  if (known.app_screenshots_allowed) {
+    actions.push({
+      id: "app-screenshots-allowed",
+      label: "App screenshots allowed",
+      title: "Pictures of the main Peer Spec window are allowed in this chat. Choose to ask again.",
+      separated: true,
+      checked: true,
+      checkKind: "checkbox",
+      disabled: !snapshot.appScreenshotsAllowed,
+      onSelect: () => {
+        session.turnOffAppScreenshotsAllowed();
+      },
+    });
+  }
   if (known.mode_overridden || known.specification_changes_overridden) {
     actions.push({
       id: "use-default",
@@ -101,7 +115,7 @@ export function AccessChip({ session }: { session: ComposerSession }): ReactElem
         data-caution={mode === "full_access" ? true : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Access: ${name}${snapshot.commandsAllowed ? ", commands allowed" : ""}`}
+        aria-label={`Access: ${name}${snapshot.commandsAllowed ? ", commands allowed" : ""}${known.app_screenshots_allowed ? ", app screenshots allowed" : ""}`}
         title={name}
         disabled={snapshot.posting}
         onClick={() => {

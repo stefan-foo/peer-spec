@@ -28,12 +28,13 @@ use crate::agent::extensions::McpServer;
 use crate::agent::limits::LimitBucket;
 use crate::agent::usage::{SessionCost, UsageReport};
 use crate::agent::work_steps::{DETAIL_LIMIT, RunWorkStepKind as Kind, StepUpdate, bounded};
+use crate::agent::{observations, tools::VisualTool};
 use crate::agent::{
     output::{preview, segments::TextSegments},
     unavailable,
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// Largest preview text kept from plain text deltas.
 const PREVIEW_LIMIT: usize = 256 * 1024;
@@ -150,6 +151,8 @@ pub(super) struct Stream {
     preview: String,
     /// Bounded partial tool arguments; completed assistant messages provide authoritative input.
     tools: BTreeMap<u64, ToolBlock>,
+    /// Known Peer Spec visual invocation IDs until their explicit tool result arrives.
+    visual_calls: HashSet<String>,
     /// Content block index -> the reasoning step of the thinking block that is streaming there.
     thoughts: BTreeMap<u64, String>,
     /// Thinking blocks seen this turn; names the next reasoning step.
@@ -170,6 +173,7 @@ impl Default for Stream {
             text_count: 0,
             preview: String::new(),
             tools: BTreeMap::new(),
+            visual_calls: HashSet::new(),
             thoughts: BTreeMap::new(),
             thought_count: 0,
             request_usage: None,
@@ -310,7 +314,7 @@ impl Stream {
                         .iter()
                         .filter(|block| block["type"] == "tool_use")
                         .take(200)
-                        .filter_map(|block| tool_step(block, true))
+                        .filter_map(|block| self.start_tool_step(block))
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -325,6 +329,23 @@ impl Stream {
                             let id = block["tool_use_id"]
                                 .as_str()
                                 .filter(|id| !id.is_empty() && id.len() <= 1024)?;
+                            if self.visual_calls.remove(id) {
+                                let receipt = (block["is_error"] != true)
+                                    .then(|| observations::receipt(&block["content"]))
+                                    .flatten();
+                                return Some(StepUpdate {
+                                    id: id.into(),
+                                    kind: Kind::ViewedImage,
+                                    label: String::new(),
+                                    detail: Some(
+                                        receipt.unwrap_or_else(|| observations::PENDING.into()),
+                                    ),
+                                    started: false,
+                                    ended: true,
+                                    append_detail: false,
+                                    subagents: None,
+                                });
+                            }
                             // Tool output text is not evidence of an exit code; keep only explicit metadata.
                             let exit = value["tool_use_result"]["exit_code"]
                                 .as_i64()
@@ -381,7 +402,7 @@ impl Stream {
                     }
                     Some("content_block_start") if event["content_block"]["type"] == "tool_use" => {
                         let block = &event["content_block"];
-                        let Some(step) = tool_step(block, true) else {
+                        let Some(step) = self.start_tool_step(block) else {
                             return Vec::new();
                         };
                         if self.tools.len() < 200 {
@@ -439,6 +460,15 @@ impl Stream {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Retains only bounded IDs of our visual tools, so another tool's output is never a receipt.
+    fn start_tool_step(&mut self, block: &Value) -> Option<StepUpdate> {
+        let step = tool_step(block, true)?;
+        if step.kind == Kind::ViewedImage && self.visual_calls.len() < 200 {
+            self.visual_calls.insert(step.id.clone());
+        }
+        Some(step)
     }
 
     /// Applies one stream event: whether the preview changed, and the commentary steps the text
@@ -538,6 +568,9 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
         .filter(|id| !id.is_empty() && id.len() <= 1024)?;
     let name = block["name"].as_str()?;
     let input = &block["input"];
+    let visual = name
+        .strip_prefix("mcp__peerspec__")
+        .and_then(VisualTool::named);
     let (kind, label, detail) = match tool_kind(name) {
         ToolKind::FileRead => (
             Kind::FileRead,
@@ -570,11 +603,10 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
             input["url"].as_str().unwrap_or(name),
             input["url"].as_str().map(str::to_owned),
         ),
-        // Peer Spec's own look at a design (SPEC-035 D7): the transcript joins its picture.
-        ToolKind::Other if name == crate::agent::tools::CLAUDE_LOOK_TOOL => (
+        ToolKind::Other if visual.is_some() => (
             Kind::ViewedImage,
-            input["screen"].as_str().unwrap_or(name),
-            None,
+            visual?.label(input),
+            Some(observations::PENDING.into()),
         ),
         ToolKind::Other => return None,
     };
@@ -1002,9 +1034,22 @@ mod tests {
                     "https://example.com/a",
                     Some("https://example.com/a")
                 ),
-                (Kind::ViewedImage, "designs/home.html", None),
+                (
+                    Kind::ViewedImage,
+                    "designs/home.html",
+                    Some(observations::PENDING)
+                ),
             ]
         );
+        let result = json!({"type":"user","message":{"content":[
+            {"type":"tool_result","tool_use_id":"other","content":[{"type":"text","text":"{\"peerspec_observation\":9}"}]},
+            {"type":"tool_result","tool_use_id":"look","content":[{"type":"text","text":"{\"peerspec_observation\":7}"}]}
+        ]}});
+        let Line::WorkSteps(steps) = stream.line(&result, &expected(), 0).unwrap() else {
+            panic!("tool results not reported");
+        };
+        assert!(steps[0].detail.is_none());
+        assert_eq!(steps[1].detail.as_deref(), Some("Peer Spec observation: 7"));
     }
 
     /// SPEC-026 D1, REQ-155.1: the preview is the streamed Markdown without its trailer; it

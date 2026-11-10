@@ -24,6 +24,7 @@ use crate::state::LaunchedWorkbench;
 pub(crate) mod agent_runs;
 pub(crate) mod agent_settings;
 pub(crate) mod app;
+pub(crate) mod app_views;
 pub(crate) mod attachments;
 pub(crate) mod canvas;
 pub(crate) mod catalog;

@@ -395,7 +395,6 @@ fn the_project_context_reaches_a_context_once_until_it_compacts() {
                 true,
                 true,
                 &[],
-                crate::agent::InputSupport::Supported,
             )
             .unwrap();
         let context = capture
@@ -712,6 +711,7 @@ fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repositor
         mode: None,
         specification_changes: None,
         commands_allowed: false,
+        app_screenshots_allowed: false,
     };
     app.save_composer_preferences(&draft.id, preferences)
         .unwrap();

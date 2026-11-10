@@ -54,6 +54,7 @@ mod watch;
 pub mod web_browser;
 mod wire;
 mod workbench_state;
+pub use agent::tools::app_view::{AppViewDecision, AppViewState, PendingAppView};
 pub use application_job::{
     ApplicationContainment, ApplicationJobError, contain_application_processes,
     launch_outside_application_job,

@@ -23,6 +23,7 @@ pub mod instructions;
 mod launch_discovery;
 mod limits;
 mod new_specification;
+pub(crate) mod observations;
 pub(crate) mod output;
 mod ownership;
 mod persistence;

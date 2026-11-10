@@ -12,8 +12,8 @@
 //!   `earlier/<message id>/<n>-<name>`. Older files are listed without a path, which says they
 //!   could not be opened.
 //!
-//! Only the triggering message's images become provider input; earlier images are never sent
-//! again, they are only listed (the session that received them already holds them). Each copy is
+//! Only the triggering message's explicitly attached images become provider input. Generated
+//! design pictures are listed by path for optional viewing, as are earlier images. Each copy is
 //! checked against its digest, so a damaged object stops the turn instead of reaching the agent.
 //!
 //! Lives in `turn-context.json` only ([`super::Manifest::turn_files`]): what the turn delivered.
@@ -228,15 +228,14 @@ pub(super) fn trigger_entry(manifest: &Manifest, root: &Path) -> Option<String> 
 impl Capture {
     /// The images of the triggering message that this turn gives its provider, as their copies
     /// in the capture; empty when the message has none or the turn does not state it again. A
-    /// design request's pictures are among them only when the turn's model reads images; otherwise
-    /// the request's context entry names them by path (SPEC-024 REQ-184.2). Reads
+    /// design request's generated pictures are listed by path for optional viewing and never
+    /// become automatic image input. Reads
     /// `turn-context.json`, so it follows [`Self::write_turn_context`].
     pub(in crate::agent) fn image_inputs(&self) -> Result<Vec<ImageInput>, WorkbenchError> {
         let manifest = turn_context(&self.directory)?;
         let Some(trigger) = manifest.trigger_message() else {
             return Ok(Vec::new());
         };
-        let pictures_as_images = super::turn_delivery(&manifest)?.design_pictures_as_images;
         // The frozen capture names the design request's pictures; `turn-context.json` keeps the
         // request only when the turn sends its entry.
         let frozen: Manifest = serde_json::from_str(&self.manifest)?;
@@ -252,7 +251,7 @@ impl Capture {
             .attachments
             .iter()
             .filter(|attachment| attachment.is_image())
-            .filter(|attachment| pictures_as_images || !picture(attachment))
+            .filter(|attachment| !picture(attachment))
             .filter_map(|attachment| {
                 let copy = manifest.turn_files.iter().find(|file| {
                     file.message_id == trigger.id && file.attachment_id == attachment.id

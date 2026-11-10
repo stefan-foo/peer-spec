@@ -100,13 +100,7 @@ fn start_side_chat_context(
             }
         }
     }
-    capture.write_turn_context(
-        &continuity::Continuation::new_context(),
-        false,
-        false,
-        &[],
-        InputSupport::Supported,
-    )?;
+    capture.write_turn_context(&continuity::Continuation::new_context(), false, false, &[])?;
     let context = capture.additional_context(EditingMeans::EditTools, None)?;
     instructions::record_effective_input(capture, &capture.turn_prompt()?, &context)
 }

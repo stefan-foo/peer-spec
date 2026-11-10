@@ -9,6 +9,8 @@ macro_rules! application_commands {
         $callback! {
             clipboard::write_clipboard_text,
             app::app_info,
+            app_views::pending_app_views,
+            app_views::answer_app_view_permission,
             collaboration::collaboration_state,
             collaboration::set_collaboration_enabled,
             collaboration::suggested_display_name,

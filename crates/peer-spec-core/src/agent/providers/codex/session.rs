@@ -1645,7 +1645,6 @@ mod tests {
                 false,
                 true,
                 &[],
-                crate::agent::InputSupport::Supported,
             )
             .unwrap();
         run.status = AgentRunStatus::Running;
