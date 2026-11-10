@@ -14,20 +14,19 @@
 //!    ([`Workbench::answer_look`]).
 //! 3. A picture is checked as a design picture, installed in the object store and recorded as
 //!    run evidence (`agent_looks`, which the transcript joins to the provider's own tool-call
-//!    step, [`attach_pictures`]); the tool returns it. A failed capture, [`LOOK_TIMEOUT`]
+//!    step, `agent::observations`); the tool returns it. A failed capture, [`LOOK_TIMEOUT`]
 //!    without an answer, the turn's cancellation or the workbench closing return a tool error,
 //!    and nothing is recorded.
 //!
 //! Pending looks are memory only: a look never outlives its tool call, so nothing is recovered
 //! after a restart. Depends on `views` (the design file kind), `requests` (picture checks) and
-//! `agent::tools` (the live turn); `agent::work_steps` reads [`attach_pictures`].
+//! `agent::tools` (the live turn); `agent::observations` owns retained image evidence.
 
 use super::requests::CaptureResult;
 use crate::agent::tools::LiveTurn;
 use crate::execution::recover_lock;
 use crate::spec_path::SpecPath;
 use crate::{ChangeKind, CoreState, Workbench, WorkbenchError, files};
-use rusqlite::{Connection, params};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex};
@@ -91,6 +90,7 @@ pub struct LookedPicture {
     /// `image/png` or `image/jpeg`.
     pub media_type: String,
     pub bytes: u64,
+    /// The screen's relative path or the named Peer Spec surface in the image.
     pub screen_path: String,
     pub width: u32,
     pub height: u32,
@@ -103,6 +103,7 @@ pub(crate) struct Seen {
     pub screen_path: String,
     pub width: u32,
     pub height: u32,
+    pub number: i64,
 }
 
 /// The pending looks of one workbench.
@@ -443,13 +444,22 @@ impl Workbench {
         // The row is written only while the call still waits for it, so the transcript never
         // shows a picture for a call that already failed.
         let recorded = looks.complete(look_id, || {
-            self.record_look(&look, &candidate, bytes.len())?;
+            let number = crate::agent::observations::record(
+                &self.core,
+                &look.run_id,
+                &look.screen_path,
+                look.width,
+                look.height,
+                &candidate,
+                |_| Ok(()), // The pending look owns this capture until `complete` returns.
+            )?;
             Ok(Seen {
                 bytes,
                 media_type: candidate.media_type,
                 screen_path: look.screen_path.clone(),
                 width: look.width,
                 height: look.height,
+                number,
             })
         });
         if let Err(error) = recorded {
@@ -465,93 +475,7 @@ impl Workbench {
             }
             return Err(error);
         }
-        crate::agent::publish_run(&self.writer()?, &look.run_id)
-    }
-
-    /// Stores the checked picture `candidate` of `look` as evidence of its run.
-    fn record_look(
-        &self,
-        look: &PendingLook,
-        candidate: &crate::attachments::Candidate,
-        size: usize,
-    ) -> Result<(), WorkbenchError> {
-        let state = self.writer()?;
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &state.store.connection,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        transaction.execute(
-            "INSERT INTO agent_looks(run_id,number,screen_path,width,height,digest,media_type,bytes)
-             VALUES(?1,(SELECT COALESCE(MAX(number),0)+1 FROM agent_looks WHERE run_id=?1),
-                    ?2,?3,?4,?5,?6,?7)",
-            params![
-                look.run_id,
-                look.screen_path,
-                look.width,
-                look.height,
-                candidate.digest,
-                candidate.media_type,
-                size as i64
-            ],
-        )?;
-        transaction.commit()?;
         Ok(())
-    }
-}
-
-/// The pictures the agent of each run looked at, by run, in their order.
-pub(crate) fn run_pictures(
-    connection: &Connection,
-    run_ids: &[&str],
-) -> Result<HashMap<String, Vec<LookedPicture>>, WorkbenchError> {
-    let mut pictures: HashMap<String, Vec<LookedPicture>> = HashMap::new();
-    let mut query = connection.prepare_cached(
-        "SELECT screen_path,width,height,digest,media_type,bytes FROM agent_looks
-         WHERE run_id=?1 ORDER BY number",
-    )?;
-    for run_id in run_ids {
-        let rows = query.query_map([run_id], |row| {
-            Ok(LookedPicture {
-                screen_path: row.get(0)?,
-                width: row.get(1)?,
-                height: row.get(2)?,
-                digest: row.get(3)?,
-                media_type: row.get(4)?,
-                bytes: row.get::<_, i64>(5)? as u64,
-            })
-        })?;
-        let rows = rows.collect::<Result<Vec<_>, _>>()?;
-        if !rows.is_empty() {
-            pictures.insert((*run_id).to_owned(), rows);
-        }
-    }
-    Ok(pictures)
-}
-
-/// Joins `pictures` (one run's, in order) to the run's look steps (`RunWorkStepKind::ViewedImage`,
-/// labelled with the screen the provider reported): each step takes the first picture not taken
-/// yet of its screen. A failed look stored no picture, so its step keeps none; a step whose label
-/// names no stored screen (a provider that did not report the argument) keeps none either, rather
-/// than another look's picture.
-pub(crate) fn attach_pictures(
-    steps: &mut [crate::agent::RunWorkStep],
-    mut pictures: Vec<LookedPicture>,
-) {
-    for step in steps
-        .iter_mut()
-        .filter(|step| step.kind == crate::agent::RunWorkStepKind::ViewedImage)
-    {
-        if pictures.is_empty() {
-            return;
-        }
-        let label = step.label.trim().replace('\\', "/");
-        let label = label.strip_prefix("./").unwrap_or(&label);
-        if let Some(index) = pictures
-            .iter()
-            .position(|picture| picture.screen_path == label)
-        {
-            step.picture = Some(pictures.remove(index));
-        }
     }
 }
 

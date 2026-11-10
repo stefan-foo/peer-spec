@@ -267,6 +267,13 @@ fn chosen_mode_and_specification_changes_stay_the_discussions_own() {
     .unwrap();
     assert!(discussion().commands_allowed);
     assert_eq!(discussion().mode, Some(AgentMode::FullAccess));
+    let mut choices = discussion();
+    choices.app_screenshots_allowed = true;
+    assert!(matches!(
+        app.save_composer_preferences(&draft.id, choices),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    assert!(!discussion().app_screenshots_allowed);
 }
 
 /// A reply draft's row stores its choices in the current encoding, not the column default: the

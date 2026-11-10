@@ -178,7 +178,6 @@ pub(in crate::agent) fn turn(
         continuation.thread_id.is_some(),
         web,
         &policy.denied_reads,
-        client.images(),
     )?;
     let prompt = prompt(capture, stop.cancellation())?;
     let blocks = prompt_blocks(
@@ -717,11 +716,17 @@ impl Live {
                 // Peer Spec's own look at a design (SPEC-035 D7): OpenCode names MCP tools
                 // `<server>_<tool>` in the call's title; its later updates may omit it, and the
                 // screen arrives with the call's progress.
-                let look = update["title"] == crate::agent::tools::ACP_LOOK_TOOL
-                    || self
-                        .tools
+                use crate::agent::{observations, tools::VisualTool};
+                let named_visual = update["title"]
+                    .as_str()
+                    .and_then(|name| name.strip_prefix("peerspec_"))
+                    .and_then(VisualTool::named);
+                let visual = named_visual.or_else(|| {
+                    self.tools
                         .get(id)
-                        .is_some_and(|known| known["look"] == true);
+                        .and_then(|known| known["visual_tool"].as_str())
+                        .and_then(VisualTool::named)
+                });
                 if matches!(update["status"].as_str(), Some("completed" | "failed")) {
                     self.tools.remove(id);
                 } else {
@@ -731,8 +736,8 @@ impl Live {
                         )));
                     }
                     let known = self.tools.entry(id.into()).or_insert_with(|| json!({}));
-                    if look {
-                        known["look"] = json!(true);
+                    if let Some(visual) = visual {
+                        known["visual_tool"] = json!(visual.name());
                     }
                     for key in ["kind", "locations"] {
                         if let Some(value) = update.get(key) {
@@ -763,12 +768,15 @@ impl Live {
                         )));
                     }
                 }
-                let label = match update["rawInput"]["screen"].as_str() {
-                    Some(screen) if look => screen,
-                    _ => update["title"].as_str().unwrap_or_default(),
+                let label = match visual {
+                    Some(tool) if named_visual.is_some() || update.get("rawInput").is_some() => {
+                        tool.label(&update["rawInput"])
+                    }
+                    Some(_) => "",
+                    None => update["title"].as_str().unwrap_or_default(),
                 };
                 let kind = match update["kind"].as_str() {
-                    _ if look => RunWorkStepKind::ViewedImage,
+                    _ if visual.is_some() => RunWorkStepKind::ViewedImage,
                     Some("read") => RunWorkStepKind::FileRead,
                     Some("edit" | "delete" | "move") => RunWorkStepKind::FileEdit,
                     Some("search") => RunWorkStepKind::Search,
@@ -783,7 +791,16 @@ impl Live {
                         id: id.into(),
                         kind,
                         label: label.into(),
-                        detail: None,
+                        detail: visual.map(|_| {
+                            let receipt = (update["status"] == "completed"
+                                && update["rawOutput"]["isError"] != true)
+                                .then(|| {
+                                    observations::receipt(&update["rawOutput"])
+                                        .or_else(|| observations::receipt(&update["content"]))
+                                })
+                                .flatten();
+                            receipt.unwrap_or_else(|| observations::PENDING.into())
+                        }),
                         started: update["status"] == "in_progress",
                         ended: matches!(update["status"].as_str(), Some("completed" | "failed")),
                         append_detail: false,

@@ -11,6 +11,17 @@ function notice(kind: ChangeKind): ChangeNotice {
 
 const catalogChanged = (generation: number) => notice({ CatalogChanged: { generation } });
 
+it("refreshes pending app captures after permission changes and removals", () => {
+  const cache = new EntityCache();
+  const changed = vi.fn();
+  const other = vi.fn();
+  cache.subscribe(entityKeys.appViews, changed);
+  cache.subscribe(entityKeys.run("other"), other);
+  cache.apply([notice({ AppViewRequested: { request_id: "capture" } })]);
+  expect(changed).toHaveBeenCalledOnce();
+  expect(other).not.toHaveBeenCalled();
+});
+
 describe("a share change", () => {
   it("makes the sharing of that specification stale and no other", () => {
     const cache = new EntityCache();

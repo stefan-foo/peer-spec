@@ -6,6 +6,8 @@
   "local": true,
   "permissions": [
     "allow-app-info",
+    "allow-pending-app-views",
+    "allow-answer-app-view-permission",
     "allow-collaboration-state",
     "allow-set-collaboration-enabled",
     "allow-suggested-display-name",

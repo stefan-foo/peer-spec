@@ -39,8 +39,8 @@ pub enum RunWorkStepKind {
     /// A message the agent wrote before its last one in the turn; the detail is its text
     /// (SPEC-034 D5). Only the turn's last message is posted as the answer.
     Commentary,
-    /// A look at a design through Peer Spec's own tools (`look_at_design`, SPEC-035 D7); the label
-    /// is the screen the agent named, and the picture it got is joined when the steps are read.
+    /// An image requested through Peer Spec's own tools. The returned image, if explicitly
+    /// reported, is joined when the steps are read.
     ViewedImage,
     Truncated,
     /// What Peer Spec observed about the turn itself, such as a provider refusing a feature it
@@ -102,7 +102,7 @@ pub struct RunWorkStep {
     #[serde(default)]
     pub html: Option<String>,
     /// The picture a [`RunWorkStepKind::ViewedImage`] step's look returned, joined from the
-    /// run's evidence when the steps are read (`design::look::attach_pictures`); never stored,
+    /// run's evidence when the steps are read (`observations::attach_pictures`); never stored,
     /// and `None` for a look that failed and for every other kind.
     #[serde(default)]
     pub picture: Option<crate::design::look::LookedPicture>,
@@ -215,7 +215,7 @@ impl Workbench {
         })?;
         let rows = rows.collect::<Result<Vec<_>, _>>()?;
         let run_ids: Vec<&str> = rows.iter().map(|(run_id, ..)| run_id.as_str()).collect();
-        let mut pictures = crate::design::look::run_pictures(&reads, &run_ids)?;
+        let mut pictures = super::observations::run_pictures(&reads, &run_ids)?;
         rows.into_iter()
             .map(|(run_id, status, steps, reasoning_effort)| {
                 let status = serde_json::from_value(serde_json::Value::String(status))?;
@@ -243,7 +243,7 @@ impl Workbench {
         let Some(steps) = load(&reads, run_id)? else {
             return Ok(None);
         };
-        let mut pictures = crate::design::look::run_pictures(&reads, &[run_id])?;
+        let mut pictures = super::observations::run_pictures(&reads, &[run_id])?;
         Ok(Some(presented(steps, pictures.remove(run_id))))
     }
 }
@@ -252,7 +252,7 @@ impl Workbench {
 /// its agent looked at joined to its look steps.
 fn presented(
     steps: Vec<RecordedStep>,
-    pictures: Option<Vec<crate::design::look::LookedPicture>>,
+    pictures: Option<Vec<super::observations::Observation>>,
 ) -> Vec<RunWorkStep> {
     let mut steps: Vec<RunWorkStep> = steps
         .into_iter()
@@ -263,7 +263,17 @@ fn presented(
         })
         .collect();
     if let Some(pictures) = pictures {
-        crate::design::look::attach_pictures(&mut steps, pictures);
+        super::observations::attach_pictures(&mut steps, pictures);
+    }
+    for step in &mut steps {
+        if step.kind == RunWorkStepKind::ViewedImage
+            && step
+                .detail
+                .as_deref()
+                .is_some_and(super::observations::is_private_detail)
+        {
+            step.detail = None;
+        }
     }
     steps
 }

@@ -165,6 +165,8 @@ pub struct ComposerState {
     /// The discussion allows commands where no sandbox confines them, which the Access menu
     /// shows as a checked row ([`ComposerPreferences::commands_allowed`]).
     pub commands_allowed: bool,
+    /// A separate screenshot grant for this chat, which the Access menu may revoke.
+    pub app_screenshots_allowed: bool,
     pub send_unavailable: Option<SendUnavailableReason>,
     /// Why the composer does not offer Agent mode (Edit), or `None` when it does. A
     /// specification's discussion proposes edits and a project's changes its project directly
@@ -423,6 +425,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         specification_changes_locked: (specification_changes.is_some() && access.is_full())
             .then(|| FULL_ACCESS_APPLIES_DIRECTLY.to_owned()),
         commands_allowed: facts.preferences.commands_allowed,
+        app_screenshots_allowed: facts.preferences.app_screenshots_allowed,
     }
 }
 

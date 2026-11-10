@@ -2,23 +2,24 @@
 // selection fixture's pay button in its workspace, then calls `look_at_design` on the `peerspec` MCP server the
 // session was given (its url and token from the spawn's `-c` overrides) and reports the call as an `mcpToolCall`
 // item. The app renders the agent's copy of the screen off-screen and answers with the picture, which the tool
-// result carries as an image with "‹screen› at W × H". The settled work line lists "Viewed an image" with a
+// result carries as an image with "‹screen› at W × H". The settled work line lists "Image returned" with a
 // thumbnail of the stored picture, which opens the full picture in the preview. Needs the fake-codex binary.
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 
 import { StepFailure } from "../window.mjs";
 import { fixtureSpecification } from "./agent-edit.mjs";
-import { ask, installFakeProvider } from "./fake-provider.mjs";
+import { ask, installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject } from "./fixture-project.mjs";
 import { TRANSCRIPT, openDiscussionRow, transcriptShows } from "./conversation-steps.mjs";
 import { SELECT, installSelectFixture, openDesign } from "./design-steps.mjs";
 
 export const name = "design-look";
 export const description =
-  "a turn calls look_at_design: the tool returns the picture of the agent's copy, the work line shows Viewed an image with a thumbnail that opens the preview";
+  "a turn calls look_at_design: the tool returns the picture of the agent's copy, the work line shows Image returned with a thumbnail that opens the preview";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "design-select", "designs", "select.html");
 const CHANGED = readFileSync(FIXTURE, "utf8").replace(
@@ -49,7 +50,7 @@ export async function run(app) {
   ] });
   const specification = await fixtureSpecification(window);
   await openDesign(window, SELECT);
-  await ask(window, specification.id, QUESTION, undefined, { answerOnly: false });
+  const receipt = await ask(window, specification.id, QUESTION, undefined, { answerOnly: false });
   await openDiscussionRow(window, QUESTION);
   await transcriptShows(window, ANSWER);
 
@@ -60,6 +61,14 @@ export async function run(app) {
   check(answered.isError !== true && image?.type === "image" && image.mimeType === "image/png" && image.data.length > 1000,
     `The look returned ${JSON.stringify(answered).slice(0, 400)}; expected a PNG picture.`);
   check(text?.text === `${SELECT} at 800 × 600`, `The look's text reads ${JSON.stringify(text)}.`);
+  check(Number.isSafeInteger(answered.structuredContent?.peerspec_observation), "The look returned no observation receipt.");
+  const runId = receipt.action.TurnStarted?.run_id ?? receipt.action.StartedNewTurn?.run_id;
+  check(typeof runId === "string", `The request did not start a turn: ${JSON.stringify(receipt)}.`);
+  const steps = await invoke(window, "run_work_steps", { run_id: runId });
+  const lookStep = steps.find((step) => step.id === LOOK.id);
+  const digest = createHash("sha256").update(Buffer.from(image.data, "base64")).digest("hex");
+  check(lookStep?.picture?.digest === digest,
+    `The tool activity did not retain the exact returned image: ${JSON.stringify(lookStep)}.`);
 
   // The settled activity group lists the look with the stored picture's thumbnail.
   await window.waitUntil("the settled activity group", () => window.evaluateInFrame(TRANSCRIPT, `(() => {
@@ -77,7 +86,7 @@ export async function run(app) {
     return { verb: item.querySelector(".work-verb")?.textContent, label: button.getAttribute("aria-label"), title: button.title,
       natural: [image.naturalWidth, image.naturalHeight], shown: [Math.round(box.width), Math.round(box.height)] };
   })()`).catch(() => null), { timeout: 30_000 });
-  check(row.verb === "Viewed an image", `The look row reads ${JSON.stringify(row)}.`);
+  check(row.verb === "Image returned", `The look row reads ${JSON.stringify(row)}.`);
   check(row.label === `Preview picture of ${SELECT}` && row.title === `${SELECT} at 800 × 600`, `The thumbnail is named ${JSON.stringify(row)}.`);
   check(row.natural[0] === 800 && row.natural[1] === 600, `The stored picture is ${row.natural.join(" × ")}; expected 800 × 600.`);
   check(row.shown[0] <= 120 && row.shown[1] <= 90 && row.shown[0] > 0, `The thumbnail shows at ${row.shown.join(" × ")}; expected it inside 120 × 90.`);

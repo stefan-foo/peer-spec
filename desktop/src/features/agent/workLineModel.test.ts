@@ -85,6 +85,23 @@ describe("provider work line", () => {
     expect(unfinished.summary).toBe("Stopped · completion not reported · 1 edit");
     expect(unfinished.steps[0]?.completion).toBe("Completion not reported");
   });
+  it("distinguishes an image request from a returned image in settled activity", () => {
+    const picture = {
+      digest: "stored-image",
+      media_type: "image/png",
+      bytes: 10,
+      screen_path: "Peer Spec window",
+      width: 10,
+      height: 10,
+    };
+    const model = workLineModel(
+      "Completed",
+      [step("ViewedImage"), step("ViewedImage", { picture })],
+      Date.parse(end),
+    );
+    expect(model.steps[0]).toMatchObject({ verb: "Requested an image", picture: null });
+    expect(model.steps[1]).toMatchObject({ verb: "Image returned", picture });
+  });
   it("shows nothing for a settled run without reported steps, and no placeholder for missing capture", () => {
     expect(workLineModel("Completed", null, Date.parse(end)).visible).toBe(false);
     expect(workLineModel("Completed", [], Date.parse(end)).visible).toBe(false);

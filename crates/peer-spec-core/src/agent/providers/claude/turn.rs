@@ -194,7 +194,6 @@ pub(in crate::agent) fn turn(
         continuation.thread_id.is_some(),
         web,
         &policy.denied_reads,
-        image_input,
     )?;
     let folder = turn_folder::prepare(state.directory(), &run.context_id, &capture.directory)?;
     let session = match (continuation.thread_id, fork) {

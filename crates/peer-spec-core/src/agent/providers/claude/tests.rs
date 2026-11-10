@@ -2284,15 +2284,15 @@ fn compact_now_sends_the_command_in_the_contexts_process_and_posts_nothing() {
     assert_eq!(commands, 2);
 }
 
-/// SPEC-024 REQ-184, SCN-478: Claude Code receives a design request's picture as a base64 image
-/// block, and the request's entry says it was given as an image; the next turn sends it again
-/// neither as a block nor in an entry (REQ-184.3).
+/// Claude Code receives explicit image attachments while generated design pictures remain
+/// optional files. The next turn does not repeat their request entry.
 #[test]
-fn a_design_picture_is_a_base64_image_block_once() {
+fn a_design_picture_is_optional_while_an_attachment_is_an_image_block() {
     use crate::agent::capture::attachments::tests::{design_entry, png, post, post_design_request};
     let claude = Claude::new(json!({}));
     let picture = png(393, 852);
-    post_design_request(&claude.app, &claude.fixture, &[], &picture);
+    let own = png(320, 200);
+    post_design_request(&claude.app, &claude.fixture, &[("own.png", &own)], &picture);
     let run = claude.finished(AgentActionIntent::Answer);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
     let user = |requests: &Path| {
@@ -2310,10 +2310,16 @@ fn a_design_picture_is_a_base64_image_block_once() {
     assert_eq!(
         content[0],
         json!({"type":"image","source":{"type":"base64","media_type":"image/png",
-            "data":crate::agent::providers::base64::encode(&picture)}})
+            "data":crate::agent::providers::base64::encode(&own)}})
     );
     let entry = design_entry(content[1]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(entry["images"][0]["given_as_image"], true);
+    assert_eq!(entry["images"][0]["given_as_image"], false);
+    assert!(
+        entry["images"][0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("2-screen-1.png")
+    );
 
     post(&claude.app, &claude.fixture, "Now smaller", &[]);
     let next = claude.finished(AgentActionIntent::Answer);

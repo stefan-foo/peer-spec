@@ -41,9 +41,6 @@ pub(super) struct Capture {
     /// context is written; a turn that does not state the message again still counts, which only
     /// makes the checks stricter. A model that cannot read images refuses such a turn.
     pub images_pending: bool,
-    /// Whether the triggering message is a design request with pictures (SPEC-024 REQ-184).
-    /// They never refuse a turn: a model without image input gets them by path.
-    pub design_pictures_pending: bool,
     pub scratch: PathBuf,
     /// The digest of `manifest`, the capture record published with the run.
     pub digest: String,
@@ -820,9 +817,8 @@ struct TurnDelivery {
     /// Whether the turn sends the design guide's canvas format.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     canvas_format: bool,
-    /// Whether the turn gives the design request's pictures to the model as images: only when
-    /// its model's image input is `Supported`. Otherwise the request's entry names them by path
-    /// only (SPEC-024 REQ-184.2).
+    /// Whether the turn automatically gave design pictures as image input. Retained for frozen
+    /// delivery records; new turns leave this false and list the pictures for optional viewing.
     #[serde(default)]
     design_pictures_as_images: bool,
     /// Whether the turn sends the extensions' agent notes (`peerspec_extensions`).
@@ -1146,6 +1142,69 @@ fn legacy_access(access: Access, legacy_automatic_approval: bool) -> Access {
     }
 }
 impl FrozenInput {
+    /// The chat and authorship authority for a visual tool of this frozen specification turn.
+    /// Never derives scope from the tool arguments or a current mutable discussion.
+    pub(super) fn visual_tool_context(
+        &self,
+        specification_id: &str,
+    ) -> Result<(&str, bool), WorkbenchError> {
+        if self.manifest.specification_id.as_deref() != Some(specification_id) {
+            return Err(WorkbenchError::InvalidInput(
+                "The visual tool belongs to another specification.".into(),
+            ));
+        }
+        Ok((
+            &self.manifest.conversation_id,
+            self.manifest.another_persons_request,
+        ))
+    }
+
+    /// Finds a request picture by its admitted identity, refusing generic attachments and
+    /// pictures from another message or run even when their object is stored on this device.
+    pub(super) fn request_picture(
+        &self,
+        specification_id: &str,
+        attachment_id: &str,
+    ) -> Result<
+        (
+            crate::design::request_context::PictureContext,
+            crate::attachments::Attachment,
+        ),
+        WorkbenchError,
+    > {
+        self.visual_tool_context(specification_id)?;
+        let picture = self
+            .manifest
+            .design_request
+            .as_ref()
+            .and_then(|request| {
+                request.pictures.iter().find(|picture| {
+                    picture.attachment_id == attachment_id
+                        && picture.role == crate::design::request_context::PictureRole::Request
+                })
+            })
+            .ok_or_else(|| {
+                WorkbenchError::InvalidInput(
+                    "That picture is not part of this turn's design request.".into(),
+                )
+            })?;
+        let attachment = self
+            .manifest
+            .trigger_message()
+            .and_then(|message| {
+                message
+                    .attachments
+                    .iter()
+                    .find(|attachment| attachment.id == attachment_id)
+            })
+            .ok_or_else(|| {
+                WorkbenchError::RecoveryRequired(
+                    "The admitted design picture has no attachment.".into(),
+                )
+            })?;
+        Ok((picture.clone(), attachment.clone()))
+    }
+
     /// The viewport of the design request the turn acts on, as (width, height); `None` for a turn
     /// on any other message. The default size of the agent's looks (SPEC-035 D7).
     pub(super) fn design_viewport(&self) -> Option<(u32, u32)> {
@@ -2497,10 +2556,6 @@ pub(super) fn build(
                     .is_some_and(|request| request.is_picture(&attachment.id))
         })
     });
-    let design_pictures_pending = manifest
-        .design_request
-        .as_ref()
-        .is_some_and(|request| !request.pictures.is_empty());
     let parent_workspace = manifest
         .side_chat
         .as_ref()
@@ -2525,7 +2580,6 @@ pub(super) fn build(
         directory,
         storage: storage_directory.to_owned(),
         images_pending,
-        design_pictures_pending,
         scratch,
         digest: files::digest(&bytes),
         manifest: String::from_utf8(bytes)
@@ -2945,9 +2999,8 @@ impl Capture {
     /// instruction files (read outside `denied_reads`)
     /// are recorded for the turn: in full on a context's first turn and whenever they differ from
     /// the instructions the context holds; otherwise as a reference (SPEC-020 decision 3). `web`
-    /// is whether the turn's agent may use the web (D6). `image_input` is whether the turn's model
-    /// reads images: a design request's pictures go to it as images only when `Supported`, and
-    /// are otherwise named by path only (SPEC-024 REQ-184.2). What the context holds afterwards is
+    /// is whether the turn's agent may use the web (D6). Generated design pictures are named by
+    /// path for optional viewing, rather than sent as image input. What the context holds afterwards is
     /// kept for [`super::continuity::acknowledged`].
     ///
     /// A side chat's settled fork starts from what the parent's context had received, which the
@@ -2960,7 +3013,6 @@ impl Capture {
         continuing: bool,
         web: bool,
         denied_reads: &[PathBuf],
-        image_input: super::InputSupport,
     ) -> Result<(), WorkbenchError> {
         let mut manifest = self.frozen()?;
         let trigger = manifest.trigger_message().ok_or_else(|| {
@@ -3097,7 +3149,7 @@ impl Capture {
             design_pictures: is_new(&design_pictures_digest, &held.design_pictures_digest),
             design_guide: is_new(&design_guide_digest, &held.design_guide_digest),
             canvas_format: is_new(&canvas_format_digest, &held.canvas_format_digest),
-            design_pictures_as_images: image_input == super::InputSupport::Supported,
+            design_pictures_as_images: false,
             extensions: is_new(&extensions_digest, &held.extensions_digest),
             project: is_new(&project_digest, &held.project_digest),
             side_chat_start,
@@ -3576,13 +3628,7 @@ mod prompt_tests {
         )
         .unwrap();
         capture
-            .write_turn_context(
-                &Continuation::new_context(),
-                false,
-                true,
-                &[],
-                crate::agent::InputSupport::Supported,
-            )
+            .write_turn_context(&Continuation::new_context(), false, true, &[])
             .unwrap();
         let context = capture
             .additional_context(EditingMeans::ConfinedCommands, None)
@@ -3824,13 +3870,7 @@ mod prompt_tests {
         )
         .unwrap();
         capture
-            .write_turn_context(
-                &Continuation::new_context(),
-                false,
-                true,
-                &[],
-                crate::agent::InputSupport::Supported,
-            )
+            .write_turn_context(&Continuation::new_context(), false, true, &[])
             .unwrap();
         assert!(
             capture
@@ -3929,13 +3969,7 @@ mod prompt_tests {
             )
             .unwrap();
             capture
-                .write_turn_context(
-                    &Continuation::new_context(),
-                    false,
-                    false,
-                    &[],
-                    crate::agent::InputSupport::Supported,
-                )
+                .write_turn_context(&Continuation::new_context(), false, false, &[])
                 .unwrap();
             capture
         };
@@ -4062,13 +4096,7 @@ Later.
         )
         .unwrap();
         capture
-            .write_turn_context(
-                &Continuation::new_context(),
-                false,
-                true,
-                &[],
-                crate::agent::InputSupport::Supported,
-            )
+            .write_turn_context(&Continuation::new_context(), false, true, &[])
             .unwrap();
         let context = capture
             .additional_context(EditingMeans::ConfinedCommands, None)
@@ -4151,13 +4179,7 @@ Later.
         )
         .unwrap();
         capture
-            .write_turn_context(
-                &Continuation::new_context(),
-                false,
-                true,
-                &[],
-                crate::agent::InputSupport::Supported,
-            )
+            .write_turn_context(&Continuation::new_context(), false, true, &[])
             .unwrap();
         assert_eq!(
             capture.turn_prompt().unwrap(),
@@ -4196,7 +4218,6 @@ Later.
                 true,
                 true,
                 &[],
-                crate::agent::InputSupport::Supported,
             )
             .unwrap();
         assert!(
@@ -4345,13 +4366,7 @@ Later.
                 ..Continuation::new_context()
             };
             capture
-                .write_turn_context(
-                    &continuation,
-                    continuing,
-                    true,
-                    &[],
-                    crate::agent::InputSupport::Supported,
-                )
+                .write_turn_context(&continuation, continuing, true, &[])
                 .unwrap();
             let text = capture
                 .additional_context(EditingMeans::ConfinedCommands, None)
@@ -4578,13 +4593,7 @@ Later.
         )
         .unwrap();
         capture
-            .write_turn_context(
-                &Continuation::new_context(),
-                false,
-                true,
-                &[],
-                crate::agent::InputSupport::Supported,
-            )
+            .write_turn_context(&Continuation::new_context(), false, true, &[])
             .unwrap();
         let sent = capture
             .additional_context(EditingMeans::ConfinedCommands, None)
@@ -5036,7 +5045,6 @@ Later.
                     continuing,
                     true,
                     &[],
-                    crate::agent::InputSupport::Supported,
                 )
                 .unwrap();
             let context = capture
@@ -5130,7 +5138,6 @@ Later.
                 continuing,
                 web,
                 &[],
-                crate::agent::InputSupport::Supported,
             )
             .unwrap();
         capture
@@ -5819,7 +5826,6 @@ Later.
                 true,
                 true,
                 &[],
-                crate::agent::InputSupport::Supported,
             )
             .unwrap();
         let context = capture
@@ -5882,13 +5888,7 @@ Later.
         )
         .unwrap();
         capture
-            .write_turn_context(
-                &Continuation::new_context(),
-                false,
-                true,
-                &[],
-                crate::agent::InputSupport::Supported,
-            )
+            .write_turn_context(&Continuation::new_context(), false, true, &[])
             .unwrap();
         let context = capture
             .additional_context(EditingMeans::ConfinedCommands, None)
@@ -6102,7 +6102,6 @@ Later.
             true,
             true,
             &[],
-            crate::agent::InputSupport::Supported,
         )
         .unwrap();
         let (context, action) = sent_context(&next);
@@ -6266,13 +6265,7 @@ Later.
         .unwrap();
         side_chat.settle_side_chat_start(fork).unwrap();
         side_chat
-            .write_turn_context(
-                &Continuation::new_context(),
-                false,
-                true,
-                &[],
-                crate::agent::InputSupport::Supported,
-            )
+            .write_turn_context(&Continuation::new_context(), false, true, &[])
             .unwrap();
         let (context, action) = sent_context(&side_chat);
         let instructions = context["peerspec_repository_instructions"]["value"]

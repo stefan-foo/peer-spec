@@ -5,6 +5,7 @@ import { stopAgent } from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
 import { QuestionForm } from "./QuestionForm";
 import { useQuestionSessions } from "./QuestionSessions";
+import { AppViewApprovals } from "./AppViewApproval";
 
 /** Shared answers for the origin run, including a One session worker's questions. */
 export function RunQuestions({ run }: { run: AgentRun | null }) {
@@ -45,6 +46,7 @@ export function RunQuestions({ run }: { run: AgentRun | null }) {
           }}
         />
       ))}
+      <AppViewApprovals run={run} />
     </>
   );
 }

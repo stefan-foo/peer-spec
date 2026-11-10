@@ -205,7 +205,6 @@ pub(in crate::agent) fn turn(
         continuation.thread_id.is_some(),
         web,
         &policy.denied_reads,
-        model.model.image_input,
     )?;
     let text = prompt(capture, stop.cancellation())?;
     let files = attachments(capture, model.model.image_input)?;

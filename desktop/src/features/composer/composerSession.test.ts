@@ -62,6 +62,7 @@ const state: ComposerState = {
   specification_changes_overridden: false,
   specification_changes_locked: null,
   commands_allowed: false,
+  app_screenshots_allowed: false,
   to_notice: null,
   to_unavailable: null,
   agents: [],
@@ -647,7 +648,11 @@ describe("the Access chip", () => {
     let stored = answer;
     host.api.saveComposerPreferences = (_id, chosen) => {
       preferences.push(chosen);
-      stored = { ...stored, commands_allowed: chosen.commands_allowed ?? false };
+      stored = {
+        ...stored,
+        commands_allowed: chosen.commands_allowed ?? false,
+        app_screenshots_allowed: chosen.app_screenshots_allowed ?? false,
+      };
       return Promise.resolve(null);
     };
     host.api.composerStateForDraft = () => Promise.resolve(stored);
@@ -699,6 +704,26 @@ describe("the Access chip", () => {
     // The state read that follows the save describes the stored choice: the allowance stays off.
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(session.getSnapshot().commandsAllowed).toBe(false);
+  });
+
+  it("learns the app screenshot grant from the core and revokes it without altering Full access", async () => {
+    const { session, preferences } = await accessSession({
+      ...state,
+      mode: "full_access",
+      app_screenshots_allowed: true,
+    });
+    expect(session.getSnapshot().appScreenshotsAllowed).toBe(true);
+    await session.save();
+    expect(preferences).toEqual([]);
+    session.turnOffAppScreenshotsAllowed();
+    expect(session.getSnapshot().appScreenshotsAllowed).toBe(false);
+    expect(session.getSnapshot().knownAccess?.app_screenshots_allowed).toBe(true);
+    await session.save();
+    expect(preferences.at(-1)).toMatchObject({ app_screenshots_allowed: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(session.getSnapshot().appScreenshotsAllowed).toBe(false);
+    expect(session.getSnapshot().knownAccess?.app_screenshots_allowed).toBe(false);
+    expect(session.getSnapshot().knownAccess?.mode).toBe("full_access");
   });
 });
 
@@ -858,6 +883,7 @@ describe("the To chip", () => {
       mode: null,
       specification_changes: null,
       commands_allowed: false,
+      app_screenshots_allowed: false,
     });
   });
 

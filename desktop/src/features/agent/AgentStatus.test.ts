@@ -3,7 +3,8 @@ import { act, createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { type Mounted, click, mount, pressKey, query } from "../../components/mountForTest";
-import type { DiscussionInboxRow } from "../../generated/bindings";
+import type { DiscussionInboxRow, PendingAppView } from "../../generated/bindings";
+import { answerAppViewPermission } from "../../ipc/appViews";
 import type { WaitingForYou } from "../home/useWaitingForYou";
 import { AgentStatus } from "./AgentStatus";
 
@@ -29,6 +30,11 @@ vi.mock("../editing/useEditing", () => ({
 vi.mock("../editing/ActivityPresenter", () => ({ useActivityPresenter: () => null }));
 vi.mock("../editing/ActivityPopover", () => ({ ActivityPanel: () => null }));
 vi.mock("./ConversationQuestions", () => ({ ConversationQuestions: () => null }));
+vi.mock("./AppViewApproval", async (original) => ({
+  ...(await original<typeof import("./AppViewApproval")>()),
+  useAppViewApprovals: () => ({ requests: screenshotRequests, failure: null, refresh: refreshScreenshots }),
+}));
+vi.mock("../../ipc/appViews", () => ({ answerAppViewPermission: vi.fn().mockResolvedValue(null) }));
 vi.mock("../../ipc/discussions", () => ({ markDiscussionsRead: vi.fn().mockResolvedValue(undefined) }));
 
 import { markDiscussionsRead } from "../../ipc/discussions";
@@ -74,12 +80,15 @@ const work = row("Working thread", "Working", null);
 const reply = row("Reply thread", "Unread", null, true);
 let state: WaitingForYou;
 let mounted: Mounted | undefined;
+let screenshotRequests: PendingAppView[];
+const refreshScreenshots = vi.fn();
 afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
   vi.clearAllMocks();
 });
 const reset = () => {
+  screenshotRequests = [];
   state = {
     items: [question, review],
     count: 1,
@@ -154,6 +163,49 @@ describe("Agent Status popover", () => {
     expect(query(mounted.container, ".agent-status-button").textContent).toContain("3 working");
     expect(document.activeElement).toBe(button);
     expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("announces a screenshot approval from another chat and lets the person decide it from Agent work", async () => {
+    reset();
+    const onOpen = vi.fn();
+    const status = createElement(AgentStatus, { specificationId: null, onOpen });
+    mounted = mount(status);
+    const { container } = mounted;
+    const button = query(container, ".agent-status-button");
+    button.focus();
+    screenshotRequests = [
+      {
+        request_id: "screenshot-1",
+        run_id: "remote-run",
+        conversation_id: "other-chat",
+        conversation_title: "Review the toolbar",
+        reason: null,
+        state: "AwaitingApproval",
+        can_allow_for_chat: true,
+      },
+    ];
+    mounted.rerender(createElement(AgentStatus, { specificationId: null, onOpen }));
+    expect(query(container, ".agent-status-screenshot-indicator")).toBeDefined();
+    expect(query(container, '[role="status"]').textContent).toBe("1 screenshot approval pending");
+    expect(button.getAttribute("aria-label")).toContain("1 screenshot approval pending");
+    expect(button.textContent).toContain("1 need you");
+    expect(button.textContent).toContain("3 working");
+    expect(document.activeElement).toBe(button);
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+
+    click(button);
+    const card = query(container, 'section[aria-label="Screenshot approvals"] .app-view-approval');
+    expect(card.textContent).toContain("Chat Review the toolbar");
+    const deny = Array.from(card.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent === "Deny",
+    );
+    if (deny === undefined) throw new Error("No Deny button");
+    await act(async () => {
+      click(deny);
+    });
+    expect(answerAppViewPermission).toHaveBeenCalledExactlyOnceWith("screenshot-1", "Deny");
+    expect(refreshScreenshots).toHaveBeenCalledOnce();
     expect(onOpen).not.toHaveBeenCalled();
   });
 });

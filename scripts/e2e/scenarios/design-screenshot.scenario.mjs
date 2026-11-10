@@ -2,7 +2,7 @@
 // Three places sent to your agent post one discussion "3 places" whose message carries one picture of the
 // screen: it is the design's CSS size, a colour sampled in it matches the same point of a window capture,
 // the transcript shows it as a thumbnail named by its screen at the transcript's size, and the fake Codex
-// receives it as a `localImage` holding the same bytes with the design request context. With the debug-only
+// receives its optional file reference without forced image input. With the debug-only
 // capture failure switch (`PEER_SPEC_DEBUG_DESIGN_CAPTURE_FAILURE`) a request is still sent, its message says
 // "No picture of ‹screen›: ‹reason›" and the agent context says the same (needs the fake-codex binary).
 
@@ -18,7 +18,7 @@ import { DESIGN_FRAME, DIALOG, DIALOG_FIELD, SELECT, TRAY, chooseMenuEntry, choo
 
 export const name = "design-screenshot";
 export const description =
-  "a design request's picture: the design's CSS size, a colour that matches a window capture, a thumbnail named by its screen, a localImage for the fake Codex; with the capture failure switch the message and the context say which picture is missing (needs the fake-codex binary)";
+  "a design request keeps its picture and thumbnail locally without automatic image input; capture failures remain explicit (needs the fake-codex binary)";
 
 const MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high"], defaultEffort: "high", inputModalities: ["text", "image"] }];
 /** The `#side` panel's background in the fixture (`#e8eefc`). */
@@ -176,12 +176,16 @@ export async function run(app) {
   check(close(inPicture, inWindow), `The picture's colour ${JSON.stringify(inPicture)} differs from the window's ${JSON.stringify(inWindow)}.`);
   check(close(inPicture, SIDE_COLOUR), `The picture's colour ${JSON.stringify(inPicture)} is not the design's ${JSON.stringify(SIDE_COLOUR)}.`);
 
-  // The fake Codex received the picture as a localImage with the same bytes, and the request context.
+  // The agent gets the request and optional picture references, without generated image input.
   const turn = turnStarts(requests)[0];
   check(JSON.stringify(turn).includes("peerspec_design_request"), "The turn does not carry the design request.");
   const images = turn.params.input.filter((item) => item.type === "localImage");
-  check(images.length === message.design_pictures.length, `The turn input holds ${JSON.stringify(turn.params.input)}; expected one localImage per picture.`);
-  check(images.some((image) => existsSync(image.path) && readFileSync(image.path).equals(bytes)), "No localImage holds the screen picture's bytes.");
+  check(images.length === 0, `The turn received ${images.length} generated pictures without requesting them.`);
+  const context = turn.params.additionalContext?.peerspec_design_request;
+  const requestContext = typeof context?.value === "string" ? JSON.parse(context.value) : null;
+  check(requestContext?.images?.length === message.design_pictures.length &&
+    requestContext.images.every((item) => item.given_as_image === false),
+    `The request context misreports automatic picture delivery: ${JSON.stringify(requestContext)}.`);
 
   // The message shows the thumbnail, named by its screen, at the transcript's size.
   await showPanelList(window);

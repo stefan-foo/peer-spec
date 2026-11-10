@@ -159,7 +159,6 @@ fn capture_for(
             !received.is_empty(),
             true,
             &[],
-            crate::agent::InputSupport::Supported,
         )
         .unwrap();
     capture
@@ -443,13 +442,7 @@ fn a_stored_file_that_no_longer_matches_its_record_stops_the_turn() {
     std::fs::write(&object, b"tampered").unwrap();
     let capture = built(&app, &fixture, &trigger);
     let error = capture
-        .write_turn_context(
-            &Continuation::new_context(),
-            false,
-            true,
-            &[],
-            crate::agent::InputSupport::Supported,
-        )
+        .write_turn_context(&Continuation::new_context(), false, true, &[])
         .unwrap_err();
     assert!(
         matches!(error, WorkbenchError::RecoveryRequired(_)),
@@ -458,64 +451,56 @@ fn a_stored_file_that_no_longer_matches_its_record_stops_the_turn() {
     assert!(!capture.attachments_directory().join("1-a.txt").exists());
 }
 
-/// SPEC-024 REQ-184: a design request's pictures are image input only for a model whose image
-/// input is `Supported`; otherwise the request's entry names them by path with
-/// `given_as_image: false`. The person's own image is input either way (a model that cannot read
-/// it refuses the turn, which `images_pending` decides without the pictures).
+/// Generated pictures remain available by path without automatic image input. An explicit
+/// attachment is still image input, even when its name resembles a generated design picture.
 #[test]
-fn design_pictures_are_image_input_only_for_a_model_that_reads_images() {
-    use crate::agent::InputSupport;
+fn design_pictures_are_optional_while_explicit_images_are_input() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let own = png(320, 200);
     let picture = png(393, 852);
-    let trigger = post_design_request(&app, &fixture, &[("own.png", &own)], &picture);
-    for (support, as_images) in [
-        (InputSupport::Supported, true),
-        (InputSupport::Unsupported, false),
-        (InputSupport::Unknown, false),
-    ] {
-        let capture = built(&app, &fixture, &trigger);
-        assert!(capture.images_pending && capture.design_pictures_pending);
-        capture
-            .write_turn_context(&Continuation::new_context(), false, true, &[], support)
-            .unwrap();
-        let folder = capture.attachments_directory();
-        assert_eq!(
-            std::fs::read(folder.join("2-screen-1.png")).unwrap(),
-            picture
-        );
-        let inputs: Vec<_> = capture
-            .image_inputs()
-            .unwrap()
-            .into_iter()
-            .map(|image| image.name)
-            .collect();
-        let expected: &[&str] = if as_images {
-            &["own.png", "screen-1.png"]
-        } else {
-            &["own.png"]
-        };
-        assert_eq!(inputs, expected, "{support:?}");
-        let context = capture
-            .additional_context(EditingMeans::ConfinedCommands, None)
-            .unwrap();
-        let request = listed(&context, "peerspec_design_request");
-        assert_eq!(
-            request["images"],
-            serde_json::json!([{"path": folder.join("2-screen-1.png"),
+    let trigger = post_design_request(&app, &fixture, &[("screen-1.png", &own)], &picture);
+    let capture = built(&app, &fixture, &trigger);
+    assert!(capture.images_pending);
+    capture
+        .write_turn_context(&Continuation::new_context(), false, true, &[])
+        .unwrap();
+    let folder = capture.attachments_directory();
+    assert_eq!(
+        std::fs::read(folder.join("2-screen-1.png")).unwrap(),
+        picture
+    );
+    let inputs: Vec<_> = capture
+        .image_inputs()
+        .unwrap()
+        .into_iter()
+        .map(|image| image.name)
+        .collect();
+    assert_eq!(inputs, ["screen-1.png"]);
+    assert_eq!(
+        std::fs::read(capture.image_inputs().unwrap()[0].path.clone()).unwrap(),
+        own
+    );
+    let context = capture
+        .additional_context(EditingMeans::ConfinedCommands, None)
+        .unwrap();
+    let request = listed(&context, "peerspec_design_request");
+    let attachment_id = capture.frozen().unwrap().design_request.unwrap().pictures[0]
+        .attachment_id
+        .clone();
+    assert_eq!(
+        request["images"],
+        serde_json::json!([{"attachment_id": attachment_id, "path": folder.join("2-screen-1.png"),
                 "screen": PICTURED_SCREEN, "role": "Request",
                 "shows": "the screen with numbered places and previews",
-                "given_as_image": as_images}]),
-            "{support:?}"
-        );
-        assert_eq!(request["missing_pictures"], serde_json::json!([NO_PICTURE]));
-    }
+                "given_as_image": false}])
+    );
+    assert_eq!(request["missing_pictures"], serde_json::json!([NO_PICTURE]));
 
     // A request with only its pictures holds no image of the person's own: nothing to refuse.
     let pictures_only = post_design_request(&app, &fixture, &[], &picture);
     let capture = built(&app, &fixture, &pictures_only);
-    assert!(!capture.images_pending && capture.design_pictures_pending);
+    assert!(!capture.images_pending);
 }
 
 /// SPEC-024 REQ-184.3: the next turn of the context gives the pictures neither as images nor in a
@@ -526,10 +511,9 @@ fn design_pictures_are_not_given_again_on_the_next_turn() {
     let app = fixture.app();
     let request = post_design_request(&app, &fixture, &[], &png(393, 852));
     let first = capture_for(&app, &fixture, &request, &[]);
-    assert_eq!(first.image_inputs().unwrap().len(), 1);
+    assert!(first.image_inputs().unwrap().is_empty());
     let follow_up = post(&app, &fixture, "Now smaller", &[]);
     let next = capture_for(&app, &fixture, &follow_up, &[(request.as_str(), 1)]);
-    assert!(!next.design_pictures_pending);
     assert!(next.image_inputs().unwrap().is_empty());
     let context = next
         .additional_context(EditingMeans::ConfinedCommands, None)
