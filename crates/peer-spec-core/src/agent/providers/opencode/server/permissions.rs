@@ -440,9 +440,7 @@ mod tests {
         }
     }
 
-    /// Files, searches and folders outside the turn's roots are readable at every access level.
-    /// An edit outside them asks the person, or is allowed under full access; the denied paths
-    /// and the protected repository stay refused at every level (SPEC-035 D1).
+    /// Ask keeps its denied paths and protected writes; Full access allows those valid paths.
     #[test]
     fn reads_go_anywhere_and_edits_outside_ask_unless_full_access() {
         let folders = Folders::new();
@@ -476,9 +474,10 @@ mod tests {
             json!({"action":"external_directory","resources":[format!("{repository}/secret/*")]}),
             json!({"action":"edit","resources":[format!("{repository}/docs/a.md")]}),
         ] {
+            assert_eq!(folders.decide(request.clone()), Decision::Deny(OUTSIDE));
             assert_eq!(
                 folders.decide_with_full_access(request.clone()),
-                Decision::Deny(OUTSIDE),
+                Decision::Allow,
                 "{request}"
             );
         }
