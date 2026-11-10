@@ -2788,6 +2788,7 @@ impl Capture {
         let action = super::instructions::turn_context(&super::instructions::TurnFacts {
             people,
             intent,
+            full_access: self.access.is_full(),
             auto_accept: (manifest.specification_id.is_some()
                 && manifest.in_place.is_none()
                 && intent == AgentActionIntent::RequestEdit)

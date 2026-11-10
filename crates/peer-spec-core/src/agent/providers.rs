@@ -389,10 +389,9 @@ impl ProviderKind {
     }
 
     /// What confines this provider's commands on this OS (SPEC-021 D10, REQ-142), from what the
-    /// core enforces: Codex's turns require Codex's sandbox, checked on request
-    /// (`containment_status`) and refused on Linux, where it is not verified; Claude Code's
-    /// command turns require its sandbox where the OS has one (`platform::command_sandbox`,
-    /// `failIfUnavailable`), and elsewhere its commands are unconfined.
+    /// core enforces for sandboxed modes: Codex's sandbox is checked on request
+    /// (`containment_status`) and unverified on Linux; Claude Code uses its sandbox where
+    /// available. Native exceptions and Full access can run outside those sandboxes.
     pub fn protection(self) -> ProviderProtection {
         match self {
             Self::Codex => match platform::HOST_OS {
@@ -417,18 +416,14 @@ impl ProviderKind {
 }
 
 /// How a turn's agent can change its workspace, as a Request edit turn's instructions state it
-/// (SPEC-016 DD-07, A7). Codex's commands always run in its OS sandbox; a Claude Code turn's means
-/// follow its grant (`claude::invocation::Grant`).
+/// (SPEC-016 DD-07, A7). The provider's launch policy selects the command capabilities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EditingMeans {
     /// The provider's own file-editing tools only; it cannot delete or rename files.
     EditTools,
-    /// Edit tools, and commands whose writes the provider's OS sandbox confines to the
-    /// workspace and the run's scratch.
+    /// Edit tools and normally sandboxed commands. A native approval can allow an exception.
     ConfinedCommands,
-    /// Edit tools, and commands that no sandbox confines (Claude Code on an OS without its
-    /// command sandbox, and OpenCode): only the instructions keep approved commands inside the
-    /// workspace and scratch.
+    /// Edit tools and commands that run with the user's account access.
     UnconfinedCommands,
 }
 

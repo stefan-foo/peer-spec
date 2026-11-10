@@ -114,6 +114,13 @@ pub(in crate::agent) fn compact_context(
     let policy = ContainmentPolicy::for_version(target.policy_version, state.directory())?;
     let web = settings.codex_web;
     let approvals = policy::Approvals::for_turn(place.access);
+    let permissions = policy::Permissions::for_turn(place.access);
+    if place.access.is_full() && target.boundary["requested"][continuity::NATIVE_EXECUTION] != true
+    {
+        return Err(unavailable(
+            "Send a new turn before compacting this Full access context. Its recorded permissions are from an older build.",
+        ));
+    }
     let mcp_servers = place.mcp_servers()?;
     let opened = opening::open(
         state.provider_cache(),
@@ -134,6 +141,7 @@ pub(in crate::agent) fn compact_context(
             policy: &policy,
             network: web,
             approvals,
+            permissions,
             mcp_servers: &mcp_servers,
         },
         stop,
