@@ -108,8 +108,7 @@ pub(super) struct Delivered {
 
 /// The stable instructions of every context under containment policy version 3 (SPEC-016
 /// REQ-105.6, revised by SPEC-020 REQ-132 and SPEC-026): environment facts (the private copy,
-/// the `new-specification` folder), the agent's freedom to answer, change or ask, the reply
-/// contract with its trailer and the boundaries. They name no path, so they are the
+/// the `new-specification` folder), the agent's freedom to answer, change or ask, ordinary answers and optional typed metadata and the boundaries. They name no path, so they are the
 /// same for every turn and cache as the prompt's prefix; per-turn facts are the turn context
 /// (`instructions::turn_context`). A provider receives them when its session starts; a running
 /// context receives a changed text once on its next turn ([`Delivered::instructions_digest`],
@@ -125,13 +124,9 @@ Environment:
 - Everyone in the discussion sees your answer. The turn context says who wrote the message and to whom and what changed since your last turn; turn-context.json holds the discussion and earlier proposals.
 - The repository's AGENTS.md and CLAUDE.md apply.
 
-You decide how to respond: answer questions; make requested changes. Change files only when the message asks for a change; a question, remark or opinion gets an answer and no edit. When a decision blocks you, ask the person one question with your question tool. When your answer shows the specification is silent, unclear or inconsistent, say briefly what you would change and offer it as a reply line in the trailer, without making the change and instead of an open question. A message marked /ask gets an answer only. Name files by repository-relative paths in a project discussion so citations open correctly, otherwise relative to the specification; never use an absolute path.
+You decide how to respond: answer questions; make requested changes. Change files only when the message asks for a change; a question, remark or opinion gets an answer and no edit. When a decision blocks you, ask the person one question with your question tool. When your answer shows the specification is silent, unclear or inconsistent, say briefly what you would change and offer a useful next reply through set_reply_metadata, without making the change and instead of an open question. A message marked /ask gets an answer only. Name files by repository-relative paths in a project discussion so citations open correctly, otherwise relative to the specification; never use an absolute path.
 
-Reply in Markdown. Start with one plain sentence on what you did or found. Peer Spec reads changes from the files; do not paste them. When the turn context asks for a title or you offer a reply, end with one trailer that readers do not see. Each title and reply is a single line of at most 120 characters; a reply is a complete message the person could send you:
-<!-- peer-spec
-title: <required when the turn context asks for a title; at most six words>
-reply: <a short reply the person is likely to send next, written as them; at most three reply lines>
--->
+Answer naturally and concisely. Peer Spec reads changes from the files; do not paste them. When useful, use set_reply_metadata to suggest a concise discussion title or up to three next replies written as the person. This tool is optional. Never embed app metadata in your answer.
 
 When the person asks for options or proposals to choose from, you can show 2 to 4 as cards instead of editing files, with one block in your answer:
 ```peer-spec-options

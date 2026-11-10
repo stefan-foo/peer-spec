@@ -43,7 +43,14 @@ const CONTRIBUTION_POINTS: [&str; 5] = [
     "commands",
 ];
 const COMMAND_KEYS: [&str; 3] = ["name", "description", "instructions"];
-const VIEWER_KEYS: [&str; 5] = ["suffix", "entry", "requests", "preview_methods", "edits"];
+const VIEWER_KEYS: [&str; 6] = [
+    "suffix",
+    "entry",
+    "requests",
+    "preview_methods",
+    "edits",
+    "request_snapshots",
+];
 /// The most methods a viewer may name in `preview_methods`.
 const PREVIEW_METHOD_LIMIT: usize = 16;
 const VALIDATOR_KEYS: [&str; 1] = ["suffix"];
@@ -124,6 +131,7 @@ pub(crate) struct ViewerContribution {
     /// Whether the viewer may change the documents it draws as the person's own change through
     /// its program (`peer-spec/edit`, `edits = true`). Off unless the manifest opts in.
     pub edits: bool,
+    pub request_snapshots: bool,
 }
 
 /// The `[program]` table: one package-relative program path per system it supports.
@@ -133,6 +141,8 @@ pub(crate) struct ViewerContribution {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProgramContribution {
     pub programs: Vec<(String, String)>,
+    /// Opt-in contained request process, currently supported on Windows only.
+    pub request_session: bool,
 }
 
 impl ProgramContribution {
@@ -189,6 +199,8 @@ struct RawViewer {
     preview_methods: Vec<String>,
     #[serde(default)]
     edits: bool,
+    #[serde(default)]
+    request_snapshots: bool,
 }
 
 #[derive(Deserialize)]
@@ -246,6 +258,13 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
                 for entry in entries {
                     if let toml::Value::Table(entry) = entry {
                         require_known_keys(entry, keys, &format!("contributes.{point}"))?;
+                        if point == "viewers"
+                            && entry.get("request_snapshots").is_some_and(|v| !v.is_bool())
+                        {
+                            return Err(invalid(
+                                "contributes.viewers.request_snapshots must be a boolean.",
+                            ));
+                        }
                     }
                 }
             }
@@ -260,7 +279,9 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
         }
     }
     if let Some(toml::Value::Table(program)) = table.get("program") {
-        require_known_keys(program, &PROGRAM_SYSTEMS, "program")?;
+        let mut keys = PROGRAM_SYSTEMS.to_vec();
+        keys.push("request_mode");
+        require_known_keys(program, &keys, "program")?;
     }
     // Checked above; the typed form holds only what the version-1 schema describes.
     table.remove("schema_version");
@@ -322,6 +343,7 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
             requests: viewer.requests,
             preview_methods,
             edits: viewer.edits,
+            request_snapshots: viewer.request_snapshots,
         });
     }
     let mut validators: Vec<String> = Vec::new();
@@ -445,7 +467,16 @@ fn require_known_keys(
 
 /// Checks the `[program]` table, whose keys were checked against [`PROGRAM_SYSTEMS`]: at least one
 /// program, each a path string that passes the package entry-name rule.
-fn require_program(table: toml::Table) -> Result<ProgramContribution, WorkbenchError> {
+fn require_program(mut table: toml::Table) -> Result<ProgramContribution, WorkbenchError> {
+    let request_session = match table.remove("request_mode") {
+        None => false,
+        Some(toml::Value::String(value)) if value == "session" => true,
+        Some(_) => {
+            return Err(invalid(
+                "program.request_mode must be \"session\" when present.",
+            ));
+        }
+    };
     let mut programs = Vec::with_capacity(table.len());
     for (system, path) in table {
         let toml::Value::String(path) = path else {
@@ -459,7 +490,10 @@ fn require_program(table: toml::Table) -> Result<ProgramContribution, WorkbenchE
             "[program] needs a program for at least one of windows-x86_64, macos-aarch64 and linux-x86_64.",
         ));
     }
-    Ok(ProgramContribution { programs })
+    Ok(ProgramContribution {
+        programs,
+        request_session,
+    })
 }
 
 /// Refuses an extension id outside `^[a-z0-9][a-z0-9-]{0,63}$`.

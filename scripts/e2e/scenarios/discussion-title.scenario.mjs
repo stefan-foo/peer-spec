@@ -1,5 +1,5 @@
 // SPEC-026 D16 (SCN-432) on the real window: a discussion titled from its first message is
-// retitled by the title in the first reply's hidden trailer; after the person renames it, the title
+// retitled by the title in the first reply's typed metadata tool; after the person renames it, the title
 // of a later reply is ignored. Needs fake-codex.exe.
 
 import { StepFailure } from "../window.mjs";
@@ -9,11 +9,11 @@ import { TRANSCRIPT, fixtureSpecification, openDiscussionRow, sendMessage, trans
 
 export const name = "discussion-title";
 export const description =
-  "a new discussion is retitled by the first reply's trailer title; a person's rename is never replaced by a later reply's title";
+  "a new discussion is retitled by the first reply's metadata title; a person's rename is never replaced by a later reply's title";
 
 const QUESTION = "can you check the retry rules? they seem too long for the last attempt";
 const TITLE = "Retry rules review";
-const ANSWER = `The last attempt waits too long.\n\n<!-- peer-spec\ntitle: ${TITLE}\n-->`;
+const ANSWER = "The last attempt waits too long.";
 const RENAMED = "My own name";
 
 /** The specification's discussions as the core lists them: id, title and agent message count. */
@@ -29,7 +29,7 @@ export async function run(app) {
   const { window } = app;
   await addFixtureProject(app);
   const specification = await fixtureSpecification(window);
-  await installFakeProvider(app, ANSWER);
+  await installFakeProvider(app, ANSWER, { workspaceSteps: [{ mcp_call: { server: "peerspec", tool: "set_reply_metadata", arguments: { title: TITLE } } }] });
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
   await ask(window, specification.id, QUESTION);
   await openDiscussionRow(window, QUESTION);
@@ -43,8 +43,8 @@ export async function run(app) {
     throw new StepFailure(`${error.message} The discussion reads ${JSON.stringify(await discussions(window, specification.id))}.`);
   });
   await transcriptShows(window, "The last attempt waits too long.");
-  const trailer = await window.evaluateInFrame(TRANSCRIPT, `/peer-spec|title:|<!--/.test(document.body.innerText)`);
-  if (trailer) throw new StepFailure("The transcript shows the trailer's text.");
+  const metadataInAnswer = await window.evaluateInFrame(TRANSCRIPT, `/peer-spec|title:|<!--/.test(document.body.innerText)`);
+  if (metadataInAnswer) throw new StepFailure("The transcript shows app metadata in the answer.");
   await window.waitUntil("the panel to show the new title", async () => window.evaluate(`document.querySelector('#shell-panel')?.innerText.includes(${JSON.stringify(TITLE)}) ?? false`), { timeout: 30_000 });
   await window.screenshot("01-retitled");
 

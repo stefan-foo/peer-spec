@@ -528,8 +528,10 @@ fn mcp_config(servers: &[McpServer]) -> Value {
         .iter()
         .map(|server| {
             let entry = match &server.transport {
-                McpTransport::Stdio { command, args } => {
-                    json!({"type": "stdio", "command": command, "args": args})
+                McpTransport::Stdio { command, args, host_url } => {
+                    let mut entry = json!({"type": "stdio", "command": command, "args": args});
+                    if let Some(url) = host_url { entry["env"] = json!({"PEER_SPEC_TOOLS_URL": url, "PEER_SPEC_TOOLS_TOKEN": "${PEER_SPEC_TOOLS_TOKEN}"}); }
+                    entry
                 }
                 McpTransport::Http { url, .. } => json!({
                     "type": "http",

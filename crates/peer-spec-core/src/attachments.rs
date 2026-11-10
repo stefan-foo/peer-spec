@@ -127,7 +127,17 @@ pub(crate) const REFERENCED_ATTACHMENTS: &str = "
     UNION ALL
     SELECT digest,media_type,
            CASE media_type WHEN 'image/jpeg' THEN 'design.jpg' ELSE 'design.png' END
-    FROM agent_looks";
+    FROM agent_looks
+    UNION ALL
+    SELECT json_extract(context,'$.snapshot.digest'),json_extract(context,'$.snapshot.media_type'),'viewer.png'
+    FROM message_viewer_contexts WHERE json_extract(context,'$.snapshot.state')='captured'
+    UNION ALL
+    SELECT json_extract(context,'$.snapshot.digest'),json_extract(context,'$.snapshot.media_type'),'viewer.png'
+    FROM follow_up_viewer_contexts WHERE json_extract(context,'$.snapshot.state')='captured'
+    UNION ALL
+    SELECT json_extract(v.context,'$.snapshot.digest'),json_extract(v.context,'$.snapshot.media_type'),'viewer.png'
+    FROM draft_viewer_contexts v JOIN drafts d ON d.id=v.draft_id AND d.revision=v.revision
+    WHERE json_extract(v.context,'$.snapshot.state')='captured'";
 
 /// One attached file as a draft, message or follow-up lists it. Immutable: the same record (same
 /// `id`) follows the file from the draft to the message it was posted with.

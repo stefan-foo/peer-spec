@@ -40,6 +40,8 @@ mod preferences;
 mod program;
 mod registry;
 mod review_preview;
+pub(crate) mod sessions;
+pub(crate) mod snapshots;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod validation;
@@ -131,6 +133,9 @@ pub struct PluginViewer {
     /// (`own_changes::refusal`). Decided for a read document ([`crate::DocumentSnapshot::viewer`]);
     /// false in inventories and on the review page.
     pub edits: bool,
+    /// Saves this viewer at request time for optional agent inspection. No desktop access.
+    #[serde(default)]
+    pub request_snapshots: bool,
 }
 
 /// An active program extension, as viewer requests, validation and agent runs use it
@@ -145,6 +150,7 @@ pub(crate) struct ActiveProgram {
     pub program: PathBuf,
     /// Whether its program serves agent tools over MCP (`<program> mcp --root <dir>`).
     pub agent_tools: bool,
+    pub request_session: bool,
     /// The note added to agent turns, plain text of 1 to 1,000 characters.
     pub agent_note: Option<String>,
 }
@@ -212,6 +218,7 @@ impl Claims {
                         entry: viewer.entry.clone(),
                         requests: viewer.requests,
                         edits: false,
+                        request_snapshots: viewer.request_snapshots,
                     },
                     preview_methods: viewer.preview_methods.clone(),
                     edits: viewer.edits,
@@ -238,6 +245,7 @@ impl Claims {
                     id: manifest.id.clone(),
                     name: manifest.name.clone(),
                     checksum: entry.checksum.clone(),
+                    request_session: manifest.program.as_ref().is_some_and(|p| p.request_session),
                     program: program.split('/').fold(
                         registry::installed_folder(directory, &manifest.id),
                         |path, part| path.join(part),
@@ -633,6 +641,8 @@ impl Workbench {
         let staging = WorkFolder::create(&plugins, "staging")?;
         package.extract(&staging.path)?;
 
+        let _paused = self.core.plugin_sessions().pause(&package.manifest.id);
+
         let state = self.writer()?;
         let mut saved = registry::load(directory)?;
         let manifest = package.manifest;
@@ -707,6 +717,7 @@ impl Workbench {
         plugin_id: &str,
         enabled: bool,
     ) -> Result<InstalledPlugin, WorkbenchError> {
+        let _paused = self.core.plugin_sessions().pause(plugin_id);
         let state = self.writer()?;
         let directory = self.core.directory();
         let mut saved = registry::load(directory)?;
@@ -748,6 +759,7 @@ impl Workbench {
     /// that is already gone is fine; an unknown id is [`WorkbenchError::NotFound`]. Publishes
     /// `SettingsChanged { area: Plugins }`.
     pub fn uninstall_plugin(&self, plugin_id: &str) -> Result<(), WorkbenchError> {
+        let _paused = self.core.plugin_sessions().pause(plugin_id);
         let state = self.writer()?;
         let directory = self.core.directory();
         let mut saved = registry::load(directory)?;
@@ -893,7 +905,7 @@ impl Workbench {
             )));
         }
         ask_viewer_program(
-            self.core.directory(),
+            &self.core,
             &program,
             method,
             params,
@@ -948,7 +960,7 @@ impl Workbench {
 /// request or edit) and returns its result. Errors: the error the program answered, as
 /// [`WorkbenchError::InvalidInput`] with its message; those of [`program::request`].
 fn ask_viewer_program(
-    directory: &Path,
+    core: &CoreState,
     program: &ActiveProgram,
     method: &str,
     params: &serde_json::Value,
@@ -956,14 +968,102 @@ fn ask_viewer_program(
     source: &str,
     cancellation: &Cancellation,
 ) -> Result<serde_json::Value, WorkbenchError> {
-    match program::request(
-        directory,
-        program,
+    let answer = if program.request_session {
+        let request = serde_json::json!({ "version": 1, "method": method, "params": params,
+            "document": { "path": path, "source": source } });
+        if serde_json::to_vec(&request)?.len() > program::REQUEST_LIMIT {
+            return Err(WorkbenchError::Limit(
+                "The extension request is larger than 8 MiB.".into(),
+            ));
+        }
+        core.plugin_sessions()
+            .request(core, program, request, cancellation)?
+    } else {
+        program::request(
+            core.directory(),
+            program,
+            method,
+            params,
+            Some(program::RequestDocument { path, source }),
+            cancellation,
+        )?
+    };
+    match answer {
+        program::Answer::Result(result) => Ok(result),
+        program::Answer::Error(message) => Err(WorkbenchError::InvalidInput(message)),
+    }
+}
+
+/// A selected extension's agent tools route background rendering through the same owner as
+/// the viewer. Source comes from the authenticated turn's folder, never tool-supplied bytes.
+pub(crate) fn session_agent_request(
+    core: &CoreState,
+    turn: &crate::agent::tools::LiveTurn,
+    value: &serde_json::Value,
+) -> Result<serde_json::Value, WorkbenchError> {
+    let id = value["plugin_id"]
+        .as_str()
+        .ok_or_else(|| WorkbenchError::InvalidInput("A plugin id is required.".into()))?;
+    if !turn.plugin_sessions.iter().any(|allowed| allowed == id) {
+        return Err(WorkbenchError::InvalidInput(
+            "This extension is not active for the current turn.".into(),
+        ));
+    }
+    let claims = core.plugin_claims()?;
+    let program = claims
+        .program(id)
+        .filter(|p| p.request_session)
+        .ok_or_else(|| {
+            WorkbenchError::Unavailable("The extension session is no longer available.".into())
+        })?;
+    let method = value["method"]
+        .as_str()
+        .ok_or_else(|| WorkbenchError::InvalidInput("A render method is required.".into()))?;
+    if !matches!(
         method,
-        params,
-        Some(program::RequestDocument { path, source }),
-        cancellation,
-    )? {
+        "render.start" | "render.status" | "render.cancel" | "render.image"
+    ) {
+        return Err(WorkbenchError::InvalidInput(
+            "Only render start, status, image and cancellation are available to this bridge."
+                .into(),
+        ));
+    }
+    let params = &value["params"];
+    require_request(method, params)?;
+    let document = if method == "render.start" {
+        let relative = value["path"]
+            .as_str()
+            .ok_or_else(|| WorkbenchError::InvalidInput("A document path is required.".into()))?;
+        let path = crate::spec_path::SpecPath::parse(relative)?;
+        if !claims
+            .viewer(path.as_str())
+            .is_some_and(|v| v.plugin_id == id)
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "The extension does not own this document type.".into(),
+            ));
+        }
+        let root = files::open_root(&turn.folder, None)?;
+        let bytes = files::read_verified_with_cancellation(
+            &root,
+            &path,
+            2 * 1024 * 1024,
+            &turn.cancellation,
+        )?;
+        let source = String::from_utf8(bytes)
+            .map_err(|_| WorkbenchError::InvalidInput("The document is not UTF-8.".into()))?;
+        Some(serde_json::json!({"path":path.as_str(),"source":source}))
+    } else {
+        None
+    };
+    let mut request = serde_json::json!({"version":1,"method":method,"params":params});
+    if let Some(document) = document {
+        request["document"] = document;
+    }
+    match core
+        .plugin_sessions()
+        .request(core, program, request, &turn.cancellation)?
+    {
         program::Answer::Result(result) => Ok(result),
         program::Answer::Error(message) => Err(WorkbenchError::InvalidInput(message)),
     }

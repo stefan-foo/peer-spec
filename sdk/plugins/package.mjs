@@ -29,7 +29,7 @@ const SUFFIX_PATTERN = /^\.[a-z0-9._-]+$/;
 const CONTROL_CHARACTER = /\p{Cc}/u;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const TOP_LEVEL_KEYS = ["schema_version", "id", "name", "version", "publisher", "description", "kind"];
-const VIEWER_KEYS = ["suffix", "entry", "requests", "preview_methods", "edits"];
+const VIEWER_KEYS = ["suffix", "entry", "requests", "preview_methods", "edits", "request_snapshots"];
 // As the core: valid request methods, at most 16, none twice.
 const METHOD_PATTERN = /^[a-z][a-z0-9_.-]{0,63}$/;
 const MAX_PREVIEW_METHODS = 16;
@@ -310,9 +310,12 @@ export function validateManifest(parsed, packagePaths) {
 
   let program = null;
   if (programTable !== null) {
-    unknownKeys(programTable, PROGRAM_SYSTEMS, "[program]");
+    unknownKeys(programTable, [...PROGRAM_SYSTEMS, "request_mode"], "[program]");
+    if (programTable.values.has("request_mode") && programTable.values.get("request_mode") !== "session") {
+      problems.push('program.request_mode must be "session" when present');
+    }
     const programs = [...programTable.values].filter(([system]) => PROGRAM_SYSTEMS.includes(system));
-    if (programs.length === 0 && programTable.values.size === 0) {
+    if (programs.length === 0) {
       problems.push(`[program] needs a program for at least one of ${PROGRAM_SYSTEMS.join(", ")}`);
     }
     for (const [system, path] of programs) {
@@ -340,6 +343,9 @@ export function validateManifest(parsed, packagePaths) {
     }
     if (table.values.has("requests") && typeof table.values.get("requests") !== "boolean") {
       problems.push(`"requests" in [[contributes.viewers]] (line ${table.line}) must be true or false`);
+    }
+    if (table.values.has("request_snapshots") && typeof table.values.get("request_snapshots") !== "boolean") {
+      problems.push(`"request_snapshots" in [[contributes.viewers]] (line ${table.line}) must be true or false`);
     }
     if (table.values.has("edits") && typeof table.values.get("edits") !== "boolean") {
       problems.push(`"edits" in [[contributes.viewers]] (line ${table.line}) must be true or false`);

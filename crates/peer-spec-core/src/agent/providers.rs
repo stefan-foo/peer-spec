@@ -20,7 +20,6 @@ pub(super) mod codex;
 #[cfg(test)]
 pub(super) mod fake;
 pub(super) mod opencode;
-pub(super) mod process;
 pub(super) mod program_identity;
 
 use super::sign_in::AccountAdapter;
