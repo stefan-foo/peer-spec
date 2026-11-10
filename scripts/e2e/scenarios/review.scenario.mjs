@@ -23,6 +23,7 @@ export const description =
 const OVERVIEW = "main.reader .reader-overview";
 const SCROLLER = "main.reader .content-surface-scroller";
 const CHANGE_DOTS = ".document-bar .file-strip .file-strip-change-dot";
+const EXCLUDED_FILE = "sitemap.xml";
 
 export async function run(app) {
   await addFixtureProject(app);
@@ -36,12 +37,25 @@ export async function run(app) {
     const snapshot = await invoke(app.window, "read_document", { specification_id: specification.id, relative_path });
     return { relative_path, expected_revision: snapshot.revision, after_source: snapshot.source + "\n## Review fixture\n\nAccepted in place.\n" };
   }));
-  // The provider changes both files in the turn's workspace; the core derives the proposal.
-  await installFakeProvider(app, "Exercise in-place review with disposable source files.\n\nFixture suggestions ready for review.", { workspaceSteps: edits.map((edit) => ({ write: { path: edit.relative_path, contents: edit.after_source } })) });
-  await requestEdit(app.window, specification.id, "Suggest the fixture changes for in-place review.", "Review fixture");
+  // The core derives a proposal for the two documents and records the excluded file separately.
+  await installFakeProvider(app, "Exercise in-place review with disposable source files.\n\nFixture suggestions ready for review.", {
+    workspaceSteps: [
+      ...edits.map((edit) => ({ write: { path: edit.relative_path, contents: edit.after_source } })),
+      { write: { path: EXCLUDED_FILE, contents: "<urlset/>" } },
+    ],
+  });
+  const { runId } = await requestEdit(app.window, specification.id, "Suggest the fixture changes for in-place review.", "Review fixture");
+  const run = await invoke(app.window, "agent_run", { run_id: runId });
+  if (!run.excluded_files?.some((file) => file.relative_path === EXCLUDED_FILE && file.reason === "NotText")) {
+    throw new StepFailure(`The fixture did not exclude ${EXCLUDED_FILE} from the suggestion.`);
+  }
   // The change is a card in the discussion's thread; the document shows nothing of it (D8).
   await openRequestThread(app.window, "Review fixture");
   await expectCard(app.window);
+  const thread = await app.window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)}).textContent`);
+  if (thread.includes("Not included in the suggestion") || thread.includes(EXCLUDED_FILE)) {
+    throw new StepFailure("The discussion shows a file left out of the suggestion.");
+  }
   await expectDocumentShowsNoChanges(app.window);
   await app.window.screenshot("00-change-card");
   await reviewInDocument(app.window, "requirements.md");

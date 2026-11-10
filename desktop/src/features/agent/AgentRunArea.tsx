@@ -9,7 +9,7 @@ import { useQuestionSessions } from "./QuestionSessions";
 import { isActiveStatus, isProvisionalPlaceholder } from "./runPresentation";
 
 import "./agent.css";
-import { WorkspaceResult } from "./WorkspaceResult";
+import { WorkspaceNotices } from "./WorkspaceNotices";
 import { AppViewApprovals } from "./AppViewApproval";
 
 /** The tallest the streamed provisional answer grows before it scrolls (`agent.md` §5). */
@@ -73,7 +73,7 @@ export function AgentRunArea({
       )}
       {shown !== null && (
         <>
-          <WorkspaceResult run={shown} />
+          <WorkspaceNotices notes={shown.workspace_notes ?? []} />
           {/* A stopped turn keeps its partial answer in its transcript line instead. */}
           {!active &&
             shown.status !== "Completed" &&
