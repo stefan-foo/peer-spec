@@ -21,10 +21,10 @@ const EMPTY_REPLY_RATIONALE: &str = "The agent changed files but its reply had n
 
 /// A completed turn's decoded final message: the Markdown reply of an ordinary or project turn,
 /// or a reply with no text.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum FinalOutput {
     Reply(Reply),
-    /// An ordinary or project turn's reply had no text once its trailer was removed
+    /// An ordinary or project turn's reply had no text
     /// ([`ReplyError::Empty`]). Its commit still derives the change the turn's folders hold as a
     /// reviewable proposal with [`EMPTY_REPLY_RATIONALE`], posts no answer and fails the run with
     /// the empty-reply error (REQ-149.3): the changes are kept and the next turn starts from them.
@@ -54,6 +54,16 @@ impl FinalOutput {
     /// Commits the answer and any private-copy proposal. Direct project changes are already on
     /// disk; historical creation captures publish their retained staging-folder proposal.
     pub(crate) fn commit(&self, core: &CoreState, run: &AgentRun) -> Result<(), WorkbenchError> {
+        let metadata = super::reply_metadata::freeze(core, &run.run_id)?;
+        let mut output = self.clone();
+        if let Self::Reply(reply) = &mut output {
+            reply.title = metadata.title;
+            reply.suggested_replies = metadata.suggested_replies;
+        }
+        output.commit_frozen(core, run)
+    }
+
+    fn commit_frozen(&self, core: &CoreState, run: &AgentRun) -> Result<(), WorkbenchError> {
         match self {
             Self::Reply(_) | Self::EmptyReply
                 if run.project_id.is_some() && {
@@ -236,7 +246,7 @@ fn commit_creation(
     completed.provisional_text = output.answer().to_owned();
     completed.error = None;
     completed.excluded_files = excluded;
-    completed.trailer_issue = output.reply().and_then(|reply| reply.trailer_issue.clone());
+    completed.trailer_issue = None;
     persistence::save(&tx, &completed)?;
     let id = prepared
         .map(|prepared| crate::review::creation::publish_prepared(&tx, prepared))
@@ -434,7 +444,7 @@ pub(super) fn commit(
         completed.provisional_text = output.answer().to_owned();
         completed.error = None;
         completed.question_request = None;
-        completed.trailer_issue = output.reply().and_then(|reply| reply.trailer_issue.clone());
+        completed.trailer_issue = None;
         // Keep cancellation and provider capacity through automatic source admission.
         if applies_automatically {
             completed.status = AgentRunStatus::Applying;
@@ -1139,7 +1149,7 @@ mod tests {
     }
 
     #[test]
-    fn final_answer_streams_without_its_trailer() {
+    fn final_answer_streams_without_parsing_comments() {
         let mut output = OutputStream::default();
         output
             .started(&json!({"id":"commentary","phase":"commentary","text":""}))
@@ -1156,7 +1166,7 @@ mod tests {
         assert_eq!(output.provisional(), "Rea");
         assert!(output.finish().is_err());
         output.delta("final", "dy\n\n<!-- peer-spec\ntit").unwrap();
-        assert_eq!(output.provisional(), "Ready");
+        assert_eq!(output.provisional(), "Ready\n\n<!-- peer-spec\ntit");
         let text = "Ready\n\n<!-- peer-spec\ntitle: Ready state\n-->";
         output
             .completed(&json!({"id":"final","phase":"final_answer","text":text}))
@@ -1164,8 +1174,8 @@ mod tests {
         let FinalOutput::Reply(reply) = output.finish().unwrap() else {
             panic!("a reply");
         };
-        assert_eq!(reply.answer, "Ready");
-        assert_eq!(reply.title.as_deref(), Some("Ready state"));
+        assert_eq!(reply.answer, text);
+        assert_eq!(reply.title, None);
         assert!(
             output
                 .completed(&json!({"id":"other-final","phase":"final_answer","text":"Other"}))
@@ -1176,15 +1186,12 @@ mod tests {
             .completed(&json!({"id":"unknown","phase":null,"text":"Ready"}))
             .unwrap();
         assert!(unknown.finish().is_err());
-        assert_eq!(
-            unknown.provisional(),
-            "Preparing response and suggested changes…"
-        );
+        assert_eq!(unknown.provisional(), "");
     }
 
     #[test]
     fn empty_oversized_and_off_contract_results_cannot_become_answers() {
-        for text in ["", "  \n", "<!-- peer-spec\ntitle: Only a title\n-->"] {
+        for text in ["", "  \n"] {
             assert!(
                 matches!(FinalOutput::parse(text), Ok(FinalOutput::EmptyReply)),
                 "{text:?}"
@@ -1257,7 +1264,7 @@ mod tests {
         let app = fixture.app();
         let run = active(&fixture, &app);
         fixture.edit_workspace(&app, &run);
-        let output = FinalOutput::parse("<!-- peer-spec\nreply: Yes\n-->").unwrap();
+        let output = FinalOutput::parse(" \n").unwrap();
         commit(&app.core, &run, &output).unwrap();
         let ended = app.agent_run(&run.run_id).unwrap();
         assert_eq!(ended.status, AgentRunStatus::Failed);
@@ -1566,11 +1573,11 @@ mod tests {
 
     /// REQ-101.6: the result carries no edits and no predecessor; naming either is off-contract,
     /// and the provider schema has no place for them.
-    /// SPEC-026 D15, D16: the trailer's title names the discussion only while its title is
+    /// Optional typed metadata names the discussion only while its title is
     /// provisional, and its suggested replies are kept on the answer; neither shows in the text.
     #[test]
-    fn a_reply_trailer_titles_a_provisional_discussion_and_keeps_its_replies() {
-        let text = "Answered.\n\n<!-- peer-spec\ntitle: Retry rules\nreply: Shorten it\n-->";
+    fn typed_metadata_titles_only_provisional_discussions_and_keeps_replies() {
+        let text = "Answered.";
         for (origin, expected) in [("fallback", "Retry rules"), ("user", "Chosen title")] {
             let fixture = ProposalFixture::new();
             let app = fixture.app();
@@ -1585,6 +1592,20 @@ mod tests {
                     params![fixture.conversation_id, origin],
                 )
                 .unwrap();
+            let turn = super::super::tools::LiveTurn {
+                run_id: run.run_id.clone(),
+                specification_id: run.specification_id.clone(),
+                folder: std::path::PathBuf::new(),
+                viewport: None,
+                plugin_sessions: Vec::new(),
+                cancellation: crate::Cancellation::new(),
+            };
+            super::super::reply_metadata::set(
+                &app.core,
+                &turn,
+                &json!({"title":"Retry rules","suggested_replies":["Shorten it"]}),
+            )
+            .unwrap();
             FinalOutput::parse(text)
                 .unwrap()
                 .commit(&app.core, &run)
@@ -1603,6 +1624,10 @@ mod tests {
                 .unwrap();
             assert_eq!(answer.body, "Answered.");
             assert_eq!(answer.suggested_replies, ["Shorten it"]);
+            assert!(
+                super::super::reply_metadata::set(&app.core, &turn, &json!({"title":"Late"}))
+                    .is_err()
+            );
         }
     }
 }

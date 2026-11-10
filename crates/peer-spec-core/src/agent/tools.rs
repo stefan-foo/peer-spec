@@ -29,6 +29,7 @@
 //! [`PeerSpecTools::hold`]; the tools call into `design::look`.
 
 mod http;
+pub(crate) mod view;
 
 use super::extensions::{McpServer, McpTransport};
 use crate::execution::recover_lock;
@@ -47,6 +48,7 @@ use std::time::Duration;
 pub(crate) const SERVER_NAME: &str = "peerspec";
 /// The tool that renders a design screen for the agent (`design::look`).
 pub(crate) const LOOK_TOOL: &str = "look_at_design";
+pub(crate) const VIEW_TOOL: &str = "look_at_view";
 /// [`LOOK_TOOL`] as Claude Code names it (`mcp__<server>__<tool>`).
 pub(crate) const CLAUDE_LOOK_TOOL: &str = "mcp__peerspec__look_at_design";
 /// [`LOOK_TOOL`] as OpenCode names it over ACP (`<server>_<tool>`, probe `mcp-probes.md`).
@@ -63,12 +65,13 @@ const WAKE_TIMEOUT: Duration = Duration::from_secs(1);
 #[derive(Clone, Debug)]
 pub(crate) struct LiveTurn {
     pub run_id: String,
-    pub specification_id: String,
+    pub specification_id: Option<String>,
     /// The folder the turn's agent works in: its private copy of the specification folder, or the
     /// specification folder itself for an in-place turn.
     pub folder: PathBuf,
     /// The design request's viewport the turn acts on, if any: the default size of a look.
     pub viewport: Option<(u32, u32)>,
+    pub plugin_sessions: Vec<String>,
     pub cancellation: Cancellation,
 }
 
@@ -373,14 +376,52 @@ fn dispatch(core: &CoreState, token: &str, message: &Value) -> Option<Value> {
             })
         }
         Some("ping") => json!({}),
-        Some("tools/list") => json!({"tools": [look_tool()]}),
+        Some("extensions/request") => match core
+            .peer_spec_tools()
+            .live_turn(token)
+            .map_err(str::to_owned)
+            .and_then(|turn| {
+                crate::plugins::session_agent_request(core, &turn, params)
+                    .map_err(|e| e.to_string())
+            }) {
+            Ok(result) => json!({"result": result}),
+            Err(message) => json!({"error": {"message": message}}),
+        },
+        Some("tools/list") => json!({"tools": [look_tool(), view_tool(), metadata_tool()]}),
         Some("tools/call") => match params["name"].as_str() {
+            Some("set_reply_metadata") => match core
+                .peer_spec_tools()
+                .live_turn(token)
+                .map_err(str::to_owned)
+                .and_then(|turn| {
+                    super::reply_metadata::set(core, &turn, &params["arguments"])
+                        .map_err(|e| e.to_string())
+                }) {
+                Ok(result) => result,
+                Err(message) => json!({"content":[{"type":"text","text":message}],"isError":true}),
+            },
             Some(LOOK_TOOL) => call_look(core, token, &params["arguments"]),
+            Some(VIEW_TOOL) => match core
+                .peer_spec_tools()
+                .live_turn(token)
+                .map_err(str::to_owned)
+                .and_then(|turn| {
+                    view::look(core, &turn, &params["arguments"]).map_err(|e| e.to_string())
+                }) {
+                Ok(result) => result,
+                Err(message) => json!({"content":[{"type":"text","text":message}],"isError":true}),
+            },
             _ => return Some(error(id, -32602, "Unknown tool")),
         },
         _ => return Some(error(id, -32601, "Method not found")),
     };
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+fn metadata_tool() -> Value {
+    use super::reply_metadata::{REPLY_COUNT, REPLY_LIMIT, TITLE_LIMIT};
+    json!({"name":"set_reply_metadata","description":"Optionally set a concise discussion title or up to three useful next replies written as the user. Replaces earlier hints for this turn. Keep your answer as ordinary text; no metadata wrapper is needed.",
+        "inputSchema":{"type":"object","properties":{"title":{"type":"string","maxLength":TITLE_LIMIT},"suggested_replies":{"type":"array","maxItems":REPLY_COUNT,"items":{"type":"string","maxLength":REPLY_LIMIT}}},"additionalProperties":false}})
 }
 
 /// The `tools/list` entry of [`LOOK_TOOL`]. Its description is the agent's guidance on when to
@@ -403,6 +444,13 @@ fn look_tool() -> Value {
         },
         "annotations": {"readOnlyHint": true, "openWorldHint": false},
     })
+}
+
+fn view_tool() -> Value {
+    json!({"name":VIEW_TOOL,"title":"Look at the requested view",
+        "description":"Shows the private viewer image captured when the person sent a request. Use a snapshot_id from that request's viewer context when seeing what the person saw would help. Optional: structured facts and ordinary conversation do not require an image. This is historical visual evidence, not a live desktop screenshot or a new render.",
+        "inputSchema":{"type":"object","properties":{"snapshot_id":{"type":"string"}},"required":["snapshot_id"],"additionalProperties":false},
+        "annotations":{"readOnlyHint":true,"openWorldHint":false}})
 }
 
 /// The `tools/call` result of a look of the live turn of `token`: the picture and "‹screen› at

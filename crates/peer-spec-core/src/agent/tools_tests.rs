@@ -137,7 +137,10 @@ fn the_server_speaks_json_rpc_over_post_only_with_the_contexts_token_from_loopba
         json!({"jsonrpc":"2.0","id":4,"method":"tools/list"}),
     );
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 1);
+    assert_eq!(tools.len(), 3);
+    assert_eq!(tools[2]["name"], "set_reply_metadata");
+    assert_eq!(tools[1]["name"], VIEW_TOOL);
+    assert_eq!(tools[1]["inputSchema"]["required"], json!(["snapshot_id"]));
     assert_eq!(tools[0]["name"], LOOK_TOOL);
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[0]["inputSchema"]["required"], json!(["screen"]));
@@ -224,9 +227,10 @@ fn a_tool_call_acts_for_the_contexts_single_live_turn_only() {
     );
     let turn = |run_id: &str| LiveTurn {
         run_id: run_id.into(),
-        specification_id: fixture.specification_id.clone(),
+        specification_id: Some(fixture.specification_id.clone()),
         folder: fixture.root.join("spec"),
         viewport: None,
+        plugin_sessions: Vec::new(),
         cancellation: Cancellation::new(),
     };
     {

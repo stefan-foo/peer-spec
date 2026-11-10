@@ -45,9 +45,10 @@ impl Looking {
         let cancellation = Cancellation::new();
         let turn = LiveTurn {
             run_id: fixture.run_id.clone(),
-            specification_id: fixture.specification_id.clone(),
+            specification_id: Some(fixture.specification_id.clone()),
             folder,
             viewport,
+            plugin_sessions: Vec::new(),
             cancellation: cancellation.clone(),
         };
         Self {

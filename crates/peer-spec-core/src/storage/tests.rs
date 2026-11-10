@@ -3925,3 +3925,54 @@ fn schema_52_upgrade_keeps_authored_messages_and_adds_empty_viewer_contexts() {
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 51).unwrap(), StoreGeneration::Newer);
 }
+
+/// New image provenance and typed hints preserve authored evidence and enforce version gating.
+#[test]
+fn schema_53_upgrade_preserves_evidence_and_adds_optional_harness_data() {
+    let scratch = Scratch::new("request-image-upgrade");
+    populated_schema_31(&scratch);
+    let before = {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..52 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        db.execute_batch("PRAGMA user_version=52; COMMIT; PRAGMA foreign_keys=ON;")
+            .unwrap();
+        owned_rows(&db)
+    };
+    let store = scratch.open().unwrap();
+    assert_eq!(owned_rows(&store.connection), before);
+    assert_eq!(
+        store
+            .connection
+            .query_row("SELECT COUNT(*) FROM agent_reply_metadata", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        store
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM agent_looks WHERE snapshot_id IS NOT NULL",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        store
+            .connection
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+        0
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 52).unwrap(), StoreGeneration::Newer);
+}
