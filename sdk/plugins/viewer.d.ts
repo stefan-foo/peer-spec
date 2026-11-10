@@ -33,6 +33,8 @@ export interface PeerSpecCapabilities {
    * takes the person's own changes now (not a guest's copy, no agent result on screen).
    */
   edit: boolean;
+  /** Reveals a program-resolved raster artifact in the file manager; absent in older hosts. */
+  revealArtifact?: boolean;
 }
 
 /** Agent pointing in the reader. */
@@ -161,6 +163,15 @@ export interface PeerSpecRequestMessage {
   params: unknown;
 }
 
+/** Frame to host: reveal an installed-program-resolved artifact; never carries a filesystem path. */
+export interface PeerSpecRevealArtifactMessage {
+  type: "peer-spec/reveal-artifact";
+  /** At most 64 characters; the normal response carries it back. */
+  id: string;
+  /** 1–128 ASCII letters, digits, underscores or hyphens. */
+  artifactId: string;
+}
+
 /**
  * Frame to host: a source action on a passage of the shown revision. `ask` also carries `text`
  * (at most 4000 characters, not blank) and `conversation`, and is answered with a
@@ -251,6 +262,10 @@ export interface PeerSpecViewerApi {
    * whose message says why there is none. At most 4 requests wait at once.
    */
   request<Result = unknown>(method: string, params?: unknown): Promise<Result>;
+
+  /** Reveals an opaque artifact id (1–128 ASCII letters, digits, underscores or hyphens).
+   * Needs `capabilities.revealArtifact`; never accepts a path. Rejects on unsupported hosts. */
+  revealArtifact(id: string): Promise<void>;
 
   /**
    * Changes the document shown as the person's own change, at once and with no agent turn: the

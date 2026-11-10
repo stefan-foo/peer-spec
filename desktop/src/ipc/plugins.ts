@@ -91,6 +91,23 @@ export function pluginRequest(
   });
 }
 
+/** Reveals an opaque artifact resolved and checked by the installed viewer's program and core. */
+export async function revealViewerArtifact(
+  specificationId: string,
+  pluginId: string,
+  path: string,
+  revision: string,
+  artifactId: string,
+): Promise<void> {
+  await call("reveal_viewer_artifact", {
+    specification_id: specificationId,
+    plugin_id: pluginId,
+    path,
+    revision,
+    artifact_id: artifactId,
+  });
+}
+
 /**
  * `edit_from_viewer`: changes the document at `revision` as the person's own change that the
  * program of extension `pluginId` computes for `method` with `params`. The core writes it in local
