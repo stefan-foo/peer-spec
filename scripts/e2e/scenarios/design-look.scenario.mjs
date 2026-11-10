@@ -50,6 +50,7 @@ export async function run(app) {
   ] });
   const specification = await fixtureSpecification(window);
   await openDesign(window, SELECT);
+  await window.setAppearance("Light");
   const receipt = await ask(window, specification.id, QUESTION, undefined, { answerOnly: false });
   await openDiscussionRow(window, QUESTION);
   await transcriptShows(window, ANSWER);
