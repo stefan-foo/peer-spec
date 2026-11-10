@@ -62,7 +62,9 @@ app; the sizes of the Swift reference below it are kept as background.
   environment's title bar above the toolbar.
 - **Regions and width priority** (`src/app/windowLayout.ts`, `useWorkspaceLayout.ts`, `RegionDivider.tsx`):
   each side region sits beside the document (it takes layout width) or over it (it floats on demand),
-  decided only by the window width (SPEC-035 N7: no pin buttons), and is open or closed. The navigator is 200 to 360 px (248 by default); the panel 300 to 520 px
+  decided by the window width (SPEC-035 N7: no pin buttons), and is open or closed. In Design mode,
+  Discussions always floats. Its header's move button can be dragged or activated to change edges
+  without resizing the preview. The navigator is 200 to 360 px (248 by default); the panel 300 to 520 px
   (360). The document keeps at least 560 px: while pinned regions would leave it less, the panel
   narrows to its minimum, then the navigator to its minimum, then the navigator floats, then the
   panel floats; widening reverses the order. This is derived from the window width and the saved
