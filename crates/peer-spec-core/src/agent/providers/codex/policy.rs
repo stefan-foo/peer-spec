@@ -117,6 +117,7 @@ fn run_probe(
     // The probe checks the network-off profile: it proves the sandbox every property relies
     // on, whatever a turn's web setting is (`RunContainment::new`).
     let overrides = run_overrides(
+        Permissions::Sandboxed,
         base_overrides(Approvals::Never),
         &fixture.capture(),
         &fixture.repository(),
@@ -147,7 +148,7 @@ fn run_probe(
             ELEVATED_SANDBOX_GUIDANCE.into(),
         ));
     }
-    verify_disabled_integrations(configuration, settings)?;
+    verify_disabled_integrations(configuration, &integration_record(settings), true)?;
     // `command/exec` takes JSON strings.
     let command = std::iter::once(probe.as_os_str().to_owned())
         .chain(plan.arguments())
@@ -178,15 +179,15 @@ fn run_probe(
 
 /// The integrations `configuration` disables must be reported disabled by the session
 /// (REQ-053.1, design §5.3 item 5). A setting Codex does not report is not taken as enabled.
-fn verify_disabled_integrations(
+pub(super) fn verify_disabled_integrations(
     configuration: &AgentConfiguration,
-    settings: &Value,
+    record: &[IntegrationRecord],
+    without_extension_servers: bool,
 ) -> Result<(), ProbeFailure> {
-    let record = integration_record(settings);
     for (integration, switched_off, what) in [
         (
             Integration::McpServers,
-            !configuration.mcp_servers_enabled,
+            !configuration.mcp_servers_enabled && without_extension_servers,
             "MCP server switch",
         ),
         (
@@ -269,6 +270,55 @@ pub(in crate::agent) fn spawn_overrides(switches: &SessionSwitches) -> Vec<(Stri
     overrides
 }
 
+/// The execution profile selected by Peer Spec. Approval routing is separate: a sandboxed
+/// discussion may request an exception, while a sandboxed helper never can.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::agent) enum Permissions {
+    Sandboxed,
+    FullAccess,
+}
+
+impl Permissions {
+    pub(in crate::agent) fn for_turn(access: crate::agent::Access) -> Self {
+        if access.is_full() {
+            Self::FullAccess
+        } else {
+            Self::Sandboxed
+        }
+    }
+
+    pub(in crate::agent) fn profile(self) -> &'static str {
+        match self {
+            Self::Sandboxed => "peer-ask",
+            Self::FullAccess => ":danger-full-access",
+        }
+    }
+
+    /// Describe the authority available during the turn, including approved escapes. The sandbox
+    /// probe verifies the starting profile, so it cannot prove confinement after an exception.
+    pub(in crate::agent) fn turn_matrix(
+        self,
+        mut baseline: Vec<PropertyRecord>,
+        approvals: Approvals,
+    ) -> Vec<PropertyRecord> {
+        for row in &mut baseline {
+            if row.tool_class == ToolClass::Integrations {
+                if self == Self::FullAccess {
+                    row.enforcement = Enforcement::ProviderEnforced;
+                    row.probed = false;
+                }
+            } else if self == Self::FullAccess
+                || (row.tool_class == ToolClass::ShellCommands && approvals.reviewer().is_some())
+            {
+                row.enforcement = Enforcement::NotSandboxed;
+                row.probed = false;
+                row.residual_risk = None;
+            }
+        }
+        baseline
+    }
+}
+
 /// Who answers the approval requests of a Codex thread: escalations of its sandbox (a command
 /// outside it, blocked network access, writes outside the writable folders, more permissions).
 /// The `-c` overrides ([`base_overrides`]), the thread parameters ([`Approvals::thread_params`])
@@ -289,9 +339,7 @@ pub(in crate::agent) enum Approvals {
 
 impl Approvals {
     /// The approvals of a discussion turn with `access`'s mode. Ask lets the person decide, auto
-    /// review Codex's reviewer, and full access asks no one, within the same permission profile
-    /// (Codex's Windows sandbox refuses a profile that writes the file system root around
-    /// narrower entries, probed with codex-cli 0.160.0), so an action the profile blocks fails.
+    /// review Codex's reviewer, and Full access uses its native profile without asking.
     pub(in crate::agent) fn for_turn(access: crate::agent::Access) -> Self {
         match access.mode() {
             crate::agent::AgentMode::Ask => Self::Person,
@@ -482,7 +530,8 @@ pub(in crate::agent) fn process_policy(
 pub(in crate::agent) const PROJECT_DOC_LIMIT: &str = "project_doc_max_bytes";
 
 /// The `-c` overrides of a turn's provider process under `policy` (SPEC-016 DD-08): the
-/// `peer-ask` permission profile (reads, a `deny` entry per denied location, writes only to the
+/// native unrestricted profile for Full access, otherwise the `peer-ask` permission profile
+/// (reads, a `deny` entry per denied location, writes only to the
 /// private `workspace`, the selected `project_directory`, historical `new_specification` and the
 /// run's scratch, and network for commands exactly when `network` is set: the provider's web
 /// setting), the reasoning effort and the integration switches of `configuration`. A turn in the
@@ -493,6 +542,7 @@ pub(in crate::agent) const PROJECT_DOC_LIMIT: &str = "project_doc_max_bytes";
 /// serves one turn, so a changed web setting applies from the next turn. A session without either folder (prompt refinement) writes only to scratch. The environment of agent commands is whatever Codex
 /// builds from the user's own configuration; Peer Spec adds no environment policy.
 pub(in crate::agent) fn run_overrides(
+    permissions: Permissions,
     mut overrides: Vec<(String, String)>,
     capture: &Path,
     repository: &Path,
@@ -504,6 +554,47 @@ pub(in crate::agent) fn run_overrides(
     policy: &ContainmentPolicy,
     network: bool,
 ) -> Result<Vec<(String, String)>, WorkbenchError> {
+    if permissions == Permissions::Sandboxed {
+        let profile = sandbox_profile(
+            capture,
+            repository,
+            workspace,
+            new_specification,
+            project_directory,
+            scratch,
+            configuration.skills_enabled,
+            policy,
+            network,
+        )?;
+        overrides.push(("permissions".into(), profile));
+    }
+    overrides.push((
+        "default_permissions".into(),
+        serde_json::to_string(permissions.profile())?,
+    ));
+    overrides.push((
+        "model_reasoning_effort".into(),
+        serde_json::to_string(&configuration.reasoning_effort)?,
+    ));
+    if project_directory.is_some() {
+        overrides.push((PROJECT_DOC_LIMIT.into(), "0".into()));
+    }
+    overrides.extend(integration_overrides(&configuration.switches()));
+    Ok(overrides)
+}
+
+/// Constructs only the sandboxed profile. Full access uses the provider's built-in profile.
+pub(super) fn sandbox_profile(
+    capture: &Path,
+    repository: &Path,
+    workspace: Option<&Path>,
+    new_specification: Option<&Path>,
+    project_directory: Option<&Path>,
+    scratch: &Path,
+    skills: bool,
+    policy: &ContainmentPolicy,
+    network: bool,
+) -> Result<String, WorkbenchError> {
     if [Some(capture), workspace, new_specification, Some(scratch)]
         .into_iter()
         .flatten()
@@ -513,7 +604,7 @@ pub(in crate::agent) fn run_overrides(
             "Agent captures, workspaces and scratch must be stored outside global temporary directories.",
         ));
     }
-    let global_skills_root = if configuration.skills_enabled {
+    let global_skills_root = if skills {
         configured_global_skills_root()?
     } else {
         None
@@ -528,9 +619,7 @@ pub(in crate::agent) fn run_overrides(
         scratch,
         global_skills_root.as_deref(),
     );
-    if configuration.skills_enabled
-        && let Some(root) = personal_agent_skills_root()?
-    {
+    if skills && let Some(root) = personal_agent_skills_root()? {
         let path = root.to_string_lossy().into_owned();
         if !entries.iter().any(|(existing, _)| existing == &path) {
             entries.push((path, "read"));
@@ -551,20 +640,9 @@ pub(in crate::agent) fn run_overrides(
         .map(|(path, access)| Ok(format!("{}=\"{access}\"", serde_json::to_string(&path)?)))
         .collect::<Result<Vec<String>, WorkbenchError>>()?
         .join(",");
-    overrides.push((
-        "permissions".into(),
-        format!("{{peer-ask={{filesystem={{{filesystem}}},network={{enabled={network}}}}}}}"),
-    ));
-    overrides.push(("default_permissions".into(), "\"peer-ask\"".into()));
-    overrides.push((
-        "model_reasoning_effort".into(),
-        serde_json::to_string(&configuration.reasoning_effort)?,
-    ));
-    if project_directory.is_some() {
-        overrides.push((PROJECT_DOC_LIMIT.into(), "0".into()));
-    }
-    overrides.extend(integration_overrides(&configuration.switches()));
-    Ok(overrides)
+    Ok(format!(
+        "{{peer-ask={{filesystem={{{filesystem}}},network={{enabled={network}}}}}}}"
+    ))
 }
 
 /// The explicit capability `switches`, shared by every provider spawn: turns, refinement, the
@@ -997,17 +1075,27 @@ fn integration_record(settings: &Value) -> Vec<IntegrationRecord> {
         IntegrationRecord::new(Integration::ImageGeneration, feature("image_generation")),
     ]
 }
-/// Verifies a started or resumed thread: the selected model and effort, the `peer-ask` profile,
+/// Verifies a started or resumed thread: the selected model and effort, the effective profile,
 /// the working directory, and the approval policy and reviewer of `approvals`.
 pub(in crate::agent) fn verify_thread(
     value: &Value,
     configuration: &AgentConfiguration,
     cwd: &Path,
     approvals: Approvals,
+    permissions: Permissions,
 ) -> Result<(), WorkbenchError> {
+    if permissions == Permissions::FullAccess
+        && (value["activePermissionProfile"]["id"] != permissions.profile()
+            || value["sandbox"]["type"] != "dangerFullAccess")
+    {
+        return Err(unavailable(
+            "Codex did not enable unrestricted Full access. Check its managed permission requirements or choose Ask or Auto review.",
+        ));
+    }
     if value["model"] != configuration.model.model_id
         || value["reasoningEffort"] != configuration.reasoning_effort
-        || value["activePermissionProfile"]["id"] != "peer-ask"
+        || value["activePermissionProfile"]["id"] != permissions.profile()
+        || (permissions == Permissions::Sandboxed && value["sandbox"]["type"] == "dangerFullAccess")
         || value["approvalPolicy"] != approvals.policy()
         || approvals
             .reviewer()
@@ -1123,6 +1211,7 @@ mod tests {
         let path = |name: &str| serde_json::to_string(&base.join(name)).unwrap();
         let overrides = |workspace: Option<&Path>| {
             run_overrides(
+                Permissions::Sandboxed,
                 Vec::new(),
                 &base.join("capture"),
                 &base.join("repository"),
@@ -1167,6 +1256,7 @@ mod tests {
         );
         assert!(
             run_overrides(
+                Permissions::Sandboxed,
                 Vec::new(),
                 &base.join("capture"),
                 &base.join("repository"),
@@ -1189,6 +1279,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("peer-network-{}", uuid::Uuid::new_v4()));
         let permissions = |network: bool| {
             run_overrides(
+                Permissions::Sandboxed,
                 Vec::new(),
                 &base.join("capture"),
                 &base.join("repository"),
@@ -1278,8 +1369,15 @@ mod tests {
                 "approvalsReviewer": reviewer, "thread": {"environments": [{}]},
                 "instructionSources": []})
         };
-        let verify =
-            |value: &Value, approvals| verify_thread(value, &configuration, cwd, approvals);
+        let verify = |value: &Value, approvals| {
+            verify_thread(
+                value,
+                &configuration,
+                cwd,
+                approvals,
+                Permissions::Sandboxed,
+            )
+        };
         verify(&thread("on-request", "user"), Approvals::Person).unwrap();
         verify(&thread("never", "user"), Approvals::Never).unwrap();
         verify(&thread("on-request", "auto_review"), Approvals::AutoReview).unwrap();
@@ -1294,11 +1392,77 @@ mod tests {
         }
     }
 
+    /// Full access must omit the custom sandbox profile and refuse an effective policy that
+    /// silently narrows it. A sandboxed mode must likewise reject unrestricted execution.
+    #[test]
+    fn native_full_access_selects_and_verifies_the_unrestricted_profile() {
+        let configuration = configuration(Path::new("/fixture"), true);
+        let cwd = Path::new("/workspace");
+        let permissions = Permissions::for_turn(crate::agent::Access::FULL);
+        let overrides = run_overrides(
+            permissions,
+            base_overrides(Approvals::Never),
+            Path::new("/capture"),
+            cwd,
+            None,
+            None,
+            Some(cwd),
+            Path::new("/scratch"),
+            &configuration,
+            &catalog(vec![cwd.to_owned()]),
+            false,
+        )
+        .unwrap();
+        assert!(overrides.contains(&(
+            "default_permissions".into(),
+            r#"":danger-full-access""#.into(),
+        )));
+        assert!(overrides.iter().all(|(key, _)| key != "permissions"));
+        let mut reply = json!({
+            "model": "fixture", "reasoningEffort": "high", "cwd": cwd,
+            "activePermissionProfile": {"id": ":danger-full-access"},
+            "sandbox": {"type": "dangerFullAccess"}, "approvalPolicy": "never",
+            "thread": {"environments": [{}]}, "instructionSources": []
+        });
+        verify_thread(&reply, &configuration, cwd, Approvals::Never, permissions).unwrap();
+        assert!(
+            verify_thread(
+                &reply,
+                &configuration,
+                cwd,
+                Approvals::Never,
+                Permissions::Sandboxed
+            )
+            .is_err()
+        );
+        reply["sandbox"]["type"] = json!("readOnly");
+        assert!(verify_thread(&reply, &configuration, cwd, Approvals::Never, permissions).is_err());
+        let baseline = matrix(&catalog(Vec::new()), HostOs::Windows);
+        for approvals in [Approvals::Person, Approvals::AutoReview] {
+            let rows = Permissions::Sandboxed.turn_matrix(baseline.clone(), approvals);
+            assert!(
+                rows.iter()
+                    .filter(|row| row.tool_class == ToolClass::ShellCommands)
+                    .all(|row| row.enforcement == Enforcement::NotSandboxed && !row.probed)
+            );
+            assert!(rows.iter().any(|row| row.tool_class == ToolClass::FileTools
+                && row.enforcement == Enforcement::ProviderEnforced));
+        }
+        assert!(
+            permissions
+                .turn_matrix(baseline, Approvals::Never)
+                .iter()
+                .filter(|row| row.tool_class != ToolClass::Integrations)
+                .all(|row| row.enforcement == Enforcement::NotSandboxed && !row.probed)
+        );
+    }
+
     #[test]
     fn the_credential_catalog_denies_reads() {
         let base = std::env::temp_dir().join(format!("peer-catalog-{}", uuid::Uuid::new_v4()));
         let denied = base.join("home").join(".ssh");
         let overrides = run_overrides(
+            Permissions::Sandboxed,
             Vec::new(),
             &base.join("capture"),
             &base.join("repository"),
@@ -1332,6 +1496,7 @@ mod tests {
         // A denied location that is also a granted root cannot be expressed and is refused.
         assert!(matches!(
             run_overrides(
+                Permissions::Sandboxed,
                 Vec::new(),
                 &base.join("capture"),
                 &base.join("repository"),
@@ -1774,6 +1939,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("peer-capabilities-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&base).unwrap();
         let overrides = run_overrides(
+            Permissions::Sandboxed,
             Vec::new(),
             &base.join("capture"),
             &base.join("repository"),
@@ -1962,6 +2128,7 @@ mod tests {
         )
         .unwrap();
         let overrides = run_overrides(
+            Permissions::Sandboxed,
             base_overrides(Approvals::Never),
             &base.join("capture"),
             &repository,
@@ -2002,7 +2169,14 @@ mod tests {
                 }),
             )
             .unwrap();
-        verify_thread(&thread, &configuration, &workspace, Approvals::Never).unwrap();
+        verify_thread(
+            &thread,
+            &configuration,
+            &workspace,
+            Approvals::Never,
+            Permissions::Sandboxed,
+        )
+        .unwrap();
         assert_eq!(thread["runtimeWorkspaceRoots"], json!(roots));
         let sources = thread["instructionSources"].as_array().unwrap();
         eprintln!("instructionSources: {sources:?}");
@@ -2118,6 +2292,7 @@ mod tests {
             denied_reads: vec![],
         };
         let overrides = run_overrides(
+            Permissions::Sandboxed,
             base_overrides(Approvals::Never),
             &base.join("capture"),
             &repository,
@@ -2183,6 +2358,7 @@ mod tests {
     ) -> Vec<(String, String)> {
         let base = std::env::temp_dir().join("peer-extension-overrides");
         let mut overrides = run_overrides(
+            Permissions::Sandboxed,
             base_overrides(Approvals::Person),
             &base.join("capture"),
             &base.join("repository"),
@@ -2208,6 +2384,7 @@ mod tests {
         let base = std::env::temp_dir().join("peer-extension-overrides");
         for enabled in [false, true] {
             let before = run_overrides(
+                Permissions::Sandboxed,
                 base_overrides(Approvals::Person),
                 &base.join("capture"),
                 &base.join("repository"),

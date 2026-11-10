@@ -1828,10 +1828,9 @@ fn selected(option: &str) -> Value {
     json!({"outcome":"selected","optionId":option})
 }
 
-/// SPEC-035 D1: full access reads, searches and writes outside the turn's folders without
-/// asking; the denied paths stay refused.
+/// Full access authorizes native file tools even where a restricted turn would refuse.
 #[test]
-fn full_access_reads_and_writes_anywhere_but_denied_paths() {
+fn full_access_reads_and_writes_paths_restricted_in_ask() {
     let outside = std::env::temp_dir().join(format!("peer-outside-{}", uuid::Uuid::new_v4()));
     let secret = std::env::temp_dir().join(format!("peer-secret-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&outside).unwrap();
@@ -1853,7 +1852,7 @@ fn full_access_reads_and_writes_anywhere_but_denied_paths() {
         BTreeMap::from([
             ("read".into(), selected("once")),
             ("search".into(), selected("once")),
-            ("credential".into(), selected("reject")),
+            ("credential".into(), selected("once")),
             ("write".into(), selected("once")),
         ])
     );
@@ -1861,7 +1860,7 @@ fn full_access_reads_and_writes_anywhere_but_denied_paths() {
     std::fs::remove_dir_all(secret).unwrap();
 }
 
-/// SPEC-035 D1: reads go anywhere but the denied paths at every access level.
+/// Reads go anywhere but the denied paths in Ask.
 #[test]
 fn a_read_outside_the_turn_is_allowed_when_reviewing_changes() {
     let outside = std::env::temp_dir().join(format!("peer-outside-{}", uuid::Uuid::new_v4()));
