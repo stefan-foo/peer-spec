@@ -7,7 +7,7 @@
 // and a drag adds a box after it; the tray holds the button as place 1, the request sends the screen's picture with
 // a close-up of each (the button's shows its component), and its agent context names the Element with its
 // component. Last, after an edit above the area the first discussion stays attached to the new first start tag with
-// the same region, drawn again at its region (needs the fake-codex binary).
+// the same stored region (needs the fake-codex binary).
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -74,6 +74,9 @@ function samplePixel(window, bytes, x, y) {
 export async function run(app) {
   const { window } = app;
   installSelectFixture(app.projectDirectory);
+  const file = join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, SELECT);
+  const tall = readFileSync(file, "utf8").replace("</head>", "<style>body { min-height: 1600px }</style></head>");
+  writeFileSync(file, tall);
   await addFixtureProject(app);
   const requests = join(app.runDirectory, "codex-requests.jsonl");
   await installFakeProvider(app, "Noted.", { requests, models: MODELS, localImages: true });
@@ -125,6 +128,13 @@ export async function run(app) {
   check(await window.evaluate(`document.querySelector('.design-mark[data-kind="selection"][data-area]') !== null`), "The area is not drawn.");
   await window.screenshot("01-area-dialog");
 
+  await inDesign(window, "window.scrollTo(0, 240)");
+  await window.waitUntil("scroll to close the unsent area selection", async () => !(await dialogOpen(window)));
+  await inDesign(window, "window.scrollTo(0, 0)");
+  await window.waitUntil("the design back at the top", () => inDesign(window, "window.scrollY === 0"));
+  await dragOverDesign(window, from, to);
+  await window.waitUntil("the new area selection", () => dialogOpen(window));
+
   // The dialog stays inside the window at 900 px, light and dark.
   await window.emulateViewport(900, 600);
   await window.waitUntil("the dialog to lay out", async () => (await layoutProblems(window)).length === 0, { timeout: 5_000 }).catch(async (error) => {
@@ -150,6 +160,10 @@ export async function run(app) {
   await window.press("Enter");
   await window.waitUntil("the request to post", async () => !(await dialogOpen(window)), { timeout: 30_000 });
   await window.waitUntil("the agent's turn", () => turnStarts(requests).length === 1, { timeout: 60_000 });
+  await inDesign(window, "window.scrollTo(0, 240)");
+  await window.waitUntil("the posted design to scroll", () => inDesign(window, "window.scrollY > 0"));
+  check(await window.evaluate(`document.querySelector('.design-mark[data-area]') === null`), "The posted area still covers the scrolled preview.");
+  await inDesign(window, "window.scrollTo(0, 0)");
 
   const page = await invoke(window, "discussion_summaries", { specification_id: specification.id, scope: null, filter: "All", sort: "NewestCreated", cursor: null });
   const conversationId = page.items[0].id;
@@ -232,7 +246,6 @@ export async function run(app) {
   check(pointedTurn.includes("close-up of the numbered place"), "The agent context does not describe the close-ups.");
 
   // Last, as it reloads the design: an edit above the area: the discussion stays attached to the new first start tag and keeps its region.
-  const file = join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, SELECT);
   const edited = readFileSync(file, "utf8").replace("<!doctype html>\n", "<!doctype html>\n<!-- edited above the area -->\n");
   writeFileSync(file, edited);
   const htmlOffset = edited.indexOf("<html");
@@ -243,7 +256,5 @@ export async function run(app) {
   }, { timeout: 20_000 });
   const after = await invoke(window, "design_request_places", { conversation_id: conversationId });
   check(JSON.stringify(after.places[0].target.Area.region) === JSON.stringify(region), `The region changed to ${JSON.stringify(after.places[0].target)}.`);
-  await window.waitUntil("the open discussion's area drawn on the edited design", () =>
-    window.evaluate(`document.querySelector('.design-mark[data-kind="discussion"][data-area]') !== null`), { timeout: 20_000 });
   await window.screenshot("08-area-after-edit");
 }

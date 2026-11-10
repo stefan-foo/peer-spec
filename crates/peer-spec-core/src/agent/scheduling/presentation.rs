@@ -26,6 +26,11 @@ pub(crate) const HOLDS_PAUSED_QUEUE: &str = "e.paused=1 AND e.effective_mode!='P
 /// Review and held/terminal jobs are not working; active reconciliation is represented by its run.
 pub(crate) const WORKING_JOB: &str = "j.state IN('Queued','Running')";
 
+/// An Ask that would use the discussion's personal session, but was queued for capacity.
+/// The editing job is aliased `j`.
+pub(super) const PERSONAL_CAPACITY_ASK: &str =
+    "j.mode='ParallelSessions' AND COALESCE(json_extract(j.input,'$.manifest.action.intent')='Answer',0)";
+
 /// The SQL form of [`EditingJobState::revisable`]; the two lists change together.
 pub(super) const REVISABLE: &str = "state IN('Queued','NeedsResubmission','Failed','Cancelled','RecoveryRequired','NeedsClarification')";
 
@@ -304,6 +309,12 @@ fn annotate_jobs(
             && effective_mode != EditingMode::SingleWorker
             && position + 1 < order.len()
             && swapped(position + 1);
+    }
+    // A Parallel job can wait for a provider slot without joining the reorderable edit queue.
+    let mut next_position = waiting.len() as u64 + 1;
+    for job in jobs.iter_mut().filter(|job| job.mode == EditingMode::ParallelSessions && job.state == EditingJobState::Queued) {
+        job.queue_position = Some(next_position);
+        next_position += 1;
     }
     for index in 0..jobs.len() {
         let in_queue = ordered && jobs[index].mode != EditingMode::ParallelSessions;

@@ -106,7 +106,7 @@ export interface WorkspaceLayout {
  * move redraws it elsewhere (elements marked `data-focus-key`). `regions` are the elements the
  * caller draws the regions in, which the moves measure.
  */
-export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegions): WorkspaceLayout {
+export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean, regions: LayoutRegions): WorkspaceLayout {
   const [saved, setSaved] = useState<SavedLayout | null>(hasHost() ? null : defaultLayout);
   const [failure, setFailure] = useState<string | null>(null);
   const [navigatorShown, setNavigatorShown] = useState(true);
@@ -165,7 +165,7 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
   const effective =
     navigatorChoice === null || panelChoice === null
       ? null
-      : effectiveLayout(width, navigatorChoice, panelChoice);
+      : effectiveLayout(width, navigatorChoice, panelChoice, floatPanel);
   const navigatorPinnedNow = effective?.navigator.pinned ?? true;
   const navigatorVisible = navigatorPinnedNow ? navigatorShown : peek;
   // An overlay closes when the navigator fits beside the document again, so it is not open behind the column.

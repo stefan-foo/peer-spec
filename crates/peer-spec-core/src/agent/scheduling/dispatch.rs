@@ -18,7 +18,16 @@
 //! workbench opens: activation pauses every queue that holds unsettled work, and such a queue stays
 //! paused until Resume. Reading activity or the queue revision never starts or wakes a dispatcher.
 use super::*;
+use presentation::PERSONAL_CAPACITY_ASK;
 use std::time::Duration;
+
+/// Whether job `j` needs a conversation reservation another turn still holds.
+const DISCUSSION_BUSY: &str = "EXISTS(
+    SELECT 1 FROM agent_reservations r WHERE r.conversation_id=j.conversation_id
+    AND ((r.ask=0 AND r.editing_worker=(j.mode='SingleWorker'))
+        OR (r.ask=1 AND j.mode!='SingleWorker'
+            AND json_extract(j.input,'$.manifest.action.intent')='Answer'))
+)";
 
 /// How long an idle dispatcher waits for a wake signal before it re-checks its head anyway.
 #[cfg(not(test))]
@@ -543,10 +552,16 @@ impl Workbench {
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
-            // Capacity may change after the short claim transaction. An unstarted admission remains retryable.
+            // Capacity and the conversation's reservation can change after the short claim.
+            // An unstarted admission keeps its place.
             if persistence::load(&tx, &job.job_id)?
                 .is_some_and(|r| r.status == AgentRunStatus::Queued)
-                && matches!(error, WorkbenchError::AgentCapacity(_))
+                && (matches!(error, WorkbenchError::AgentCapacity(_))
+                    || matches!(error, WorkbenchError::Conflict(_))
+                        && tx.query_row(
+                            &format!("SELECT {DISCUSSION_BUSY} FROM editing_jobs j WHERE j.id=?1"),
+                            [&job.job_id], |row| row.get::<_, bool>(0),
+                        )?)
             {
                 tx.execute(
                     "UPDATE editing_jobs SET state='Queued',version=version+1 WHERE id=?1",
@@ -560,11 +575,14 @@ impl Workbench {
             // The request failed to start: it records why and pauses the queue for Retry or
             // Resume, as a request that failed while running does.
             fail_unstarted_job(&tx, &job.job_id, &error.to_string())?;
-            pause_queue(&tx, id, QueuePauseReason::RequestFailed)?;
+            let ordered = job.mode != EditingMode::ParallelSessions;
+            if ordered {
+                pause_queue(&tx, id, QueuePauseReason::RequestFailed)?;
+            }
             tx.commit()?;
             persistence::publish_run(&state, &job.job_id)?;
             publish_editing(&state, id)?;
-            return Ok(false);
+            return Ok(!ordered);
         }
         Ok(true)
     }
@@ -653,6 +671,22 @@ pub(super) fn claim_head(
     }
     view.jobs
         .retain(|j| j.mode != EditingMode::ParallelSessions || j.state == EditingJobState::Queued);
+    let mut personal_asks_waiting = false;
+    if view.effective_mode != EditingMode::ParallelSessions {
+        let asks = tx.prepare(&format!("SELECT j.id, {DISCUSSION_BUSY} FROM editing_jobs j
+            WHERE j.specification_id=?1 AND j.state='Queued' AND {PERSONAL_CAPACITY_ASK}
+            ORDER BY j.ordinal"))?
+            .query_map([id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some((ask, _)) = asks.iter().find(|(_, busy)| !busy)
+            && let Some(job) = view.jobs.iter().find(|job| &job.job_id == ask)
+        {
+            return claim_job(state, tx, compactions, id, &view, job, true);
+        }
+        // Personal asks with a busy conversation do not hold the ordered editing head.
+        personal_asks_waiting = !asks.is_empty();
+        view.jobs.retain(|job| !asks.iter().any(|(ask, _)| &job.job_id == ask));
+    }
     for job in &mut view.jobs {
         if job.state == EditingJobState::Running
             || job.state == EditingJobState::WaitingForReview
@@ -739,9 +773,22 @@ pub(super) fn claim_head(
     }) else {
         tx.commit()?;
         settle_mode_transition(&state.store, id)?;
-        return Ok(HeadClaim::Idle);
+        return Ok(if personal_asks_waiting { HeadClaim::Wait } else { HeadClaim::Idle });
     };
-    if job.mode != view.effective_mode {
+    claim_job(state, tx, compactions, id, &view, job, false)
+}
+
+/// Claims a queue head after checking source, conversation and provider admission fences.
+fn claim_job(
+    state: &WriterSection<'_>,
+    tx: rusqlite::Transaction<'_>,
+    compactions: &crate::agent::compaction::Compactions,
+    id: &str,
+    view: &EditingActivity,
+    job: &EditingJob,
+    personal_ask: bool,
+) -> Result<HeadClaim, WorkbenchError> {
+    if job.mode != view.effective_mode && !personal_ask {
         tx.execute("UPDATE editing_jobs SET state='NeedsResubmission',version=version+1 WHERE id=?1 AND state!='NeedsResubmission'",[&job.job_id])?;
         pause_queue(&tx, id, QueuePauseReason::NeedsResubmission)?;
         tx.commit()?;
@@ -809,15 +856,22 @@ pub(super) fn claim_head(
         tx.commit()?;
         return Ok(HeadClaim::Wait);
     }
-    let (count,busy):(i64,bool)=tx.query_row("SELECT (SELECT COUNT(*) FROM agent_reservations),EXISTS(SELECT 1 FROM agent_reservations r JOIN agent_admissions a ON a.run_id=r.run_id WHERE (r.conversation_id=?1 AND r.ask=0 AND r.editing_worker=CASE WHEN (SELECT mode FROM editing_jobs WHERE id=?3)='SingleWorker' THEN 1 ELSE 0 END) OR (r.specification_id=?2 AND json_extract(a.input,'$.manifest.action.intent')='RequestEdit' AND (SELECT mode FROM editing_jobs WHERE id=?3)!='ParallelSessions'))",params![job.conversation_id,id,job.job_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    let (count, busy): (i64, bool) = tx.query_row(
+        &format!("SELECT (SELECT COUNT(*) FROM agent_reservations),
+            {DISCUSSION_BUSY} OR (j.mode!='ParallelSessions' AND EXISTS(
+                SELECT 1 FROM agent_reservations r JOIN agent_admissions a ON a.run_id=r.run_id
+                WHERE r.specification_id=j.specification_id
+                AND json_extract(a.input,'$.manifest.action.intent')='RequestEdit'))
+            FROM editing_jobs j WHERE j.id=?1"),
+        [&job.job_id], |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
     if count >= crate::agent::AGENT_CAPACITY || busy {
         tx.commit()?;
         return Ok(HeadClaim::Wait);
     }
     // Round-robin eligible specification heads; blocked review/recovery heads do not take turns.
     // A job waiting for review whose revision is pending does not hold its head (REQ-102.8).
-    let first: Option<String> = tx.query_row(&format!("SELECT e.specification_id FROM editing_specs e WHERE e.paused=0 AND EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND j.state IN('Queued','NeedsResubmission') AND j.mode=e.effective_mode AND (j.requires_job_id IS NULL OR EXISTS(SELECT 1 FROM editing_jobs p WHERE p.id=j.requires_job_id AND p.state IN('Applied','AlreadySatisfied')))) AND NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND j.mode!='ParallelSessions' AND (j.state IN('Running','RecoveryRequired','Failed','NeedsClarification') OR (j.state='WaitingForReview' AND NOT {REVISION_PENDING}))) AND NOT EXISTS(SELECT 1 FROM source_reservations s WHERE s.specification_id=e.specification_id) AND NOT EXISTS(SELECT 1 FROM agent_reservations a JOIN agent_admissions i ON i.run_id=a.run_id WHERE a.specification_id=e.specification_id AND json_extract(i.input,'$.manifest.action.intent')='RequestEdit') AND NOT EXISTS(SELECT 1 FROM specifications s JOIN projects p ON p.id=s.project_id WHERE s.id=e.specification_id AND p.opened=0) ORDER BY e.last_dispatch_order,e.specification_id LIMIT 1"),[],|r|r.get(0)).optional()?;
-    if first.as_deref().is_some_and(|first| first != id) {
+    if !personal_ask && first_ready_specification(&tx)?.as_deref().is_some_and(|first| first != id) {
         tx.commit()?;
         return Ok(HeadClaim::Wait);
     }
@@ -857,4 +911,28 @@ pub(super) fn claim_head(
     bump_revision(&tx, id)?;
     tx.commit()?;
     Ok(HeadClaim::Dispatch(Box::new((job.clone(), frozen))))
+}
+
+/// Round-robin among specifications whose actual editing head can take a turn.
+fn first_ready_specification(tx: &rusqlite::Connection) -> Result<Option<String>, WorkbenchError> {
+    Ok(tx.query_row(&format!("SELECT e.specification_id FROM editing_specs e
+        JOIN editing_jobs j ON j.id=(
+            SELECT j.id FROM editing_jobs j WHERE j.specification_id=e.specification_id
+            AND j.state IN('Queued','NeedsResubmission')
+            AND (e.effective_mode='ParallelSessions' OR NOT ({PERSONAL_CAPACITY_ASK}))
+            ORDER BY j.ordinal LIMIT 1
+        )
+        WHERE e.paused=0 AND j.mode=e.effective_mode AND NOT {DISCUSSION_BUSY}
+        AND (j.requires_job_id IS NULL OR EXISTS(SELECT 1 FROM editing_jobs p
+            WHERE p.id=j.requires_job_id AND p.state IN('Applied','AlreadySatisfied')))
+        AND NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id
+            AND j.mode!='ParallelSessions' AND (j.state IN('Running','RecoveryRequired','Failed','NeedsClarification')
+                OR (j.state='WaitingForReview' AND NOT {REVISION_PENDING})))
+        AND NOT EXISTS(SELECT 1 FROM source_reservations s WHERE s.specification_id=e.specification_id)
+        AND (e.effective_mode='ParallelSessions' OR NOT EXISTS(
+            SELECT 1 FROM agent_reservations a JOIN agent_admissions i ON i.run_id=a.run_id
+            WHERE a.specification_id=e.specification_id AND json_extract(i.input,'$.manifest.action.intent')='RequestEdit'))
+        AND NOT EXISTS(SELECT 1 FROM specifications s JOIN projects p ON p.id=s.project_id
+            WHERE s.id=e.specification_id AND p.opened=0)
+        ORDER BY e.last_dispatch_order,e.specification_id LIMIT 1"), [], |row| row.get(0)).optional()?)
 }

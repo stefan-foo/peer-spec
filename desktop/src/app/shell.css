@@ -168,6 +168,12 @@ body {
 /* Design mode (SPEC-024 REQ-178.6): the floated panel starts below the document bar and the design bar. */
 .shell[data-design-mode] .shell-panel[data-state="overlay"] {
   inset-block-start: calc(2 * var(--size-document-bar-height) + var(--space-2));
+  width: min(var(--panel-width), max(300px, 48%));
+}
+
+.shell-panel[data-side="left"] {
+  right: auto;
+  left: var(--space-3);
 }
 
 /* A shown version's bar (SPEC-024 REQ-240.2) is one more bar the floated panel starts below. */
@@ -182,6 +188,10 @@ body {
 .shell-panel[data-state="hidden"] {
   visibility: hidden;
   transform: translateX(calc(100% + var(--space-5)));
+}
+
+.shell-panel[data-state="hidden"][data-side="left"] {
+  transform: translateX(calc(-100% - var(--space-5)));
 }
 
 .shell[data-expanded] .shell-panel {

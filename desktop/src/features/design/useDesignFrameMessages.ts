@@ -136,7 +136,14 @@ export function useDesignFrameMessages(
         now.frameReady();
       } else if ("Scroll" in message) {
         const { x, y } = message.Scroll;
-        if (x !== null && y !== null) scrolled.current = { key: now.scrollKey, x, y };
+        if (x !== null && y !== null) {
+          const previous = scrolled.current?.key === now.scrollKey ? scrolled.current : null;
+          scrolled.current = { key: now.scrollKey, x, y };
+          // An area belongs to the viewport it was drawn in. Closing keeps the draft and tray.
+          if (x !== (previous?.x ?? 0) || y !== (previous?.y ?? 0)) {
+            now.selection.clearArea();
+          }
+        }
       } else if ("Blocked" in message) {
         now.refreshAccounting();
       } else if ("Link" in message) {

@@ -92,6 +92,8 @@ export function placeMarks(sources: PlaceMarkSources): { marks: PlaceMark[]; off
   }
   if (openShown !== null) {
     for (const place of openShown.shown.places) {
+      // A posted area records a historical viewport and has no document scroll anchor.
+      if (areaRegion(place) !== null) continue;
       const located = attachedAt(place.anchor);
       if (place.specification_id !== specificationId || place.screen_path !== path || located === null) continue;
       if (located.revision !== revision) continue;
