@@ -73,6 +73,7 @@ export async function run(app) {
   const { window } = app;
   await addFixtureProject(app);
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
+  await window.setAppearance("Light");
   const specification = await fixtureSpecification(window);
   const once = join(app.runDirectory, "once.json");
   const denied = join(app.runDirectory, "denied.json");
