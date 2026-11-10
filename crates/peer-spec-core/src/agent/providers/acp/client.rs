@@ -5,9 +5,9 @@
 use crate::agent::{
     AgentModel, InputSupport, ProviderKind,
     extensions::{McpServer, McpTransport},
-    providers::process::ProviderProcess,
     unavailable,
 };
+use crate::json_process::JsonProcess;
 use crate::{Cancellation, WorkbenchError};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -16,15 +16,22 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 /// The `mcpServers` of `session/new` and `session/load`: each extension server as an ACP stdio
-/// server with no extra environment (SPEC-031 §5), and Peer Spec's own tools as an `http` server
+/// server (SPEC-031 §5), with bridge variables only for hosted sessions, and Peer Spec's own tools as an `http` server
 /// with its bearer token (SPEC-035 D7); empty without either.
 pub(in crate::agent) fn session_servers(servers: &[McpServer]) -> Value {
     Value::Array(
         servers
             .iter()
             .map(|server| match &server.transport {
-                McpTransport::Stdio { command, args } => {
-                    json!({"name":server.name,"command":command,"args":args,"env":[]})
+                McpTransport::Stdio { command, args, host_url } => {
+                    let mut env = Vec::new();
+                    if let Some(url) = host_url {
+                        env.push(json!({"name":"PEER_SPEC_TOOLS_URL","value":url}));
+                        if let Some(token) = servers.iter().find_map(|s| match &s.transport { McpTransport::Http { token, .. } => Some(token), _ => None }) {
+                            env.push(json!({"name":"PEER_SPEC_TOOLS_TOKEN","value":token}));
+                        }
+                    }
+                    json!({"name":server.name,"command":command,"args":args,"env":env})
                 }
                 McpTransport::Http { url, token } => json!({"type":"http","name":server.name,
                     "url":url,"headers":[{"name":"Authorization","value":format!("Bearer {token}")}]}),
@@ -39,7 +46,7 @@ pub(in crate::agent) type EffortPreference = fn(&str) -> &'static [&'static str]
 
 /// One owned ACP child. Drop closes stdin and reaps its process tree with bounded waits.
 pub(in crate::agent) struct Client {
-    pub(super) process: ProviderProcess<Value>,
+    pub(super) process: JsonProcess<Value>,
     next_id: u64,
     provider: ProviderKind,
     /// Whether the agent takes image blocks in a prompt, as its `initialize` result said.
@@ -57,7 +64,7 @@ impl Client {
         cancellation: &Cancellation,
     ) -> Result<Self, WorkbenchError> {
         let mut client = Self {
-            process: ProviderProcess::spawn(command, directory, scratch, provider.display_name())?,
+            process: JsonProcess::spawn(command, directory, scratch, provider.display_name())?,
             next_id: 0,
             provider,
             images: InputSupport::Unknown,

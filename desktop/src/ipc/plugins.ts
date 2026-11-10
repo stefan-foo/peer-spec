@@ -128,8 +128,8 @@ export async function undoEditFromViewer(
  * continuing the viewer's ongoing discussion of the document or starting one applied directly.
  * Idempotent by `request.submission_id`.
  */
-export function askFromViewer(request: ViewerAskRequest): Promise<ViewerAskReceipt> {
-  return call("ask_from_viewer", { request });
+export function askFromViewer(request: ViewerAskRequest, snapshotTarget?: string): Promise<ViewerAskReceipt> {
+  return call("ask_from_viewer", { request, snapshot_target: snapshotTarget ?? null });
 }
 
 /** Opens an unsent own-agent draft with its original selection and private viewer context. */

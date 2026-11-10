@@ -295,6 +295,12 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::plugins::ask_context::upgrade_to_52,
         rebuilds_tables: false,
     },
+    // Viewer snapshots add immutable object references to private JSON context. Earlier
+    // builds do not retain them during sweeping and must refuse the upgraded store.
+    Upgrade {
+        apply: upgrade_to_53,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
@@ -1102,3 +1108,9 @@ pub(crate) fn project_trust(
 
 #[cfg(test)]
 mod tests;
+
+/// Request-image provenance and optional typed reply hints share this transactional upgrade.
+fn upgrade_to_53(connection: &rusqlite::Connection) -> Result<(), crate::WorkbenchError> {
+    crate::plugins::snapshots::upgrade_to_53(connection)?;
+    crate::agent::reply_metadata::upgrade(connection)
+}

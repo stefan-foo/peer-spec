@@ -448,7 +448,7 @@ mod tests {
         assert_eq!(subagents(&json!({})), (vec![], false));
     }
 
-    /// SPEC-034 D5: a completed commentary message is a commentary step without its trailer; a
+    /// SPEC-034 D5: a completed commentary message retains its ordinary text in its step; a
     /// final answer, an asynchronous message and a message still streaming are not.
     #[test]
     fn completed_commentary_messages_are_commentary_steps() {
@@ -463,7 +463,10 @@ mod tests {
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].kind, Kind::Commentary);
         assert_eq!(steps[0].id, "commentary");
-        assert_eq!(steps[0].detail.as_deref(), Some("Now check the variant."));
+        assert_eq!(
+            steps[0].detail.as_deref(),
+            Some("Now check the variant.\n<!-- peer-spec\nreply: x\n-->")
+        );
         assert!(steps[0].started && steps[0].ended);
         assert!(notification("item/started", &message("commentary", "Now")).is_empty());
         assert!(notification("item/completed", &message("commentary", " \n")).is_empty());

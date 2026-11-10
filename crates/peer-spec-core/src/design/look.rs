@@ -320,7 +320,10 @@ pub(crate) fn look_at_design(
     let look = PendingLook {
         look_id: look_id.clone(),
         run_id: turn.run_id.clone(),
-        specification_id: turn.specification_id.clone(),
+        specification_id: turn
+            .specification_id
+            .clone()
+            .ok_or_else(|| "Design inspection requires a specification discussion.".to_owned())?,
         screen_path,
         width,
         height,

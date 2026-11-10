@@ -24,10 +24,18 @@
 //! - `exit_code`: the exit status (default 0).
 //! - `skip_stdin`: exit without reading the request.
 use serde_json::{Value, json};
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 
 fn main() {
     let arguments: Vec<String> = std::env::args().collect();
+    if arguments.get(1).map(String::as_str) == Some("session-child") {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+    if arguments.get(1).map(String::as_str) == Some("serve") {
+        return session();
+    }
     if arguments.get(1).map(String::as_str) != Some("request") || arguments.len() != 2 {
         std::process::exit(2);
     }
@@ -98,6 +106,47 @@ fn main() {
     }
     stdout.flush().unwrap();
     std::process::exit(script["exit_code"].as_i64().unwrap_or(0) as i32);
+}
+
+/// Exercises real contained descendants and correlated replies, independently of the core's
+/// session implementation. A child deliberately outlives its creating request.
+fn session() {
+    println!("{}", json!({"id":"ready","answer":{"result":{"ready":1}}}));
+    std::io::stdout().flush().unwrap();
+    for line in std::io::stdin().lock().lines() {
+        let frame: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        let request = &frame["request"];
+        let method = request["method"].as_str().unwrap();
+        if method == "end" {
+            return;
+        }
+        let child = if method == "child" {
+            Some(
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .arg("session-child")
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap()
+                    .id(),
+            )
+        } else {
+            None
+        };
+        if let Some(ms) = request["params"]["wait_ms"].as_u64() {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+        let id = if method == "mismatch" {
+            json!("wrong-request")
+        } else {
+            frame["id"].clone()
+        };
+        let answer = json!({"result":{"pid":std::process::id(),"child":child,"request":request,
+            "host_session":std::env::var("PEER_SPEC_HOST_SESSION").ok()}});
+        println!("{}", json!({"id":id,"answer":answer}));
+        std::io::stdout().flush().unwrap();
+    }
 }
 
 /// The script next to the executable, or `null` when there is none.

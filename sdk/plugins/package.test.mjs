@@ -39,6 +39,14 @@ const validateProgram = (text) => validateManifest(parseManifest(text), ["viewer
 const withPreview = (methods) =>
   program.replace('entry = "viewer.html"\n', `entry = "viewer.html"\nrequests = true\npreview_methods = ${methods}\n`);
 
+test("host-owned sessions and request images require explicit valid opt-ins", () => {
+  const session = program.replace("[program]\n", '[program]\nrequest_mode = "session"\n');
+  assert.doesNotThrow(() => validateProgram(session));
+  assert.throws(() => validateProgram(session.replace('request_mode = "session"', 'request_mode = "detached"')), /request_mode/);
+  assert.doesNotThrow(() => validate(viewer + 'request_snapshots = true\n'));
+  assert.throws(() => validate(viewer + 'request_snapshots = "yes"\n'), /request_snapshots/);
+});
+
 test("preview methods are read as a one-line array of valid, distinct request methods", () => {
   assert.deepEqual(validateProgram(withPreview('["analyze", "simulate"]')).viewers[0].previewMethods, ["analyze", "simulate"]);
   assert.deepEqual(validateProgram(withPreview("[]")).viewers[0].previewMethods, []);

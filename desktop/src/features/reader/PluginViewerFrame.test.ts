@@ -32,7 +32,54 @@ const viewer = {
   entry: "viewer.html",
   requests: true,
   edits: false,
+  request_snapshots: false,
 };
+
+it("binds an opted-in snapshot to the parent frame and changes its identity with the revision", async () => {
+  const ask = vi.fn().mockResolvedValue({ discussion: "c1", conversation: "started" });
+  const props = {
+    specificationId: "s1",
+    viewer: { ...viewer, request_snapshots: true },
+    title: "Order",
+    document,
+    onAsk: ask,
+  };
+  const view = mount(h(PluginViewerFrame, props));
+  const frame = query(view.container, "iframe") as HTMLIFrameElement;
+  const original = frame.dataset.viewerCapture;
+  expect(original).toBeTruthy();
+  expect(ask).not.toHaveBeenCalled();
+  await act(async () => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: frame.contentWindow,
+        data: {
+          type: "peer-spec/selection",
+          id: "snapshot-ask",
+          action: "ask",
+          path: document.path,
+          revision: "r1",
+          selection: { start_utf16: 0, end_utf16: 5 },
+          text: "Make it calmer",
+          conversation: "new",
+          snapshot_target: "forged",
+        },
+      }),
+    );
+  });
+  expect(ask).toHaveBeenCalledWith(
+    { start_utf16: 0, end_utf16: 5, kind: "Text" },
+    "Make it calmer",
+    "new",
+    undefined,
+    original,
+  );
+  act(() => view.rerender(h(PluginViewerFrame, { ...props, document: { ...document, revision: "r2" } })));
+  expect(frame.dataset.viewerCapture).not.toBe(original);
+  act(() => view.rerender(h(PluginViewerFrame, { ...props, viewer })));
+  expect(frame.dataset.viewerCapture).toBeUndefined();
+  view.unmount();
+});
 const request = {
   type: "peer-spec/selection",
   id: "s1",

@@ -491,8 +491,10 @@ fn mcp_config(servers: &[McpServer]) -> Value {
         .iter()
         .map(|server| {
             let entry = match &server.transport {
-                McpTransport::Stdio { command, args } => {
-                    json!({"type": "stdio", "command": command, "args": args})
+                McpTransport::Stdio { command, args, host_url } => {
+                    let mut entry = json!({"type": "stdio", "command": command, "args": args});
+                    if let Some(url) = host_url { entry["env"] = json!({"PEER_SPEC_TOOLS_URL": url, "PEER_SPEC_TOOLS_TOKEN": "${PEER_SPEC_TOOLS_TOKEN}"}); }
+                    entry
                 }
                 McpTransport::Http { url, .. } => json!({
                     "type": "http",
@@ -1217,7 +1219,10 @@ mod tests {
             .get_args()
             .map(|argument| argument.to_string_lossy().into_owned())
             .collect();
-        assert!(args.iter().all(|argument| !argument.contains("secret-token")));
+        assert!(
+            args.iter()
+                .all(|argument| !argument.contains("secret-token"))
+        );
         let config = args.iter().position(|a| a == "--mcp-config").unwrap() + 1;
         let config: Value = serde_json::from_str(&args[config]).unwrap();
         assert_eq!(
@@ -1237,7 +1242,10 @@ mod tests {
             .collect();
         assert_eq!(
             environment,
-            [("PEER_SPEC_TOOLS_TOKEN".to_owned(), "secret-token".to_owned())]
+            [(
+                "PEER_SPEC_TOOLS_TOKEN".to_owned(),
+                "secret-token".to_owned()
+            )]
         );
     }
 
