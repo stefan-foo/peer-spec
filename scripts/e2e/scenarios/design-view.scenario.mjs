@@ -257,7 +257,6 @@ async function assertPanelBelowBars(window) {
 }
 
 async function assertPanelMovesWithoutResizing(window) {
-  await window.emulateViewport(1400, 800);
   await window.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
   const frameBounds = () => window.evaluate(`(() => {
     const frame = document.querySelector(${JSON.stringify(DESIGN_FRAME)});
@@ -270,10 +269,14 @@ async function assertPanelMovesWithoutResizing(window) {
     const rect = document.querySelector(${JSON.stringify(move)}).getBoundingClientRect();
     return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
   })()`);
-  const to = { x: 275, y: from.y };
+  const left = await window.evaluate('document.querySelector(".shell-body").getBoundingClientRect().left');
+  const to = { x: left + 24, y: from.y };
   await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...from });
   await window.send("Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "left", buttons: 1, clickCount: 1 });
+  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x - 30, y: from.y, button: "left", buttons: 1 });
   await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...to, button: "left", buttons: 1 });
+  await window.waitUntil("the panel to follow the drag", () =>
+    window.evaluate(`document.querySelector("#shell-panel").getBoundingClientRect().left <= ${left + 8}`));
   await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "left", buttons: 0, clickCount: 1 });
   const onSide = (side) => window.waitForSelector(`#shell-panel[data-state="overlay"][data-side="${side}"]`);
   await onSide("left");
@@ -289,7 +292,6 @@ async function assertPanelMovesWithoutResizing(window) {
   await window.evaluate(`document.querySelector(${JSON.stringify(move)}).focus()`);
   await window.press("Enter");
   await onSide("right");
-  await window.emulateViewport(null);
   await window.evaluate('document.querySelector(".design-surface").focus()');
 }
 
