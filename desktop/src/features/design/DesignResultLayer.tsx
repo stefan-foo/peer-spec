@@ -67,6 +67,7 @@ export function DesignResultLayer({
   titleOf,
   onChanges,
   onDecided,
+  onHide,
   variant,
   onVariant,
 }: {
@@ -81,6 +82,7 @@ export function DesignResultLayer({
   titleOf: (conversationId: string) => string;
   onChanges: (conversationId: string) => void;
   onDecided: () => void;
+  onHide: (proposalId: string) => void;
   /** The alternative shown of a variation result; `null` for any other result. */
   variant: number | null;
   onVariant: (variant: number) => void;
@@ -110,17 +112,18 @@ export function DesignResultLayer({
   });
   const barPlace = shown?.place ?? "Screen";
   const anchor = boxOf(barPlace, reports, viewport);
-  const room = stage.width - covered;
+  const room = stage.width - covered.left - covered.right;
   // The bar wraps its controls rather than run under the floating panel.
   const maxWidth = Math.max(0, room - 2 * margin);
   const barStyle = (): CSSProperties => {
-    const maximumLeft = Math.max(margin, room - barSize.width - margin);
+    const minimumLeft = covered.left + margin;
+    const maximumLeft = Math.max(minimumLeft, stage.width - covered.right - barSize.width - margin);
     const maximumTop = Math.max(margin, stage.height - barSize.height - margin);
     if (anchor === null) {
       // The top of the design, centred on it.
       const centre = origin.left + (viewport.width * scale) / 2 - barSize.width / 2;
       return {
-        left: Math.min(Math.max(margin, centre), maximumLeft),
+        left: Math.min(Math.max(minimumLeft, centre), maximumLeft),
         top: Math.min(Math.max(margin, origin.top + margin), maximumTop),
         maxWidth,
       };
@@ -129,7 +132,7 @@ export function DesignResultLayer({
     const below = at.bottom + gap;
     const top = below + barSize.height <= stage.height - margin ? below : at.top - gap - barSize.height;
     return {
-      left: Math.min(Math.max(margin, at.left), maximumLeft),
+      left: Math.min(Math.max(minimumLeft, at.left), maximumLeft),
       top: Math.min(Math.max(margin, top), maximumTop),
       maxWidth,
     };
@@ -150,6 +153,7 @@ export function DesignResultLayer({
           barRef={bar}
           onChanges={onChanges}
           onDecided={onDecided}
+          onHide={onHide}
         />
       )}
     </>

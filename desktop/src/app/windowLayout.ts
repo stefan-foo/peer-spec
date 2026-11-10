@@ -44,6 +44,9 @@ export interface EffectiveLayout {
   panel: SideRegion;
 }
 
+/** The edge a floating Discussions panel uses in Design mode. */
+export type PanelSide = "left" | "right";
+
 /** `width` within `limits`. */
 export function clampWidth(width: number, limits: WidthLimits): number {
   return Math.min(limits.maximum, Math.max(limits.minimum, width));
@@ -61,13 +64,14 @@ export function effectiveLayout(
   windowWidth: number,
   navigatorChoice: SideRegionChoice,
   panelChoice: SideRegionChoice,
+  floatPanel = false,
 ): EffectiveLayout {
   const navigator: SideRegion = {
     pinned: true,
     width: navigatorChoice.width,
   };
   const panel: SideRegion = {
-    pinned: true,
+    pinned: !floatPanel,
     width: panelChoice.width,
   };
   const navigatorRoom = (): number => (navigator.pinned && navigatorChoice.open ? navigator.width : 0);

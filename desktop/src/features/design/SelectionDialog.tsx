@@ -146,7 +146,7 @@ export function SelectionDialog({
   useLayoutEffect(() => {
     const element = root.current;
     if (element === null) return;
-    const anchorKey = [anchor.left, anchor.top, anchor.right, anchor.bottom, stage.width, stage.height, reservedBottom].join();
+    const anchorKey = [anchor.left, anchor.top, anchor.right, anchor.bottom, stage.left, stage.width, stage.height, reservedBottom].join();
     const measure = () => {
       const kept = side.current?.anchor === anchorKey ? side.current.side : null;
       const next = dialogPosition(
@@ -164,7 +164,7 @@ export function SelectionDialog({
       observer.disconnect();
     };
     // The anchor and the stage are compared by value below.
-  }, [anchor.left, anchor.top, anchor.right, anchor.bottom, stage.width, stage.height, reservedBottom]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [anchor.left, anchor.top, anchor.right, anchor.bottom, stage.left, stage.width, stage.height, reservedBottom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // What the design sending reads is the latest at the time of the send, not at the render that made it.
   const latest = useRef({ controls, place, viewIds, session, pictures, componentRequest, keepCompanions });

@@ -131,7 +131,10 @@ export interface PauseSummary {
 }
 
 export function pauseSummary(activity: EditingActivity | null): PauseSummary | null {
-  if (activity === null || !activity.paused || activity.effective_mode === "ParallelSessions") return null;
+  if (activity === null || !activity.paused) return null;
+  if (activity.effective_mode === "ParallelSessions" && !activity.jobs.some((job) => job.queue_position !== null)) {
+    return null;
+  }
   const blocker = activity.blocker;
   const blocking = blocker?.job_ids ?? [];
   const retryJob = activity.jobs.find((job) => blocking.includes(job.job_id) && job.can_retry) ?? null;

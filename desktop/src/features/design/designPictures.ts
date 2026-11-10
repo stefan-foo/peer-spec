@@ -32,7 +32,7 @@ const capturingAttribute = "data-capturing";
 
 /**
  * The visible part of the frame box `box` (the frame with its overlay) of `screenPath`, drawn at
- * `frameScale`, within the stage `stage` less the `covered` pixels a panel floats over at its right,
+ * `frameScale`, within the stage `stage` less the pixels a panel covers at either edge,
  * and within the window, in CSS pixels. A screen that is not visible has an empty clip, which the
  * host reports as its missing picture's reason.
  */
@@ -40,12 +40,12 @@ export function pictureClip(
   screenPath: string,
   box: DOMRect,
   stage: DOMRect,
-  covered: number,
+  covered: { left: number; right: number },
   frameScale: number,
 ): DesignPictureClip {
-  const left = Math.max(box.left, stage.left, 0);
+  const left = Math.max(box.left, stage.left + covered.left, 0);
   const top = Math.max(box.top, stage.top, 0);
-  const right = Math.min(box.right, stage.right - covered, window.innerWidth);
+  const right = Math.min(box.right, stage.right - covered.right, window.innerWidth);
   const bottom = Math.min(box.bottom, stage.bottom, window.innerHeight);
   return {
     screen_path: screenPath,
