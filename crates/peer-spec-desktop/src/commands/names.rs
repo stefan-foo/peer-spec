@@ -71,6 +71,7 @@ macro_rules! application_commands {
             plugins::set_plugin_enabled,
             plugins::uninstall_plugin,
             plugins::plugin_request,
+            plugins::reveal_viewer_artifact,
             plugins::edit_from_viewer,
             plugins::undo_edit_from_viewer,
             plugins::ask_from_viewer,

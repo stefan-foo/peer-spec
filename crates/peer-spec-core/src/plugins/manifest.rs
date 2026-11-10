@@ -43,13 +43,14 @@ const CONTRIBUTION_POINTS: [&str; 5] = [
     "commands",
 ];
 const COMMAND_KEYS: [&str; 3] = ["name", "description", "instructions"];
-const VIEWER_KEYS: [&str; 6] = [
+const VIEWER_KEYS: [&str; 7] = [
     "suffix",
     "entry",
     "requests",
     "preview_methods",
     "edits",
     "request_snapshots",
+    "reveal_artifacts",
 ];
 /// The most methods a viewer may name in `preview_methods`.
 const PREVIEW_METHOD_LIMIT: usize = 16;
@@ -117,7 +118,7 @@ pub(crate) struct CommandContribution {
 /// Invariant: `suffix` starts with `.`, is lowercase and is not built in; `entry` is a normalized
 /// package-relative path ending in `.html`; `requests` is true only in a program extension;
 /// `preview_methods` is empty unless `requests` is true, has at most 16 methods and no repeats;
-/// `edits` is true only with `requests`.
+/// `edits` and `reveal_artifacts` are true only with `requests`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ViewerContribution {
     pub suffix: String,
@@ -132,6 +133,8 @@ pub(crate) struct ViewerContribution {
     /// its program (`peer-spec/edit`, `edits = true`). Off unless the manifest opts in.
     pub edits: bool,
     pub request_snapshots: bool,
+    /// Allows the installed program to resolve an artifact id for native file-manager reveal.
+    pub reveal_artifacts: bool,
 }
 
 /// The `[program]` table: one package-relative program path per system it supports.
@@ -201,6 +204,8 @@ struct RawViewer {
     edits: bool,
     #[serde(default)]
     request_snapshots: bool,
+    #[serde(default)]
+    reveal_artifacts: bool,
 }
 
 #[derive(Deserialize)]
@@ -337,6 +342,9 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
                 viewer.suffix
             )));
         }
+        if viewer.reveal_artifacts && !viewer.requests {
+            return Err(invalid("`reveal_artifacts` needs `requests = true`."));
+        }
         viewers.push(ViewerContribution {
             suffix: viewer.suffix,
             entry: require_entry(&viewer.entry)?,
@@ -344,6 +352,7 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
             preview_methods,
             edits: viewer.edits,
             request_snapshots: viewer.request_snapshots,
+            reveal_artifacts: viewer.reveal_artifacts,
         });
     }
     let mut validators: Vec<String> = Vec::new();

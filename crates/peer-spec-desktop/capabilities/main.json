@@ -68,6 +68,7 @@
     "allow-set-plugin-enabled",
     "allow-uninstall-plugin",
     "allow-plugin-request",
+    "allow-reveal-viewer-artifact",
     "allow-edit-from-viewer",
     "allow-undo-edit-from-viewer",
     "allow-ask-from-viewer",

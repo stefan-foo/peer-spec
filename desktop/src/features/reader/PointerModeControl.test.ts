@@ -19,6 +19,7 @@ it("enables agent pointing for extension diagrams and leaves it when entering So
       requests: true,
       edits: false,
       request_snapshots: false,
+      reveal_artifacts: false,
     },
   };
   function SourceButton() {
