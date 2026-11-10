@@ -202,14 +202,8 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
         .unwrap()
         .unwrap();
     assert_eq!(containment.provider, ProviderKind::ClaudeCode);
-    // With commands on, Bash is the weakest row, unsandboxed where the platform has no command
-    // sandbox and unverified until the sandbox proof runs where it has one.
-    let commands = if crate::platform::command_sandbox().is_some() {
-        Enforcement::Unverified
-    } else {
-        Enforcement::NotSandboxed
-    };
-    assert_eq!(containment.weakest_label(), Some(commands));
+    // A Bash command may run without a sandbox, either directly or as an approved retry.
+    assert_eq!(containment.weakest_label(), Some(Enforcement::NotSandboxed));
 
     let invocations = claude.invocations();
     assert_eq!(invocations.len(), 1);
@@ -758,7 +752,12 @@ fn real_claude_commands_write_only_the_workspace() {
         denied_reads: Vec::new(),
     };
     let session = Session::New(uuid::Uuid::new_v4().to_string());
-    let grant = Grant::for_turn(Some(&workspace), &scratch, [&repository, &capture]);
+    let grant = Grant::for_turn(
+        Some(&workspace),
+        &scratch,
+        [&repository, &capture],
+        crate::agent::Access::REVIEW,
+    );
     let mut child = Invocation {
         executable: &executable,
         model: MODEL,
@@ -1418,15 +1417,15 @@ fn stop_while_a_claude_question_is_open_denies_it_and_interrupts() {
     assert!(!claude.app.list_agent_question_drafts(&run.run_id).unwrap()[0].is_live);
 }
 
-/// A permission request (`can_use_tool`) waits for the person as the run's approval request; the
-/// admitted answer returns as `allow` with the input unchanged, or `deny`. Every other control
-/// request Claude Code sends (another hook, an unknown subtype) is denied and the turn continues.
+/// An unsandboxed Bash retry waits for the person and explains the access it will use. Allow
+/// returns the native input unchanged; Deny refuses the retry. Other control requests are denied.
 #[test]
 fn claude_permission_requests_wait_for_the_person_and_other_requests_are_denied() {
     for (label, expected) in [
         (
             crate::agent::approvals::ALLOW,
-            json!({"behavior": "allow", "updatedInput": {"command": "glab mr view 7"}}),
+            json!({"behavior": "allow", "updatedInput": {"command": "glab mr view 7",
+                "dangerouslyDisableSandbox": true}}),
         ),
         (
             crate::agent::approvals::DENY,
@@ -1435,7 +1434,8 @@ fn claude_permission_requests_wait_for_the_person_and_other_requests_are_denied(
     ] {
         let claude = Claude::new(json!({"requests_before_ask": [
             {"subtype": "can_use_tool", "tool_name": "Bash",
-                "input": {"command": "glab mr view 7"}, "tool_use_id": "toolu_bash",
+                "input": {"command": "glab mr view 7", "dangerouslyDisableSandbox": true},
+                "tool_use_id": "toolu_bash",
                 "decision_reason": "Network access"},
             {"subtype": "hook_callback", "callback_id": "other_hook",
                 "input": {"tool_name": "Bash", "tool_input": {}}},
@@ -1450,7 +1450,18 @@ fn claude_permission_requests_wait_for_the_person_and_other_requests_are_denied(
         assert_eq!(approval.kind, crate::agent::AgentApprovalKind::Command);
         assert_eq!(approval.command.as_deref(), Some("glab mr view 7"));
         assert_eq!(approval.tool.as_deref(), Some("Bash"));
-        assert_eq!(approval.reason.as_deref(), Some("Network access"));
+        assert_eq!(
+            approval.reason.as_deref(),
+            Some(
+                "This command runs outside the sandbox and can access files and the network with your account's permissions. Network access"
+            )
+        );
+        assert!(
+            request.questions[0]
+                .options
+                .iter()
+                .all(|option| option.label != crate::agent::approvals::ALLOW_FOR_DISCUSSION)
+        );
         assert!(control_responses(&claude).is_empty(), "the turn waits");
         let draft = claude
             .app
@@ -1492,10 +1503,9 @@ fn claude_permission_requests_wait_for_the_person_and_other_requests_are_denied(
     }
 }
 
-/// Under full access a permission request returns at once as `allow` with the input unchanged:
-/// no approval is held, the turn launches in `default` mode with every file system root added
-/// for reading, an edit of a protected folder (here Peer Spec's data folder) is still refused,
-/// and other control requests are still denied.
+/// Full access launches in native bypass mode and records the lack of command and file
+/// containment. If the provider still requests permission for a file or command, Peer Spec
+/// accepts valid requests without an approval card; unsupported callbacks remain denied.
 #[test]
 fn claude_full_access_allows_permission_requests_without_holding_them() {
     let claude = Claude::new(json!({}));
@@ -1534,21 +1544,94 @@ fn claude_full_access_allows_permission_requests_without_holding_them() {
         ]
     );
     assert_eq!(responses[2]["response"]["request_id"], "other-2");
-    assert_ne!(responses[2]["response"]["response"]["behavior"], "allow");
-    assert!(responses[2].to_string().contains("agent edits stay"));
-    assert!(!outside.exists());
+    assert_eq!(responses[2]["response"]["response"]["behavior"], "allow");
+    assert_eq!(
+        responses[2]["response"]["response"]["updatedInput"]["file_path"],
+        json!(outside)
+    );
     let invocations = claude.invocations();
     let arguments = argv(&invocations[0]);
-    assert_eq!(after(&arguments, "--permission-mode"), Some("default"));
-    for root in crate::platform::filesystem_roots() {
-        let root = root.to_string_lossy();
-        assert!(
-            arguments
-                .windows(2)
-                .any(|pair| pair[0] == "--add-dir" && pair[1] == root),
-            "{root} is not added"
-        );
+    assert_eq!(
+        after(&arguments, "--permission-mode"),
+        Some("bypassPermissions")
+    );
+    let containment = claude
+        .app
+        .agent_run_containment(&run.run_id)
+        .unwrap()
+        .unwrap();
+    for tool_class in [
+        crate::agent::policy::ToolClass::ShellCommands,
+        crate::agent::policy::ToolClass::FileTools,
+    ] {
+        assert!(containment.properties.iter().any(|row| {
+            row.tool_class == tool_class
+                && row.enforcement == Enforcement::NotSandboxed
+                && !row.probed
+        }));
     }
+}
+
+/// A legacy Full access binding cannot silently resume with native bypass. The new session
+/// starts with the discussion replayed, and returning to Ask replaces it again.
+#[test]
+fn a_legacy_claude_full_access_session_is_replaced() {
+    let claude = Claude::new(json!({}));
+    claude
+        .app
+        .save_default_access(crate::agent::Access::FULL)
+        .unwrap();
+    let initial = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        initial.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        initial.error
+    );
+    let legacy_session = bound_session(&claude, &initial).unwrap();
+    claude
+        .app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE agent_continuity SET boundary=json_remove(boundary,'$.native_execution') WHERE context_id=?1",
+            [&initial.context_id],
+        )
+        .unwrap();
+
+    let native = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        native.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        native.error
+    );
+    let native_session = bound_session(&claude, &native).unwrap();
+    assert_ne!(legacy_session, native_session);
+    assert!(last_user_text(&claude).contains("Fake Claude answer"));
+
+    claude
+        .app
+        .save_default_access(crate::agent::Access::REVIEW)
+        .unwrap();
+    let ask = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(ask.status, AgentRunStatus::Completed, "{:?}", ask.error);
+    assert_ne!(bound_session(&claude, &ask).unwrap(), native_session);
+    let invocations = claude.invocations();
+    let native_args = argv(&invocations[1]);
+    let ask_args = argv(&invocations[2]);
+    assert_eq!(
+        after(&native_args, "--session-id"),
+        Some(native_session.as_str())
+    );
+    assert_eq!(
+        after(&native_args, "--permission-mode"),
+        Some("bypassPermissions")
+    );
+    assert_eq!(after(&ask_args, "--permission-mode"), Some("default"));
+    assert!(ask_args.iter().any(|arg| arg == "--restricted"));
 }
 
 /// Stop while an approval is open denies it, then interrupts; the run stops.
@@ -2284,6 +2367,55 @@ fn compact_now_sends_the_command_in_the_contexts_process_and_posts_nothing() {
     assert_eq!(commands, 2);
 }
 
+/// Compaction resumes a Full access session without commands, edit tools or web access. The
+/// next discussion turn resumes the same session with its native Full access restored.
+#[test]
+fn compact_now_uses_a_read_only_process_for_full_access() {
+    let claude = Claude::new(json!({}));
+    claude
+        .app
+        .save_default_access(crate::agent::Access::FULL)
+        .unwrap();
+    let first = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let session = bound_session(&claude, &first).unwrap();
+
+    claude.rescript(json!({"compact": true}));
+    assert_eq!(
+        claude
+            .app
+            .compact_agent_context(&claude.fixture.conversation_id, &Cancellation::new())
+            .unwrap(),
+        crate::agent::CompactionOutcome::Compacted
+    );
+    let compact = argv(&claude.invocations()[1]);
+    assert_eq!(after(&compact, "--resume"), Some(session.as_str()));
+    assert_eq!(after(&compact, "--permission-mode"), Some("dontAsk"));
+    assert_eq!(
+        after(&compact, "--tools"),
+        Some("Read,Grep,Glob,AskUserQuestion")
+    );
+    assert!(!compact.iter().any(|arg| arg == "--mcp-config"));
+
+    claude.rescript(json!({}));
+    let second = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        second.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        second.error
+    );
+    let next = argv(&claude.invocations()[2]);
+    assert_eq!(after(&next, "--resume"), Some(session.as_str()));
+    assert_eq!(after(&next, "--permission-mode"), Some("bypassPermissions"));
+    assert!(
+        after(&next, "--tools")
+            .unwrap()
+            .split(',')
+            .any(|tool| tool == "Bash")
+    );
+}
+
 /// SPEC-024 REQ-184, SCN-478: Claude Code receives a design request's picture as a base64 image
 /// block, and the request's entry says it was given as an image; the next turn sends it again
 /// neither as a block nor in an entry (REQ-184.3).
@@ -2323,11 +2455,10 @@ fn a_design_picture_is_a_base64_image_block_once() {
     assert!(design_entry(content[0]["text"].as_str().unwrap()).is_none());
 }
 
-/// Direct project file callbacks are checked before Full access can approve them. The process
-/// writes its selected project directly, while a callback for a protected file (Peer Spec's data
-/// folder) is denied without asking.
+/// A restricted project turn writes its selected project directly, while a callback for a
+/// protected file (Peer Spec's data folder) is denied without asking.
 #[test]
-fn direct_project_file_hook_enforces_the_boundary_under_full_access() {
+fn direct_project_file_hook_enforces_the_boundary_in_ask() {
     let claude = Claude::new(json!({}));
     let project = claude.fixture.root.join("project");
     std::fs::create_dir(&project).unwrap();
@@ -2352,10 +2483,6 @@ fn direct_project_file_hook_enforces_the_boundary_under_full_access() {
         "edits":{"write":[{"path":"created.md","text":"Direct project bytes\n"}]},
         "output":"Updated the project directly.",
     }));
-    claude
-        .app
-        .save_default_access(crate::agent::Access::FULL)
-        .unwrap();
     let draft = claude
         .app
         .start_chat_draft(

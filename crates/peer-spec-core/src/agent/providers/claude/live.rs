@@ -20,7 +20,7 @@
 //! - [`ClaudeProcesses::close`] (workbench close) ends every process within one teardown bound,
 //!   in parallel.
 //!
-//! A context's turns and Compact now start or reuse its process the same way: [`SessionLaunch`]
+//! A context's turns and Compact now use the same process owner: [`SessionLaunch`]
 //! builds the invocation and the launch identity a reused process must match, and
 //! [`Lease::reuse`] and [`Lease::start`] keep or replace the process, start it and switch its
 //! model.
@@ -70,6 +70,13 @@ pub(in crate::agent) struct SessionLaunch<'a> {
     pub identity: LaunchIdentity,
 }
 
+/// Whether a process runs a discussion turn or a context-maintenance command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SessionPurpose {
+    Turn,
+    Compact,
+}
+
 impl<'a> SessionLaunch<'a> {
     /// Builds the launch of `session` with `configuration` at `place`, in the context's `folder`,
     /// under `policy`, with the place's `mcp_servers` ([`SessionPlace::mcp_servers`]), and verifies
@@ -77,7 +84,7 @@ impl<'a> SessionLaunch<'a> {
     ///
     /// Errors: a protected path the invocation would expose, the program's identity.
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::agent) fn new(
+    pub(super) fn new(
         processes: &ClaudeProcesses,
         executable: &'a Path,
         configuration: &'a AgentConfiguration,
@@ -87,7 +94,11 @@ impl<'a> SessionLaunch<'a> {
         policy: &'a ContainmentPolicy,
         settings: &ProviderSettings,
         mcp_servers: &'a [McpServer],
+        purpose: SessionPurpose,
     ) -> Result<Self, WorkbenchError> {
+        // A compaction command is not permission to run unrestricted tools, even in a session
+        // that normally runs under native bypass.
+        let read_only_compaction = purpose == SessionPurpose::Compact && place.access.is_full();
         let invocation = Invocation {
             executable,
             model: &configuration.model.model_id,
@@ -100,21 +111,34 @@ impl<'a> SessionLaunch<'a> {
             project_directory: place.project_directory,
             instructions: continuity::DEVELOPER_INSTRUCTIONS,
             policy,
-            grant: Grant::for_turn(
-                place.writable_directory(),
-                &folder.scratch,
-                [
-                    place
-                        .project_directory
-                        .map_or(place.repository.root.as_path(), |_| {
-                            folder.context.as_path()
-                        }),
-                    &folder.context,
-                ],
-            ),
-            web: settings.claude_web,
-            permission_mode: PermissionMode::for_turn(place.access),
-            mcp_servers,
+            grant: if read_only_compaction {
+                Grant::ReadOnly
+            } else {
+                Grant::for_turn(
+                    place.writable_directory(),
+                    &folder.scratch,
+                    [
+                        place
+                            .project_directory
+                            .map_or(place.repository.root.as_path(), |_| {
+                                folder.context.as_path()
+                            }),
+                        &folder.context,
+                    ],
+                    place.access,
+                )
+            },
+            web: settings.claude_web && !read_only_compaction,
+            permission_mode: if read_only_compaction {
+                PermissionMode::DontAsk
+            } else {
+                PermissionMode::for_turn(place.access)
+            },
+            mcp_servers: if read_only_compaction {
+                &[]
+            } else {
+                mcp_servers
+            },
             parent_workspace: place.parent_workspace,
         };
         invocation.verify_protected()?;
@@ -273,7 +297,7 @@ impl Lease<'_> {
                     "Claude Code",
                 )?;
                 process.send(
-                    &super::turn::hook_registration(invocation.project_directory.is_some()),
+                    &super::turn::hook_registration(invocation.uses_project_write_hook()),
                     stop.cancellation(),
                 )?;
                 self.live.insert(LiveProcess {

@@ -1,16 +1,16 @@
 //! Compact now for a Claude Code context: its `/compact` command, sent as the user message of the
 //! context's resumed session, as the Agent SDK documents for slash commands in headless mode.
 //!
-//! The session runs on the context's long-lived process (`live`) exactly as its next turn would:
-//! the same invocation, so an idle process with the same launch identity is reused and the process
-//! stays for the next turn when the command ends on its `result`. A `compact_boundary` before a
+//! A scoped context reuses its long-lived process (`live`) with the same launch identity as a
+//! turn. A Full access context resumes with a read-only invocation, retired after compaction.
+//! A `compact_boundary` before a
 //! successful `result` is the compaction; a successful `result` without one is Claude Code finding
 //! nothing to compact ("Not enough messages to compact."). Requests Claude Code makes meanwhile
 //! are denied: the command authorizes no tool. A stop or a result not reported within
 //! [`COMPACTION_LIMIT`] ends the process.
 use super::executable;
 use super::invocation::{Session, turn_tools};
-use super::live::{LiveProcess, SessionLaunch};
+use super::live::{LiveProcess, SessionLaunch, SessionPurpose};
 use super::stream::{Expected, Line, Stream};
 use super::turn::{self, HOOK_REQUEST_ID};
 use super::turn_folder;
@@ -98,11 +98,13 @@ pub(in crate::agent) fn compact_context(
         &policy,
         &settings,
         &mcp_servers,
+        SessionPurpose::Compact,
     )?;
-    let (grant, web, permission_mode) = (
+    let (grant, web, permission_mode, mcp_servers) = (
         launch.invocation.grant,
         launch.invocation.web,
         launch.invocation.permission_mode,
+        launch.invocation.mcp_servers,
     );
     let mut lease = state.claude_processes().checkout(&target.context_id)?;
     lease.reuse(&launch.identity, &session);
@@ -130,12 +132,14 @@ pub(in crate::agent) fn compact_context(
         models: &reported_models,
         minimum_version: executable::MINIMUM_VERSION,
         tools: &tools,
-        mcp_servers: &mcp_servers,
+        mcp_servers,
         permission_mode,
     };
     let outcome = wait(live, &expected, model_request.as_deref(), stop)?;
-    // The command ended on its `result`: the process serves the context's next turn.
-    lease.keep();
+    // A Full access context needs its discussion launch again after the helper exits.
+    if !place.access.is_full() {
+        lease.keep();
+    }
     Ok(outcome)
 }
 
