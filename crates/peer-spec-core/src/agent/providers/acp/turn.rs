@@ -20,7 +20,7 @@ use crate::agent::{
     AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
     capture::{Capture, attachments::ImageInput},
     choice, continuity, extensions, images_unreadable, instructions,
-    output::{FinalOutput, preview::without_trailer, segments::TextSegments},
+    output::{FinalOutput, preview::text as preview_text, segments::TextSegments},
     persistence,
     policy::{
         ContainmentPolicy, Enforcement, Integration, IntegrationRecord, IntegrationState,
@@ -238,7 +238,7 @@ pub(in crate::agent) fn turn(
     let result = live.drive(state, run, capture, stop, commands);
     // A turn that ends without an answer keeps its last message as the partial answer; the
     // earlier ones are its commentary steps (SPEC-034 D5).
-    run.provisional_text = without_trailer(live.text.answer()).to_owned();
+    run.provisional_text = preview_text(live.text.answer()).to_owned();
     // Whatever the outcome, the stream has ended, and so has its last reasoning part.
     live.end_thought(state, run)?;
     live.steps.flush(state, &run.run_id)?;
@@ -449,7 +449,7 @@ impl Live {
             self.steps.flush_due(state, &run.run_id)?;
             self.usage.flush_due(state, &run.run_id);
             if self.last_persisted.elapsed() >= Duration::from_millis(250) {
-                run.provisional_text = without_trailer(self.text.answer()).to_owned();
+                run.provisional_text = preview_text(self.text.answer()).to_owned();
                 persist(state, run)?;
                 self.last_persisted = Instant::now();
             }
@@ -718,6 +718,7 @@ impl Live {
                 // `<server>_<tool>` in the call's title; its later updates may omit it, and the
                 // screen arrives with the call's progress.
                 let look = update["title"] == crate::agent::tools::ACP_LOOK_TOOL
+                    || update["title"] == "peerspec_look_at_view"
                     || self
                         .tools
                         .get(id)
@@ -750,6 +751,8 @@ impl Live {
                             "directories",
                             "query",
                             "url",
+                            "screen",
+                            "snapshot_id",
                         ] {
                             if let Some(value) = input.get(key) {
                                 authority.insert(key.into(), value.clone());
@@ -763,7 +766,10 @@ impl Live {
                         )));
                     }
                 }
-                let label = match update["rawInput"]["screen"].as_str() {
+                let label = match update["rawInput"]["snapshot_id"]
+                    .as_str()
+                    .or_else(|| update["rawInput"]["screen"].as_str())
+                {
                     Some(screen) if look => screen,
                     _ => update["title"].as_str().unwrap_or_default(),
                 };

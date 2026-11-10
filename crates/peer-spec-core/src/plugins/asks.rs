@@ -348,6 +348,18 @@ impl Workbench {
         request: ViewerAskRequest,
         cancellation: &Cancellation,
     ) -> Result<ViewerAskReceipt, WorkbenchError> {
+        self.ask_from_viewer_with_snapshot(request, None, cancellation)
+    }
+
+    /// Sends the same request with a host-captured, private image of its viewer. The first
+    /// successful submission owns its snapshot; replay never replaces it with later pixels.
+    /// Capture failure is retained explicitly and does not discard the person's request.
+    pub fn ask_from_viewer_with_snapshot(
+        &self,
+        request: ViewerAskRequest,
+        snapshot: Option<crate::CaptureResult>,
+        cancellation: &Cancellation,
+    ) -> Result<ViewerAskReceipt, WorkbenchError> {
         request.validate()?;
         let digest = request.digest();
         if let Some(submission) = self.submission_replay(&request.submission_id, &digest)? {
@@ -370,7 +382,20 @@ impl Workbench {
             &request.expected_revision,
         )?;
         let place = request.asked_place(&document.source)?;
-        let posted = self.post_viewer_ask(&request, place, &digest, cancellation);
+        if snapshot.is_some()
+            && !document
+                .viewer
+                .as_ref()
+                .is_some_and(|viewer| viewer.request_snapshots)
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "This viewer has not opted in to request snapshots.".into(),
+            ));
+        }
+        let snapshot = snapshot
+            .map(|result| super::snapshots::retain(&self.core, result))
+            .transpose()?;
+        let posted = self.post_viewer_ask(&request, place, &digest, snapshot, cancellation);
         if posted.is_err()
             && self
                 .submission_replay(&request.submission_id, &digest)?
@@ -397,6 +422,7 @@ impl Workbench {
         request: &ViewerAskRequest,
         place: AskedPlace,
         digest: &str,
+        snapshot: Option<super::snapshots::ViewerSnapshot>,
         cancellation: &Cancellation,
     ) -> Result<FollowUpReceipt, WorkbenchError> {
         let ongoing = match request.conversation {
@@ -436,13 +462,14 @@ impl Workbench {
             }
             AskedPlace::Document => ask_context::ViewerSourceSelection::Document,
         };
-        let context = ViewerRequestContext::new(
+        let mut context = ViewerRequestContext::new(
             &request.plugin_id,
             &request.relative_path,
             &request.expected_revision,
             selection,
             request.context.as_ref(),
         )?;
+        context.snapshot = snapshot;
         let draft = match &ongoing {
             Some(conversation_id) => {
                 let draft = self.start_reply_draft(conversation_id, draft_id)?;

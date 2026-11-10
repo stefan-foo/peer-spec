@@ -366,6 +366,7 @@ fn extension_notes_reach_a_context_once_per_text() {
             checksum: "sha256:0".into(),
             program: "/extensions/flow/event-demo".into(),
             agent_tools: true,
+            request_session: false,
             agent_note: note.map(str::to_owned),
         }])
     };

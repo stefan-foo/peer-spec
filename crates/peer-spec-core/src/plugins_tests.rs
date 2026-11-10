@@ -387,6 +387,7 @@ fn claimed_files_are_listed_and_read_as_source_text_with_their_viewer() {
         entry: "viewer.html".into(),
         requests: false,
         edits: false,
+        request_snapshots: false,
     };
     assert_eq!(document.viewer, Some(c4.clone()));
     assert_eq!(fixture.entry("system.c4x").viewer, Some(c4));
@@ -541,6 +542,7 @@ fn a_program_extension_installs_active_with_its_program_tools_and_note() {
             checksum: preview.checksum.clone(),
             program: expected.clone(),
             agent_tools: true,
+            request_session: false,
             agent_note: Some("Flow note.".into()),
         }]
     );
@@ -690,6 +692,107 @@ fn a_viewer_request_sends_the_document_to_the_program_and_returns_its_result() {
         .unwrap()
         .count();
     assert_eq!(leftovers, 0, "the run folder is removed");
+}
+
+#[cfg(windows)]
+#[test]
+fn request_sessions_keep_children_between_replies_and_stop_them_on_disable_and_close() {
+    use super::test_support::{install_manifest, program_manifest};
+    use crate::platform::fixtures::process_is_gone;
+    let fixture = Fixture::new();
+    std::fs::write(fixture.root.join("spec/order.demo.yaml"), "flow: 1\n").unwrap();
+    let manifest = program_manifest("flow", "Flow", ".demo.yaml")
+        .replace("[program]\n", "[program]\nrequest_mode = \"session\"\n");
+    install_manifest(fixture.app(), &fixture.packages(), "flow", &manifest);
+    let first = fixture.ask_flow("child", json!({})).unwrap();
+    let pid = first["pid"].as_u64().unwrap() as u32;
+    let child = first["child"].as_u64().unwrap() as u32;
+    assert_eq!(first["host_session"], "1");
+    assert!(
+        !process_is_gone(child),
+        "the child survives the creating reply"
+    );
+    let second = fixture.ask_flow("status", json!({})).unwrap();
+    assert_eq!(second["pid"], first["pid"], "one host-owned session");
+    assert_eq!(second["request"]["document"]["source"], "flow: 1\n");
+    // A queued caller gets its full execution budget after the preceding request finishes.
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| fixture.ask_flow("status", json!({"wait_ms":6500})));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let second = fixture.ask_flow("status", json!({"wait_ms":6500})).unwrap();
+        assert_eq!(second["pid"].as_u64(), Some(pid as u64));
+        assert_eq!(
+            first.join().unwrap().unwrap()["pid"].as_u64(),
+            Some(pid as u64)
+        );
+    });
+    let cancelled = Cancellation::new();
+    std::thread::scope(|scope| {
+        let signal = cancelled.clone();
+        scope.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            signal.cancel();
+        });
+        let revision = fixture
+            .app()
+            .document_revision(&fixture.spec, "order.demo.yaml")
+            .unwrap();
+        assert!(matches!(
+            fixture.app().plugin_request(
+                &fixture.spec,
+                "flow",
+                "order.demo.yaml",
+                &revision,
+                "status",
+                &json!({"wait_ms":150}),
+                &cancelled
+            ),
+            Err(WorkbenchError::Cancelled(_))
+        ));
+    });
+    assert!(
+        !process_is_gone(child),
+        "a cancelled status call must not kill an earlier render"
+    );
+    assert_eq!(
+        fixture.ask_flow("status", json!({})).unwrap()["pid"],
+        first["pid"],
+        "the cancelled reply was drained"
+    );
+    fixture.app().set_plugin_enabled("flow", false).unwrap();
+    assert!(process_is_gone(pid));
+    assert!(process_is_gone(child));
+    assert!(fixture.ask_flow("status", json!({})).is_err());
+    fixture.app().set_plugin_enabled("flow", true).unwrap();
+    let restarted = fixture.ask_flow("child", json!({})).unwrap();
+    let child = restarted["child"].as_u64().unwrap() as u32;
+    assert!(!process_is_gone(child));
+    fixture.app().close().unwrap();
+    assert!(process_is_gone(child));
+}
+
+#[cfg(windows)]
+#[test]
+fn request_sessions_refuse_mismatched_replies_and_never_replay_a_request() {
+    use super::test_support::{install_manifest, program_manifest};
+    let fixture = Fixture::new();
+    std::fs::write(fixture.root.join("spec/order.demo.yaml"), "flow: 1\n").unwrap();
+    let manifest = program_manifest("flow", "Flow", ".demo.yaml")
+        .replace("[program]\n", "[program]\nrequest_mode = \"session\"\n");
+    install_manifest(fixture.app(), &fixture.packages(), "flow", &manifest);
+    let first = fixture.ask_flow("status", json!({})).unwrap();
+    assert!(
+        fixture
+            .ask_flow("mismatch", json!({}))
+            .unwrap_err()
+            .to_string()
+            .contains("different request")
+    );
+    let next = fixture.ask_flow("status", json!({})).unwrap();
+    assert_ne!(
+        first["pid"], next["pid"],
+        "only a new explicit call restarts the session"
+    );
 }
 
 /// SPEC-031 §3: the core refuses a request for another revision, a document another extension

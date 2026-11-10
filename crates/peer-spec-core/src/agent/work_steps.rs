@@ -252,7 +252,7 @@ impl Workbench {
 /// its agent looked at joined to its look steps.
 fn presented(
     steps: Vec<RecordedStep>,
-    pictures: Option<Vec<crate::design::look::LookedPicture>>,
+    pictures: Option<Vec<crate::design::look::RunPicture>>,
 ) -> Vec<RunWorkStep> {
     let mut steps: Vec<RunWorkStep> = steps
         .into_iter()

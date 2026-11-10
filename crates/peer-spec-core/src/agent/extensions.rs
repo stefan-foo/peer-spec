@@ -26,6 +26,8 @@ pub(in crate::agent) struct AgentExtensions {
     notes: Vec<(String, String)>,
     /// `(id, program)` of each extension whose program serves agent tools.
     tools: Vec<(String, PathBuf)>,
+    /// Programs whose background requests use the host-owned session.
+    sessions: Vec<String>,
     /// Current command instructions, never replayed as a fresh request on later turns.
     commands: Vec<(String, String)>,
     /// Explicitly selected workflows need their declared tools, including on follow-up turns.
@@ -46,12 +48,13 @@ pub(in crate::agent) struct McpServer {
 /// logged or asserted server never discloses it.
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::agent) enum McpTransport {
-    /// The provider starts `command` with `args`, no extra environment.
+    /// The provider starts `command` with `args` and bridge settings for a hosted session.
     Stdio {
         /// The absolute path of the extension's installed program.
         command: String,
         /// `["mcp", "--root", <the session's working directory>]`.
         args: Vec<String>,
+        host_url: Option<String>,
     },
     /// The provider posts JSON-RPC to `url` with `Authorization: Bearer <token>`.
     Http { url: String, token: String },
@@ -60,10 +63,15 @@ pub(in crate::agent) enum McpTransport {
 impl std::fmt::Debug for McpTransport {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Stdio { command, args } => formatter
+            Self::Stdio {
+                command,
+                args,
+                host_url,
+            } => formatter
                 .debug_struct("Stdio")
                 .field("command", command)
                 .field("args", args)
+                .field("host_url", host_url)
                 .finish(),
             Self::Http { url, .. } => formatter
                 .debug_struct("Http")
@@ -82,7 +90,9 @@ pub(in crate::agent) const TOOLS_TOKEN_VARIABLE: &str = "PEER_SPEC_TOOLS_TOKEN";
 impl McpServer {
     /// The environment of a provider process started with `servers`: the token of its `Http`
     /// server as [`TOOLS_TOKEN_VARIABLE`]; empty without one.
-    pub(in crate::agent) fn token_environment(servers: &[McpServer]) -> Vec<(&'static str, String)> {
+    pub(in crate::agent) fn token_environment(
+        servers: &[McpServer],
+    ) -> Vec<(&'static str, String)> {
         servers
             .iter()
             .find_map(|server| match &server.transport {
@@ -97,7 +107,11 @@ impl McpServer {
     pub(in crate::agent) fn stdio(name: String, command: String, args: Vec<String>) -> Self {
         Self {
             name,
-            transport: McpTransport::Stdio { command, args },
+            transport: McpTransport::Stdio {
+                command,
+                args,
+                host_url: None,
+            },
         }
     }
 }
@@ -173,6 +187,11 @@ impl AgentExtensions {
         Self {
             commands: Vec::new(),
             command_tools: false,
+            sessions: programs
+                .iter()
+                .filter(|p| p.agent_tools && p.request_session)
+                .map(|p| p.id.clone())
+                .collect(),
             notes: programs
                 .iter()
                 .filter_map(|program| Some((program.name.clone(), program.agent_note.clone()?)))
@@ -230,6 +249,10 @@ impl AgentExtensions {
             })
             .collect()
     }
+
+    pub(in crate::agent) fn session_ids(&self) -> &[String] {
+        &self.sessions
+    }
 }
 
 /// Adds the names of `servers` to a continuity `boundary` object as `mcp_servers`, so providers
@@ -265,6 +288,7 @@ mod tests {
             checksum: "sha256:0".into(),
             program: PathBuf::from(format!("/extensions/{id}/bin/{id}")),
             agent_tools,
+            request_session: false,
             agent_note: agent_note.map(str::to_owned),
         }
     }

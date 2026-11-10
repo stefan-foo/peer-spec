@@ -41,7 +41,7 @@ use crate::agent::{
     AgentRunStatus, AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
     capture::{Capture, SessionPlace},
     choice, continuity, images_unreadable,
-    output::{FinalOutput, preview::without_trailer, segments::TextSegments},
+    output::{FinalOutput, preview::text as preview_text, segments::TextSegments},
     persistence,
     policy::ContainmentPolicy,
     questions,
@@ -267,7 +267,7 @@ pub(in crate::agent) fn turn(
     let result = live.drive(state, run, capture, stop, commands);
     // A turn that ends without an answer keeps its last message as the partial answer; the
     // earlier ones are its commentary steps (SPEC-034 D5).
-    run.provisional_text = without_trailer(live.text.answer()).to_owned();
+    run.provisional_text = preview_text(live.text.answer()).to_owned();
     live.steps.flush(state, &run.run_id)?;
     live.usage.flush(state, &run.run_id);
     result
@@ -608,7 +608,7 @@ impl Live {
             self.steps.flush_due(state, &run.run_id)?;
             self.usage.flush_due(state, &run.run_id);
             if self.last_persisted.elapsed() >= Duration::from_millis(250) {
-                run.provisional_text = without_trailer(self.text.answer()).to_owned();
+                run.provisional_text = preview_text(self.text.answer()).to_owned();
                 persist(state, run)?;
                 self.last_persisted = Instant::now();
             }

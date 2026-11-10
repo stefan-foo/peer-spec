@@ -42,6 +42,36 @@ const message = (overrides: Partial<Message>): Message => ({
 });
 
 describe("transcriptMarkup", () => {
+  it("shows a saved request observation caption beside its actual image", () => {
+    const work = workLineModel(
+      "Completed",
+      [
+        {
+          kind: "ViewedImage",
+          label: "Viewed request snapshot",
+          detail: null,
+          started_at: "2026-10-05T10:00:00.000Z",
+          ended_at: "2026-10-05T10:00:01.000Z",
+          picture: {
+            screen_path: "list.inventory.json",
+            digest: "a".repeat(64),
+            media_type: "image/png",
+            bytes: 1000,
+            width: 800,
+            height: 600,
+          },
+        },
+      ],
+      Date.now(),
+    );
+    const html = transcriptMarkup(
+      [message({ id: "run", author: { Provider: { provider: "codex", model: "fixture" } } })],
+      new Map([["run", work]]),
+    );
+    expect(html).toContain('class="work-verb">Viewed request snapshot</span>');
+    expect(html).toContain(`data-ps-attachment="${"a".repeat(64)}"`);
+    expect(html).not.toContain('class="work-verb">Viewed an image</span>');
+  });
   it("shows only readable viewer context labels and preserves literal human context-like text", () => {
     const markup = transcriptMarkup(
       [
