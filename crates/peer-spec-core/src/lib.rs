@@ -619,6 +619,7 @@ impl Workbench {
         )?;
         snapshot.viewer = claims.viewer(relative_path).cloned();
         if let Some(viewer) = snapshot.viewer.as_mut() {
+            viewer.reveal_artifacts = claims.viewer_reveal_artifacts(relative_path);
             viewer.edits = claims.viewer_edits(relative_path)
                 && own_changes::refusal(
                     &self.core,

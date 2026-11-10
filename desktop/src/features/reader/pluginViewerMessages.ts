@@ -59,6 +59,8 @@ export interface ViewerCapabilities {
    * own change through its program (the core decides, `PluginViewer.edits`).
    */
   edit: boolean;
+  /** Native reveal of an artifact resolved by the installed program; absent in older hosts. */
+  revealArtifact?: boolean;
 }
 
 /** Which discussion a viewer's request goes to. */
@@ -479,6 +481,28 @@ export function readViewerRequest(data: unknown): ViewerRequest | ViewerResponse
     return viewerErrorResponse(id, "The request parameters are larger than 1 MiB.");
   }
   return { id, method, params: params ?? null };
+}
+
+/** Reads an opaque artifact id only; the frame cannot name a path or a program method. */
+export function readViewerRevealArtifact(
+  data: unknown,
+): { id: string; artifactId: string } | ViewerResponseMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { type, id, artifactId } = data as Record<string, unknown>;
+  if (
+    type !== "peer-spec/reveal-artifact" ||
+    typeof id !== "string" ||
+    id === "" ||
+    id.length > maxRequestIdLength
+  )
+    return null;
+  if (
+    typeof artifactId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(artifactId) ||
+    Object.keys(data).some((key) => !["type", "id", "artifactId"].includes(key))
+  )
+    return viewerErrorResponse(id, "Reveal needs only an artifact id, not a file path or method.");
+  return { id, artifactId };
 }
 
 /** Whether {@link readViewerRequest} read a request to forward rather than an answer to send. */

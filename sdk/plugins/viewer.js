@@ -60,7 +60,7 @@
   // The page prefix keeps a reloaded page from taking a response meant for the page before it.
   var requestPrefix = Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + "-";
   var nextRequestId = 1;
-  var noCapabilities = { reference: false, refine: false, refineContext: false, ask: false, askContext: false, fullScreen: false, edit: false };
+  var noCapabilities = { reference: false, refine: false, refineContext: false, ask: false, askContext: false, fullScreen: false, edit: false, revealArtifact: false };
   var unavailable = {
     reference: "Open a discussion or draft before referencing this element in chat.",
     refine: "This document cannot start an agent draft right now.",
@@ -216,6 +216,17 @@
       if (typeof callback !== "function") throw new TypeError("onLoad needs a function");
       callbacks.push(callback);
       if (latest !== null) callback(latest);
+    },
+
+    /** Reveals only an opaque id through the host's fixed installed-program resolver. */
+    revealArtifact: function (id) {
+      if (latest === null || latest.capabilities.revealArtifact !== true) {
+        return Promise.reject(new Error("This viewer cannot reveal artifacts. Update Peer Spec if the host does not support it."));
+      }
+      if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) {
+        return Promise.reject(new Error("Reveal needs a valid artifact id, not a file path."));
+      }
+      return exchange({ type: "peer-spec/reveal-artifact", artifactId: id }).then(function () {});
     },
 
     /** Requests agent pointing or leaves it; the host confirms the mode through the next load. */

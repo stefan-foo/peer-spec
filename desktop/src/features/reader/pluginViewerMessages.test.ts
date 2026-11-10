@@ -9,6 +9,7 @@ import {
   readViewerOpenDiscussion,
   readViewerPreferences,
   readViewerRequest,
+  readViewerRevealArtifact,
   readViewerPointerMode,
   readViewerSelection,
   readViewerUndoEdit,
@@ -21,6 +22,25 @@ import {
 } from "./pluginViewerMessages";
 
 describe("extension viewer messages", () => {
+  it("accepts only a bounded opaque artifact id for native reveal", () => {
+    const request = { type: "peer-spec/reveal-artifact", id: "request1", artifactId: "r123456-12345678" };
+    expect(readViewerRevealArtifact(request)).toEqual({ id: "request1", artifactId: "r123456-12345678" });
+    for (const invalid of [
+      { ...request, path: "C:\\render.png" },
+      { ...request, method: "open" },
+      { ...request, artifactId: "../render.png" },
+      { ...request, artifactId: "" },
+      { ...request, artifactId: "a".repeat(129) },
+      { ...request, artifactId: null },
+    ])
+      expect(readViewerRevealArtifact(invalid)).toMatchObject({
+        type: "peer-spec/response",
+        id: "request1",
+        error: expect.anything(),
+      });
+    expect(readViewerRevealArtifact({ ...request, id: "" })).toBeNull();
+    expect(readViewerRevealArtifact({ ...request, id: "a".repeat(65) })).toBeNull();
+  });
   it("accepts only the ready message", () => {
     expect(isViewerReady({ type: "peer-spec/ready" })).toBe(true);
     expect(isViewerReady({ type: "peer-spec/load" })).toBe(false);

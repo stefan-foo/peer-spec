@@ -625,7 +625,10 @@
   white-space: nowrap;
 }
 .reader-review-announcement {
-  position: absolute;
+  /* Keep this live region available to assistive technology outside the visible document surface. */
+  position: fixed;
+  inset-block-start: -1px;
+  inset-inline-start: -1px;
   width: 1px;
   height: 1px;
   overflow: hidden;

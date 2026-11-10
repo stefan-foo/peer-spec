@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod artifacts;
 pub(crate) mod ask_context;
 pub(crate) mod asks;
 mod edits;
@@ -136,6 +137,9 @@ pub struct PluginViewer {
     /// Saves this viewer at request time for optional agent inspection. No desktop access.
     #[serde(default)]
     pub request_snapshots: bool,
+    /// Native reveal of program-resolved raster artifacts; false in review and inventories.
+    #[serde(default)]
+    pub reveal_artifacts: bool,
 }
 
 /// An active program extension, as viewer requests, validation and agent runs use it
@@ -196,6 +200,8 @@ struct ViewerClaim {
     preview_methods: Vec<String>,
     /// Its manifest opts in to edits (`edits = true`).
     edits: bool,
+    /// Its manifest opts in to native artifact reveal, enabled only on live document reads.
+    reveal_artifacts: bool,
 }
 
 impl Claims {
@@ -219,9 +225,11 @@ impl Claims {
                         requests: viewer.requests,
                         edits: false,
                         request_snapshots: viewer.request_snapshots,
+                        reveal_artifacts: false,
                     },
                     preview_methods: viewer.preview_methods.clone(),
                     edits: viewer.edits,
+                    reveal_artifacts: viewer.reveal_artifacts,
                 })
             })
             .collect();
@@ -291,6 +299,11 @@ impl Claims {
     /// Whether the viewer claiming `relative` opted in to edits in its manifest (`edits = true`).
     pub(crate) fn viewer_edits(&self, relative: &str) -> bool {
         self.claim(relative).is_some_and(|claim| claim.edits)
+    }
+
+    pub(crate) fn viewer_reveal_artifacts(&self, relative: &str) -> bool {
+        self.claim(relative)
+            .is_some_and(|claim| claim.reveal_artifacts)
     }
 
     /// The viewer claiming `relative` and the request methods it may ask in a preview of one side
