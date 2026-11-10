@@ -41,8 +41,8 @@
 //! Dependency direction: uses `invocation`, `models` and the shared process owner; used by
 //! `model_cache`.
 use super::{invocation, models};
-use crate::agent::providers::process::ProviderProcess;
 use crate::agent::{AgentModel, ModelSource, ProviderKind, unavailable};
+use crate::json_process::JsonProcess;
 use crate::{Cancellation, WorkbenchError};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -141,7 +141,7 @@ fn read_models(
     cancellation: &Cancellation,
 ) -> Result<Vec<ListedModel>, WorkbenchError> {
     cancellation.check()?;
-    let mut process = ProviderProcess::<Line>::spawn(
+    let mut process = JsonProcess::<Line>::spawn(
         invocation::discovery_command(executable),
         cwd,
         scratch,
@@ -160,7 +160,7 @@ fn read_models(
 
 /// The `initialize` answer, within `timeout`.
 fn await_answer(
-    process: &ProviderProcess<Line>,
+    process: &JsonProcess<Line>,
     timeout: Duration,
     cancellation: &Cancellation,
 ) -> Result<Initialize, WorkbenchError> {

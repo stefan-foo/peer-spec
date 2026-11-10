@@ -32,6 +32,7 @@ pub mod prompts;
 mod providers;
 mod questions;
 pub mod refinement;
+pub(crate) mod reply_metadata;
 pub(crate) mod repository;
 mod requests;
 mod retries;
@@ -1717,12 +1718,12 @@ impl Workbench {
     }
 
     /// Fills `provisional_html` of an active run that streams an answer, and of a stopped run,
-    /// whose transcript line keeps the partial answer: the preview text without a reply trailer,
+    /// whose transcript line keeps the partial answer: the ordinary preview text,
     /// rendered as the posted message is (D13). Another settled run, whose answer the transcript
     /// shows as a message, and a run without text keep `None`.
     /// The HTML is rendered again only when the preview text changed since the run's last read.
     fn with_preview(&self, mut run: AgentRun) -> Result<AgentRun, WorkbenchError> {
-        let text = output::preview::without_trailer(&run.provisional_text);
+        let text = output::preview::text(&run.provisional_text);
         let shown = run.status.is_active() || run.status == AgentRunStatus::Stopped;
         if !shown || text.trim().is_empty() {
             recover_lock(&self.agents.previews).remove(&run.run_id);
@@ -2272,9 +2273,7 @@ fn prepare_run(
         // The turn's provider session gets the extensions active now (SPEC-031 §5) and, in a
         // specification discussion, Peer Spec's own tools (SPEC-035 D7).
         capture.extensions = capture.read_extensions(&state)?;
-        if run.specification_id.is_some() {
-            capture.peer_spec_tools = Some(state.peer_spec_tools().offer(&state, &run.context_id)?);
-        }
+        capture.peer_spec_tools = Some(state.peer_spec_tools().offer(&state, &run.context_id)?);
         // A project discussion's folder starts every turn from its Pending creation (D2).
         capture.new_specification = pending_creation
             .map(|pending| {
@@ -2335,14 +2334,15 @@ fn prepare_run(
     match prepared {
         Ok((ready, capture)) => {
             // While the provider runs, the tool calls of the context's token act for this turn.
-            let _tools = match (&capture.peer_spec_tools, &run.specification_id) {
-                (Some(_), Some(specification_id)) => Some(state.peer_spec_tools().hold(
+            let _tools = match &capture.peer_spec_tools {
+                Some(_) => Some(state.peer_spec_tools().hold(
                     &run.context_id,
                     tools::LiveTurn {
                         run_id: run.run_id.clone(),
-                        specification_id: specification_id.clone(),
+                        specification_id: run.specification_id.clone(),
                         folder: capture.working_directory().to_owned(),
                         viewport: design_viewport,
+                        plugin_sessions: capture.extensions.session_ids().to_vec(),
                         cancellation: cancellation.clone(),
                     },
                 )),

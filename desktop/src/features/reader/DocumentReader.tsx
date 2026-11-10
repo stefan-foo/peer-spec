@@ -686,18 +686,22 @@ export function DocumentReader({
             text: string,
             conversation: ViewerConversation,
             context?: ViewerAskContext,
+            snapshotTarget?: string,
           ) => {
-            const receipt = await askFromViewer({
-              submission_id: crypto.randomUUID(),
-              specification_id: specification.id,
-              plugin_id: viewerPluginId,
-              relative_path: path,
-              expected_revision: shownRevision,
-              selection,
-              text,
-              conversation,
-              context: context ?? null,
-            });
+            const receipt = await askFromViewer(
+              {
+                submission_id: crypto.randomUUID(),
+                specification_id: specification.id,
+                plugin_id: viewerPluginId,
+                relative_path: path,
+                expected_revision: shownRevision,
+                selection,
+                text,
+                conversation,
+                context: context ?? null,
+              },
+              snapshotTarget,
+            );
             return {
               discussion: receipt.conversation_id,
               conversation: receipt.continued ? ("continued" as const) : ("started" as const),

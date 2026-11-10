@@ -308,6 +308,21 @@ impl Server {
                 self.emit(&response);
             }
             "emit" => self.emit(&expand(argument, frame)),
+            "parse_json" => {
+                let pointer = argument["pointer"]
+                    .as_str()
+                    .unwrap_or_else(|| fail("parse_json needs a pointer"));
+                let key = argument["into"]
+                    .as_str()
+                    .unwrap_or_else(|| fail("parse_json needs a destination"));
+                let text = frame
+                    .pointer(pointer)
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| fail("parse_json pointer is not text"));
+                let parsed: Value = serde_json::from_str(text)
+                    .unwrap_or_else(|_| fail("parse_json text is not JSON"));
+                frame[key] = parsed;
+            }
             "sleep_ms" => self.idle(Some(Duration::from_millis(argument.as_u64().unwrap_or(0)))),
             "wait_file" => {
                 let path = text_of(&expand(argument, frame));
@@ -432,7 +447,8 @@ fn mcp_call(spawn_arguments: &[String], server: &str, tool: &Value, arguments: &
         .unwrap_or_else(|| fail("mcp_call: no token variable"));
     let authorization = format!(
         "Bearer {}",
-        std::env::var(&variable).unwrap_or_else(|_| fail("mcp_call: the token variable is not set"))
+        std::env::var(&variable)
+            .unwrap_or_else(|_| fail("mcp_call: the token variable is not set"))
     );
     let address = url
         .strip_prefix("http://")

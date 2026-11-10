@@ -26,6 +26,7 @@ mod files;
 pub mod heading_anchor;
 mod instrumentation;
 mod journal;
+mod json_process;
 mod local_history;
 mod operations;
 mod options_block;
@@ -109,6 +110,7 @@ pub use instrumentation::HistogramSnapshot;
 pub use local_history::{HistoryKind, HistoryScope, OldestVersion, VersionEntry, VersionHistory};
 pub use operations::OperationId;
 pub use own_changes::{OwnChangeKind, OwnChangeReceipt};
+pub use plugins::snapshots::MAXIMUM_VIEWER_SNAPSHOT_BYTES;
 pub use plugins::{
     InstalledPlugin, PluginAsset, PluginPackagePreview, PluginViewer, ReviewSide, ReviewViewerFile,
     ReviewViewers, ViewerAsk, ViewerAskContext, ViewerAskDecisions, ViewerAskReceipt,
@@ -156,6 +158,7 @@ impl Drop for Workbench {
         self.core.peer_spec_tools().close();
         self.core.claude_processes().close();
         self.core.opencode_servers().close();
+        self.core.plugin_sessions().close();
     }
 }
 

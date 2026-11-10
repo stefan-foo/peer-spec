@@ -319,7 +319,10 @@ pub(crate) fn look_at_design(
     let look = PendingLook {
         look_id: look_id.clone(),
         run_id: turn.run_id.clone(),
-        specification_id: turn.specification_id.clone(),
+        specification_id: turn
+            .specification_id
+            .clone()
+            .ok_or_else(|| "Design inspection requires a specification discussion.".to_owned())?,
         screen_path,
         width,
         height,
@@ -499,25 +502,35 @@ impl Workbench {
     }
 }
 
+/// Internal observation identity used to join provider activity to its retained image. The
+/// request snapshot identity is not part of the presentation DTO.
+pub(crate) struct RunPicture {
+    picture: LookedPicture,
+    snapshot_id: Option<String>,
+}
+
 /// The pictures the agent of each run looked at, by run, in their order.
 pub(crate) fn run_pictures(
     connection: &Connection,
     run_ids: &[&str],
-) -> Result<HashMap<String, Vec<LookedPicture>>, WorkbenchError> {
-    let mut pictures: HashMap<String, Vec<LookedPicture>> = HashMap::new();
+) -> Result<HashMap<String, Vec<RunPicture>>, WorkbenchError> {
+    let mut pictures: HashMap<String, Vec<RunPicture>> = HashMap::new();
     let mut query = connection.prepare_cached(
-        "SELECT screen_path,width,height,digest,media_type,bytes FROM agent_looks
+        "SELECT screen_path,width,height,digest,media_type,bytes,snapshot_id FROM agent_looks
          WHERE run_id=?1 ORDER BY number",
     )?;
     for run_id in run_ids {
         let rows = query.query_map([run_id], |row| {
-            Ok(LookedPicture {
-                screen_path: row.get(0)?,
-                width: row.get(1)?,
-                height: row.get(2)?,
-                digest: row.get(3)?,
-                media_type: row.get(4)?,
-                bytes: row.get::<_, i64>(5)? as u64,
+            Ok(RunPicture {
+                picture: LookedPicture {
+                    screen_path: row.get(0)?,
+                    width: row.get(1)?,
+                    height: row.get(2)?,
+                    digest: row.get(3)?,
+                    media_type: row.get(4)?,
+                    bytes: row.get::<_, i64>(5)? as u64,
+                },
+                snapshot_id: row.get(6)?,
             })
         })?;
         let rows = rows.collect::<Result<Vec<_>, _>>()?;
@@ -535,7 +548,7 @@ pub(crate) fn run_pictures(
 /// than another look's picture.
 pub(crate) fn attach_pictures(
     steps: &mut [crate::agent::RunWorkStep],
-    mut pictures: Vec<LookedPicture>,
+    mut pictures: Vec<RunPicture>,
 ) {
     for step in steps
         .iter_mut()
@@ -546,11 +559,18 @@ pub(crate) fn attach_pictures(
         }
         let label = step.label.trim().replace('\\', "/");
         let label = label.strip_prefix("./").unwrap_or(&label);
-        if let Some(index) = pictures
-            .iter()
-            .position(|picture| picture.screen_path == label)
-        {
-            step.picture = Some(pictures.remove(index));
+        if let Some(index) = pictures.iter().position(|picture| {
+            picture
+                .snapshot_id
+                .as_deref()
+                .unwrap_or(&picture.picture.screen_path)
+                == label
+        }) {
+            let picture = pictures.remove(index);
+            if picture.snapshot_id.is_some() {
+                step.label = "Viewed request snapshot".into();
+            }
+            step.picture = Some(picture.picture);
         }
     }
 }

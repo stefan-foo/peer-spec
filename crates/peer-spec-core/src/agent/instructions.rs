@@ -186,7 +186,7 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
     }
     if facts.provisional_title {
         lines.push(
-            "Title: this discussion has only a provisional title; give one in the trailer.".into(),
+            "Title: this discussion has a provisional title; you may suggest one with set_reply_metadata.".into(),
         );
     }
     match facts.omitted_messages {

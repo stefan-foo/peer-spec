@@ -83,10 +83,13 @@ impl Workbench {
             )));
         }
         if document.revision != revision {
-            return Err(own_changes::refused(OwnChangeRefusal::DocumentChanged, path));
+            return Err(own_changes::refused(
+                OwnChangeRefusal::DocumentChanged,
+                path,
+            ));
         }
         let result = super::ask_viewer_program(
-            self.core.directory(),
+            &self.core,
             &program,
             method,
             params,
