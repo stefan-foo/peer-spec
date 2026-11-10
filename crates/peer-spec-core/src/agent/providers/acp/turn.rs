@@ -197,7 +197,7 @@ pub(in crate::agent) fn turn(
         persistence::record_containment(
             &writer.store.connection,
             &run.run_id,
-            &matrix(kind, &policy, web),
+            &matrix(kind, &policy, capture.access, web),
         )?;
         if steering::record_session(&writer.store.connection, run, &[], &session_id, &run.run_id)? {
             crate::agent::publish_follow_ups(&writer, &run.conversation_id)?;
@@ -1162,11 +1162,12 @@ fn permission_call(
     Ok(combined)
 }
 
-/// The containment record of a turn whose commands are unconfined and whose file tools Peer Spec
-/// checks itself, with integrations off and Web access as switched.
+/// The containment record for unconfined commands and file tools checked by Peer Spec. Full access
+/// does not confine file tools either. The Web access switch affects the web tools only.
 pub(in crate::agent) fn matrix(
     provider: ProviderKind,
     policy: &ContainmentPolicy,
+    access: Access,
     web: bool,
 ) -> RunContainment {
     let mut properties = Vec::new();
@@ -1181,7 +1182,11 @@ pub(in crate::agent) fn matrix(
         properties.push(PropertyRecord {
             tool_class: ToolClass::FileTools,
             property,
-            enforcement: Enforcement::Unverified,
+            enforcement: if access.is_full() {
+                Enforcement::NotSandboxed
+            } else {
+                Enforcement::Unverified
+            },
             residual_risk: None,
             probed: false,
         });
@@ -1202,7 +1207,7 @@ pub(in crate::agent) fn matrix(
                 },
             ),
         ],
-        web,
+        true,
     )
 }
 
